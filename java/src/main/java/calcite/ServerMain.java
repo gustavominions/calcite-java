@@ -180,6 +180,7 @@ public final class ServerMain {
                 System.out.println("Opt-in local process holder; normal play options follow. No automatic crash restart.");
                 System.out.println("Local console: stop or restart (same application after a clean save; restart requires an existing world without recording).");
                 System.out.println("Local loopback stock server: refresh-registry (same verified registry, existing loaded players).");
+                System.out.println("Local loopback with one trusted standalone Java SPI JAR: reload-plugin (same pinned registry and permission declarations).");
                 System.out.print(OnlineServer.HELP);
                 return 0;
             }

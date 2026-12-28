@@ -2,6 +2,8 @@ package calcite.world;
 
 import calcite.LocatorStockWorldFixture;
 import calcite.runtime.*;
+import calcite.plugin.*;
+import java.util.jar.*;
 import calcite.test.StandaloneSkip;
 import calcite.wire.*;
 import calcite.wire.NbtCodec.*;
@@ -83,10 +85,41 @@ public final class StockRegistryRefreshTcpTest{
         check(resumed.roster.size()==roster.size(),"unique roster");check(Arrays.equals(resumed.commands,CommandTreePacket.write(calcite.command.StockCommandTree.player(permission))),"current permission tree");
         check(!resumed.fresh&&Arrays.equals(resumed.inventory,initial.inventory)&&Arrays.equals(resumed.board,currentBoard),"current board and inventory");
     }
+    static Path pluginJar(Path dir)throws Exception{
+        Path source=dir.resolve("ReloadFixture.java"),classes=Files.createDirectories(dir.resolve("classes"));
+        Files.writeString(source,"""
+                import calcite.plugin.*;
+                import java.nio.charset.StandardCharsets;
+                public class ReloadFixture implements CalcitePlugin{
+                    int generation;
+                    private final PluginDataKey saved=PluginDataKey.global(PluginDataKey.Lifetime.SAVED,"generation");
+                    public void onLoad(PluginContext c){
+                        generation=c.read(saved).map(b->Integer.parseInt(new String(b,StandardCharsets.UTF_8))).orElse(0)+1;
+                        c.write(saved,Integer.toString(generation).getBytes(StandardCharsets.UTF_8));
+                        c.registerPermission("fixture.probe",generation==3?0:4);
+                        c.subscribe("fixture_probe",PluginContext.Priority.NORMAL,ctx->ctx.log("probe "+generation));
+                        c.log("load "+generation);
+                    }
+                    public void onUnload(PluginContext c){c.log("unload "+generation);}
+                }
+                """);
+        var compiler=javax.tools.ToolProvider.getSystemJavaCompiler();
+        eq(compiler.run(null,null,null,"-source","21","-target","21","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()),0);
+        var manifest=new Manifest();var attrs=manifest.getMainAttributes();attrs.putValue("Manifest-Version","1.0");
+        attrs.putValue("Calcite-Java-SPI","1");attrs.putValue("Calcite-Plugin-Id","fixture");attrs.putValue("Calcite-Plugin-Version","1.0.0");attrs.putValue("Calcite-Capabilities","events,persistence");
+        var jar=dir.resolve("fixture.jar");
+        try(var out=new JarOutputStream(Files.newOutputStream(jar),manifest)){
+            out.putNextEntry(new JarEntry("ReloadFixture.class"));out.write(Files.readAllBytes(classes.resolve("ReloadFixture.class")));out.closeEntry();
+            out.putNextEntry(new JarEntry("META-INF/services/calcite.plugin.CalcitePlugin"));out.write("ReloadFixture\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));out.closeEntry();
+        }return jar;
+    }
     public static void main(String[] args)throws Exception{
         String ap=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(ap==null){StandaloneSkip.missing("stock play assets");return;}
         Path assets=Path.of(ap),dir=Files.createTempDirectory("stock-registry-refresh-"),world=dir.resolve("world");
-        try{
+        var logs=new CopyOnWriteArrayList<String>();
+        try(var host=new PluginHost(dir.resolve("plugin-data"),Set.of("fixture"),logs::add,Duration.ofSeconds(1),5,Duration.ofSeconds(10))){
+            host.loadTrusted(pluginJar(dir));var old=host.localOwner("fixture");host.bindPermissions(id->0,null);
+            check(old.getAsBoolean()&&!host.hasPermission(A.id(),"fixture.probe"),"first owner and limited permission");
             StockWorldInitializer.createFlat(world,assets,42);seed(world);var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
             var pub=new LiveBlockPublications();var rate=new TickRate();rate.setRate(40);
             var policy=new PreparedCohortService.Policy("stock registry",SERVER,32,true,rate,()->17L,3,1600,Duration.ofSeconds(8));
@@ -94,6 +127,7 @@ public final class StockRegistryRefreshTcpTest{
             var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
             var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
             var asked=new AtomicBoolean();var stop=new AtomicBoolean();var epoch=new AtomicBoolean();var seq=new ConcurrentHashMap<UUID,Long>();
+            var partial=new AtomicBoolean();var partialObserved=new AtomicBoolean();var swapped=new AtomicInteger();
             var pending=new AtomicBoolean();var ready=ConcurrentHashMap.<UUID>newKeySet();
             var secondVerified=new CountDownLatch(1);var secondConfigured=new AtomicBoolean();var auth=new AtomicInteger();var placements=new AtomicReference<RegionScheduler.Placement>();
             var status=new WireServer.Status(1,0,"stock registry fixture",List.of(),Optional.empty(),false,"");
@@ -105,8 +139,19 @@ public final class StockRegistryRefreshTcpTest{
                 public boolean requestsSameStockRegistryRefresh(long t,PreparedCohortService.Player player){
                     if(player.motion().loaded()&&!player.motion().awaitingTeleport()){
                         ready.add(player.id());seq.put(player.id(),player.selectorEntered());
-                        return asked.get()&&!C.id().equals(player.id());
+                        return (asked.get()&&!C.id().equals(player.id()))||(partial.get()&&A.id().equals(player.id()));
                     }return false;
+                }
+                public boolean requiresFullStockRegistryRoster(){return true;}
+                public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
+                    eq(roster.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()),Set.of(A.id(),B.id()));
+                    check(old.getAsBoolean(),"old instance exists before actual owner cut");
+                    host.dispatch(new PluginEvent("fixture_probe",PluginEvent.Scope.GLOBAL,false,false,Map.of(),Set.of()));
+                    var reloaded=host.reloadTrustedLocal("fixture");
+                    check(reloaded.changed()&&reloaded.replacement().isPresent()&&reloaded.failure().isEmpty(),"actual trusted ServiceLoader reload");
+                    check(!old.getAsBoolean()&&host.localOwner("fixture").getAsBoolean()&&!host.hasPermission(A.id(),"fixture.probe"),"old generation revoked; same permission");
+                    host.dispatch(new PluginEvent("fixture_probe",PluginEvent.Scope.GLOBAL,false,false,Map.of(),Set.of()));
+                    swapped.incrementAndGet();return true;
                 }
                 public void worldOpened(PreparedCohortService.TicketedWorld w)throws java.io.IOException{
                     level=w;w.bindFunctionRunner(s->{});w.setGameRule("spawn_mobs",0);w.setGameRule("random_tick_speed",0);w.setGameRule("advance_weather",0);
@@ -116,7 +161,10 @@ public final class StockRegistryRefreshTcpTest{
                     throw new AssertionError("registry-aware owner callback required");
                 }
                 public boolean continuePlaying(long t,List<PreparedCohortService.Player> players,boolean switching){
-                    placements.set(level.regionPlacement());pending.set(switching);if(switching)asked.set(false);return !stop.get();
+                    placements.set(level.regionPlacement());pending.set(switching);
+                    if(partial.get())partialObserved.set(true);
+                    if(switching){asked.set(false);check(players.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()).equals(Set.of(A.id(),B.id())),"plugin presence preserved");}
+                    return !stop.get();
                 }
             };
             try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,22000,3);
@@ -125,14 +173,20 @@ public final class StockRegistryRefreshTcpTest{
                     auth.incrementAndGet();if(n.equals(C.name()))secondVerified.countDown();return List.of(A,B,C).stream().filter(x->x.name().equals(n)).findFirst();},policy,(a,j)->new PreparedJoinPresentation.OwnerView(
                             status,0,1,0,rate.snapshot(),recipes,effects,new PreparedOverworldEnvironment.Levels(0,0,0,0),
                             new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
-                        actions,LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub));
+                        new PluginCohortCallbacks(host,actions),LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub));
                 try(var socket=new Socket();var peer=new Socket()){
                     var c=join(socket,listener,A);var initial=readView(c);
                     var b=join(peer,listener,B);var initialB=readView(b);
                     SavedWorldTcpAdmissionTest.until(()->ready.containsAll(Set.of(A.id(),B.id())));
                     check(initial.fresh&&initialB.fresh&&Arrays.equals(initial.board,firstBoard)&&initial.slot==2&&initial.inventory!=null,"actual stock joins");
                     var tickets=placements.get().tickets();var orders=Map.copyOf(seq);
+                    partial.set(true);SavedWorldTcpAdmissionTest.until(partialObserved::get);partial.set(false);
+                    eq(swapped.get(),0);check(old.getAsBoolean()&&!pending.get(),"partial roster refused before plugin unload");
                     asked.set(true);start(c,initial);start(b,initialB);
+                    eq(swapped.get(),1);check(!old.getAsBoolean(),"actual new owner before CONFIG enters");
+                    check(logs.stream().anyMatch(x->x.contains("load 1"))&&logs.stream().anyMatch(x->x.contains("unload 1"))
+                        &&logs.stream().anyMatch(x->x.contains("load 2"))&&logs.stream().anyMatch(x->x.contains("probe 1"))
+                        &&logs.stream().anyMatch(x->x.contains("probe 2")),"generation lifecycle and saved continuation "+logs);
                     check(pending.get(),"both listeners switching");
                     var newcomer=arrivals.submit(()->{
                         try(var other=new Socket()){
@@ -158,7 +212,14 @@ public final class StockRegistryRefreshTcpTest{
             }
             var saved=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC()).load(A.id()).orElseThrow().data();
             eq(saved.children().get("SelectedItemSlot"),new IntTag(2));eq(((ListTag)saved.children().get("Inventory")).elements().size(),1);
-            System.out.println("encrypted two-peer stock refresh: same identities, tickets, selector, 98 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; three healthy saves");
+            // A later incarnation attempts to widen a permission default. The
+            // old owner retires, but the staged new owner must never be published.
+            var second=host.localOwner("fixture");
+            var denied=host.reloadTrustedLocal("fixture");
+            check(denied.changed()&&denied.replacement().isEmpty()&&denied.failure().isPresent()
+                    &&!second.getAsBoolean()&&host.plugins().isEmpty()&&!host.hasPermission(A.id(),"fixture.probe"),
+                    "failed reload cannot expand permission defaults");
+            System.out.println("actual ServiceLoader generation reload + encrypted two-peer stock refresh: same identities, tickets, selector, 98 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; three healthy saves");
         }finally{try(var paths=Files.walk(dir)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

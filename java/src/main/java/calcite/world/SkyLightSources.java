@@ -46,6 +46,37 @@ public final class SkyLightSources {
         }
     }
 
+    /** Unpublished worker result; accepted only against the exact admission palette cut. */
+    static final class Prepared {
+        private final WorldChunk.SkySourceCut cut;
+        private final int[] lowest;
+        private Prepared(WorldChunk.SkySourceCut cut,int[] lowest){this.cut=cut;this.lowest=lowest;}
+        boolean matches(WorldChunk body){return cut.matches(body);}
+    }
+    static Prepared prepare(WorldChunk.SkySourceCut cut,LightStates states){
+        int bottom=cut.bottom(),outside=bottom-1;
+        int[] lowest=new int[256];int highest=cut.sections()-1;
+        while(highest>0&&cut.empty(highest))highest--;
+        for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+            int above=0,found=outside;
+            for(int section=highest;section>=0&&found==outside;section--){
+                if(cut.empty(section)){above=0;continue;}
+                int low=bottom+section*16;
+                for(int y=low+15;y>=low;y--){
+                    int below=cut.block(section,x,y,z);
+                    if(states.dampening(below)!=0||states.occluded(above,below,LightStates.DOWN)){found=y+1;break;}
+                    above=below;
+                }
+            }
+            lowest[x+16*z]=found;
+        }
+        return new Prepared(cut,lowest);
+    }
+    boolean install(Prepared prepared){
+        if(!prepared.matches(chunk))return false;
+        System.arraycopy(prepared.lowest,0,lowest,0,lowest.length);return true;
+    }
+
     /** Updates the two edges meeting the edited block. Returns whether the threshold moved. */
     public boolean update(int x, int y, int z) {
         int i = column(x, z);

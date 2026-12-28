@@ -1064,8 +1064,8 @@ final class LiveResidentMobs {
             // If the known dry body becomes unsupported, hand its last authoritative record
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
-                    ||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.isolatedSavedSlime(m.box())
-                    ||m.slime.ai!=null&&(mobs.size()!=1||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
+                    ||!(m.slime.ai==null?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
+                    ||m.slime.ai!=null&&(mobs.size()!=1||!owner.noSlimeReceivers(m.pos)||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
             m.beforeSunWear=null;
@@ -1124,10 +1124,12 @@ final class LiveResidentMobs {
             }
             if(m.slime!=null&&m.slime.ai!=null){
                 var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
-                        m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner);
+                        m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
+                        id->mayTarget(m,id,players.get(id)),m.followRange,
+                        to->isolatedSlimePursuit(m,to));
                 if(turn==null){owner.returnSavedSlime(from,m.save());remove(m);continue;}
                 if(turn.jump()!=null)ambientSounds.accept(turn.jump());
-                m.noAction++;m.yaw=turn.yaw();m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
+                m.noAction++;m.target=turn.target();m.yaw=turn.yaw();m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
                 m.ground=turn.ground();m.fallDistance=turn.fall();
                 if(turn.step()!=null)ambientSounds.accept(turn.step());
                 var squash=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
@@ -1874,6 +1876,17 @@ final class LiveResidentMobs {
                 &&!f.containsKey("Leash")&&!f.containsKey("leash")
                 &&!f.containsKey("NoPhysics")&&!f.containsKey("FallFlying")
                 &&EntityNumbers.byteOr(f.get("IsChickenJockey"),0)==0;
+    }
+    private boolean isolatedSlimePursuit(Mob mob,Vec3 to){
+        if(mobs.size()!=1)return false;
+        var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
+        if(!LiveItemEntities.boundedDryCarry(delta))return false;
+        var shell=LiveItemEntities.dryCarryShell(mob.box().sweep(delta.x(),delta.y(),delta.z())).inflate(0,1,0);
+        // Until the real cube touch damage/push owner exists, decline BEFORE
+        // an admitted body enters a potential interaction envelope.
+        for(var p:nearbyPlayers.values())if(shell.intersects(p.box()))return false;
+        for(var p:naturalPlayers.values())if(shell.intersects(p.box()))return false;
+        return true;
     }
     private boolean isolatedDryCarry(Mob mob,Vec3 wanted){
         if(!LiveItemEntities.boundedDryCarry(wanted))return false;

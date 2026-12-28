@@ -70,6 +70,31 @@ public final class WorldChunk {
         return true;
     }
 
+    /** Worker read cut of the occupied block palettes, with no mutable chunk,
+     * biome, heightmap or section-cache reference. Owned by one admission wave. */
+    static final class SkySourceCut {
+        private final int bottom;
+        private final RuntimePalette[] palettes;
+        private SkySourceCut(int bottom,RuntimePalette[] palettes){this.bottom=bottom;this.palettes=palettes;}
+        int bottom(){return bottom;}
+        int sections(){return palettes.length;}
+        boolean empty(int section){return palettes[section]==null;}
+        int block(int section,int x,int y,int z){return palettes[section].get((y&15)*256+x+16*z);}
+        boolean matches(WorldChunk body){
+            if(bottom!=body.minY||palettes.length!=body.sections.length)return false;
+            for(int i=0;i<palettes.length;i++){
+                var s=body.sections[i];var p=palettes[i];
+                if((s.nonEmpty==0)!=(p==null)||p!=null&&!p.sameExact(s.blocks))return false;
+            }
+            return true;
+        }
+    }
+    SkySourceCut skySourceCut(){
+        var palettes=new RuntimePalette[sections.length];
+        for(int i=0;i<sections.length;i++)if(sections[i].nonEmpty!=0)palettes[i]=sections[i].blocks.copyExact();
+        return new SkySourceCut(minY,palettes);
+    }
+
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }

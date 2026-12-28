@@ -35,3 +35,24 @@ active effect fields and their packet order on its encrypted orb-pairing path.
 This is not registry-changing plugin registration, a guest permission, boss-bar or
 custom-pack restoration, signed chat session recreation, registry-changing hot reload,
 or the native process handoff controller. No public operator command was added.
+
+
+## Trusted Java SPI replacement
+
+The held local loopback server may instead run a single already trusted, dependency-free
+Java SPI plugin. The explicit stdin line `reload-plugin` reopens its existing JAR at a
+world-owner cut only when **all** admitted peers meet the stock refresh criteria. A partial
+roster or a concurrently onboarding peer refuses the change before any plugin is unloaded.
+The same manifest ID, capabilities, dependencies and permission registrations are required;
+the replacement cannot use a different path or add a new trust grant. The original
+classloader, listeners, scheduled tasks and local owner tokens are retired through the
+actual PluginHost unload lifecycle. Saved plugin data is flushed first; new load writes
+and listener registration remain staged until permissions pass validation. Failed new
+activation leaves the old generation revoked and still requests the listener refresh,
+rather than leaving a half-live old authority. No guest upload, native registry registration
+or remote command is introduced.
+
+The integrated encrypted TCP fixture now loads and reloads a real ServiceLoader JAR,
+verifies old generation revocation and persisted generation state, rejects a partial roster,
+observes no false player leave during configuration, and checks that widening a permission
+default on a subsequent local load fails closed.

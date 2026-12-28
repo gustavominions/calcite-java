@@ -433,6 +433,9 @@ public final class PreparedCohortService {
         /** Explicit local host refresh: same verified registry, no signed chat or custom pack. */
         default boolean enablesSameStockRegistryRefresh(){return false;}
         default boolean requestsSameStockRegistryRefresh(long tick,Player current){return false;}
+        /** Local plugin replacement must preflight the entire admitted roster before disposing its old owner. */
+        default boolean requiresFullStockRegistryRoster(){return false;}
+        default boolean prepareSameStockRegistryRefresh(List<Player> roster){return true;}
         default boolean listensForStockRelativeMoves(){return false;}
         default Optional<calcite.game.Vec3> stockRelativeMove(long tick,Player player){return Optional.empty();}
         /** Opt-in for trusted local Java hosts only. The current verified peer
@@ -715,10 +718,17 @@ public final class PreparedCohortService {
         private final java.util.LinkedHashSet<PreparedWorldPlay> registryRefresh=new java.util.LinkedHashSet<>();
         // The roster is cut under the same lock as accept. A first-time CONFIG
         // already admitted before the cut must finish before a refresh begins.
-        synchronized void refreshRoster(java.util.Map<PreparedWorldPlay,Player> requested){
+        synchronized void refreshRoster(java.util.Map<PreparedWorldPlay,Player> requested,AfterTick actions){
             if(stopping||!registryRefresh.isEmpty()||requested.isEmpty())return;
             for(var slot:slots.values())
                 if(!slot.finished&&!slot.closed&&(slot.owner==null||slot.owner.listedLatency().isEmpty()))return;
+            if(actions.requiresFullStockRegistryRoster()){
+                for(var slot:slots.values())if(!slot.finished&&!slot.closed){
+                    var receipt=requested.get(slot.owner);
+                    if(receipt==null||!slot.owner.canRefreshStockRegistry(receipt))return;
+                }
+                if(!actions.prepareSameStockRegistryRefresh(List.copyOf(requested.values())))return;
+            }
             for(var slot:slots.values()){
                 var owner=slot.owner;var receipt=requested.get(owner);
                 if(!slot.finished&&!slot.closed&&receipt!=null&&owner.refreshStockRegistry(receipt))
@@ -958,10 +968,14 @@ public final class PreparedCohortService {
                                 var snapshot=slot.directPeer(policy.compressionThreshold());
                                 configurationTurn(configurationEvents,()->afterTick.configurationResourcePackStatus(snapshot,reply));
                             });
-                            var factory=PreparedWorldPlay.verifiedPreparation(receipt->storageResult(storage.submit(()->{
+                            var factory=PreparedWorldPlay.verifiedPreparation(receipt->{
+                                // Run this verified read handoff on the peer's configuration
+                                // thread, not behind the serial departing writer.
+                                try(var handoff=tape==null?world.capturePendingReconnect(receipt).orElse(null):null){
+                                return storageResult(storage.submit(()->{
                                 if(worldFactory!=null)storageResult(ticketed);
-                                var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
-                                        ids,packets);
+                                var owner=handoff==null?PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
+                                        ids,packets):PreparedWorldPlay.preparePendingReconnect(world,receipt,handoff,policy.spawnRandom(),ids,packets);
                                 if(sameStockRefresh)owner.bindSameStockRegistry(config,()->afterTick.operatorLevel(owner.peerId()),
                                         ()->afterTick.allowPlayer(owner.peerId()),policy.rate()::snapshot,
                                         ()->gates.registryRoster(slot,afterTick),tracking::resetRegistryViewer);
@@ -1368,7 +1382,9 @@ public final class PreparedCohortService {
                                 });
                                 owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;
-                            })),owner->gates.publish(slot,owner));
+                                }));
+                                }
+                            },owner->gates.publish(slot,owner));
                             connection.run(session,factory,()->{
                                 if(gates.stopping()||!permits.tryAcquire())return false;
                                 slot.hasPermit=true;
@@ -1752,7 +1768,7 @@ public final class PreparedCohortService {
                                 var current=selectorPlayer(state.orElseThrow(),owner);
                                 if(afterTick.requestsSameStockRegistryRefresh(number,current))requested.put(owner,current);
                             }
-                            gates.refreshRoster(requested);
+                            gates.refreshRoster(requested,afterTick);
                         }
                     }
                     tracking.update(live);
@@ -1796,6 +1812,9 @@ public final class PreparedCohortService {
                     finishChunkBarrier(()->tracking.tickPlayerList(live),live,
                             owner->worldFactory!=null&&afterTick.allowPlayer(owner.peerId()),PreparedWorldPlay::sendChunksAtBarrier);
                     tracking.refreshStatus(listener,now);
+                    // Configuration replaces a listener, not the plugin-visible player session.
+                    if(gates.registryPending())for(var peer:live)if(peer.refreshingStockRegistry())
+                        peer.registryListedPeer().ifPresent(state->players.add(player(state)));
                     if(!afterTick.continuePlaying(number,List.copyOf(players),gates.registryPending()))current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){

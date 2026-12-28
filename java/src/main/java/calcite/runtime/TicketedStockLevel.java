@@ -651,6 +651,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private RegionalSpawnFootprint regionalNear;
     void publishRegionCut(RegionLayout.Snapshot layout,int dimension){
         check();
+        chunks.publishLightRegionCut(layout,dimension);
         if(!layout.playersApart(dimension)||Runtime.getRuntime().availableProcessors()<2)regionalNear=null;
         else if(regionalNear==null)regionalNear=new RegionalSpawnFootprint(layout,dimension);
         else regionalNear.relayout(layout,dimension);

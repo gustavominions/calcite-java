@@ -84,6 +84,8 @@ public final class CompletePlayerCheckpointTest {
             var between=new java.util.concurrent.CountDownLatch(1);
             SavedWorldStart.PendingDepartureRead pendingRead=null;
             SavedWorldStart.PendingDepartureDocuments kept=null;
+            SavedWorldStart.PendingReconnect reconnect=null;
+            var candidate=new LoginConfigurationSession.Result(VERIFIED.profile(),VERIFIED.clientInformation(),Optional.empty(),true);
             storage.execute(()->{try{release.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
             try{
                 java.util.concurrent.Future<Void> earlier;
@@ -123,6 +125,13 @@ public final class CompletePlayerCheckpointTest {
                     for(var key:SavedWorldStart.PendingPlayerFile.values())assert version(lease,key).equals(successor);
                     pendingRead=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
                     kept=pendingRead.read();
+                    assert owner.capturePendingReconnect(VERIFIED).isEmpty();
+                    reconnect=owner.capturePendingReconnect(candidate).orElseThrow();
+                    var heldReconnect=reconnect;
+                    assert heldReconnect.generation()==successor.sequence();
+                    assert owner.capturePendingReconnect(candidate).isEmpty();
+                    denied(()->heldReconnect.reserveAfterWrite(candidate)); // no durable acknowledgement yet
+                    denied(()->heldReconnect.reserveAfterWrite(VERIFIED));  // exact next session only
                     assert kept.sequence()==successor.sequence()&&kept.tick()==72;
                     assert SavedPlayerPosition.read(kept.data()).position().orElseThrow().x()==8.875;
                     assert kept.data().children().get("SelectedItemSlot").equals(new IntTag(1));
@@ -169,6 +178,14 @@ public final class CompletePlayerCheckpointTest {
                             Thread.sleep(1);
                         assert version(lease,SavedWorldStart.PendingPlayerFile.DATA).writing();
                         assert pendingRead.read().equals(kept);
+                        // Cancel the first candidate, then let a different peer
+                        // thread read the new attempt with disk monitor still held.
+                        reconnect.close();
+                        try(var peers=Executors.newSingleThreadExecutor()){
+                            reconnect=peers.submit(()->owner.capturePendingReconnect(candidate).orElseThrow())
+                                    .get(5,java.util.concurrent.TimeUnit.SECONDS);
+                        }
+                        assert reconnect.generation()==version(lease,SavedWorldStart.PendingPlayerFile.DATA).sequence();
                         assert !terminal.isDone();
                     }
                 }
@@ -199,7 +216,17 @@ public final class CompletePlayerCheckpointTest {
             for(var key:List.of(NBT,STATS,ADV))assert Arrays.equals(results.get(key),results.get("72/"+key));
             // The held snapshot did not release the UUID early; a fresh session after
             // the actual commit still uses the normal verified admission and disk data.
-            try(var next=owner.reservePlayer(VERIFIED)){
+            if(queue){
+                var held=Objects.requireNonNull(reconnect);
+                try(held;var next=storage.submit(()->held.reserveAfterWrite(candidate)).get()){
+                    denied(()->held.reserveAfterWrite(candidate));
+                    var after=storage.submit(next::prepare).get();
+                    var placement=after.begin(candidate,()->17);
+                    assert placement.tick()==PlayerPlacement.State.READY;
+                    assert placement.commit(()->481).position().x()==8.875;
+                    next.closeAfterPlayShutdown();
+                }
+            }else try(var next=owner.reservePlayer(VERIFIED)){
                 var after=storage.submit(next::prepare).get();
                 var newJoin=joined(after);
                 assert newJoin.position().x()==8.875;
@@ -232,7 +259,10 @@ public final class CompletePlayerCheckpointTest {
                 storage.execute(()->{try{between.await();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
                 lease.drained(VERIFIED,close(joined,anchor,8.875));
                 lease.stageStatistics(VERIFIED,stats(11).saveJson());
+                lease.stageAdvancements(VERIFIED,adv("2026-12-23 11:00:02 +0000"));
                 var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                var candidate=new LoginConfigurationSession.Result(VERIFIED.profile(),VERIFIED.clientInformation(),Optional.empty(),true);
+                var failedReconnect=owner.capturePendingReconnect(candidate).orElseThrow();
                 var pending=lease.openPendingDepartureRead(VERIFIED).orElseThrow();
                 assert pending.read().statistics().isPresent();
                 Path statsPath=fixture.world.resolve(STATS);
@@ -246,6 +276,7 @@ public final class CompletePlayerCheckpointTest {
                 try{terminal.get();throw new AssertionError("published after an invalid predecessor");}
                 catch(ExecutionException expected){assert expected.getCause() instanceof IOException;}
                 assertEmptyVersions(lease);
+                try(failedReconnect){denied(()->failedReconnect.reserveAfterWrite(candidate));}
                 denied(()->owner.reservePlayer(VERIFIED));
                 var peer=new LoginConfigurationSession.Result(
                         new LoginPackets.Profile(new UUID(506,203),"Unrelated",List.of()),ConfigurationPackets.ClientInformation.defaults(),Optional.empty(),true);

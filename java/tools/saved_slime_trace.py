@@ -1,9 +1,11 @@
 """Build the scoped Calx control/travel witness from the checked-out native sources.
 Usage: python saved_slime_trace.py /path/to/upstream /path/to/calx /tmp/empty-work
-The probe stores no represented entity or terrain outside the stated level plane."""
+The probe stores no represented entity or terrain outside the stated level plane.
+Pass --pursuit for the isolated player-goal control/travel case."""
 import pathlib, sys, subprocess
 src=pathlib.Path(sys.argv[1]).resolve()/'src'
 work=pathlib.Path(sys.argv[3]).resolve()
+pursuit='--pursuit' in sys.argv[4:]
 work.mkdir(parents=True,exist_ok=True)
 (work/'src').mkdir(exist_ok=True)
 for module in ['math','java','random']:
@@ -23,7 +25,7 @@ def native(file, part):
     raise ValueError(part)
 c='''module probe
 import random.legacy.{LegacyRandom}
-import math.mth.{table_sin,table_cos,wrap_degrees}
+import math.mth.{table_sin,table_cos,wrap_degrees,table_atan2,RAD_TO_DEG}
 const MOVE_TO: i32 = 1
 const MOVE_WAIT: i32 = 0
 struct EntitySound {}
@@ -102,5 +104,40 @@ pub fn main(){
  }
 }
 '''
+if pursuit:
+    c=c.replace("for t in 1..=48 {", "var target=false\n    var attack=0\n    for t in 1..=24 {")
+    c=c.replace("        if t<=1 or (t+id)%2==0 {", """        let present=t<=12 or t>=20
+        let px=if t<=12 { 14.5 } else { 1.5 }
+        let pz=if t<=12 { 1.5 } else { 14.5 }
+        if t<=1 or (t+id)%2==0 {""")
+    c=c.replace("""            _=l.body.random.next_int_below(5)
+            _=l.body.random.next_int_below(5)
+            if l.body.on_ground {""","""            // One visible ordinary Survival follower, matching nearest_goal's
+            // start and continuation, with empty iron-golem candidate set.
+            if target and not present { target=false }
+            if not target {
+                let try_player=l.body.random.next_int_below(5)==0
+                if try_player and present { target=true }
+                if not target { _=l.body.random.next_int_below(5) }
+            }
+            if attack>0 {
+                if not target { attack=0 } else { attack-=1 }
+            }
+            if target and attack==0 { attack=150 }
+            if not target and l.body.on_ground {""")
+    c=c.replace("                moves.cube_y_rot=way", "                moves.cube_y_rot=way\n                moves.aggressive=false")
+    c=c.replace("        let speed=f64", """        // CubeAttack's running-goal tick is every tick; source Mob.look_at_point
+        // yaw expression and mob_rotlerp; LookControl clears x rotation.
+        if attack>0 {
+            if present {
+                let want=f32.nearest((table_atan2(pz-l.body.z,px-l.body.x) ?? 0.0)*RAD_TO_DEG)-90.0f32
+                l.body.y_rot=mob_rotlerp(l.body.y_rot,want,10.0f32)
+            }
+            moves.cube_y_rot=l.body.y_rot
+            moves.aggressive=size>1
+        }
+        let speed=f64""")
+    c=c.replace(" {l.body.random.raw_seed()}", " {l.body.random.raw_seed()} {target}")
+    c+='\n'+native('world/mob','fn mob_rotlerp(')+'\n'
 (work/'src/probe.calx').write_text(c)
 subprocess.run([sys.argv[2],'run','src/probe.calx'],cwd=work,check=True)

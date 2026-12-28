@@ -965,7 +965,7 @@ public final class BoundedPlayTranscript {
 
     /** Request the verifier-bound, one-shot reload on the active owner; arbitrary clients cannot initiate it. */
     boolean registryInFlight(){var e=lease.get();return e!=null&&!e.finished&&!e.eof&&!e.closing&&(e.reloadRequested||e.reconfiguring);}
-    public boolean requestRegistryReload(){
+    boolean canRequestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||
@@ -981,7 +981,11 @@ public final class BoundedPlayTranscript {
         }
         if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
-        e.reloadRequested=true;return true;
+        return true;
+    }
+    public boolean requestRegistryReload(){
+        if(!canRequestRegistryReload())return false;
+        lease.get().reloadRequested=true;return true;
     }
 
     /** Snapshot of the world owner's explicitly selected realm, not a client's reported location. */

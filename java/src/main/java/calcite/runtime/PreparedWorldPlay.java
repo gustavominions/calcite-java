@@ -472,6 +472,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return prepare(world, admitted, random, entityIds, packets, null, false, false);
     }
 
+    static PreparedWorldPlay preparePendingReconnect(SavedWorldStart world,
+            LoginConfigurationSession.VerifiedPreparation verified,SavedWorldStart.PendingReconnect handoff,
+            LongSupplier random,IntSupplier entityIds,JoinPackets packets)throws IOException{
+        Objects.requireNonNull(random);Objects.requireNonNull(entityIds);Objects.requireNonNull(packets);
+        var lease=handoff.reserveAfterWrite(verified);
+        return prepareWithLease(world,verified.result(),random,entityIds,packets,null,false,false,null,lease);
+    }
+
     static PreparedWorldPlay prepareWithLocalPresence(SavedWorldStart world, Result admitted, LongSupplier random,
             IntSupplier entityIds, JoinPackets packets, Consumer<PreparedLocalPresence.Event> observer) throws IOException {
         var presence = new PreparedLocalPresence(admitted, observer);
@@ -548,6 +556,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
             boolean peerPlacement, FreshRecipes freshRecipes) throws IOException {
         Objects.requireNonNull(random); Objects.requireNonNull(entityIds); Objects.requireNonNull(packets);
         var lease = approvedSite == null ? world.reservePlayer(admitted) : world.reserveEditablePlayer(admitted);
+        return prepareWithLease(world,admitted,random,entityIds,packets,approvedSite,dryWalking,peerPlacement,freshRecipes,lease);
+    }
+
+    private static PreparedWorldPlay prepareWithLease(SavedWorldStart world,Result admitted,LongSupplier random,
+            IntSupplier entityIds,JoinPackets packets,SavedOrdinaryPlacement.Site approvedSite,boolean dryWalking,
+            boolean peerPlacement,FreshRecipes freshRecipes,SavedWorldStart.PlayerSession lease)throws IOException{
         try {
             var prepared=lease.prepare();
             if(dryWalking)prepared.requireDryWalkingCohort();
@@ -845,13 +859,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(peerUsed.get()||sameStockRegistry!=null||!config.supportsSameStockReload())throw new IllegalStateException("invalid stock registry binding");
         sameStockRegistry=config;stockPermission=Objects.requireNonNull(permission);registryPeerAllowed=Objects.requireNonNull(allowed);stockRate=Objects.requireNonNull(rate);registryRoster=Objects.requireNonNull(roster);registryViewerReset=Objects.requireNonNull(resetViewer);
     }
-    boolean refreshStockRegistry(PreparedCohortService.Player receipt){
+    boolean canRefreshStockRegistry(PreparedCohortService.Player receipt){
         bindOwner();
         if(sameStockRegistry==null||entry==null||ticketBootstrap==null||stockInventory==null||vitals==null||
                 changedPreviousMode!=null||!peerId().equals(receipt.id())||entry.join().entityId()!=receipt.entity()
                 ||!currentDimension(entry.join().dimension()).equals(entry.join().dimension())||!entry.motion().snapshot().equals(receipt.motion())
                 ||vitals.health()<=0||sleepingBed!=null||deathSettled||stockViewAudit!=null)return false;
-        return play.requestRegistryReload();
+        return play.canRequestRegistryReload();
+    }
+    boolean refreshStockRegistry(PreparedCohortService.Player receipt){
+        return canRefreshStockRegistry(receipt)&&play.requestRegistryReload();
     }
     private PlayRegistryResume.TicketedWorld stockRegistryWorld(){
         return new PlayRegistryResume.TicketedWorld(){

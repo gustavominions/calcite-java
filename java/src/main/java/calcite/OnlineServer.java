@@ -225,7 +225,7 @@ final class OnlineServer {
         try {
             if(holder!=null){
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
-                        localRegistryRefresh(options));
+                        localRegistryRefresh(options),localPluginReload(options));
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -295,9 +295,15 @@ final class OnlineServer {
         return 10;
     }
 
+    private static boolean localPluginReload(Options opts)throws IOException{
+        return opts.plugins.size()==1&&localRegistryBase(opts);
+    }
     private static boolean localRegistryRefresh(Options opts)throws IOException{
+        return opts.plugins.isEmpty()&&localRegistryBase(opts);
+    }
+    private static boolean localRegistryBase(Options opts)throws IOException{
         return opts.createSeed==null&&opts.createFlatSeed==null&&!opts.createFromProperties&&opts.recordReplay==null
-                &&opts.chatKeys==null&&opts.localPluginPack==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
+                &&opts.chatKeys==null&&opts.localPluginPack==null&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
                 &&InetAddress.getByName(opts.host).isLoopbackAddress();
     }
     private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
@@ -381,11 +387,25 @@ final class OnlineServer {
                 if(localPack!=null)localPack.bind(listener);
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 boolean localRefresh=holder!=null&&localRegistryRefresh(opts);
+                boolean localReload=holder!=null&&localPluginReload(opts);
                 var observer = new PreparedCohortService.AfterTick() {
-                    private boolean refreshRound;
-                    public boolean enablesSameStockRegistryRefresh(){return localRefresh;}
-                    public void beforeTick(long tick){refreshRound=localRefresh&&holder.takeRegistryRefresh();}
-                    public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound;}
+                    private boolean refreshRound,reloadRound,reloadProcessed;
+                    public boolean enablesSameStockRegistryRefresh(){return localRefresh||localReload;}
+                    public void beforeTick(long tick){
+                        refreshRound=localRefresh&&holder.takeRegistryRefresh();
+                        reloadRound=localReload&&holder.takePluginReload();reloadProcessed=false;
+                    }
+                    public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound||reloadRound;}
+                    public boolean requiresFullStockRegistryRoster(){return reloadRound;}
+                    public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
+                        if(!reloadRound)return true;
+                        reloadProcessed=true;
+                        String id=opts.plugins.keySet().iterator().next();
+                        var reloaded=plugins.reloadTrustedLocal(id);
+                        reloaded.failure().ifPresent(reason->System.err.println("Local plugin reload: "+reason));
+                        reloaded.replacement().ifPresent(version->System.out.println("Local plugin reloaded: "+version.id()+" "+version.version()));
+                        return reloaded.changed();
+                    }
                     private final calcite.runtime.StockFunctionCommands functionCommands =
                             functionsForDiagnostics;
                     public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
@@ -490,6 +510,7 @@ final class OnlineServer {
                                 System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
                             }
                         }
+                        if(reloadRound&&!reloadProcessed)System.err.println("Local plugin reload refused: the complete verified stock roster is not ready.");
                         if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
                         if(opts.localIdleSeconds>0){
                             if(registryPending||!players.isEmpty()||!listener.idle(false))idleCounting=false;

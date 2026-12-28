@@ -97,6 +97,26 @@ public final class CalciteV1Core implements AutoCloseable {
     private byte[] connectionWrite;
     private ArrayList<calcite.wire.ConfigurationPackets.CustomPayload> payloadSends;
     private int connectionWriteCost;
+    private CalciteV1GuestMailbox.Stage guestMail;
+    void bindGuestMail(CalciteV1GuestMailbox.Stage stage){guestMail=stage;}
+    void finishGuestMail(boolean accept){if(guestMail!=null){guestMail.finish(accept);guestMail=null;}}
+    private int guestMessage(int id,byte[] memory,long[] args){
+        if(guestMail==null)return CalciteV1.UNSUPPORTED;
+        String recipient;
+        long channel,ptr,len;
+        if(id==92){
+            if(args[0]!=0||args[1]!=0||args[5]!=0)return CalciteV1.UNSUPPORTED; // only the ordinary global instance
+            recipient=new String(pluginId,StandardCharsets.UTF_8);channel=args[2];ptr=args[3];len=args[4];
+        }else{
+            if(args[1]>64||!fits(memory,args[0],args[1]))return BAD_ARGUMENT;
+            try{recipient=decodeUtf8(memory,args[0],args[1]);}
+            catch(CharacterCodingException malformed){return BAD_UTF8;}
+            channel=args[2];ptr=args[3];len=args[4];
+        }
+        if(channel<0||channel>0xffff_ffffL||len>1_048_576||!fits(memory,ptr,len))return BAD_ARGUMENT;
+        if(len>CalciteV1GuestMailbox.MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
+        return guestMail.post(recipient,channel,len==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+len)));
+    }
     private CalciteV1ConnectionPosts connectionPosts;
     private ArrayList<CalciteV1ConnectionPosts.Post> deferredPosts;
     void bindConnectionPosts(CalciteV1ConnectionPosts posts){connectionPosts=posts;}
@@ -536,6 +556,7 @@ public final class CalciteV1Core implements AutoCloseable {
         int status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         if(readOnlySuggestion&&!suggestionRead(id))return CalciteV1.UNSUPPORTED;
+        if((id==92||id==93)&&guestMail==null)return CalciteV1.UNSUPPORTED;
         if ((id == 10 || id == 11 || id == 16 || id == 17) && clockRandom == null) return CalciteV1.UNSUPPORTED;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory) && hostServices == null) return CalciteV1.UNSUPPORTED;
         if (id == 196 && !(eventEdits instanceof EventClock) && hostServices == null) return CalciteV1.UNSUPPORTED;
@@ -554,8 +575,8 @@ public final class CalciteV1Core implements AutoCloseable {
         int arity = switch (id) {
             case 0, 1, 2, 9, 10, 11, 14, 16, 29, 68, 75, 91, 199, 200, 201 -> 1;
             case 76 -> 0;
-            case 8, 50, 55, 59, 60, 62, 73, 78, 79, 87, 109, 130, 156 -> 5;
-            case 61, 64, 72, 97, 99 -> 6;
+            case 8, 50, 55, 59, 60, 62, 73, 78, 79, 87, 93, 109, 130, 156 -> 5;
+            case 61, 64, 72, 92, 97, 99 -> 6;
             case 65 -> 7;
             case 58 -> 4;
             case 85, 86, 202 -> 7;
@@ -632,6 +653,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 83, 84, 171 -> permissionRecord(id, memory, args);
             case 85, 86, 87 -> sessionRecord(id, memory, args);
             case 90 -> scheduleTask(memory, args);
+            case 92,93 -> guestMessage(id,memory,args);
             case 97, 98, 99, 161 -> registryProvider(id, memory, args);
             case 91 -> {
                 var task = new CalciteV1.Handle(args[0]);

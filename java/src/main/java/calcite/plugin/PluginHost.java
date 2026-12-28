@@ -61,6 +61,7 @@ public final class PluginHost implements AutoCloseable {
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
     private PluginPermissions permissions = new PluginPermissions();
+    private List<PluginPermissions.Registration> expectedReloadPermissions;
     private ToIntFunction<UUID> operatorLevels = player -> -1;
     private PermissionProvider permissionProvider = (player, node) -> PermissionAnswer.DEFAULT;
     private final Map<Long, Task> tasks = new HashMap<>();
@@ -424,6 +425,32 @@ public final class PluginHost implements AutoCloseable {
             catch (IOException e) { first = add(first, e); }
         }
         if (first != null) throw first;
+    }
+
+    public record LocalReload(boolean changed,Optional<PluginInfo> replacement,Optional<String> failure){}
+    /** One explicit local operator JAR, already loaded by this host, no dependency
+     * graph or new capabilities. Failed activation retires the old instance and
+     * leaves the plugin disabled; callers must still refresh their listeners. */
+    public synchronized LocalReload reloadTrustedLocal(String id) {
+        requireOpen();
+        var old=plugins.get(id);
+        if(plugins.size()!=1||old==null||!old.enabled||!old.descriptor.requires.isEmpty())
+            return new LocalReload(false,Optional.empty(),Optional.of("one enabled standalone trusted Java plugin required"));
+        Descriptor next;
+        try{
+            next=readDescriptor(old.descriptor.jar);
+            if(!next.id.equals(old.descriptor.id)||!next.capabilities.equals(old.descriptor.capabilities)
+                    ||!next.requires.equals(old.descriptor.requires))
+                throw new IOException("replacement changes trusted identity, capabilities or dependencies");
+        }catch(IOException failure){return new LocalReload(false,Optional.empty(),Optional.of(failure.toString()));}
+        var expected=permissions.registered();
+        try{
+            unload(id,false);
+            expectedReloadPermissions=expected;
+            return new LocalReload(true,Optional.of(load(next)),Optional.empty());
+        }catch(IOException|RuntimeException failure){
+            return new LocalReload(true,Optional.empty(),Optional.of(failure.toString()));
+        }finally{expectedReloadPermissions=null;}
     }
 
     /** Unload a running plugin at a server phase boundary. Dependents are removed first when cascading. */
@@ -799,6 +826,9 @@ public final class PluginHost implements AutoCloseable {
         }
 
         private void commit() {
+            if(phase==Phase.LOAD&&expectedReloadPermissions!=null
+                    &&!expectedReloadPermissions.equals((stagedPermissions==null?permissions:stagedPermissions).registered()))
+                throw new IllegalStateException("trusted local reload changes permission registrations");
             owner.data.apply(writes);
             if (stagedPermissions != null) permissions = stagedPermissions;
             for (long id : removedTasks) {

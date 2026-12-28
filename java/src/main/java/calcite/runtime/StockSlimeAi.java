@@ -2,33 +2,86 @@ package calcite.runtime;
 
 import calcite.game.AuthoritativeMovement;
 import calcite.game.Vec3;
+import calcite.game.TableAtan2;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Predicate;
 import calcite.wire.PlaySoundPackets;
 import calcite.world.ChunkPos;
 import calcite.world.WorldgenRandom.Legacy;
 
-/** The unmodified stock cube goals and move control; a held neutral floor, no pursuit, fluid or riders. */
+/** The unmodified stock cube goals and move control; a held neutral floor, ordinary player pursuit without contact, fluid or riders. */
 final class StockSlimeAi {
     private float direction,distance;
     private float nextStep=1F;
     private int directionWait,jumpWait,jumpCooldown;
+    private float randomWay;
+    private UUID target;
+    private int unseen,attackLeft;
+    private boolean aggressive;
     StockSlimeAi(float constructorYaw){direction=180F*constructorYaw/3.1415927F;}
     record Turn(float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
-                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step){}
+                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target){}
     Turn step(int id,int ticks,int size,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
-              boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner){
+              boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner,
+              Map<UUID,LiveResidentMobs.Player> players,Predicate<UUID> permitted,
+              double followRange,Predicate<Vec3> isolated){
         // Speculate on a private copy. Never consume RNG or a control timer for a refused world read.
         Legacy r=Legacy.fromState(body.snapshot());
         int dir=directionWait,delay=jumpWait,cool=Math.max(0,jumpCooldown-1);
-        float way=direction;
+        float way=direction,randomDir=randomWay;
+        UUID chosen=target;int lost=unseen,tired=attackLeft;boolean rush=aggressive;
         // Slimes have no ambient sound: only the interval draw can affect their body stream.
         r.nextInt(1000);
         boolean full=ticks<=1||((ticks+id)&1)==0;
         float speed=0F,forward=0F;
         boolean wantsJump=false;
         ResidentIdleAmbient.Sound hopSound=null,stepSound=null;
+        var eye=new Vec3(at.x(),at.y()+.325F*size,at.z());
         if(full){
-            r.nextInt(5);r.nextInt(5);  // nearest player; nearest iron golem
-            if(ground&&--dir<=0){dir=(40+r.nextInt(60)+1)/2;way=(float)r.nextInt(360);}
+            // TargetGoal stop -> start. Keep its acquired target even if the
+            // scan's vertical acquisition gate or visibility multiplier changes.
+            if(chosen!=null){
+                var p=players.get(chosen);
+                if(p==null||!permitted.test(chosen)||squared(at,p.position())>followRange*followRange)chosen=null;
+                else{
+                    Boolean seen=visible(world,eye,p);
+                    if(seen==null)return null;
+                    if(seen)lost=0;else if(++lost>30)chosen=null;
+                }
+            }
+            if(chosen==null){
+                if(r.nextInt(5)==0){
+                    double best=Double.POSITIVE_INFINITY;
+                    for(var e:players.entrySet()){
+                        var p=e.getValue();double within=Math.max(2,followRange*p.sight().slime());
+                        if(!permitted.test(e.getKey())||Math.abs(p.position().y()-at.y())>4
+                                ||squared(at,p.position())>within*within)continue;
+                        double score=squared(eye,p.position());if(score>=best)continue;
+                        Boolean see=visible(world,eye,p);if(see==null)return null;
+                        if(see){best=score;chosen=e.getKey();}
+                    }
+                    if(chosen!=null)lost=0;
+                }
+                if(chosen==null)r.nextInt(5); // no held iron golem candidates in this cut
+            }
+            if(tired>0&&(chosen==null||--tired==0))tired=0;
+            if(chosen!=null&&tired==0)tired=150;
+            if(chosen==null&&ground){
+                if(--dir<=0){dir=(40+r.nextInt(60)+1)/2;randomDir=(float)r.nextInt(360);}
+                way=randomDir;rush=false;
+            }
+        }
+        // CubeAttack runs on BOTH full and reduced goal passes. A removed
+        // target on a reduced pass doesn't perform TargetGoal cleanup yet.
+        if(tired>0){
+            var p=players.get(chosen);
+            if(p!=null){
+                double x=p.position().x()-at.x(),z=p.position().z()-at.z();
+                float wanted=(float)(TableAtan2.angle(z,x)*57.2957763671875)-90F;
+                yaw=turn(yaw,wanted,10F);
+            }
+            way=yaw;rush=size>1;
         }
         float diff=(way-yaw)%360F;
         if(diff>=180F)diff-=360F;if(diff< -180F)diff+=360F;
@@ -38,7 +91,7 @@ final class StockSlimeAi {
             speed=forward=.2F+.1F*size;
             if(ground){
                 if(delay--<=0){
-                    delay=10+r.nextInt(20);wantsJump=true;
+                    delay=10+r.nextInt(20);if(rush)delay/=3;wantsJump=true;
                     float pitch=((r.nextFloat()-r.nextFloat())*.2F+1F)*(size==1?1.4F:.8F);
                     if(!silent)hopSound=sound(size==1?"entity.slime.jump_small":"entity.slime.jump",at,.4F*size,pitch);
                 }else speed=forward=0F;
@@ -57,7 +110,7 @@ final class StockSlimeAi {
         if(move==null&&!ground)move=world.simpleDryAir(at,.52F*size,.52F*size,want);
         if(move==null)return null;
         var to=move.position();
-        if(!ChunkPos.containing(at.x(),at.z()).equals(ChunkPos.containing(to.x(),to.z())))return null;
+        if(!ChunkPos.containing(at.x(),at.z()).equals(ChunkPos.containing(to.x(),to.z()))||!isolated.test(to))return null;
         boolean on=move.onGround();double actual=to.y()-at.y();
         double down=fall+(actual<0?-actual:0);
         if(down>2.75)return null; // unusual damaging descent needs the full hurt owner
@@ -76,8 +129,20 @@ final class StockSlimeAi {
         float grip=(ground?.6F:1F)*.91F;
         var after=new Vec3(vx*(double)grip,((on?0:vy)-.08)*(double).98F,vz*(double)grip);
         body.restore(r.snapshot());direction=way;directionWait=dir;jumpWait=delay;jumpCooldown=cool;
-        distance=moved;nextStep=step;
-        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound);
+        distance=moved;nextStep=step;randomWay=randomDir;target=chosen;unseen=lost;attackLeft=tired;aggressive=rush;
+        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,chosen);
+    }
+    private static float turn(float a,float b,float limit){
+        float d=(b-a)%360F;
+        if(d>=180F)d-=360F;if(d< -180F)d+=360F;
+        return a+Math.clamp(d,-limit,limit);
+    }
+    private static double squared(Vec3 a,Vec3 b){
+        double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();return x*x+y*y+z*z;
+    }
+    private static Boolean visible(LiveItemEntities.World world,Vec3 eye,LiveResidentMobs.Player player){
+        var p=player.position();
+        return world.stockSlimeSight(eye,new Vec3(p.x(),p.y()+player.eyes(),p.z()));
     }
     private static double snap(double n){return Math.abs(n)<.003?0:n;}
     private static ResidentIdleAmbient.Sound sound(String name,Vec3 at,float volume,float pitch){

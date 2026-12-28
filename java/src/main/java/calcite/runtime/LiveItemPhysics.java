@@ -12,6 +12,7 @@ import calcite.world.ChunkPos;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** Loose-item collision and fluid observations from the ticketed dimension. */
@@ -1208,6 +1209,24 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // bell reaction needs the exact same live first block hit and receipt.
         if(bell&&(!hit.equals(traceProjectile(from,to))||!bellProjectileCandidate(hit)))return;
         blockImpacts.snowballBlockHit(hit,bell);
+    }
+    @Override public Boolean stockSlimeSight(Vec3 from,Vec3 to){
+        // Same held collider ray owner. Restrict the witness to actual neutral
+        // air/full cubes; no projected custom shapes or unloaded-column clip.
+        final boolean[] known={true};
+        var hit=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){
+                if(!residentSearchAccessible(new ChunkPos(pos.x()>>4,pos.z()>>4))){known[0]=false;return List.of();}
+                var state=level.block(pos);
+                if(state.isEmpty()){known[0]=false;return List.of();}
+                int id=state.getAsInt();if(id==0)return List.of();
+                String name=registry.commandText(id);
+                if(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
+                        ||name.equals("minecraft:grass_block[snowy=false]"))return List.of(new Aabb(0,0,0,1,1,1));
+                known[0]=false;return List.of();
+            }
+        },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+        return known[0]?hit.missed():null;
     }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){

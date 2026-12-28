@@ -33,7 +33,7 @@ final class LocalServerHolder {
         private final String nonce;
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
-        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean();
+        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean();
         private volatile boolean localSleep;
         private boolean confirmedSleep;
         private Thread console;
@@ -72,13 +72,14 @@ final class LocalServerHolder {
         boolean stopRequested(){return stopped.get();}
         /** Only the held child reads local stdin. No command dispatcher or guest ABI
          * is involved; a restart is accepted later on the actual owner boundary. */
-        void openConsole(InputStream input,boolean canRestart){openConsole(input,canRestart,false);}
-        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh){
+        void openConsole(InputStream input,boolean canRestart){openConsole(input,canRestart,false,false);}
+        void openConsole(InputStream input,boolean canRestart,boolean canRefresh){openConsole(input,canRestart,canRefresh,false);}
+        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){
             if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
             Objects.requireNonNull(input);
-            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh));
+            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload));
         }
-        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh){
+        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){
             byte[] line=new byte[64];
             int length=0;
             boolean over=false;
@@ -96,10 +97,13 @@ final class LocalServerHolder {
                             if(command.equals("restart")){
                                 if(canRestart&&!stopped.get())consoleRestart.set(true);
                                 else if(!canRestart)System.err.println("Local restart unavailable with one-shot world creation or recording; stop and start again.");
+                            }else if(command.equals("reload-plugin")){
+                                if(canReload&&!stopped.get())consolePluginReload.set(true);
+                                else System.err.println("Local trusted standalone Java plugin reload unavailable.");
                             }else if(command.equals("refresh-registry")){
                                 if(canRefresh&&!stopped.get())consoleRegistryRefresh.set(true);
                                 else System.err.println("Local stock registry refresh is unavailable on this server.");
-                            }else if(!command.isEmpty())System.err.println(canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
+                            }else if(!command.isEmpty())System.err.println(canReload?"Only stop, restart and reload-plugin are supported by the local holder console.":canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
                         }
                         length=0;over=false;
                     }else if(length<line.length)line[length++]=(byte)b;
@@ -113,7 +117,7 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleRegistryRefresh.set(false);
+            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
@@ -127,6 +131,7 @@ final class LocalServerHolder {
             }
         }
         /** Same-stock refresh is an explicit local console request, never a network command. */
+        boolean takePluginReload(){return !stopped.get()&&consolePluginReload.getAndSet(false);}
         boolean takeRegistryRefresh(){return !stopped.get()&&consoleRegistryRefresh.getAndSet(false);}
         /** Called only by the actual owner at an accepted tick boundary. */
         boolean acceptConsole(){return acceptConsole(false);}

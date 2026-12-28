@@ -139,6 +139,8 @@ public final class LiveItemEntities {
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
+        /** Null means this ray cannot be resolved by the held stock cut. */
+        default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}

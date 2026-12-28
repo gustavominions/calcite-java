@@ -121,6 +121,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private final Services services;
     private State state = State.NEW;
     private CalciteV1ConnectionPosts connectionPosts;
+    private CalciteV1GuestMailbox guestMail;
+    void bindGuestMail(CalciteV1GuestMailbox mail){require(State.NEW);guestMail=Objects.requireNonNull(mail);}
     public void bindConnectionPosts(CalciteV1ConnectionPosts posts){require(State.NEW);connectionPosts=Objects.requireNonNull(posts);}
     private byte[] targets = EMPTY;
     private CalciteV1EventRegistration.Plan plan;
@@ -722,6 +724,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             core.bindManagedCallStart(beganNanos);
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
+            if(scope!=CalciteV1.Scope.NET&&phase==Phase.CALL&&guestMail!=null)core.bindGuestMail(guestMail.stage(plugin));
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);
@@ -756,6 +759,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if (blocks != null) blocks.finish(status >= 0);
             if (hostLoan != null) hostLoan.finish(status >= 0);
             core.finishConnectionState(status >= 0);
+            core.finishGuestMail(status >= 0);
             return result;
         } catch (RuntimeException | Error stopped) {
             retire();

@@ -33,6 +33,13 @@ public final class LiveChunkLighting {
     private final Set<ChunkPos> awaitingLight = new java.util.LinkedHashSet<>();
     private final Set<ChunkPos> relit = new HashSet<>();
     private final WorldLighting lighting;
+    private java.util.function.ToLongFunction<ChunkPos> sourceOwners;
+    private java.util.concurrent.Executor sourceWorkers=java.util.concurrent.ForkJoinPool.commonPool();
+
+    /** Only the owner calls the published layout classifier; workers see private palette cuts. */
+    public void publishSourceOwners(java.util.function.ToLongFunction<ChunkPos> owners,java.util.concurrent.Executor workers){
+        check();sourceOwners=owners;sourceWorkers=Objects.requireNonNull(workers);
+    }
     private final LightUpdateBatch batch;
     private final Map<ChunkPos, Set<Integer>> lightSections = new HashMap<>();
     private final Map<ChunkPos, Set<Integer>> blockSections = new HashMap<>();
@@ -93,13 +100,17 @@ public final class LiveChunkLighting {
                     || column.block().size() != dimension.sections() + 2
                     || dimension.hasSky() && column.sky().size() != dimension.sections() + 2)
                 throw new IllegalArgumentException("duplicate or incompatible light column");
-            if (dimension.hasSky()) {
-                var source = new SkyLightSources(column.world(), LightStates.vanilla26_4_1());
-                source.fillFrom();
-                preparedSources.put(at, source);
-            }
             arrivals.add(new WorldLighting.Arrival(at, admission.savedLit(), column.block(),
                     dimension.hasSky() ? column.sky() : List.of()));
+        }
+        if(dimension.hasSky()){
+            var proposed=prepareSkySources(group);
+            for(var admission:group){
+                var column=admission.column();var ready=proposed.get(column.position());
+                var source=new SkyLightSources(column.world(),LightStates.vanilla26_4_1());
+                if(ready==null||!source.install(ready))source.fillFrom();
+                preparedSources.put(column.position(),source);
+            }
         }
         for (var admission : group) {
             var column = admission.column();
@@ -110,6 +121,39 @@ public final class LiveChunkLighting {
         initialized.addAll(positions);
         for (var admission : group)
             if (!admission.savedLit()) awaitingLight.add(admission.column().position());
+    }
+
+    private record SourceJob(ChunkPos column,WorldChunk.SkySourceCut cut){}
+    private Map<ChunkPos,SkyLightSources.Prepared> prepareSkySources(List<Admission> group){
+        if(sourceOwners==null||Runtime.getRuntime().availableProcessors()<2||group.size()<4||group.size()>64)return Map.of();
+        var byOwner=new TreeMap<Long,List<Admission>>();
+        for(var arrival:group)byOwner.computeIfAbsent(sourceOwners.applyAsLong(arrival.column.position()),k->new ArrayList<>()).add(arrival);
+        int count=Math.min(group.size(),Math.min(8,Runtime.getRuntime().availableProcessors()));
+        var lanes=new ArrayList<ArrayList<SourceJob>>(count);
+        for(int i=0;i<count;i++)lanes.add(new ArrayList<>());
+        int n=0;
+        // Even one region's independent arrival palettes have no cross-column
+        // dependency; only the subsequent propagation may change neighboring light.
+        for(var owned:byOwner.values())for(var arrival:owned){
+            var column=arrival.column;
+            lanes.get(n++%count).add(new SourceJob(column.position(),column.world().skySourceCut()));
+        }
+        var states=LightStates.vanilla26_4_1();
+        var jobs=new ArrayList<java.util.concurrent.CompletableFuture<Map<ChunkPos,SkyLightSources.Prepared>>>(count);
+        for(var lane:lanes){
+            var cut=List.copyOf(lane);
+            jobs.add(java.util.concurrent.CompletableFuture.supplyAsync(()->{
+                var result=new HashMap<ChunkPos,SkyLightSources.Prepared>();
+                for(var job:cut)result.put(job.column,SkyLightSources.prepare(job.cut,states));
+                return result;
+            },sourceWorkers));
+        }
+        java.util.concurrent.CompletableFuture.allOf(jobs.toArray(java.util.concurrent.CompletableFuture[]::new)).join();
+        var result=new HashMap<ChunkPos,SkyLightSources.Prepared>();
+        for(var job:jobs)job.join().forEach((at,source)->{
+            if(result.putIfAbsent(at,source)!=null)throw new IllegalStateException("duplicate light-source receipt");
+        });
+        return result;
     }
 
     /** Whether this admitted column still needs its source propagation step. */

@@ -1266,6 +1266,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();return storage.savedStarts(at);
     }
 
+    void publishLightRegionCut(RegionLayout.Snapshot layout,int dimension){
+        check();lighting.publishSourceOwners(layout.playersApart(dimension)?at->layout.owner(dimension,at.x(),at.z()):null,
+                java.util.concurrent.ForkJoinPool.commonPool());
+    }
     LiveChunkLighting lighting(){check();drainInhabitedUnchecked();return lighting;}
 
     private void collectLighting() throws IOException {

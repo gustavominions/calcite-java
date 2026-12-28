@@ -1,0 +1,70 @@
+package calcite.plugin;
+
+import java.util.*;
+import java.util.function.*;
+
+/** Bounded actual cohort-global guest Post owner. Only the existing admitted module can stage a
+ * message; no new grant, backend, handle or network service is introduced. */
+final class CalciteV1GuestMailbox {
+    static final int MAX_PAYLOAD=65_536; // existing endpoint admission limit
+    private static final int RETAINED=1024, RETAINED_BYTES=8*1024*1024;
+    private static final int FRESH=2*RETAINED, FRESH_BYTES=2*RETAINED_BYTES;
+    private static final long SOFT_MAIL_NS=9_000_000;
+    record Message(String sender,String recipient,long channel,byte[] payload){}
+    private final Supplier<List<String>> order;
+    private final Predicate<String> live;
+    private final LongSupplier clock;
+    private final Map<String,ArrayDeque<Message>> fresh=new LinkedHashMap<>();
+    private ArrayDeque<Message> late=new ArrayDeque<>();
+    private int freshCount,freshBytes,lateBytes;
+    private boolean warned;
+    CalciteV1GuestMailbox(Supplier<List<String>> order,Predicate<String> live,LongSupplier clock){
+        this.order=Objects.requireNonNull(order);this.live=Objects.requireNonNull(live);this.clock=Objects.requireNonNull(clock);
+    }
+    final class Stage {
+        private final String sender;
+        private final List<Message> messages=new ArrayList<>();
+        private int bytes;
+        Stage(String sender){this.sender=sender;}
+        int post(String recipient,long channel,byte[] payload){
+            if(!live.test(sender)||!live.test(recipient))return -9; // not_found
+            if(payload.length>MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
+            if(messages.size()>=FRESH-freshCount||payload.length>FRESH_BYTES-freshBytes-bytes)return -15;
+            messages.add(new Message(sender,recipient,channel,payload));bytes+=payload.length;
+            return CalciteV1.OK;
+        }
+        void finish(boolean accept){
+            if(accept&&!messages.isEmpty()){
+                fresh.computeIfAbsent(sender,ignored->new ArrayDeque<>()).addAll(messages);
+                freshCount+=messages.size();freshBytes+=bytes;
+            }
+            messages.clear();bytes=0;
+        }
+    }
+    Stage stage(String sender){return new Stage(sender);}
+    void drain(Consumer<Message> deliver){
+        var current=order.get();
+        var queued=late;late=new ArrayDeque<>();lateBytes=0;
+        // Native puts retained messages ahead of newly accepted posts, then sends in owner ID order.
+        for(var sender:current){var rows=fresh.get(sender);if(rows!=null)queued.addAll(rows);}
+        fresh.clear();freshCount=freshBytes=0;
+        var spent=new HashMap<String,Long>();
+        for(var message:queued){
+            if(!live.test(message.sender())||!live.test(message.recipient()))continue;
+            if(spent.getOrDefault(message.recipient(),0L)>=SOFT_MAIL_NS){
+                if(late.size()<RETAINED&&message.payload().length<=RETAINED_BYTES-lateBytes){
+                    late.addLast(message);lateBytes+=message.payload().length;
+                }else if(!warned){
+                    warned=true;System.err.println("guest messages dropped: too many wait for the next tick");
+                }
+                continue;
+            }
+            long began=clock.getAsLong();
+            deliver.accept(message);
+            long delta=Math.max(0,clock.getAsLong()-began);
+            spent.merge(message.recipient(),delta,Long::sum);
+        }
+        if(late.isEmpty())warned=false;
+    }
+    void clear(){fresh.clear();late.clear();freshCount=freshBytes=lateBytes=0;warned=false;}
+}

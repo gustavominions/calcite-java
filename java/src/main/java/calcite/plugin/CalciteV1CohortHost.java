@@ -54,6 +54,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final CalciteV1EndpointSession.Services services;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final CalciteV1ConnectionPosts connectionPosts;
+    private final CalciteV1GuestMailbox guestMail;
     private final CalciteV1InventoryClick.SnapshotSequence inventorySnapshots=new CalciteV1InventoryClick.SnapshotSequence(0);
     private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
@@ -63,6 +64,12 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     /** The caller owns the services and must use them on this thread. */
     public CalciteV1CohortHost(CalciteV1EndpointSession.Services services){this(services,null);}
     public CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
+        this(services,sink,System::nanoTime);
+    }
+    /** Existing owner only. Controlled clock for native mailbox fixture, not a guest setting. */
+    CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink,
+                        java.util.function.LongSupplier clock){
+        guestMail=new CalciteV1GuestMailbox(()->List.copyOf(plugins.keySet()),plugins::containsKey,clock);
         connectionPosts=new calcite.plugin.CalciteV1ConnectionPosts(()->channels,sink);
         this.services = Objects.requireNonNull(services);
     }
@@ -81,6 +88,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             module = CalciteV1ModuleSession.open(id, granted, features, factory,
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of(),channels), services);
             module.session().bindConnectionPosts(connectionPosts);
+            module.session().bindGuestMail(guestMail);
             var result = module.session().load(tick);
             now = tick;
             if (result.status() >= 0) {
@@ -124,6 +132,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             tickOpen = true;
             connectionPosts.drain(plugins::containsKey);
             var deliveries = new ArrayList<Delivery>();
+            guestMail.drain(message->deliveries.add(call(message.recipient(),3,message.channel(),message.payload(),tick)));
             byte[] frame = tickFrame(gameTime);
             deliveries.addAll(dispatch(TICK_START, frame, tick));
             for (long id : services.tasks().ready(tick)) {
@@ -947,7 +956,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
                 }
             }
             return List.copyOf(results);
-        } finally { connectionPosts.clear(); busy = false; closed = true; }
+        } finally { connectionPosts.clear(); guestMail.clear(); busy = false; closed = true; }
     }
 
     private static Delivery delivery(String plugin, int kind, long target, CalciteV1EndpointSession.Result result) {

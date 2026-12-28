@@ -76,6 +76,7 @@ public final class SavedWorldStart implements AutoCloseable {
     // contain at most one resident checkpoint and one later departing family.
     private final Map<UUID,ArrayList<PendingPlayerSave>> pendingPlayerSaves=new HashMap<>();
     private long pendingPlayerSequence;
+    private final Map<UUID,PendingReconnect> pendingReconnects=new HashMap<>();
     private final Set<UUID> failedPlayerMigrations=new HashSet<>();
     private final Set<UUID> failedPlayerSessions=new HashSet<>();
     private static final int MAX_PLAYER_SESSIONS=4096;
@@ -3502,6 +3503,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IOException("verified player session or pose write is still in progress");
             if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
             var session=new PlayerSession(verified,editing,orbSection);
+            pendingReconnects.remove(id); // any earlier candidate can never outlive this new reservation
             playerSessions.put(id,session);
             return session;
         }
@@ -3547,7 +3549,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final String statistics;
         private final byte[] advancements;
         private final long sequence,tick;
-        private boolean writing; // playerSessions monitor
+        private boolean writing,durable; // playerSessions monitor; durable only after exact terminal write
         private PendingPlayerSave(PlayerSession owner,java.util.concurrent.ExecutorService lane,
                 PlayerCheckpoint checkpoint,PlayerPoseWrite departure,String statistics,byte[] advancements,long sequence){
             this.owner=owner;this.lane=lane;this.checkpoint=checkpoint;this.departure=departure;
@@ -3610,6 +3612,83 @@ public final class SavedWorldStart implements AutoCloseable {
                     Optional.of(PlayerProgressFiles.readPendingAdvancements(family.advancements));
             requireCurrent();
             return new PendingDepartureDocuments(family.sequence,family.tick,data,statistics,advancements);
+        }
+    }
+
+    /** A verified next connection may decode the predecessor's immutable full family
+     * while its writer is pending, without taking the UUID or the world I/O monitor.
+     * It cannot admit PLAY before the exact prior physical save has succeeded. */
+    public Optional<PendingReconnect> capturePendingReconnect(
+            calcite.wire.LoginConfigurationSession.VerifiedPreparation verified)throws IOException{
+        return capturePendingReconnect(Objects.requireNonNull(verified).result());
+    }
+
+    Optional<PendingReconnect> capturePendingReconnect(Result candidate)throws IOException{
+        UUID id=Objects.requireNonNull(candidate).profile().id();
+        PendingPlayerSave family;
+        synchronized(playerSessions){
+            var queued=pendingPlayerSaves.get(id);
+            if(queued==null||queued.isEmpty()||pendingReconnects.containsKey(id)
+                    ||failedPlayerSessions.contains(id)||failedPlayerMigrations.contains(id))return Optional.empty();
+            active();requireKnownSave();
+            family=queued.getLast();
+            if(family.owner.verified==candidate||family.departure==null||family.statistics==null||family.advancements==null)
+                return Optional.empty();
+        }
+        var reader=new PendingDepartureRead(family);
+        PendingDepartureDocuments docs;
+        try{docs=reader.read();}
+        catch(IOException racedOrInvalid){return Optional.empty();} // ordinary path retains all writer/failure fences
+        synchronized(playerSessions){
+            try{reader.requireCurrent();}
+            catch(IOException raced){return Optional.empty();}
+            if(pendingReconnects.containsKey(id))return Optional.empty();
+            var handoff=new PendingReconnect(candidate,family,docs);
+            pendingReconnects.put(id,handoff);
+            return Optional.of(handoff);
+        }
+    }
+
+    public final class PendingReconnect implements AutoCloseable {
+        private final Result candidate;
+        private final PendingPlayerSave family;
+        private final PendingDepartureDocuments documents;
+        private PendingReconnect(Result candidate,PendingPlayerSave family,PendingDepartureDocuments documents){
+            this.candidate=candidate;this.family=family;this.documents=documents;
+        }
+        long generation(){return family.sequence;}
+        private void requireNext(Result verified)throws IOException{
+            // caller holds the reservation monitor; a new normal reservation also
+            // invalidates this one-use receipt, even if it subsequently leaves.
+            UUID id=candidate.profile().id();
+            active();requireKnownSave();
+            if(verified!=candidate||pendingReconnects.get(id)!=this||!family.durable
+                    ||playerSessions.containsKey(id)||pendingPlayerSaves.containsKey(id)
+                    ||failedPlayerSessions.contains(id)||failedPlayerMigrations.contains(id))
+                throw new IOException("pending reconnect has no durable predecessor or is stale");
+        }
+        public PlayerSession reserveAfterWrite(calcite.wire.LoginConfigurationSession.VerifiedPreparation verified)throws IOException{
+            return reserveAfterWrite(Objects.requireNonNull(verified).result());
+        }
+        PlayerSession reserveAfterWrite(Result verified)throws IOException{
+            UUID id=candidate.profile().id();
+            synchronized(SavedWorldStart.this){
+                synchronized(playerSessions){requireNext(verified);}
+                var saved=players.load(id).orElseThrow(()->new IOException("departing player is missing after handoff"));
+                var stats=WorldTimeFiles.Image.capture(directory("players/stats",true).resolve(id+".json"));
+                var progress=WorldTimeFiles.Image.capture(directory("players/advancements",true).resolve(id+".json"));
+                if(saved.from()!=PlayerSaveFiles.From.CURRENT||!saved.data().equals(documents.data())
+                        ||!Arrays.equals(stats.bytes(),family.statistics.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        ||!Arrays.equals(progress.bytes(),family.advancements))
+                    throw new IOException("departing player family differs after handoff");
+                synchronized(playerSessions){
+                    requireNext(verified);
+                    return reservePlayer(verified); // original admission checks, one live reservation only
+                }
+            }
+        }
+        @Override public void close(){
+            synchronized(playerSessions){pendingReconnects.remove(candidate.profile().id(),this);}
         }
     }
 
@@ -4013,6 +4092,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw failure;
                 }finally{
                     synchronized(playerSessions){
+                        family.durable=saved;
                         retirePendingPlayer(family);
                         if(saved){phase.set(PlayerSessionPhase.RELEASED);remove();}
                     }

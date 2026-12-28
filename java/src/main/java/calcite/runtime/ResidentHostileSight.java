@@ -9,7 +9,7 @@ import calcite.wire.ScalarItemStacks.Stack;
 import java.io.IOException;
 import java.util.*;
 
-record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){
+record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt,double slime){
     record TemptVisibility(double cow,double mooshroom,double pig,double sheep,double chicken){
         static final TemptVisibility PLAIN=new TemptVisibility(1,1,1,1,1);
         double toward(String species){return switch(species){
@@ -18,9 +18,10 @@ record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){
             default->1;
         };}
     }
-    ResidentHostileSight(double zombie,double blaze){this(zombie,blaze,TemptVisibility.PLAIN);}
+    ResidentHostileSight(double zombie,double blaze){this(zombie,blaze,TemptVisibility.PLAIN,1);}
+    ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){this(zombie,blaze,tempt,1);}
     static final ResidentHostileSight PLAIN=new ResidentHostileSight(1,1);
-    private static final List<String> TEMPT_TYPES=List.of("minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken");
+    private static final List<String> TEMPT_TYPES=List.of("minecraft:slime","minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken");
     record Masks(Set<String> zombie,Set<String> blaze,Map<String,Set<String>> ordinary){
         Masks(Set<String> zombie,Set<String> blaze){this(zombie,blaze,Map.of());}
         static Masks read(PinnedVanillaRegistrySnapshot registry)throws IOException{
@@ -46,7 +47,7 @@ record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){
             if(equipment.containsKey(slot))armor++;
         double base=shift?.8:1;
         if(invisible)base*=.7*Math.max(.1F,armor/4F);
-        double z=base,b=base,cow=base,mooshroom=base,pig=base,sheep=base,chicken=base;
+        double z=base,b=base,slime=base,cow=base,mooshroom=base,pig=base,sheep=base,chicken=base;
         var items=ScalarItemStacks.builtin();
         for(var slot:Equipment.values()){
             var stack=equipment.get(slot);if(stack==null)continue;
@@ -56,6 +57,7 @@ record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){
             var ref=v.entities();
             if(ref.tag()!=null?masks.zombie().contains(ref.tag()):ref.names().contains("minecraft:zombie"))z*=v.amount();
             if(ref.tag()!=null?masks.blaze().contains(ref.tag()):ref.names().contains("minecraft:blaze"))b*=v.amount();
+            if(affects(ref,masks,"minecraft:slime"))slime*=v.amount();
             if(affects(ref,masks,"minecraft:cow"))cow*=v.amount();
             if(affects(ref,masks,"minecraft:mooshroom"))mooshroom*=v.amount();
             if(affects(ref,masks,"minecraft:pig"))pig*=v.amount();
@@ -64,7 +66,7 @@ record ResidentHostileSight(double zombie,double blaze,TemptVisibility tempt){
         }
         return new ResidentHostileSight(Math.clamp(z,0,10),Math.clamp(b,0,10),
                 new TemptVisibility(Math.clamp(cow,0,10),Math.clamp(mooshroom,0,10),
-                Math.clamp(pig,0,10),Math.clamp(sheep,0,10),Math.clamp(chicken,0,10)));
+                Math.clamp(pig,0,10),Math.clamp(sheep,0,10),Math.clamp(chicken,0,10)),Math.clamp(slime,0,10));
     }
     private static boolean affects(StockItemUseData.References ref,Masks masks,String species){
         return ref.tag()!=null?masks.ordinary().getOrDefault(species,Set.of()).contains(ref.tag()):ref.names().contains(species);
