@@ -26,18 +26,18 @@ final class LiveMobDamage {
         // Native pickup's cube contact is on the PLAYER turn, not a periodic
         // goal attack queued during the mob's tick. The isolated stock cut
         // has no item/orb/projectile or unrelated mob post-attack effects.
-        LiveResidentMobs.Attack contact=null;
+        List<LiveResidentMobs.Attack> contacts=List.of();
         if(difficulty!=0&&canDie&&before.loaded()&&!before.awaitingTeleport()&&before.profile().body().alive()
                 &&vitals.health()>0&&!before.profile().posture().sleeping()&&!before.profile().posture().riding()
                 &&!items.listensForPlayerDamage()&&!blockingItem(inventory)&&plainVictim(inventory))
-            contact=items.stockSlimeContact(playerId,entity,before);
+            contacts=items.stockSlimeContacts(playerId,entity,before);
         var events=items.mobAttacks();
-        if(contact!=null){
-            var together=new ArrayList<LiveResidentMobs.Attack>(events.size()+1);
-            together.addAll(events);together.add(contact);events=together;
+        if(!contacts.isEmpty()){
+            var together=new ArrayList<LiveResidentMobs.Attack>(events.size()+contacts.size());
+            together.addAll(events);together.addAll(contacts);events=together;
         }
         for(var e:events){
-            boolean touch=e==contact;
+            boolean touch=e.serial()==0;
             if(!touch){if(e.serial()<=last)continue;last=e.serial();}
             var p=motion.snapshot();var mode=p.profile().mode();
             if(!e.target().equals(playerId)||difficulty==0||!p.loaded()||p.awaitingTeleport()

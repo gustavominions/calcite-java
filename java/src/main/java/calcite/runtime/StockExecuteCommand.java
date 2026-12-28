@@ -12,6 +12,8 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -270,13 +272,15 @@ public final class StockExecuteCommand {
     // The native item fast count and owned stock living type/tag
     // cases are narrowly read-only. Not an executor/position/slot target,
     // and not a generic entity selector. No distance, NBT or predicates.
-    private record PlainResidentCount(String family,int limit,List<String> tags){}
+    private static final Set<String> RESIDENT_SPATIAL=Set.of("x","y","z","dx","dy","dz","distance");
+    private record PlainResidentCount(String family,int limit,List<String> tags,Map<String,String> spatial){}
     private static Optional<PlainResidentCount> plainResidentCount(String token){
         if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
         String family=null;
         boolean limited=false;
         int limit=Integer.MAX_VALUE;
         var tags=new ArrayList<String>();
+        var spatial=new LinkedHashMap<String,String>();
         for(var part:token.substring(3,token.length()-1).split(",",-1)){
             var field=part.split("=",-1);
             if(field.length!=2)return Optional.empty();
@@ -291,10 +295,12 @@ public final class StockExecuteCommand {
                 if(limit<=0)return Optional.empty();
                 limited=true;
             }else if(key.equals("tag")&&value.matches("!?[a-zA-Z0-9_.+-]*"))tags.add(value);
+            else if(RESIDENT_SPATIAL.contains(key)&&spatial.putIfAbsent(key,value)==null){}
             else return Optional.empty();
         }
         if(family==null||family.equals("item")&&!tags.isEmpty())return Optional.empty();
-        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags)));
+        if(!spatial.isEmpty())StockResidentSelectorArea.resolve(spatial,new Vec3(0,0,0));
+        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags),Map.copyOf(spatial)));
     }
     private static void playerSelector(String token,List<String> args){
         StockPlayerSelectors.validate(token);
@@ -481,7 +487,10 @@ public final class StockExecuteCommand {
                             if(resident.isPresent()){
                                 if(world==null)throw new IllegalArgumentException();
                                 var query=resident.orElseThrow();
-                                var countAll=query.family.equals("item")?world.selectorItemCount():world.selectorLivingCount("minecraft:"+query.family,query.tags);
+                                var countAll=query.spatial.isEmpty()?
+                                        (query.family.equals("item")?world.selectorItemCount():world.selectorLivingCount("minecraft:"+query.family,query.tags)):
+                                        world.selectorResidentArea(c.dimension,"minecraft:"+query.family,query.tags,
+                                                StockResidentSelectorArea.resolve(query.spatial,c.pos));
                                 if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock resident selector cut");
                                 int count=(int)Math.min((long)query.limit,countAll.getAsLong());
                                 pass=count>0;

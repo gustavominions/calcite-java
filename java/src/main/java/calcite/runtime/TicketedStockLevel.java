@@ -807,6 +807,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** Only a ticketed, published FULL holder counts; no load or generation is started. */
     public boolean fullResident(ChunkPos at) { check(); return chunks.readyOrder(at) != 0; }
 
+    /** A private owner receipt: the current published FULL order, zero when withdrawn/closed.
+     * It is not a chunk request, never schedules work, and cannot survive this level incarnation. */
+    public long fullResidencyOrder(ChunkPos at){
+        if(Thread.currentThread()!=owner)throw new IllegalStateException("ticket level owner scope");
+        return closed||closing?0:chunks.readyOrder(at);
+    }
+
     /** No disk I/O, ticket or light-engine advancement on a plugin snapshot. */
     public java.util.Optional<calcite.world.ChunkNbtDocument> fullSnapshot(ChunkPos at) {
         if (!fullResident(at)) return java.util.Optional.empty();

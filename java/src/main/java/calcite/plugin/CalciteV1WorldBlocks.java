@@ -95,13 +95,24 @@ public final class CalciteV1WorldBlocks {
         CommitFailure(String message, Throwable cause) { super(message, cause); }
     }
 
+    record MailChunk(long world,long region,long handle,CalciteV1ChunkView.Location location,
+                     TicketedStockLevel level,long order) {}
+    boolean currentMailChunk(MailChunk receipt){
+        if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign world owner");
+        if(chunkRecords==null)return false;
+        var w=worlds.apply(receipt.world());
+        return w!=null&&w.level()==receipt.level()
+                &&w.level().fullResidencyOrder(receipt.location().position())==receipt.order()
+                &&receipt.location().equals(chunkRecords.resolve(receipt.world(),w.level(),receipt.handle()));
+    }
+
     /** Only the trusted single-owner region binding may lend access. */
     final class Region {
-        private final long world;
+        private final long world,region;
         private final List<Write> writes = new ArrayList<>();
         private final Map<BlockPos, Integer> proposed = new HashMap<>();
         private int charged, liveChanges;
-        private Region(long world) { this.world = world; }
+        private Region(long world,long region) { this.world = world;this.region=region; }
         private record Write(BlockPos pos, int state, int flags) {}
         private World world(long raw) {
             if (Thread.currentThread() != owner) throw new IllegalStateException("foreign world owner");
@@ -125,6 +136,19 @@ public final class CalciteV1WorldBlocks {
             var w = world(world);
             if (!bindsChunks() || w == null) return null;
             return chunkRecords.resolve(world,w.level(),handle);
+        }
+
+        boolean mailWorld(CalciteV1ChunkView.Location at){return bindsChunks()&&chunkRecords.inWorld(world,at);}
+
+        /** Stable chunk_at handles only; temporary event views cannot outlive their callback. */
+        MailChunk mailChunk(long handle){
+            if(!bindsChunks()||new CalciteV1.Handle(handle).generation()!=1)return null;
+            var w=world(world);
+            if(w==null)return null;
+            var at=chunkRecords.resolve(world,w.level(),handle);
+            if(at==null)return null;
+            long order=w.level().fullResidencyOrder(at.position());
+            return order==0?null:new MailChunk(world,region,handle,at,w.level(),order);
         }
 
         CalciteV1Core.ScratchSequence scratchSequence() { return chunkRecords.scratch; }
@@ -342,7 +366,7 @@ public final class CalciteV1WorldBlocks {
     Region bind(CalciteV1AdmissionView admission) {
         if (Thread.currentThread() != owner) throw new IllegalStateException("foreign world owner");
         var region = admission == null ? null : admission.region();
-        return region == null || !region.singleOwner() ? null : new Region(region.world());
+        return region == null || !region.singleOwner() ? null : new Region(region.world(),region.id());
     }
     private static Read word(int value) {
         return Read.ok(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array());

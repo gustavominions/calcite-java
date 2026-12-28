@@ -48,6 +48,15 @@ public final class BoundedPlayTranscript {
         List<String> names();
         List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] data)throws IOException;
     }
+    /** Immutable ingress body and optional already-decoded registered callback receipt. */
+    private record Ingress(long sequence,byte[] body,ReadPayload read){}
+    private static final class ReadPayload {
+        final calcite.wire.ConfigurationPackets.CustomPayload payload;
+        volatile boolean ready;
+        boolean handled;
+        IOException failure;
+        ReadPayload(calcite.wire.ConfigurationPackets.CustomPayload payload){this.payload=payload;}
+    }
     private record Output(List<byte[]> bodies,long bytes) {}
     private record Terminal(byte[] body,CloseReason reason,List<byte[]> preceding) {
         Terminal(byte[] body,CloseReason reason){this(body,reason,List.of());}
@@ -625,6 +634,27 @@ public final class BoundedPlayTranscript {
 
     private final Host host;
     private final int inboundCount,outboundGroups;
+    /** Serial receipt admission is atomic with publication in the bounded
+     * per-connection inbox. Only the world owner consumes these receipts. */
+    static final class GlobalIngressOrder {
+        private long sequence;
+        synchronized boolean admit(Exchange e,byte[] body,ReadPayload read,Runnable callback,java.util.function.Consumer<Runnable> turns){
+            long next=Math.incrementExact(sequence);
+            if(!e.inbound.offer(new Ingress(next,body,read)))return false;
+            sequence=next;if(read!=null)turns.accept(callback);return true;
+        }
+        synchronized long seal(){return sequence;}
+    }
+    private GlobalIngressOrder globalIngress;
+    void withGlobalIngressOrder(GlobalIngressOrder order){
+        if(owner.get()!=null||lease.get()!=null||globalIngress!=null)throw new IllegalStateException("Play order already bound");
+        globalIngress=Objects.requireNonNull(order);
+    }
+    private java.util.function.Consumer<Runnable> globalReadTurns;
+    void withGlobalReadTurns(java.util.function.Consumer<Runnable> turns){
+        if(owner.get()!=null||lease.get()!=null||globalReadTurns!=null)throw new IllegalStateException("Play read turns already bound");
+        globalReadTurns=Objects.requireNonNull(turns);
+    }
     private final long drainNanos;
     private final AtomicReference<Thread> owner=new AtomicReference<>();
     private final AtomicReference<Exchange> lease=new AtomicReference<>();
@@ -679,7 +709,9 @@ public final class BoundedPlayTranscript {
         final PacketChannel channel;
         final PlayRegistryResume reload;
         final ChatSetup chatSetup;
-        final BlockingQueue<byte[]> inbound;
+        // Ordinary hot-path frames remain raw byte[]; only a read callback carries an envelope.
+        final BlockingQueue<Object> inbound;
+        final java.util.concurrent.atomic.AtomicInteger pendingReads=new java.util.concurrent.atomic.AtomicInteger();
         final BlockingQueue<Output> outbound;
         final AtomicLong outboundBytes=new AtomicLong();
         final CountDownLatch done=new CountDownLatch(1);
@@ -692,6 +724,7 @@ public final class BoundedPlayTranscript {
         // The writer drains previously published groups before that terminal sequence.
         volatile Terminal terminal;
         Session session;    // owner only
+        TickTurn turn;      // reusable owner-local turn scratch
         PlaySignedChatAudience.Member chat;
         AuthoritativeMovement.Snapshot latest;
         ConnectionKeepAlive liveness;
@@ -1112,9 +1145,10 @@ public final class BoundedPlayTranscript {
                         // Only a valid common payload can exceed the ordinary packet budget.
                         e.mods.readPayload(PLAY,p);
                     }
+                    int stableId=-1;
                     if(e.reload==null){
                         // Only a stable Play reader can interpret these IDs without the owner.
-                        int id=new PacketReader(p).varInt();
+                        int id=stableId=new PacketReader(p).varInt();
                         if(id==LATENCY){
                             e.enqueue(List.of(latencyPong(p)));
                             continue;
@@ -1124,7 +1158,24 @@ public final class BoundedPlayTranscript {
                             continue;
                         }
                     }
-                    if(!e.inbound.offer(p.clone()))throw new ProtocolException("Play transcript ingress limit exceeded");
+                    // Only the stable verified Play reader can classify a read-phase payload.
+                    // Leave malformed bodies with the existing scheduled decoder/error path.
+                    ReadPayload read=null;
+                    if(globalReadTurns!=null&&stableId==CUSTOM_PAYLOAD){
+                        try{
+                            var payload=e.mods.readPayload(PLAY,p);
+                            if(calcite.wire.ClientDebugDiagnostics.callbackReady(payload))read=new ReadPayload(payload);
+                        }catch(ProtocolException deferred){/* original owner handles the rejection */}
+                    }
+                    if(read!=null)e.pendingReads.incrementAndGet();
+                    byte[] body=p.clone();var pending=read;
+                    Runnable callback=read==null?null:()->readPayloadTurn(e,pending);
+                    boolean globallyOrdered=globalIngress!=null&&e.reload==null;
+                    if(!(globallyOrdered?globalIngress.admit(e,body,read,callback,globalReadTurns):e.inbound.offer(read==null?body:new Ingress(0,body,read)))){
+                        if(read!=null)e.pendingReads.decrementAndGet();
+                        throw new ProtocolException("Play transcript ingress limit exceeded");
+                    }
+                    if(read!=null&&!globallyOrdered)globalReadTurns.accept(callback);
                 }
             }catch(IOException io){
                 if(!e.eof)e.reported.compareAndSet(null,io);
@@ -1142,6 +1193,31 @@ public final class BoundedPlayTranscript {
             else e.stopInput(new IOException("Play transcript abandoned before owner drain"));
             if(writer.isAlive())writer.interrupt();
         }
+    }
+    /** Invoke only the same bound callback on the global owner before
+     * scheduled gameplay. Keep About acceptance at its original queue slot. */
+    private void readPayloadTurn(Exchange e,ReadPayload read){
+        if(Thread.currentThread()!=owner.get()&&owner.get()!=null)
+            throw new IllegalStateException("Play read callback is world-owner only");
+        if(e.finished||e.terminal!=null||e.reported.get()!=null||lease.get()!=e){completeRead(e,read);return;}
+        if(e.session==null){
+            // Opening the verified session occurs at its normal owner cut.
+            // There is only one pending receipt per bounded ingress slot.
+            globalReadTurns.accept(()->readPayloadTurn(e,read));return;
+        }
+        try{
+            if(e.session.playChannels!=null){
+                var outbound=new ArrayList<byte[]>();
+                for(var send:e.session.playChannels.received(read.payload.channel(),read.payload.bytes()))
+                    outbound.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
+                e.emit(outbound);read.handled=true;
+            }
+        }catch(IOException failure){read.failure=failure;}
+        catch(RuntimeException failure){read.failure=new IOException("Play registered payload callback failed",failure);}
+        finally{completeRead(e,read);}
+    }
+    private static void completeRead(Exchange e,ReadPayload read){
+        read.ready=true;e.pendingReads.decrementAndGet();
     }
     private static byte[] latencyPong(byte[] packet)throws ProtocolException {
         long token=ConnectionPackets.readLatency(PacketRegistry.Direction.SERVERBOUND,packet);
@@ -1176,19 +1252,25 @@ public final class BoundedPlayTranscript {
         Thread t=Thread.currentThread();if(!owner.compareAndSet(null,t)&&owner.get()!=t)
             throw new IllegalStateException("Play transcript owner thread changed");
     }
-    /** One authoritative tick; time is recorded monotonic milliseconds. */
     public void tick(long now){
-        bindOwner();var e=lease.get();if(e==null||e.finished)return;
+        var turn=beginTick(now,Long.MAX_VALUE);
+        while(drainOne(turn)){}
+        endTick(turn);
+    }
+
+    /** One authoritative tick; time is recorded monotonic milliseconds. */
+    TickTurn beginTick(long now,long cut){
+        bindOwner();var e=lease.get();if(e==null||e.finished)return null;
         // Original close marks/rejects input this turn. Its next connection pass removes the player.
-        if(e.terminal!=null){finish(e,e.terminal.reason());return;}
+        if(e.terminal!=null){finish(e,e.terminal.reason());return null;}
         if(e.reported.get()!=null){
             finish(e,e.reported.get() instanceof ProtocolException?CloseReason.REJECTED_PACKET:CloseReason.TRANSPORT_FAILURE);
-            return;
+            return null;
         }
         try{
             if(e.session==null){
-                if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
-                if(!stockOpening(e.authenticated))return;
+                if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return null;}
+                if(!stockOpening(e.authenticated))return null;
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 if(e.session.ordinaryHelp!=null&&(!e.session.ordinaryHelp.matches(e.authenticated)||e.reload!=null||e.chatSetup!=null))
                     throw new ProtocolException("ordinary help requires the same authenticated prepared exchange");
@@ -1212,7 +1294,7 @@ public final class BoundedPlayTranscript {
                 installSignedChat(e);
                 announcePlayChannels(e);
             }
-            if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return;}
+            if(e.reloadRequested||e.reconfiguring){registryTick(e,now);return null;}
             var s=e.session;
             if(s.awaitingRealmAck>=0){
                 if(s.realmAckBegan==Long.MIN_VALUE)s.realmAckBegan=now;
@@ -1230,21 +1312,64 @@ public final class BoundedPlayTranscript {
             if(s.digging!=null)s.digging.beginNetworkTick(outputs::add,s.view::sent);
             if(s.itemUse!=null)s.itemUse.beginTick(outputs::add);
             if(s.localEdit!=null)s.localEdit.beginPlayback(outputs::add,s.view::sent);
-            // Do not process any packet concurrently with the mutable gameplay or chunk view.
-            for(int i=0;i<inboundCount;i++){
-                byte[] packet=e.inbound.poll();
+            boolean readsComplete=e.pendingReads.get()==0;
+            if(!readsComplete&&globalIngress!=null){
+                readsComplete=true;
+                for(var queued:e.inbound)if(queued instanceof Ingress in&&in.sequence()<=cut&&in.read()!=null&&!in.read().ready){
+                    readsComplete=false;break;
+                }
+            }
+            if(e.turn==null)e.turn=new TickTurn(e);
+            return e.turn.reset(s,outputs,now,readsComplete);
+        }catch(IOException|RuntimeException failed){
+            playbackFailure(e,failed);return null;
+        }
+    }
+
+    static final class TickTurn {
+        private final Exchange e;
+        private Session s;
+        private TickOutput outputs;
+        private long now;
+        private boolean readCutComplete;
+        private int consumed;
+        private boolean terminated;
+        TickTurn(Exchange e){this.e=e;}
+        TickTurn reset(Session s,TickOutput outputs,long now,boolean readCutComplete){
+            this.s=s;this.outputs=outputs;this.now=now;this.readCutComplete=readCutComplete;consumed=0;terminated=false;return this;
+        }
+        long headSequence(){
+            if(terminated||e.finished||e.terminal!=null)return Long.MAX_VALUE;
+            return e.inbound.peek() instanceof Ingress frame?frame.sequence():Long.MAX_VALUE;
+        }
+    }
+    boolean canDrain(TickTurn t){
+        if(t==null||t.terminated||t.consumed>=inboundCount||!t.readCutComplete)return false;
+        var first=t.e.inbound.peek();
+        return !(first instanceof Ingress in)||in.read()==null||in.read().ready;
+    }
+    boolean drainOne(TickTurn t){
+        if(!canDrain(t))return false;
+        var e=t.e;var s=t.s;var outputs=t.outputs;long now=t.now;
+        try{
+                var queued=e.inbound.peek();
+                Ingress callback=queued instanceof Ingress ingress?ingress:null;
+                if(callback!=null&&callback.read()!=null&&!callback.read().ready)return false;
+                if(queued!=null)e.inbound.remove();
+                byte[] packet=callback==null?(byte[])queued:callback.body();
                 if(packet==null&&e.replayInput!=null)packet=e.replayInput.get();
-                if(packet==null)break;
+                if(packet==null)return false;
+                t.consumed++;
                 observePacket(packet);
                 int id=packet.length!=0&&packet[0]>=0 ? packet[0] : new PacketReader(packet).varInt();
                 // A reload-capable connection has reached this branch only while in Play.
                 if(id==LATENCY){
                     outputs.add(latencyPong(packet));
-                    continue;
+                    return true;
                 }
                 if(id==PONG){
                     ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
-                    continue;
+                    return true;
                 }
                 if(id==COOKIE_REPLY){
                     var cookie=new PacketReader(packet);
@@ -1252,7 +1377,7 @@ public final class BoundedPlayTranscript {
                     validateCookieBody(cookie);
                     // This Play owner never requests cookies. Do not retain the key or payload.
                     endWithTranslation(e,outputs.bodies,UNEXPECTED_COOKIE,CloseReason.REJECTED_PACKET);
-                    return;
+                    t.terminated=true;return false;
                 }
                 if(s.awaitingRealmAck>=0&&id!=KEEP_ALIVE){
                     // Old-world movement/batch replies may already be queued on the same TCP connection.
@@ -1261,19 +1386,19 @@ public final class BoundedPlayTranscript {
                         apply(e,reply,outputs);
                         s.finishRealmWait(e.latest);
                     }
-                    continue;
+                    return true;
                 }
                 if(id==CHUNK_ACK)s.view.batchReceived(packet);
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now)){
                         moveView(e,e.latest,outputs);
-                        endKeepAlive(e,outputs);return;
+                        endKeepAlive(e,outputs);t.terminated=true;return false;
                     }
                 }else if(s.peerCommand!=null&&e.chat!=null&&AuthenticatedPlayChat.supportsCommandPacketId(id)){
                     var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
                     if(decision instanceof AuthenticatedPlayChat.Close close){
-                        endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);return;
+                        endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);t.terminated=true;return false;
                     }
                     if(decision instanceof AuthenticatedPlayChat.Notice notice){
                         outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
@@ -1293,7 +1418,7 @@ public final class BoundedPlayTranscript {
                         }
                     }else throw new ProtocolException("unexpected command routing result");
                     if(!e.chat.commandProcessed()){
-                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
+                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);t.terminated=true;return false;
                     }
                 }else if(id==calcite.wire.PlayCommandSuggestions.REQUEST){
                     var request=calcite.wire.PlayCommandSuggestions.read(packet);
@@ -1306,18 +1431,18 @@ public final class BoundedPlayTranscript {
                     var inbound=calcite.wire.PlayChatPackets.readInbound(packet);
                     if(!(inbound instanceof calcite.wire.PlayChatPackets.Command command))throw new ProtocolException("expected unsigned command");
                     if(command.command().chars().anyMatch(c->c<32||c==127||c==167)){
-                        endWithTranslation(e,outputs.bodies,"multiplayer.disconnect.illegal_characters",CloseReason.REJECTED_PACKET);return;
+                        endWithTranslation(e,outputs.bodies,"multiplayer.disconnect.illegal_characters",CloseReason.REJECTED_PACKET);t.terminated=true;return false;
                     }
                     var edited=preprocessCommand(s.peerCommand,command.command());
                     if(edited.isPresent())commandReplies(e,s.peerCommand.execute(edited.orElseThrow()),outputs);
                     if(e.chat!=null&&!e.chat.commandProcessed()){
-                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return;
+                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);t.terminated=true;return false;
                     }
                 }else if(s.ordinaryHelp!=null&&id==PreparedOrdinaryHelp.PACKET){
                     String refusal=s.ordinaryHelp.receive(packet,e.chatVisibility,outputs::add);
                     if(refusal!=null){
                         endWithTranslation(e,outputs.bodies,refusal,CloseReason.REJECTED_PACKET);
-                        return;
+                        t.terminated=true;return false;
                     }
                 }else if(s.savedRecipes!=null&&PreparedSavedRecipeBook.supports(id)){
                     s.savedRecipes.receive(id,packet);
@@ -1326,7 +1451,7 @@ public final class BoundedPlayTranscript {
                     for(var body:step.packets())outputs.add(body);
                     if(step.terminal().isPresent()){
                         endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
-                        return;
+                        t.terminated=true;return false;
                     }
                 }else if(id==CLIENT_INFORMATION){
                     var information=calcite.wire.PlayClientInformationPacket.read(packet);
@@ -1343,12 +1468,14 @@ public final class BoundedPlayTranscript {
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
                 }else if(id==CUSTOM_PAYLOAD){
-                    var message=e.mods.readPayload(PLAY,packet);
+                    var read=callback==null?null:callback.read();
+                    if(read!=null&&read.failure!=null)throw read.failure;
+                    var message=read==null?e.mods.readPayload(PLAY,packet):read.payload;
                     boolean brand=message.channel().equals("minecraft:brand"),mods=message.channel().equals("minecraft:mod_list");
                     // The existing registered callback receives validated
                     // About payloads before native debug state is changed.
                     // This owner cut does not install or broaden any channel.
-                    if(s.playChannels!=null&&calcite.wire.ClientDebugDiagnostics.callbackReady(message))
+                    if((read==null||!read.handled)&&s.playChannels!=null&&calcite.wire.ClientDebugDiagnostics.callbackReady(message))
                         for(var send:s.playChannels.received(message.channel(),message.bytes()))
                             outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
                     try{
@@ -1361,14 +1488,14 @@ public final class BoundedPlayTranscript {
                         if(calcite.wire.ClientDebugDiagnostics.stateFailure(invalid))
                             endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET,invalid);
                         else endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
-                        return;
+                        t.terminated=true;return false;
                     }
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
                     if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);
                     if(reply.action()==calcite.wire.ConfigurationPackets.ResourcePackAction.DECLINED&&e.channel.resourcePackRequired()){
                         endWithTranslation(e,outputs.bodies,"multiplayer.requiredTexturePrompt.disconnect",CloseReason.REJECTED_PACKET);
-                        return;
+                        t.terminated=true;return false;
                     }
                     if(s.commonEvents!=null)s.commonEvents.resourcePack(reply);
                 }else if(id==CUSTOM_CLICK){
@@ -1435,7 +1562,15 @@ public final class BoundedPlayTranscript {
                 else if(s.peerInput!=null&&calcite.wire.PlayPeerInteraction.supports(id))
                     s.peerInput.receive(calcite.wire.PlayPeerInteraction.read(packet));
                 else throw new ProtocolException("unsupported Play transcript packet "+id);
-            }
+            return true;
+        }catch(IOException|RuntimeException failed){
+            t.terminated=true;playbackFailure(e,failed);return false;
+        }
+    }
+    void endTick(TickTurn t){
+        if(t==null||t.terminated)return;
+        var e=t.e;var s=t.s;var outputs=t.outputs;long now=t.now;
+        try{
             if(s.held!=null)s.held.tick();
             if(s.punch!=null)s.punch.tick();
             if(s.liveDigging!=null)s.liveDigging.tick(outputs::add,s.view::sent);
@@ -1599,7 +1734,7 @@ public final class BoundedPlayTranscript {
             e.enqueue(machine.begin(now,e.liveness.latencyMillis()).packets());
         }
         for(int i=0;i<inboundCount;i++){
-            var packet=e.inbound.poll();if(packet==null)break;
+            var packet=(byte[])e.inbound.poll();if(packet==null)break;
             observePacket(packet);
             if(machine.phase()!=RegistryReconfiguration.Phase.WAIT_PLAY_ACK){
                 int packId=PacketRegistry.id(calcite.wire.MinecraftProtocol.State.CONFIGURATION,

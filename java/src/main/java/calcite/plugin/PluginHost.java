@@ -59,6 +59,7 @@ public final class PluginHost implements AutoCloseable {
     private final long faultWindow;
     private final int faultLimit;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private final Set<String> databaseBackups=new java.util.HashSet<>();
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
     private PluginPermissions permissions = new PluginPermissions();
     private List<PluginPermissions.Registration> expectedReloadPermissions;
@@ -415,6 +416,29 @@ public final class PluginHost implements AutoCloseable {
         requireOpen();
         Objects.requireNonNull(world);
         for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.WORLD, world);
+    }
+
+    /** Operator-only backup of an already loaded trusted local plugin's fixed
+     * SQLite database. Engine turns run outside the host's tick/callback monitor. */
+    public Path backupDatabase(String id,String name,PluginSqliteBackupEngine engine)throws IOException{
+        Objects.requireNonNull(engine);checkPluginId(id);PluginDatabaseBackup.checkName(name);
+        String key=id+"/"+name;Loaded admitted;
+        synchronized(this){
+            requireOpen();admitted=plugins.get(id);
+            if(admitted==null||!admitted.enabled||!trusted.contains(id))throw new IOException("plugin database is not owned by an enabled trusted plugin");
+            if(!databaseBackups.add(key))throw new IOException("plugin database backup already pending");
+        }
+        try{
+            java.util.function.BooleanSupplier stopped=()->{
+                synchronized(this){return closed||plugins.get(id)!=admitted||!admitted.enabled;}
+            };
+            return PluginDatabaseBackup.copy(dataRoot.resolve(id),name,engine,stopped,action->{
+                synchronized(this){
+                    if(stopped.getAsBoolean())throw new java.io.InterruptedIOException("plugin database owner ended");
+                    action.run();
+                }
+            });
+        }finally{synchronized(this){databaseBackups.remove(key);}}
     }
 
     public synchronized void flush() throws IOException {

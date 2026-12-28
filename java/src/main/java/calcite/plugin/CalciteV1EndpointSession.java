@@ -203,6 +203,16 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 new RegionBinding(directory,new CalciteV1AdmissionView(region,null),null));
     }
 
+    Result chunkMessage(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+                        CalciteV1WorldBlocks.MailChunk target,long channel,byte[] input,long tick){
+        require(State.LOADED);
+        if(services.worldBlocks()==null||!services.worldBlocks().currentMailChunk(target)
+                ||region.world()!=target.world()||region.id()!=target.region()||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("chunk message lost its FULL permit");
+        return run(Phase.CALL,3,channel,input,hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),null));
+    }
+
     /** Only the cohort's committed, read-only global-event route enters here, not generic calls/tasks. */
     Result readOnlyGlobalEvent(long target, byte[] input, long tick) {
         require(State.LOADED);

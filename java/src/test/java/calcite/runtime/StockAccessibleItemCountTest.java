@@ -225,6 +225,15 @@ public final class StockAccessibleItemCountTest {
                     eq(sum,expectedBatch*250);Arrays.sort(ns);System.out.printf(Locale.ROOT,"selector bench median %.6f ms/30 pairs, allocated %.0f bytes/pair, checksum %d%n",
                             (ns[49]+ns[50])/2e6,benchAllocated/3000.0,sum);
                 }
+                var origin=new Vec3(8,64,8);
+                var westArea=StockResidentSelectorArea.resolve(Map.of("distance","..2"),origin);
+                var eastArea=StockResidentSelectorArea.resolve(Map.of("x","24.5","distance","..2"),origin);
+                var itemArea=StockResidentSelectorArea.resolve(Map.of("x","8.5","y","72","z","8.5","dx","0","dy","0","dz","0"),origin);
+                for(int qi=0;qi<queries.size();qi++){
+                    eq(owner.selectorResidentArea("minecraft:pig",cuts.get(2),queries.get(qi),westArea),OptionalLong.of(expected[0][qi]));
+                    eq(owner.selectorResidentArea("minecraft:pig",cuts.get(2),queries.get(qi),eastArea),OptionalLong.of(expected[1][qi]));
+                }
+                eq(owner.selectorResidentArea("minecraft:item",cuts.get(2),List.of(),itemArea),OptionalLong.of(items[0]));
                 var before=owner.loadedColumns();boolean dirty=owner.pendingTransfers();
                 for(int i=0;i<100;i++){
                     eq(owner.selectorItemCount(cuts.get(i%4)),OptionalLong.of(items[i%4]));
@@ -334,8 +343,12 @@ public final class StockAccessibleItemCountTest {
                     eq(trace,List.of("say yes"));trace.clear();
                     check(execute(world,player,"execute unless entity @e[type="+kind+"] run say no",2,trace).isPresent(),"redirected failed unless "+kind);
                     eq(trace,List.of());
+                    count(execute(world,player,"execute if entity @e[type="+kind+",distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                    count(execute(world,player,"execute if entity @e[type="+kind+",x=21,dx=-1,y=64,dy=0,z=8,dz=0]",2,trace),"commands.execute.conditional.pass_count",1);
+                    count(execute(world,player(DEEP),"execute if entity @e[type="+kind+",x=8,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                    response(execute(world,player,"execute unless entity @e[type="+kind+",distance=30..31]",2,trace),"commands.execute.conditional.pass");
                     for(String denied:List.of("execute as @e[type="+kind+"] run say no","execute at @e[type="+kind+"] run say no",
-                            "execute if entity @e[type="+kind+",distance=..10] run say no","execute if entity @e[type="+kind+",sort=random] run say no",
+                            "execute as @e[type="+kind+",distance=..10] run say no","execute if entity @e[type="+kind+",sort=random] run say no",
                             "execute if entity @e[type=!"+kind+"] run say no","execute if entity @e[type="+kind+",nbt={}] run say no"))
                         check(execute(world,player,denied,2,trace).isEmpty(),"unsupported resident selector "+denied);
                     for(int denied:List.of(0,1))check(execute(world,player,"execute if entity @e[type="+kind+"] run say no",denied,trace).isEmpty(),"permission "+kind);
@@ -345,11 +358,15 @@ public final class StockAccessibleItemCountTest {
                 }
                 eq(a.loadedColumns(),loadedA);eq(b.loadedColumns(),loadedB);eq(world.gameTime(),time);
                 eq(a.pendingTransfers(),dirtyA);eq(b.pendingTransfers(),dirtyB);eq(generation.get(),0);
-                b.unload(WEST);for(String kind:families)check(world.selectorLivingCount("minecraft:"+kind,List.of()).isEmpty(),"withdrawn "+kind);
+                b.unload(WEST);for(String kind:families){
+                    check(world.selectorLivingCount("minecraft:"+kind,List.of()).isEmpty(),"withdrawn "+kind);
+                    count(execute(world,player,"execute if entity @e[type="+kind+",distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                    check(execute(world,player(DEEP),"execute unless entity @e[type="+kind+",distance=..10] run say no",2,trace).isEmpty(),"withdrawn local spatial cut");
+                }
                 b.activate(WEST);for(String kind:families)eq(world.selectorLivingCount("minecraft:"+kind,List.of()),OptionalLong.of(3));
             }
             eq(aDisk.read(WEST).entities(),westRows);eq(aDisk.read(EAST).entities(),eastRows);eq(bDisk.read(WEST).entities(),deepRows);
-            eq(observations,336);System.out.println("stock living exact conditions: 7 species, 28 physical rows in 2 realms,336 terminal replies,2 cold admissions; permission, unsupported/mutation selectors, withdrawal and unchanged Anvil");
+            eq(observations,336);System.out.println("stock living exact conditions: 7 species, 28 physical rows in 2 realms,336 plain plus 70 spatial terminal replies,2 cold admissions; permission, unsupported/mutation selectors, withdrawal and unchanged Anvil");
         }finally{clean(scratch);}
     }
     private static void uncertainLivingCounts()throws Exception{
@@ -453,11 +470,13 @@ public final class StockAccessibleItemCountTest {
                 eq(trace,List.of("say yes"));trace.clear();
                 check(execute(world,player,"execute unless entity @e[type=item] run say no",2,trace).isPresent(),"negative redirected count");
                 eq(trace,List.of());
-                for(String denied:List.of("execute if entity @e[type=item,distance=..10] run say no",
+                count(execute(world,player,"execute if entity @e[type=item,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                count(execute(world,player,"execute if entity @e[type=pig,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                for(String denied:List.of("execute as @e[type=item,distance=..10] run say no",
                         "execute if entity @e[type=item,tag=some] run say no",
                         "execute if entity @e[type=item,sort=random] run say no",
                         "execute as @e[type=item] run say no","execute if entity @e[type=falling_block] run say no",
-                        "execute if entity @e[type=pig,distance=..10] run say no",
+                        "execute as @e[type=pig,distance=..10] run say no",
                         "execute if entity @e[type=pig,predicate=fixture:test] run say no",
                         "execute if entity @e[type=pig,sort=random] run say no",
                         "execute as @e[type=pig] run say no","execute at @e[type=pig] run say no",

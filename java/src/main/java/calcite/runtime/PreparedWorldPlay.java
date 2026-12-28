@@ -89,6 +89,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entry.join().entityId(),fields));
     }
 
+    void withCohortReadTurns(java.util.function.Consumer<Runnable> turns){
+        if(peerUsed.get())throw new IllegalStateException("Play already started");
+        play.withGlobalReadTurns(turns);
+    }
     void withCohortChannels(BoundedPlayTranscript.PlayChannels listener){
         if(peerUsed.get()||playChannels!=null)throw new IllegalStateException("play channels already bound");
         playChannels=Objects.requireNonNull(listener);
@@ -1279,6 +1283,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     public void tick(long now) {
+        int difficulty=beginPlayerTick(now);
+        play.tick(now);
+        endPlayerTick(difficulty);
+    }
+    void bindGlobalIngressOrder(BoundedPlayTranscript.GlobalIngressOrder order){play.withGlobalIngressOrder(order);}
+    record GlobalTick(PreparedWorldPlay peer,BoundedPlayTranscript.TickTurn turn,int difficulty){
+        long headSequence(){return turn==null?Long.MAX_VALUE:turn.headSequence();}
+        boolean canDrain(){return peer.play.canDrain(turn);}
+        boolean drainOne(){return peer.play.drainOne(turn);}
+        void finish(){peer.play.endTick(turn);peer.endPlayerTick(difficulty);}
+    }
+    GlobalTick beginGlobalTick(long now,long cut){
+        int difficulty=beginPlayerTick(now);return new GlobalTick(this,play.beginTick(now,cut),difficulty);
+    }
+    private int beginPlayerTick(long now){
         bindOwner();
         advancementTime=System.currentTimeMillis();
         if (localPresence != null) localPresence.rejectReentry();
@@ -1340,7 +1359,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         physics,stockInventory.inventory(),ticketLevel,advancementTime));
             }
         }
-        play.tick(now);
+        return difficulty;
+    }
+    private void endPlayerTick(int difficulty){
         if(deathSettled&&play.hasActivePreparedPlay()){
             try{
                 if(play.takeTicketRespawnRequest()||immediateRespawn())respawnRequested=true;

@@ -535,6 +535,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     });
                 } catch(UncheckedIOException failure){throw failure.getCause();}
             }
+            @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,calcite.runtime.StockResidentSelectorArea area){
+                return stockSelectorOwner?world.selectorResidentArea(dimension,family,tags,area):java.util.OptionalLong.empty();
+            }
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
@@ -542,7 +545,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 long nowNanos=deferredSequences?System.nanoTime():0;
                 if(deferredSequences)sequenceSave.retryDue(nowNanos);
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
-                if(due){
+                if(due)checkpointStock(nowNanos);
+                return due;
+            }
+            @Override public void checkpointLocalWorld()throws IOException{
+                if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");
+                if(deferredSequences)sequenceSave.checkpoint();
+                checkpointStock(deferredSequences?System.nanoTime():0);
+                metadataCheckpoint.drain();
+            }
+            private void checkpointStock(long nowNanos)throws IOException {
                     metadataCheckpoint.drain(); // no overlapping metadata bases
                     scheduleSave.checkpoint();
                     if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
@@ -556,8 +568,6 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
                     metadataCheckpoint.publish(checkpoint,metadataLane);
-                }
-                return due;
             }
             public void close() throws IOException {
                 if(generationCpuRoom!=null)generationCpuRoom.stop();

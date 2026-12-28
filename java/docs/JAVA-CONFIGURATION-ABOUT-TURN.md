@@ -108,3 +108,68 @@ all plugin reload combinations and unadmitted channels stay outside
 the current Java owner. Standalone ownerless configuration remains
 immediate by design; no new plugin event or broader authority is
 introduced.
+
+## Verified cohort shared read cut
+
+CAL-3047's actual network CustomPayload handlers invoke registered hooks as
+packets are read, but put only About state acceptance in the scheduled queue.
+The Java stable verified Play reader now admits callback-ready payload receipts
+into the same global owner read FIFO as existing registered initial CONFIG
+callbacks. This queue is sealed before any scheduled About work or world/peer
+tick drains. Read receipts retain the existing per-peer bounded inbox slot;
+the owner marks them accepted exactly once and still processes their About
+brand/mod state at the original packet position. If a peer's callbacks overflow
+the current read cut, its ordinary scheduled packet drain waits, without
+blocking independent world work. A reserved share of the existing 64-event
+owner budget prevents configuration admission starvation. Structurally invalid
+payloads, callback-size refusals, unregistered channels and decoder limits
+remain on the old routes; no reader thread invokes any plugin or accesses
+mutable gameplay. Replay and phase-switching readers retain the older owner
+path (the stable reader must not interpret CONFIG IDs as PLAY).
+
+StockGlobalAboutReadTcpTest uses the actual encrypted direct ticketed cohort
+and the ordinary registered-channel callback. A deliberately held world-owner
+cut lets both readers accept earlier moves and later valid About bodies.
+Their ordinary latency replies prove each reader reached its fence without
+running the plugin. After release, all three callbacks run in the observed
+cross-peer read order (old brand A, mods B, duplicate brand A) before even
+the already queued movement A. Scheduled state still accepts the first move,
+rejects the duplicate with the existing exact cause, drops later A movement,
+and preserves the independent B connection/save. This does not claim a complete
+global native scheduled gameplay FIFO across arbitrary players, arbitrary
+off-thread plugin events, or registry reconfiguration read demultiplexing.
+
+## Stable registered cohort scheduled gameplay FIFO
+
+Native run_scheduled pops a global queue in arrival order and checks the
+actual connection identity and closing state before applying its packet.
+In the direct, ticketed stable Play cohort that already has a registered
+payload owner, the Java reader now binds a monotone receipt to its own
+bounded inbox atomically with the shared admission sequence. The existing
+raw byte body is cloned once. Callback receipts are published in the same
+cut; no other peer's authenticated exchange can consume them. The global
+owner seals a sequence cutoff before the read-callback turn and does not
+drain later receipts during that tick.
+
+The ordinary player and packet turns now expose their existing begin,
+one-packet dispatch, and finish to the coordinator. It starts the owner
+turns, merges at most one head per active peer with a min-heap, and keeps
+the existing per-peer packet limit. If the earliest head cannot run, the
+remaining global receipts wait for the next cut; a closed/rejected exchange
+cannot submit later actions. The original dispatcher, inventory and motion
+owners, terminal translations and final per-peer end-tick and chunk phases
+are retained. The ordinary tick scratch is reused rather than allocating a
+new turn object on every tick; paths not using the verified global receipt
+owner retain their raw inbound byte buffers and original single-peer flow.
+
+StockGlobalAboutReadTcpTest now deliberately submits B's move before A's
+move despite opposite connection admission order, then another B movement
+after A's duplicate brand and refused later movement. Real latency reply
+fences establish read order. The exact trace is three cross-peer read
+callbacks, followed by B, A, B mutations, not admission-order A, B, B.
+The duplicate terminates only A's exchange and B saves normally.
+
+This closes the stable registered PLAY receipt-order slice. The world tick
+still uses Java's existing phases; global interleaving with every native
+CONFIG task, signed-chat processing, replay, registry-switching or unbound
+transport, and the native fast movement decoder are outside it.

@@ -176,6 +176,7 @@ public final class CalciteV1AdmissionView {
         }
 
         long world() { return world; }
+        long id() { return region; }
         boolean singleOwner() { return singleOwner; }
         boolean ownsPoint(long raw,double x,double z) {
             return world==raw && (singleOwner || layout.owner(dimension,(int)Math.floor(x)>>4,(int)Math.floor(z)>>4)==region);

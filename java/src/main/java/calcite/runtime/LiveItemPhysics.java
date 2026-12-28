@@ -1210,6 +1210,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(bell&&(!hit.equals(traceProjectile(from,to))||!bellProjectileCandidate(hit)))return;
         blockImpacts.snowballBlockHit(hit,bell);
     }
+    private java.util.function.IntSupplier slimeCramming=()->24;
+    void bindSlimeCramming(java.util.function.IntSupplier current){slimeCramming=Objects.requireNonNull(current);}
+    @Override public int stockSlimeCramming(){return slimeCramming.getAsInt();}
     @Override public boolean stockSlimeContactListed(ChunkPos column){return level.entitiesListed(column)&&residentSearchAccessible(column);}
     @Override public Boolean stockSlimeSight(Vec3 from,Vec3 to){
         // Same held collider ray owner. Restrict the witness to actual neutral

@@ -20,8 +20,8 @@ final class CalciteV1GuestMailbox {
                     &&current.snapshot().entity()==entity&&current.snapshot().uuid().equals(uuid);
         }
     }
-    record Message(String sender,String recipient,long player,Resident resident,long channel,byte[] payload){
-        boolean regional(){return player!=0||resident!=null;}
+    record Message(String sender,String recipient,long player,Resident resident,CalciteV1WorldBlocks.MailChunk chunk,long channel,byte[] payload){
+        boolean regional(){return player!=0||resident!=null||chunk!=null;}
     }
     private final Supplier<List<String>> order;
     private final Predicate<String> live;
@@ -39,11 +39,11 @@ final class CalciteV1GuestMailbox {
         private final List<Message> messages=new ArrayList<>();
         private int bytes;
         Stage(String sender){this.sender=sender;}
-        int post(String recipient,long player,Resident resident,long channel,byte[] payload){
+        int post(String recipient,long player,Resident resident,CalciteV1WorldBlocks.MailChunk chunk,long channel,byte[] payload){
             if(!live.test(sender)||!live.test(recipient))return -9; // not_found
             if(payload.length>MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
             if(messages.size()>=FRESH-freshCount||payload.length>FRESH_BYTES-freshBytes-bytes)return -15;
-            messages.add(new Message(sender,recipient,player,resident,channel,payload));bytes+=payload.length;
+            messages.add(new Message(sender,recipient,player,resident,chunk,channel,payload));bytes+=payload.length;
             return CalciteV1.OK;
         }
         void finish(boolean accept){

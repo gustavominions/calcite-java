@@ -486,6 +486,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),min,max,
                 grazingEdits,()->timeline.rules==null||timeline.rules.flag("mob_griefing"),
                 ()->timeline.rules==null||timeline.rules.flag("mob_drops"));
+        physics.bindSlimeCramming(()->timeline.rules==null?24:timeline.rules.value("max_entity_cramming"));
         physics.growthBorder(border::bounds);
         physics.farmlandDraw(simulation::drawFarmlandFall);
         physics.mobFarmlandDraw(simulation::mobFarmlandFall);
@@ -660,6 +661,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
         check();
         return items==null?java.util.OptionalLong.empty():items.selectorLivingCount(family,publishedFullEntityCut(level),tags);
+    }
+    @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){
+        check();
+        if(!spec.dimension().equals(dimension)||items==null)return java.util.OptionalLong.empty();
+        return items.selectorResidentArea(family,publishedFullEntityCut(level),tags,area);
     }
     /** Published FULL holders in the current demand cut. Read only:
      * not a generation, storage drain, or resident admission. */
@@ -922,6 +928,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 count=Math.addExact(count,n.getAsLong());
             }
             return java.util.OptionalLong.of(count);
+        }
+        @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){
+            check();var realm=dimensions.get(dimension);
+            return realm==null?java.util.OptionalLong.empty():realm.selectorResidentArea(dimension,family,tags,area);
         }
         public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
         public void checkpointTickets()throws IOException {

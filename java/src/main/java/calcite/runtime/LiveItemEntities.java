@@ -142,6 +142,7 @@ public final class LiveItemEntities {
         /** Null means this ray cannot be resolved by the held stock cut. */
         default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}
         default boolean stockSlimeContactListed(ChunkPos column){return false;}
+        default int stockSlimeCramming(){return -1;}
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
@@ -873,7 +874,7 @@ public final class LiveItemEntities {
             if(arrows.load(row,pos,snapshot.entities().size()==1))continue;
             boolean slimeCut=false;
             if(row.children().get("id") instanceof StringTag kind&&StockSavedSlime.ID.equals(kind.value())
-                    &&(snapshot.entities().size()==1||savedIdleSlimeGroup(snapshot.entities(),pos))&&nativeSavedRootSource()){
+                    &&(snapshot.entities().size()==1||savedSlimeGroup(snapshot.entities(),pos))&&nativeSavedRootSource()){
                 var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
                 slimeCut=uuid!=null&&opaqueStockIdentityAvailable(uuid,pos);
             }
@@ -967,19 +968,21 @@ public final class LiveItemEntities {
             if(!columns.containsKey(pos))for(var view:frameViews)if(view.mapStack()!=null)leaveFrameMap.accept(view);
         }
     }
-    private boolean savedIdleSlimeGroup(List<CompoundTag> rows,ChunkPos col){
+    private boolean savedSlimeGroup(List<CompoundTag> rows,ChunkPos col){
         if(world.mobDrops()||rows.size()<2||rows.size()>4)return false;
-        var boxes=new ArrayList<Aabb>();var ids=new HashSet<UUID>();
+        var boxes=new ArrayList<Aabb>();var ids=new HashSet<UUID>();Boolean active=null;int section=0;
         for(var row:rows){
             var f=row.children();
             var slime=StockSavedSlime.read(f);var id=calcite.game.EntityUuids.read(f.get("UUID"));
-            if(!(f.get("id") instanceof StringTag kind)||!StockSavedSlime.ID.equals(kind.value())||slime==null||slime.active
+            if(!(f.get("id") instanceof StringTag kind)||!StockSavedSlime.ID.equals(kind.value())||slime==null
                     ||StockSavedSlime.flag(f,"Invulnerable")||id==null||!ids.add(id))return false;
             var at=savedPosition(f.get("Pos"));
             if(at==null||!columnOf(at).equals(col)||!slime.held(world,at,StockSavedSlime.flag(f,"OnGround")))return false;
+            int y=ResidentTurns.section(at.y());
+            if(active==null){active=slime.active;section=y;}else if(active!=slime.active||section!=y)return false;
             double half=slime.width()/2.0;
             var box=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+slime.width(),at.z()+half);
-            for(var other:boxes)if(box.intersects(other))return false;
+            if(!slime.active)for(var other:boxes)if(box.intersects(other))return false;
             boxes.add(box);
         }
         return true;
@@ -1263,6 +1266,32 @@ public final class LiveItemEntities {
         if(LiveResidentMobs.type(family)==null)return java.util.OptionalLong.empty();
         String name=family.substring("minecraft:".length());
         return completeSelectorCut(accessible,name)?mobs.selectorLivingCount(family,accessible,tags):java.util.OptionalLong.empty();
+    }
+    java.util.OptionalLong selectorResidentArea(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
+        check();
+        if(!family.equals("minecraft:item")){
+            if(LiveResidentMobs.type(family)==null||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
+                return java.util.OptionalLong.empty();
+            return mobs.selectorLivingArea(family,accessible,tags,area);
+        }
+        if(!tags.isEmpty()||!completeSelectorCut(accessible,"item"))return java.util.OptionalLong.empty();
+        long count=0;
+        var bounds=area.box();
+        if(bounds!=null){
+            var lo=ChunkPos.containing(bounds.minX()-.125,bounds.minZ()-.125);
+            var hi=ChunkPos.containing(bounds.maxX()+.125,bounds.maxZ()+.125);
+            long cells=((long)hi.x()-lo.x()+1)*((long)hi.z()-lo.z()+1);
+            if(cells<=itemColumns.size()){
+                for(int x=lo.x();x<=hi.x();x++)for(int z=lo.z();z<=hi.z();z++){
+                    var at=new ChunkPos(x,z);if(!accessible.contains(at))continue;
+                    for(var item:inColumn(at))if(!item.data.removed()&&area.matches(item.position,box(item.position)))count++;
+                }
+                return java.util.OptionalLong.of(count);
+            }
+        }
+        for(var group:itemColumns.entrySet())if(accessible.contains(group.getKey()))
+            for(var item:group.getValue().values())if(!item.data.removed()&&area.matches(item.position,box(item.position)))count++;
+        return java.util.OptionalLong.of(count);
     }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
         if(selectorRiderUncertainty&&!accessible.isEmpty())return false;
@@ -1860,8 +1889,8 @@ public final class LiveItemEntities {
         mobs.forgetPlayer(entity);
     }
     List<LiveResidentMobs.Attack> mobAttacks(){check();return mobs.attacks();}
-    LiveResidentMobs.Attack stockSlimeContact(UUID player,int entity,AuthoritativeMovement.Snapshot motion){
-        check();return mobs.slimeContact(player,entity,motion,this);
+    List<LiveResidentMobs.Attack> stockSlimeContacts(UUID player,int entity,AuthoritativeMovement.Snapshot motion){
+        check();return mobs.slimeContacts(player,entity,motion,this);
     }
     void stockSlimeContactAccepted(LiveResidentMobs.Attack receipt){check();mobs.slimeContactAccepted(receipt);}
     int attachedFireworks(int entity){check();return fireworks.attachedCount(entity);}

@@ -37,6 +37,31 @@ final class LocalServerHolder {
         private volatile boolean localSleep;
         private boolean confirmedSleep,confirmedFunctionRecovery;
         private Thread console;
+        private boolean hangGuardEnabled;
+        private long heartbeatSequence,lastBeat;
+        private boolean beatSent,saveBusy;
+        void enableHangGuard(){hangGuardEnabled=true;}
+        void beat(boolean force)throws IOException{
+            if(!hangGuardEnabled)return;
+            long now=System.nanoTime();
+            if(!force&&!saveBusy&&beatSent&&now-lastBeat<TimeUnit.MILLISECONDS.toNanos(250))return;
+            pulse("beat");beatSent=true;saveBusy=false;lastBeat=now;
+        }
+        void waitingForDisk()throws IOException{
+            if(!hangGuardEnabled||saveBusy)return;
+            pulse("busy");saveBusy=true;
+        }
+        private void pulse(String kind)throws IOException{
+            Path next=dir.resolve("heartbeat-next");
+            try{
+                Files.writeString(next,nonce+"\n"+(++heartbeatSequence)+"\n"+kind+"\n",StandardCharsets.US_ASCII,
+                        StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+                Files.move(next,dir.resolve(LocalSaveHangGuard.MARKER),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            }finally{Files.deleteIfExists(next);}
+        }
+        private final AtomicBoolean consoleCheckpoint=new AtomicBoolean();
+        boolean takeCheckpoint(){return hangGuardEnabled&&!stopped.get()&&consoleCheckpoint.getAndSet(false);}
+
         private boolean restartWaitReported;
         private IOException consoleStopFailure;
         private final WatchService watch;
@@ -97,6 +122,9 @@ final class LocalServerHolder {
                             if(command.equals("restart")){
                                 if(canRestart&&!stopped.get())consoleRestart.set(true);
                                 else if(!canRestart)System.err.println("Local restart unavailable with one-shot world creation or recording; stop and start again.");
+                            }else if(command.equals("checkpoint-world")){
+                                if(hangGuardEnabled&&!stopped.get())consoleCheckpoint.set(true);
+                                else System.err.println("Local guarded world checkpoint unavailable.");
                             }else if(command.equals("reload-plugin")){
                                 if(canReload&&!stopped.get())consolePluginReload.set(true);
                                 else System.err.println("Local trusted standalone Java plugin reload unavailable.");
@@ -117,7 +145,7 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);
+            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
@@ -223,6 +251,7 @@ final class LocalServerHolder {
     private final Object lock=new Object();
     private final String entryClass;
     private final String[] playArgs;
+    private final int hangSeconds;
     private Active active;
     private boolean recoveredFunctionOnce;
     private final LocalHolderLifecycle lifecycle=new LocalHolderLifecycle();
@@ -232,6 +261,13 @@ final class LocalServerHolder {
     LocalServerHolder(Class<?> entry,String[] args){
         entryClass=Objects.requireNonNull(entry).getName();
         playArgs=args.clone();
+        int requested=0;
+        for(int i=0;i<args.length;i++)if(args[i].equals("--local-hang-seconds")){
+            if(i+1>=args.length||requested>0)throw new IllegalArgumentException("invalid local hang guard option");
+            requested=Integer.parseInt(args[++i]);
+            if(requested<1||requested>3600)throw new IllegalArgumentException("invalid local hang duration");
+        }
+        hangSeconds=requested;
     }
 
     int hold(){
@@ -250,7 +286,18 @@ final class LocalServerHolder {
                     }
                     active=now;
                 }
-                now.child().waitFor();
+                if(hangSeconds==0)now.child().waitFor();
+                else{
+                    var guard=new LocalSaveHangGuard(hangSeconds);boolean signalled=false;
+                    while(!now.child().waitFor(200,TimeUnit.MILLISECONDS)){
+                        guard.read(now.directory.resolve(LocalSaveHangGuard.MARKER),now.nonce,System.nanoTime());
+                        if(!signalled&&!lifecycle.stopping()&&!matches(now.directory.resolve("stop"),now.nonce)&&guard.expired(System.nanoTime())){
+                            signalled=true;
+                            System.err.println("Local holder hang guard: owned heartbeat expired; requesting graceful stop, never force termination.");
+                            stopAndWait();
+                        }
+                    }
+                }
                 synchronized(lock){
                     active=null;
                     LocalHolderLifecycle.Decision decision;
@@ -371,7 +418,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart","sleep","recovered-function"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep","recovered-function",LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

@@ -154,6 +154,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         busy=true;
         try{
             guestMail.drainRegional(message->{
+                if(message.chunk()!=null)return services.worldBlocks()!=null&&services.worldBlocks().currentMailChunk(message.chunk());
                 if(message.resident()!=null){
                     var current=players.entity(message.resident().entity());
                     return message.resident().matches(current)&&current.saved()!=null;
@@ -164,7 +165,12 @@ public final class CalciteV1CohortHost implements AutoCloseable {
                 var loaded=plugins.get(message.recipient());
                 if(loaded==null)return;
                 try{
-                    if(message.resident()!=null){
+                    if(message.chunk()!=null){
+                        var target=message.chunk();
+                        if(services.worldBlocks()==null||!services.worldBlocks().currentMailChunk(target))return;
+                        var region=CalciteV1AdmissionView.Region.forOwner(target.region(),target.world());
+                        loaded.endpoint().chunkMessage(region,players,target,message.channel(),message.payload(),tick);
+                    }else if(message.resident()!=null){
                         var snapshot=message.resident();
                         var current=players.entity(snapshot.entity());
                         if(!snapshot.matches(current)||current.saved()==null)return;

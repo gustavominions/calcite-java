@@ -1065,7 +1065,7 @@ final class LiveResidentMobs {
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
                     ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
-                    ||m.slime.ai!=null&&(mobs.size()!=1||!owner.noSlimeReceivers(m.pos)||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
+                    ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
             m.beforeSunWear=null;
@@ -1113,9 +1113,12 @@ final class LiveResidentMobs {
                 // isImmobile disables AI input, not ordinary residual motion. The
                 // dead body's living-only inside/landing effects remain skipped.
                 if(m.slime!=null){
-                    // Bounded non-invulnerable NoAI cut: immobile ai_start_as
-                    // snaps small retained components, then skips travel.
-                    m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
+                    if(m.slime.ai==null){
+                        // NoAI still suppresses travel even when dying.
+                        m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
+                    }else if(!tickActiveSlime(m,owner,true)){
+                        owner.returnSavedSlime(from,m.save());remove(m);continue;
+                    }
                 }else corpseTravel(m,from,activate,owner);
                 // Native tick_thinking_on still enters aiStep on a retained
                 // dying ordinary animal; immobile only suppresses its AI.
@@ -1130,17 +1133,10 @@ final class LiveResidentMobs {
                 remove(m);dirty.add(from);continue;
             }
             if(m.slime!=null&&m.slime.ai!=null){
-                var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
-                        m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
-                        id->mayTarget(m,id,players.get(id)),m.followRange,
-                        to->isolatedSlimePursuit(m,to));
-                if(turn==null){owner.returnSavedSlime(from,m.save());remove(m);continue;}
-                if(turn.jump()!=null)ambientSounds.accept(turn.jump());
-                m.noAction++;m.target=turn.target();m.yaw=turn.yaw();m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
-                m.ground=turn.ground();m.fallDistance=turn.fall();
-                if(turn.step()!=null)ambientSounds.accept(turn.step());
-                var squash=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
-                if(squash!=null)ambientSounds.accept(squash);
+                if(!tickActiveSlime(m,owner,false)){
+                    owner.returnSavedSlime(from,m.save());remove(m);continue;
+                }
+                pushActiveSlime(m);
                 m.endTurn();m.age++;dirty.add(from);continue;
             }
             // Body.update_fluids is a base-turn observation, not a test of the endpoint.
@@ -1887,23 +1883,33 @@ final class LiveResidentMobs {
     /** Stock cube playerTouch; not a mob-AI attack and not a synthetic reach check.
      * Admission requires this actual listed/held entity and the current player
      * observation, and refuses actual push overlap until that owner is ported. */
-    Attack slimeContact(UUID player,int entity,calcite.game.AuthoritativeMovement.Snapshot motion,LiveItemEntities owner){
-        if(mobs.size()!=1)return null;
+    List<Attack> slimeContacts(UUID player,int entity,calcite.game.AuthoritativeMovement.Snapshot motion,LiveItemEntities owner){
+        if(mobs.isEmpty()||mobs.size()>4)return List.of();
         var observed=players.get(player);
         if(observed==null||observed.entity()!=entity||!observed.position().equals(motion.position())
-                ||!observed.box().equals(motion.box()))return null;
-        var mob=mobs.values().iterator().next();
-        if(mob.slime==null||mob.slime.ai==null||mob.slime.size<=1||mob.health<=0
-                ||!world.stockSlimeContactListed(mob.column())||!mob.slime.held(world,mob.pos,mob.ground)
-                ||!owner.isolatedSavedSlime(mob.box())||!owner.noSlimeReceivers(mob.pos)
-                ||!isolatedSlimePursuit(mob,mob.pos)||!mayTarget(mob,player,observed))return null;
-        if(!motion.box().inflate(1,.5,1).intersects(mob.box())||!mob.meleeReach.meets(mob.box(),motion.box()))return null;
-        var eye=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
-        var at=motion.position();
-        if(!Boolean.TRUE.equals(world.stockSlimeSight(eye,new Vec3(at.x(),at.y()+observed.eyes(),at.z()))))return null;
-        // Mob.set_slime_size sets the plain attack-damage base to the size.
-        // A transient touch offer has no shared attack serial and no RNG draw.
-        return new Attack(0,mob.id,player,mob.pos,(float)mob.slime.size,0,mob.id,mob.uuid,null);
+                ||!observed.box().equals(motion.box()))return List.of();
+        var first=mobs.values().iterator().next();
+        if(first.slime==null||first.slime.ai==null||!heldActiveSlimeGroup(first))return List.of();
+        // Refuse unknown physical player-push interactions across the whole
+        // contact set before offering any playerTouch damage.
+        for(var mob:mobs.values())if(!isolatedSlimePursuit(mob,mob.pos))return List.of();
+        var area=motion.box().inflate(1,.5,1);
+        ArrayList<Attack> offers=null;
+        for(var mob:mobs.values()){
+            if(mob.slime==null||mob.slime.ai==null||mob.slime.size<=1||mob.health<=0
+                    ||!area.intersects(mob.box())||!mob.meleeReach.meets(mob.box(),motion.box())||!mayTarget(mob,player,observed))continue;
+            if(!world.stockSlimeContactListed(mob.column())||!mob.slime.held(world,mob.pos,mob.ground)
+                    ||!owner.isolatedSavedSlime(mob.box())||!owner.noSlimeReceivers(mob.pos))return List.of();
+            var eye=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
+            var at=motion.position();
+            Boolean visible=world.stockSlimeSight(eye,new Vec3(at.x(),at.y()+observed.eyes(),at.z()));
+            if(visible==null)return List.of();if(!visible)continue;
+            // Mob.set_slime_size plain attack base. Section insertion order
+            // matches the native query for this admitted single section.
+            if(offers==null)offers=new ArrayList<>();
+            offers.add(new Attack(0,mob.id,player,mob.pos,(float)mob.slime.size,0,mob.id,mob.uuid,null));
+        }
+        return offers==null?List.of():List.copyOf(offers);
     }
     void slimeContactAccepted(Attack receipt){
         var m=byId.get(receipt.attacker());
@@ -1926,21 +1932,25 @@ final class LiveResidentMobs {
     }
     boolean slimeStrikeWitness(Target target,Vec3 source,UUID attacker,LiveItemEntities owner){
         var m=mobs.get(target.uuid());var peer=players.get(attacker);
-        if(m==null||m.id!=target.entity()||m.health<=0||m.slime==null||m.invulnerable||!m.noAi()
+        if(m==null||m.id!=target.entity()||m.health<=0||m.slime==null||m.invulnerable
                 ||peer==null||!source.equals(peer.position())||world.mobDrops()||!owner.exactSlimeBirthSource()
                 ||m.fireTicks!=0||m.namedPersistent||m.presentation.name()!=null||!teams.unaffiliated(m.uuid)||!world.stockSlimeContactListed(m.column())
                 ||!owner.isolatedSavedSlime(m.box())||!owner.noSlimeReceivers(m.pos)||!world.noSlimeReceivers(m.pos)
-                ||!m.slime.held(world,m.pos,m.ground)||!isolatedIdleSlimes(m)||m.slime.wasGround!=m.ground)return false;
+                ||!m.slime.held(world,m.pos,m.ground)||!(m.noAi()?isolatedIdleSlimes(m):isolatedSlimePursuit(m,m.pos))||m.slime.wasGround!=m.ground)return false;
         double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
         // Do not enter native random knock direction fallback in this lane.
         return dx*dx+dz*dz>=1e-5F;
     }
     private boolean splitSlime(Mob parent,LiveItemEntities owner)throws IOException{
         if(parent.slime.size<=1)return true;
-        if(parent.invulnerable||!parent.noAi()||!owner.exactSlimeBirthSource()||!teams.unaffiliated(parent.uuid)
+        if(parent.invulnerable||!owner.exactSlimeBirthSource()||!teams.unaffiliated(parent.uuid)
                 ||parent.fireTicks!=0||parent.namedPersistent||parent.presentation.name()!=null||!world.stockSlimeContactListed(parent.column())||!owner.noSlimeReceivers(parent.pos)
-                ||!world.noSlimeReceivers(parent.pos)||!isolatedIdleSlimes(parent))return false;
+                ||!world.noSlimeReceivers(parent.pos)||!(parent.noAi()?isolatedIdleSlimes(parent):isolatedSlimePursuit(parent,parent.pos)))return false;
         var plan=parent.slime.split(parent.pos,parent.aiRandom.snapshot());
+        if(!parent.noAi()){
+            int next=mobs.size()-1+plan.children().size(),limit=world.stockSlimeCramming();
+            if(next>4||limit<0||limit>0&&next>limit)return false;
+        }
         float width=.52F*plan.size();
         var boxes=new ArrayList<Aabb>();
         for(var child:plan.children()){
@@ -1969,21 +1979,65 @@ final class LiveResidentMobs {
             f.put("Pos",vector(child.position()));f.put("Motion",vector(SavedBodyMotion.REST));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(child.yaw()),new FloatTag(0))));
             f.put("Health",new FloatTag(plan.size()*plan.size()));f.put("Size",new IntTag(plan.size()-1));
-            f.put("NoAI",new ByteTag((byte)1));f.put("OnGround",new ByteTag((byte)0));f.put("wasOnGround",new ByteTag((byte)0));
+            if(parent.noAi())f.put("NoAI",new ByteTag((byte)1));f.put("OnGround",new ByteTag((byte)0));f.put("wasOnGround",new ByteTag((byte)0));
             for(String k:List.of("LeftHanded","NoGravity","Silent","PersistenceRequired"))
                 if(StockSavedSlime.flag(parent.original.children(),k))f.put(k,new ByteTag((byte)1));
             var stock=Objects.requireNonNull(StockSavedSlime.read(f));
             var mob=new Mob(id,uuid,StockSavedSlime.ID,stock.type(),new CompoundTag(f),child.position(),SavedBodyMotion.REST,
                     plan.size()*plan.size(),0,birth);
-            mob.slime=stock;mob.rotation(child.yaw(),0);mob.ground=false;
+            mob.slime=stock;if(stock.active)stock.ai=new StockSlimeAi(birth.constructorYaw());mob.rotation(child.yaw(),0);mob.ground=false;
             children.add(mob);
         }
         parent.aiRandom.restore(plan.after());
         for(var child:children)add(child);
         dirty.add(parent.column());return true;
     }
+    private boolean heldActiveSlimeGroup(Mob mob){
+        if(mobs.size()==1)return true;
+        int limit=world.stockSlimeCramming();
+        if(mobs.size()>4||limit<0||limit>0&&mobs.size()>limit)return false;
+        var col=mob.column();int section=ResidentTurns.section(mob.pos.y());
+        if(!world.stockSlimeContactListed(col))return false;
+        for(var peer:mobs.values())if(peer.slime==null||peer.slime.ai==null||peer.invulnerable
+                ||!teams.unaffiliated(peer.uuid)||!col.equals(peer.column())||ResidentTurns.section(peer.pos.y())!=section
+                ||!peer.slime.held(world,peer.pos,peer.ground))return false;
+        return true;
+    }
+    private boolean tickActiveSlime(Mob m,LiveItemEntities owner,boolean dying){
+        var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
+                m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
+                id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to),dying);
+        if(turn==null)return false;
+        if(turn.jump()!=null)ambientSounds.accept(turn.jump());
+        if(!dying)m.noAction++;
+        m.target=turn.target();m.yaw=turn.yaw();if(!dying)m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
+        m.ground=turn.ground();m.fallDistance=turn.fall();
+        if(turn.step()!=null)ambientSounds.accept(turn.step());
+        var squash=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
+        if(squash!=null)ambientSounds.accept(squash);
+        return true;
+    }
+    private void pushActiveSlime(Mob mob){
+        if(mobs.size()<=1||mob.health<=0)return;
+        // Source push_entities_from enumerates the actual intersecting
+        // section rows. This cut keeps a single section and its insertion
+        // order, with no team, climbable, passenger or cramming effect.
+        for(var other:mobs.values()){
+            if(other==mob||other.health<=0||!mob.box().intersects(other.box()))continue;
+            double x=mob.pos.x()-other.pos.x(),z=mob.pos.z()-other.pos.z();
+            double d=Math.max(Math.abs(x),Math.abs(z));
+            if(d<(double).01F)continue;
+            d=Math.sqrt(d);x/=d;z/=d;
+            double pow=Math.min(1,1/d);
+            x=x*pow*(double).05F;z=z*pow*(double).05F;
+            other.velocity=new Vec3(other.velocity.x()-x,other.velocity.y()+0.0,other.velocity.z()-z);
+            mob.velocity=new Vec3(mob.velocity.x()+x,mob.velocity.y()+0.0,mob.velocity.z()+z);
+            dirty.add(other.column());
+        }
+    }
     private boolean isolatedSlimePursuit(Mob mob,Vec3 to){
-        if(mobs.size()!=1)return false;
+        if(!heldActiveSlimeGroup(mob))return false;
+        if(mobs.size()>1&&ResidentTurns.section(to.y())!=ResidentTurns.section(mob.pos.y()))return false;
         var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
         if(!LiveItemEntities.boundedDryCarry(delta))return false;
         // Native push_entities_from takes the body's actual bounds, never the
@@ -2495,7 +2549,7 @@ final class LiveResidentMobs {
     }
     private Strike planStrike(Target target,float amount,HitKind kind,float editedAmount,double editedPush){
         var m=mobs.get(target.uuid());
-        if(m==null||m.slime!=null&&(m.invulnerable||!m.noAi()||kind!=HitKind.ORDINARY)||m.id!=target.entity()||m.health<=0||m.health!=target.health()
+        if(m==null||m.slime!=null&&(m.invulnerable||kind!=HitKind.ORDINARY)||m.id!=target.entity()||m.health<=0||m.health!=target.health()
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
                 ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
                 ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)
@@ -2576,6 +2630,42 @@ final class LiveResidentMobs {
         }
         return java.util.OptionalLong.of(count);
     }
+    /** Bounded native section scan in signed X, unsigned Z/Y and insertion order.
+     * The actual body AABB, health, local FULL and tags are still authoritative. */
+    java.util.OptionalLong selectorLivingArea(String family,Set<ChunkPos> accessible,List<String> tests,StockResidentSelectorArea area){
+        if(type(family)==null)return java.util.OptionalLong.empty();
+        if(accessible.isEmpty())return java.util.OptionalLong.of(0);
+        var tags=new String[tests.size()];var inverted=new boolean[tags.length];
+        for(int i=0;i<tags.length;i++){String t=tests.get(i);inverted[i]=t.startsWith("!");tags[i]=inverted[i]?t.substring(1):t;}
+        var index=kinSections.get(family);if(index==null)index=carrySections;
+        var box=area.box();long count=0;
+        if(box!=null){
+            int x0=kinSection(box.minX()-2),x1=kinSection(box.maxX()+2),z0=kinSection(box.minZ()-2),z1=kinSection(box.maxZ()+2);
+            int y0=kinSection(box.minY()-4),y1=kinSection(box.maxY());
+            long nx=(long)x1-x0+1,ny=(long)y1-y0+1,nz=(long)z1-z0+1;
+            long budget=index.rows.length;
+            if(nx<=budget&&ny<=budget/nx&&nz<=budget/(nx*ny)){
+                for(int x=x0;x<=x1;x++)for(int zp=0;zp<2;zp++){
+                    int za=zp==0?Math.max(0,z0):z0,zb=zp==0?z1:Math.min(-1,z1);
+                    for(int z=za;z<=zb;z++)for(int yp=0;yp<2;yp++){
+                        int ya=yp==0?Math.max(0,y0):y0,yb=yp==0?y1:Math.min(-1,y1);
+                        for(int y=ya;y<=yb;y++){
+                            var row=index.get(kinKey(x,y,z));if(row==null)continue;
+                            for(var m:row)if(m.name.equals(family)&&area.matches(m.pos,m.box())){
+                                int match=selectorLiving(m,accessible,tags,inverted);if(match<0)return java.util.OptionalLong.empty();count+=match;
+                            }
+                        }
+                    }
+                }
+                return java.util.OptionalLong.of(count);
+            }
+        }
+        for(var m:mobs.values())if(m.name.equals(family)&&area.matches(m.pos,m.box())){
+            int match=selectorLiving(m,accessible,tags,inverted);if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
+    }
+
     // Native passed_over applies the type/tag prefilter in place. No
     // entity projection or transient tag set is produced per query.
     private static int selectorLiving(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted){

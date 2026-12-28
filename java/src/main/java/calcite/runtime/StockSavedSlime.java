@@ -22,9 +22,9 @@ final class StockSavedSlime {
     private StockSavedSlime(int size,boolean wasGround,boolean active,boolean damageable){this.size=size;this.wasGround=wasGround;this.active=active;this.damageable=damageable;}
     static StockSavedSlime read(Map<String,Tag> f){
         boolean durable=flag(f,"Invulnerable"),idle=flag(f,"NoAI");
-        if(!FIELDS.containsAll(f.keySet())||!durable&&!idle||!idle&&flag(f,"NoGravity")
+        if(!FIELDS.containsAll(f.keySet())||!idle&&flag(f,"NoGravity")
                 ||!(f.get("Health") instanceof FloatTag h)||!Float.isFinite(h.value())||h.value()<0||durable&&h.value()==0)return null;
-        if(!durable&&flag(f,"wasOnGround")!=flag(f,"OnGround"))return null;
+        if(!durable&&idle&&flag(f,"wasOnGround")!=flag(f,"OnGround"))return null;
         for(String key:new String[]{"last_hurt_by_mob","last_hurt_by_player"}){
             if(f.containsKey(key)&&(durable||calcite.game.EntityUuids.read(f.get(key))==null))return null;
         }

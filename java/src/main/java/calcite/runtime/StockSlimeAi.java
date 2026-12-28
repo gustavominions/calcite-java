@@ -25,15 +25,15 @@ final class StockSlimeAi {
     Turn step(int id,int ticks,int size,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
               boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner,
               Map<UUID,LiveResidentMobs.Player> players,Predicate<UUID> permitted,
-              double followRange,Predicate<Vec3> isolated){
+              double followRange,Predicate<Vec3> isolated,boolean dying){
         // Speculate on a private copy. Never consume RNG or a control timer for a refused world read.
         Legacy r=Legacy.fromState(body.snapshot());
         int dir=directionWait,delay=jumpWait,cool=Math.max(0,jumpCooldown-1);
         float way=direction,randomDir=randomWay;
         UUID chosen=target;int lost=unseen,tired=attackLeft;boolean rush=aggressive;
         // Slimes have no ambient sound: only the interval draw can affect their body stream.
-        r.nextInt(1000);
-        boolean full=ticks<=1||((ticks+id)&1)==0;
+        if(!dying)r.nextInt(1000);
+        boolean full=!dying&&(ticks<=1||((ticks+id)&1)==0);
         float speed=0F,forward=0F;
         boolean wantsJump=false;
         ResidentIdleAmbient.Sound hopSound=null,stepSound=null;
@@ -74,7 +74,7 @@ final class StockSlimeAi {
         }
         // CubeAttack runs on BOTH full and reduced goal passes. A removed
         // target on a reduced pass doesn't perform TargetGoal cleanup yet.
-        if(tired>0){
+        if(!dying&&tired>0){
             var p=players.get(chosen);
             if(p!=null){
                 double x=p.position().x()-at.x(),z=p.position().z()-at.z();
@@ -85,8 +85,8 @@ final class StockSlimeAi {
         }
         float diff=(way-yaw)%360F;
         if(diff>=180F)diff-=360F;if(diff< -180F)diff+=360F;
-        float turned=yaw+Math.clamp(diff,-90F,90F);
-        if(turned<0)turned+=360F;else if(turned>360F)turned-=360F;
+        float turned=dying?yaw:yaw+Math.clamp(diff,-90F,90F);
+        if(!dying){if(turned<0)turned+=360F;else if(turned>360F)turned-=360F;}
         if(full){
             speed=forward=.2F+.1F*size;
             if(ground){
@@ -130,7 +130,7 @@ final class StockSlimeAi {
         var after=new Vec3(vx*(double)grip,((on?0:vy)-.08)*(double).98F,vz*(double)grip);
         body.restore(r.snapshot());direction=way;directionWait=dir;jumpWait=delay;jumpCooldown=cool;
         distance=moved;nextStep=step;randomWay=randomDir;target=chosen;unseen=lost;attackLeft=tired;aggressive=rush;
-        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,chosen);
+        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen);
     }
     private static float turn(float a,float b,float limit){
         float d=(b-a)%360F;

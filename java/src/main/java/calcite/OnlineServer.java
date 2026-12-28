@@ -85,6 +85,7 @@ final class OnlineServer {
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts. No sleeping network facade.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
+        --local-hang-seconds N: supervised loopback heartbeat guard; local checkpoint-world gets a bounded 150s disk grace, never force-kills.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
         The recording covers owner events and is not a complete online replay.
@@ -106,7 +107,7 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
@@ -115,7 +116,7 @@ final class OnlineServer {
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
-        int port = 25565, players = 20, localIdleSeconds=0;
+        int port = 25565, players = 20, localIdleSeconds=0,localHangSeconds=0;
         long ticks = Long.MAX_VALUE;
         var plugins = new LinkedHashMap<String, Path>();
         var wasm = new LinkedHashMap<String,Path>();
@@ -151,6 +152,7 @@ final class OnlineServer {
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
                 case "--local-idle-seconds" -> localIdleSeconds=Integer.parseInt(value);
+                case "--local-hang-seconds" -> localHangSeconds=Integer.parseInt(value);
                 case "--hold-failed-function" -> holdFailedFunction=value;
                 case "--operator" -> {
                     int at=value.indexOf('=');
@@ -211,10 +213,14 @@ final class OnlineServer {
                 ||seen.contains("--create-from-properties")||recordReplay!=null||localPluginPack!=null||nextPluginPack!=null||removePluginPack||
                 !plugins.isEmpty()||!wasm.isEmpty()||!nativePlugins.isEmpty()))
             throw new IllegalArgumentException("automatic function recovery requires existing supervised numeric loopback without plugins, recording or pack listener");
+        if(seen.contains("--local-hang-seconds")&&(localHangSeconds<1||localHangSeconds>3600||
+                !Set.of("127.0.0.1","::1").contains(host)||createSeed!=null||createFlatSeed!=null||
+                seen.contains("--create-from-properties")||recordReplay!=null))
+            throw new IllegalArgumentException("local hang guard requires an existing numeric loopback supervised world");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"));
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -226,6 +232,9 @@ final class OnlineServer {
         catch (IllegalArgumentException error) { System.err.println("Invalid play options: " + error.getMessage()); return 2; }
         if((options.localIdleSeconds>0||options.recoverFunctionCrashes)&&holder==null){
             System.err.println("local idle or automatic function recovery requires --play-supervised");return 2;
+        }
+        if(options.localHangSeconds>0&&holder==null){
+            System.err.println("--local-hang-seconds requires --play-supervised");return 2;
         }
         var stopping = new AtomicBoolean();
         var finished = new CountDownLatch(1);
@@ -246,6 +255,7 @@ final class OnlineServer {
             if(holder==null&&(options.nextPluginPack!=null||options.removePluginPack))
                 throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){
+                if(options.localHangSeconds>0)holder.enableHangGuard();
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
                         localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options));
                 if(holder.shouldStop())return 0;
@@ -542,6 +552,19 @@ final class OnlineServer {
                         }
                         if(reloadRound&&!reloadProcessed)System.err.println("Local plugin reload refused: the complete verified stock roster is not ready.");
                         if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
+                        if(opts.localHangSeconds>0){
+                            if(holder.takeCheckpoint()){
+                                if(!players.isEmpty()||registryPending||!listener.idle(false))
+                                    System.err.println("Local checkpoint refused: connections are present.");
+                                else{
+                                    holder.waitingForDisk();
+                                    java.util.Objects.requireNonNull(liveWorld.get()).checkpointLocalWorld();
+                                    holder.beat(true);
+                                    System.out.println("Local stock world checkpoint saved.");
+                                }
+                            }
+                            holder.beat(false);
+                        }
                         if(opts.localIdleSeconds>0){
                             if(registryPending||!players.isEmpty()||!listener.idle(false))idleCounting=false;
                             else{

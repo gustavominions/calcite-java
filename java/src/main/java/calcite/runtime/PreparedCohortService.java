@@ -488,6 +488,8 @@ public final class PreparedCohortService {
     /** Created, ticked and closed on the shared world owner thread. */
     public interface TicketedWorld extends AutoCloseable, StockGameRuleCommands.RulesAccess {
         /** Called only for read-only out-of-owner stop diagnosis. */
+        /** Explicit trusted local synchronous stock checkpoint, no guest or network command. */
+        default void checkpointLocalWorld()throws IOException {throw new IOException("local world checkpoint unavailable");}
         default List<DimensionShutdownWait> shutdownWaits(){return List.of();}
         @FunctionalInterface interface FunctionRunner {
             void run(calcite.world.SavedScheduledFunctions.Callback callback)throws IOException;
@@ -648,6 +650,8 @@ public final class PreparedCohortService {
         default java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
             return family.equals("minecraft:pig")?selectorPigCount(tags):java.util.OptionalLong.empty();
         }
+        /** Existing positive stock family and exact current dimension only; no target IDs. */
+        default java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){return java.util.OptionalLong.empty();}
         default void flushItemTransfers(String dimension)throws IOException {}
         /** Optional verified stock crafting catalog shared by all admitted players. */
         default Optional<StockCraftingRecipes> crafting() { return Optional.empty(); }
@@ -910,6 +914,10 @@ public final class PreparedCohortService {
             var config=Objects.requireNonNull(afterTick.networkConfiguration(world.configuration(registries,policy.brand())));
             boolean sameStockRefresh=afterTick.enablesSameStockRegistryRefresh()&&worldFactory!=null&&tape==null&&chat==null
                     &&listener.boundAddress().getAddress().isLoopbackAddress()&&config.supportsSameStockReload()&&!world.dataPacks().hasWorldChanges();
+            // Native direct registered-channel owner: stable Play only.
+            // A recording or registry-switching socket retains its current phase driver.
+            boolean globalGameplay=worldFactory!=null&&tape==null&&!sameStockRefresh&&chat==null&&afterTick.hasPlayChannels();
+            var ingressOrder=new BoundedPlayTranscript.GlobalIngressOrder();
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),
                     System::currentTimeMillis,tracking::knowsTab,message->{
                         var present=new ArrayList<Player>();
@@ -964,7 +972,7 @@ public final class PreparedCohortService {
                                 }
                                 public void received(String channel,byte[] bytes)throws IOException{
                                     var snapshot=slot.directPeer(policy.compressionThreshold());
-                                    configurationTurn(configurationEvents,()->afterTick.configurationPayload(snapshot,channel,bytes));
+                                    configurationResult(configurationEvents::addRead,()->{afterTick.configurationPayload(snapshot,channel,bytes);return null;});
                                 }
                             });
                             if(afterTick.listensForConfigurationStart())session.observeConfigurationStart(profile->{
@@ -991,6 +999,8 @@ public final class PreparedCohortService {
                                 var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);
+                                if(globalGameplay)owner.bindGlobalIngressOrder(ingressOrder);
+                                if(tape==null&&afterTick.hasPlayChannels())owner.withCohortReadTurns(configurationEvents::addRead);
                                 if(afterTick.hasPlayChannels())owner.withCohortChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.playChannelNames();}
                                     public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{
@@ -1598,13 +1608,19 @@ public final class PreparedCohortService {
                         if(worldOwner!=null)worldOwner.bringAutosaveForward(policy.rate().autosaveInterval(false));
                     }
                     afterTick.beforeTick(number);
-                    for(var event:configurationEvents.cut(64))event.run();
+                    // Seal read callbacks before scheduled About and before any world/connection
+                    // packet drain. The old total owner budget remains 64.
+                    gameplayCut=globalGameplay?ingressOrder.seal():0;
+                    var cut=configurationEvents.cutBoth(64);
+                    for(var event:cut.reads())event.run();
+                    for(var event:cut.scheduled())event.run();
                     // Retire exits that arrived between ticks before levels use their previous positions.
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
                     if(worldFactory!=null)tickSamples.begin(now,current.previousWorkNanos(),
                             slot->eligibleTickDebug(slot,afterTick),(slot,packet)->slot.owner.sendPeer(packet));
                     return true;
                 }
+                private long gameplayCut;
                 public void global(calcite.world.SavedWorldStart unused,long now)throws IOException {
                     if(worldFactory!=null){
                         var tickWorld=ticketed.getNow(null);
@@ -1636,6 +1652,8 @@ public final class PreparedCohortService {
                     var live=new ArrayList<PreparedWorldPlay>();
                     var passiveScores=passiveBoard.get();
                     var peerCut=gates.snapshot();
+                    long packetCut=gameplayCut;
+                    var globalTurns=globalGameplay?new ArrayList<java.util.Map.Entry<Slot,PreparedWorldPlay.GlobalTick>>():null;
                     // Spawn owner IDs are an observation of the same active
                     // cohort, not a recipient admission or interaction check.
                     java.util.Map<UUID,Integer> knownArrowOwners=new java.util.HashMap<>();
@@ -1713,6 +1731,10 @@ public final class PreparedCohortService {
                                                     &&afterTick.allowPlayer(deathOwner.peerId())&&deathOwner.peerState().isPresent());
                                 }
                                 slot.owner.arrowTrackingOwners(arrowOwners);
+                                if(globalGameplay){
+                                    globalTurns.add(java.util.Map.entry(slot,slot.owner.beginGlobalTick(TimeUnit.NANOSECONDS.toMillis(now),packetCut)));
+                                    continue;
+                                }
                                 slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));
                                 if(passiveScores!=null){
                                     var scored=slot.owner.recordPassiveScoreCriteria(passiveScores);
@@ -1721,6 +1743,32 @@ public final class PreparedCohortService {
                                 live.add(slot.owner);
                             }
                             catch(RuntimeException failure){
+                                if(failure instanceof calcite.plugin.CalciteV1WorldBlocks.CommitFailure)throw failure;
+                                slot.ownerFailed=true;slot.failure=failure;slot.closeOwner();
+                            }
+                        }
+                    }
+                    if(globalGameplay){
+                        var offered=new java.util.PriorityQueue<PreparedWorldPlay.GlobalTick>(
+                                java.util.Comparator.comparingLong(PreparedWorldPlay.GlobalTick::headSequence));
+                        for(var entry:globalTurns)if(entry.getValue().headSequence()<=packetCut)offered.add(entry.getValue());
+                        // Earliest head wins globally. The original per-peer
+                        // input cap remains a hard cut, even if other heads wait.
+                        while(!offered.isEmpty()){
+                            var next=offered.poll();
+                            if(!next.canDrain())break;
+                            if(next.drainOne()&&next.headSequence()<=packetCut)offered.add(next);
+                        }
+                        for(var entry:globalTurns){
+                            var slot=entry.getKey();
+                            try{
+                                entry.getValue().finish();
+                                if(passiveScores!=null){
+                                    var scored=slot.owner.recordPassiveScoreCriteria(passiveScores);
+                                    if(!scored.isEmpty())broadcastActive(gates,afterTick,scored);
+                                }
+                                live.add(slot.owner);
+                            }catch(RuntimeException failure){
                                 if(failure instanceof calcite.plugin.CalciteV1WorldBlocks.CommitFailure)throw failure;
                                 slot.ownerFailed=true;slot.failure=failure;slot.closeOwner();
                             }
@@ -2007,7 +2055,20 @@ public final class PreparedCohortService {
     /** Atomically seal the existing configuration owner FIFO at each tick
      * cut; arrivals while callbacks execute belong to a later tick. */
     static final class ConfigurationTurns {
-        private final java.util.ArrayDeque<Runnable> pending=new java.util.ArrayDeque<>();
+        private final java.util.ArrayDeque<Runnable> pending=new java.util.ArrayDeque<>(),read=new java.util.ArrayDeque<>();
+        synchronized void addRead(Runnable event){read.addLast(java.util.Objects.requireNonNull(event));}
+        record Cut(List<Runnable> reads,List<Runnable> scheduled){}
+        synchronized Cut cutBoth(int limit){
+            // Keep a bounded share for scheduled configuration work so a
+            // continuous read stream cannot starve admission.
+            var reads=cutRead(limit-Math.min(pending.size(),16));
+            return new Cut(reads,cut(limit-reads.size()));
+        }
+        private List<Runnable> cutRead(int limit){
+            var batch=new ArrayList<Runnable>(Math.min(limit,read.size()));
+            while(batch.size()<limit&&!read.isEmpty())batch.add(read.removeFirst());
+            return List.copyOf(batch);
+        }
         synchronized void add(Runnable event){pending.addLast(java.util.Objects.requireNonNull(event));}
         synchronized List<Runnable> cut(int limit){
             var batch=new ArrayList<Runnable>(Math.min(limit,pending.size()));
@@ -2020,8 +2081,11 @@ public final class PreparedCohortService {
         configurationResult(events,()->{turn.run();return null;});
     }
     private static <T> T configurationResult(ConfigurationTurns events,Callable<T> turn)throws IOException{
+        return configurationResult(events::add,turn);
+    }
+    private static <T> T configurationResult(java.util.function.Consumer<Runnable> events,Callable<T> turn)throws IOException{
         var done=new CompletableFuture<T>();
-        events.add(()->{
+        events.accept(()->{
             if(done.isDone())return;
             try{done.complete(turn.call());}
             catch(Throwable error){done.completeExceptionally(error);}
