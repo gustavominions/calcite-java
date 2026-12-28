@@ -658,6 +658,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public java.util.OptionalLong selectorStockCount(String family,List<String> tags){
                 return stockSelectorOwner?world.selectorStockCount(family,tags):java.util.OptionalLong.empty();
             }
+            @Override public java.util.OptionalLong selectorProjectileTag(String id,String dimension,List<String> tags,calcite.runtime.StockResidentSelectorArea area)throws IOException{
+                if(!stockSelectorOwner)return java.util.OptionalLong.empty();
+                var members=calcite.runtime.StockProjectileTypeTags.members(stockWorldStateRegistry,id);
+                return members.isEmpty()?java.util.OptionalLong.empty():world.selectorProjectileTypes(dimension,members,tags,area);
+            }
             @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,calcite.runtime.StockResidentSelectorArea area){
                 return stockSelectorOwner?world.selectorResidentArea(dimension,family,tags,area):java.util.OptionalLong.empty();
             }

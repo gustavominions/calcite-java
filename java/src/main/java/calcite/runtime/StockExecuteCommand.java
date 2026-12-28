@@ -298,6 +298,11 @@ public final class StockExecuteCommand {
             if(field.length!=2)return Optional.empty();
             String key=field[0].trim(),value=field[1].trim();
             if(key.equals("type")&&family==null){
+                if(value.startsWith("#")){
+                    String id=value.substring(1);if(id.startsWith(":"))id="minecraft"+id;else if(id.indexOf(':')<0)id="minecraft:"+id;
+                    if(!StockProjectileTypeTags.supported(id))return Optional.empty();
+                    family="#"+id;continue;
+                }
                 if(value.startsWith(":"))value="minecraft"+value;
                 if(value.startsWith("minecraft:"))value=value.substring("minecraft:".length());
                 if(!LiveItemEntities.stockSelectorFamily("minecraft:"+value))return Optional.empty();
@@ -525,10 +530,12 @@ public final class StockExecuteCommand {
                             if(resident.isPresent()){
                                 if(world==null)throw new IllegalArgumentException();
                                 var query=resident.orElseThrow();
-                                var countAll=query.spatial.isEmpty()?
+                                var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,c.pos);
+                                var countAll=query.family.startsWith("#")?
+                                        world.selectorProjectileTag(query.family.substring(1),c.dimension,query.tags,area):query.spatial.isEmpty()?
                                         world.selectorStockCount("minecraft:"+query.family,query.tags):
                                         world.selectorResidentArea(c.dimension,"minecraft:"+query.family,query.tags,
-                                                StockResidentSelectorArea.resolve(query.spatial,c.pos));
+                                                area);
                                 if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock resident selector cut");
                                 int count=(int)Math.min((long)query.limit,countAll.getAsLong());
                                 pass=count>0;

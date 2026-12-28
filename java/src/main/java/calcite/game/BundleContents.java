@@ -208,6 +208,10 @@ public final class BundleContents {
         void clearSlotSelection(int slot);
         default void sound(String event, boolean audible) {}
         default boolean fitsContainerItems(Stack stack, int slot) { return true; }
+        /** A virtual directional slot handles its bundle as a whole item, never as a mutable contents owner. */
+        default boolean slotContentsOpen(int slot) { return true; }
+        /** A shut empty slot must not remove/reinsert a selected carried item and reorder the bundle. */
+        default boolean cursorContentsMayEnter(int slot) { return true; }
     }
 
     /**
@@ -232,6 +236,7 @@ public final class BundleContents {
                 world.setCarried(result.bundle());
                 interaction.sound(result.moved() > 0 ? "item.bundle.insert" : "item.bundle.insert_fail", result.moved() > 0);
             } else {
+                if (!interaction.cursorContentsMayEnter(slot)) return null;
                 Removal result = remove(cursor, interaction.cursorSelection());
                 Stack removed = result.removed();
                 Stack kept = result.bundle();
@@ -248,7 +253,7 @@ public final class BundleContents {
             world.changed(slot);
             return InventoryMenu.ActionOutcome.DONE;
         }
-        if (!isBundle(here)) return null;
+        if (!isBundle(here) || !interaction.slotContentsOpen(slot)) return null;
         if (primary && cursor == null || !primary && cursor != null) {
             interaction.clearSlotSelection(slot);
             return null;

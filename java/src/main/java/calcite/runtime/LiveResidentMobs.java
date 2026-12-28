@@ -678,6 +678,7 @@ final class LiveResidentMobs {
         for(var player:naturalPlayers.values())if(box.intersects(player.box()))return true;
         return false;
     }
+    java.util.OptionalLong selectorFireballs(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){return fireballs.selectorCount(accessible,tests,area);}
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
     List<LiveBlazeFireballs.ResponsibleSource> responsibleFireballSources(long gameTime,Set<UUID> online){

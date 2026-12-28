@@ -153,7 +153,7 @@ final class CalciteV1VirtualMenus {
                     if(!fits(memory,a[2],a[3])||a[3]>65536)return failWrite(d,BAD_ARGUMENT);
                     try{Stack stack=null;if(a[3]!=0){var tag=readNetwork(Arrays.copyOfRange(memory,(int)a[2],(int)(a[2]+a[3])));
                         if(!(tag instanceof CompoundTag compound))return failWrite(d,BAD_ARGUMENT);var read=StockItemData.fromSavedPlay(compound);
-                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||calcite.wire.ScalarItemStacks.builtin().scalarLimitError(read.stack())!=null)return failWrite(d,BAD_ARGUMENT);stack=read.stack();
+                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||!validMenuStack(read.stack()))return failWrite(d,BAD_ARGUMENT);stack=read.stack();
                         if(!StockItemData.toSavedPlay(stack).equals(compound))return failWrite(d,CalciteV1.UNSUPPORTED);
                     }if(!reserve(a[3]))return failWrite(d,BUDGET);d.slots.set((int)a[1],stack);return 0;}
                     catch(IOException|IllegalArgumentException invalid){return failWrite(d,LAYOUT);}
@@ -191,6 +191,32 @@ final class CalciteV1VirtualMenus {
     }
     static boolean namespace(long raw){var handle=new CalciteV1.Handle(raw);return handle.isKind(5)&&handle.generation()==0x400000;}
     static byte[] item(Stack s)throws IOException{return s==null?EMPTY:writeNetwork(StockItemData.toSavedPlay(s));}
+    /** The older scalar projection intentionally rejects bundle components. Admit only the
+     * already supported stock bundle tree, checking its bare scalar stack and every child;
+     * no other new component family or custom registry can pass this virtual-menu gate. */
+    private static boolean validMenuStack(Stack stack)throws calcite.wire.ProtocolException {
+        var items=calcite.wire.ScalarItemStacks.builtin();
+        return validMenuStack(stack,items,new calcite.game.BundleContents(items),0);
+    }
+    private static boolean validMenuStack(Stack stack,calcite.wire.ScalarItemStacks items,
+                                          calcite.game.BundleContents bundles,int depth)throws calcite.wire.ProtocolException {
+        if(depth>64)return false;
+        var bare=new ArrayList<calcite.wire.ScalarItemStacks.Change>();
+        boolean hasBundle=false;
+        for(var change:stack.patch()){
+            if(change.component()==calcite.wire.ScalarItemStacks.Component.BUNDLE_CONTENTS){
+                if(!bundles.isBundle(stack)||!(change.value() instanceof calcite.wire.ScalarItemStacks.BundleValue))return false;
+                hasBundle=true;
+            }else bare.add(change);
+        }
+        if(items.scalarLimitError(hasBundle?new Stack(stack.item(),stack.count(),bare):stack)!=null)return false;
+        if(!hasBundle)return true;
+        var nested=bundles.contents(stack);
+        var weight=bundles.contentWeight(nested);
+        if(weight.isEmpty()||weight.orElseThrow().compareTo(calcite.game.BundleContents.Weight.ONE)>0)return false;
+        for(var child:nested)if(!validMenuStack(child,items,bundles,depth+1))return false;
+        return true;
+    }
     private static int size(String name){if(name==null)return 0;if(name.equals("minecraft:hopper"))return 5;if(name.equals("minecraft:anvil"))return 3;
         for(int i=1;i<=6;i++)if(name.equals("minecraft:generic_9x"+i))return i*9;return 0;}
     private static String title(byte[] memory,long p,long n)throws IOException{

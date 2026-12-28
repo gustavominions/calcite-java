@@ -1350,6 +1350,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(!spec.dimension().equals(dimension)||items==null)return java.util.OptionalLong.empty();
         return items.selectorResidentArea(family,publishedFullEntityCut(level),tags,area);
     }
+    private java.util.OptionalLong selectorProjectileTypes(java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){
+        check();return items==null?java.util.OptionalLong.empty():items.selectorProjectileTypes(families,publishedFullEntityCut(level),tags,area);
+    }
     /** Published FULL holders in the current demand cut. Read only:
      * not a generation, storage drain, or resident admission. */
     static java.util.Set<calcite.world.ChunkPos> publishedFullEntityCut(TicketedStockLevel level){
@@ -1829,6 +1832,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){
             check();var realm=dimensions.get(dimension);
             return realm==null?java.util.OptionalLong.empty():realm.selectorResidentArea(dimension,family,tags,area);
+        }
+        public java.util.OptionalLong selectorProjectileTypes(String dimension,java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){
+            check();
+            if(area!=null){
+                var realm=dimensions.get(dimension);
+                return realm==null?java.util.OptionalLong.empty():realm.selectorProjectileTypes(families,tags,area);
+            }
+            long count=0;
+            for(var realm:dimensions.values()){
+                var n=realm.selectorProjectileTypes(families,tags,null);
+                if(n.isEmpty())return n;
+                count=Math.addExact(count,n.getAsLong());
+            }
+            return java.util.OptionalLong.of(count);
         }
         public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
         public void checkpointTickets()throws IOException {

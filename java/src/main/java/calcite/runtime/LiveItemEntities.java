@@ -1651,7 +1651,7 @@ public final class LiveItemEntities {
     }
     static boolean stockSelectorFamily(String family){
         return LiveResidentMobs.type(family)!=null||switch(family){
-            case "minecraft:item","minecraft:experience_orb","minecraft:snowball","minecraft:firework_rocket","minecraft:arrow"->true;
+            case "minecraft:item","minecraft:experience_orb","minecraft:snowball","minecraft:firework_rocket","minecraft:arrow","minecraft:small_fireball"->true;
             default->false;
         };
     }
@@ -1664,6 +1664,9 @@ public final class LiveItemEntities {
         check();
         if(!stockSelectorFamily(family)||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
             return java.util.OptionalLong.empty();
+        return selectorProvedArea(family,accessible,tags,area);
+    }
+    private java.util.OptionalLong selectorProvedArea(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
         if(LiveResidentMobs.type(family)!=null)return area==null?mobs.selectorLivingCount(family,accessible,tags):
                 mobs.selectorLivingArea(family,accessible,tags,area);
         var predicate=new StockSelectorTags.Tests(tags);
@@ -1672,6 +1675,7 @@ public final class LiveItemEntities {
             case "minecraft:snowball":return snowballs.selectorCount(accessible,predicate,area);
             case "minecraft:firework_rocket":return fireworks.selectorCount(accessible,predicate,area);
             case "minecraft:arrow":return arrows.selectorCount(accessible,predicate,area);
+            case "minecraft:small_fireball":return mobs.selectorFireballs(accessible,predicate,area);
             default:break;
         }
         long count=0;var bounds=area==null?null:area.box();
@@ -1699,7 +1703,25 @@ public final class LiveItemEntities {
         if(item.data.removed()||area!=null&&!area.matches(item.position,box(item.position)))return 0;
         return tests.match(item.selectorTags);
     }
+    java.util.OptionalLong selectorProjectileTypes(Set<String> families,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
+        check();
+        if(!StockProjectileTypeTags.projectileMembers(families))return java.util.OptionalLong.empty();
+        var unqualified=families.stream().map(id->id.substring("minecraft:".length())).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        // Every member shares the physical sidecar ownership cut. Unknown and
+        // nested bodies, or any matching opaque projectile, refuse the count.
+        if(!completeSelectorCut(accessible,null,unqualified))return java.util.OptionalLong.empty();
+        long count=0;
+        for(var family:families)if(stockSelectorFamily(family)){
+            var n=selectorProvedArea(family,accessible,tags,area);
+            if(n.isEmpty())return n;
+            count=Math.addExact(count,n.getAsLong());
+        }
+        return java.util.OptionalLong.of(count);
+    }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
+        return completeSelectorCut(accessible,family,null);
+    }
+    private boolean completeSelectorCut(Set<ChunkPos> accessible,String family,Set<String> families){
         if(selectorRiderUncertainty&&!accessible.isEmpty())return false;
         for(var pos:accessible){
             var column=columns.get(pos);
@@ -1708,8 +1730,11 @@ public final class LiveItemEntities {
             // conceal a native accessible entity of the exact queried type.
             for(var row:column.untouched){
                 var f=row.children();
-                if(!(f.get("id") instanceof StringTag name)||name.value().equals("minecraft:"+family)
-                        ||name.value().equals(family)||name.value().equals(":"+family)||selectorNestedRoot(f))return false;
+                if(!(f.get("id") instanceof StringTag name)||selectorNestedRoot(f))return false;
+                String actual=name.value();
+                if(actual.startsWith("minecraft:"))actual=actual.substring("minecraft:".length());
+                else if(actual.startsWith(":"))actual=actual.substring(1);
+                if(family!=null?family.equals(actual):families.contains(actual))return false;
                 try{StatisticRegistry.VANILLA_26_4_1.entityTypeId(name.value());}
                 catch(IllegalArgumentException unknown){return false;}
             }

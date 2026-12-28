@@ -67,7 +67,25 @@ public final class ItemEntityAnvil {
         return new DeclaredEntityStorage(this,registry);
     }
 
+    private Map<ChunkPos,StartupSidecarRead<Snapshot>> startupReads;
+    private StartupSidecarRead.Stats startupStats;
+    static StartupSidecarRead<Snapshot> captureStartup(Path directory,ChunkPos pos,long remaining)throws IOException{
+        return StartupSidecarRead.capture(directory,pos,remaining,b->decode(pos,b));
+    }
+    synchronized void bindStartupReads(Map<ChunkPos,StartupSidecarRead<Snapshot>> reads,StartupSidecarRead.Stats stats){
+        if(writeStarted||startupStats!=null)throw new IllegalStateException("startup entity reads already bound");
+        startupReads=new java.util.HashMap<>(reads);startupStats=stats;
+    }
     public synchronized Snapshot read(ChunkPos pos) throws IOException {
+        var receipt=startupReads==null?null:startupReads.remove(pos);
+        if(receipt!=null){
+            if(startupReads.isEmpty())startupReads=null;
+            StartupSidecarRead.Resolved<Snapshot> current=null;
+            try{current=receipt.revalidate(directory,pos);}catch(IOException changed){/* actual ordinary owner rereads */}
+            startupStats.consume(receipt,current!=null&&current.reused());
+            if(current!=null)return current.reused()?current.decoded():
+                    current.raw()==null?absent(pos):decode(pos,current.raw());
+        }
         var bytes = bytes(pos);
         return bytes.isEmpty() ? absent(pos) : decode(pos,bytes.orElseThrow());
     }

@@ -26,6 +26,8 @@ import calcite.world.StockItemData;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Optional;
 import java.util.List;
 import java.util.Map;
@@ -1561,6 +1563,9 @@ public final class StockPlayInventoryOwner {
     private void receiveBundleSelection(byte[] body)throws ProtocolException{
         var selection=PlayContainerPackets.readBundleSelection(body);
         if(!validMenu())return;
+        if(storage!=null&&storage.guestBundles()&&selection.slot()>=0&&selection.slot()<storage.start()){
+            storage.selectTopBundle(selection.slot(),selection.selected());return;
+        }
         int slot=bundleSelectionSlot(selection.slot());
         if(slot<0)return;
         var observed=inventory.menuSlot(slot);
@@ -1660,7 +1665,11 @@ public final class StockPlayInventoryOwner {
         var change=view.takeChange();
         if(change!=null){
             if(change.close()){closeStorageAndNotify(send);return;}
-            if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(window.id));
+            var before=view.snapshot();
+            if(view.publish(change.slots())){
+                window.forgetEditedPicks(before,change.slots());
+                if(view.edited(change.title()))send.accept(view.open(window.id));
+            }
             window.withOutput(send,window.menu::cancelledClick);
         }
         if(applyingLocalMenu||storage!=window||window.localAdmission==null)return;
@@ -1741,6 +1750,53 @@ public final class StockPlayInventoryOwner {
         // the exact source edit is validated. A top slot can be thrown only from the
         // built-in memory owner, never an arbitrary SPI Store.
         Stack[] draft; Stack draftCursor;
+        // A guest screen has stack-local selections. Identity marks are confined to the
+        // speculative scratch, so a rejected gesture cannot mutate either physical owner.
+        final Map<Integer,PlayerInventory.PickedStack<Stack>> topPicks=new HashMap<>();
+        final IdentityHashMap<Stack,Integer> draftPicks=new IdentityHashMap<>();
+        PlayerInventory.PickedStack<Stack> carriedPick;
+        boolean guestBundles(){return contents instanceof LocalStockMenu top&&top.canDropTop();}
+        int playerSlot(int n){return n==menuSize()?45:9+n-start();}
+        int keptPick(PlayerInventory.PickedStack<Stack> receipt,Stack observed){
+            return receipt!=null&&receipt.stack()==observed?receipt.index():-1;
+        }
+        int livePick(int n){
+            return n<start()?keptPick(topPicks.get(n),slot(n)):inventory.bundlePick(playerSlot(n));
+        }
+        int pick(Stack s){return s==null?-1:draftPicks.getOrDefault(s,-1);}
+        Stack markedCopy(Stack s,int pick){
+            if(s==null||pick<0)return s;
+            var distinct=new Stack(s.item(),s.count(),s.patch());draftPicks.put(distinct,pick);return distinct;
+        }
+        void forgetEditedPicks(List<Stack> before,List<Stack> after){
+            if(!guestBundles())return;
+            for(int n=0;n<start();n++)if(before.get(n)!=after.get(n))topPicks.remove(n);
+        }
+        void selectTopBundle(int n,int requested){
+            if(!guestBundles()||!live()||!ready()||spectator())return;
+            var top=(LocalStockMenu)contents;var seen=top.snapshot();var stack=seen.get(n);
+            try{
+                var result=bundles.select(stack,livePick(n),requested);if(result.isEmpty())return;
+                var selected=result.orElseThrow();if(StockItemData.encodingError(selected.stack())!=null)return;
+                if(!Objects.equals(stack,selected.stack())){
+                    StockItemData.toSavedPlay(selected.stack());
+                    var next=new ArrayList<>(seen);next.set(n,selected.stack());
+                    if(!top.publish(next))return;
+                }
+                if(selected.picked()<0)topPicks.remove(n);
+                else topPicks.put(n,new PlayerInventory.PickedStack<>(top.slot(n),selected.picked()));
+            }catch(ProtocolException|IllegalArgumentException bad){
+                System.getLogger(StockPlayInventoryOwner.class.getName()).log(System.Logger.Level.WARNING,"Guest bundle selection ignored: "+bad.getMessage());
+            }
+        }
+        final BundleContents.Interaction bundleInteraction=new BundleContents.Interaction(){
+            @Override public int cursorSelection(){return pick(draftCursor);}
+            @Override public int slotSelection(int n){return pick(slot(n));}
+            @Override public void clearCursorSelection(){draftPicks.remove(draftCursor);}
+            @Override public void clearSlotSelection(int n){draftPicks.remove(slot(n));}
+            @Override public boolean slotContentsOpen(int n){return n>=start()||contents.takes(n)&&contents.puts(n,slot(n));}
+            @Override public boolean cursorContentsMayEnter(int n){return n>=start()||contents.puts(n,null);}
+        };
         Stack droppedStack;int droppedSlot;
         private boolean stageDrop(Stack stack,int slot){
             if(draft==null||droppedStack!=null||stack==null||!canThrow())return false;
@@ -1780,16 +1836,30 @@ public final class StockPlayInventoryOwner {
                 top.clicked(visible,cursor,h);if(storage==this)withOutput(send,menu::cancelledClick);return;
             }
             var scratch=new Stack[menuSize()+1];
-            for(int i=0;i<scratch.length;i++)scratch[i]=slot(i);
+            boolean nativeBundles=guestBundles();
+            for(int i=0;i<scratch.length;i++)scratch[i]=nativeBundles?markedCopy(slot(i),livePick(i)):slot(i);
             // All admitted actions address only visible slots. Queue outgoing deltas until commit.
             var packets=new ArrayList<byte[]>();Stack carried;Stack oldOffhand=scratch[menuSize()];
             boolean ok=false;Stack committedDrop=null;Stack proposedDrop;int proposedSlot;
             final var result=new InventoryMenu.Outcome[1];
-            draft=scratch;draftCursor=cursor;droppedStack=null;droppedSlot=-1;
+            draft=scratch;draftCursor=nativeBundles?markedCopy(cursor,keptPick(carriedPick,cursor)):cursor;droppedStack=null;droppedSlot=-1;
+            var picks=new int[scratch.length];java.util.Arrays.fill(picks,-1);int nextCursorPick=-1;
+            boolean exactPrediction=nativeBundles&&!predictions.slots().isEmpty();
             try{
                 withOutput(packets::add,()->result[0]=menu.click(h,predictions));
                 carried=draftCursor;proposedDrop=droppedStack;proposedSlot=droppedSlot;
-            }finally{draft=null;draftCursor=null;droppedStack=null;droppedSlot=-1;}
+                if(nativeBundles){
+                    for(int i=0;i<scratch.length;i++)picks[i]=pick(scratch[i]);
+                    nextCursorPick=pick(carried);
+                }
+            }finally{draft=null;draftCursor=null;droppedStack=null;droppedSlot=-1;draftPicks.clear();}
+            // An exact predicted same-state edit must account for every changed visible slot,
+            // while the offhand packet remains authoritative. A missing/wrong hash is not a receipt.
+            if(exactPrediction){
+                for(int i=0;i<menuSize();i++)if(!Objects.equals(slot(i),scratch[i])&&
+                        !Objects.equals(predictions.slots().get((short)i),scratch[i]==null?PlayContainerPackets.HashedStack.EMPTY:hashVisible(scratch[i])))exactPrediction=false;
+                if(!Objects.equals(predictions.carried(),carried==null?PlayContainerPackets.HashedStack.EMPTY:hashVisible(carried)))exactPrediction=false;
+            }
             // Native allow_menu_throws runs on the real still-unmodified inventory and menu.
             // Never expose the simulated slots to the callback. Guest edit/close effects are
             // settled first; any change to the exact menu/player receipt discards this gesture.
@@ -1826,15 +1896,26 @@ public final class StockPlayInventoryOwner {
                 }else ok=top.publish(nextTop);
             }
             if(!ok){if(storage==this)withOutput(send,menu::cancelledClick);return;}
-            for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
-            cursor=carried;if(committedDrop!=null)countDrop(committedDrop);
+            if(nativeBundles){
+                for(int i=0;i<start();i++){
+                    if(picks[i]<0)topPicks.remove(i);
+                    else topPicks.put(i,new PlayerInventory.PickedStack<>(top.slot(i),picks[i]));
+                }
+                for(int i=start();i<scratch.length;i++){
+                    int n=playerSlot(i);
+                    if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
+                    if(inventory.bundlePick(n)!=picks[i])inventory.pickBundleItem(n,picks[i]);
+                }
+            }else for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
+            cursor=carried;carriedPick=nextCursorPick<0?null:new PlayerInventory.PickedStack<>(cursor,nextCursorPick);
+            if(committedDrop!=null)countDrop(committedDrop);
             if(!Objects.equals(oldOffhand,scratch[menuSize()])){
                 StockPlayInventoryOwner.this.menu.equipmentSent(45,scratch[menuSize()]);
                 packets.add(calcite.wire.PlayStockInventoryReturns.equipment(40,scratch[menuSize()]));
             }
             // A correctly predicted edit can suppress every slot packet. Still advance the
             // revision to reject a repeated click on the old screen rather than withdrawing twice.
-            if(menu.state()==h.state())withOutput(packets::add,menu::sendAll);
+            if(menu.state()==h.state()&&!exactPrediction)withOutput(packets::add,menu::sendAll);
             packets.forEach(send);
             top.clicked(java.util.Arrays.asList(scratch).subList(0,menuSize()),cursor,h);
         }
@@ -1869,7 +1950,7 @@ public final class StockPlayInventoryOwner {
         @Override public void changed(int n){}
         @Override public Stack carried(){return draft!=null?draftCursor:cursor;}
         @Override public void setCarried(Stack s){if(draft!=null)draftCursor=s;else cursor=s;}
-        @Override public Stack withCount(Stack s,int count){return new Stack(s.item(),count,s.patch());}
+        @Override public Stack withCount(Stack s,int count){return count==s.count()?s:new Stack(s.item(),count,s.patch());}
         @Override public int count(Stack s){return s.count();}
         @Override public boolean sameStack(Stack a,Stack b){return sameMenuStack(a,b);}
         @Override public boolean sameComponents(Stack a,Stack b){return sameMenuComponents(a,b);}
@@ -1909,6 +1990,9 @@ public final class StockPlayInventoryOwner {
                     new PlayContainerPackets.SlotUpdate<>(id,state,(short)n,s),items.stockMapCodec())));
         }
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
+        @Override public InventoryMenu.ActionOutcome pickupOverride(int n,boolean primary){
+            return draft!=null&&guestBundles()?bundles.pickup(this,bundleInteraction,n,primary):null;
+        }
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h){
             if(contents instanceof LocalStockMenu&&h.input()==PlayContainerPackets.Input.THROW){
                 int slot=h.slot();if(slot>=0&&slot<menuSize()&&carried()==null){

@@ -1828,6 +1828,15 @@ public final class SavedWorldStart implements AutoCloseable {
     private record StartupRealmRead(CompoundTag settings,Map<ChunkPos,StartupChunkRead> slots){}
     private final Map<String,StartupTicketRead> startupTicketReads=new HashMap<>();
     private final Map<String,StartupRealmRead> startupRealmReads=new HashMap<>();
+    private final Map<String,Map<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>> startupEntityReads=new HashMap<>();
+    private final Map<String,Map<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>> startupPoiReads=new HashMap<>();
+    private final StartupSidecarRead.Stats startupEntityStats=new StartupSidecarRead.Stats(),startupPoiStats=new StartupSidecarRead.Stats();
+    public record StartupSidecarStats(int entityCaptured,int entityReused,int entityChanged,long entityBytes,
+            int poiCaptured,int poiReused,int poiChanged,long poiBytes){}
+    public StartupSidecarStats startupSidecarStats(){
+        return new StartupSidecarStats(startupEntityStats.captured.get(),startupEntityStats.reused.get(),startupEntityStats.changed.get(),startupEntityStats.bytes.get(),
+                startupPoiStats.captured.get(),startupPoiStats.reused.get(),startupPoiStats.changed.get(),startupPoiStats.bytes.get());
+    }
     private boolean preparedStartupRegions;
     private int startupRegionCaptured,startupRegionReused,startupRegionChanged;
     private long startupRegionBytes;
@@ -1850,7 +1859,9 @@ public final class SavedWorldStart implements AutoCloseable {
         final int maxReceipts=256,maxProbes=512;
         var tickets=new HashMap<String,StartupTicketRead>();
         var reads=new HashMap<String,StartupRealmRead>();
-        long total=0;int count=0,probes=0;
+        long total=0,terrainBytes=0;int count=0,probes=0;
+        var entityReads=new HashMap<String,Map<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>>();
+        var poiReads=new HashMap<String,Map<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>>();
         for(var realm:realms){
             String dimension=realm.name();
             var ticketPath=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
@@ -1866,6 +1877,10 @@ public final class SavedWorldStart implements AutoCloseable {
             image.verify();tickets.put(dimension,new StartupTicketRead(image,data));
             var slots=new LinkedHashMap<ChunkPos,StartupChunkRead>();
             var folder=directory(dimensionPath(dimension)+"/region",false);
+            var entityFolder=directory(dimensionPath(dimension)+"/entities",false);
+            var poiFolder=directory(dimensionPath(dimension)+"/poi",false);
+            var entitySlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>();
+            var poiSlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>();
             for(var at:calcite.runtime.TicketedStockWorld.startupFullTicketDemand(data)){
                 if(count>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
                 probes++;
@@ -1877,14 +1892,31 @@ public final class SavedWorldStart implements AutoCloseable {
                     var doc=ChunkNbtDocument.read(raw);var tags=doc.tag().children();
                     if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))
                             ||!doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent()||tags.containsKey("retrogen"))continue;
-                    slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;
+                    slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;terrainBytes+=raw.length;
                 }catch(IOException|IllegalArgumentException unsuitable){/* ordinary reader will judge the physical slot */}
+                if(!slots.containsKey(at)||firstLevel.ready)continue;
+                // Independent current physical sidecars of this very same held FULL demand.
+                // Invalid/absent/historical/external input is judged only by its ordinary owner.
+                try{
+                    var read=ItemEntityAnvil.captureStartup(entityFolder,at,limit-total);
+                    if(read!=null){entitySlots.put(at,read);total+=read.size();}
+                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary entity read */}
+                if(firstLevel.ready)continue;
+                try{
+                    var read=StockPoiUpdates.captureStartup(poiFolder,at,realm.bounds().minY()>>4,realm.bounds().sections(),limit-total);
+                    if(read!=null){poiSlots.put(at,read);total+=read.size();}
+                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary POI read */}
             }
             if(!slots.isEmpty())reads.put(dimension,new StartupRealmRead(settings,Map.copyOf(slots)));
+            if(!entitySlots.isEmpty())entityReads.put(dimension,Map.copyOf(entitySlots));
+            if(!poiSlots.isEmpty())poiReads.put(dimension,Map.copyOf(poiSlots));
         }
         for(var read:tickets.values())read.image().verify();
         startupTicketReads.putAll(tickets);startupRealmReads.putAll(reads);
-        startupRegionCaptured=count;startupRegionBytes=total;preparedStartupRegions=true;
+        startupEntityReads.putAll(entityReads);startupPoiReads.putAll(poiReads);
+        for(var byRealm:entityReads.values())for(var read:byRealm.values())startupEntityStats.capture(read);
+        for(var byRealm:poiReads.values())for(var read:byRealm.values())startupPoiStats.capture(read);
+        startupRegionCaptured=count;startupRegionBytes=terrainBytes;preparedStartupRegions=true;
     }
 
     /** Capture a current ticket file or the native new empty saved-data owner (CAL-709). */
@@ -2032,6 +2064,8 @@ public final class SavedWorldStart implements AutoCloseable {
             store=new ItemEntityAnvil(directory(folder,false),
                     journal==null?null:records->journal.entities(folder,records),
                     coalesceOrdinaryRegionSync&&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END)));
+            var early=startupEntityReads.remove(dimension);
+            if(early!=null)store.bindStartupReads(early,startupEntityStats);
             stockEntityStores.put(dimension,store);
         }
         return store;
@@ -2150,9 +2184,11 @@ public final class SavedWorldStart implements AutoCloseable {
         if(early!=null&&!early.settings().equals(expectedSettings))throw new IOException("startup region generator proof changed");
         var earlyTickets=startupTicketReads.get(dimension);
         if(earlyTickets!=null)earlyTickets.image().verify();
+        var earlyPois=startupPoiReads.remove(dimension);
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
             private final Map<ChunkPos,StartupChunkRead> startupSlots=early==null?new HashMap<>():new HashMap<>(early.slots());
+            private Map<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>> startupPoiSlots=earlyPois==null?null:new HashMap<>(earlyPois);
             // Only positions are retained in this index. Region files are reopened for the
             // detached generation snapshot, so live edits remain visible to later jobs.
             private final Map<ChunkPos,java.util.Set<ChunkPos>> oldAreas=new LinkedHashMap<>(16,.75f,true) {
@@ -2653,7 +2689,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 document=full.document();
                 if(document!=original)sourceForPromotion.put(document,original);
                 if(!pendingPois.containsKey(at)){
-                    var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());
+                    var earlyPoi=startupPoiSlots==null?null:startupPoiSlots.remove(at);
+                    if(earlyPoi!=null&&startupPoiSlots.isEmpty())startupPoiSlots=null;
+                    var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections(),
+                            earlyPoi,startupPoiStats);
                     repair.ifPresent(plan->pendingPois.put(at,plan));
                 }
                 readForPoi.put(document,document.sections());

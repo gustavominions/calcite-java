@@ -34,15 +34,41 @@ final class StockPoiUpdates {
         }
     }
 
+    record StartupPoi(CompoundTag raw,CompoundTag root,PoiChunkData.Loaded decoded){}
+    static StartupSidecarRead<StartupPoi> captureStartup(Path directory,ChunkPos pos,int minSection,int count,long remaining)throws IOException{
+        return StartupSidecarRead.capture(directory,pos,remaining,bytes->{
+            var raw=ChunkSidecarNbt.read(bytes);
+            if(PoiChunkData.storedVersion(raw)!=calcite.wire.MinecraftProtocol.DATA_VERSION)return null;
+            return new StartupPoi(raw,raw,PoiChunkData.loadCurrent(minSection,count,raw));
+        });
+    }
     /** Read the sidecar with its own version and check unverified sections against disk terrain. */
     static Optional<Plan> load(Path directory,ChunkPos pos,int minSection,int sectionCount,
                                List<ChunkSectionNbt> diskSections)throws IOException {
-        byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
+        return load(directory,pos,minSection,sectionCount,diskSections,null,null);
+    }
+    static Optional<Plan> load(Path directory,ChunkPos pos,int minSection,int sectionCount,List<ChunkSectionNbt> diskSections,
+                               StartupSidecarRead<StartupPoi> early,StartupSidecarRead.Stats stats)throws IOException {
+        StartupSidecarRead.Resolved<StartupPoi> current=null;
+        if(early!=null){
+            try{current=early.revalidate(directory,pos);}catch(IOException changed){/* existing read path judges changed source */}
+            stats.consume(early,current!=null&&current.reused());
+        }
+        byte[] original=current==null?VoidChunkFrontier.read(directory,pos).orElse(null):current.raw();
+        if(current!=null&&current.reused()){
+            var decoded=current.decoded();
+            return reconcile(directory,pos,minSection,sectionCount,diskSections,original,decoded.raw(),decoded.root(),decoded.decoded());
+        }
         CompoundTag raw=original==null?null:ChunkSidecarNbt.read(original);
         CompoundTag root=raw==null?null:PoiChunkData.upgrade(raw);
         PoiChunkData.Loaded decoded;
         try { decoded=PoiChunkData.loadCurrent(minSection,sectionCount,root); }
         catch(IllegalArgumentException failure){throw new IOException("unsupported POI data at "+pos,failure);}
+        return reconcile(directory,pos,minSection,sectionCount,diskSections,original,raw,root,decoded);
+    }
+    private static Optional<Plan> reconcile(Path directory,ChunkPos pos,int minSection,int sectionCount,
+            List<ChunkSectionNbt> diskSections,byte[] original,CompoundTag raw,CompoundTag root,
+            PoiChunkData.Loaded decoded)throws IOException{
         var sections=new HashMap<Integer,PoiChunkData.Slots>();
         boolean dirty=false;
         for(var entry:decoded.sections().entrySet()){

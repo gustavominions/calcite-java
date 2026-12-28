@@ -27,6 +27,7 @@ final class LiveBlazeFireballs {
         final int id;
         final UUID uuid,owner;
         final CompoundTag original;
+        final StockSelectorTags selectorTags;
         final double power;
         final Legacy bodyRandom;
         Vec3 pos,velocity;
@@ -35,6 +36,7 @@ final class LiveBlazeFireballs {
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
+            selectorTags=StockSelectorTags.read(original);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
@@ -199,6 +201,16 @@ final class LiveBlazeFireballs {
     CompoundTag pluginSave(int id,UUID expected){
         var r=balls.get(expected);
         return r==null||r.id!=id?null:r.save();
+    }
+    java.util.OptionalLong selectorCount(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        long count=0;
+        for(var ball:balls.values()){
+            if(!accessible.contains(ball.column()))continue;
+            var p=ball.pos;
+            if(area!=null&&!area.matches(p,new calcite.game.Aabb(p.x()-.15625,p.y(),p.z()-.15625,p.x()+.15625,p.y()+.3125,p.z()+.15625)))continue;
+            int match=tests.match(ball.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
     }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Shot> shots(){return List.copyOf(shots);}
