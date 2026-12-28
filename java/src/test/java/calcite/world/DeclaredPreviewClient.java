@@ -79,15 +79,17 @@ public final class DeclaredPreviewClient {
      * and every batch, then send one ordinary horizontal movement before
      * a clean framed EOF. No locally manufactured server receipt. */
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false,false);}
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false);}
+            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false,false);}
     public static CompletableFuture<Integer> place(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,false);}
     public static CompletableFuture<Integer> refusedPlacement(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true,false);}
+    public static CompletableFuture<Integer> area(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,true);}
     private static CompletableFuture<Integer> actor(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement){
+            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement,boolean area){
         var result=new CompletableFuture<Integer>();
         Thread.ofVirtual().start(()->{
             try(var socket=new Socket()){
@@ -118,7 +120,7 @@ public final class DeclaredPreviewClient {
                         }
                         case "player_position"->{
                             var p=PlayJoinBootstrap.readPosition(body);
-                            if(p.x()!=1.5||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
+                            if(p.x()!=(area?14.5:1.5)||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
                             SavedWorldTcpAdmissionTest.ack(client,p);
                             client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                         }
@@ -130,11 +132,33 @@ public final class DeclaredPreviewClient {
                             if(chunks.size()==25){
                                 if(!login||!permissions||!inventory)throw new AssertionError("incomplete verified actor prelude");
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(2.5,80,1.5,45f,10f,1)));
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(area?15.5:2.5,80,1.5,45f,10f,1)));
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                 if(rejectedAction)client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
                                         0,new calcite.game.BlockPos(1,79,1).pack(),1,17)));
-                                if(creativePlacement){
+                                if(area){
+                                    var east=new calcite.game.BlockPos(16,79,1);var center=new calcite.game.BlockPos(14,79,2);
+                                    var custom=new calcite.game.BlockPos(15,79,2);var eastTarget=east.offset(0,1,0);var centerTarget=center.offset(0,1,0);
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,east.pack(),1,.5f,1,.5f,false,false,41)));
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,center.pack(),1,.5f,1,.5f,false,false,42)));
+                                    client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,eastTarget.pack(),1,43)));
+                                    client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,custom.pack(),1,44)));
+                                    var acknowledgements=new LinkedHashSet<Integer>();boolean eastPlaced=false,eastBroken=false,centerPlaced=false;
+                                    int stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:stone"));
+                                    for(int k=0;k<256&&acknowledgements.size()<4;k++){
+                                        var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                        if(kind.equals("block_update")){
+                                            var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                            if(update.packedPosition()==eastTarget.pack()&&update.stateId()==stone)eastPlaced=true;
+                                            if(update.packedPosition()==eastTarget.pack()&&update.stateId()==0)eastBroken=true;
+                                            if(update.packedPosition()==centerTarget.pack()&&update.stateId()==stone)centerPlaced=true;
+                                            if(update.packedPosition()==custom.pack()&&update.stateId()==0)throw new AssertionError("declared block broken by stock action");
+                                        }else if(kind.equals("block_changed_ack"))
+                                            acknowledgements.add(((PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response)).sequence());
+                                    }
+                                    if(!acknowledgements.equals(Set.of(41,42,43,44))||!eastPlaced||!eastBroken||!centerPlaced)
+                                        throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
+                                }else if(creativePlacement){
                                     // First try a declared custom support (must
                                     // refuse); then exactly the operator-owned
                                     // ordinary clicked face and destination.

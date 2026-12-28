@@ -162,6 +162,34 @@ public final class StockDataCommands {
             return new DataOutcome(false,0,failureReply(failed).orElseThrow());
         }
     }
+    static DataOutcome residentGet(StockResidentActor actor,Tag display,String path,Double scale,boolean feedback)throws IOException{
+        if(actor.data()==null)throw new IllegalArgumentException("resident data not requested");
+        try{
+            Tag data=actor.data();
+            if(path!=null){
+                var found=StockStoragePath.singleRequired(data,path);
+                if(found.count()!=1)return outcome(false,0,true,"commands.data.get.multiple");
+                data=found.value();
+            }
+            var name=new TranslatableText.Text(display);
+            if(scale!=null){
+                Double n=numberValue(data);
+                if(n==null)return outcome(false,0,true,"commands.data.get.invalid",text(path));
+                int value=(int)Math.floor(n*scale);
+                return outcome(true,value,feedback,"commands.data.entity.get",text(path),name,text(fixedScale(scale)),number(value));
+            }
+            int value=path==null?1:switch(data){
+                case StringTag s -> s.value().length();
+                case ListTag l -> l.elements().size();
+                case CompoundTag c -> c.children().size();
+                case ByteArrayTag a -> a.length();
+                case IntArrayTag a -> a.length();
+                case LongArrayTag a -> a.length();
+                default -> (int)Math.floor(numberValue(data)==null?0:numberValue(data));
+            };
+            return outcome(true,value,feedback,"commands.data.entity.query",name,pretty(data));
+        }catch(StockStoragePath.Failure failed){return new DataOutcome(false,0,failureReply(failed).orElseThrow());}
+    }
     private static DataOutcome outcome(boolean success,int value,boolean feedback,String key,TranslatableText.Argument... args)throws IOException{
         return new DataOutcome(success,value,reply(feedback,!success,key,args).orElseThrow());
     }

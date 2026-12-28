@@ -703,8 +703,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return m.boxes(shapes).stream().map(b->b.move(source.x(),source.y(),source.z())).toList();
     }
     @Override public LiveItemEntities.Move moveItemByPiston(BlockPos source,ResidentPistonShape m,Vec3 feet,Vec3 velocity,Vec3 asked){
-        var b=simpleDryCover(feet,.25,.25,asked);if(b==null)return null;
-        var body=box(feet);var colliders=new ArrayList<Aabb>();
+        return moveResidentByPiston(source,m,feet,velocity,asked,.25,.25);
+    }
+    @Override public LiveItemEntities.Move moveResidentByPiston(BlockPos source,ResidentPistonShape m,Vec3 feet,Vec3 velocity,Vec3 asked,double width,double height){
+        var b=simpleDryCover(feet,width,height,asked);if(b==null)return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        var colliders=new ArrayList<Aabb>();
         int movement=m.extending()?m.facing():m.facing()^1;
         try(var reads=new HeldCollisionReads(level)){
             for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){

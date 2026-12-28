@@ -194,6 +194,8 @@ final class LiveResidentMobs {
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
+        long pistonTime=Long.MIN_VALUE;
+        Vec3 pistonDeltas=new Vec3(0,0,0);
         // Body.stuck is transient; native body NBT never retains this multiplier.
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         ResidentCombatAttributes.Defense equippedDefense,defense;
@@ -767,6 +769,56 @@ final class LiveResidentMobs {
     }
     private static void retarget(Mob mob,UUID attacker){
         mob.target=attacker;mob.externallyAlerted=false;mob.nearestPlayerGoal=false;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
+    }
+    boolean nativePistonIntersects(Aabb area){
+        for(var mob:mobs.values())if(mob.box().intersects(area))return true;
+        return false;
+    }
+    /** Existing ordinary resident body; piston effects consume this movement
+     * immediately, separately from the next own Mob.inside_walk. */
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,Aabb area,int axis,int sign,long now){
+        Mob m=null;
+        for(var mob:mobs.values())if(mob.box().intersects(area)){
+            if(m!=null)return false; // overlapping living peers need shared found order
+            m=mob;
+        }
+        if(m==null||m.health<=0||m.death!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!simpleVerticalBody(m,owner,m.column())||!knownCarryPeer(m)||m.invulnerableTime!=0
+                ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
+                ||!new ChunkPos(source.x()>>4,source.z()>>4).equals(m.column()))return false;
+        var body=m.box();double delta=0;
+        for(var face:faces)if(face.intersects(body))delta=Math.max(delta,sign>0?face.hi(axis)-body.lo(axis):body.hi(axis)-face.lo(axis));
+        if(delta<=0)return false;
+        double amount=sign*(Math.min(delta,.5)+.01);
+        var prior=m.pistonTime==now?m.pistonDeltas:new Vec3(0,0,0);
+        double had=axis==0?prior.x():axis==1?prior.y():prior.z();
+        double most=Math.clamp(had+amount,-.51,.51),limited=most-had;
+        var next=axis==0?new Vec3(most,prior.y(),prior.z()):axis==1?new Vec3(prior.x(),most,prior.z()):new Vec3(prior.x(),prior.y(),most);
+        var asked=axis==0?new Vec3(limited,0,0):axis==1?new Vec3(0,limited,0):new Vec3(0,0,limited);
+        if(!owner.simpleCarryResidents(body,asked)||!isolatedDryCarry(m,asked))return false;
+        boolean noMove=Math.abs(limited)<=(double)1e-5F;
+        var old=m.pos;var moved=world.moveResidentByPiston(source,piston,old,m.velocity,asked,m.width(),m.height());
+        if(moved==null||!m.column().equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        m.pistonTime=now;m.pistonDeltas=next;
+        if(!noMove){
+            relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
+        }
+        var actual=new Vec3(m.pos.x()-old.x(),m.pos.y()-old.y(),m.pos.z()-old.z());
+        // The collision scope has proved an ordinary dry inert sweep.
+        // Use the same living fallOn path as own travel: compute damage
+        // at original landing pose, then soil draw/lift, then hurt.
+        var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,m.ground);
+        m.fallDistance=fall.pendingDistance();dirty.add(m.column());
+        if(fall.landedDistance().isPresent()){
+            double distance=fall.landedDistance().getAsDouble();
+            int damage=m.landing==null||StockLanding.immuneResident(m.name)?0:
+                    world.landingDamage(m.box(),m.pos,actual,distance,m.landing.safe(),m.landing.multiplier());
+            try{
+                world.mobFarmlandLanded(m.box(),m.pos,actual,distance,(float)m.width(),(float)m.height());
+                if(damage>0&&!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
+            }catch(IOException e){throw new java.io.UncheckedIOException(e);}
+        }
+        return true;
     }
     void pushUp(BlockPos pos){
         double top=pos.y()+1;
@@ -2829,6 +2881,54 @@ final class LiveResidentMobs {
             int match=selectorLiving(m,accessible,tags,inverted,scoreboard);if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
+    }
+
+    Optional<StockResidentActor> commandActor(StockResidentPick pick,Set<ChunkPos> accessible,boolean withData){
+        var m=byId.get(pick.entity());
+        if(m==null||!m.uuid.equals(pick.uuid())||!m.pos.equals(pick.position())||m.health<=0||!accessible.contains(m.column())
+                ||type(m.name)==null||!knownCarryPeer(m))return Optional.empty();
+        Tag name=m.presentation.name();
+        // Plain saved custom names and stock type names have the complete
+        // native removeAction/display semantics. Do not project complex ones.
+        if(name!=null&&!(name instanceof StringTag)||name==null&&m.original.children().containsKey("CustomName"))return Optional.empty();
+        if(name==null)name=StockResidentActor.typeName(m.name);
+        CompoundTag data=null;
+        if(withData){
+            var fields=new LinkedHashMap<String,Tag>(m.save().children());
+            fields.remove("id");data=new CompoundTag(fields);
+        }
+        return Optional.of(new StockResidentActor(pick,m.name,name,data));
+    }
+    /** Native section-order boxed identity cut; unboxed arrival requires a
+     * single proved section per realm (section-entry and arrival coincide). */
+    Optional<List<StockResidentPick>> selectorLivingPicks(String dimension,String family,Set<ChunkPos> accessible,List<String> tests,
+            StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
+        if(type(family)==null)return Optional.empty();
+        var tags=new String[tests.size()];var inverted=new boolean[tags.length];
+        for(int i=0;i<tags.length;i++){String t=tests.get(i);inverted[i]=t.startsWith("!");tags[i]=inverted[i]?t.substring(1):t;}
+        var bySection=new java.util.TreeMap<Long,List<Mob>>();
+        boolean boxed=area!=null&&area.box()!=null;
+        // A selected body's whole physical owner and actual bounds must be
+        // represented; no opaque size/pose/effect or nested rider guess.
+        for(var m:mobs.values())if(m.name.equals(family)&&m.health>0&&accessible.contains(m.column())){
+            if(!knownCarryPeer(m))return Optional.empty();
+            if(area!=null&&!area.matches(m.pos,m.box()))continue;
+            int match=selectorLiving(m,accessible,tags,inverted,scoreboard);
+            if(match<0)return Optional.empty();
+            if(match!=0)bySection.computeIfAbsent(kinKey(m.pos),ignored->new ArrayList<>()).add(m);
+        }
+        if(!boxed&&bySection.size()>1)return Optional.empty();
+        var result=new ArrayList<StockResidentPick>();
+        for(var entry:bySection.entrySet()){
+            var row=carrySections.get(entry.getKey());if(row==null)return Optional.empty();
+            var wanted=entry.getValue();var membership=new java.util.HashSet<>(wanted);var selected=new ArrayList<Mob>();
+            for(var m:row)if(membership.contains(m))selected.add(m);
+            // Unboxed source order may differ after a section transfer;
+            // prove the current section and actual admission orders agree.
+            if(selected.size()!=wanted.size()||!boxed&&!selected.equals(wanted))return Optional.empty();
+            for(var m:selected)result.add(new StockResidentPick(dimension,m.id,m.uuid,m.pos));
+        }
+        return Optional.of(List.copyOf(result));
     }
 
     // Native passed_over applies the type/tag prefilter in place. No

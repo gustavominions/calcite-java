@@ -702,6 +702,11 @@ public final class PreparedCohortService {
             return family.equals("minecraft:item")&&tags.isEmpty()?selectorItemCount():selectorLivingCount(family,tags);
         }
         /** Existing positive stock family and exact current dimension only; no target IDs. */
+        default Optional<List<StockResidentActor>> residentCommandActors(List<StockResidentPick> picked,boolean withData)throws IOException{return Optional.empty();}
+        default Optional<StockResidentActor> residentCommandActor(StockResidentPick pick,boolean withData)throws IOException{
+            return residentCommandActors(List.of(pick),withData).map(List::getFirst);
+        }
+        default Optional<List<StockResidentPick>> selectorLivingPicks(String dimension,String family,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard)throws IOException{return Optional.empty();}
         default java.util.OptionalLong selectorScoredResident(String family,String dimension,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard)throws IOException{return java.util.OptionalLong.empty();}
         default java.util.OptionalLong selectorProjectileTag(String id,String dimension,List<String> tags,StockResidentSelectorArea area)throws IOException{return java.util.OptionalLong.empty();}
         default java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){return java.util.OptionalLong.empty();}

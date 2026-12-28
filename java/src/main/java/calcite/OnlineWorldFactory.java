@@ -658,6 +658,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public java.util.OptionalLong selectorStockCount(String family,List<String> tags){
                 return stockSelectorOwner?world.selectorStockCount(family,tags):java.util.OptionalLong.empty();
             }
+            @Override public Optional<List<calcite.runtime.StockResidentActor>> residentCommandActors(List<calcite.runtime.StockResidentPick> picked,boolean withData){
+                return stockSelectorOwner?world.commandActors(picked,withData):Optional.empty();
+            }
+            @Override public Optional<List<calcite.runtime.StockResidentPick>> selectorLivingPicks(String dimension,String family,List<String> tags,
+                    calcite.runtime.StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard){
+                return stockSelectorOwner?world.selectorLivingPicks(dimension,family,tags,area,scoreboard):Optional.empty();
+            }
             @Override public java.util.OptionalLong selectorScoredResident(String family,String dimension,List<String> tags,calcite.runtime.StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard)throws IOException{
                 if(!stockSelectorOwner)return java.util.OptionalLong.empty();
                 if(family.startsWith("#")){

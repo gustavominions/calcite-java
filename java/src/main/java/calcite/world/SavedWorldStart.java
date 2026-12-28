@@ -1825,7 +1825,22 @@ public final class SavedWorldStart implements AutoCloseable {
     public record StockTicketInput(CompoundTag data,Optional<StockTicketSave> writable) {}
     private record StartupTicketRead(WorldTimeFiles.Image image,CompoundTag data){}
     private record StartupChunkRead(byte[] raw,ChunkNbtDocument document){}
-    private record StartupRealmRead(CompoundTag settings,Map<ChunkPos,StartupChunkRead> slots){}
+    private record StartupRealmRead(CompoundTag settings,Map<ChunkPos,StartupChunkRead> slots,Map<ChunkPos,StartupChunkRead> protos){}
+    private int startupProtoCaptured,startupProtoReused,startupProtoChanged;
+    private long startupProtoBytes;
+    public record StartupProtoReadStats(int captured,int reused,int changed,long retainedBytes){}
+    public synchronized StartupProtoReadStats startupProtoReadStats(){
+        return new StartupProtoReadStats(startupProtoCaptured,startupProtoReused,startupProtoChanged,startupProtoBytes);
+    }
+    private static final Set<String> STARTUP_PROTO_STAGES=Set.of("structure_starts","structure_references","noise_biomes","biomes",
+            "terrain","features","initialize_light","light","spawn");
+    private static boolean ordinaryStartupProto(ChunkNbtDocument doc){
+        var fields=doc.tag().children();
+        if(fields.containsKey("retrogen")||fields.containsKey("below_zero_retrogen")||!(fields.get("structures") instanceof CompoundTag))return false;
+        String status=doc.status().orElse("");
+        if(status.startsWith("minecraft:"))status=status.substring(10);
+        return STARTUP_PROTO_STAGES.contains(status);
+    }
     private final Map<String,StartupTicketRead> startupTicketReads=new HashMap<>();
     private final Map<String,StartupRealmRead> startupRealmReads=new HashMap<>();
     private final Map<String,Map<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>> startupEntityReads=new HashMap<>();
@@ -1859,7 +1874,11 @@ public final class SavedWorldStart implements AutoCloseable {
         final int maxReceipts=256,maxProbes=512;
         var tickets=new HashMap<String,StartupTicketRead>();
         var reads=new HashMap<String,StartupRealmRead>();
-        long total=0,terrainBytes=0;int count=0,probes=0;
+        long total=0,terrainBytes=0,protoBytes=0;int count=0,protoCount=0,probes=0;
+        // Existing starts reader refuses protected generation or journal-owned startup.
+        var protectedData=root.resolve("data/calcite");
+        boolean starts=firstLevel.recovered==null&&(Files.notExists(protectedData,NOFOLLOW_LINKS)||
+                Files.isDirectory(protectedData,NOFOLLOW_LINKS)&&Files.notExists(protectedData.resolve("worldgen_secret.dat"),NOFOLLOW_LINKS));
         var entityReads=new HashMap<String,Map<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>>();
         var poiReads=new HashMap<String,Map<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>>();
         for(var realm:realms){
@@ -1876,23 +1895,28 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             image.verify();tickets.put(dimension,new StartupTicketRead(image,data));
             var slots=new LinkedHashMap<ChunkPos,StartupChunkRead>();
+            var protos=new LinkedHashMap<ChunkPos,StartupChunkRead>();
+            var demand=calcite.runtime.TicketedStockWorld.startupReadDemand(data,starts);
             var folder=directory(dimensionPath(dimension)+"/region",false);
             var entityFolder=directory(dimensionPath(dimension)+"/entities",false);
             var poiFolder=directory(dimensionPath(dimension)+"/poi",false);
             var entitySlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>();
             var poiSlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>();
-            for(var at:calcite.runtime.TicketedStockWorld.startupFullTicketDemand(data)){
-                if(count>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
+            for(var at:demand.reads()){
+                if(count+protoCount>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
                 probes++;
-                // Malformed, absent and proto records remain entirely with the
-                // ordinary ticket reader; early preparation never repairs them.
+                // Capture only physical current NBT. Proto classification,
+                // promotion and all canonicalization remain in the actual owner.
                 try{
                     var raw=VoidChunkFrontier.read(folder,at).orElse(null);
                     if(raw==null||raw.length>limit-total)continue;
                     var doc=ChunkNbtDocument.read(raw);var tags=doc.tag().children();
-                    if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))
-                            ||!doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent()||tags.containsKey("retrogen"))continue;
-                    slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;terrainBytes+=raw.length;
+                    if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))||tags.containsKey("retrogen"))continue;
+                    if(demand.full().contains(at)&&doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent()){
+                        slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;terrainBytes+=raw.length;
+                    }else if(ordinaryStartupProto(doc)){
+                        protos.put(at,new StartupChunkRead(raw,doc));protoCount++;total+=raw.length;protoBytes+=raw.length;
+                    }
                 }catch(IOException|IllegalArgumentException unsuitable){/* ordinary reader will judge the physical slot */}
                 if(!slots.containsKey(at)||firstLevel.ready)continue;
                 // Independent current physical sidecars of this very same held FULL demand.
@@ -1907,7 +1931,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(read!=null){poiSlots.put(at,read);total+=read.size();}
                 }catch(IOException|IllegalArgumentException unsuitable){/* ordinary POI read */}
             }
-            if(!slots.isEmpty())reads.put(dimension,new StartupRealmRead(settings,Map.copyOf(slots)));
+            if(!slots.isEmpty()||!protos.isEmpty())reads.put(dimension,new StartupRealmRead(settings,Map.copyOf(slots),Map.copyOf(protos)));
             if(!entitySlots.isEmpty())entityReads.put(dimension,Map.copyOf(entitySlots));
             if(!poiSlots.isEmpty())poiReads.put(dimension,Map.copyOf(poiSlots));
         }
@@ -1916,7 +1940,8 @@ public final class SavedWorldStart implements AutoCloseable {
         startupEntityReads.putAll(entityReads);startupPoiReads.putAll(poiReads);
         for(var byRealm:entityReads.values())for(var read:byRealm.values())startupEntityStats.capture(read);
         for(var byRealm:poiReads.values())for(var read:byRealm.values())startupPoiStats.capture(read);
-        startupRegionCaptured=count;startupRegionBytes=terrainBytes;preparedStartupRegions=true;
+        startupRegionCaptured=count;startupRegionBytes=terrainBytes;
+        startupProtoCaptured=protoCount;startupProtoBytes=protoBytes;preparedStartupRegions=true;
     }
 
     /** Capture a current ticket file or the native new empty saved-data owner (CAL-709). */
@@ -2188,6 +2213,22 @@ public final class SavedWorldStart implements AutoCloseable {
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
             private final Map<ChunkPos,StartupChunkRead> startupSlots=early==null?new HashMap<>():new HashMap<>(early.slots());
+            private Map<ChunkPos,StartupChunkRead> startupProtos=early==null||early.protos().isEmpty()?null:new HashMap<>(early.protos());
+
+            /** Same actual raw record reread at the owning read cut. No early
+             * receipt may hide a newer record or promote an unsupported proto. */
+            private ChunkNbtDocument takeStartupProto(ChunkPos at,byte[] physical){
+                var prior=startupProtos==null?null:startupProtos.remove(at);
+                if(prior==null)return null;
+                if(startupProtos.isEmpty())startupProtos=null;
+                startupProtoBytes-=prior.raw().length;
+                if(Arrays.equals(physical,prior.raw())){startupProtoReused++;return prior.document();}
+                startupProtoChanged++;return null;
+            }
+            private boolean sameStartupProto(ChunkPos at,byte[] physical){
+                var prior=startupProtos==null?null:startupProtos.get(at);
+                return prior!=null&&Arrays.equals(physical,prior.raw());
+            }
             private Map<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>> startupPoiSlots=earlyPois==null?null:new HashMap<>(earlyPois);
             // Only positions are retained in this index. Region files are reopened for the
             // detached generation snapshot, so live edits remain visible to later jobs.
@@ -2239,8 +2280,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     synchronized(SavedWorldStart.this){
                         check();if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null)return TicketedStockChunks.StartsRead.Empty.REFUSED;
                         var raw=VoidChunkFrontier.read(region,at);
+                        var early=takeStartupProto(at,raw.orElse(null));
                         if(raw.isEmpty())return TicketedStockChunks.StartsRead.Empty.MISSING;
-                        var document=ChunkNbtDocument.read(raw.orElseThrow());
+                        var document=early==null?ChunkNbtDocument.read(raw.orElseThrow()):early;
                         var status=document.status().map(s->BlockEntitySaveOracle.parseId(s).id()).orElse("");
                         if(!document.position().equals(at)||integer(document.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION||
                                 !Set.of("minecraft:structure_starts","minecraft:structure_references","minecraft:noise_biomes","minecraft:biomes",
@@ -2595,8 +2637,9 @@ public final class SavedWorldStart implements AutoCloseable {
                             synchronized(SavedWorldStart.this){
                                 check();
                                 var bytes=VoidChunkFrontier.read(region,at);
+                                var early=takeStartupProto(at,bytes.orElse(null));
                                 if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
-                                var doc=ChunkNbtDocument.read(bytes.orElseThrow());
+                                var doc=early==null?ChunkNbtDocument.read(bytes.orElseThrow()):early;
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                                 if(resumablePositiveStructureBorder(doc))return new TicketedStockChunks.TerrainInput(doc,false,false,true);
                                 if(resumableZeroStructureRetrogen(doc))return new TicketedStockChunks.TerrainInput(doc,false,true);
@@ -2762,7 +2805,12 @@ public final class SavedWorldStart implements AutoCloseable {
                             if(bytes.isPresent()&&Arrays.equals(bytes.orElseThrow(),receipt.raw()))startupRegionReused++;
                             else {startupRegionChanged++;receipt=null;}
                         }
-                        if(bytes.isEmpty())return new SavedRead.Loaded(Optional.empty());
+                        if(bytes.isEmpty()){
+                            takeStartupProto(at,null);return new SavedRead.Loaded(Optional.empty());
+                        }
+                        // A matching known proto is not FULL. Leave its receipt for
+                        // the real second (locked) proto read; do not consume it here.
+                        if(sameStartupProto(at,bytes.orElseThrow()))return null;
                         // Exact physical compare in the real ordinary region read lane;
                         // any earlier publication or changed/withdrawn input is not reused.
                         var original=receipt==null?ChunkNbtDocument.read(bytes.orElseThrow()):receipt.document();
@@ -2772,6 +2820,8 @@ public final class SavedWorldStart implements AutoCloseable {
                                 ||!original.status().filter(s->s.equals("full")||s.equals("minecraft:full")).isPresent()
                                 ||tags.containsKey("retrogen"))
                             return null;
+                        // A newly saved FULL supersedes any prepared proto.
+                        takeStartupProto(at,bytes.orElseThrow());
                         // Current FULL is neither a decoration/terrain prefix
                         // nor a promotable saved stage. Keep the same canonical
                         // FULL decoder and exact raw source for later writes.
@@ -2795,15 +2845,17 @@ public final class SavedWorldStart implements AutoCloseable {
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
-                    if(bytes.isEmpty()||!permitted.get())return new SavedRead.Loaded(Optional.empty());
+                    if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
+                    var early=takeStartupProto(at,bytes.orElse(null));
+                    if(bytes.isEmpty())return new SavedRead.Loaded(Optional.empty());
                     boolean unchanged=held!=null&&java.util.Arrays.equals(held.document().bytes(),bytes.orElseThrow());
-                    original=unchanged?held.document():ChunkNbtDocument.read(bytes.orElseThrow());
+                    original=early!=null?early:unchanged?held.document():ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                     // The modern root layout can be compared with the original bytes at commit.
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return new SavedRead.Loaded(load(at,permitted));
-                    var input=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
+                    var input=(early!=null||unchanged)&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     // A complete, ordinary stock Saved.Decorated body is a

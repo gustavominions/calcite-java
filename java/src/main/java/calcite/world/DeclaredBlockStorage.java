@@ -303,7 +303,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             checkOwner();if(edit!=null)throw new IOException("declared ordinary edit occupied");
             int old=typedState(held,pos.x(),pos.y(),pos.z());
             int dirt=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
-            if(old==target||old!=0&&old!=stone&&old!=dirt||target!=stone&&target!=dirt)
+            if(old==target||old!=0&&old!=stone&&old!=dirt||target!=0&&target!=stone&&target!=dirt)
                 throw new IOException("declared ordinary edit requires an actual vanilla air/stone/dirt cell");
             for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
                 var adjacent=new ChunkPos(held.position().x()+dx,held.position().z()+dz);

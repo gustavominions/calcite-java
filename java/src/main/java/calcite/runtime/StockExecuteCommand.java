@@ -116,6 +116,8 @@ public final class StockExecuteCommand {
         if(permission<2||permission>4||!command.startsWith("execute "))return Optional.empty();
         try {
             if(command.length()>4096)throw new IllegalArgumentException();
+            var residentStore=residentActorCommand(command,permission,feedback,source,players,world,access,scoreboard);
+            if(residentStore.isPresent())return residentStore;
             var plan=parse(new Words(command),0,name->{
                 if(world==null)throw new IllegalArgumentException();
                 try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).itemTagIds(name);}
@@ -145,6 +147,108 @@ public final class StockExecuteCommand {
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
+    }
+    private sealed interface ResidentTerminal permits ResidentData,ResidentGet,ResidentAdd,ResidentMatches {}
+    private record ResidentData(String path,Double scale) implements ResidentTerminal{}
+    private record ResidentGet(String objective) implements ResidentTerminal{}
+    private record ResidentAdd(String holder,String objective,int amount) implements ResidentTerminal{}
+    private record ResidentMatches(String objective,StockResidentScoreFilter.Range range,boolean expected) implements ResidentTerminal{}
+    private record ResidentStore(String objective,boolean success){}
+    private record ResidentTurn(StockResidentActor actor,calcite.wire.NbtCodec.Tag display){}
+    private static Optional<List<byte[]>> residentActorCommand(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,PreparedCohortService.TicketedWorld world,
+            PreparedCohortService.CommandAccess access,StockScoreboardCommands scoreboard)throws IOException{
+        if(source==null||world==null||scoreboard==null||!command.contains(" as @e[")||!command.contains(" run "))return Optional.empty();
+        var input=new Words(command);input.take();String first=input.take();
+        var c=new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0);
+        Vec3 origin=c.pos;
+        if(first.equals("positioned")){
+            if(!input.more())return Optional.empty();
+            String a=input.take();if(a.equals("as")||a.equals("over"))return Optional.empty();
+            var coords=List.of(a,input.take(),input.take());coordinates(coords,false);origin=position(coords,c,false);
+            first=input.take();
+        }
+        if(!first.equals("as"))return Optional.empty();
+        String token=input.take();var candidate=plainResidentCount(token);
+        if(candidate.isEmpty())return Optional.empty();
+        var query=candidate.orElseThrow();String family="minecraft:"+query.family;
+        if(LiveResidentMobs.type(family)==null||!input.more())return Optional.empty();
+        String next=input.take();ResidentStore store=null;
+        if(next.equals("store")){
+            String mode=input.take();if(!mode.equals("result")&&!mode.equals("success"))return Optional.empty();
+            if(!input.take().equals("score")||!input.take().equals("@s"))return Optional.empty();
+            String stored=input.take();
+            if(!stored.matches("[A-Za-z0-9_.+-]+")||access==null||!scoreboard.residentStaticObjective(stored))return Optional.empty();
+            store=new ResidentStore(stored,mode.equals("success"));next=input.take();
+        }
+        if(!next.equals("run"))return Optional.empty();
+        String commandType=input.take();ResidentTerminal terminal;
+        switch(commandType){
+            case "data" -> {
+                if(!input.take().equals("get")||!input.take().equals("entity")||!input.take().equals("@s"))return Optional.empty();
+                String path=input.more()?input.take():null;Double scale=input.more()?Double.valueOf(input.take()):null;
+                if(path!=null)StockStoragePath.countQuery(path);
+                if(scale!=null&&!Double.isFinite(scale))return Optional.empty();
+                terminal=new ResidentData(path,scale);
+            }
+            case "scoreboard" -> {
+                if(!input.take().equals("players"))return Optional.empty();
+                String action=input.take(),holder=input.take(),objective=input.take();
+                if(!objective.matches("[A-Za-z0-9_.+-]+"))return Optional.empty();
+                if(action.equals("get")&&holder.equals("@s"))terminal=new ResidentGet(objective);
+                else if(action.equals("add")&&(holder.equals("@s")||holder.matches("#[A-Za-z0-9_.+-]+"))){
+                    int amount=Integer.parseInt(input.take());
+                    if(amount<0||access==null||!scoreboard.residentStaticObjective(objective))return Optional.empty();
+                    terminal=new ResidentAdd(holder,objective,amount);
+                }else return Optional.empty();
+            }
+            case "execute" -> {
+                String mode=input.take();if(!mode.equals("if")&&!mode.equals("unless"))return Optional.empty();
+                if(!input.take().equals("score")||!input.take().equals("@s"))return Optional.empty();
+                String objective=input.take();if(!input.take().equals("matches"))return Optional.empty();
+                terminal=new ResidentMatches(objective,StockResidentScoreFilter.Range.parse(input.take()),mode.equals("if"));
+            }
+            default -> {return Optional.empty();}
+        }
+        if(input.more()||!StockCommandInput.valid(command,permission))return Optional.empty();
+        var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,origin);
+        var filter=query.scoreFilter.active()?scoreboard.residentSelectorFilter(query.scoreFilter):null;
+        var picked=world.selectorLivingPicks(c.dimension,family,query.tags,area,filter);
+        if(picked.isEmpty())return Optional.empty();
+        var rows=new ArrayList<>(picked.orElseThrow());Vec3 distanceOrigin=area!=null?area.origin():origin;
+        if(!query.ordering.equals("arbitrary")){
+            var comparator=java.util.Comparator.comparingDouble((StockResidentPick p)->{
+                var v=p.position();double dx=v.x()-distanceOrigin.x(),dy=v.y()-distanceOrigin.y(),dz=v.z()-distanceOrigin.z();
+                return dx*dx+dy*dy+dz*dz;
+            });
+            rows.sort(query.ordering.equals("furthest")?comparator.reversed():comparator);
+        }
+        int n=Math.min(query.limit,rows.size());if(n>MAX_BRANCHES)throw new Limit();
+        // Validate every chosen identity and display before any mutation.
+        var turns=new ArrayList<ResidentTurn>();var seen=new java.util.HashSet<java.util.UUID>();
+        var batch=world.residentCommandActors(rows.subList(0,n),terminal instanceof ResidentData);
+        if(batch.isEmpty()||batch.orElseThrow().size()!=n)return Optional.empty();
+        for(int i=0;i<n;i++){
+            var actor=batch.orElseThrow().get(i);
+            if(!actor.pick().equals(rows.get(i))||!seen.add(actor.pick().uuid()))return Optional.empty();
+            turns.add(new ResidentTurn(actor,scoreboard.residentActorDisplay(actor)));
+        }
+        var packets=new ArrayList<byte[]>();
+        for(var turn:turns){
+            StockScoreboardCommands.ScoreGetOutcome outcome=switch(terminal){
+                case ResidentData data -> {
+                    var got=StockDataCommands.residentGet(turn.actor,turn.display,data.path,data.scale,feedback);
+                    yield new StockScoreboardCommands.ScoreGetOutcome(got.success(),got.result(),got.packets());
+                }
+                case ResidentGet get -> scoreboard.residentGet(turn.actor,turn.display,get.objective,feedback);
+                case ResidentAdd add -> add.holder.equals("@s")?scoreboard.residentAdd(turn.actor,turn.display,add.objective,add.amount,feedback,access):
+                        scoreboard.residentFakeAdd(add.holder,add.objective,add.amount,permission,feedback,source,players,access);
+                case ResidentMatches test -> scoreboard.residentMatches(turn.actor,test.objective,test.range,test.expected,feedback);
+            };
+            packets.addAll(outcome.packets());
+            if(store!=null)scoreboard.residentStore(turn.actor,store.objective,outcome.success(),outcome.result(),store.success,access);
+        }
+        return Optional.of(List.copyOf(packets));
     }
     private static boolean positionless(Plan plan){
         return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null||op.predicate!=null)
@@ -289,11 +393,11 @@ public final class StockExecuteCommand {
     // cases are narrowly read-only. Not an executor/position/slot target,
     // and not a generic entity selector. No distance, NBT or predicates.
     private static final Set<String> RESIDENT_SPATIAL=Set.of("x","y","z","dx","dy","dz","distance");
-    private record PlainResidentCount(String family,int limit,List<String> tags,Map<String,String> spatial,StockResidentScoreFilter scoreFilter){}
+    private record PlainResidentCount(String family,int limit,String ordering,List<String> tags,Map<String,String> spatial,StockResidentScoreFilter scoreFilter){}
     private static Optional<PlainResidentCount> plainResidentCount(String token){
         if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
         String family=null;
-        boolean limited=false,sorted=false;
+        boolean limited=false,sorted=false;String ordering="arbitrary";
         int limit=Integer.MAX_VALUE;
         var tags=new ArrayList<String>();
         var spatial=new LinkedHashMap<String,String>();
@@ -325,7 +429,7 @@ public final class StockExecuteCommand {
             }else if(key.equals("sort")&&!sorted&&Set.of("arbitrary","nearest","furthest").contains(value)){
                 // This route returns a count, never entity IDs. These three
                 // orderings cannot change count/limit; random is still unowned.
-                sorted=true;
+                sorted=true;ordering=value;
             }else if(key.equals("tag")&&value.matches("!?[a-zA-Z0-9_.+-]*"))tags.add(value);
             else if(key.equals("team")&&team==null){
                 inverted=value.startsWith("!");team=inverted?value.substring(1):value;
@@ -336,7 +440,7 @@ public final class StockExecuteCommand {
         }
         if(family==null)return Optional.empty();
         if(!spatial.isEmpty())StockResidentSelectorArea.resolve(spatial,new Vec3(0,0,0));
-        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags),Map.copyOf(spatial),new StockResidentScoreFilter(team,inverted,scores)));
+        return Optional.of(new PlainResidentCount(family,limit,ordering,List.copyOf(tags),Map.copyOf(spatial),new StockResidentScoreFilter(team,inverted,scores)));
     }
     private static final StockResidentScoreFilter NO_SCORE_FILTER=new StockResidentScoreFilter(null,false,Map.of());
     private record PlayerCondition(String base,StockResidentScoreFilter filter){}

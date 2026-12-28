@@ -170,6 +170,7 @@ public final class LiveItemEntities {
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         default List<Aabb> ordinaryPistonPushBoxes(BlockPos source,ResidentPistonShape moving){return List.of();}
+        default Move moveResidentByPiston(BlockPos source,ResidentPistonShape moving,Vec3 feet,Vec3 velocity,Vec3 requested,double width,double height){return null;}
         default Move moveItemByPiston(BlockPos source,ResidentPistonShape moving,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
         default Move moveItemByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
         default calcite.game.BodyKinematics.Fall itemFallWithLid(Aabb body,Vec3 asked,Vec3 actual,double prior,
@@ -1666,6 +1667,25 @@ public final class LiveItemEntities {
             return java.util.OptionalLong.empty();
         return selectorProvedArea(family,accessible,tags,area);
     }
+    Optional<List<StockResidentActor>> commandActors(List<StockResidentPick> picked,Set<ChunkPos> accessible,boolean withData){
+        check();if(!nativeSavedRootSource())return Optional.empty();
+        var families=new HashSet<String>();var actors=new ArrayList<StockResidentActor>(picked.size());
+        for(var pick:picked){
+            var actor=mobs.commandActor(pick,accessible,withData);
+            if(actor.isEmpty())return Optional.empty();
+            actors.add(actor.orElseThrow());families.add(actor.orElseThrow().type().substring("minecraft:".length()));
+        }
+        // One actual owner completeness pass, not a world scan per actor.
+        if(!completeSelectorCut(accessible,null,families))return Optional.empty();
+        return Optional.of(List.copyOf(actors));
+    }
+    Optional<List<StockResidentPick>> selectorLivingPicks(String dimension,String family,Set<ChunkPos> accessible,List<String> tags,
+            StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
+        check();
+        if(LiveResidentMobs.type(family)==null||!nativeSavedRootSource()||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
+            return Optional.empty();
+        return mobs.selectorLivingPicks(dimension,family,accessible,tags,area,scoreboard);
+    }
     java.util.OptionalLong selectorScoredResident(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
         check();
         if(!stockSelectorFamily(family)||!completeSelectorCut(accessible,family.substring("minecraft:".length())))return java.util.OptionalLong.empty();
@@ -1876,6 +1896,12 @@ public final class LiveItemEntities {
             if(item.data.removed()||!box(item.position).intersects(area))continue;
             if(!item.nativeLidCandidate||item.portalCooldown!=0||item.pendingLidMove)return;
             selected.add(item);
+        }
+        // Until cross-kind section admission is shared, only one actual
+        // body-kind group can publish this native push's immediate effects.
+        if(mobs.nativePistonIntersects(area)){
+            if(selected.isEmpty()&&mobs.pushNativePiston(this,source,piston,faces,area,axis,sign,now))pendingTransfers=true;
+            return;
         }
         // For this one held column owner, native section traversal is Y then
         // admission order within the section. No cross-column body transfer.

@@ -182,6 +182,71 @@ public final class StockScoreboardCommands {
         if(filter.team()!=null&&teams==null)throw new IllegalArgumentException("unowned scoreboard team");
         return player->selectorScoreMatches(player.name(),filter);
     }
+    synchronized Tag residentActorDisplay(StockResidentActor actor){
+        if(teams==null)throw new IllegalArgumentException("unowned resident team");
+        var bare=actor.bareDisplay();
+        var team=teams.membership(actor.pick().uuid().toString());if(team==null)return bare;
+        if(!team.mutable())throw new IllegalArgumentException("unowned resident team presentation");
+        var params=team.params();var inner=new LinkedHashMap<String,Tag>(bare.children());
+        Tag hover=inner.remove("hover_event"),insertion=inner.remove("insertion");
+        var outer=new LinkedHashMap<String,Tag>();outer.put("text",new StringTag(""));
+        outer.put("extra",new ListTag(10,List.of(componentCompound(params.prefix()),new CompoundTag(inner),componentCompound(params.suffix()))));
+        params.color().ifPresent(c->outer.put("color",new StringTag(c.name().toLowerCase(java.util.Locale.ROOT))));
+        outer.put("hover_event",hover);outer.put("insertion",insertion);
+        return new CompoundTag(outer);
+    }
+    private static CompoundTag componentCompound(Tag tag){
+        if(tag instanceof CompoundTag c)return c;
+        if(tag instanceof StringTag text)return new CompoundTag(Map.of("text",text));
+        throw new IllegalArgumentException("unowned component");
+    }
+    private static TranslatableText.Text residentScoreFeedback(StockResidentActor actor,Tag display){
+        var out=new LinkedHashMap<String,Tag>(componentCompound(display).children());
+        out.put("hover_event",new CompoundTag(Map.of("action",new StringTag("show_text"),"value",new StringTag(actor.pick().uuid().toString()))));
+        return new TranslatableText.Text(new CompoundTag(out));
+    }
+    synchronized boolean residentStaticObjective(String objective){
+        var row=objectives.get(objective);
+        return row!=null&&str(row,"CriteriaName","dummy").equals("dummy")&&!autoUpdate(row);
+    }
+    synchronized ScoreGetOutcome residentGet(StockResidentActor actor,Tag display,String objective,boolean feedback)throws IOException{
+        return getScore(actor.pick().uuid().toString(),objective,feedback,residentScoreFeedback(actor,display));
+    }
+    synchronized ScoreGetOutcome residentMatches(StockResidentActor actor,String objective,StockResidentScoreFilter.Range range,boolean expected,boolean feedback)throws IOException{
+        if(!objectives.containsKey(objective))return new ScoreGetOutcome(false,0,reply(true,true,"arguments.objective.notFound",text(objective)).orElseThrow());
+        var score=scores.get(new ScoreKey(actor.pick().uuid().toString(),objective));
+        boolean pass=(score!=null&&range.matches(value(score)))==expected;
+        return new ScoreGetOutcome(pass,pass?1:0,reply(feedback,!pass,pass?"commands.execute.conditional.pass":"commands.execute.conditional.fail").orElseThrow());
+    }
+    synchronized ScoreGetOutcome residentAdd(StockResidentActor actor,Tag display,String objective,int amount,boolean feedback,
+            PreparedCohortService.CommandAccess access)throws IOException{
+        if(!residentStaticObjective(objective)||amount<0)throw new IllegalArgumentException("unowned resident score objective");
+        var key=new ScoreKey(actor.pick().uuid().toString(),objective);
+        int after=value(scores.get(key))+amount;
+        residentSetScore(key,after,access);
+        return new ScoreGetOutcome(true,after,reply(feedback,false,"commands.scoreboard.players.add.success.single",number(amount),
+                listingObjective(objective,objectives.get(objective)),residentScoreFeedback(actor,display),number(after)).orElseThrow());
+    }
+    synchronized ScoreGetOutcome residentFakeAdd(String holder,String objective,int amount,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException{
+        if(!residentStaticObjective(objective)||amount<0||!holder.matches("#[A-Za-z0-9_.+-]+"))throw new IllegalArgumentException("unowned fake score objective");
+        var result=execute("scoreboard players add "+holder+" "+objective+" "+amount,permission,feedback,source,players,access);
+        if(result.isEmpty())throw new IOException("preflighted resident score add unavailable");
+        return new ScoreGetOutcome(true,value(scores.get(new ScoreKey(holder,objective))),result.orElseThrow());
+    }
+    synchronized void residentStore(StockResidentActor actor,String objective,boolean success,int result,boolean storeSuccess,
+            PreparedCohortService.CommandAccess access)throws IOException{
+        if(!residentStaticObjective(objective))throw new IllegalArgumentException("unowned resident store objective");
+        residentSetScore(new ScoreKey(actor.pick().uuid().toString(),objective),storeSuccess?(success?1:0):(success?result:0),access);
+    }
+    private void residentSetScore(ScoreKey key,int after,PreparedCohortService.CommandAccess access)throws IOException{
+        var original=scores.get(key);boolean fresh=original==null;
+        if(fresh)original=newScore(key.holder,key.objective);
+        var edits=new LinkedHashMap<ScoreKey,CompoundTag>();var packets=new ArrayList<byte[]>();
+        stageOperationScore(edits,key,original,after,null,fresh,tracked().contains(key.objective),packets);
+        if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
+        if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+    }
     private synchronized boolean selectorScoreMatches(String holder,StockResidentScoreFilter filter){
         if(filter.team()!=null){
             var member=teams.membership(holder);String name=member==null?"":member.name();

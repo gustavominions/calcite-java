@@ -329,7 +329,44 @@ public final class DeclaredBlockStorageEpochTest {
         eq(finalCreative,PlayerSaveFiles.withPose(creativeData,"minecraft:overworld",new SavedPlayerPosition.Position(2.5,80,1.5),
                 new SavedPlayerPosition.Rotation(45,10)));
         check(Arrays.equals(previousCreative,Files.readAllBytes(creativeBackup)),"creative ordinary placement changed saved inventory or previous primary");
-        System.out.println("25 declared FULL/halo, two ordinary edits, exact cold typed reopen; actual verified stock actor pose save and Creative ordinary UseItemOn placement");
+        var areaPlayer=new UUID(1743,83);long ah=areaPlayer.getMostSignificantBits(),al=areaPlayer.getLeastSignificantBits();
+        creativeFields.put("UUID",new IntArrayTag(new int[]{(int)(ah>>>32),(int)ah,(int)(al>>>32),(int)al}));
+        var areaData=PlayerSaveFiles.withPose(new CompoundTag(creativeFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(14.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(areaPlayer,areaData);files.save(areaPlayer,areaData);
+        byte[] beforeArea=Files.readAllBytes(world.resolve("players/data/"+areaPlayer+".dat"));
+        try(var runtime=host(temp.resolve("multi-area-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("creative area FULLs missing");Thread.sleep(1);}
+                var custom=new BlockPos(15,79,2);live.replace(live.readCell(custom),named);
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var profile=new LoginPackets.Profile(areaPlayer,"Alex",List.of());var sessionId=new UUID(1743,84);
+                var verifier=new LoginConfigurationSession((login,hash,address)->Optional.of(profile),
+                        LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared creative area"),sessionId,32,true);
+                try(var source=startup.capturePoseSource(areaPlayer,live);
+                        var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    var client=DeclaredPreviewClient.area(listener,profile,player,sessionId);
+                    eq(live.serveVerifiedCreativeArea(listener.accept(),verifier,pristine,source,Set.copyOf(columns)).profile(),profile);
+                    eq(client.get(10,TimeUnit.SECONDS),25);
+                }
+                eq(live.typedState(new BlockPos(16,80,1)),0);
+                eq(live.typedState(new BlockPos(14,80,2)),stone);
+                eq(live.typedState(custom),base);
+                var centerBody=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),CENTER,snapshot.facts().registry()).orElseThrow();
+                var eastBody=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),NEIGHBOR,snapshot.facts().registry()).orElseThrow();
+                eq(centerBody.world().block(14,80,2),stone);eq(eastBody.world().block(0,80,1),0);eq(centerBody.world().block(15,79,2),base);
+            }
+        }
+        eq(PlayerSaveFiles.readOnly(world.resolve("players/data")).load(areaPlayer).orElseThrow().data(),
+                PlayerSaveFiles.withPose(areaData,"minecraft:overworld",new SavedPlayerPosition.Position(15.5,80,1.5),
+                        new SavedPlayerPosition.Rotation(45,10)));
+        check(Arrays.equals(beforeArea,Files.readAllBytes(world.resolve("players/data/"+areaPlayer+".dat_old"))),
+                "creative area inventory or previous primary changed");
+        System.out.println("25 declared FULL/halo, two ordinary edits, exact cold typed reopen; verified stock actor save and Creative area ordinary placement/digging");
     }
 
     public static void main(String[] args)throws Exception{
