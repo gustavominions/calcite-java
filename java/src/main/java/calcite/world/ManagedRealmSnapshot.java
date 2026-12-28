@@ -89,11 +89,20 @@ public final class ManagedRealmSnapshot {
         try{Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);}
         catch(NoSuchFileException absent){return;}throw new IOException("nested world or conflicting snapshot path");
     }
-    static Result write(Path root,Path source,String dimension,CompoundTag request)throws IOException{
+    private static Map<String,Entry> validate(Path root,Path source,CompoundTag request)throws IOException{
         for(Path parent=source.getParent();!parent.equals(root);parent=parent.getParent())absent(parent.resolve("calcite-world.dat"));
         ManagedAnvilRealm.verify(root,source,request);
         var baseline=inventory(source);
         if(baseline.get("calcite-world-managed").size()!=0)throw new IOException("native managed marker is not empty");
+        return baseline;
+    }
+    static void preflight(Path root,Path source,CompoundTag request)throws IOException {validate(root,source,request);}
+    static Result write(Path root,Path source,String dimension,CompoundTag request)throws IOException{
+        return write(root,source,dimension,request,null);
+    }
+    static Result write(Path root,Path source,String dimension,CompoundTag request,
+            ManagedRealmPartialChunks.SnapshotJournal journal)throws IOException{
+        var baseline=validate(root,source,request);
         long bytes=baseline.values().stream().mapToLong(Entry::size).sum();
         Path snapshots=root.resolve(".calcite-java-world-snapshots");
         try{Files.createDirectory(snapshots);RescueFilesystem.syncDirectory(root);}
@@ -130,6 +139,7 @@ public final class ManagedRealmSnapshot {
             for(var entry:baseline.entrySet().stream().filter(e->e.getValue().directory).sorted(Map.Entry.<String,Entry>comparingByKey().reversed()).toList())
                 RescueFilesystem.syncDirectory(copied.resolve(entry.getKey()));
             RescueFilesystem.syncDirectory(copied);RescueFilesystem.syncDirectory(stage);
+            if(journal!=null)journal.verify();
             absent(dest);
             Files.move(stage,dest,StandardCopyOption.ATOMIC_MOVE);
             RescueFilesystem.syncDirectory(snapshots);
@@ -141,14 +151,17 @@ public final class ManagedRealmSnapshot {
         }
     }
     public static int run(String[] args){
-        if(args.length!=6){System.err.println("Usage: --snapshot-managed-world WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED");return 2;}
+        boolean journaled=args[0].endsWith("-journaled");
+        if(args.length!=(journaled?9:6)){System.err.println("Usage: --snapshot-managed-world[-journaled] WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED [X Z JOURNAL_DIR]");return 2;}
         try{
             String dimension=args[2];int colon=dimension.indexOf(':');
             if(colon<=0)throw new IOException("managed world must include plugin namespace");
             String owner=dimension.substring(0,colon);
             var request=new CompoundTag(Map.of("dimension_type",new StringTag(args[3]),"generator",new StringTag(args[4]),"seed",new LongTag(Long.parseLong(args[5]))));
             try(var save=SavedWorldStart.open(Path.of(args[1]))){
-                var result=save.snapshotManagedRealm(owner,dimension,request);
+                var result=journaled?save.snapshotManagedRealmJournaled(owner,dimension,request,
+                        new ChunkPos(Integer.parseInt(args[6]),Integer.parseInt(args[7])),Path.of(args[8])):
+                        save.snapshotManagedRealm(owner,dimension,request);
                 System.out.println("Cold managed realm snapshot saved: "+result.destination()+" ("+result.files()+" files, "+result.bytes()+" bytes).");
             }
             return 0;

@@ -75,7 +75,7 @@ public final class StockStructureTemplates {
     public static StockStructureTemplates open(VerifiedVanillaBundle bundle)throws IOException{
         var raw=new HashMap<String,byte[]>(); var processors=new HashMap<String,Object>();
         int total=0;
-        try(var zip=bundle.serverEntries()) {
+        try(var zip=bundle.worldEntries()) {
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
                 String path=e.getName();
                 if(path.startsWith(TEMPLATES)&&path.endsWith(".nbt")) {

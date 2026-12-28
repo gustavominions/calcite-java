@@ -131,7 +131,11 @@ public final class ManagedRealmPartialChunks {
         return new Reopened(columns,bytes,full);
     }
     record JournalBinding(String name,CompoundTag descriptor,ChunkPos center,boolean finish){}
+    private record JournalState(Receipt receipt,String fullHash,Map<String,byte[]> logs){}
     static void preflightJournal(Path root,Path journal,JournalBinding binding)throws IOException {
+        captureJournal(root,journal,binding);
+    }
+    private static JournalState captureJournal(Path root,Path journal,JournalBinding binding)throws IOException {
         String name=binding.name();int colon=name.indexOf(':');
         if(colon<=0)throw new IOException("managed realm requires namespace");
         ManagedAnvilRealm.checkIdentity(name.substring(0,colon),name);
@@ -154,7 +158,7 @@ public final class ManagedRealmPartialChunks {
         if(canonical.startsWith(root)||root.startsWith(canonical))throw new IOException("managed stage requires separate journal directory");
         for(Path at=canonical;at!=null;at=at.getParent())
             if(Files.exists(at,NOFOLLOW_LINKS)&&!Files.isDirectory(at,NOFOLLOW_LINKS))throw new IOException("journal path not real");
-        if(!Files.exists(canonical,NOFOLLOW_LINKS))return;
+        if(!Files.exists(canonical,NOFOLLOW_LINKS))return new JournalState(saved,null,Map.of());
         var journals=OfflineWorldRecovery.journals(canonical,16<<20);
         var expected=new HashMap<String,String>();
         String prefix="dimensions/"+name.replace(':','/')+"/region/c.";
@@ -209,6 +213,97 @@ public final class ManagedRealmPartialChunks {
             }
             if(sawFullRecord&&!plannedFull)throw new IOException("managed journal lost exact FULL record");
         }
+        return new JournalState(saved,fullHash,journals);
+    }
+
+    /** The native snapshot flushes its exact world before copying but passes no journal
+     * retirement to the snapshot worker. Here the exclusive cold owner is sufficient;
+     * do not open a rescue rotation (which would retire/rename the retained evidence).
+     * Only the earlier verified nine-row managed End owner is supported. */
+    static final class SnapshotJournal {
+        private final Path root,journal;
+        private final JournalBinding binding;
+        private final JournalState source;
+        private SnapshotJournal(Path root,Path journal,JournalBinding binding,JournalState source){
+            this.root=root;this.journal=journal;this.binding=binding;this.source=source;
+        }
+        void verify()throws IOException{
+            var current=captureJournal(root,journal,binding);
+            if(!Objects.equals(source.receipt,current.receipt)||!Objects.equals(source.fullHash,current.fullHash)
+                    ||!source.logs.keySet().equals(current.logs.keySet()))
+                throw new IOException("managed snapshot journal cut changed");
+            for(var entry:source.logs.entrySet())if(!Arrays.equals(entry.getValue(),current.logs.get(entry.getKey())))
+                throw new IOException("managed snapshot journal bytes changed");
+        }
+    }
+    private static Map<ChunkPos,String> snapshotRows(Path region,ChunkPos center,JournalState state)throws IOException{
+        var positions=neighborhood(center);
+        Path target=region.resolve("r."+center.regionX()+"."+center.regionZ()+".mca");
+        try(var files=Files.list(region)){
+            var listed=files.toList();
+            if(!listed.isEmpty()&&!listed.equals(List.of(target)))throw new IOException("managed snapshot region set changed");
+        }
+        if(!Files.exists(target,NOFOLLOW_LINKS))return Map.of();
+        var hashes=new LinkedHashMap<ChunkPos,String>();
+        try(var file=AnvilRegionFile.openReadOnly(region,center.regionX(),center.regionZ())){
+            if(!file.diagnostics().isEmpty())throw new IOException("invalid managed snapshot region header");
+            for(int x=0;x<32;x++)for(int z=0;z<32;z++){
+                var at=new ChunkPos(center.regionX()*32+x,center.regionZ()*32+z);
+                if(!file.hasChunk(at))continue;
+                int slot=positions.indexOf(at);
+                if(slot<0)throw new IOException("foreign physical managed snapshot slot");
+                byte[] row=file.read(at).orElseThrow(()->new IOException("missing managed snapshot row"));
+                String hash=digest(row);
+                if(!hash.equals(state.receipt.rows.get(slot))&&!(at.equals(center)&&hash.equals(state.fullHash)))
+                    throw new IOException("managed snapshot physical row differs from exact intent");
+                hashes.put(at,hash);
+            }
+        }
+        return hashes;
+    }
+    static SnapshotJournal flushForSnapshot(Path root,Path folder,String name,CompoundTag descriptor,Path rawJournal,
+            ChunkPos center,java.nio.channels.FileLock lease)throws IOException{
+        var journal=rawJournal.toAbsolutePath().normalize();
+        if(!Files.isDirectory(journal,NOFOLLOW_LINKS))throw new IOException("managed snapshot journal must already exist");
+        var binding=new JournalBinding(name,descriptor,center,true);
+        var source=captureJournal(root,journal,binding);
+        if(source.receipt==null||source.logs.isEmpty())
+            throw new IOException("managed snapshot requires its exact named journal and stage receipt");
+        var cut=new SnapshotJournal(root,journal,binding,source);
+        var before=snapshotRows(folder.resolve("region"),center,source);
+        byte[] level;
+        try(var input=Files.newInputStream(root.resolve("level.dat"),NOFOLLOW_LINKS)){
+            level=AnvilCompression.readBounded(input,AnvilCompression.MAX_COMPRESSED_BYTES);
+        }
+        String levelName=root.getFileName().toString();
+        var plan=RescueJournalPlan.plan(levelName,level,source.logs);
+        if(plan.markedPast()||plan.tornBytes()!=0||!plan.files().isEmpty()||!plan.oversizedTerrain().isEmpty()
+                ||plan.regions().size()>1)throw new IOException("managed snapshot requires ordinary exact terrain journal");
+        var expected=new LinkedHashMap<>(before);
+        for(var region:plan.regions()){
+            if(!region.folder().equals("dimensions/"+name.replace(':','/')+"/region")||region.entities())
+                throw new IOException("managed snapshot journal owner differs");
+            for(var edit:region.edits()){
+                if(edit.delete()||!neighborhood(center).contains(edit.position())||edit.newestOversized())
+                    throw new IOException("managed snapshot refuses unsupported journal edit");
+                var payload=edit.payload();
+                expected.put(edit.position(),digest(AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(payload,5,payload.length))));
+            }
+        }
+        if(expected.size()!=9)throw new IOException("managed snapshot durable nine-row cut missing");
+        if(source.fullHash!=null&&!source.fullHash.equals(expected.get(center)))
+            throw new IOException("managed snapshot pending FULL intent is not durable");
+        cut.verify();
+        // Finish only the authenticated durable records, never retire the journal.
+        if(!StockRescueReplay.durableCheckpoint(root,lease,levelName,source.logs)){
+            StockRescueReplay.applyOwned(root,lease,levelName,source.logs,(int)java.time.Instant.now().getEpochSecond());
+            if(!StockRescueReplay.durableCheckpoint(root,lease,levelName,source.logs))
+                throw new IOException("managed snapshot durable flush not proven");
+        }
+        if(!expected.equals(snapshotRows(folder.resolve("region"),center,source)))
+            throw new IOException("managed snapshot physical flush differs");
+        cut.verify();
+        return cut;
     }
 
     static Result run(Path root,Path folder,String name,CompoundTag request,StockWorldGeneration generation,

@@ -462,6 +462,90 @@ public final class PluginHost implements AutoCloseable {
         });
     }
 
+    /** Scope-limited local storage reader. A caller cannot mint a world binding or obtain a write
+     * method on this loan. Plugin code is the same trusted JVM SPI as its existing load. */
+    public interface ManagedStorageRead {
+        CalciteV1StorageSession.ReadResult read(CalciteV1StorageWire.Key key)throws IOException;
+        List<Long> presence(CalciteV1StorageWire.Key region)throws IOException;
+        List<CalciteV1StorageWire.Position> regions(CalciteV1StorageWire.Kind kind)throws IOException;
+    }
+    @FunctionalInterface public interface ManagedStorageAction<T>{T read(ManagedStorageRead view)throws IOException;}
+    private long nextLocalStorageHandle;
+    public <T> T readManagedStorage(calcite.world.ManagedProviderRealm.Binding binding,ManagedStorageAction<T> action)throws IOException{
+        Objects.requireNonNull(binding);Objects.requireNonNull(action);binding.requireCurrent();
+        Loaded admitted;LocalStorageProvider provider;long handle;
+        synchronized(this){
+            requireOpen();admitted=plugins.get(binding.provider());
+            if(admitted==null||!admitted.enabled||!trusted.contains(binding.provider())
+                    ||!(admitted.entry instanceof LocalStorageProvider local)||admitted.localStorageInUse)
+                throw new IOException("pinned provider is not an enabled trusted local reader");
+            provider=local;handle=++nextLocalStorageHandle;
+            if(handle==0)throw new IOException("local storage handle exhausted");
+            admitted.localStorageInUse=true;
+        }
+        try{
+            var claim=provider.localStorageClaim(binding.target()).orElseThrow(()->new IOException("pinned target is not claimed"));
+            if(!binding.target().equals(claim.target())||binding.format()!=claim.format())throw new IOException("pinned storage format or target changed");
+            binding.requireCurrent();
+            var releaseFailure=new java.util.concurrent.atomic.AtomicReference<IOException>();
+            var offer=new CalciteV1StorageSession.Offer(binding.provider(),binding.target(),binding.format(),handle,
+                    0,1L,admitted.localStorageAccount,()->{
+                try{
+                    var reader=Objects.requireNonNull(provider.openLocalStorageReader(binding.directory(),claim));
+                    return new CalciteV1StorageSession.Worker(){
+                        public CalciteV1StorageSession.Outcome call(CalciteV1Core core,CalciteV1.ContextToken token,int kind,long target,int length){
+                            try{
+                                byte[] input=new byte[length];
+                                if(core.dispatch(6,token,input,0,length)!=length)throw new IOException("cannot lend provider request");
+                                byte[] reply=Objects.requireNonNull(reader.invoke(input));
+                                if(core.dispatch(7,token,reply,0,reply.length)!=CalciteV1.OK)throw new IOException("provider reply refused");
+                                return CalciteV1StorageSession.Outcome.finished(0);
+                            }catch(IOException failure){return CalciteV1StorageSession.Outcome.faulted(failure.getMessage());}
+                        }
+                        public void release(){try{reader.close();}catch(IOException failure){releaseFailure.compareAndSet(null,failure);}}
+                    };
+                }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            });
+            var session=CalciteV1StorageSession.select(List.of(offer),binding.target(),binding.format());
+            var problem=session.open(binding.world(),binding.dimension(),handle);
+            if(problem.isPresent()){
+                var failure=new IOException(problem.get());if(releaseFailure.get()!=null)failure.addSuppressed(releaseFailure.get());throw failure;
+            }
+            Throwable prior=null;
+            try{
+                var view=new ManagedStorageRead(){
+                    private void valid()throws IOException{
+                        binding.requireCurrent();
+                        synchronized(PluginHost.this){if(closed||plugins.get(binding.provider())!=admitted||!admitted.enabled)
+                            throw new IOException("pinned local storage owner ended");}
+                    }
+                    public CalciteV1StorageSession.ReadResult read(CalciteV1StorageWire.Key key)throws IOException{
+                        valid();var read=session.read(key);valid();return read;
+                    }
+                    public List<Long> presence(CalciteV1StorageWire.Key key)throws IOException{
+                        valid();var bits=session.checkedPresence(key);valid();return bits;
+                    }
+                    public List<CalciteV1StorageWire.Position> regions(CalciteV1StorageWire.Kind kind)throws IOException{
+                        valid();var regions=session.checkedRegions(kind);valid();return regions;
+                    }
+                };
+                T result=action.read(view);binding.requireCurrent();
+                synchronized(this){if(plugins.get(binding.provider())!=admitted||!admitted.enabled)throw new IOException("pinned local storage owner ended");}
+                var flushed=session.flush();if(flushed.isPresent())throw new IOException(flushed.get());
+                return result;
+            }catch(IOException|RuntimeException|Error failure){prior=failure;throw failure;}
+            finally{
+                var closed=session.close();
+                if(closed.isPresent()||releaseFailure.get()!=null){
+                    var failure=closed.isPresent()?new IOException(closed.get()):releaseFailure.get();
+                    if(closed.isPresent()&&releaseFailure.get()!=null)failure.addSuppressed(releaseFailure.get());
+                    if(prior!=null)prior.addSuppressed(failure);else throw failure;
+                }
+            }
+        }catch(java.io.UncheckedIOException failure){throw failure.getCause();}
+        finally{synchronized(this){admitted.localStorageInUse=false;}}
+    }
+
     public synchronized void flush() throws IOException {
         requireOpen();
         IOException first = null;
@@ -511,6 +595,8 @@ public final class PluginHost implements AutoCloseable {
                 affected.add(p.descriptor.id);
             }
         }
+        for(String name:affected)if(plugins.get(name).localStorageInUse)
+            throw new IOException("cannot unload a plugin with a held local storage session");
         var order = new ArrayList<>(affected);
         Collections.reverse(order);
         IOException first = null;
@@ -526,6 +612,7 @@ public final class PluginHost implements AutoCloseable {
         if (p.enabled && p.entry != null)
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;
+        p.localStorageAccount.disable();
         if(databaseQueries!=null)databaseQueries.retire();
         forgetLocalMail(p);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
@@ -542,6 +629,7 @@ public final class PluginHost implements AutoCloseable {
     public synchronized void close() throws IOException {
         if (closed) return;
         requireOpen();
+        if(plugins.values().stream().anyMatch(p->p.localStorageInUse))throw new IOException("cannot close while local storage is held");
         if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
         IOException first = null;
         var ordered = new ArrayList<>(plugins.values());
@@ -601,6 +689,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void disable(Loaded p, String reason) {
         p.enabled = false;
+        p.localStorageAccount.disable();
         if(databaseQueries!=null)databaseQueries.retire();
         forgetLocalMail(p);
         permissions.removeOwner(p.descriptor.id);
@@ -670,6 +759,8 @@ public final class PluginHost implements AutoCloseable {
         final int order;
         final ArrayDeque<Long> faults = new ArrayDeque<>();
         CalcitePlugin entry;
+        final CalciteV1StorageSession.Account localStorageAccount=new CalciteV1StorageSession.Account();
+        boolean localStorageInUse;
         boolean enabled = true;
         int taskCount;
         long mailSpent;
@@ -957,7 +1048,7 @@ public final class PluginHost implements AutoCloseable {
 
     private static final class ApiParent extends ClassLoader {
         private static final Class<?>[] API = {CalcitePlugin.class, PluginContext.class, PluginEvent.class,
-                PluginDataKey.class};
+                PluginDataKey.class,LocalStorageProvider.class};
 
         ApiParent() { super(ClassLoader.getPlatformClassLoader()); }
 

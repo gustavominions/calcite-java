@@ -371,7 +371,7 @@ final class OnlineServer {
                 calcite.wire.TrustedChatKeys.load(opts.chatKeys),seconds(properties,"chat-spam-threshold-seconds"),
                 seconds(properties,"command-spam-threshold-seconds"));
         var broadcast=properties.get("broadcast-console-to-ops");
-        var bootBundle=calcite.world.VerifiedVanillaBundle.open(opts.assets.resolve("server-26.4.1.jar"));
+        var bootBundle=calcite.world.VerifiedVanillaBundle.openForBoot(opts.assets.resolve("server-26.4.1.jar"),Path.of("cache"));
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
         factory.holdFailedFunction(opts.holdFailedFunction);

@@ -142,7 +142,7 @@ public final class JigsawPools {
     private static JigsawPools open(VerifiedVanillaBundle bundle,Set<String> families)throws IOException {
         var pools=new HashMap<String,Pool>();
         var templates=new HashMap<String,Template>();
-        try (var zip=bundle.serverEntries()) {
+        try (var zip=bundle.worldEntries()) {
             for (var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) {
                 String path=entry.getName();
                 if (path.startsWith(POOLS) && path.endsWith(".json")) {

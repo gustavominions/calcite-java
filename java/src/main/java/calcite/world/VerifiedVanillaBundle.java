@@ -12,7 +12,8 @@ import java.util.zip.ZipInputStream;
 
 /**
  * One boot's immutable, checksum-verified local stock archive.
- * No retained outer archive, disk cache, extraction or network fallback.
+ * No retained outer archive or network fallback. The explicit boot path
+ * can keep verified local inner archives and disk-backed world-file places.
  * Each consumer gets an independent reader over the same authenticated bytes.
  */
 public final class VerifiedVanillaBundle {
@@ -24,9 +25,50 @@ public final class VerifiedVanillaBundle {
     private static final String GSON_SHA="96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d";
     private final byte[] server,gson;
     private final StockZipIndex index;
+    private final StockZipIndex worldIndex;
+    private final StockZipIndex.DiskRead disk;
 
     private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed)throws IOException {
+        this(server,gson,indexed,false,null);
+    }
+
+    private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed,boolean boot,StockZipIndex.DiskRead disk)throws IOException {
         this.server=server;this.gson=gson;this.index=indexed?new StockZipIndex(server):null;
+        this.worldIndex=boot?(index!=null?index:new StockZipIndex(server)):null;this.disk=disk;
+    }
+
+    /** The actual server boot obtains both the Zip readers and the world's
+     * data lookup together from a single pinned acquisition. */
+    public static VerifiedVanillaBundle openForBoot(Path supplied,Path cache)throws IOException{
+        var kept=new StockBootFiles(cache);
+        try{
+            var cached=kept.read();
+            if(cached!=null&&INNER_SHA.equals(sha(cached.server()))&&GSON_SHA.equals(sha(cached.gson()))){
+                var bundle=new VerifiedVanillaBundle(cached.server(),cached.gson(),false,true,cached.disk());
+                kept.saveLocations(bundle,cached.disk());
+                System.out.println("Reading cached pinned vanilla data from "+cache);
+                return bundle;
+            }
+        }catch(IOException invalid){/* Cache is optional; the pinned input is checked below. */}
+        System.out.println("Reading the pinned vanilla data from "+supplied);
+        var acquired=open(supplied);
+        StockBootFiles.DiskView disk=null;
+        try{disk=kept.keep(acquired.server,acquired.gson);}
+        catch(IOException refused){System.err.println("Couldn't keep vanilla data in "+cache+": "+refused.getMessage());}
+        var boot=new VerifiedVanillaBundle(acquired.server,acquired.gson,false,true,disk);
+        if(disk!=null)kept.saveLocations(boot,disk);
+        return boot;
+    }
+
+    /** Actual boot worldgen/template readers use the data view, including when
+     * the cache directory could not be created. */
+    public ZipInputStream worldEntries(){return worldIndex==null?serverEntries():worldIndex.cursor(disk);}
+    java.util.List<String> worldFileNames()throws IOException{return worldIndex!=null?worldIndex.fileNames():new StockZipIndex(server).fileNames();}
+    byte[] readWorldFile(String name,int limit)throws IOException{
+        return worldIndex!=null?worldIndex.read(name,limit,disk):new StockZipIndex(server).read(name,limit);
+    }
+    byte[] bootLocations()throws IOException{
+        return worldIndex!=null?worldIndex.locations(disk!=null):new byte[]{0};
     }
 
     public static VerifiedVanillaBundle open(Path supplied) throws IOException {

@@ -634,7 +634,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native external storage provider batched write/sync sequence requires absent live provider owner; detached caller not substitute."
+      "java_evidence": "Native external storage provider batched write/sync sequence requires absent live provider owner; detached caller not substitute. Foundational actual optional trusted local managed provider owner now attached through SavedWorldStart physical exclusive lease and exact descriptor/storage pin, current trusted SPI byte-wire session, three physical record families with strict read/scan/presence and flush/close, two cold fresh handles plus stale/fault/pending journal/foreign controls. No provider writes/recovery/batching or raw provider clocks yet; this revision remains a gap."
     },
     {
       "commit": "581c548aa9c07ef8fb15a59577bca616dbe373f9",
@@ -1711,7 +1711,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Cold explicit local managed Anvil snapshot via exclusive idle SavedWorldStart and exact native owned descriptor. Fixed new snapshot directory, bounded streaming SHA and forced atomic publication; two independent six-file 36,999-byte copies exact and cold MCA reopen. Reject wrong owner/seed/provider/live/rescue/nested/alias/plugin DB. No destructive rollback/delete, live unload or guest capability."
+      "java_evidence": "Cold explicit local managed Anvil snapshot via exclusive idle SavedWorldStart and exact native owned descriptor. Fixed new snapshot directory, bounded streaming SHA and forced atomic publication; two independent six-file 36,999-byte copies exact and cold MCA reopen. Reject wrong owner/seed/provider/live/rescue/nested/alias/plugin DB. No destructive rollback/delete, live unload or guest capability. Actual attached exact managed journal flush-before-snapshot: validated complete owned physical slot set and latest plan, StockRescueReplay flushes pending durable rows and verifies physical checkpoint without retirement; four independent physical snapshots from two cuts (nine partial before absent MCA then one FULL before overwrite), exact source/rows and eight unchanged neighbors; repeated durable raw MCA and journal bytes/names identical, stale/foreign refused. No guest/live/provider/delete/rollback."
     },
     {
       "commit": "c63ce9e533c20f49cd713d9b4400e909cd691116",
@@ -1837,7 +1837,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native external provider buffered saves/quota/retry owner absent; current stock Anvil owner explicitly refuses external provider pin."
+      "java_evidence": "Native external provider buffered saves/quota/retry owner absent; current stock Anvil owner explicitly refuses external provider pin. Foundational actual optional trusted local managed provider owner now attached through SavedWorldStart physical exclusive lease and exact descriptor/storage pin, current trusted SPI byte-wire session, three physical record families with strict read/scan/presence and flush/close, two cold fresh handles plus stale/fault/pending journal/foreign controls. No provider writes/recovery/batching or raw provider clocks yet; this revision remains a gap."
     },
     {
       "commit": "8db3e2c123bf42726d0949d10fc978409a481485",
@@ -2568,7 +2568,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "audited_gap",
-      "java_evidence": "Native provider runtime wall/CPU budget during slow writes absent from current detached Java storage worker. No blanket permission/time changes."
+      "java_evidence": "Native provider runtime wall/CPU budget during slow writes absent from current detached Java storage worker. No blanket permission/time changes. Foundational actual optional trusted local managed provider owner now attached through SavedWorldStart physical exclusive lease and exact descriptor/storage pin, current trusted SPI byte-wire session, three physical record families with strict read/scan/presence and flush/close, two cold fresh handles plus stale/fault/pending journal/foreign controls. No provider writes/recovery/batching or raw provider clocks yet; this revision remains a gap."
     },
     {
       "commit": "9d3cd3e388b659b4f1f58d5b075208b5384498f3",
@@ -2838,8 +2838,8 @@
         "src/test/cal_3146.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "partial",
-      "java_evidence": "Actual single verified local official pinned archive snapshot shared by nine stock boot readers (OnlineServer/OnlineWorldFactory and initial world paths), independent readers preserve original codec and pinned hashes, no global cache/extraction/network. Native vanilla_jar data/language 10285 entries exact versus independent Java readers. Actual OnlineWorldFactory JFR root proof one 64187408-byte acquisition including station and language/Gson, obstructed cache path unmodified, subsequent invalid/missing local path refuses; first-save/journal/reopen regressions passed. No launcher lookup, remote download, native stretch/keep/retry fallback; no time benchmark. Exact upstream d8db8168 commit delta inspected: vanilla_data_both returns Data.of_zip on failed cache keep, Boot.files always available, write_rest serializes disk-only locations; launcher/stretch/download predate delta. Actual standalone ServerMain first explicit flat create then five-tick cold reopen under regular-file cache obstruction both acquire exactly 64187408 local archive bytes by per-process JFR, physical seed/settings stable and no boot/cache file or blocker mutation. Existing normal-create source shares same bootBundle with structure/template readers; expensive normal first-generation execution not claimed. Native disk-cache warm metadata serializer/launcher/provider still absent; scoped evidence, partial unchanged."
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Actual single verified local official pinned archive snapshot shared by nine stock boot readers (OnlineServer/OnlineWorldFactory and initial world paths), independent readers preserve original codec and pinned hashes, no global cache/extraction/network. Native vanilla_jar data/language 10285 entries exact versus independent Java readers. Actual OnlineWorldFactory JFR root proof one 64187408-byte acquisition including station and language/Gson, obstructed cache path unmodified, subsequent invalid/missing local path refuses; first-save/journal/reopen regressions passed. No launcher lookup, remote download, native stretch/keep/retry fallback; no time benchmark. Exact upstream d8db8168 commit delta inspected: vanilla_data_both returns Data.of_zip on failed cache keep, Boot.files always available, write_rest serializes disk-only locations; launcher/stretch/download predate delta. Actual standalone ServerMain first explicit flat create then five-tick cold reopen under regular-file cache obstruction both acquire exactly 64187408 local archive bytes by per-process JFR, physical seed/settings stable and no boot/cache file or blocker mutation. Existing normal-create source shares same bootBundle with structure/template readers; expensive normal first-generation execution not claimed. Native disk-cache warm metadata serializer/launcher/provider still absent; scoped evidence, partial unchanged. Actual native CAL-3146 changed behavior closed on Java production boot: one pinned acquisition serves all actual data/structure/template/language readers, memory fallback remains readable and emits no disk location; disk cache serializes only verified disk places and warm boot can use cache without original. Full coherent 1282-file compile; four actual CLI starts five ticks each, blocked first/reopen 64187408 source bytes once each, kept first once, warm zero source bytes; physical metadata intact. 18234 names, 188 sampled disk/memory members 555103 exact bytes; same-size/mtime tamper refusal. Existing 19142-entry StockZipIndex exact fixture. Root combined actual boot parity passed. Native launcher/download/full serializer pre-date this delta and remain separate."
     },
     {
       "commit": "248485819e4c5f44f038801fd223a1e9c3bb2158",

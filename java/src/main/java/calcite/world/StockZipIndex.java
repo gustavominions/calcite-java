@@ -84,12 +84,31 @@ final class StockZipIndex {
         require(at==end&&local==central,"archive span");
     }
 
-    Cursor cursor(){return new Cursor();}
-    byte[] read(String name,int limit)throws IOException {
+    @FunctionalInterface interface DiskRead {byte[] read(int offset,int count)throws IOException;}
+    Cursor cursor(){return new Cursor(null);}
+    Cursor cursor(DiskRead read){return new Cursor(read);}
+    java.util.List<String> fileNames(){return named.keySet().stream().filter(n->!n.endsWith("/")).sorted().toList();}
+    byte[] locations(boolean disk)throws IOException{
+        var out=new java.io.ByteArrayOutputStream();
+        try(var w=new java.io.DataOutputStream(out)){
+            // CAL-3146: a boot's in-memory file places are not serializable.
+            w.writeBoolean(disk);
+            if(disk){
+                var names=fileNames();w.writeInt(names.size());
+                for(var name:names){
+                    var e=named.get(name);w.writeUTF(name);w.writeInt(e.start);w.writeInt(e.compressed);
+                    w.writeInt(e.size);w.writeLong(e.crc);
+                }
+            }
+        }
+        return out.toByteArray();
+    }
+    byte[] read(String name,int limit)throws IOException {return read(name,limit,null);}
+    byte[] read(String name,int limit,DiskRead disk)throws IOException {
         Member member=named.get(name);
         if(member==null)return null;
         if(member.size>limit)throw new IOException("stock bundle member exceeds bound");
-        try(Cursor cursor=new Cursor()){
+        try(Cursor cursor=new Cursor(disk)){
             cursor.select(member);
             byte[] bytes=cursor.readNBytes(limit+1);
             if(bytes.length>limit)throw new IOException("stock bundle member exceeds bound");
@@ -110,7 +129,8 @@ final class StockZipIndex {
         private ZipEntry visible;
         private boolean started,finished,closed;
         private byte[] drain;
-        Cursor(){super(InputStream.nullInputStream());}
+        private final DiskRead disk;
+        Cursor(DiskRead disk){super(InputStream.nullInputStream());this.disk=disk;}
         long compressedBytesRead(){return inf.getBytesRead();}
         private ZipEntry select(Member member){
             current=member;visible=member.entry();started=false;finished=false;produced=0;
@@ -125,7 +145,18 @@ final class StockZipIndex {
             if(length==0)return 0;
             if(current==null||finished)return -1;
             if(!started){
-                started=true;crc.reset();inf.reset();inf.setInput(archive,current.start,current.compressed);
+                started=true;crc.reset();inf.reset();
+                if(disk==null)inf.setInput(archive,current.start,current.compressed);
+                else{
+                    byte[] raw=disk.read(current.start,current.compressed);
+                    // Disk data never gains authority from a mutable pathname
+                    // or CRC alone: compare its exact compressed member to
+                    // this boot's authenticated archive before inflation.
+                    if(raw.length!=current.compressed||!java.util.Arrays.equals(archive,current.start,
+                            current.start+current.compressed,raw,0,raw.length))
+                        throw new IOException("cached stock member differs from pinned data: "+current.name);
+                    inf.setInput(raw);
+                }
             }
             int read;
             try{read=inf.inflate(bytes,off,length);}

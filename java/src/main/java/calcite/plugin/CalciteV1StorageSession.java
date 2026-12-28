@@ -51,7 +51,9 @@ public final class CalciteV1StorageSession {
     public record Missing() implements ReadResult {}
     /** No payload means a revisioned tombstone rather than an absent record. */
     public record Record(Revision revision, Optional<CalciteV1StorageSections.Value> payload) implements ReadResult {}
-    public record Sections(Revision revision, CalciteV1StorageSections.State state) implements ReadResult {}
+    public record Sections(Revision revision, CalciteV1StorageSections.State state) implements ReadResult {
+        public CalciteV1StorageSections.Value joined(){return CalciteV1StorageSections.joinChunkSections(state);}
+    }
     public record Broken(String reason) implements ReadResult {}
     public record ReadFailed(boolean retryable, String reason) implements ReadResult {}
 
@@ -213,6 +215,22 @@ public final class CalciteV1StorageSession {
         } catch (CallProblem failed) {
             return new WriteFailed(failed.getMessage());
         }
+    }
+
+    /** Actual pinned storage owners must distinguish a failed callback from an empty store. */
+    public List<Long> checkedPresence(Key region)throws IOException {
+        try{
+            var reply=call(new Presence(region));
+            if(reply instanceof Present present)return present.bitmap();
+            throw new IOException(reason(reply));
+        }catch(CallProblem failed){throw new IOException(failed.getMessage(),failed);}
+    }
+    public List<Position> checkedRegions(Kind kind)throws IOException {
+        try{
+            var reply=call(new Scan(kind));
+            if(reply instanceof Regions regions)return regions.regions();
+            throw new IOException(reason(reply));
+        }catch(CallProblem failed){throw new IOException(failed.getMessage(),failed);}
     }
 
     public List<Long> presence(Key region) {

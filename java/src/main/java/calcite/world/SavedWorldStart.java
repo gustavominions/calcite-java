@@ -1156,6 +1156,20 @@ public final class SavedWorldStart implements AutoCloseable {
         StockFunctionHolds.open(root,catalog,site.id()+"="+site.sourceSha256(),false);
     }
 
+    /** Explicit cold provider read of one existing managed realm. The actual save lease remains held
+     * until provider flush/close and final identity revalidation; no player, live chunk or Anvil owner. */
+    public synchronized ManagedProviderRealm.Result readManagedProvider(String owner,String dimension,CompoundTag request,
+            Path journal,calcite.plugin.PluginHost host,List<calcite.plugin.CalciteV1StorageWire.Key> keys)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||rescue!=null||stockClockSave!=null||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
+            throw new IOException("managed provider requires an idle exclusive stock save");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))throw new IOException("managed provider collides with published dimension");
+        var folder=directory(dimensionPath(dimension),true);
+        return ManagedProviderRealm.read(root,folder,dimension,request,journal,lock,host,keys);
+    }
+
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
@@ -1225,16 +1239,30 @@ public final class SavedWorldStart implements AutoCloseable {
      * provider pin, nested world, foreign namespace or pending native operation. */
     public synchronized ManagedRealmSnapshot.Result snapshotManagedRealm(String owner,String dimension,
             CompoundTag request)throws IOException {
+        return snapshotManagedRealm(owner,dimension,request,null,null);
+    }
+    public synchronized ManagedRealmSnapshot.Result snapshotManagedRealmJournaled(String owner,String dimension,
+            CompoundTag request,ChunkPos center,Path journal)throws IOException {
+        return snapshotManagedRealm(owner,dimension,request,Objects.requireNonNull(center),Objects.requireNonNull(journal));
+    }
+    private ManagedRealmSnapshot.Result snapshotManagedRealm(String owner,String dimension,
+            CompoundTag request,ChunkPos center,Path journal)throws IOException {
         active();requireKnownSave();
         if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
                 ||stockClockSave!=null||rescue!=null)
-            throw new IOException("managed realm snapshot requires an idle cold stock save without an attached journal");
+            throw new IOException("managed realm snapshot requires an idle cold stock save without an active journal writer");
         ManagedAnvilRealm.checkIdentity(owner,dimension);
         if(realms.stream().anyMatch(r->r.name().equals(dimension)))
             throw new IOException("managed world collides with a published dimension");
         var folder=directory(dimensionPath(dimension),true);
         ManagedAnvilRealm.verify(root,folder,request);
-        return ManagedRealmSnapshot.write(root,folder,dimension,request);
+        if(journal==null)return ManagedRealmSnapshot.write(root,folder,dimension,request);
+        if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
+                ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
+            throw new IOException("journaled snapshot requires exact managed End owner");
+        ManagedRealmSnapshot.preflight(root,folder,request);
+        var cut=ManagedRealmPartialChunks.flushForSnapshot(root,folder,dimension,request,journal,center,lock);
+        return ManagedRealmSnapshot.write(root,folder,dimension,request,cut);
     }
 
     /** Run once before any stock world, clock owner, or player is installed. */

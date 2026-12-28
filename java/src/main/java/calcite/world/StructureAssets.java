@@ -74,7 +74,7 @@ public final class StructureAssets {
         var result=open(local);
         String prefix="data/minecraft/tags/worldgen/structure_set/";
         var tags=new HashMap<String,Object>();
-        try(var zip=bundle.serverEntries()){
+        try(var zip=bundle.worldEntries()){
             for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
                 String name=entry.getName();
                 if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
