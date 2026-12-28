@@ -99,11 +99,103 @@ public final class StockWeatherRangeOrderTest {
             }
         }
     }
+    private static String regionalWeather(boolean planned)throws Exception{
+        int plant=java.util.stream.IntStream.range(0,P.stateCount()).filter(P::ticking).findFirst().orElseThrow();
+        var centers=new ArrayList<ChunkPos>();for(int x:new int[]{0,64})for(int z=0;z<4;z++)centers.add(p(x,z));
+        var source=new TicketedStockChunks.Storage(){
+            public Optional<FreshStockLighting.Full> load(ChunkPos pos)throws IOException{
+                var doc=ChunkNbtDocument.createFull(pos,-4);
+                var tags=new LinkedHashMap<>(doc.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
+                doc=doc.withTag(new CompoundTag(tags));
+                if(centers.contains(pos)){
+                    var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,P.stateCount(),plant);
+                    doc=doc.withSection(ChunkSectionNbt.create(-4).withPalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates(),palette));
+                }
+                doc=ChunkNbtDocument.read(doc.bytes());
+                var decoded=SavedChunkFeed.decodeStock(doc,new SavedChunkFeed.Dimension(-64,24,true));
+                return Optional.of(new FreshStockLighting.Full(decoded.packet(),EMPTY,doc));
+            }
+            public void save(ChunkPos pos,ChunkNbtDocument expected,ChunkNbtDocument updated,AtomicBoolean permitted){}
+            public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos pos,FreshStockLighting.Generated data,AtomicBoolean permit){
+                throw new AssertionError("unexpected generation");
+            }
+        };
+        var out=new StringBuilder();var field=TicketedStockSimulation.class.getDeclaredField("blockRandom");field.setAccessible(true);
+        var callbacks=new java.util.concurrent.atomic.AtomicInteger();
+        var owner=Thread.currentThread();
+        try(var level=TicketedStockReadinessTest.level(source);var workers=java.util.concurrent.Executors.newFixedThreadPool(2)){
+            level.restoreTickets(centers.stream().map(at->new TicketSavedData.Restored(at,new Ticket(Type.FORCED,31))).toList());
+            for(var at:level.fullDemand())TicketedStockReadinessTest.install(level,at);
+            level.promoteWaitingBodies();level.settleBetweenTicks();
+            var layout=new RegionLayout();
+            // Two prior player placements with forced-ticket anchors in the real held regions.
+            var playerCut=List.of(new RegionLayout.Player(1,0,0,0,3,0),new RegionLayout.Player(2,0,64,0,3,1));
+            layout.update(playerCut,level.regionPlacement(0).tickets());
+            assert layout.snapshot().playersApart(0);
+            assert level.weatherColumns().size()>=8:level.weatherColumns();
+            var hooks=new TicketedStockSimulation.Hooks(){
+                public void block(ScheduledBlockTicks.Owned t){}
+                public void fluid(ScheduledBlockTicks.Owned t){}
+                public void save(BlockPos.ChunkPos at,SavedChunkTicks.Queues q,long time){}
+                public void precipitate(int x,int z,RandomGenerator random)throws IOException{
+                    if(Thread.currentThread()!=owner)throw new AssertionError("foreign precipitation callback");
+                    out.append("p:").append(x).append(',').append(z).append(':').append(random.nextInt()).append(';');
+                    // Mutate another region before its receipt is accepted.
+                    var remote=level.editable(p(64,3)).orElseThrow().world();
+                    remote.setBlock(0,-48,0,plant);
+                }
+                public void randomTick(BlockPos at,RandomGenerator random){
+                    if(Thread.currentThread()!=owner)throw new AssertionError("foreign random tick callback");
+                    out.append("b:").append(at).append(':').append(random.nextInt()).append(';');
+                    int n=callbacks.incrementAndGet();
+                    try{
+                        var current=level.editable(p(at.x()>>4,at.z()>>4)).orElseThrow().world();
+                        if(n%11==1){
+                            // Kill the rest of this section's planned hits and make a later
+                            // section newly active in the same column.
+                            for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=-64;y<-48;y++)current.setBlock(x,y,z,1);
+                            current.setBlock(0,-48,0,plant);
+                        }else current.setBlock(at.x()&15,at.y(),at.z()&15,1);
+                    }catch(IOException e){throw new java.io.UncheckedIOException(e);}
+                }
+            };
+            var jobs=new java.util.concurrent.atomic.AtomicInteger();
+            var threads=java.util.concurrent.ConcurrentHashMap.<Long>newKeySet();
+            var overlap=new java.util.concurrent.CyclicBarrier(2);
+            var overlapFailure=new java.util.concurrent.atomic.AtomicReference<Exception>();
+            try(var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),hooks)){
+                var rng=new StockLevelRandom(42);sim.bindRandomTicks(()->3,rng);
+                if(planned)sim.publishWeatherRegionCut(layout.snapshot(),0,work->workers.execute(()->{
+                    threads.add(Thread.currentThread().threadId());
+                    if(jobs.incrementAndGet()<=2)try{overlap.await(10,java.util.concurrent.TimeUnit.SECONDS);}catch(Exception e){overlapFailure.compareAndSet(null,e);}
+                    work.run();
+                }));
+                for(int tick=1;tick<=7;tick++){
+                    var turn=sim.prepareBeforeTickets(true,tick);sim.drainScheduled(turn);sim.advanceChunkPhase(turn,0);
+                    sim.runNaturalSpawn(turn,r->{});sim.runWeather(turn);sim.runOwnerBodies(turn,()->{});sim.runBlockEntities(turn);sim.finishTurn(turn);
+                    out.append("end:").append(field.getInt(sim)).append(':').append(rng.snapshot()).append('\n');
+                }
+            }
+            if(planned&&(jobs.get()<2||threads.size()!=2||overlapFailure.get()!=null))throw new AssertionError("no parallel weather workers");
+            for(var center:centers){
+                var world=level.editable(center).orElseThrow().world();
+                for(int y=-64;y<-32;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)out.append(world.block(x,y,z)).append(',');
+            }
+        }
+        if(callbacks.get()==0)throw new AssertionError("empty real weather callback sequence");
+        return callbacks.get()+" callbacks "+HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
     public static void main(String[] args)throws Exception{
         var out=new StringBuilder();tracker(out);weather(out);String text=out.toString();
         if(args.length==1&&args[0].equals("--witness")){System.out.print(text);return;}
         String sha=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assert sha.equals("70128cdf4328df4ea64f17d3af8d379b60e36e4ed72d8a6b1d4a6ed24f8310c2"):sha;
+        if(Runtime.getRuntime().availableProcessors()>=2){
+            var serial=regionalWeather(false);var regional=regionalWeather(true);
+            if(!serial.equals(regional)||!serial.equals("70 callbacks dab5264ab189b74ee61b4ff45abba9814cc80cd3d36526592dc42cb40a8c2969"))
+                throw new AssertionError(serial+" != "+regional);
+            System.out.println("ok: regional weather ordered owner trace "+regional);
+        }
         System.out.println("Stock weather range/order witness 335 native rows exact: "+sha);
     }
 }

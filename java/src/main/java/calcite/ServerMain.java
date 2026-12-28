@@ -179,6 +179,7 @@ public final class ServerMain {
             if(play.length==1&&play[0].equals("--help")){
                 System.out.println("Opt-in local process holder; normal play options follow. No automatic crash restart.");
                 System.out.println("Local console: stop or restart (same application after a clean save; restart requires an existing world without recording).");
+                System.out.println("Local loopback stock server: refresh-registry (same verified registry, existing loaded players).");
                 System.out.print(OnlineServer.HELP);
                 return 0;
             }

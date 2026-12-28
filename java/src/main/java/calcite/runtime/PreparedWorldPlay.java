@@ -837,10 +837,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private IntSupplier stockPermission;
     private java.util.function.Supplier<TickRate.Snapshot> stockRate;
     private BooleanSupplier registryPeerAllowed;
+    private java.util.function.Supplier<List<PeerState>> registryRoster;
+    private java.util.function.BiConsumer<Integer,List<PeerState>> registryViewerReset;
     boolean refreshingStockRegistry(){return play.registryInFlight();}
-    void bindSameStockRegistry(LoginConfigurationSession.Configuration config,IntSupplier permission,BooleanSupplier allowed,java.util.function.Supplier<TickRate.Snapshot> rate){
+    void bindSameStockRegistry(LoginConfigurationSession.Configuration config,IntSupplier permission,BooleanSupplier allowed,java.util.function.Supplier<TickRate.Snapshot> rate,
+            java.util.function.Supplier<List<PeerState>> roster,java.util.function.BiConsumer<Integer,List<PeerState>> resetViewer){
         if(peerUsed.get()||sameStockRegistry!=null||!config.supportsSameStockReload())throw new IllegalStateException("invalid stock registry binding");
-        sameStockRegistry=config;stockPermission=Objects.requireNonNull(permission);registryPeerAllowed=Objects.requireNonNull(allowed);stockRate=Objects.requireNonNull(rate);
+        sameStockRegistry=config;stockPermission=Objects.requireNonNull(permission);registryPeerAllowed=Objects.requireNonNull(allowed);stockRate=Objects.requireNonNull(rate);registryRoster=Objects.requireNonNull(roster);registryViewerReset=Objects.requireNonNull(resetViewer);
     }
     boolean refreshStockRegistry(PreparedCohortService.Player receipt){
         bindOwner();
@@ -865,7 +868,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 var tail=entry.tail();var center=calcite.world.ChunkPos.containing(motion.position().x(),motion.position().z());
                 var liveTime=ticketWorld.time(ticketRegistries,dim,world.time(ticketRegistries));
                 var ticking=stockRate.get();
-                var level=new PlayPreChunkJoin(List.of(),tabEntry(current.latencyMillis()).withHat((current.clientInformation().modelCustomisation()&64)!=0),
+                var roster=registryRoster.get();
+                registryViewerReset.accept(entry.join().entityId(),roster);
+                var level=new PlayPreChunkJoin(roster.stream().map(PeerState::tab).toList(),tabEntry(current.latencyMillis()).withHat((current.clientInformation().modelCustomisation()&64)!=0),
                         world.border(dim),liveTime,world.worldSpawn(),ticketWorld.weatherLevels(dim).map(PreparedJoinPresentation::joiningWeather).orElse(tail.weather()),
                         new PlayLevelInfoPackets.TickingState(ticking.rate(),ticking.frozen()),ticking.stepsRemaining(),new PlayWorldPackets.ChunkCenter(center.x(),center.z()),vitals.effects().initialEffects(),tail.postEffects(),tail.inventory());
                 clientAppearance=current.clientInformation();
@@ -2915,15 +2920,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     Optional<PeerState> peerState(){
         bindOwner();
-        if(entry==null||!play.hasActivePreparedPlay())return Optional.empty();
+        return entry==null||!play.hasActivePreparedPlay()?Optional.empty():Optional.of(livePeerState());
+    }
+    Optional<PeerState> registryListedPeer(){
+        bindOwner();
+        return entry==null||listedLatency().isEmpty()?Optional.empty():Optional.of(livePeerState());
+    }
+    private PeerState livePeerState(){
         var presentation=vitals==null?LiveConsumableEffects.Presentation.EMPTY:vitals.presentation(entry.motion().snapshot());
         if(itemUseWorld!=null)presentation=itemUseWorld.presentation(presentation);
-        return Optional.of(new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),tabEntry(play.listedLatency().orElse(entry.tail().self().latency())),
+        return new PeerState(entry.join().entityId(),currentDimension(entry.join().dimension()),tabEntry(play.listedLatency().orElse(entry.tail().self().latency())),
                 entry.motion().snapshot(),stockInventory==null?java.util.Map.of():stockInventory.equipment(),
                 presentation,
                 vitals==null?0:vitals.status().experience().level(),vitals==null?-1:vitals.status().food(),
                 vitals==null?0:vitals.status().saturation(),stockInventory==null?-1:stockInventory.selected(),
-                vitals==null?Float.NaN:vitals.status().health(),cohortConnection,pairedAppearance));
+                vitals==null?Float.NaN:vitals.status().health(),cohortConnection,pairedAppearance);
     }
 
     boolean seesPeer(PeerState peer){

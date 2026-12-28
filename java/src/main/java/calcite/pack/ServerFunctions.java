@@ -21,15 +21,17 @@ public final class ServerFunctions {
     private static final int MAX_LINE = 2_000_000;
     private record Line(String text, boolean macro) {}
     public static final class Function {
-        private final String id;
+        private final String id,sourceSha256;
         private final List<Line> lines;
         private final Set<String> parameters;
-        private Function(String id, List<Line> lines, Set<String> parameters) {
+        private Function(String id, List<Line> lines, Set<String> parameters,String sourceSha256) {
             this.id = id;
+            this.sourceSha256=sourceSha256;
             this.lines = List.copyOf(lines);
             this.parameters = java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(parameters));
         }
         public String id() { return id; }
+        public String sourceSha256(){return sourceSha256;}
         public boolean macro() { return !parameters.isEmpty(); }
 
         /** Expand a macro with a compound; plain functions need no arguments. */
@@ -80,7 +82,7 @@ public final class ServerFunctions {
         files.forEach((name, bytes) -> {
             try {
                 Id id = id(name);
-                functions.put(id, parse(name, new String(bytes, StandardCharsets.UTF_8)));
+                functions.put(id, parse(name, new String(bytes, StandardCharsets.UTF_8),sha256(bytes)));
             } catch (IllegalArgumentException invalid) {
                 // A malformed function is unavailable as a whole.
             }
@@ -121,7 +123,11 @@ public final class ServerFunctions {
         return (name.startsWith("#")?"#":"")+id.namespace()+":"+id.path();
     }
 
-    private static Function parse(String id, String source) {
+    private static String sha256(byte[] bytes){
+        try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    private static Function parse(String id, String source,String sourceSha256) {
         String[] physical = source.split("\\r\\n|\\r|\\n", -1);
         var lines = new ArrayList<Line>();
         var parameters = new LinkedHashMap<String, Boolean>();
@@ -153,7 +159,7 @@ public final class ServerFunctions {
             }
             lines.add(new Line(line, macro));
         }
-        return new Function(id, lines, parameters.keySet());
+        return new Function(id, lines, parameters.keySet(),sourceSha256);
     }
 
     private static String macroValue(Tag tag) {

@@ -269,6 +269,14 @@ final class PreparedPeerTracking {
         return known==null?List.of():known.entrySet().stream().filter(e->e.getValue().spawned()).map(Map.Entry::getKey).sorted().toList();
     }
 
+    /** New listener has a complete tab roster but has not paired any entity yet.
+     * Replace old tab membership (including stale departures) rather than replaying additions. */
+    void resetRegistryViewer(int viewer,List<PreparedWorldPlay.PeerState> roster){
+        var known=new LinkedHashMap<Integer,Seen>();
+        for(var peer:roster)known.put(peer.entity(),new Seen(peer,false));
+        viewers.put(viewer,known);
+    }
+
     /** The dimension-change packet already removed these entities from this viewer. */
     void resetSpawned(int viewer){
         var known=viewers.get(viewer);

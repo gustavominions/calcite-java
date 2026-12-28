@@ -392,6 +392,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public void publishRegionCut(RegionLayout.Snapshot layout){check();publishDimensionRegionCut(layout,0);}
     private void publishDimensionRegionCut(RegionLayout.Snapshot layout,int dimension){
         level.publishRegionCut(layout,dimension);
+        simulation.publishWeatherRegionCut(layout,dimension,java.util.concurrent.ForkJoinPool.commonPool());
         if(items!=null)items.publishSpawnRegionCut(layout,dimension);
     }
     @Override public RegionScheduler.Placement regionPlacement() {

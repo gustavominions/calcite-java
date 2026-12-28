@@ -444,6 +444,32 @@ public final class SavedWorldStart implements AutoCloseable {
             if(held==null)throw new IOException("world session.lock is already held");
             StorageProviderPin.requireAnvil(root);
             if(!preflight)markExclusiveLock(lockPath,channel,created);
+            if(stockStartup&&setup==null&&!preflight&&Files.notExists(root.resolve("level.dat"),NOFOLLOW_LINKS)
+                    &&Files.exists(root.resolve("level.dat_old"),NOFOLLOW_LINKS)){
+                // CAL-3119: a previous-only world is not a new one. Start with
+                // exact existing metadata and settings; never reapply property
+                // seed/flat options to it. No rescue-owned recovery is bypassed.
+                var primary=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
+                var previous=WorldTimeFiles.Image.capture(root.resolve("level.dat_old"));
+                if(primary.bytes()!=null||previous.bytes()==null)throw new IOException("level backup cut changed");
+                var savedData=compound(compound(WorldTimeFiles.document(previous).tag()).children().get("Data"));
+                LevelData.requireCurrent(savedData);var saved=LevelData.parse(savedData);
+                if(!saved.initialized()||saved.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
+                    throw new IOException("previous-only startup requires initialized stock metadata");
+                var settingsPath=root.resolve("data/minecraft/world_gen_settings.dat");
+                requireDirectory(settingsPath.getParent().getParent(),true);
+                requireDirectory(settingsPath.getParent(),true);
+                var settings=WorldTimeFiles.Image.capture(settingsPath);
+                var generator=readStartupGenerator(settingsPath,true);
+                if(!StockWorldInitializer.stockInitialData(generator))
+                    throw new IOException("previous-only startup requires stock generation settings");
+                var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,true,saved);
+                if(!world.level.equals(saved)||world.dataPacks.hasWorldChanges()||!world.dataPacks.enabled().equals(List.of("vanilla"))||!held.isValid())
+                    throw new IOException("previous-only startup owner changed");
+                settings.verify();primary.verify();previous.verify();
+                WorldTimeFiles.publishPreviousLevel(primary,previous,null);
+                return world;
+            }
             // The rescue owner validates read-only current metadata under this lease
             // before publication, waiting only for temporarily held level inputs.
             StockWorldRescue.Recovered deferred=null;
@@ -566,15 +592,20 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity,
                             boolean stockStartup)throws IOException {
+        this(root,lockFile,lock,poseContinuity,editableContinuity,stockStartup,null);
+    }
+
+    private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity,
+                            boolean stockStartup,LevelData priorLevel)throws IOException {
         this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;this.editableContinuity=editableContinuity;
-        level=LevelDatFile.readCurrent(root);
+        level=priorLevel==null?LevelDatFile.readCurrent(root):priorLevel;
         if(!level.initialized()&&!stockStartup)throw new IOException("world is not initialized");
         if(level.features()!=LevelData.VANILLA_FEATURES)
             throw new IOException("unsupported enabled world features");
         dataPacks=ServerDataPacks.open(root,level.packs(),level.features());
         dimensionTypes=ServerDimensionTypes.load(dataPacks);
         var storage=directory("data/minecraft",true);
-        realms=dimensionSettings(readData(storage.resolve("world_gen_settings.dat"),true,"world_gen_settings"),dimensionTypes,dataPacks);
+        realms=dimensionSettings(readStartupGenerator(storage.resolve("world_gen_settings.dat"),stockStartup),dimensionTypes,dataPacks);
         if(realm(level.spawn().dimension()).isEmpty())throw new IOException("saved world spawn dimension is not loaded");
         rules=readData(storage.resolve("game_rules.dat"),false,"game_rules");
         rawClocks=readData(storage.resolve("world_clocks.dat"),false,"world_clocks");
@@ -5199,6 +5230,14 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     private static String dimensionPath(String id){return "dimensions/"+id.replace(':','/');}
+
+    private static CompoundTag readStartupGenerator(Path path,boolean startup)throws IOException{
+        try{return readData(path,true,"world_gen_settings");}
+        catch(IOException missing){
+            if(startup)throw new IOException("Unable to read or access the world gen settings file! Refusing to replace the saved world's generator.",missing);
+            throw missing;
+        }
+    }
 
     private static CompoundTag readData(Path path,boolean required)throws IOException {
         return readData(path,required,null);

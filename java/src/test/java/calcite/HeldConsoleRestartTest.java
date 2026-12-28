@@ -37,6 +37,8 @@ public final class HeldConsoleRestartTest {
         }
         var root=Files.createTempDirectory("calcite-console-restart");
         try{
+            if(args.length==1&&args[0].equals("registry-wait")){exercise(root,"registry-wait",2);return;}
+            exercise(root,"registry-wait",2);
             exercise(root,"restart",2);
             exercise(root,"blocked",1);
             exercise(root,"cancel",1);
@@ -76,6 +78,18 @@ public final class HeldConsoleRestartTest {
                 check(!ProcessHandle.of(first).map(ProcessHandle::isAlive).orElse(false),"old JVM survives restart");
                 eq(LevelDatFile.readCurrent(world).time(),12346L);
                 // Stop must be read by the new child, not the departed reader.
+                send(input,"stop\n");
+            }else if(mode.equals("registry-wait")){
+                // The real holder accepts a console restart, but the owner has a
+                // pending registry roster. It must not consume the request yet.
+                send(input,"restart\n");
+                await(holder,()->content(log).contains("Local restart waiting for registry configuration."));
+                eq(rows(trace).size(),1);
+                try(var ignored=SavedWorldStart.open(world)){throw new AssertionError("registry wait released the world");}
+                catch(IOException held){check(held.getMessage().contains("already held"),held.toString());}
+                Files.writeString(cut,"registry roster drained",StandardOpenOption.CREATE_NEW);
+                await(holder,()->rows(trace).size()==2);
+                eq(LevelDatFile.readCurrent(world).time(),12346L);
                 send(input,"stop\n");
             }else if(mode.equals("eof")){
                 // An incomplete line from closed stdin must not request a restart.
@@ -128,7 +142,7 @@ public final class HeldConsoleRestartTest {
                 PreparedCohortService.runWithTicketedWorld(listener,world,registry,(name,digest,ip)->Optional.empty(),policy,
                         (ack,placed)->{throw new AssertionError("no clients");},
                         new PreparedCohortService.AfterTick(){
-                            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){return !control.acceptConsole()&&tick<(mode.equals("eof")?20:600);}
+                            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){return !control.acceptConsole(mode.equals("registry-wait")&&!Files.exists(cut))&&tick<(mode.equals("eof")?20:600);}
                             public void stopped()throws IOException{
                                 if(!mode.equals("cancel"))return;
                                 Files.writeString(cut,"holding actual world close",StandardOpenOption.CREATE_NEW);

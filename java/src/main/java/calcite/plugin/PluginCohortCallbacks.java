@@ -227,13 +227,18 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
             calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
 
-    @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
+    @Override public boolean enablesSameStockRegistryRefresh(){return next.enablesSameStockRegistryRefresh();}
+    @Override public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player player){return next.requestsSameStockRegistryRefresh(tick,player);}
+    @Override public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players)throws IOException{
+        return continuePlaying(tick,players,false);
+    }
+    @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players,boolean registryPending) throws IOException {
         if(noticeWorld!=null) {
             for(var event:noticeWorld.drainStockStateNotices())if(plugins.listens(event.name()))plugins.dispatch(event);
             noticeWorld.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         }
         presence.update(players);
-        return next.continuePlaying(tick, players);
+        return next.continuePlaying(tick,players,registryPending);
     }
 
     @Override public List<byte[]> scoreboardJoinState()throws IOException{return next.scoreboardJoinState();}

@@ -22,6 +22,39 @@ public final class StockFunctionCommands {
     @FunctionalInterface public interface Arguments {
         Optional<CompoundTag> read(String target, String path) throws IOException;
     }
+    /** A full ID and exact source digest identify the running function independently of
+     * catalog position or a later catalog with the same number of entries. */
+    public record FunctionSite(String id,String sourceSha256,int commandIndex){}
+    private static final class Frame {
+        final ServerFunctions.Function function;
+        final Frame outer;
+        volatile int index;
+        Frame(ServerFunctions.Function function,Frame outer){this.function=function;this.outer=outer;}
+        FunctionSite site(){return new FunctionSite(function.id(),function.sourceSha256(),index);}
+    }
+    private volatile Frame activeFrame;
+
+    /** Read-only diagnostic, innermost first. No command text or argument values are exposed. */
+    public List<FunctionSite> activeFunctions(){
+        var result=new ArrayList<FunctionSite>();
+        for(Frame frame=activeFrame;frame!=null;frame=frame.outer)result.add(frame.site());
+        return List.copyOf(result);
+    }
+    public static final class FunctionTrace extends Exception {
+        private final List<FunctionSite> sites;
+        private FunctionTrace(List<FunctionSite> sites){
+            super("function execution failed at "+sites.getFirst().id()+" command "+sites.getFirst().commandIndex(),null,false,false);
+            this.sites=sites;
+        }
+        public List<FunctionSite> sites(){return sites;}
+    }
+    public static Optional<FunctionTrace> trace(Throwable failure){
+        var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Throwable,Boolean>());
+        for(Throwable at=failure;at!=null&&seen.add(at);at=at.getCause())
+            for(Throwable diagnostic:at.getSuppressed())if(diagnostic instanceof FunctionTrace trace)return Optional.of(trace);
+        return Optional.empty();
+    }
+
     private int depth;
     private int remaining;
 
@@ -126,6 +159,9 @@ public final class StockFunctionCommands {
         depth++;
         try {
             for (var function : functions) {
+                Frame frame=new Frame(function,activeFrame);
+                activeFrame=frame;
+                try {
                 List<String> lines;
                 try { lines = function.instantiate(arguments); }
                 catch (IllegalArgumentException invalid) {
@@ -133,6 +169,7 @@ public final class StockFunctionCommands {
                     return Optional.of(List.copyOf(packets));
                 }
                 for (String line : lines) {
+                    frame.index++;
                     if (remaining-- <= 0) return Optional.of(List.copyOf(packets));
                     if (line.equals("return") || line.startsWith("return ")) {
                         Returned result=returnFrom(line,Math.min(permission,2),catalog,dispatcher,resolver);
@@ -147,6 +184,13 @@ public final class StockFunctionCommands {
                     // Function output is silent; mutations still use the normal command owners.
                     dispatcher.run(line, Math.min(permission, 2));
                 }
+                } catch(IOException|RuntimeException|Error failure) {
+                    // Retain the original outcome and deepest known site. Never mistake
+                    // a normal unsupported command/macro error for a crash.
+                    if(!(failure instanceof VirtualMachineError)&&trace(failure).isEmpty())
+                        failure.addSuppressed(new FunctionTrace(activeFunctions()));
+                    throw failure;
+                } finally {activeFrame=frame.outer;}
             }
         } finally {
             depth--;

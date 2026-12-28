@@ -201,7 +201,7 @@ public final class StockWorldInitializer {
         if (!remaining.isEmpty()) throw existing(dir);
     }
 
-    private static boolean stockInitialData(CompoundTag prior) {
+    static boolean stockInitialData(CompoundTag prior) {
         var fields=prior.children();
         if (!fields.keySet().equals(Set.of("seed","generate_structures","bonus_chest","dimensions"))
                 || !(fields.get("seed") instanceof LongTag seed)

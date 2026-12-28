@@ -56,6 +56,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private IntSupplier randomTickSpeed=()->3;
     private RandomGenerator levelRandom=new java.util.Random();
     private int blockRandom=levelRandom.nextInt();
+    private RegionLayout.Snapshot regionCut;
+    private int regionDimension;
+    private java.util.concurrent.Executor regionWorkers=java.util.concurrent.ForkJoinPool.commonPool();
+    void publishWeatherRegionCut(RegionLayout.Snapshot cut,int dimension,java.util.concurrent.Executor workers){
+        check();regionCut=cut;regionDimension=dimension;regionWorkers=Objects.requireNonNull(workers);
+    }
     private boolean closed;
 
     public TicketedStockSimulation(TicketedStockLevel level,LevelData metadata,SavedWorldClocks clocks,Hooks hooks){
@@ -330,6 +336,18 @@ public final class TicketedStockSimulation implements AutoCloseable {
         int speed=randomTickSpeed.getAsInt();
         if(speed<=0)return;
         var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+        RegionalWeatherSelections proposed=null;
+        if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed<=64&&
+                Runtime.getRuntime().availableProcessors()>1&&columns instanceof java.util.Collection<?> held&&
+                held.size()>=8&&held.size()<=512){
+            var random=levelRandom instanceof StockLevelRandom stock?stock.snapshot():
+                    levelRandom instanceof calcite.world.WorldgenRandom.Legacy legacy?legacy.snapshot():null;
+            if(random!=null){
+                var cut=new java.util.ArrayList<ChunkPos>(held.size());
+                for(var column:columns)cut.add(column);
+                proposed=RegionalWeatherSelections.prepare(regionCut,regionDimension,cut,level,speed,blockRandom,random,regionWorkers);
+            }
+        }
         for(var column:columns){
             var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
             if(chunk.isEmpty())continue;
@@ -343,21 +361,40 @@ public final class TicketedStockSimulation implements AutoCloseable {
             for(int section=0;section<world.sectionCount();section++){
                 var counts=world.counts(section);
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
-                int baseY=world.minY()+section*16;
                 long mask=world.randomTickMask(section);
-                for(int roll=0;roll<speed;roll++){
+                int roll=0;
+                var selection=proposed==null?null:proposed.get(column,section);
+                if(selection!=null&&blockRandom==selection.section().start()&&mask==selection.section().mask()){
+                    long hits=selection.rolls();int index=0;boolean stale=false;
+                    while(hits!=0){
+                        roll=Long.numberOfTrailingZeros(hits)+1;
+                        blockRandom=selection.states()[index++];hits&=hits-1;
+                        if(selectedTick(world,column,section,properties)){
+                            // A callback can change the next selection even inside this section.
+                            // Discard the remainder unless the live mask is still identical.
+                            if(world.randomTickMask(section)!=mask){stale=true;break;}
+                        }
+                    }
+                    if(!stale){blockRandom=selection.section().end();roll=speed;}
+                    else mask=world.randomTickMask(section);
+                }
+                for(;roll<speed;roll++){
                     blockRandom=blockRandom*3+1013904223;
                     int bits=blockRandom>>2;
-                    int x=bits&15,localY=(bits>>16)&15,z=(bits>>8)&15;
-                    if((mask&(1L<<((localY<<2)|(z>>2))))==0)continue;
-                    int y=baseY+localY,state=world.block(x,y,z);
-                    if(properties.ticking(state)||properties.tickingFluid(state)){
-                        hooks.randomTick(new calcite.game.BlockPos((column.x()<<4)+x,y,(column.z()<<4)+z),levelRandom);
+                    int localY=(bits>>16)&15,z=(bits>>8)&15;
+                    if((mask&(1L<<((localY<<2)|(z>>2))))!=0&&selectedTick(world,column,section,properties))
                         mask=world.randomTickMask(section);
-                    }
                 }
             }
         }
+    }
+    private boolean selectedTick(calcite.world.WorldChunk world,ChunkPos column,int section,calcite.world.ChunkProperties properties){
+        int bits=blockRandom>>2,x=bits&15,z=(bits>>8)&15;
+        int y=world.minY()+section*16+((bits>>16)&15);
+        int state=world.block(x,y,z);
+        if(!properties.ticking(state)&&!properties.tickingFluid(state))return false;
+        hooks.randomTick(new calcite.game.BlockPos((column.x()<<4)+x,y,(column.z()<<4)+z),levelRandom);
+        return true;
     }
     /** Persist live scheduled work at the checkpoint time without releasing its containers. */
     void checkpoint(long gameTime)throws IOException {

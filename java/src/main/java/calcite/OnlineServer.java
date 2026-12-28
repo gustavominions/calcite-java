@@ -224,7 +224,8 @@ final class OnlineServer {
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
             if(holder!=null){
-                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null);
+                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
+                        localRegistryRefresh(options));
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -236,7 +237,9 @@ final class OnlineServer {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); System.err.println("Online server interrupted"); return 1;
         } catch (IOException | RuntimeException failure) {
-            System.err.println("Online server failed: " + failure); return 1;
+            System.err.println("Online server failed: " + failure);
+            calcite.runtime.StockFunctionCommands.trace(failure).ifPresent(trace->printFunctionSites(trace.sites()));
+            return 1;
         } finally {
             finished.countDown();
             try { Runtime.getRuntime().removeShutdownHook(shutdown); } catch (IllegalStateException shuttingDown) {}
@@ -269,7 +272,11 @@ final class OnlineServer {
         return 32;
     }
 
-    private static TickLoop.WatchPolicy watchdog(calcite.config.OrderedProperties properties) {
+    private static void printFunctionSites(List<calcite.runtime.StockFunctionCommands.FunctionSite> sites){
+        for(var site:sites)System.err.println("Function context: "+site.id()+" command "+site.commandIndex()+" source sha256="+site.sourceSha256());
+    }
+    private static TickLoop.WatchPolicy watchdog(calcite.config.OrderedProperties properties,
+            calcite.runtime.StockFunctionCommands functions) {
         long maxLate=60_000;
         var raw=properties.get("max-tick-time");
         if(raw!=null)try{maxLate=Long.parseLong(raw);}catch(NumberFormatException ignored){}
@@ -278,6 +285,7 @@ final class OnlineServer {
             System.err.println("Server Watchdog: tick passed its deadline by " + hang.lateNanos()/1_000_000
                     + "ms (expected " + hang.expectedMillis() + "ms per tick); stopping when the owner can finish.");
             for(var frame:hang.ownerStack())System.err.println("\tat " + frame);
+            printFunctionSites(functions.activeFunctions());
         });
     }
 
@@ -287,6 +295,11 @@ final class OnlineServer {
         return 10;
     }
 
+    private static boolean localRegistryRefresh(Options opts)throws IOException{
+        return opts.createSeed==null&&opts.createFlatSeed==null&&!opts.createFromProperties&&opts.recordReplay==null
+                &&opts.chatKeys==null&&opts.localPluginPack==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
+                &&InetAddress.getByName(opts.host).isLoopbackAddress();
+    }
     private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
                               LocalServerHolder.ChildControl holder,calcite.wire.LocalPluginPack localPack)
             throws IOException, InterruptedException {
@@ -340,8 +353,9 @@ final class OnlineServer {
         var scoreboard = new java.util.concurrent.atomic.AtomicReference<StockScoreboardCommands>();
         var dataCommands = new StockDataCommands(opts.world);
         var liveWorld = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld>();
+        var functionsForDiagnostics=new calcite.runtime.StockFunctionCommands();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
-                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties),Path.of("."),shutdown);
+                () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties,functionsForDiagnostics),Path.of("."),shutdown);
         try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
@@ -366,9 +380,14 @@ final class OnlineServer {
                     roster,listing,perAddress,logIps)) {
                 if(localPack!=null)localPack.bind(listener);
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
+                boolean localRefresh=holder!=null&&localRegistryRefresh(opts);
                 var observer = new PreparedCohortService.AfterTick() {
+                    private boolean refreshRound;
+                    public boolean enablesSameStockRegistryRefresh(){return localRefresh;}
+                    public void beforeTick(long tick){refreshRound=localRefresh&&holder.takeRegistryRefresh();}
+                    public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound;}
                     private final calcite.runtime.StockFunctionCommands functionCommands =
-                            new calcite.runtime.StockFunctionCommands();
+                            functionsForDiagnostics;
                     public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
                     public void worldOpened(PreparedCohortService.TicketedWorld world) {
                         liveWorld.set(world);
@@ -459,7 +478,10 @@ final class OnlineServer {
                     }
                     private long idleSince;
                     private boolean idleCounting;
-                    public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players)throws IOException {
+                    public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players)throws IOException{
+                        return continuePlaying(tick,players,false);
+                    }
+                    public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending)throws IOException {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         int interval = rate.autosaveInterval(true);
                         if (interval > 0 && tick % interval == 0) {
@@ -468,9 +490,9 @@ final class OnlineServer {
                                 System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
                             }
                         }
-                        if(stopping.get()||(holder!=null&&holder.acceptConsole())||tick>=opts.ticks)return false;
+                        if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
                         if(opts.localIdleSeconds>0){
-                            if(!players.isEmpty()||!listener.idle(false))idleCounting=false;
+                            if(registryPending||!players.isEmpty()||!listener.idle(false))idleCounting=false;
                             else{
                                 long now=System.nanoTime();
                                 if(!idleCounting){idleCounting=true;idleSince=now;}
