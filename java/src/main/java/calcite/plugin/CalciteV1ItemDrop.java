@@ -34,7 +34,7 @@ final class CalciteV1ItemDrop {
                 if(!(parsed instanceof CompoundTag tag))return -1;
                 var read=StockItemData.fromSavedPlay(tag);var changed=read.stack();
                 if(read.partial()||changed==null||StockItemData.encodingError(changed)!=null
-                        ||calcite.wire.ScalarItemStacks.builtin().scalarLimitError(changed)!=null)return -1;
+                        ||!calcite.game.StockVirtualMenuStack.valid(changed))return -1;
                 if(!StockItemData.toSavedPlay(changed).equals(tag))return CalciteV1.UNSUPPORTED;
                 stack=changed;return 0;
             }catch(IOException|IllegalArgumentException invalid){return -14;}

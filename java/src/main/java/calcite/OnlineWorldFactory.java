@@ -62,6 +62,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private calcite.runtime.ReplayInputTape replaySeeds;
     private boolean runtimeSeedsIssued;
     private boolean reserveGenerationCpu;
+    private calcite.config.StockSchedulingSettings scheduling=calcite.config.StockSchedulingSettings.here(new calcite.config.OrderedProperties(),false);
+
+    void stockScheduling(calcite.config.StockSchedulingSettings settings){
+        if(runtimeSeedsIssued)throw new IllegalStateException("stock scheduling after world open");
+        scheduling=Objects.requireNonNull(settings);
+    }
 
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
@@ -192,6 +198,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save,
             java.util.concurrent.ExecutorService storage)throws IOException {
         final var metadataLane=replaySeeds==null?storage:null;
+        final boolean ordinaryScheduling=replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges();
+        final int workerCount=ordinaryScheduling?scheduling.generatorWorkers():Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors()));
         save.bindSavedStructureAssets(structures.assets());
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         prepareStartupReads(save);
@@ -281,7 +289,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));
                 live.bindEyeblossomFeedback(publications,dimension);
                 return live;
-            }, 2, 2, Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())), 8,
+            }, 2, 2, workerCount, 8,
                     runsNormally, time -> schedule.runDue(time,runFunction)));
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
@@ -442,7 +450,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return stockSelectorOwner?world.regionPlacement():calcite.runtime.RegionScheduler.Placement.empty();
             }
             @Override public void publishRegionCut(calcite.runtime.RegionLayout.Snapshot layout){
-                if(stockSelectorOwner)world.publishRegionCut(layout);
+                if(stockSelectorOwner&&scheduling.parallelRegions())world.publishRegionCut(layout);
             }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
             public boolean setGameRule(String name,int value){return setGameRuleCause(name,value,0);}

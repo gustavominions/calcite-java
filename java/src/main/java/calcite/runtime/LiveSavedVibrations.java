@@ -333,6 +333,9 @@ final class LiveSavedVibrations {
     private Candidate prepareSourceLess(BlockPos from,String eventName){return prepareSourceLess(from,eventName,false);}
     static boolean calibratedAccepts(int input,int frequency){return input==0||input==frequency;}
     private Candidate prepareSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
+        return prepareEvent(from,new Vec3(from.x()+.5,from.y()+.5,from.z()+.5),eventName,null,calibratedBerry);
+    }
+    private Candidate prepareEvent(BlockPos from,Vec3 origin,String eventName,UUID source,boolean calibratedBerry){
         // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_ACTIVATE/DEACTIVATE, BLOCK_PLACE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking. Other sources still require
         // no wool; the actual berry source may prove native rays through held cells.
@@ -373,7 +376,9 @@ final class LiveSavedVibrations {
         if(Math.abs(dx)>radius||Math.abs(dy)>radius||Math.abs(dz)>radius)return null;
         long squared=dx*dx+dy*dy+dz*dz;
         if(squared==0||squared>radius*radius)return null;
-        float distance=(float)Math.sqrt(squared);
+        double ox=origin.x()-(target.x()+.5),oy=origin.y()-(target.y()+.5),oz=origin.z()-(target.z()+.5);
+        float distance=(float)Math.sqrt(ox*ox+oy*oy+oz*oz);
+        if(distance<1||distance>radius)return null;
         if(possibleWool){
             // Only the actual berry post accepts a native ray proof through
             // the already checked held stock region. Unknown cells fail closed.
@@ -391,10 +396,11 @@ final class LiveSavedVibrations {
         }
         long now=world.gameTime();
         if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return null;
-        var origin=new Vec3(from.x()+.5,from.y()+.5,from.z()+.5);
-        var raw=new CompoundTag(Map.of("game_event",new StringTag(eventName),"distance",new FloatTag(distance),
-                "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z())))));
-        var event=new Event(raw,origin,distance,frequency);
+        var raw=new LinkedHashMap<String,Tag>();
+        raw.put("game_event",new StringTag(eventName));raw.put("distance",new FloatTag(distance));
+        raw.put("pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z()))));
+        if(source!=null)raw.put("source",LiveItemEntities.uuidTag(source));
+        var event=new Event(new CompoundTag(raw),origin,distance,frequency);
         return new Candidate(target,receiver,tag(null,0,event,now));
     }
 
@@ -403,6 +409,32 @@ final class LiveSavedVibrations {
                 !calcite.world.StockBellShape.handles(expected)||!blocks.bells.held(pos)||
                 !"false".equals(blocks.prop(expected,"powered")))return null;
         return prepareSourceLess(pos,"minecraft:block_change");
+    }
+
+    /** Projectile.tick names its actual owner, not the projectile UUID.
+     * A native ownerless shot is source-less; both use the same physical
+     * isolated receiver, after the body's already-asked cache read. */
+    void postProjectileShoot(LiveItemPhysics.ProjectileShoot shot){
+        if(particle==null)return;
+        var origin=shot.feet();var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:projectile_shoot",shot.owner(),false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock projectile shoot lost its checked listener");
+        }catch(IOException e){throw new UncheckedIOException(e);}
+    }
+    /** Actual source-bearing HIT_GROUND. Body already made its cache
+     * query. The isolated physical receiver is discovered now, without
+     * issuing a second getChunkNow for the post. */
+    void postBodyGround(LiveItemPhysics.GroundLanding event){
+        if(particle==null)return;
+        var origin=event.feet();
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:hit_ground",event.source(),false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock ground event lost its checked listener");
+        }catch(IOException e){throw new UncheckedIOException(e);}
     }
 
     /** Existing checked same-column ordinary sensor, with the actual

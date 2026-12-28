@@ -48,6 +48,13 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     @FunctionalInterface
     public interface Factory { Module open() throws Exception; }
 
+    /** Operator-supplied immutable, already validated local menu module. No path or guest reload API. */
+    public interface StockMenuFactory extends Factory {
+        String ownerId();
+        long requestedGrants();
+        String version();
+    }
+
     /** Parsed and validated metadata and an operator-controlled backend factory. */
     public record Candidate(CalciteV1LoaderPreview.Descriptor descriptor,
                             CalciteV1ManifestOrder.Manifest manifest, Factory factory) {

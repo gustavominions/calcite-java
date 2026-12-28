@@ -838,10 +838,12 @@ final class LiveResidentMobs {
             double distance=fall.landedDistance().getAsDouble();
             int damage=m.landing==null||StockLanding.immuneResident(m.name)?0:
                     world.landingDamage(m.box(),m.pos,actual,distance,m.landing.safe(),m.landing.multiplier());
+            if(knownCarryPeer(m))world.askNativeHitGround(m.uuid,m.box(),m.pos,actual,(float)m.height(),false);
             try{
                 world.mobFarmlandLanded(m.box(),m.pos,actual,distance,(float)m.width(),(float)m.height());
                 if(damage>0&&!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
             }catch(IOException e){throw new java.io.UncheckedIOException(e);}
+            world.finishNativeHitGround();
         }
         return true;
     }
@@ -1349,6 +1351,7 @@ final class LiveResidentMobs {
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
                 tickAnimal(m,owner,activate);
+                world.finishNativeHitGround();
                 m.endTurn();m.age++;dirty.add(from);
                 if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
                 continue;
@@ -1504,7 +1507,7 @@ final class LiveResidentMobs {
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
-            finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
+            finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
         }
         fireballs.tick(ticking,relisted,activate,owner,gameTime);
@@ -1700,6 +1703,8 @@ final class LiveResidentMobs {
                                 world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
                     }
                 }
+                if(knownCarryPeer(m)&&simpleVerticalBody(m,owner,m.column()))
+                    world.askNativeHitGround(m.uuid,m.box(),m.pos,delta,(float)m.height(),false);
                 world.mobFarmlandLanded(m.box(),m.pos,delta,distance,(float)m.width(),(float)m.height());
                 if(damage>0){
                     if(m.impulse!=null)m.impulse.clear();

@@ -49,7 +49,7 @@ final class LiveFireworks {
         final StockSelectorTags selectorTags;
         int life, lifetime;
         double fallDistance,pendingLidDy;
-        boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot;
         long pushAdmission,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         Integer attached;
@@ -60,6 +60,7 @@ final class LiveFireworks {
             this.owner=calcite.game.EntityUuids.read(original.children().get("Owner"));
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
             selectorTags=StockSelectorTags.read(original);ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
+            shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -73,6 +74,7 @@ final class LiveFireworks {
             fields.put("Pos",vector(position));fields.put("Motion",vector(velocity));
             fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             fields.put("Life",new IntTag(life));fields.put("LifeTime",new IntTag(lifetime));
+            fields.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));
             fields.put("fall_distance",new DoubleTag(fallDistance));
             if(pushObserved||nativePushCandidate&&original.children().containsKey("OnGround"))fields.put("OnGround",new ByteTag((byte)(ground?1:0)));
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
@@ -105,7 +107,7 @@ final class LiveFireworks {
         if(r.attached!=null||r.owner!=null||r.life<=0||r.life>=r.lifetime||explosions(r)!=0
                 ||!Double.isFinite(r.fallDistance)||r.fallDistance<0)return false;
         var fields=Set.of("id","UUID","Pos","Motion","Rotation","Life","LifeTime","FireworksItem","fall_distance",
-                "Fire","Air","OnGround","Invulnerable","PortalCooldown","Silent","ShotAtAngle");
+                "Fire","Air","OnGround","Invulnerable","PortalCooldown","Silent","ShotAtAngle","HasBeenShot");
         if(!fields.containsAll(f.keySet()))return false;
         return EntityNumbers.intOr(f.get("Fire"),0)<=0&&EntityNumbers.intOr(f.get("Air"),300)==300
                 &&EntityNumbers.intOr(f.get("Invulnerable"),0)==0&&EntityNumbers.intOr(f.get("PortalCooldown"),0)==0
@@ -208,7 +210,7 @@ final class LiveFireworks {
         r.pistonTime=now;r.pistonDeltas=next;
         boolean noMove=Math.abs(limited)<=(double)1e-5F;
         if(!noMove){relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();r.pushObserved=true;}
-        settleFall(r,old,asked,r.position,r.ground,false);dirty.add(from);return true;
+        settleFall(r,old,asked,r.position,r.ground,false);world.finishNativeHitGround();dirty.add(from);return true;
     }
     private void settleFall(Rocket r,Vec3 old,Vec3 asked,Vec3 feet,boolean grounded,boolean own){
         var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
@@ -219,14 +221,23 @@ final class LiveFireworks {
                     world.residentFall(body,asked,delta,r.fallDistance,grounded);
             if(queued){r.pendingLidMove=false;r.pendingLidDy=0;}
             r.fallDistance=fall.pendingDistance();
-            if(fall.landedDistance().isPresent()&&world.rocketLanded(feet,delta,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))
-                event(r,feet,false,true);
+            if(fall.landedDistance().isPresent()){
+                if(r.nativePushCandidate)world.askNativeHitGround(r.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
+                if(world.rocketLanded(feet,delta,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))
+                    event(r,feet,false,true);
+            }
         }
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
         var ticking=Set.copyOf(active);
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
+            if(!r.shot){
+                r.shot=true;
+                // Native rocket_start calls Projectile.tick at entry,
+                // before its own acceleration, move and flight sound.
+                if(r.attached==null)world.askNativeProjectileShoot(r.owner,r.position,.25F,.25F);
+            }
             if(r.attached!=null){
                 if(r.life==0)event(r,false);
                 var player=followers.get(r.attached);
@@ -273,6 +284,7 @@ final class LiveFireworks {
             dirty.add(from);dirty.add(to);r.life++;
             boolean colored=explosions(r)>0;
             if(r.life>r.lifetime||hit&&colored){event(r,true);remove(r,gameTime);}
+            world.finishNativeHitGround();
         }
         followers.clear();
     }

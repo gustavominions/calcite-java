@@ -540,8 +540,12 @@ public final class LoginConfigurationSession {
     /** A preparation use that has already passed this session's existing verifier. */
     public static final class VerifiedPreparation {
         private final Result result;
-        private VerifiedPreparation(Result result) { this.result=result; }
+        private final boolean acceptedDirectLoopback;
+        private VerifiedPreparation(Result result,boolean acceptedDirectLoopback) { this.result=result;this.acceptedDirectLoopback=acceptedDirectLoopback; }
         public Result result() { return result; }
+        /** True only on the actual socket-owned local listener path, never
+         * on a caller-selected peer address or an externally built Result. */
+        public boolean acceptedDirectLoopback(){return acceptedDirectLoopback;}
     }
 
     /** This exact prepared session's options after the actual Finished Configuration ACK. */
@@ -685,10 +689,10 @@ public final class LoginConfigurationSession {
     /** The explicitly bound cohort listener owns this directly verified connection. */
     Result runWithPreparedConnection(Socket accepted,VerifiedSpawnPreparation preparation,boolean loopbackOnly,Runnable joined)throws IOException {
         try(var transport=PreparedLoopbackTransport.claim(accepted,loopbackOnly)) {
-            return runWithPreparedPlay(transport.input(),transport.output(),transport.peer(),preparation,new StopPlayRead() {
+            return runInternal(transport.input(),transport.output(),transport.peer(),null,Objects.requireNonNull(preparation),null,new StopPlayRead() {
                 @Override public void beginPlay()throws IOException { transport.beginPlay(); joined.run(); }
                 @Override public void stopReading()throws IOException { transport.stopReading(); }
-            });
+            },loopbackOnly&&forwarding==null);
         }
     }
 
@@ -822,6 +826,7 @@ public final class LoginConfigurationSession {
     static final class PreparedScope implements AutoCloseable {
         private Configuration admittedConfiguration;
         private final SpawnPreparation preparation;
+        private final boolean acceptedDirectLoopback;
         private PreparedSpawn spawn;
         private Thread worker;
         private Throwable failure;
@@ -840,10 +845,10 @@ public final class LoginConfigurationSession {
             if(failure instanceof Error error)throw error;
             if(spawn==null)throw new IOException("missing prepared spawn");
         }
-        PreparedScope(SpawnPreparation preparation) { this.preparation = preparation; }
+        PreparedScope(SpawnPreparation preparation,boolean acceptedDirectLoopback) { this.preparation = preparation;this.acceptedDirectLoopback=acceptedDirectLoopback; }
         void prepare(Result result) throws IOException {
             if (preparation instanceof VerifiedSpawnPreparation verified) {
-                var receipt=new VerifiedPreparation(result);
+                var receipt=new VerifiedPreparation(result,acceptedDirectLoopback&&result.forwardedAddress().isEmpty());
                 var handle=Objects.requireNonNull(verified.prepareVerified(receipt), "missing verified prepared spawn");
                 spawn=new VerifiedScope(receipt,handle);
             }else if (preparation != null) spawn = Objects.requireNonNull(preparation.prepare(result), "missing prepared spawn");
@@ -940,6 +945,10 @@ public final class LoginConfigurationSession {
     private Result runInternal(InputStream input, OutputStream output, InetAddress peer, PlayPrefixSource source,
                                SpawnPreparation preparation, PlayConversation play, StopPlayRead stopReading)
             throws IOException {
+        return runInternal(input,output,peer,source,preparation,play,stopReading,false);
+    }
+    private Result runInternal(InputStream input,OutputStream output,InetAddress peer,PlayPrefixSource source,
+            SpawnPreparation preparation,PlayConversation play,StopPlayRead stopReading,boolean acceptedDirectLoopback)throws IOException {
         Channel channel = new Channel(input, output);
         var hello = LoginPackets.readHello(channel.receive());
         String name = hello.name();
@@ -961,7 +970,7 @@ public final class LoginConfigurationSession {
                 compressionThreshold == TcpFrameCodec.DISABLED ? 0 : LoginPackets.COMPRESSION)));
         LoginPackets.readLoginAcknowledged(channel.receive());
         if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
-        try (var prepared = new PreparedScope(preparation)) {
+        try (var prepared = new PreparedScope(preparation,acceptedDirectLoopback)) {
             if(beforeConfiguration!=null)beforeConfiguration.started(profile);
             Configuration admitted=configuration.currentLocalPack();
             if(admitted.localPack!=null)channel.localPackPeer=admitted.localPack.openPeer(profile.id());

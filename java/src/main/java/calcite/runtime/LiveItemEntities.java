@@ -319,6 +319,9 @@ public final class LiveItemEntities {
         default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
         default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
+        default void askNativeHitGround(UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){}
+        default void askNativeProjectileShoot(UUID owner,Vec3 feet,float width,float height){}
+        default void finishNativeHitGround(){}
         default void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{}
         // Free rocket landings use the projectile's own presentation, not the
         // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
@@ -2027,6 +2030,7 @@ public final class LiveItemEntities {
             // Native piston_effects runs even if the limit leaves nowhere to go;
             // no push displacement survives into the item's next own fall check.
             settleItemFall(item,old,noMove?new Vec3(0,0,0):asked,item.position,item.ground,false);
+            world.finishNativeHitGround();
             dirty.add(item.column());pendingTransfers=true;
         }
     }
@@ -3373,6 +3377,7 @@ public final class LiveItemEntities {
                 if(nativeReads!=NativeItemReads.NONE)world.finishNativeItemReads(i.position,nativeReads);
                 i.data.finishTick(()->{});
             }
+            world.finishNativeHitGround();
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i);
@@ -3420,9 +3425,11 @@ public final class LiveItemEntities {
                 :world.residentFall(body,requested,delta,item.fallDistance,grounded);
         if(queued){item.pendingLidMove=false;item.pendingLidDy=0;}
         item.fallDistance=fall.pendingDistance();
-        if(fall.landedDistance().isPresent()
-                &&world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
-            item.honeyLandings++;
+        if(fall.landedDistance().isPresent()){
+            if(item.nativeLidCandidate)world.askNativeHitGround(item.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
+            if(world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
+                item.honeyLandings++;
+        }
     }
     /** The native hard colliders (boats/shulkers) are not live stock
      * resident types here. An opaque saved row must refuse the dry witness. */

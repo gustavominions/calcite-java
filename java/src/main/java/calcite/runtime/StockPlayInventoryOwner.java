@@ -1645,16 +1645,17 @@ public final class StockPlayInventoryOwner {
     private boolean validMenu(){
         return table!=null?table.valid.getAsBoolean():storage!=null?storage.valid.getAsBoolean():station!=null?station.live():true;
     }
+    private void repairMenuOffhand(Consumer<byte[]> output)throws ProtocolException{
+        var held=inventory.menuSlot(45);
+        menu.equipmentSent(45,held);
+        output.accept(calcite.wire.PlayStockInventoryReturns.equipment(40,held));
+    }
     private void correctCancelledClick(Consumer<byte[]> output,boolean offhand)throws ProtocolException{
         if(table!=null)table.withOutput(output,table.menu::cancelledClick);
         else if(storage!=null)storage.withOutput(output,storage.menu::cancelledClick);
         else if(station!=null)station.withOutput(output,()->{station.menu.cancelledClick();station.sendData();});
         else {ingress.cancelledClick(output);return;}
-        if(offhand){
-            var held=inventory.menuSlot(45);
-            menu.equipmentSent(45,held);
-            output.accept(calcite.wire.PlayStockInventoryReturns.equipment(40,held));
-        }
+        if(offhand)repairMenuOffhand(output);
     }
     private boolean interceptClick(byte[] body,Consumer<byte[]> output)throws ProtocolException{
         if(clickGate==null||!listensForClick.getAsBoolean()||!ready.getAsBoolean()||spectatorMode()||!validMenu())return false;
@@ -1696,9 +1697,11 @@ public final class StockPlayInventoryOwner {
     private void receiveBundleSelection(byte[] body)throws ProtocolException{
         var selection=PlayContainerPackets.readBundleSelection(body);
         if(!validMenu())return;
-        if(storage!=null&&storage.guestBundles()&&selection.slot()>=0&&selection.slot()<storage.start()){
-            storage.selectTopBundle(selection.slot(),selection.selected());return;
-        }
+        // Native #1781 allows only the player's visible inventory of an
+        // interactive virtual menu. Top slots belong to the plugin and a
+        // button screen admits no selected-item packet at all.
+        if(storage!=null&&storage.guestBundles()&&storage.contents instanceof LocalStockMenu top
+                &&(!top.interactive()||selection.slot()<storage.start()))return;
         int slot=bundleSelectionSlot(selection.slot());
         if(slot<0)return;
         var observed=inventory.menuSlot(slot);
@@ -1734,8 +1737,18 @@ public final class StockPlayInventoryOwner {
             if(!window.accepts(incoming.header())||spectatorMode()||!ready.getAsBoolean()){
                 window.withOutput(output,window.menu::cancelledClick);return;
             }
+            long revision=view.revision();int state=window.menu.state();
             if(interceptClick(body,output)){if(storage==window&&view.synchronous())settleLocalMenu(window,output);return;}
-            if(storage==window&&view.synchronous())settleLocalMenu(window,output);
+            if(storage==window&&view.synchronous()){
+                settleLocalMenu(window,output);
+                // Native inventory_click may edit or retire the view before its
+                // gesture runs. It already published its successor; do not
+                // execute or issue another correction against its old state.
+                if(storage!=window||view.revision()!=revision||window.menu.state()!=state){
+                    if(incoming.header().input()==PlayContainerPackets.Input.SWAP&&incoming.header().button()==40)repairMenuOffhand(output);
+                    return;
+                }
+            }
             if(storage==window){window.localClick(incoming.header(),predictions,output);if(storage==window&&view.synchronous())settleLocalMenu(window,output);}
             return;
         }
@@ -1906,23 +1919,6 @@ public final class StockPlayInventoryOwner {
             if(!guestBundles())return;
             for(int n=0;n<start();n++)if(before.get(n)!=after.get(n))topPicks.remove(n);
         }
-        void selectTopBundle(int n,int requested){
-            if(!guestBundles()||!live()||!ready()||spectator())return;
-            var top=(LocalStockMenu)contents;var seen=top.snapshot();var stack=seen.get(n);
-            try{
-                var result=bundles.select(stack,livePick(n),requested);if(result.isEmpty())return;
-                var selected=result.orElseThrow();if(StockItemData.encodingError(selected.stack())!=null)return;
-                if(!Objects.equals(stack,selected.stack())){
-                    StockItemData.toSavedPlay(selected.stack());
-                    var next=new ArrayList<>(seen);next.set(n,selected.stack());
-                    if(!top.publish(next))return;
-                }
-                if(selected.picked()<0)topPicks.remove(n);
-                else topPicks.put(n,new PlayerInventory.PickedStack<>(top.slot(n),selected.picked()));
-            }catch(ProtocolException|IllegalArgumentException bad){
-                System.getLogger(StockPlayInventoryOwner.class.getName()).log(System.Logger.Level.WARNING,"Guest bundle selection ignored: "+bad.getMessage());
-            }
-        }
         final BundleContents.Interaction bundleInteraction=new BundleContents.Interaction(){
             @Override public int cursorSelection(){return pick(draftCursor);}
             @Override public int slotSelection(int n){return pick(slot(n));}
@@ -2016,7 +2012,9 @@ public final class StockPlayInventoryOwner {
                         for(int n=0;unchanged&&n<PlayerInventory.MENU_SLOTS;n++)unchanged=priorSlots.get(n).equals(inventory.pickedStack(n));
                         if(!unchanged||decision.cancelled()) {withOutput(send,menu::cancelledClick);return;}
                         thrown=decision.stack();
-                        if(thrown==null||items.scalarLimitError(thrown)!=null||StockItemData.encodingError(thrown)!=null){withOutput(send,menu::cancelledClick);return;}
+                        if(thrown==null||StockItemData.encodingError(thrown)!=null){withOutput(send,menu::cancelledClick);return;}
+                        try{if(!calcite.game.StockVirtualMenuStack.valid(thrown)){withOutput(send,menu::cancelledClick);return;}}
+                        catch(ProtocolException unsupported){withOutput(send,menu::cancelledClick);return;}
                     }
                     var preparedTop=fromTop&&playerUntouched(scratch,carried)?top.prepareTopDrop(proposedSlot,proposedDrop,nextTop):null;
                     // The source remains the original simulated withdrawal, even when the native
@@ -2096,6 +2094,9 @@ public final class StockPlayInventoryOwner {
             return n>=0&&n<=start()+36&&(n>=start()||contents.puts(n,s));
         }
         @Override public boolean ordinaryPickup(int n){return n>=0&&n<=start()+36;}
+        @Override public boolean occupiedPutOnly(int n){
+            return guestBundles()&&n>=0&&n<start()&&!contents.takes(n)&&contents.puts(n,slot(n));
+        }
         @Override public boolean mayQuickCraft(int n,Stack s){return n<menuSize()&&mayPlace(n,s);}
         @Override public int itemMaximum(Stack s){
             return items.effective(s,Component.MAX_STACK_SIZE) instanceof NumberValue n?n.value():1;

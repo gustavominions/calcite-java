@@ -99,5 +99,13 @@ final class CalciteV1GuestMailbox {
                 long delta=Math.max(0,clock.getAsLong()-began);spent.merge(message.recipient(),delta,Long::sum);
             }
     }
+    void forget(String plugin){
+        fresh.values().forEach(rows->rows.removeIf(m->m.sender().equals(plugin)||m.recipient().equals(plugin)));
+        fresh.values().removeIf(Collection::isEmpty);
+        freshCount=0;freshBytes=0;for(var rows:fresh.values())for(var m:rows){freshCount++;freshBytes+=m.payload().length;}
+        late.removeIf(m->m.sender().equals(plugin)||m.recipient().equals(plugin));
+        lateBytes=0;for(var m:late)lateBytes+=m.payload().length;
+        regional.removeIf(m->m.sender().equals(plugin)||m.recipient().equals(plugin));spent.remove(plugin);
+    }
     void clear(){fresh.clear();late.clear();regional.clear();spent.clear();freshCount=freshBytes=lateBytes=0;warned=false;}
 }

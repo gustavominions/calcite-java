@@ -22,6 +22,8 @@
   (data (i32.const 128) "player") (data (i32.const 144) "phase") (data (i32.const 160) "inventory")
   (data (i32.const 192) "bundle-opened") (data (i32.const 208) "bundle-closed")
   (data (i32.const 224) "bundle-click")
+  (data (i32.const 800) "key") (data (i32.const 816) "button-closed")
+  (global $opens (mut i32) (i32.const 0))
   (data (i32.const 256) "\0a\08\00\02\69\64\00\10\6d\69\6e\65\63\72\61\66\74\3a\62\75\6e\64\6c\65\03\00\05\63\6f\75\6e\74\00\00\00\01\0a\00\0a\63\6f\6d\70\6f\6e\65\6e\74\73\09\00\19\6d\69\6e\65\63\72\61\66\74\3a\62\75\6e\64\6c\65\5f\63\6f\6e\74\65\6e\74\73\0a\00\00\00\02\08\00\02\69\64\00\0f\6d\69\6e\65\63\72\61\66\74\3a\73\74\6f\6e\65\03\00\05\63\6f\75\6e\74\00\00\00\05\00\08\00\02\69\64\00\0e\6d\69\6e\65\63\72\61\66\74\3a\64\69\72\74\00\00\00")
   (data (i32.const 448) "\0a\08\00\02\69\64\00\10\6d\69\6e\65\63\72\61\66\74\3a\62\75\6e\64\6c\65\03\00\05\63\6f\75\6e\74\00\00\00\01\0a\00\0a\63\6f\6d\70\6f\6e\65\6e\74\73\09\00\19\6d\69\6e\65\63\72\61\66\74\3a\62\75\6e\64\6c\65\5f\63\6f\6e\74\65\6e\74\73\0a\00\00\00\01\08\00\02\69\64\00\0f\6d\69\6e\65\63\72\61\66\74\3a\73\74\6f\6e\65\03\00\05\63\6f\75\6e\74\00\00\00\05\00\00\00")
   (global $locked (mut i32) (i32.const 0))
@@ -65,6 +67,11 @@
      local.get $ctx i32.const 12 i32.const 0 i32.const 16 i32.const 1024 call $resolve call $ok
      local.get $ctx local.get $player i32.const 1024 i64.load i32.const 32 i32.const 8 i32.const 1032 call $open call $ok
      i32.const 1032 i64.load local.set $inv
+     global.get $opens i32.eqz if
+       local.get $ctx local.get $inv i64.const 91 i32.const 1040 call $track call $ok
+       global.get $opens i32.const 1 i32.add global.set $opens
+       local.get $ctx i32.const 1 call $cancel return
+     end
      local.get $ctx local.get $inv i64.const 90 i32.const 1040 call $track call $ok
      local.get $ctx local.get $inv i64.const 9 i64.const 5 call $masks call $ok
      local.get $ctx local.get $inv i32.const 1 i32.const 256 i32.const 141 call $set call $ok
@@ -75,6 +82,10 @@
    i32.const 144 i32.const 5 local.get $end call $field i32.const 3 i32.add i32.load8_u local.set $phase
    local.get $phase i32.eqz if
      local.get $ctx i32.const 2 i32.const 192 i32.const 13 call $log return
+   end
+   i32.const 800 i32.const 3 local.get $end call $field call $long i64.const 91 i64.eq if
+     local.get $phase i32.const 2 i32.ne if unreachable end
+     local.get $ctx i32.const 2 i32.const 816 i32.const 13 call $log return
    end
    i32.const 160 i32.const 9 local.get $end call $field call $long local.set $inv
    local.get $phase i32.const 1 i32.eq if
@@ -87,7 +98,7 @@
      local.get $ctx i32.const 2 i32.const 224 i32.const 12 call $log return
    end
    local.get $phase i32.const 2 i32.ne if unreachable end
-   global.get $clicks i32.const 30 i32.ne if unreachable end
+   global.get $clicks i32.const 31 i32.ne if unreachable end
    local.get $ctx local.get $inv call $size i32.const 5 i32.ne if unreachable end
    local.get $ctx local.get $inv i32.const 1 i32.const 2560 i32.const 512 call $get global.get $locked i32.ne if unreachable end
    loop $compare

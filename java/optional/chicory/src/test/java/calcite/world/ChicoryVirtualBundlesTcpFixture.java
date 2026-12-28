@@ -47,15 +47,16 @@ public final class ChicoryVirtualBundlesTcpFixture {
                 System.setErr(capture);try{exercise(root,assets,tmp.resolve("plugin-data"),approved);}finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
             }
             var logged=logs.toString(java.nio.charset.StandardCharsets.UTF_8);
-            check(logged.lines().filter(l->l.equals("plugin menus [2] bundle-click")).count()==30,"all native clicks including four with exact unchanged state");
-            for(String result:List.of("bundle-opened","bundle-closed"))
+            check(logged.lines().filter(l->l.equals("plugin menus [2] bundle-click")).count()==31,"all native clicks including four with exact unchanged state");
+            check(logged.lines().filter(l->l.equals("plugin menus [2] bundle-opened")).count()==2,"button and interactive opens");
+            for(String result:List.of("button-closed","bundle-closed"))
                 check(logged.lines().filter(l->l.equals("plugin menus [2] "+result)).count()==1,"guest top assertion "+result);
             var inv=(ListTag)saves.load(A.id()).orElseThrow().data().children().get("Inventory");
             check(inv!=null&&inv.elements().size()==2,"two cold player slots");
             var contents=inv.elements().stream().map(t->{try{return StockItemData.fromSavedPlay((CompoundTag)t).stack();}catch(Exception e){throw new IllegalStateException(e);}}).toList();
             check(contents.contains(bundle(stack(5)))&&contents.contains(dirt(1)),"exact cold player bundle and returned dirt");
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("ok: actual encrypted guest hopper, native directional bundle masks; player and top selection, exact two same-state pairs; 3 bundles + 16 enclosed/loose items conserved across guest final and cold player inventory");
+        System.out.println("ok: actual encrypted guest hopper, native directional bundle masks; player selection, inherited whole-stack mark, direct top and button-only selection denied, exact two same-state pairs; 3 bundles + 16 enclosed/loose items conserved across guest final and cold player inventory");
     }
     static Stack dirt(int count){return new Stack(StockItemData.id("minecraft:dirt"),count,List.of());}
     static Stack bundle(Stack... nested){return new Stack(StockItemData.id("minecraft:bundle"),1,List.of(
@@ -80,10 +81,16 @@ public final class ChicoryVirtualBundlesTcpFixture {
             c.send(PlayContainerPackets.writeBundleSelection(new PlayContainerPackets.BundleSelection(slot,index)));
         }
         void click(SavedWorldTcpAdmissionTest.Client c,int n,int button,Stack slot,Stack held)throws Exception{
-            var prior=new ArrayList<>(slots);prior.set(n,slot);int before=state;cursor=null;
+            var prior=new ArrayList<>(slots);prior.set(n,slot);gesture(c,n,button,0,prior,held);
+        }
+        void swap(SavedWorldTcpAdmissionTest.Client c,int n,int hotbar,Stack target,Stack source)throws Exception{
+            var prior=new ArrayList<>(slots);prior.set(n,target);prior.set(32+hotbar,source);gesture(c,n,hotbar,2,prior,null);
+        }
+        void gesture(SavedWorldTcpAdmissionTest.Client c,int n,int button,int input,List<Stack> prior,Stack held)throws Exception{
+            int before=state;cursor=null;
             // Keep wrong prediction on the permanently locked empty slot4: even native no-op
             // gestures produce a reliable authoritative correction without a guessed delay.
-            c.send(PlayContainerPackets.writeClick(new PlayContainerPackets.Header(id,state,(short)n,(byte)button,0),
+            c.send(PlayContainerPackets.writeClick(new PlayContainerPackets.Header(id,state,(short)n,(byte)button,input),
                     new PlayContainerPackets.Predictions(Map.of((short)4,hash(stack(64))),PlayContainerPackets.HashedStack.EMPTY),bounds));
             boolean correction=false;
             for(int i=0;i<4096&&!(correction&&state!=before&&Objects.equals(cursor,held)&&slots.equals(prior));i++){
@@ -146,21 +153,36 @@ public final class ChicoryVirtualBundlesTcpFixture {
                 var c=connect(socket,addr,A);var d=connect(other,addr,B);
                 SavedWorldTcpAdmissionTest.until(ready::get);
                 c.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
+                var button=new Hopper();button.waitFor(c,()->button.slots!=null);
+                var originalBundle=bundle(stack(4),dirt(1));
+                check(button.slots.subList(0,5).stream().allMatch(Objects::isNull)&&button.slots.get(32).equals(originalBundle),"actual guest all-button hopper");
+                button.select(c,32,1); // Native button menus do not accept even a player's selection.
+                c.send(PlayContainerPackets.writeClose(button.id));boolean buttonRepair=false;
+                for(int i=0;i<4096&&!buttonRepair;i++){var packet=c.read();if(name(packet).equals("container_set_content"))buttonRepair=PlayContainerPackets.readContent(packet,codec.stockMapCodec()).container()==0;else if(name(packet).equals("chunk_batch_finished"))c.send(PlayWorldPackets.writeBatchAcknowledged(64));}
+                check(buttonRepair,"all-button menu closed");
+                c.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
                 var screen=new Hopper();screen.waitFor(c,()->screen.slots!=null);
                 var locked=bundle(stack(5),dirt(1));var gives=bundle(stack(5));var original=bundle(stack(4),dirt(1));var bare=bundle(stack(4));
                 check(screen.slots.size()==41&&screen.slots.get(1).equals(locked)&&screen.slots.get(2).equals(gives)&&screen.slots.get(32).equals(original),"actual native-style initial hopper "+screen.slots);
-                // First prove selected player entry, then selected non-first top entry.
+                // The refused button-screen selection did not persist: first entry
+                // is removed rather than its requested second entry.
+                screen.click(c,32,1,bundle(dirt(1)),stack(4));
+                screen.click(c,32,0,original,null);
+                // Native admits player-visible selection and an ordinary whole stack
+                // may carry its mark into a virtual slot, but direct top selections are ignored.
                 screen.select(c,32,1);screen.click(c,32,1,bare,dirt(1));
                 screen.click(c,32,0,bundle(dirt(1),stack(4)),null);
-                screen.click(c,32,0,null,bundle(dirt(1),stack(4)));
-                screen.click(c,0,0,bundle(dirt(1),stack(4)),null);
-                screen.select(c,0,1);screen.click(c,0,1,bundle(dirt(1)),stack(4));
+                screen.select(c,32,1);
+                screen.swap(c,0,0,bundle(dirt(1),stack(4)),null);
+                screen.select(c,0,0); // ignored: legitimate inherited non-first mark remains
+                screen.click(c,0,1,bundle(dirt(1)),stack(4));
                 screen.click(c,0,0,original,null);
-                screen.select(c,0,1);screen.click(c,0,1,bare,dirt(1));
-                screen.click(c,33,0,dirt(1),null);
-                screen.click(c,0,0,null,bare);
-                screen.click(c,32,0,bare,null);
-                screen.click(c,33,0,null,dirt(1));
+                screen.select(c,0,1); // ignored on unmarked top: first stone is removed
+                screen.click(c,0,1,bundle(dirt(1)),stack(4));
+                screen.click(c,0,0,original,null);
+                screen.click(c,0,0,null,original);
+                screen.click(c,32,0,original,null);
+                screen.select(c,32,1);screen.click(c,32,1,bare,dirt(1));
                 // Pinned vault_bundles directional native source, with one prior top selection.
                 screen.select(c,1,1);
                 screen.click(c,1,0,locked,dirt(1));

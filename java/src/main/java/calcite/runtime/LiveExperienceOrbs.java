@@ -299,7 +299,7 @@ final class LiveExperienceOrbs {
         r.pistonTime=now;r.pistonDeltas=next;
         if(Math.abs(limited)>(double)1e-5F)applyPush(r,old,asked,moved);
         // Separate immediate effects on the push alone, not its next own movement.
-        settleFall(r,old,asked,false);dirty.add(from);
+        settleFall(r,old,asked,false);terrain.finishNativeHitGround();dirty.add(from);
         return true;
     }
     private void settleFall(Resident r,Vec3 old,Vec3 requested,boolean own){
@@ -312,7 +312,10 @@ final class LiveExperienceOrbs {
                     terrain.residentFall(body,requested,delta,r.fallDistance,o.onGround());
             if(queued){r.pendingLidMove=false;r.pendingLidDy=0;}
             r.fallDistance=fall.pendingDistance();
-            if(fall.landedDistance().isPresent()&&physics.landed(o,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))r.honeyLandings++;
+            if(fall.landedDistance().isPresent()){
+                if(r.nativePushCandidate)terrain.askNativeHitGround(o.uuid(),o.box(),feet,delta,.5F,true);
+                if(physics.landed(o,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))r.honeyLandings++;
+            }
         }
     }
     void bindRoster(Roster roster,String realm){this.roster=roster;this.realm=realm;}
@@ -359,7 +362,7 @@ final class LiveExperienceOrbs {
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
             var from=r.column();var before=o.position();
-            o.tick(world,gameTime,players,roster::retained);var to=r.column();movedSection(r,before);
+            o.tick(world,gameTime,players,roster::retained);terrain.finishNativeHitGround();var to=r.column();movedSection(r,before);
             if(!from.equals(to)){
                 if(!terrain.available(to))throw new IOException("orb entered unavailable column");
                 activate.at(to);leave(r,from);enter(r,to);

@@ -115,7 +115,7 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,calcite.wire.LocalPluginPack.Source nextPluginPackSource,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds,boolean localNetworkSleep) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,calcite.wire.LocalPluginPack.Source nextPluginPackSource,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds,boolean localNetworkSleep,boolean liveRegionActors) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
@@ -139,7 +139,7 @@ final class OnlineServer {
             if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
                     &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
-            if(key.equals("--recover-function-crashes")||key.equals("--bonus-chest")||key.equals("--create-from-properties")||key.equals("--remove-local-plugin-pack")||key.equals("--local-network-sleep"))continue;
+            if(key.equals("--recover-function-crashes")||key.equals("--bonus-chest")||key.equals("--create-from-properties")||key.equals("--remove-local-plugin-pack")||key.equals("--local-network-sleep")||key.equals("--live-region-actors"))continue;
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -238,7 +238,7 @@ final class OnlineServer {
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSource,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds,localNetworkSleep);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSource,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds,localNetworkSleep,seen.contains("--live-region-actors"));
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -428,6 +428,9 @@ final class OnlineServer {
         var bootBundle=calcite.world.VerifiedVanillaBundle.openForBoot(opts.assets.resolve("server-26.4.1.jar"),Path.of("cache"));
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
+        var scheduling=calcite.config.StockSchedulingSettings.here(calciteProperties,opts.liveRegionActors);
+        factory.stockScheduling(scheduling);
+        System.out.println("Parallel regional reads requested: "+(scheduling.parallelRegions()?"on":"off")+" (ordinary stock worlds; single-owner world mutations)");
         factory.holdFailedFunction(opts.holdFailedFunction);
         factory.recoverFunctionFaults(opts.recoverFunctionCrashes);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");

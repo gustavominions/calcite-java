@@ -142,6 +142,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public boolean slimeChunk(ChunkPos at){return WorldgenRandom.slimeChunk(seed,at.x(),at.z());}
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
+    /** Actual configured generator sea level, not the root dimension's preset. */
+    public int seaLevel(){return switch(kind){case NOISE->surfaces.readSettings(noise).sea();case FLAT->-63;case DEBUG->63;};}
     /** Same pinned state-fact asset as this actual generation owner. */
     public StockFluidFacts stockFluidFacts()throws IOException{return StockFluidFacts.open(facts);}
     public boolean matchesDryFlatGround(WorldChunk chunk){return ground!=null&&ground.matchesDryBlocks(chunk);}

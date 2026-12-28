@@ -38,7 +38,7 @@ final class LiveSnowballs {
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age;
-        boolean inWater,leftOwner;
+        boolean inWater,leftOwner,shot;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
@@ -47,6 +47,7 @@ final class LiveSnowballs {
             // ThrownItem.load_onto keeps the synced raw int; Body.load_from saves only positives.
             frozenTicks=EntityNumbers.intOr(original.children().get("TicksFrozen"),0);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
+            shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks);}
@@ -55,6 +56,7 @@ final class LiveSnowballs {
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
             if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));else f.remove("Owner");
             if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));else f.remove("LeftOwner");
+            f.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));
             f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
             f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             f.put("Item",StockItemData.toSavedPlay(stack));f.remove("life");
@@ -186,6 +188,8 @@ final class LiveSnowballs {
                 if(impactGate.test(event)){
                     cachedViews=null;var start=ball.pos;
                     ball.pos=hit==null?block.point():hit.point();
+                    firstShot(ball);
+                    world.finishNativeHitGround();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
                     if(dripleaf!=null&&owner.isolatedDripleafProjectile(block.block())&&
                             dripleaf.equals(world.prepareSnowballDripleaf(block,start,end,gameTime))){
@@ -195,6 +199,10 @@ final class LiveSnowballs {
                     if(hit==null)world.snowballBlockHit(block,bell&&owner.isolatedBellProjectile(block.block()),start,end);
                     impact(ball,from,gameTime);continue;
                 }
+                // Native Projectile.tick is reached even where a later
+                // hit callback cancels. That temporary native hit pose
+                // is not represented by this Java cancellation path.
+                ball.shot=true;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)){impact(ball,from,gameTime);continue;}
@@ -204,6 +212,9 @@ final class LiveSnowballs {
             ball.pos=end;
             double pushed=world.snowballBubbleY(old,end,v.y(),false);
             ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());
+            // Native Thrown.go precedes tick_end; shoot starts at the
+            // actual accepted endpoint, before the base fluid read.
+            firstShot(ball);
             ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
@@ -214,8 +225,14 @@ final class LiveSnowballs {
                 ball.leftOwner=(shooter==null||!shooter.riding())&&(bounds==null||!ownerReach(end,ball.velocity).intersects(bounds));
             }
             dirty.add(from);dirty.add(to);
+            world.finishNativeHitGround();
             if(ball.pos.y()<world.minY()-64)impact(ball,from,gameTime);
         }
+    }
+    private void firstShot(Ball ball){
+        if(ball.shot)return;
+        ball.shot=true;
+        world.askNativeProjectileShoot(ball.owner,ball.pos,.25F,.25F);
     }
     boolean pendingDripleafAt(ChunkPos col){return pendingDripleaf!=null&&pendingDripleaf.column.equals(col);}
     void finishPendingDripleaf()throws IOException{

@@ -162,6 +162,17 @@ public final class ChicoryEndpoint implements AutoCloseable {
 
     /** Explicit local operator-selected manifest. This does not register any general ABI 1.25 host. */
     public static CalciteV1PluginRuntime.Factory stockMenuModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes){
+        return stockMenuModule(manifest,bytes,"");
+    }
+    /** Explicit local operator opt-in to reload; immutable version accompanies validated module. */
+    public static CalciteV1PluginRuntime.Factory reloadableStockMenuModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes,String version){
+        if(version==null||!version.matches("[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}"))
+            throw new IllegalArgumentException("invalid reload version");
+        if(!manifest.protocolPins().isEmpty()&&!manifest.protocolPins().contains(779L))
+            throw new IllegalArgumentException("reload manifest does not admit the stock protocol");
+        return stockMenuModule(manifest,bytes,version);
+    }
+    private static CalciteV1PluginRuntime.Factory stockMenuModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes,String version){
         Objects.requireNonNull(manifest);var module=Objects.requireNonNull(bytes).clone();
         if(module.length>GeneralWasmProfile.MAX_BYTES||manifest.abiMajor()!=1||manifest.abiMinor()<25||manifest.abiMinor()>26
                 ||!manifest.requested().containsAll(List.of("events","virtual")))throw new IllegalArgumentException("stock menu manifest requires declared ABI 1.25 and requested capabilities");
@@ -173,7 +184,15 @@ public final class ChicoryEndpoint implements AutoCloseable {
             if(bit==null||!List.of("events","virtual","world_write").contains(name))throw new IllegalArgumentException("outside stock menu profile capabilities");
             mask|=1L<<bit;
         }final long requested=mask;
-        return ()->{var endpoint=new ChicoryEndpoint(manifest.id(),module,0,0,null,null,true,false,true);endpoint.stockMenuRequestedGrants=requested;return new Backend(endpoint);};
+        return new CalciteV1PluginRuntime.StockMenuFactory(){
+            public String ownerId(){return manifest.id();}
+            public long requestedGrants(){return requested;}
+            public String version(){return version;}
+            public CalciteV1PluginRuntime.Module open(){
+                var endpoint=new ChicoryEndpoint(manifest.id(),module,0,0,null,null,true,false,true);
+                endpoint.stockMenuRequestedGrants=requested;return new Backend(endpoint);
+            }
+        };
     }
     /** Explicit local stock world-state extension. No other ABI1.23 functionality is linked. */
     public static CalciteV1PluginRuntime.Factory stockWorldStateModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes){

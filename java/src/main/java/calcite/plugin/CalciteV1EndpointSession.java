@@ -118,7 +118,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private final long granted, features;
     private final CalciteV1EventRegistration.Binding registration;
     private final Hooks hooks;
-    private final Services services;
+    private Services services;
+    private boolean stagedMenuLoad;
+    void stageMenuLoad(){require(State.NEW);if(services!=null)throw new IllegalStateException("live services already bound");stagedMenuLoad=true;}
+    void activateMenuLoad(Services live,CalciteV1VirtualMenus owner,CalciteV1ConnectionPosts posts,CalciteV1GuestMailbox mail){
+        require(State.LOADED);if(!stagedMenuLoad||services!=null||plan==null||!plan.channels().isEmpty())throw new IllegalStateException("not a prepared menu reload");
+        services=Objects.requireNonNull(live);virtualMenus=Objects.requireNonNull(owner);virtualMenus.enable(plugin);
+        connectionPosts=Objects.requireNonNull(posts);guestMail=Objects.requireNonNull(mail);stagedMenuLoad=false;
+    }
     private State state = State.NEW;
     private CalciteV1ConnectionPosts connectionPosts;
     private CalciteV1GuestMailbox guestMail;
@@ -853,7 +860,9 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if (providers != null) core.bindProviders(providers);
             var custom = services == null || services.customEvents() == null ? null : services.customEvents().stage(plugin);
             if (custom != null) core.bindCustomEvents(custom, services.customEvents().fire());
+            if(stagedMenuLoad&&phase==Phase.LOAD)core.onlyMenuRegistration();
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
+            if(stagedMenuLoad&&phase==Phase.LOAD&&core.menuRegistrationRefused())status=CalciteV1.UNSUPPORTED;
             status=finishRaw(meter,rawBegan,status,core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
             if (lifecycle != null) {

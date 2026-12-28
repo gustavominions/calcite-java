@@ -55,6 +55,66 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
+    private sealed interface BodyPost permits GroundLanding,ProjectileShoot {}
+    record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height) implements BodyPost {}
+    record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
+    private java.util.function.Consumer<GroundLanding> groundPost;
+    private java.util.function.Consumer<ProjectileShoot> projectilePost;
+    private final java.util.ArrayDeque<BodyPost> bodyReceipts=new java.util.ArrayDeque<>();
+    void nativeGroundPosts(java.util.function.Consumer<GroundLanding> sink){groundPost=Objects.requireNonNull(sink);}
+    void nativeProjectilePosts(java.util.function.Consumer<ProjectileShoot> sink){projectilePost=Objects.requireNonNull(sink);}
+    private void eventNowReads(NativeResidentChunkReads.Plan plan,Vec3 feet){
+        int x=floor(feet.x()),z=floor(feet.z());
+        // Native post_chunk_reads x then z, getChunkNow: a missing FULL
+        // neither occupies a cache slot nor acquires a ticket.
+        for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++){
+            if(level.fullResidencyOrder(new ChunkPos(cx,cz))!=0)plan.peek(new BlockPos(cx*16,0,cz*16));
+        }
+    }
+    @Override public void askNativeProjectileShoot(java.util.UUID owner,Vec3 feet,float width,float height){
+        // The existing headless dry projectile owner is sufficient to
+        // observe Projectile.tick's first event and its following base
+        // fluid observation. Unproved player spectator/sneaking or wet
+        // source state is not fabricated.
+        if(projectilePost==null||!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)
+                ||!available(ChunkPos.containing(feet.x(),feet.z())))return;
+        var plan=residentReadPlan();
+        eventNowReads(plan,feet);
+        var fluids=residentReadPlan();
+        if(!baseBodyReads(fluids,feet,width,height,0,false))return;
+        plan.append(fluids);
+        if(level.acceptResidentReads(plan))bodyReceipts.addLast(new ProjectileShoot(owner,feet));
+    }
+    @Override public void askNativeHitGround(java.util.UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){
+        if(groundPost==null||source==null||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        if(!available(column))return;
+        var support=calcite.game.BodyKinematics.support(probe->blocks(probe,false),body,feet,moved.x(),moved.z(),false).orElse(null);
+        var effect=StockLanding.onBlock(level,feet,support);
+        var landedOn=support==null?effect:support;
+        int state=level.block(landedOn).orElse(-1);
+        // Current source-backed ordinary dry non-dampening support only.
+        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND)return;
+        var plan=residentReadPlan();
+        plan.load(effect);
+        if(support!=null)plan.load(support);
+        eventNowReads(plan,feet);
+        if(!level.acceptResidentReads(plan))return;
+        bodyReceipts.addLast(new GroundLanding(source,feet,state,height));
+        if(rainAfter)acceptNativeSlimeRain(feet,height,true);
+    }
+    private void afterGroundFriction(Vec3 feet,float height,BlockPos below){
+        if(!(bodyReceipts.peekLast() instanceof GroundLanding receipt)||receipt.height()!=height||!receipt.feet().equals(feet))return;
+        var plan=residentReadPlan();plan.load(below);level.acceptResidentReads(plan);
+    }
+    /** Native Network applies the already-asked post, not a second dispatcher cache walk. */
+    @Override public void finishNativeHitGround(){
+        while(!bodyReceipts.isEmpty()){
+            var post=bodyReceipts.removeFirst();
+            if(post instanceof GroundLanding ground)groundPost.accept(ground);
+            else projectilePost.accept((ProjectileShoot)post);
+        }
+    }
     private Runnable farmlandDraw=()->{};
     private java.util.function.DoublePredicate mobFarmlandDraw=distance->false;
     private java.util.function.Predicate<BlockPos> residentSoilPushUp;
@@ -533,7 +593,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return (cachedBelow==null?factors(below):cachedBelow).speedFactor();
     }
     @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){
-        return factors(StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW)).friction();
+        var below=StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW);
+        afterGroundFriction(orb.position(),.5F,below);
+        return factors(below).friction();
     }
     @Override public float speedFactor(calcite.game.ExperienceOrb orb,BlockPos support){
         return smallBodySpeed(orb.position(),StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW),null);
@@ -550,6 +612,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         var below=StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW);
         var belowFactors=moved.onGround()?factors(below):null;
+        if(moved.onGround())afterGroundFriction(feet,.25F,below);
         return new LiveItemEntities.ItemSurface(smallBodySpeed(feet,below,belowFactors),belowFactors==null?.6F:belowFactors.friction());
     }
     private static Aabb box(Vec3 p){return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}

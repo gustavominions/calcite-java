@@ -1676,9 +1676,60 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedAnvilRealm.load(generator,base,settings,stockClockStart(),stockWeatherStart(),stockGameRules());
     }
 
-    private ManagedRuntimeLease managedRuntime;
+    private volatile ManagedRuntimeLease managedRuntime;
     public synchronized boolean ownsManagedRuntime(ManagedRuntimeLease candidate){
         active();return candidate!=null&&candidate==managedRuntime;
+    }
+    private volatile ManagedPlayerSource managedPlayerSource;
+    /** Exact independent existing player checkpoint under the same private
+     * managed descriptor lease. No normal PlayerSession, no write authority,
+     * no client admission or stock-world fallback. */
+    public final class ManagedPlayerSource implements AutoCloseable {
+        private final ManagedRuntimeLease realm;
+        private final UUID player;
+        private final SavedPlayerPosition pose;
+        private final PlayerSaveFiles.CheckpointSource before;
+        private final PlayerSaveFiles.PreparedCheckpoint unchanged;
+        private final CompoundTag data;
+        private boolean released;
+        private ManagedPlayerSource(ManagedRuntimeLease realm,UUID player,SavedPlayerPosition pose,
+                PlayerSaveFiles.CheckpointSource before,PlayerSaveFiles.PreparedCheckpoint unchanged,CompoundTag data){
+            this.realm=realm;this.player=player;this.pose=pose;this.before=before;this.unchanged=unchanged;this.data=data;
+        }
+        public UUID player(){return player;}
+        public SavedPlayerPosition pose(){return pose;}
+        public void verify()throws IOException{synchronized(SavedWorldStart.this){
+            active();if(released||managedPlayerSource!=this||managedRuntime!=realm||!playerSessions.isEmpty())throw new IOException("managed player source retired or foreign");
+            realm.verifyQuery();players.verifyCheckpoint(before);
+        }}
+        public byte[] unchangedCheckpointCandidate()throws IOException{verify();return unchanged.bytes();}
+        public record StockPresentation(int selected,calcite.wire.PlayContainerPackets.ContentUpdate<calcite.wire.ScalarItemStacks.Stack> inventory){}
+        public StockPresentation presentation()throws IOException{
+            verify();int selected=integer(data.children().get("SelectedItemSlot"),0);
+            if(selected<0||selected>8)throw new IOException("managed local saved slot invalid");
+            var inventory=players.stockInventory().restore(data);var slots=new ArrayList<calcite.wire.ScalarItemStacks.Stack>(46);
+            for(int i=0;i<46;i++)slots.add(inventory.menuSlot(i));return new StockPresentation(selected,new calcite.wire.PlayContainerPackets.ContentUpdate<>(0,0,slots,null));
+        }
+        @Override public void close(){synchronized(SavedWorldStart.this){
+            if(released)return;if(managedPlayerSource!=this)throw new IllegalStateException("managed player source no longer owned");released=true;managedPlayerSource=null;
+        }}
+    }
+    public synchronized ManagedPlayerSource captureManagedPlayerSource(ManagedRuntimeLease realm,UUID approved)throws IOException{
+        active();if(!poseContinuity||editableContinuity||managedRuntime!=realm||realm==null||!realm.adoptedOverworld()||managedPlayerSource!=null||!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty())
+            throw new IOException("explicit private managed pose owner unavailable");
+        Objects.requireNonNull(approved);realm.verifyQuery();var capture=players.captureCheckpoint(approved);
+        var data=capture.current().orElseThrow(()->new IOException("managed local pose requires existing current player"));var f=data.children();var pose=SavedPlayerPosition.read(data);
+        if(pose.diagnostic().isPresent()||!pose.dimension().orElse("").equals(realm.generator().dimension())||pose.position().isEmpty()||pose.rotation().isEmpty())
+            throw new IOException("saved player does not belong to selected managed realm");
+        if(integer(f.get("playerGameType"),level.gameType())!=0||f.containsKey("RootVehicle")||f.containsKey("SleepingX")||f.containsKey("SleepingY")||f.containsKey("SleepingZ")||integer(f.get("PortalCooldown"),0)!=0)
+            throw new IOException("managed local pose requires stationary Survival source");
+        for(String key:List.of("active_effects","ActiveEffects"))if(f.get(key)!=null&&(!(f.get(key) instanceof ListTag list)||!list.elements().isEmpty()))throw new IOException("managed local pose effects unavailable");
+        if(f.get("Motion")!=null&&(!(f.get("Motion") instanceof ListTag motion)||motion.elements().size()!=3||motion.elements().stream().anyMatch(v->{var n=BlockEntitySaveOracle.number(v);return n==null||n.doubleValue()!=0;})))
+            throw new IOException("managed local pose movement not stationary");
+        if(f.get("abilities") instanceof CompoundTag abilities&&(flag(abilities.children().get("flying"),false)||flag(abilities.children().get("mayfly"),false)||flag(abilities.children().get("instabuild"),false)))throw new IOException("managed local pose flight/creative unsupported");
+        var health=BlockEntitySaveOracle.number(f.get("Health"));if(health!=null&&(!Double.isFinite(health.doubleValue())||health.doubleValue()<=0))throw new IOException("managed local pose source not alive");
+        var unchanged=PlayerSaveFiles.prepareCheckpoint(capture.source(),data);players.verifyCheckpoint(capture.source());
+        var source=new ManagedPlayerSource(realm,approved,pose,capture.source(),unchanged,data);managedPlayerSource=source;return source;
     }
     /** Explicit private local managed runtime, not a public realm or player
      * registry entry. Exact checked stock End owners or one paused normal-noise
@@ -1723,7 +1774,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
         return managedRuntime;
     }
 
@@ -4492,6 +4543,12 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         var data=original.map(PlayerSaveFiles.Loaded::data).orElse(null);
         var saved=SavedPlayerPosition.read(data);
+        if(saved.dimension().isPresent()&&realm(saved.dimension().orElseThrow()).isEmpty()){
+            String unknown=saved.dimension().orElseThrow();boolean managedName=true;
+            try{ManagedAnvilRealm.checkIdentity(unknown.substring(0,unknown.indexOf(':')),unknown);}catch(IOException invalid){managedName=false;}
+            if(managedName&&Files.exists(directory(dimensionPath(unknown),false).resolve("calcite-world-managed"),LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("saved managed realm requires explicit managed local context, not stock spawn fallback");
+        }
         var spawn=level.spawn();
         var realm=saved.dimension().flatMap(this::realm).orElseGet(()->realm(spawn.dimension()).orElseThrow());
         var found=saved.position();
@@ -4548,6 +4605,7 @@ public final class SavedWorldStart implements AutoCloseable {
         synchronized(playerSessions){
             active();
             requireKnownSave();
+            if(managedRuntime!=null||managedPlayerSource!=null)throw new IOException("ordinary player admission unavailable during private managed owner");
             var id=verified.profile().id();
             if(failedPlayerMigrations.contains(id))throw new IOException("player migration requires inspection before reconnecting");
             if(failedPlayerSessions.contains(id))throw new IOException("player session requires inspection before reconnecting");
@@ -6438,7 +6496,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
-        if(managedRuntime!=null)throw new IOException("private managed runtime must drain and close before saved world lease");
+        if(managedRuntime!=null||managedPlayerSource!=null)throw new IOException("private managed runtime and local pose must drain and close before saved world lease");
         if(bootConstruction!=null)throw new IOException("stock startup construction must retire before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){

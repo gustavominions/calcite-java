@@ -579,11 +579,21 @@ public final class CalciteV1Core implements AutoCloseable {
      * Applies native ordering: look up the invocation, apply the gate, validate flat arity, then
      * check the per-call memory and arguments. Pointers and lengths carry unsigned wire bits.
      */
+    private boolean stagedMenuLoad,stagedMenuLoadRefused;
+    void onlyMenuRegistration(){stagedMenuLoad=true;}
+    boolean menuRegistrationRefused(){return stagedMenuLoadRefused;}
+
     public int dispatch(int id, CalciteV1.ContextToken token, byte[] memory, long... args) {
         if (Thread.currentThread() != owner || !active || !invocation.token().equals(token))
             return CalciteV1.STALE_CONTEXT;
         // CAL-2904: native and Wasm imports record the last refusal, not the
         // last successful operation. An already-explained host failure wins.
+        // A preloaded replacement may only prepare its immutable registration/output.
+        // Refuse even ignored attempted service effects before touching the old instance.
+        if(stagedMenuLoad&&switch(id){
+            case 0,1,2,3,4,5,6,7,8,9,14,15,18,19,21,22,23,24,74 -> false;
+            default -> true;
+        }){stagedMenuLoadRefused=true;return CalciteV1.UNSUPPORTED;}
         byte[] before=error;
         int status=dispatchChecked(id,token,memory,args);
         if(status<0&&status!=CalciteV1.STALE_CONTEXT&&error==before){
@@ -1057,7 +1067,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
         long features = invocation.features();
         if((event==80||event==81)&&!stockWorldStateProfile)return BAD_ARGUMENT;
-        if(event==61){if(virtualMenus==null)return BAD_ARGUMENT;if((features&32)==0)return CalciteV1.UNSUPPORTED;
+        if(event==61){if(virtualMenus==null&&!stagedMenuLoad)return BAD_ARGUMENT;if((features&32)==0)return CalciteV1.UNSUPPORTED;
             if((invocation.granted()&64)==0)return CalciteV1.MISSING_CAPABILITY;}
         if (registration == null) {
             if (event >= CalciteV1EventRegistration.PLUGIN_EVENT_BASE)

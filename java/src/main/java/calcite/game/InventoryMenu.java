@@ -57,6 +57,9 @@ public final class InventoryMenu<S> {
         default void handMoving() {}
         default void markCarried() {}
         default boolean ordinaryPickup(int n) { return n >= 9; }
+        /** Unlike ordinary vanilla slots, a plugin's put-only slot may accept
+         * additional matching stock without permitting withdrawal. */
+        default boolean occupiedPutOnly(int n){return false;}
         /** Exclude result, bundle-sensitive, or other slots whose swap requires an owner action. */
         default boolean ordinarySwapSlot(int n) { return ordinaryPickup(n); }
         /** Raw inventory write without the clicked slot's set-by-player equipment callback. */
@@ -500,6 +503,8 @@ public final class InventoryMenu<S> {
                     }
                 }
             }
+        }else if(carried!=null&&world.occupiedPutOnly(n)&&world.mayPlace(n,carried)&&world.sameComponents(here,carried)){
+            insert(n,here,carried,primary);
         }
         world.changed(n);
     }

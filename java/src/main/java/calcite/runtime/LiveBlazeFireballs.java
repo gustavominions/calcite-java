@@ -32,12 +32,13 @@ final class LiveBlazeFireballs {
         final Legacy bodyRandom;
         Vec3 pos,velocity;
         float yaw,pitch;
-        boolean leftOwner,inWater;
+        boolean leftOwner,inWater,shot;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
             selectorTags=StockSelectorTags.read(original);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
+            shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,yaw,pitch);}
@@ -47,7 +48,7 @@ final class LiveBlazeFireballs {
             fields.put("UUID",LiveItemEntities.uuidTag(uuid));
             if(owner!=null)fields.put("Owner",LiveItemEntities.uuidTag(owner));else fields.remove("Owner");
             if(leftOwner)fields.put("LeftOwner",new ByteTag((byte)1));else fields.remove("LeftOwner");
-            fields.put("HasBeenShot",new ByteTag((byte)1));
+            fields.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));
             fields.put("Pos",vector(pos));fields.put("Motion",vector(velocity));
             fields.put("Rotation",new ResidentRotation(yaw,pitch).save());
             fields.put("acceleration_power",new DoubleTag(power));
@@ -128,6 +129,11 @@ final class LiveBlazeFireballs {
             owner.projectilePlayers.trace(ray,ball.leftOwner?null:ball.owner);
             var hit=ray.hit();
             if(hit!=null||solid){
+                // Actual accepted native impact pose precedes Projectile.tick
+                // and the later damage/ignite effect in this owner.
+                ball.pos=hit==null?block.point():hit.point();
+                firstShot(ball);
+                world.finishNativeHitGround();
                 if(hit!=null&&hit.player()){
                     int attacker=shooter==null?mobs.entityId(ball.owner):shooter.entity();
                     mobs.fireballPlayerHit(attacker>=0?attacker:ball.id,ball.id,hit.uuid(),hit.point(),
@@ -150,6 +156,7 @@ final class LiveBlazeFireballs {
                 ball.yaw=turn(ball.yaw,yTo);
                 ball.pitch=pitch(turn(ball.pitch,xTo));
             }
+            firstShot(ball);
             ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;
             if(!ball.leftOwner){
                 var ownerBox=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
@@ -158,7 +165,13 @@ final class LiveBlazeFireballs {
                 ball.leftOwner=(shooter==null||!shooter.riding())&&(ownerBox==null||!ownerBox.intersects(reach));
             }
             dirty.add(from);dirty.add(to);
+            world.finishNativeHitGround();
         }
+    }
+    private void firstShot(Ball ball){
+        if(ball.shot)return;
+        ball.shot=true;
+        world.askNativeProjectileShoot(ball.owner,ball.pos,.3125F,.3125F);
     }
     private static ResponsibleSource source(Ball ball){return new ResponsibleSource(ball.id,ball.uuid,ball.owner,ball.owner);}
     private void rememberImpact(Ball ball,long gameTime){

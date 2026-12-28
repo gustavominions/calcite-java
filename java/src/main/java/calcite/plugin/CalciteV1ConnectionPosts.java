@@ -40,5 +40,6 @@ public final class CalciteV1ConnectionPosts {
             }
         }
     }
+    void forget(String plugin){pending.removeIf(batch->batch.plugin().equals(plugin));}
     public void clear(){pending.clear();}
 }

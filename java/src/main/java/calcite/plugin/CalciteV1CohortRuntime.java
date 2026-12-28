@@ -18,6 +18,42 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     }
 
     private final List<Module> modules;
+    private final Map<String,Module> reloadableMenus=new LinkedHashMap<>();
+    private final Map<String,Module> pendingMenuReloads=new LinkedHashMap<>();
+    private boolean reloadQueueClosed;
+    /** Trusted local operator path only. Same configured ID/grant/features/requested caps;
+     * factory owns immutable prevalidated bytes and manifests, not a mutable file path. */
+    public synchronized boolean queueTrustedMenuReload(Module replacement){
+        Objects.requireNonNull(replacement);
+        var old=reloadableMenus.get(replacement.id());
+        if(reloadQueueClosed||old==null||old.granted()!=replacement.granted()||old.features()!=replacement.features()
+                ||!(old.factory() instanceof CalciteV1PluginRuntime.StockMenuFactory prior)
+                ||!(replacement.factory() instanceof CalciteV1PluginRuntime.StockMenuFactory fresh)
+                ||fresh.version().isEmpty()||!fresh.ownerId().equals(replacement.id())
+                ||fresh.requestedGrants()!=prior.requestedGrants()||fresh.version().equals(prior.version())
+                ||pendingMenuReloads.containsKey(replacement.id()))return false;
+        pendingMenuReloads.put(replacement.id(),replacement);return true;
+    }
+    private void reloadMenuBarrier(long tick)throws IOException{
+        final List<CalciteV1CohortHost.MenuReload> ready;
+        final Map<String,Module> arrivals;
+        synchronized(this){
+            if(pendingMenuReloads.isEmpty())return;
+            arrivals=new LinkedHashMap<>(pendingMenuReloads);pendingMenuReloads.clear();
+            var snapshot=new ArrayList<CalciteV1CohortHost.MenuReload>();
+            // Configured owner order, as native readiness returns existing plugin indices.
+            for(var entry:reloadableMenus.entrySet()){
+                var replacement=arrivals.get(entry.getKey());if(replacement==null)continue;
+                var old=(CalciteV1PluginRuntime.StockMenuFactory)entry.getValue().factory();
+                if(old.version().equals(((CalciteV1PluginRuntime.StockMenuFactory)replacement.factory()).version()))continue;
+                snapshot.add(new CalciteV1CohortHost.MenuReload(replacement.id(),replacement.granted(),replacement.features(),
+                        (CalciteV1PluginRuntime.StockMenuFactory)replacement.factory(),old.version()));
+            }
+            ready=List.copyOf(snapshot);
+        }
+        var complete=host.reloadMenus(ready,tick);
+        synchronized(this){for(String id:complete)reloadableMenus.put(id,arrivals.get(id));}
+    }
     private final Path dataRoot;
     private final Map<String,String> language;
     private final PreparedCohortService.AfterTick next;
@@ -58,6 +94,9 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             Map<String,String> language) {
         this.language = calcite.world.PackedStockLanguage.retain(language);
         this.modules = List.copyOf(modules);
+        for(var module:this.modules)if(module.factory() instanceof CalciteV1PluginRuntime.StockMenuFactory factory
+                &&!factory.version().isEmpty()&&module.id().equals(factory.ownerId()))
+            reloadableMenus.put(module.id(),module);
         configurationStart=configurationChannels=playChannels=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);
         this.next = Objects.requireNonNull(next);
@@ -225,6 +264,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         init(tick);
         this.tick = tick;
         chunkRecords.settle(data);
+        reloadMenuBarrier(tick);
         host.beginTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         if(openedWorld!=null)openedWorld.flushPluginWeather();
         next.beforeTick(tick);
@@ -897,6 +937,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if (stopped) return;
         if(owner!=null&&owner!=Thread.currentThread())
             throw new IllegalStateException("foreign plugin runtime owner");
+        synchronized(this){reloadQueueClosed=true;pendingMenuReloads.clear();}
         stopped=true;
         try {
             // Server stop unloads plugins before the cohort removes its remaining peers.

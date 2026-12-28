@@ -19,30 +19,32 @@ final class CalciteV1VirtualMenus {
     private static final byte[] EMPTY=new byte[0];
     private final Thread owner=Thread.currentThread();
     private final Function<UUID,PreparedCohortService.Player> players;
-    private final Set<String> enabled=new HashSet<>();
+    private final Map<String,Long> enabled=new HashMap<>();
+    private final Set<String> retiring=new HashSet<>();
+    private long generation;
     private final Map<UUID,View> active=new LinkedHashMap<>(),replacements=new LinkedHashMap<>();
     private final java.util.function.Consumer<Notice> notify;
     private long sequence,handles;
     CalciteV1VirtualMenus(Function<UUID,PreparedCohortService.Player> players,java.util.function.Consumer<Notice> notify){this.players=Objects.requireNonNull(players);this.notify=Objects.requireNonNull(notify);}
-    void enable(String plugin){check();enabled.add(plugin);}
+    void enable(String plugin){check();if(enabled.putIfAbsent(plugin,++generation)!=null)throw new IllegalStateException("duplicate live menu owner");}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign menu owner");}
     boolean hasOffers(){check();return !active.isEmpty()||!replacements.isEmpty();}
-    boolean enabled(String plugin){check();return enabled.contains(plugin);}
+    boolean enabled(String plugin){check();return enabled.containsKey(plugin);}
     private long handle(){if(handles>=0xffff_ffffL)throw new IllegalStateException("menu handle exhausted");return CalciteV1.Handle.make(5,++handles,0x400000).raw();}
     private boolean current(PreparedCohortService.Player p){var now=players.apply(p.id());return now!=null&&now.entity()==p.entity()&&now.selectorEntered()==p.selectorEntered()&&now.dimension().equals(p.dimension());}
     record Notice(String plugin,PreparedCohortService.Player player,long view,long key,int size,boolean interactive,LocalStockMenu.Event event,long snapshot){}
     private final class View implements LocalStockMenu.HeldOwner {
-        final String plugin;final PreparedCohortService.Player p;final long view,key;final int size;final boolean interactive;
+        final String plugin;final long epoch;final PreparedCohortService.Player p;final long view,key;final int size;final boolean interactive;
         LocalStockMenu menu;LocalStockMenu.Close retirement;boolean offered,opened;final boolean failed;final View replaces;
         View(String plugin,Draft d)throws IOException{
-            this.plugin=plugin;p=d.player;failed=d.failed;replaces=d.replacing;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;
+            this.plugin=plugin;epoch=enabled.get(plugin);p=d.player;failed=d.failed;replaces=d.replacing;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;
             menu=LocalStockMenu.memoryOwned(p.id(),p.selectorEntered(),d.title,d.slots,d.put,d.take,event->{
                 if(event.phase()==LocalStockMenu.Phase.OPENED)opened=true;
                 if(event.phase()==LocalStockMenu.Phase.CLOSED||event.phase()==LocalStockMenu.Phase.REJECTED){active.remove(p.id(),this);replacements.remove(p.id(),this);}
-                notify.accept(new Notice(plugin,p,view,key,size,interactive,event,handle()));
+                if(getAsBoolean())notify.accept(new Notice(plugin,p,view,key,size,interactive,event,handle()));
             },this);
         }
-        @Override public boolean getAsBoolean(){return enabled.contains(plugin);}
+        @Override public boolean getAsBoolean(){return Objects.equals(enabled.get(plugin),epoch);}
         @Override public boolean synchronous(){return true;}
         @Override public boolean replaces(LocalStockMenu prior){
             check();return replaces!=null&&replaces.menu==prior&&active.get(p.id())==replaces&&replacements.get(p.id())==this
@@ -83,7 +85,21 @@ final class CalciteV1VirtualMenus {
     void retire()throws IOException{
         check();for(var v:List.copyOf(active.values()))if(v.retirement!=null&&!v.retirement.close())throw new IOException("guest menu cursor return refused");
     }
-    void disable(String plugin){check();enabled.remove(plugin);}
+    /** All live interactive views close under their old exact instance before the cohort swaps.
+     * Pending drafts cannot become visible during this cut; old button screens become stale. */
+    boolean prepareReload(String plugin)throws IOException{
+        check();if(!enabled(plugin)||!retiring.add(plugin))return false;
+        for(var v:List.copyOf(replacements.values()))if(v.plugin.equals(plugin))v.menu.rejectBeforeOpen(false);
+        for(var v:active.values().stream().filter(v->v.plugin.equals(plugin)).sorted(Comparator.comparingLong(v->v.p.selectorJoined())).toList()){
+            if(!v.offered){v.menu.rejectBeforeOpen(false);continue;}
+            if(v.interactive&&(v.retirement==null||!v.retirement.close()))return false;
+        }
+        return true;
+    }
+    void finishReload(String plugin){check();retiring.remove(plugin);}
+    void disable(String plugin){check();enabled.remove(plugin);retiring.remove(plugin);
+        active.values().removeIf(v->v.plugin.equals(plugin));replacements.values().removeIf(v->v.plugin.equals(plugin));
+    }
     Stage stage(String plugin,CalciteV1PlayerView playerView,CalciteV1AdmissionView admission){check();return new Stage(plugin,playerView,admission);}
     private static final class Draft {
         PreparedCohortService.Player player;long handle,view,key,put,take,revision;String title;
@@ -98,7 +114,7 @@ final class CalciteV1VirtualMenus {
         private int failWrite(Draft d,int status){d.failed=true;return status;}
         Stage(String plugin,CalciteV1PlayerView players,CalciteV1AdmissionView admission){this.plugin=plugin;this.playerView=players;this.admission=admission;}
         private PreparedCohortService.Player player(long h){
-            if(playerView==null||admission==null||!enabled(plugin))return null;
+            if(playerView==null||admission==null||!enabled(plugin)||retiring.contains(plugin))return null;
             var p=playerView.session(CalciteV1.Scope.REGION.code(),h);
             if(p==null||p.departing()||!admission.owns(p))return null;
             var live=players.apply(p.identity().uuid());
@@ -153,7 +169,7 @@ final class CalciteV1VirtualMenus {
                     if(!fits(memory,a[2],a[3])||a[3]>65536)return failWrite(d,BAD_ARGUMENT);
                     try{Stack stack=null;if(a[3]!=0){var tag=readNetwork(Arrays.copyOfRange(memory,(int)a[2],(int)(a[2]+a[3])));
                         if(!(tag instanceof CompoundTag compound))return failWrite(d,BAD_ARGUMENT);var read=StockItemData.fromSavedPlay(compound);
-                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||!validMenuStack(read.stack()))return failWrite(d,BAD_ARGUMENT);stack=read.stack();
+                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||!calcite.game.StockVirtualMenuStack.valid(read.stack()))return failWrite(d,BAD_ARGUMENT);stack=read.stack();
                         if(!StockItemData.toSavedPlay(stack).equals(compound))return failWrite(d,CalciteV1.UNSUPPORTED);
                     }if(!reserve(a[3]))return failWrite(d,BUDGET);d.slots.set((int)a[1],stack);return 0;}
                     catch(IOException|IllegalArgumentException invalid){return failWrite(d,LAYOUT);}
@@ -164,7 +180,7 @@ final class CalciteV1VirtualMenus {
         boolean finish(boolean accept){
             if(ended)throw new IllegalStateException("menu stage retired");ended=true;
             if(!accept||drafts.isEmpty())return true;
-            if(!enabled(plugin))return false;
+            if(!enabled(plugin)||retiring.contains(plugin))return false;
             var opened=new LinkedHashMap<UUID,View>();var replacing=new LinkedHashMap<UUID,View>();var queued=new ArrayList<Draft>();
             try{
                 // Prepare all distinct held owners before any queue is changed. Failed writes
@@ -191,32 +207,6 @@ final class CalciteV1VirtualMenus {
     }
     static boolean namespace(long raw){var handle=new CalciteV1.Handle(raw);return handle.isKind(5)&&handle.generation()==0x400000;}
     static byte[] item(Stack s)throws IOException{return s==null?EMPTY:writeNetwork(StockItemData.toSavedPlay(s));}
-    /** The older scalar projection intentionally rejects bundle components. Admit only the
-     * already supported stock bundle tree, checking its bare scalar stack and every child;
-     * no other new component family or custom registry can pass this virtual-menu gate. */
-    private static boolean validMenuStack(Stack stack)throws calcite.wire.ProtocolException {
-        var items=calcite.wire.ScalarItemStacks.builtin();
-        return validMenuStack(stack,items,new calcite.game.BundleContents(items),0);
-    }
-    private static boolean validMenuStack(Stack stack,calcite.wire.ScalarItemStacks items,
-                                          calcite.game.BundleContents bundles,int depth)throws calcite.wire.ProtocolException {
-        if(depth>64)return false;
-        var bare=new ArrayList<calcite.wire.ScalarItemStacks.Change>();
-        boolean hasBundle=false;
-        for(var change:stack.patch()){
-            if(change.component()==calcite.wire.ScalarItemStacks.Component.BUNDLE_CONTENTS){
-                if(!bundles.isBundle(stack)||!(change.value() instanceof calcite.wire.ScalarItemStacks.BundleValue))return false;
-                hasBundle=true;
-            }else bare.add(change);
-        }
-        if(items.scalarLimitError(hasBundle?new Stack(stack.item(),stack.count(),bare):stack)!=null)return false;
-        if(!hasBundle)return true;
-        var nested=bundles.contents(stack);
-        var weight=bundles.contentWeight(nested);
-        if(weight.isEmpty()||weight.orElseThrow().compareTo(calcite.game.BundleContents.Weight.ONE)>0)return false;
-        for(var child:nested)if(!validMenuStack(child,items,bundles,depth+1))return false;
-        return true;
-    }
     private static int size(String name){if(name==null)return 0;if(name.equals("minecraft:hopper"))return 5;if(name.equals("minecraft:anvil"))return 3;
         for(int i=1;i<=6;i++)if(name.equals("minecraft:generic_9x"+i))return i*9;return 0;}
     private static String title(byte[] memory,long p,long n)throws IOException{

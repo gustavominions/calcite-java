@@ -121,6 +121,69 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         }
     }
 
+    /** A ready cut contains only locally admitted immutable candidates. No live service is
+     * lent during registration preparation; an unsuccessful candidate leaves the old guest live. */
+    record MenuReload(String id,long granted,long features,CalciteV1PluginRuntime.StockMenuFactory replacement,String from){}
+    private record StagedMenu(MenuReload request,Loaded old,Loaded next){}
+    Set<String> reloadMenus(List<MenuReload> ready,long tick)throws IOException{
+        idle();
+        if(!started||tickOpen||tick<now||virtualMenus==null)throw new IllegalStateException("invalid reload barrier");
+        now=tick;
+        var staged=new ArrayList<StagedMenu>();
+        var replaced=new java.util.LinkedHashSet<String>();
+        try{
+            // Exactly this list, never a second read of the producer queue during callbacks.
+            for(var request:ready){
+                var old=plugins.get(request.id());
+                if(old==null||!old.module().stockMenuProfile()||!old.plan().channels().isEmpty())continue;
+                CalciteV1ModuleSession candidate=null;
+                try{
+                    candidate=CalciteV1ModuleSession.open(request.id(),request.granted(),request.features(),request.replacement(),
+                            new CalciteV1EventRegistration.Binding(nextSubscription,Map.of(),channels),null);
+                    if(!candidate.stockMenuProfile())throw new IOException("replacement is not a stock menu profile");
+                    candidate.session().stageMenuLoad();
+                    var result=candidate.session().load(tick);
+                    if(result.status()<0)continue;
+                    var plan=candidate.session().registrations().orElseThrow();
+                    if(!plan.channels().isEmpty())continue;
+                    nextSubscription=plan.nextSubscription();
+                    staged.add(new StagedMenu(request,old,new Loaded(candidate,plan)));candidate=null;
+                }catch(IOException|RuntimeException failure){System.err.println("plugin "+request.id()+" reload refused: "+failure);}
+                finally{if(candidate!=null)candidate.close();}
+            }
+            // The native ready cut closes every arriving version's old interactive view
+            // before any candidate is made live. The old callback remains addressable here.
+            var due=new ArrayList<StagedMenu>();
+            for(var item:staged){
+                if(plugins.get(item.request().id())==item.old()&&virtualMenus.prepareReload(item.request().id()))
+                    due.add(item);
+            }
+            for(var item:due){
+                String id=item.request().id();
+                if(plugins.get(id)!=item.old())continue;
+                busy=true;
+                try{
+                    // Existing unload/close revokes all per-plugin transient services. No
+                    // queued post from that incarnation may be presented to its successor.
+                    try{item.old().endpoint().unload(tick);}
+                    catch(RuntimeException failure){System.err.println("plugin "+id+" reload unload failed: "+failure);}
+                    finally{item.old().close();}
+                    guestMail.forget(id);connectionPosts.forget(id);
+                    lateStateNotices.values().removeIf(late->late.owner()==item.old());
+                    item.next().endpoint().activateMenuLoad(services,virtualMenus,connectionPosts,guestMail);
+                    plugins.put(id,item.next());replaced.add(id);
+                    call(id,10,0,item.request().from().getBytes(java.nio.charset.StandardCharsets.UTF_8),tick);
+                }finally{busy=false;}
+            }
+            return Set.copyOf(replaced);
+        }finally{
+            for(var item:staged){
+                virtualMenus.finishReload(item.request().id());
+                if(!replaced.contains(item.request().id()))item.next().close();
+            }
+        }
+    }
+
     public List<Delivery> start(long tick) {
         idle();
         if (started || tick < now) throw new IllegalStateException("invalid start phase or decreasing tick");
