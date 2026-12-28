@@ -132,6 +132,7 @@ public final class LiveItemEntities {
         ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
+    public record NativeSnowballFluid(boolean wet,Vec3 velocity){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
     public record DryInside(Move move,LivingFall contact){}
@@ -257,6 +258,8 @@ public final class LiveItemEntities {
             snowballBlockHit(hit);
         }
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
+        default NativeSnowballFluid nativeSnowballFluid(UUID source,Vec3 at,Vec3 velocity,boolean wasWet,boolean first,
+                                                        boolean silent,WorldgenRandom.Legacy random){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
@@ -941,6 +944,7 @@ public final class LiveItemEntities {
             throw new IllegalStateException("bind native constructor receipts before loading");
         constructorReservations=Objects.requireNonNull(reservations);
         arrows.bindStationarySeeds(this::takeSelectedConstructor);
+        snowballs.bindSavedSplashSeeds(this::takeSelectedConstructor);
         orbs.bindSavedBodySeeds(this::takeSelectedConstructor,this::isolatedSavedOrbEscape);
         mobs.bindSavedAmbientSeeds(this::takeSelectedConstructor);
     }
@@ -3633,7 +3637,7 @@ public final class LiveItemEntities {
     }
     Optional<CoupledPickup> prepareCoupledHarvestPickup(UUID player,Vec3 feet,Aabb contact,int timestamp,String expected)throws IOException{
         check();
-        if(!expected.equals("minecraft:dirt")&&!expected.equals("minecraft:cobblestone"))
+        if(!expected.equals("minecraft:dirt")&&!calcite.world.DeclaredStockHarvest.supportedDrop(expected))
             throw new IOException("coupled live pickup outside supported harvest");
         if(items.size()!=1||columns.size()!=1||pendingTransfers||dirty.size()>1)return Optional.empty();
         var item=items.values().iterator().next();var column=columns.get(item.column());

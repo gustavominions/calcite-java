@@ -422,6 +422,16 @@ public final class SavedWorldStart implements AutoCloseable {
                 verify();presentation(false);
                 return world.players.prepareRecoveredCobblePlacement(before,data,selected,world.level.gameType());
             }
+            public PlayerSaveFiles.CoupledImages stageSurvivalHarvestPickup(DeclaredStockHarvest family)throws IOException{
+                verify();presentation(false);return world.players.prepareCoupledHarvestPickup(before,data,world.level.gameType(),family);
+            }
+            public int selectRecoveredHarvest(LoginConfigurationSession.VerifiedFinish finish,byte[] packet,
+                    calcite.game.AuthoritativeMovement.Snapshot motion,DeclaredStockHarvest family)throws IOException{
+                verifyAdmitted(finish);return PlayerSaveFiles.selectRecoveredHarvest(data,packet,motion,family);
+            }
+            public PlayerSaveFiles.CoupledImages stageRecoveredHarvestPlacement(int selected,DeclaredStockHarvest family)throws IOException{
+                verify();presentation(false);return world.players.prepareRecoveredHarvestPlacement(before,data,selected,world.level.gameType(),family);
+            }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
             public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{

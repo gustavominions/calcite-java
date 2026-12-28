@@ -20,7 +20,7 @@ public final class StockLocalRelativeMoveTcpTest {
     private static final LoginPackets.Profile A=new LoginPackets.Profile(new UUID(1802,104),"Alex",List.of()),
             B=new LoginPackets.Profile(new UUID(1802,105),"Steve",List.of());
     private static final String OVER="minecraft:overworld";
-    private static final Vec3 WALKED=new Vec3(2.25,64,1.75),BY=new Vec3(.1,0,-.2);
+    private static final Vec3 WALKED=new Vec3(2.25,64,1.75),BY=new Vec3(.1,0,-.2),UP=new Vec3(2.25,1,1.75),DOWN=new Vec3(-1.25,-1,-.75);
     private static final List<Vec3> REFUSED=List.of(new Vec3(32,0,0),new Vec3(0,1,0),new Vec3(3.25,0,-.25),
             new Vec3(6.25,0,-.25),new Vec3(Double.NaN,0,0),new Vec3(0,0,0));
     private static void check(boolean yes,String why){if(!yes)throw new AssertionError(why);}
@@ -28,7 +28,7 @@ public final class StockLocalRelativeMoveTcpTest {
     private static void raw(double a,double b,String why){eq(Double.doubleToRawLongBits(a),Double.doubleToRawLongBits(b),why);}
     private static void vec(Vec3 a,Vec3 b,String why){raw(a.x(),b.x(),why+" X");raw(a.y(),b.y(),why+" Y");raw(a.z(),b.z(),why+" Z");}
     private static String name(byte[] p)throws Exception{return PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(p).varInt());}
-    private static void prepare(Path root)throws Exception{
+    private static void prepare(Path root,boolean terrace)throws Exception{
         var dir=Files.createDirectories(root.resolve("dimensions/minecraft/overworld/region"));var states=VanillaWorldRegistries.v26_4_1().blockStates();
         int stone=states.decode(new StringTag("minecraft:stone"));var floor=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),0);
         for(int x=0;x<16;x++)for(int z=0;z<16;z++)floor.set(x,15,z,stone);
@@ -37,6 +37,7 @@ public final class StockLocalRelativeMoveTcpTest {
             var at=new ChunkPos(x,z);var doc=ChunkNbtDocument.createFull(at,-4).withSection(section);
             if(at.equals(new ChunkPos(0,0))){
                 var wall=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),0);wall.set(5,0,1,stone);
+                if(terrace)for(int px=4;px<=5;px++)for(int pz=3;pz<=4;pz++)wall.set(px,0,pz,stone);
                 doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,states,wall));
             }
             var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));f.put("block_entities",new ListTag(0,List.of()));
@@ -61,11 +62,12 @@ public final class StockLocalRelativeMoveTcpTest {
         }
     }
     public static void main(String[] args)throws Exception{
+        boolean terrace=Arrays.asList(args).contains("--terrace");
         String path=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(path==null){StandaloneSkip.missing("stock play assets");return;}
         Path assets=Path.of(path),tmp=Files.createTempDirectory("stock-relative-local-tcp");
         try{
-            Path world=tmp.resolve("world");StockWorldInitializer.createFlat(world,assets,42);prepare(world);
-            var target=exercise(world,assets,PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin")));
+            Path world=tmp.resolve("world");StockWorldInitializer.createFlat(world,assets,42);prepare(world,terrace);
+            var target=exercise(world,assets,PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin")),terrace);
             var saves=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC());
             var cold=calcite.runtime.SavedPlayerPosition.read(saves.load(A.id()).orElseThrow().data());
             eq(cold.dimension().orElseThrow(),OVER,"cold same world");var p=cold.position().orElseThrow();
@@ -74,9 +76,11 @@ public final class StockLocalRelativeMoveTcpTest {
             var other=SavedPlayerPosition.read(saves.load(B.id()).orElseThrow().data()).position().orElseThrow();
             eq(other,new SavedPlayerPosition.Position(8.5,64,1.5),"other peer unchanged cold");
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("actual encrypted stock relative move: flags511/zero rotation+wire delta rounded from current owner, nonzero known horizontal velocity, absolute ACK and cold pose, six dry/held/peer/bounds refusals plus pending ACK, other client isolated, no ticket/realm changes, two healthy saves");
+        System.out.println((terrace?"actual encrypted stock relative terrace up/down: ":"actual encrypted stock relative move: ")+" flags511/zero rotation+wire delta rounded from current owner, nonzero known horizontal velocity, absolute ACK and cold pose, unsupported air/fractional/held refusals plus pending ACK, other client isolated, no ticket/realm changes, two healthy saves");
     }
-    private static Vec3 exercise(Path root,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+    private static Vec3 exercise(Path root,Path assets,PinnedVanillaRegistrySnapshot registry,boolean terrace)throws Exception{
+        final var rejected=terrace?List.of(new Vec3(0,1,0),new Vec3(0,.5,0),new Vec3(0,-1,0)):REFUSED;
+        final Vec3 by=terrace?UP:BY;
         var rate=new TickRate();rate.setRate(40);
         var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
@@ -94,8 +98,9 @@ public final class StockLocalRelativeMoveTcpTest {
             public Optional<Vec3> stockRelativeMove(long now,PreparedCohortService.Player p){
                 if(!p.id().equals(A.id())||want.get()==asked.get())return Optional.empty();
                 int phase=want.get();check(p.dimension().equals(OVER)&&p.selectorEntered()>0,"current owner receipt");
-                if(phase==REFUSED.size()+1)before.set(p.motion());asked.set(phase);
-                return Optional.of(phase<=REFUSED.size()?REFUSED.get(phase-1):phase==REFUSED.size()+1?BY:new Vec3(.25,0,.25));
+                if(phase==rejected.size()+1||terrace&&phase==rejected.size()+3)before.set(p.motion());asked.set(phase);
+                return Optional.of(phase<=rejected.size()?rejected.get(phase-1):phase==rejected.size()+1?by:
+                        terrace&&phase==rejected.size()+3?DOWN:new Vec3(.25,0,.25));
             }
             public boolean continuePlaying(long now,List<PreparedCohortService.Player> players){
                 if(players.size()==2){
@@ -123,15 +128,15 @@ public final class StockLocalRelativeMoveTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->seen.get()!=null&&seen.get().loaded()&&!seen.get().awaitingTeleport()&&
                         seen.get().position().equals(WALKED)&&seen.get().physics().onGround()&&seen.get().knownMovement().x()!=0);
                 var oldPlacement=placement.get();
-                for(int i=1;i<=REFUSED.size();i++){
+                for(int i=1;i<=rejected.size();i++){
                     int phase=i;long at=tick.get();want.set(i);
                     SavedWorldTcpAdmissionTest.until(()->asked.get()==phase&&tick.get()>at+1);
                     eq(aw.positions.size(),1,"no refused wire "+phase);eq(seen.get().position(),WALKED,"refused position "+phase);
                 }
-                int accept=REFUSED.size()+1;want.set(accept);
+                int accept=rejected.size()+1;want.set(accept);
                 SavedWorldTcpAdmissionTest.until(()->asked.get()==accept&&aw.positions.size()==2&&seen.get().awaitingTeleport());
                 var start=before.get();check(start.knownMovement().x()!=0&&start.knownMovement().y()==0,"actual nonzero horizontal known movement");
-                target=new Vec3(start.position().x()+BY.x(),start.position().y()+BY.y(),start.position().z()+BY.z());
+                target=new Vec3(start.position().x()+by.x(),start.position().y()+by.y(),start.position().z()+by.z());
                 var wire=new Vec3(target.x()-start.position().x(),target.y()-start.position().y(),target.z()-start.position().z());
                 var pos=PlayJoinBootstrap.readPosition(aw.positions.get(1));
                 eq(pos.relativeFlags(),511,"all native Relative bits");vec(new Vec3(pos.x(),pos.y(),pos.z()),wire,"native current-minus-destination double");
@@ -149,7 +154,30 @@ public final class StockLocalRelativeMoveTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->asked.get()==accept+1&&tick.get()>at+1);
                 eq(aw.positions.size(),2,"pending teleport refusal");eq(seen.get().position(),target,"no second motion");
                 synchronized(a){a.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(pos.teleportId(),target.x(),target.y(),target.z(),30,12)));}
-                SavedWorldTcpAdmissionTest.until(()->!seen.get().awaitingTeleport()&&seen.get().position().equals(target));
+                Vec3 firstTarget=target;
+                SavedWorldTcpAdmissionTest.until(()->!seen.get().awaitingTeleport()&&seen.get().position().equals(firstTarget));
+                if(terrace){
+                    eq(firstTarget.y(),65.0,"real upper stone support");
+                    // Walk on the upper FULL stone terrace, then move down to a
+                    // different real ground column cell without stopping.
+                    var walkedUpper=new Vec3(firstTarget.x()+.15,firstTarget.y(),firstTarget.z()+.1);
+                    synchronized(a){SavedWorldTcpAdmissionTest.move(a,walkedUpper,30,12);}
+                    SavedWorldTcpAdmissionTest.until(()->seen.get().position().equals(walkedUpper)&&seen.get().physics().onGround()&&seen.get().knownMovement().x()!=0);
+                    want.set(accept+2);
+                    SavedWorldTcpAdmissionTest.until(()->asked.get()==accept+2&&aw.positions.size()==3&&seen.get().awaitingTeleport());
+                    var prior=before.get();
+                    target=new Vec3(prior.position().x()+DOWN.x(),prior.position().y()+DOWN.y(),prior.position().z()+DOWN.z());
+                    var down=PlayJoinBootstrap.readPosition(aw.positions.get(2));
+                    var relative=new Vec3(target.x()-prior.position().x(),target.y()-prior.position().y(),target.z()-prior.position().z());
+                    eq(down.relativeFlags(),511,"native down flags");vec(new Vec3(down.x(),down.y(),down.z()),relative,"native down wire");
+                    vec(new Vec3(down.dx(),down.dy(),down.dz()),new Vec3(0,0,0),"native down zero delta");
+                    var kept=AuthoritativeMovement.rotateDelta(prior.knownMovement(),prior.facing(),prior.facing());
+                    vec(seen.get().physics().velocity(),new Vec3(kept.x()+0,(kept.y()+0)*0.0,kept.z()+0),"native down retained velocity");
+                    vec(seen.get().position(),target,"native down absolute position");eq(target.y(),64.0,"actual lower stone support");
+                    Vec3 last=target;
+                    synchronized(a){a.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(down.teleportId(),last.x(),last.y(),last.z(),30,12)));}
+                    SavedWorldTcpAdmissionTest.until(()->!seen.get().awaitingTeleport()&&seen.get().position().equals(last));
+                }
                 eq(bw.positions.size(),1,"other peer no self-relative packet");eq(aw.forget,0,"same view");eq(bw.forget,0,"other peer view");
                 eq(aw.respawn,0,"no realm change");eq(bw.respawn,0,"other realm unchanged");eq(aw.chunks.size(),49,"no new FULL view");
                 eq(placement.get().tickets(),oldPlacement.tickets(),"same exact ticket graph");

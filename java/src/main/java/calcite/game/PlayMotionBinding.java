@@ -140,9 +140,11 @@ public final class PlayMotionBinding {
      * the non-gliding server Y and on-ground state. */
     public Teleport localRelativeGround(Vec3 wireDelta){
         var before=controller.snapshot();
+        double toY=before.position().y()+wireDelta.y();
         if(!before.loaded()||before.awaitingTeleport()||!before.physics().onGround()
                 ||before.knownMovement().y()!=0||before.profile().body().gliding()||before.floatingTicks()!=0
-                ||wireDelta.y()!=0||!Double.isFinite(wireDelta.x())||!Double.isFinite(wireDelta.z()))
+                ||!Double.isFinite(toY)||toY<-20_000_000||toY>=20_000_000||toY!=Math.floor(toY)
+                ||!Double.isFinite(wireDelta.x())||!Double.isFinite(wireDelta.z()))
             throw new IllegalStateException("local relative ground owner unavailable");
         var correction=controller.teleportRelative(wireDelta,new Angles(0F,0F),511);
         var p=controller.snapshot().physics();var v=p.velocity();

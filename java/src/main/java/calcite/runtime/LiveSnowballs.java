@@ -38,7 +38,7 @@ final class LiveSnowballs {
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age;
-        boolean inWater,leftOwner,shot;
+        boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
@@ -69,6 +69,7 @@ final class LiveSnowballs {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private java.util.function.IntToLongFunction bodySeeds;
+    private java.util.function.IntFunction<java.util.OptionalLong> savedSplashSeeds;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
@@ -89,9 +90,26 @@ final class LiveSnowballs {
         if(bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("snowball body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
     }
-    Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+    void bindSavedSplashSeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
+        if(savedSplashSeeds!=null||!balls.isEmpty()||bodySeeds!=null)throw new IllegalStateException("snowball saved source already in use");
+        savedSplashSeeds=Objects.requireNonNull(seeds);
     }
+    Optional<Legacy.State> bodyRandomState(UUID uuid){
+        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null||ball.privateSplashSeed&&!ball.nativeFluidCandidate?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+    }
+    private static final Set<String> SPLASH_FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","Item","HasBeenShot","LeftOwner",
+            "NoGravity","Silent","fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
+    private static boolean canonicalSavedSplash(CompoundTag root,Stack stack)throws IOException{
+        var f=root.children();
+        if(!SPLASH_FIELDS.containsAll(f.keySet())||!new ByteTag((byte)1).equals(f.get("HasBeenShot"))||
+                !f.get("Item").equals(StockItemData.toSavedPlay(stack))||stack.count()!=1||!stack.patch().isEmpty()||
+                LiveItemEntities.strictSavedVector(f.get("Pos"))==null||LiveItemEntities.strictSavedVector(f.get("Motion"))==null)return false;
+        for(String flag:List.of("LeftOwner","NoGravity","Silent"))if(f.containsKey(flag)&&!new ByteTag((byte)1).equals(f.get(flag)))return false;
+        return savedDefault(f,"fall_distance",new DoubleTag(0))&&savedDefault(f,"Fire",new ShortTag((short)0))
+                &&savedDefault(f,"Air",new ShortTag((short)300))&&savedDefault(f,"OnGround",new ByteTag((byte)0))
+                &&savedDefault(f,"Invulnerable",new ByteTag((byte)0))&&savedDefault(f,"PortalCooldown",new IntTag(0));
+    }
+    private static boolean savedDefault(Map<String,Tag> fields,String key,Tag value){return !fields.containsKey(key)||value.equals(fields.get(key));}
     private Legacy madeBody(int id){
         return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));
     }
@@ -106,9 +124,15 @@ final class LiveSnowballs {
         if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:snowball")||pos==null||vel==null
                 ||rotation==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();if(id<0||balls.containsKey(uuid))throw new IOException("duplicate snowball identity");
-        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body); // load replaces the constructor UUID
+        var body=madeBody(id);
+        boolean splash=canonicalSavedSplash(root,stack),selected=false;
+        if(body==null&&splash&&savedSplashSeeds!=null){
+            var seed=savedSplashSeeds.apply(id);if(seed.isPresent()){body=new Legacy(seed.getAsLong());selected=true;}
+        }
+        if(body!=null)ResidentBodyRandom.uuid(body); // load replaces the constructor UUID
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel,body);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
+        ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
         balls.put(uuid,ball);cachedViews=null;return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
@@ -168,7 +192,7 @@ final class LiveSnowballs {
             if(ball.age==0){
                 // ThrowableProjectile handles bubble columns in its constructor box before gravity.
                 double up=world.snowballBubbleY(ball.pos,ball.pos,previous.y(),true);
-                if(up!=previous.y())previous=new Vec3(previous.x(),up,previous.z());
+                if(up!=previous.y()){previous=new Vec3(previous.x(),up,previous.z());ball.nativeFluidCandidate=false;}
             }
             var v=new Vec3(previous.x()*inertia,(previous.y()-(ball.noGravity?0:.03))*inertia,previous.z()*inertia);
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());
@@ -202,7 +226,7 @@ final class LiveSnowballs {
                 // Native Projectile.tick is reached even where a later
                 // hit callback cancels. That temporary native hit pose
                 // is not represented by this Java cancellation path.
-                ball.shot=true;
+                ball.shot=true;ball.nativeFluidCandidate=false;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)){impact(ball,from,gameTime);continue;}
@@ -212,10 +236,14 @@ final class LiveSnowballs {
             ball.pos=end;
             double pushed=world.snowballBubbleY(old,end,v.y(),false);
             ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());
+            if(pushed!=v.y())ball.nativeFluidCandidate=false;
             // Native Thrown.go precedes tick_end; shoot starts at the
             // actual accepted endpoint, before the base fluid read.
             firstShot(ball);
-            ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;
+            var immersed=ball.nativeFluidCandidate?world.nativeSnowballFluid(ball.uuid,ball.pos,ball.velocity,ball.inWater,ball.age==1,
+                    EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
+            if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();}
+            else{ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
             ball.yaw=turn(ball.yaw,ResidentRotation.direction(v.x(),v.z()));

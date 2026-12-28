@@ -668,7 +668,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             int holderLevel=graph.loadingLevel(key);
             boolean confirmed=holderLevel<=ChunkDistanceManager.ENTITY_LEVEL?entityList.containsKey(key):
                     holderLevel>ChunkDistanceManager.BLOCK_LEVEL||hasBlockBody(key);
-            result.add(new StockPlayerWaves.Candidate(at,d,holderLevel,graph.queuedPlayerLevel(key),chunks.readyOrder(at),confirmed));
+            result.add(new StockPlayerWaves.Candidate(at,d,holderLevel,graph.queuedPlayerLevel(key),chunks.readyOrder(at),confirmed,chunks.returningFull(at)));
         }
         return result;
     }

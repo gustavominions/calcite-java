@@ -62,6 +62,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
     record ItemBounce(java.util.UUID source,Vec3 feet) implements BodyPost {}
     private java.util.function.Consumer<GroundLanding> groundPost;
+    private java.util.function.Consumer<ResidentIdleAmbient.Sound> projectileSplashSound;
+    void nativeProjectileSplashSound(java.util.function.Consumer<ResidentIdleAmbient.Sound> sink){projectileSplashSound=Objects.requireNonNull(sink);}
     private java.util.function.Predicate<Vec3> slimeEventReceiver;
     void nativeSlimeReceiver(java.util.function.Predicate<Vec3> witness){slimeEventReceiver=Objects.requireNonNull(witness);}
     private java.util.function.Consumer<ProjectileShoot> projectilePost;
@@ -91,6 +93,67 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!baseBodyReads(fluids,feet,width,height,0,false))return;
         plan.append(fluids);
         if(level.acceptResidentReads(plan))bodyReceipts.addLast(new ProjectileShoot(owner,feet));
+    }
+    /** Source-native snowball endpoint base fluid query on a canonical
+     * seeded ownerless saved projectile. The same live fluid owner resolves
+     * actual immersion and current; its real ordered reads are captured
+     * before the splash dispatcher asks the surrounding FULL chunks. */
+    @Override public LiveItemEntities.NativeSnowballFluid nativeSnowballFluid(java.util.UUID source,Vec3 at,Vec3 velocity,boolean wasWet,
+            boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random){
+        if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
+                ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
+        var body=box(at);var plan=residentReadPlan();
+        var reads=new OrdinaryProjectileFluidReads(delegate,plan);
+        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double).2125F,floor(at.z())));
+        if(!reads.valid||fluid.lavaDepth()>0)return null;
+        boolean wet=fluid.waterDepth()>0,splash=wet&&!wasWet&&!first;
+        if(splash){
+            if(!noSlimeReceivers(at)&&(slimeEventReceiver==null||!slimeEventReceiver.test(at)))return null;
+            eventNowReads(plan,at);
+        }
+        if(!level.acceptResidentReads(plan))return null;
+        if(splash){
+            // Body.splash_draws_by: the pitch and client-local splash/bubble
+            // draws run even when the ordinary saved body is Silent.
+            float volume=Math.min(1F,(float)Math.sqrt(velocity.x()*velocity.x()*(double).2F+
+                    velocity.y()*velocity.y()+velocity.z()*velocity.z()*(double).2F)*.2F);
+            float pitch=1F+(random.nextFloat()-random.nextFloat())*.4F;
+            int count=(int)Math.ceil((double)(1F+.25F*20F));
+            for(int i=0;i<count*5;i++)random.nextDouble();
+            if(!silent)projectileSplashSound.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                    "minecraft:entity.generic.splash",calcite.wire.PlaySoundPackets.Source.NEUTRAL,volume,0),at,pitch));
+            bodyReceipts.addLast(new GroundLanding(source,at,-1,.25F,"minecraft:splash"));
+        }
+        // Body.update_fluids_pushed sums its actual water impulse after
+        // the splash; the next snowball own move consumes the observed wet flag.
+        var pushed=wet?fluid.waterCurrent().push(.014,false,velocity):velocity;
+        return new LiveItemEntities.NativeSnowballFluid(wet,pushed);
+    }
+    private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
+    private final class OrdinaryProjectileFluidReads implements calcite.game.FluidCurrents.Blocks{
+        final LiveFluidCurrents delegate;final NativeResidentChunkReads.Plan plan;boolean valid=true;
+        OrdinaryProjectileFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this.delegate=delegate;this.plan=plan;}
+        public int state(BlockPos pos){
+            var state=level.block(pos);
+            if(state.isEmpty()){valid=false;return 0;}
+            int value=state.getAsInt();
+            if(value!=0&&value!=SOURCE_WATER&&!inertEscapeCube(value))valid=false;
+            plan.load(pos);return value;
+        }
+        public boolean loaded(int x,int z,int y){
+            boolean there=level.fullResidencyOrder(new ChunkPos(x,z))!=0&&delegate.loaded(x,z,y);
+            if(there)plan.peek(new BlockPos(x<<4,y,z<<4));else valid=false;
+            return there;
+        }
+        public boolean hasFluidSections(int x,int z,int y0,int y1){return delegate.hasFluidSections(x,z,y0,y1);}
+        public int emptyFluid(){return delegate.emptyFluid();}
+        public calcite.game.FlowingFluid.Liquid fluid(int state){return delegate.fluid(state);}
+        public boolean water(int fluid){return delegate.water(fluid);}
+        public boolean lava(int fluid){return delegate.lava(fluid);}
+        public boolean swimmable(int fluid){return delegate.swimmable(fluid);}
+        public boolean fluidFlowBlocker(int state){return delegate.fluidFlowBlocker(state);}
+        public boolean ice(int state){return delegate.ice(state);}
+        public boolean sturdy(int state,BlockPos pos,calcite.game.FlowingFluid.Direction face){return delegate.sturdy(state,pos,face);}
     }
     /** This is a genuine small-item restitution result, not a guessed
      * bounce from a positive later velocity. Native Body.emit_moved

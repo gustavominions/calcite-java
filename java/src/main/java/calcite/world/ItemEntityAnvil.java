@@ -243,7 +243,7 @@ public final class ItemEntityAnvil {
         if(!named.name().isEmpty()||!(named.tag() instanceof CompoundTag live))throw new IOException("invalid coupled live pickup body");
         var a=old.children();var b=live.children();var uuid=calcite.game.EntityUuids.read(a.get("UUID"));
         if(!(a.get("Item") instanceof CompoundTag saved)||!(saved.children().get("id") instanceof StringTag key)||
-                !key.value().equals("minecraft:dirt")&&!key.value().equals("minecraft:cobblestone"))
+                !key.value().equals("minecraft:dirt")&&!DeclaredStockHarvest.supportedDrop(key.value()))
             throw new IOException("coupled pickup item is not the supported ordinary harvest");
         String name=key.value();
         var item=StockItemData.toSavedPlay(new calcite.wire.ScalarItemStacks.Stack(StockItemData.id(name),1,List.of()));

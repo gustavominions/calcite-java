@@ -100,6 +100,7 @@ public final class DeclaredPreviewClient {
     public interface StoneMiningReceipt extends DirtBreakReceipt {
         int wornDamage();
         default boolean toolBroken(){return false;}
+        default DeclaredStockHarvest harvest(){return DeclaredStockHarvest.STONE;}
     }
     public interface DirtPickupReceipt extends DirtBreakReceipt {
         boolean faultExpected();
@@ -186,6 +187,7 @@ public final class DeclaredPreviewClient {
                                         throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
                                 }else if(digging!=null){
                                     boolean pickup=digging instanceof DirtPickupReceipt,stoneMining=digging instanceof StoneMiningReceipt;
+                                    var family=stoneMining?((StoneMiningReceipt)digging).harvest():null;
                                     var custom=pickup?new calcite.game.BlockPos(1,79,1):new calcite.game.BlockPos(15,79,2);
                                     var dirt=pickup?new calcite.game.BlockPos(4,80,3):new calcite.game.BlockPos(16,80,2);
                                     client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,custom.pack(),1,61)));
@@ -204,7 +206,7 @@ public final class DeclaredPreviewClient {
                                     // A burst of packet tick ends cannot accelerate the actual owner clock.
                                     for(int k=0;k<20;k++)client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                     Thread.sleep(120);digging.beforeMiningTime();
-                                    Thread.sleep(stoneMining?1500:800);
+                                    Thread.sleep(family==DeclaredStockHarvest.DEEPSLATE?2600:stoneMining?1500:800);
                                     client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                     boolean delta=false,metadata=false,acknowledged=false,worn=!stoneMining;
                                     boolean expectBreak=stoneMining&&((StoneMiningReceipt)digging).toolBroken(),breakEvent=!expectBreak;
@@ -223,7 +225,7 @@ public final class DeclaredPreviewClient {
                                             if(r.varInt()==entity){
                                                 if(r.u8()!=8||r.varInt()!=7)throw new AssertionError("wrong loose item metadata");
                                                 var stack=ScalarItemStacks.builtin().stockMapCodec().read(r);
-                                                if(stack==null||stack.item()!=StockItemData.id(stoneMining?"minecraft:cobblestone":"minecraft:dirt")||stack.count()!=1||r.u8()!=255)
+                                                if(stack==null||stack.item()!=StockItemData.id(stoneMining?family.item():"minecraft:dirt")||stack.count()!=1||r.u8()!=255)
                                                     throw new AssertionError("wrong actual dirt drop stack");
                                                 metadata=true;
                                             }
@@ -268,11 +270,11 @@ public final class DeclaredPreviewClient {
                                             }else if(kind.equals("container_set_content")){
                                                 var content=PlayContainerPackets.readContent(response,ScalarItemStacks.builtin().stockMapCodec());
                                                 int harvestCount=content.slots().stream().filter(Objects::nonNull)
-                                                        .filter(stack->stack.item()==StockItemData.id(stoneMining?"minecraft:cobblestone":"minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
+                                                        .filter(stack->stack.item()==StockItemData.id(stoneMining?family.item():"minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
                                                 if(harvestCount!=1||!take)throw new AssertionError("pickup menu differs or arrived before take");
                                                 if(stoneMining)for(int slot=36;slot<=44;slot++){
                                                     var value=content.slots().get(slot);
-                                                    if(value!=null&&value.item()==StockItemData.id("minecraft:cobblestone"))recoveredSlot=slot-36;
+                                                    if(value!=null&&value.item()==StockItemData.id(family.item()))recoveredSlot=slot-36;
                                                 }
                                                 inventoryAfter=true;
                                             }else if(kind.equals("remove_entities")){
@@ -287,7 +289,7 @@ public final class DeclaredPreviewClient {
                                             var clicked=new calcite.game.BlockPos(5,79,3);var target=clicked.offset(0,1,0);
                                             client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,clicked.pack(),1,.5f,1,.5f,false,false,64)));
                                             boolean empty=false,block=false,confirmed=false;
-                                            int cobble=VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:cobblestone"));
+                                            int cobble=family.placedState();
                                             for(int k=0;k<128&&!confirmed;k++){
                                                 var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
                                                 if(kind.equals("container_set_slot")){

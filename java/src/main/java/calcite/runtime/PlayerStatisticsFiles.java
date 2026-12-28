@@ -103,7 +103,7 @@ public final class PlayerStatisticsFiles {
                 !java.util.Arrays.equals(mined.after(),nextBlockStatistic(player,mined.before(),"minecraft:mined",block)))
             throw new IOException("coupled mined statistic is not exact supported ordinary harvest");
     }
-    private static byte[] nextWoodPickaxeMine(UUID player,byte[] before,boolean broken)throws IOException{
+    private static byte[] nextWoodPickaxeMine(UUID player,byte[] before,boolean broken,calcite.world.DeclaredStockHarvest family)throws IOException{
         String json=new String(before,StandardCharsets.UTF_8);checkedSnapshot(player,json);
         var loaded=PlayerStatistics.decode(json,player+".json",false).stats();
         // Calx apply_wear -> apply_mining -> playerDestroy.
@@ -113,16 +113,16 @@ public final class PlayerStatisticsFiles {
             loaded.award("minecraft:broken","minecraft:wooden_pickaxe",1);
         }
         if(loaded.value("minecraft:used","minecraft:wooden_pickaxe")==Integer.MAX_VALUE||
-                loaded.value("minecraft:mined","minecraft:stone")==Integer.MAX_VALUE)throw new IOException("coupled tool statistics saturated");
+                loaded.value("minecraft:mined",family.source())==Integer.MAX_VALUE)throw new IOException("coupled tool statistics saturated");
         loaded.award("minecraft:used","minecraft:wooden_pickaxe",1);
-        loaded.award("minecraft:mined","minecraft:stone",1);
+        loaded.award("minecraft:mined",family.source(),1);
         return checkedSnapshot(player,loaded.saveJson()).bytes();
     }
     public synchronized CoupledMined prepareCoupledWoodPickaxeMine(UUID player,boolean broken)throws IOException{
-        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextWoodPickaxeMine(player,before,broken));
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextWoodPickaxeMine(player,before,broken,calcite.world.DeclaredStockHarvest.STONE));
     }
     public static void validateCoupledWoodPickaxeMine(UUID player,CoupledMined stats,boolean broken)throws IOException{
-        if(!java.util.Arrays.equals(stats.after(),nextWoodPickaxeMine(player,stats.before(),broken)))
+        if(!java.util.Arrays.equals(stats.after(),nextWoodPickaxeMine(player,stats.before(),broken,calcite.world.DeclaredStockHarvest.STONE)))
             throw new IOException("coupled wooden pickaxe native statistics differ");
     }
     public synchronized CoupledMined prepareCoupledPickedCobble(UUID player)throws IOException{
@@ -139,6 +139,20 @@ public final class PlayerStatisticsFiles {
     public static void validateCoupledUsedCobble(UUID player,CoupledMined used)throws IOException{
         if(!java.util.Arrays.equals(used.after(),nextBlockStatistic(player,used.before(),"minecraft:used","minecraft:cobblestone")))
             throw new IOException("coupled used statistic is not one cobblestone placement");
+    }
+    public synchronized CoupledMined prepareCoupledHarvestMine(UUID player,boolean broken,calcite.world.DeclaredStockHarvest family)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextWoodPickaxeMine(player,before,broken,family));
+    }
+    public static void validateCoupledHarvestMine(UUID player,CoupledMined stats,boolean broken,calcite.world.DeclaredStockHarvest family)throws IOException{
+        if(!java.util.Arrays.equals(stats.after(),nextWoodPickaxeMine(player,stats.before(),broken,family)))
+            throw new IOException("coupled typed harvest mining statistics differ");
+    }
+    public synchronized CoupledMined prepareCoupledHarvestItem(UUID player,calcite.world.DeclaredStockHarvest family,boolean placing)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextBlockStatistic(player,before,placing?"minecraft:used":"minecraft:picked_up",family.item()));
+    }
+    public static void validateCoupledHarvestItem(UUID player,CoupledMined stats,calcite.world.DeclaredStockHarvest family,boolean placing)throws IOException{
+        if(!java.util.Arrays.equals(stats.after(),nextBlockStatistic(player,stats.before(),placing?"minecraft:used":"minecraft:picked_up",family.item())))
+            throw new IOException("coupled typed harvest item statistics differ");
     }
     public enum MinedPhase { BEFORE, AFTER }
     public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{

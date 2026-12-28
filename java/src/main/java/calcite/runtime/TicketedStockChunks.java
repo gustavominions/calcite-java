@@ -283,6 +283,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         long readyOrder;
         long inhabitedDelta;
         boolean beenFull;
+        boolean returningFull;
         Boolean generated = false;
         SavedChunkFeed.LoadedChunk editable;
         boolean pinned;
@@ -1109,6 +1110,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();var current=sendable(position);return current==null?0:current.readyOrder;
     }
 
+    boolean returningFull(ChunkPos position){
+        check();var current=sendable(position);return current!=null&&current.returningFull;
+    }
+
     @Override public Optional<ChunkPacket> ready(ChunkPos position){
         check();var current=sendable(position);
         return current==null?Optional.empty():Optional.of(current.full.packet());
@@ -1593,6 +1598,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(stockReadyTape.mode()==ReplayInputTape.Mode.REPLAY)stockReadyTape.acceptStockReady(receipt);
             else stockReadyTape.stockReady(receipt);
         }
+        current.returningFull=current.beenFull;
         current.readyOrder=++lastReadyOrder;
         current.halo=Map.of();current.missingHalo=Set.of();current.haloNeedsRead=false;
         becameFull.accept(at);

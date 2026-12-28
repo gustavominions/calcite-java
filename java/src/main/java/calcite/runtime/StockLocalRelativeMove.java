@@ -19,7 +19,7 @@ final class StockLocalRelativeMove {
 
     static Optional<Vec3> prepare(AuthoritativeMovement.Snapshot s,Vec3 by,ChunkPos sent,
                                  TicketedStockLevel level,BlockRaycast.Border border,Predicate<Aabb> peers){
-        if(by==null||!finite(by)||by.y()!=0||!s.loaded()||s.awaitingTeleport()||s.floating()||s.floatingTicks()!=0
+        if(by==null||!finite(by)||!s.loaded()||s.awaitingTeleport()||s.floating()||s.floatingTicks()!=0
                 ||!s.physics().onGround()||!finite(s.knownMovement())||s.knownMovement().y()!=0
                 ||!s.profile().posture().equals(AuthoritativeMovement.Posture.ON_FOOT))return Optional.empty();
         var p=s.profile();var b=p.body();
@@ -33,7 +33,7 @@ final class StockLocalRelativeMove {
         // owner, and perform_teleport subtracts that owner again for its
         // packet. Do not use the requested raw double for the wire.
         var there=new Vec3(here.x()+by.x(),here.y()+by.y(),here.z()+by.z());
-        if(!finite(there)||there.equals(here)||there.x()<-30_000_000||there.x()>=30_000_000
+        if(!finite(there)||there.y()!=Math.floor(there.y())||there.equals(here)||there.x()<-30_000_000||there.x()>=30_000_000
                 ||there.z()<-30_000_000||there.z()>=30_000_000||there.y()<-20_000_000||there.y()>=20_000_000)return Optional.empty();
         var end=b.pose().box(there,b.scale());
         if(!ordinaryGround(level,sent,s.box(),border)||!ordinaryGround(level,sent,end,border)||!peers.test(end))return Optional.empty();

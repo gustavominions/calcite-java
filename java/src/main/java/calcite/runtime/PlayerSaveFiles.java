@@ -427,7 +427,7 @@ public final class PlayerSaveFiles {
         if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
             throw new IOException("coupled dirt pickup requires current Survival mode");
         var inventory=new StockPlayInventoryOwner(old,selected,()->true);
-        if(!item.equals("minecraft:dirt")&&!item.equals("minecraft:cobblestone"))throw new IOException("unsupported coupled harvest pickup");
+        if(!item.equals("minecraft:dirt")&&!calcite.world.DeclaredStockHarvest.supportedDrop(item))throw new IOException("unsupported coupled harvest pickup");
         var stack=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id(item),1,List.of());
         if(LiveItemEntities.insertPickup(inventory.inventory(),selected,stack)!=0)
             throw new IOException("coupled dirt pickup has no destination");
@@ -438,6 +438,10 @@ public final class PlayerSaveFiles {
     }
     public synchronized CoupledImages prepareCoupledCobblePickup(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
         return prepareCoupledImages(source,coupledHarvestPickup(old,defaultMode,"minecraft:cobblestone"));
+    }
+    public synchronized CoupledImages prepareCoupledHarvestPickup(CheckpointSource source,CompoundTag old,int defaultMode,
+            calcite.world.DeclaredStockHarvest family)throws IOException{
+        return prepareCoupledImages(source,coupledHarvestPickup(old,defaultMode,Objects.requireNonNull(family).item()));
     }
     public synchronized void validateCoupledDirtPickup(CoupledImages images,int defaultMode)throws IOException{
         validateCoupledHarvestPickup(images,defaultMode,"minecraft:dirt");
@@ -451,8 +455,8 @@ public final class PlayerSaveFiles {
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("coupled player pickup differs from exact ordinary insertion");
     }
-    private static int recoveredCobbleSlot(StockPlayInventoryOwner inventory)throws IOException{
-        int id=calcite.world.StockItemData.id("minecraft:cobblestone"),found=-1;
+    private static int recoveredHarvestSlot(StockPlayInventoryOwner inventory,calcite.world.DeclaredStockHarvest family)throws IOException{
+        int id=calcite.world.StockItemData.id(family.item()),found=-1;
         var snapshot=inventory.inventory().snapshot(inventory.selected());
         for(var row:snapshot.items())if(row.stack().item()==id){
             if(found>=0||row.slot()<0||row.slot()>8||row.stack().count()!=1||!row.stack().patch().isEmpty())
@@ -467,21 +471,25 @@ public final class PlayerSaveFiles {
      * cobblestone and the current authenticated loaded motion. No generic
      * selection or persisted state is changed by this tentative receipt. */
     public static int selectRecoveredCobble(CompoundTag old,byte[] packet,calcite.game.AuthoritativeMovement.Snapshot motion)throws IOException{
+        return selectRecoveredHarvest(old,packet,motion,calcite.world.DeclaredStockHarvest.STONE);
+    }
+    public static int selectRecoveredHarvest(CompoundTag old,byte[] packet,calcite.game.AuthoritativeMovement.Snapshot motion,
+            calcite.world.DeclaredStockHarvest family)throws IOException{
         var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));int selected=slot==null?0:slot.intValue();
         if(selected<0||selected>8||!motion.loaded()||motion.awaitingTeleport())throw new IOException("recovered cobble selection lacks loaded owner");
-        var inventory=new StockPlayInventoryOwner(old,selected,()->true);int wanted=recoveredCobbleSlot(inventory);
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);int wanted=recoveredHarvestSlot(inventory,family);
         if(!(calcite.wire.PlayHeldInputPackets.read(packet) instanceof calcite.wire.PlayHeldInputPackets.Carried carried)||carried.slot()!=wanted)
             throw new IOException("recovered cobble selection may only select its exact hotbar slot");
         inventory.select(packet,motion,(prior,requested)->requested==wanted,null,ignored->{});
         if(inventory.selected()!=wanted)throw new IOException("recovered cobble native selection refused");
         return wanted;
     }
-    private CompoundTag recoveredCobblePlacement(CompoundTag old,int selected,int defaultMode)throws IOException{
+    private CompoundTag recoveredHarvestPlacement(CompoundTag old,int selected,int defaultMode,calcite.world.DeclaredStockHarvest family)throws IOException{
         var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
         if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
             throw new IOException("recovered cobble placement requires current Survival slot");
         var inventory=new StockPlayInventoryOwner(old,selected,()->true);
-        if(recoveredCobbleSlot(inventory)!=selected||!inventory.consumeHeld(inventory.held()))
+        if(recoveredHarvestSlot(inventory,family)!=selected||!inventory.consumeHeld(inventory.held()))
             throw new IOException("recovered cobblestone was not consumed exactly once");
         var changed=stockInventory.write(old,inventory.inventory(),selected);
         var fields=new java.util.LinkedHashMap<>(changed.children());
@@ -489,15 +497,22 @@ public final class PlayerSaveFiles {
         return new CompoundTag(fields);
     }
     public synchronized CoupledImages prepareRecoveredCobblePlacement(CheckpointSource source,CompoundTag old,int selected,int defaultMode)throws IOException{
-        return prepareCoupledImages(source,recoveredCobblePlacement(old,selected,defaultMode));
+        return prepareRecoveredHarvestPlacement(source,old,selected,defaultMode,calcite.world.DeclaredStockHarvest.STONE);
+    }
+    public synchronized CoupledImages prepareRecoveredHarvestPlacement(CheckpointSource source,CompoundTag old,int selected,int defaultMode,
+            calcite.world.DeclaredStockHarvest family)throws IOException{
+        return prepareCoupledImages(source,recoveredHarvestPlacement(old,selected,defaultMode,Objects.requireNonNull(family)));
     }
     public synchronized void validateRecoveredCobblePlacement(CoupledImages images,int defaultMode)throws IOException{
+        validateRecoveredHarvestPlacement(images,defaultMode,calcite.world.DeclaredStockHarvest.STONE);
+    }
+    public synchronized void validateRecoveredHarvestPlacement(CoupledImages images,int defaultMode,calcite.world.DeclaredStockHarvest family)throws IOException{
         var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
         var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
         requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
         var slot=SavedPlayerPosition.number(after.children().get("SelectedItemSlot"));
         if(slot==null)throw new IOException("recovered cobble placement selected slot missing");
-        var expected=recoveredCobblePlacement(before,slot.intValue(),defaultMode);
+        var expected=recoveredHarvestPlacement(before,slot.intValue(),defaultMode,family);
         if(!old.name().equals(next.name())||!expected.equals(after)||
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("recovered cobble placement inventory differs from exact selection/consumption");
