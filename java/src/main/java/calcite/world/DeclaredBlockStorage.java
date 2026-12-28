@@ -41,7 +41,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         snapshot=lease.snapshot();registry=snapshot.facts().registry();
         stockStates=VanillaWorldRegistries.v26_4_1().blockStates().size();
         stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
-        verifyPassive(snapshot);epochMarker=marker(snapshot);bindMarker(root,epochMarker);
+        verifyPassive(snapshot);DeclaredCoupledIntent.refusePending(root);epochMarker=marker(snapshot);bindMarker(root,epochMarker);
     }
     static boolean markerPresent(Path root){return !Files.notExists(root.resolve(MARKER),NOFOLLOW_LINKS);}
     private static MessageDigest sha(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}}
@@ -97,6 +97,12 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         var snapshot=lease.snapshot();verifyPassive(snapshot);
         var found=readMarker(root);
         if(found!=null&&!Arrays.equals(found,marker(snapshot)))throw new IOException("declared block startup epoch differs from saved physical owner");
+    }
+    static void abortUnpublishedSurvival(Path root,Path region,Path playerFolder,
+            CalciteV1Registry.BlockLease lease)throws IOException{
+        checkStartupEpoch(root,lease);
+        if(!markerPresent(root))throw new IOException("coupled recovery requires declared physical epoch marker");
+        DeclaredCoupledIntent.abortUnpublished(root,region,playerFolder,marker(lease.snapshot()));
     }
     private static void verifyPassive(CalciteV1Registry.BlockSnapshot snapshot)throws IOException{
         var registry=snapshot.facts().registry();
@@ -270,6 +276,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             return receipt(current(held).physical,x,y,z);
         }
         public synchronized Cell replace(ChunkNbtDocument held,Cell expected,Tag named)throws IOException{
+            DeclaredCoupledIntent.refusePending(root);
             var body=current(held);var at=held.position();
             if(edit!=null||expected==null||!position(expected.x,expected.y,expected.z).equals(at))
                 throw new IOException("declared replacement outside ticket or pending edit");
@@ -300,7 +307,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             }
         }
         public synchronized OrdinaryEdit beginOrdinaryEdit(ChunkNbtDocument held,calcite.game.BlockPos pos,int target)throws IOException{
-            checkOwner();if(edit!=null)throw new IOException("declared ordinary edit occupied");
+            checkOwner();DeclaredCoupledIntent.refusePending(root);if(edit!=null)throw new IOException("declared ordinary edit occupied");
             int old=typedState(held,pos.x(),pos.y(),pos.z());
             int dirt=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
             if(old==target||old!=0&&old!=stone&&old!=dirt||target!=0&&target!=stone&&target!=dirt)
@@ -358,9 +365,45 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             if(!stockProjection(result).tag().equals(updated.tag()))throw new IOException("declared named reconstruction changed stock shadow");
             return result;
         }
+        /** Stage the exact live editor's complete changed FULL set and the
+         * ordinary selected-stack candidate before either storage family
+         * publishes. This receipt does NOT authorize Survival gameplay yet;
+         * an abandoned cut fences startup until proved entirely unpublished. */
+        public synchronized int stageCoupledSurvival(List<LiveChunkEditor.Change> changes,
+                calcite.runtime.PlayerSaveFiles.CoupledImages player)throws IOException{
+            checkOwner();DeclaredCoupledIntent.refusePending(root);
+            if(edit==null||edit.committed||changes.isEmpty())throw new IOException("coupled intent lacks live ordinary edit");
+            var rows=new ArrayList<DeclaredCoupledIntent.Row>();boolean target=false;
+            var seen=new HashSet<ChunkPos>();
+            for(var change:changes){
+                var at=change.position();var owned=bodies.get(at);
+                if(owned==null||!seen.add(at))throw new IOException("coupled intent lost exact FULL owner");
+                var before=current(owned.shadow);var updated=change.document();
+                if(!at.equals(updated.position())||!lit(updated))throw new IOException("coupled intent requires lit updated FULL");
+                // Same normalization the actual TicketedStockLevel writer
+                // would apply; the declared local clock is pinned at zero.
+                var fields=new LinkedHashMap<>(updated.tag().children());
+                fields.put("LastUpdate",new LongTag(0));fields.put("InhabitedTime",new LongTag(before.shadow.inhabitedTime()));
+                updated=updated.withTag(new CompoundTag(fields));
+                boolean ordinary=exactOrdinaryDelta(before.shadow,updated);
+                if(ordinary){if(target)throw new IOException("coupled intent has duplicate placement");target=true;}
+                else if(!SavedWorldWritePlan.ordinaryLightBody(before.shadow,updated,bounds))
+                    throw new IOException("coupled intent has unrelated stock change");
+                var named=reconstruct(before,updated);
+                byte[] packed=before.physical.codec.compress(named.bytes());
+                if(packed.length+5>255L*4096)throw new IOException("coupled intent exceeds inline Anvil ownership");
+                try(var file=AnvilRegionFile.openExistingDurable(region,at.regionX(),at.regionZ())){
+                    if(!samePhysical(before.physical,read(file,at,true)))throw new IOException("coupled physical before-image changed");
+                    file.checkEncodedReplacePreflight(at,packed.length,before.physical.codec);
+                }
+                rows.add(new DeclaredCoupledIntent.Row(at,before.physical.timestamp(),before.physical.inline(),before.physical.codec.id(),packed));
+            }
+            if(!target)throw new IOException("coupled intent lacks actual stock target delta");
+            checkOwner();return DeclaredCoupledIntent.stage(root,new DeclaredCoupledIntent.Receipt(epochMarker,player,rows));
+        }
         @Override public synchronized void save(ChunkPos wanted,ChunkNbtDocument expected,
                 ChunkNbtDocument updated,AtomicBoolean permit)throws IOException{
-            var before=current(expected);
+            DeclaredCoupledIntent.refusePending(root);var before=current(expected);
             if(!permit.get()||!wanted.equals(expected.position())||!wanted.equals(updated.position())||!lit(updated))
                 throw new IOException("invalid declared ticket publication");
             // A genuine unlit FULL's halo may finish it. The same ordinary

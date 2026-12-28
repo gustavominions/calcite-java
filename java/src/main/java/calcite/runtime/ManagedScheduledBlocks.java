@@ -13,8 +13,9 @@ import java.util.*;
 
 /** Actual native stock callback owner for the exclusive managed FULL lease.
  * Admits closed passive redstone geometry and bounded same-fluid stone
- * chambers, including ordinary mixed-liquid solidification and native block,
- * fluid and neighbor continuations. No new chunk authority, arbitrary blocks
+ * chambers across up to four already ticking/unpacked FULL columns, including
+ * ordinary waterlogged slabs/stairs, mixed-liquid
+ * solidification and native block, fluid and neighbor continuations. No new chunk authority, arbitrary blocks
  * or guest effects. */
 final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
@@ -25,11 +26,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private final ManagedRuntimeLease lease;
     private final LiveSimulationHooks live;
     private record Key(boolean fluid,int kind,BlockPos pos){}
-    private sealed interface Plan permits BlockPlan,FluidPlan {Due due();}
+    private sealed interface Plan permits BlockPlan,FluidPlan {Due due();Set<calcite.world.ChunkPos> terrain();}
     private record Continuation(int kind,int delay){}
-    private record BlockPlan(Due due,int before,int after,Map<BlockPos,Continuation> next) implements Plan{}
-    private record Basin(Set<BlockPos> cells,Set<BlockPos> boundary){}
-    private record FluidPlan(Due due,Basin basin) implements Plan{}
+    private record BlockPlan(Due due,int before,int after,Map<BlockPos,Continuation> next,Set<calcite.world.ChunkPos> terrain) implements Plan{}
+    private record Basin(Set<BlockPos> cells,Set<BlockPos> boundary,Set<calcite.world.ChunkPos> terrain){}
+    private record FluidPlan(Due due,Basin basin) implements Plan{public Set<calcite.world.ChunkPos> terrain(){return basin==null?Set.of():basin.terrain;}}
     private Map<Key,Plan> batch=Map.of();
     private Plan active;
     private boolean blockPhase,fluidPhase,observed;
@@ -49,25 +50,58 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     private static IOException unsupported(){return new IOException("adopted resident turn would execute unsupported due block/fluid work");}
     private int state(BlockPos pos)throws IOException{return level.block(pos).orElseThrow(ManagedScheduledBlocks::unsupported);}
-    private boolean ticking(BlockPos pos){return level.blocksTicking(new calcite.world.ChunkPos(pos.x()>>4,pos.z()>>4));}
+    private boolean ticking(BlockPos pos){return owner.simulation().adoptedQueueReady(pos.chunk());}
+    private Set<calcite.world.ChunkPos> footprint(Collection<BlockPos> cells)throws IOException{
+        var ticking=new LinkedHashSet<calcite.world.ChunkPos>();
+        for(var cell:cells){if(!ticking(cell))throw unsupported();ticking.add(new calcite.world.ChunkPos(cell.x()>>4,cell.z()>>4));}
+        if(ticking.size()>4)throw unsupported();
+        var full=new LinkedHashSet<calcite.world.ChunkPos>();
+        for(var column:ticking)for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){
+            var at=new calcite.world.ChunkPos(column.x()+x,column.z()+z);
+            if(!level.fullResident(at)||!level.available(at))throw unsupported();full.add(at);
+        }
+        lease.verifyAdoptedFootprint(full,ticking);return Set.copyOf(full);
+    }
     private boolean liquid(int state,int fluid){return live.blocks().blockKind(state)==(fluid==1?WATER:LAVA);}
     private boolean liquid(int state){return liquid(state,1)||liquid(state,2);}
-    private static boolean wall(int state){return state==STONE||state==COBBLE||state==OBSIDIAN;}
+    private boolean slab(int state){return live.blocks().name(state).endsWith("_slab");}
+    private boolean container(int state){
+        String wet=live.blocks().prop(state,"waterlogged");if(!"false".equals(wet)&&!"true".equals(wet))return false;
+        if(LiveStairShape.handles(state))return true;
+        String type=live.blocks().prop(state,"type");return slab(state)&&("top".equals(type)||"bottom".equals(type));
+    }
+    private boolean wall(int state){
+        return state==STONE||state==COBBLE||state==OBSIDIAN||slab(state)&&"double".equals(live.blocks().prop(state,"type"))&&"false".equals(live.blocks().prop(state,"waterlogged"));
+    }
+    private boolean interior(int state){return live.blocks().isAir(state)||liquid(state)||container(state);}
     private Basin basin(BlockPos start)throws IOException{
         if(!ticking(start))throw unsupported();
         var cells=new LinkedHashSet<BlockPos>();var shell=new LinkedHashSet<BlockPos>();var fifo=new ArrayDeque<BlockPos>();fifo.add(start);cells.add(start);
+        boolean lava=false,waterloggable=false;
         while(!fifo.isEmpty()){
             var pos=fifo.removeFirst();int s=state(pos);
-            if(!ticking(pos)||!pos.chunk().equals(start.chunk())||!live.blocks().isAir(s)&&!liquid(s))throw unsupported();
+            if(!ticking(pos)||!interior(s))throw unsupported();
+            lava|=liquid(s,2);waterloggable|=container(s);
+            // Native StairBlock.updateShape also reapplies corner geometry
+            // on a water neighbor update. Admit all already-canonical stock
+            // stair shapes, never repair arbitrary saved geometry as a side
+            // effect of a private fluid lease.
+            if(LiveStairShape.handles(s)){
+                String wanted=LiveStairShape.updated(s,d->level.block(d.move(pos)).orElse(-1));
+                if(wanted==null||!wanted.equals(live.blocks().prop(s,"shape")))throw unsupported();
+            }
             for(var dir:Direction.values()){
                 var at=dir.move(pos);if(cells.contains(at)||shell.contains(at))continue;
                 int there=state(at);
                 if(wall(there)){shell.add(at);continue;}
-                if(!live.blocks().isAir(there)&&!liquid(there)||cells.size()>=128)throw unsupported();
+                if(!interior(there)||cells.size()>=128)throw unsupported();
                 cells.add(at);fifo.addLast(at);
             }
         }
-        return new Basin(Set.copyOf(cells),Set.copyOf(shell));
+        // Lava-on-waterlogged contacts have additional native effect paths;
+        // they are not part of this passive structural water holder.
+        if(lava&&waterloggable)throw unsupported();
+        return new Basin(Set.copyOf(cells),Set.copyOf(shell),footprint(cells));
     }
     void prepare(List<Due> due)throws IOException{
         if(!batch.isEmpty()||active!=null||blockPhase||fluidPhase)throw new IOException("private scheduled batch still outstanding");
@@ -117,7 +151,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 if(!at.equals(pos)&&!peers.contains(at)&&!live.blocks().isAir(state(at)))throw unsupported();
             }
             if(footprint.stream().anyMatch(occupied::contains))throw unsupported();occupied.addAll(footprint);
-            if(planned.put(new Key(false,kind,pos),new BlockPlan(current,before,after,Map.copyOf(next)))!=null)throw unsupported();
+            if(planned.put(new Key(false,kind,pos),new BlockPlan(current,before,after,Map.copyOf(next),footprint(List.of(pos))))!=null)throw unsupported();
         }
         batch=planned;
     }
@@ -138,8 +172,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             observed=true;return;
         }
         if(active instanceof FluidPlan fluid&&fluid.basin!=null&&fluid.basin.cells.contains(pos)){
-            if(liquid(next)||live.blocks().isAir(next))return;
             int before=live.world().previousState();
+            if((liquid(next)||live.blocks().isAir(next))&&(liquid(before)||live.blocks().isAir(before)))return;
+            // FlowingFluid.placeLiquid may only install source water while
+            // retaining every existing passive slab/stair state property.
+            if(fluid.due.row().kind()==1&&container(before)&&"false".equals(live.blocks().prop(before,"waterlogged"))&&
+                    next==live.blocks().with(before,"waterlogged","true"))return;
             // Native FlowingFluid.spreadTo turns water below lava into
             // stone; LiquidBlock.liquidChanged converts source/flowing
             // lava beside water into obsidian/cobblestone respectively.
@@ -180,7 +218,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         if(plan==null||active!=null||tick.trigger()!=owner.gameTime()||tick.priority()!=plan.due().row().priority())throw new IllegalStateException("unadmitted private scheduled callback");
         try{
             if(fluid?!fluidPhase:!blockPhase){lease.beginAdoptedPhase(fluid,owner.gameTime());if(fluid)fluidPhase=true;else blockPhase=true;}
-            active=plan;observed=false;if(!expectedFizz.isEmpty())throw new IOException("previous native fluid conversion still outstanding");lease.beginAdoptedCallback(plan.due(),owner.gameTime());
+            active=plan;observed=false;if(!expectedFizz.isEmpty())throw new IOException("previous native fluid conversion still outstanding");lease.beginAdoptedCallback(plan.due(),plan.terrain(),owner.gameTime());
             if(plan instanceof BlockPlan block){
                 if(state(tick.position())!=block.before)throw unsupported();
                 live.block(owned);

@@ -382,8 +382,11 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public synchronized void beginAdoptedPhase(boolean fluid,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled phase owner absent");timedTerrain.beginPhase(fluid,time);
     }
-    public synchronized void beginAdoptedCallback(Due due,long time)throws IOException{
-        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.beginCallback(due);
+    public synchronized void verifyAdoptedFootprint(Set<ChunkPos> terrain,Set<ChunkPos> ticking)throws IOException{
+        active();if(timedTerrain==null)throw new IOException("managed scheduled terrain owner absent");timedTerrain.verifyFootprint(terrain,ticking);
+    }
+    public synchronized void beginAdoptedCallback(Due due,Set<ChunkPos> terrain,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.beginCallback(due,terrain);
     }
     public synchronized void acceptedAdoptedSchedule(boolean fluid,calcite.game.ScheduledBlockTicks.Tick tick,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.scheduled(fluid,tick,time);

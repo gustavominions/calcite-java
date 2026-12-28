@@ -335,6 +335,11 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private boolean dueChunkTicking(ChunkPos at) {
         return prepared.containsKey(at)&&level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z()));
     }
+    /** Exact paired prepared queues and current ticking body, not just a
+     * dependency FULL or a ticket range. Used by the private fluid footprint. */
+    boolean adoptedQueueReady(ChunkPos at){
+        check();return registered.contains(at)&&blocks.loaded(at)&&fluids.loaded(at)&&dueChunkTicking(at);
+    }
     Set<ChunkPos> tickingNow(){
         var ticking=new LinkedHashSet<ChunkPos>();
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);

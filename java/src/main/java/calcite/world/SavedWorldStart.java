@@ -238,6 +238,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(held==null)throw new IOException("world session.lock is already held");
             StorageProviderPin.requireAnvil(root);
             DeclaredBlockStorage.checkStartupEpoch(root,claimed);
+            DeclaredCoupledIntent.refusePending(root);
             WorldMetadataMigration.open(root,true);
             world=new SavedWorldStart(root,channel,held,true,false,false);
             var storage=world.bindDeclaredBlockStorage(claimed,true);
@@ -251,6 +252,32 @@ public final class SavedWorldStart implements AutoCloseable {
             if(channel!=null)try{channel.close();}catch(IOException close){failed.addSuppressed(close);}
             throw failed;
         }finally{if(!accepted)claimed.close();}
+    }
+
+    /** Only an entirely unpublished coupled intent can be aborted under
+     * a new exact local epoch and exclusive lock. A torn or changed family
+     * stays fenced, not guessed or silently rolled back. */
+    public static void abortUnpublishedDeclaredSurvivalIntent(Path path,
+            calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        try(var claimed=Objects.requireNonNull(epoch).claim()){
+            Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
+            for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
+            var lockPath=root.resolve("session.lock");requireRegularLock(lockPath);knownSingleLink(lockPath);
+            try(var channel=FileChannel.open(lockPath,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+                FileLock held;
+                try{held=channel.tryLock();}
+                catch(OverlappingFileLockException conflict){throw new IOException("world session.lock is already held",conflict);}
+                if(held==null)throw new IOException("world session.lock is already held");
+                try(held){
+                    StorageProviderPin.requireAnvil(root);
+                    var region=root;for(String part:List.of("dimensions","minecraft","overworld","region")){
+                        region=region.resolve(part);requireDirectory(region,true);
+                    }
+                    var player=root;for(String part:List.of("players","data")){player=player.resolve(part);requireDirectory(player,true);}
+                    DeclaredBlockStorage.abortUnpublishedSurvival(root,region,player,claimed);
+                }
+            }
+        }
     }
 
     /**
@@ -336,6 +363,17 @@ public final class SavedWorldStart implements AutoCloseable {
                 var slots=new ArrayList<calcite.wire.ScalarItemStacks.Stack>(46);
                 for(int i=0;i<46;i++)slots.add(inventory.menuSlot(i));
                 return new StockPresentation(selected,new calcite.wire.PlayContainerPackets.ContentUpdate<>(0,0,slots,null));
+            }
+            /** Actual ordinary selected-stack consumption on the existing
+             * stock inventory owner, encoded against the exact saved
+             * primary/backup. This is a provisional two-family candidate;
+             * it never publishes or assigns a live player's inventory. */
+            public PlayerSaveFiles.CoupledImages stageSurvivalConsumption(calcite.wire.ScalarItemStacks.Stack expected)throws IOException{
+                verify();var saved=presentation(false);
+                var inventory=new calcite.runtime.StockPlayInventoryOwner(data,saved.selected(),()->true);
+                if(!inventory.consumeHeld(expected))throw new IOException("coupled selected stack changed");
+                var next=world.players.stockInventory().write(data,inventory.inventory(),inventory.selected());
+                return world.players.prepareCoupledImages(before,next);
             }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
@@ -669,6 +707,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(held==null)throw new IOException("world session.lock is already held");
             StorageProviderPin.requireAnvil(root);
             boolean declaredMarker=DeclaredBlockStorage.markerPresent(root);
+            DeclaredCoupledIntent.refusePending(root);
             if(declaredMarker&&(poseContinuity||editableContinuity||preflight||setup!=null||stockStartup))
                 throw new IOException("declared-block world requires its explicit frozen physical registry owner");
             if(!preflight)markExclusiveLock(lockPath,channel,created);
@@ -1975,6 +2014,46 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!data.equals(envelope.children().get("data")))throw new IOException("stock ticket source changed");
         image.verify();
         return new StockTicketInput(data,Optional.of(new StockTicketSave(dimension,image,data)));
+    }
+
+    // Existing native locally saved task descriptor only. Do not create it,
+    // allow another path, or claim a journal recovery format not yet supported.
+    private boolean stockPregenClaimed;
+    public synchronized Optional<StockPregenSave> stockPregenSave()throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||rescue!=null||coalesceOrdinaryRegionSync
+                ||managedRuntime!=null||declaredRegistryPresent||dataPacks.hasWorldChanges()
+                ||!dataPacks.enabled().equals(List.of("vanilla")))return Optional.empty();
+        Path path=directory("data/calcite",false).resolve("pregen.dat");
+        var image=WorldTimeFiles.Image.capture(path);
+        if(image.bytes()==null)return Optional.empty();
+        var named=WorldTimeFiles.document(image);
+        if(!(named.tag() instanceof CompoundTag root)
+                ||integer(root.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
+                ||!(root.children().get("data") instanceof CompoundTag payload))
+            throw new IOException("unsupported stock pregen descriptor");
+        if(stockPregenClaimed)throw new IOException("stock pregen descriptor already owned");
+        image.verify();stockPregenClaimed=true;return Optional.of(new StockPregenSave(image,payload));
+    }
+    public final class StockPregenSave {
+        private WorldTimeFiles.Image image;
+        private CompoundTag payload;
+        private StockPregenSave(WorldTimeFiles.Image image,CompoundTag payload){this.image=image;this.payload=payload;}
+        public CompoundTag payload(){return payload;}
+        public void checkpoint(CompoundTag next)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(lock.isShared()||rescue!=null||coalesceOrdinaryRegionSync||!image.path().equals(directory("data/calcite",true).resolve("pregen.dat")))
+                    throw new IOException("stock pregen descriptor owner changed");
+                if(next.equals(payload))return;
+                var publication=new SavePublication();
+                try{image=WorldTimeFiles.writeTicketData(image,next,()->publication.part=SaveWriteUncertain.Part.CHUNK_TICKETS,ignored->{});payload=next;}
+                catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
     }
 
     /** Checkpoint a validated ticket payload through the same world lease and original file. */

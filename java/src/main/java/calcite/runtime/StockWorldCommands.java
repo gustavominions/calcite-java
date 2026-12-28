@@ -21,6 +21,14 @@ public final class StockWorldCommands {
 
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,PreparedCohortService.TicketedWorld world)throws IOException {
+        if(source==null||permission<2||permission>4||!positional(command))return Optional.empty();
+        return executeAt(command,permission,feedback,StockCommandPose.player(source),world);
+    }
+    static boolean positional(String command){
+        return command.startsWith("setblock ")||command.startsWith("fill ")||command.startsWith("clone ");
+    }
+    public static Optional<List<byte[]>> executeAt(String command,int permission,boolean feedback,
+            StockCommandPose source,PreparedCohortService.TicketedWorld world)throws IOException {
         if(permission<2||permission>4)return Optional.empty();
         var in=new StockCommandInput(command);
         if(!in.more())return Optional.empty();
@@ -74,13 +82,20 @@ public final class StockWorldCommands {
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
     }
 
+    static Optional<Boolean> testBlock(StockCommandPose source,String coords,String block,PreparedCohortService.TicketedWorld world)throws IOException{
+        int type=BLOCKS.blockTypeId(qualified(block));if(type<0)throw new IllegalArgumentException("unowned block predicate");
+        var in=new StockCommandInput(coords);var pos=in.position(source);if(in.more())throw new IllegalArgumentException("coordinates");
+        var hooks=world.liveHooks(source.dimension());if(hooks.isEmpty())return Optional.empty();
+        var state=hooks.orElseThrow().world().state(pos);
+        return state.isEmpty()?Optional.empty():Optional.of(BLOCKS.blockType(state.getAsInt())==type);
+    }
     private record Change(BlockPos pos,int state) {}
     private static int apply(LivePlayWorld live,List<Change> changes,int flags)throws IOException {
         int count=0;
         for(var change:changes)if(live.replace(change.pos,change.state,flags).isPresent())count++;
         return count;
     }
-    private static Optional<List<byte[]>> clone(StockCommandInput in,PreparedCohortService.Player source,
+    private static Optional<List<byte[]>> clone(StockCommandInput in,StockCommandPose source,
             LivePlayWorld live,BlockPos a,BlockPos b,boolean feedback)throws IOException {
         var dst=in.position(source);
         String mask=in.more()?in.take():"replace";

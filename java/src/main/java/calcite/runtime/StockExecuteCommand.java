@@ -64,6 +64,7 @@ public final class StockExecuteCommand {
             return new PreparedCohortService.Player(actor.id(),actor.name(),actor.entity(),dimension,motion,
                     actor.level(),actor.food(),actor.saturation(),actor.selectedSlot(),actor.health(),actor.connection(),anchorLift());
         }
+        StockCommandPose pose(){return new StockCommandPose(dimension,pos,facing,anchorLift());}
         double anchorLift() {
             return eyes?actor.motion().profile().body().pose().eyeHeight(actor.motion().profile().body().scale()):0;
         }
@@ -84,7 +85,7 @@ public final class StockExecuteCommand {
     }
     private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {
-        int branches;
+        int branches;boolean residentSpatial;
         private StockPlayerSelectors.Cut selectors;
         StockPlayerSelectors.Cut selectors(List<PreparedCohortService.Player> players){
             if(selectors==null)selectors=new StockPlayerSelectors.Cut(players);
@@ -141,18 +142,24 @@ public final class StockExecuteCommand {
             if(source==null&&!positionless(plan))return Optional.empty();
             var context=source==null?new Context(null,null,null,null,false):
                     new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0);
-            var packets=new ArrayList<byte[]>();
-            run(plan,List.of(context),players,world,access,storage,scoreboard,dispatcher,new Budget(),feedback,false,packets,permission,List.of());
+            var packets=new ArrayList<byte[]>();var budget=new Budget();
+            budget.residentSpatial=residentSpatial(plan);
+            if(budget.residentSpatial&&(world==null||!positionWorldPlan(plan)))return Optional.empty();
+            run(plan,List.of(context),players,world,access,storage,scoreboard,dispatcher,budget,feedback,false,packets,permission,List.of());
             return Optional.of(List.copyOf(packets));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
     }
-    private sealed interface ResidentTerminal permits ResidentData,ResidentGet,ResidentAdd,ResidentMatches {}
+    private sealed interface ResidentTerminal permits ResidentData,ResidentGet,ResidentAdd,ResidentMatches,ResidentWorldWrite,ResidentBlock {}
     private record ResidentData(String path,Double scale) implements ResidentTerminal{}
     private record ResidentGet(String objective) implements ResidentTerminal{}
     private record ResidentAdd(String holder,String objective,int amount) implements ResidentTerminal{}
     private record ResidentMatches(String objective,StockResidentScoreFilter.Range range,boolean expected) implements ResidentTerminal{}
+    private record ResidentWorldWrite(String command) implements ResidentTerminal{}
+    private record ResidentBlock(String coords,String block,boolean expected) implements ResidentTerminal{}
+    private record ResidentPoseOp(String kind){}
+
     private record ResidentStore(String objective,boolean success){}
     private record ResidentTurn(StockResidentActor actor,calcite.wire.NbtCodec.Tag display){}
     private static Optional<List<byte[]>> residentActorCommand(String command,int permission,boolean feedback,
@@ -173,7 +180,16 @@ public final class StockExecuteCommand {
         if(candidate.isEmpty())return Optional.empty();
         var query=candidate.orElseThrow();String family="minecraft:"+query.family;
         if(LiveResidentMobs.type(family)==null||!input.more())return Optional.empty();
-        String next=input.take();ResidentStore store=null;
+        String next=input.take();ResidentStore store=null;var poseOps=new ArrayList<ResidentPoseOp>();
+        while(Set.of("at","positioned","rotated","anchored").contains(next)){
+            if(poseOps.size()>=MAX_MODIFIERS)return Optional.empty();
+            if(next.equals("at")){if(!input.take().equals("@s"))return Optional.empty();poseOps.add(new ResidentPoseOp("at"));}
+            else if(next.equals("anchored")){
+                String anchor=input.take();if(!Set.of("eyes","feet").contains(anchor))return Optional.empty();
+                poseOps.add(new ResidentPoseOp(anchor));
+            }else{if(!input.take().equals("as")||!input.take().equals("@s"))return Optional.empty();poseOps.add(new ResidentPoseOp(next));}
+            next=input.take();
+        }
         if(next.equals("store")){
             String mode=input.take();if(!mode.equals("result")&&!mode.equals("success"))return Optional.empty();
             if(!input.take().equals("score")||!input.take().equals("@s"))return Optional.empty();
@@ -182,7 +198,7 @@ public final class StockExecuteCommand {
             store=new ResidentStore(stored,mode.equals("success"));next=input.take();
         }
         if(!next.equals("run"))return Optional.empty();
-        String commandType=input.take();ResidentTerminal terminal;
+        String terminalText=input.rest();String commandType=input.take();ResidentTerminal terminal;
         switch(commandType){
             case "data" -> {
                 if(!input.take().equals("get")||!input.take().equals("entity")||!input.take().equals("@s"))return Optional.empty();
@@ -204,26 +220,27 @@ public final class StockExecuteCommand {
             }
             case "execute" -> {
                 String mode=input.take();if(!mode.equals("if")&&!mode.equals("unless"))return Optional.empty();
-                if(!input.take().equals("score")||!input.take().equals("@s"))return Optional.empty();
-                String objective=input.take();if(!input.take().equals("matches"))return Optional.empty();
-                terminal=new ResidentMatches(objective,StockResidentScoreFilter.Range.parse(input.take()),mode.equals("if"));
+                String kind=input.take();
+                if(kind.equals("score")) {
+                    if(!input.take().equals("@s"))return Optional.empty();
+                    String objective=input.take();if(!input.take().equals("matches"))return Optional.empty();
+                    terminal=new ResidentMatches(objective,StockResidentScoreFilter.Range.parse(input.take()),mode.equals("if"));
+                }else if(kind.equals("block")){
+                    var coords=List.of(input.take(),input.take(),input.take());coordinates(coords,true);
+                    String block=qualified(input.take());if(BLOCKS.blockTypeId(block)<0)return Optional.empty();
+                    terminal=new ResidentBlock(String.join(" ",coords),block,mode.equals("if"));
+                }else return Optional.empty();
+            }
+            case "setblock","fill","clone" -> {
+                if(store!=null)return Optional.empty(); // world owner has no typed numeric result yet
+                terminal=new ResidentWorldWrite(terminalText);input.at=input.text.length();
             }
             default -> {return Optional.empty();}
         }
         if(input.more()||!StockCommandInput.valid(command,permission))return Optional.empty();
-        var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,origin);
-        var filter=query.scoreFilter.active()?scoreboard.residentSelectorFilter(query.scoreFilter):null;
-        var picked=world.selectorLivingPicks(c.dimension,family,query.tags,area,filter);
+        var picked=orderedResidentPicks(query,c.dimension,origin,world,scoreboard);
         if(picked.isEmpty())return Optional.empty();
-        var rows=new ArrayList<>(picked.orElseThrow());Vec3 distanceOrigin=area!=null?area.origin():origin;
-        if(!query.ordering.equals("arbitrary")){
-            var comparator=java.util.Comparator.comparingDouble((StockResidentPick p)->{
-                var v=p.position();double dx=v.x()-distanceOrigin.x(),dy=v.y()-distanceOrigin.y(),dz=v.z()-distanceOrigin.z();
-                return dx*dx+dy*dy+dz*dz;
-            });
-            rows.sort(query.ordering.equals("furthest")?comparator.reversed():comparator);
-        }
-        int n=Math.min(query.limit,rows.size());if(n>MAX_BRANCHES)throw new Limit();
+        var rows=picked.orElseThrow();int n=rows.size();
         // Validate every chosen identity and display before any mutation.
         var turns=new ArrayList<ResidentTurn>();var seen=new java.util.HashSet<java.util.UUID>();
         var batch=world.residentCommandActors(rows.subList(0,n),terminal instanceof ResidentData);
@@ -235,6 +252,14 @@ public final class StockExecuteCommand {
         }
         var packets=new ArrayList<byte[]>();
         for(var turn:turns){
+            var pose=residentPose(c,origin,turn.actor.pick(),poseOps);
+            if(terminal instanceof ResidentWorldWrite write){
+                var result=StockWorldCommands.executeAt(write.command,permission,feedback,pose,world);
+                if(result.isEmpty()){
+                    if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
+                }else packets.addAll(result.orElseThrow());
+                continue;
+            }
             StockScoreboardCommands.ScoreGetOutcome outcome=switch(terminal){
                 case ResidentData data -> {
                     var got=StockDataCommands.residentGet(turn.actor,turn.display,data.path,data.scale,feedback);
@@ -244,11 +269,58 @@ public final class StockExecuteCommand {
                 case ResidentAdd add -> add.holder.equals("@s")?scoreboard.residentAdd(turn.actor,turn.display,add.objective,add.amount,feedback,access):
                         scoreboard.residentFakeAdd(add.holder,add.objective,add.amount,permission,feedback,source,players,access);
                 case ResidentMatches test -> scoreboard.residentMatches(turn.actor,test.objective,test.range,test.expected,feedback);
+                case ResidentBlock test -> {
+                    var matched=StockWorldCommands.testBlock(pose,test.coords,test.block,world);
+                    boolean pass=matched.isPresent()&&matched.orElseThrow()==test.expected;
+                    var result=matched.isEmpty()?reply(true,true,"argument.pos.unloaded"):
+                            reply(feedback,!pass,pass?"commands.execute.conditional.pass":"commands.execute.conditional.fail");
+                    yield new StockScoreboardCommands.ScoreGetOutcome(pass,pass?1:0,result.orElseThrow());
+                }
+                case ResidentWorldWrite ignored -> throw new IllegalStateException();
             };
             packets.addAll(outcome.packets());
             if(store!=null)scoreboard.residentStore(turn.actor,store.objective,outcome.success(),outcome.result(),store.success,access);
         }
         return Optional.of(List.copyOf(packets));
+    }
+    private static StockCommandPose residentPose(Context caller,Vec3 origin,StockResidentPick pick,List<ResidentPoseOp> ops){
+        String dimension=caller.dimension;Vec3 pos=origin;var facing=caller.facing;boolean eyes=caller.eyes;
+        for(var op:ops)switch(op.kind){
+            case "at" -> {dimension=pick.dimension();pos=pick.position();facing=new AuthoritativeMovement.Angles(pick.yaw(),pick.pitch());}
+            case "positioned" -> pos=pick.position();
+            case "rotated" -> facing=new AuthoritativeMovement.Angles(pick.yaw(),pick.pitch());
+            case "eyes" -> eyes=true;
+            case "feet" -> eyes=false;
+            default -> throw new IllegalStateException();
+        }
+        return new StockCommandPose(dimension,pos,facing,eyes?pick.eyeHeight():0);
+    }
+    private static Optional<List<StockResidentPick>> orderedResidentPicks(PlainResidentCount query,String dimension,Vec3 origin,
+            PreparedCohortService.TicketedWorld world,StockScoreboardCommands scoreboard)throws IOException{
+        if(world==null||LiveResidentMobs.type("minecraft:"+query.family)==null)return Optional.empty();
+        var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,origin);
+        if(query.scoreFilter.active()&&scoreboard==null)return Optional.empty();
+        var filter=query.scoreFilter.active()?scoreboard.residentSelectorFilter(query.scoreFilter):null;
+        var picked=world.selectorLivingPicks(dimension,"minecraft:"+query.family,query.tags,area,filter);
+        if(picked.isEmpty())return Optional.empty();
+        var rows=new ArrayList<>(picked.orElseThrow());Vec3 distanceOrigin=area!=null?area.origin():origin;
+        if(!query.ordering.equals("arbitrary")){
+            var comparator=java.util.Comparator.comparingDouble((StockResidentPick p)->{
+                var v=p.position();double dx=v.x()-distanceOrigin.x(),dy=v.y()-distanceOrigin.y(),dz=v.z()-distanceOrigin.z();
+                return dx*dx+dy*dy+dz*dz;
+            });
+            rows.sort(query.ordering.equals("furthest")?comparator.reversed():comparator);
+        }
+        int n=Math.min(query.limit,rows.size());if(n>MAX_BRANCHES)throw new Limit();
+        return Optional.of(List.copyOf(rows.subList(0,n)));
+    }
+    private static boolean residentSpatial(Plan plan){
+        return plan.ops.stream().anyMatch(op->op.kind.startsWith("resident_"))||plan.nested!=null&&residentSpatial(plan.nested);
+    }
+    private static boolean positionWorldPlan(Plan plan){
+        if(plan.nested!=null)return positionWorldPlan(plan.nested);
+        if(plan.command!=null)return StockWorldCommands.positional(plan.command);
+        return !plan.ops.isEmpty()&&Set.of("if","unless").contains(plan.ops.getLast().kind);
     }
     private static boolean positionless(Plan plan){
         return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null||op.predicate!=null)
@@ -284,11 +356,22 @@ public final class StockExecuteCommand {
             }
             var args=new ArrayList<String>();
             switch(kind) {
-                case "as","at" -> selector(input,args);
+                case "as" -> selector(input,args);
+                case "at" -> {
+                    String target=input.take();var query=plainResidentCount(target);
+                    if(query.isPresent()&&LiveResidentMobs.type("minecraft:"+query.orElseThrow().family)!=null){
+                        StockPlayerSelectors.validate(target);args.add(target);kind="resident_at";
+                    }else playerSelector(target,args);
+                }
                 case "positioned","rotated" -> {
                     String first=input.take();
                     args.add(first);
-                    if(first.equals("as"))selector(input,args);
+                    if(first.equals("as")){
+                        String target=input.take();var query=plainResidentCount(target);
+                        if(query.isPresent()&&LiveResidentMobs.type("minecraft:"+query.orElseThrow().family)!=null){
+                            StockPlayerSelectors.validate(target);args.clear();args.add(target);kind="resident_"+kind;
+                        }else playerSelector(target,args);
+                    }
                     else if(kind.equals("positioned")&&first.equals("over")){
                         String height=input.take();
                         if(!Set.of("world_surface","ocean_floor","motion_blocking","motion_blocking_no_leaves").contains(height))
@@ -347,6 +430,7 @@ public final class StockExecuteCommand {
                         String block=qualified(input.take());
                         if(BLOCKS.blockTypeId(block)<0)throw new IllegalArgumentException();
                         args.add(block);
+                        if(!input.more()){ops.add(new Op(kind,List.copyOf(args)));return new Plan(List.copyOf(ops),null,null);}
                     } else if(type.equals("items")){
                         if(!input.take().equals("entity"))throw new IllegalArgumentException();
                         selector(input,args);
@@ -537,7 +621,7 @@ public final class StockExecuteCommand {
         for(int step=0;step<plan.ops.size();step++) {
             var op=plan.ops.get(step);
             boolean terminal=plan.command==null&&plan.nested==null&&step==plan.ops.size()-1;
-            if(!terminal&&(op.kind.equals("if")||op.kind.equals("unless")||op.kind.equals("as")||op.kind.equals("at")
+            if(!terminal&&(op.kind.equals("if")||op.kind.equals("unless")||op.kind.equals("as")||op.kind.equals("at")||op.kind.startsWith("resident_")
                     ||(op.kind.equals("positioned")||op.kind.equals("rotated"))&&op.args.getFirst().equals("as")))forked=true;
             if(op.store!=null){
                 if(storage==null)throw new IllegalArgumentException("stock command storage unavailable");
@@ -557,11 +641,24 @@ public final class StockExecuteCommand {
                         for(var p:select(a.getFirst(),c,players,budget))
                             next.add(op.kind.equals("as")?c.actor(p):c.at(p));
                     }
+                    case "resident_at","resident_positioned","resident_rotated" -> {
+                        var query=plainResidentCount(a.getFirst()).orElseThrow();
+                        var picks=orderedResidentPicks(query,c.dimension,c.pos,world,scoreboard);
+                        if(picks.isEmpty())throw new IllegalArgumentException("incomplete resident pose selector");
+                        for(var p:picks.orElseThrow()){
+                            var turn=new AuthoritativeMovement.Angles(p.yaw(),p.pitch());
+                            next.add(switch(op.kind){
+                                case "resident_at" -> new Context(c.actor,p.dimension(),p.position(),turn,c.eyes);
+                                case "resident_positioned" -> new Context(c.actor,c.dimension,p.position(),c.facing,c.eyes);
+                                default -> new Context(c.actor,c.dimension,c.pos,turn,c.eyes);
+                            });
+                        }
+                    }
                     case "positioned","rotated" -> {
                         if(a.getFirst().equals("as")) {
                             for(var p:select(a.get(1),c,players,budget))
                                 next.add(op.kind.equals("positioned")
-                                        ?new Context(c.actor,c.dimension,p.motion().position(),c.facing,false)
+                                        ?new Context(c.actor,c.dimension,p.motion().position(),c.facing,c.eyes)
                                         :new Context(c.actor,c.dimension,c.pos,p.motion().facing(),c.eyes));
                         } else if(op.kind.equals("positioned")&&a.getFirst().equals("over")){
                             // Native Over preserves the source's X/Z, anchor
@@ -729,12 +826,18 @@ public final class StockExecuteCommand {
                             }
                         }
                         else {
-                            var pos=position(a.subList(1,4),c,true);
-                            var hooks=world.liveHooks(c.dimension);
-                            if(hooks.isEmpty())continue;
-                            var state=hooks.orElseThrow().world().state(new BlockPos(floor(pos.x()),floor(pos.y()),floor(pos.z())));
-                            if(state.isEmpty())continue;
-                            pass=BLOCKS.blockType(state.getAsInt())==BLOCKS.blockTypeId(a.get(4));
+                            var matched=StockWorldCommands.testBlock(c.pose(),String.join(" ",a.subList(1,4)),a.get(4),world);
+                            if(matched.isEmpty()){
+                                if(!forked)packets.addAll(reply(true,true,"argument.pos.unloaded").orElseThrow());
+                                continue;
+                            }
+                            pass=matched.orElseThrow();
+                            if(terminal){
+                                if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                boolean success=pass==op.kind.equals("if");
+                                if(success||!forked)packets.addAll(reply(feedback,!success,success?"commands.execute.conditional.pass":"commands.execute.conditional.fail").orElseThrow());
+                                continue;
+                            }
                         }
                         if(pass==op.kind.equals("if"))next.add(c);
                     }
@@ -764,7 +867,8 @@ public final class StockExecuteCommand {
                     if(result.success()||!forked)packets.addAll(result.packets());
                 }
             } else {
-                var result=dispatcher.run(plan.command,c.source(),players);
+                var result=budget.residentSpatial?StockWorldCommands.executeAt(plan.command,permission,feedback,c.pose(),world):
+                        dispatcher.run(plan.command,c.source(),players);
                 if(result.isPresent())packets.addAll(result.orElseThrow());
                 else if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
             }

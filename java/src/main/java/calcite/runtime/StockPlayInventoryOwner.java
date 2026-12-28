@@ -62,6 +62,7 @@ public final class StockPlayInventoryOwner {
         if((storage!=null&&storage.contents instanceof LocalStockMenu)||state>latestExternalState)latestExternalState=state;
     }
     private Stack cursor;
+    private GuestDeath guestDeath;
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
@@ -228,6 +229,7 @@ public final class StockPlayInventoryOwner {
     PlayInventoryIngress ingress() { check(); return ingress; }
     void receiveCreative(byte[] packet,Consumer<byte[]> output)throws ProtocolException {
         check();
+        if(guestDeath!=null){calcite.wire.PlayCreativeSlotPackets.read(packet);return;}
         if(storage!=null&&storage.contents instanceof LocalStockMenu){
             calcite.wire.PlayCreativeSlotPackets.read(packet);
             storage.withOutput(output,storage.menu::cancelledClick);return;
@@ -801,6 +803,7 @@ public final class StockPlayInventoryOwner {
         private final PlayerInventory.Saved<Stack> before;
         private final List<Stack> cursorAndGrid, drops;
         private final Stack cursorBefore, guestCursor;
+        private final boolean delayGuest;
         private final int selectedBefore;
         private final List<PlayerInventory.Slotted<Stack>> retained;
         private final boolean keep;
@@ -834,11 +837,16 @@ public final class StockPlayInventoryOwner {
                 out.addAll(before.equipment().values());out.addAll(transientStock);
             }
             retained=copy.snapshot(selected).items();drops=List.copyOf(out);
+            // A dead-menu timeout can be deferred only when an interrupted, clean
+            // departure can retain the exact cursor in the player's ordinary save.
+            // No world drop from an already detached ticket or full unknown store.
+            boolean guest=oldStorage!=null&&oldStorage.guestBundles()&&scalarRespawnStack(cursor);
+            delayGuest=guest&&(guestCursor==null||StockCursorReturn.plan(copy,selected,guestCursor).isPresent());
         }
         List<Stack> drops(){return drops;}
-        Stack guestCursor(){return guestCursor;}
+        Stack guestCursor(){return delayGuest?null:guestCursor;}
         void validate(){
-            check();if(committed||table!=oldTable||storage!=oldStorage||station!=oldStation
+            check();if(committed||guestDeath!=null||table!=oldTable||storage!=oldStorage||station!=oldStation
                     ||selectedBefore!=selected||!Objects.equals(cursorBefore,cursor)||!before.equals(inventory.snapshot(selected)))
                 throw new IllegalStateException("death inventory changed");
         }
@@ -851,6 +859,13 @@ public final class StockPlayInventoryOwner {
             if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
             if(storage!=null){
                 var closing=storage;
+                if(delayGuest){
+                    // The physical inventory's death already committed. Move only the
+                    // exact guest cursor into the dead-body receipt; don't close the
+                    // tracked view or publish a cursor packet before remove_dead.
+                    guestDeath=new GuestDeath(closing,guestCursor);
+                    cursor=null;return;
+                }
                 if(closing.guestBundles()){
                     // The known dead view is no longer an active inventory before the
                     // CLOSED-gone guest callback. Its immutable plugin top is the snapshot.
@@ -875,6 +890,46 @@ public final class StockPlayInventoryOwner {
         }
     }
     DeathPlan prepareDeath(boolean keep)throws ProtocolException {check();return new DeathPlan(keep);}
+
+    /** One exact dead body's pending virtual-menu removal, independent of live cursor
+     * use. Only the death owner may admit its physical item; ordinary departure may
+     * conservatively retain it without creating a second physical copy. */
+    final class GuestDeath {
+        private final Storage window;private final Stack stack;
+        private boolean retired;
+        GuestDeath(Storage window,Stack stack){this.window=window;this.stack=stack;}
+        Stack stack(){return stack;}
+        void validate(){
+            check();if(guestDeath!=this||cursor!=null||table!=null||station!=null
+                    ||(!retired&&storage!=window)||(retired&&storage!=null))
+                throw new IllegalStateException("guest death menu receipt changed");
+        }
+        void retire(Consumer<byte[]> send,boolean notify){
+            validate();if(retired)return;
+            // Detach before the immutable gone callback, including unload/reload.
+            retired=true;storage=null;window.contents.closed(spectatorMode());
+            if(notify)send.accept(PlayContainerPackets.writeClientboundClose(window.id));
+        }
+        void finish(Consumer<byte[]> send,boolean notify){
+            validate();retire(send,notify);guestDeath=null;
+            if(notify)send.accept(contentPacket());
+        }
+        boolean returnForDeparture()throws ProtocolException{
+            validate();
+            if(stack!=null){
+                var saved=inventory.snapshot(selected);
+                var copy=PlayerInventory.restore(saved.items(),saved.equipment());
+                var plan=StockCursorReturn.plan(copy,selected,stack);
+                if(plan.isEmpty()||!plan.orElseThrow().apply(copy,selected,stack))return false;
+                commitReturnedInventory(copy);
+            }
+            finish(ignored->{},false);return true;
+        }
+    }
+    GuestDeath pendingGuestDeath(){check();return guestDeath;}
+    boolean returnPendingGuestDeath()throws ProtocolException{
+        check();return guestDeath==null||guestDeath.returnForDeparture();
+    }
 
     /** Closed ordinary stock scalar state, for the current-rule death/respawn
      * path only. No custom/nested/unknown can_drop decision is inferred. */
@@ -974,6 +1029,7 @@ public final class StockPlayInventoryOwner {
     public void drained(calcite.world.SavedWorldStart.PlayerSession lease, calcite.wire.LoginConfigurationSession.Result source,
                         BoundedPlayTranscript.CloseInfo close) throws IOException {
         check();
+        if(!returnPendingGuestDeath())throw new IOException("cannot retain pending guest death cursor");
         if (close.failure().isPresent() || (close.reason() != BoundedPlayTranscript.CloseReason.PEER_EOF
                 && close.reason() != BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)) {
             if(storage!=null)storage.contents.closed(spectatorMode());
@@ -990,6 +1046,7 @@ public final class StockPlayInventoryOwner {
                  BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals,
                  PreparedSavedRecipeBook savedBook,PreparedFreshRecipeBook freshBook)throws IOException {
         check();
+        if(!returnPendingGuestDeath())throw new IOException("cannot retain pending guest death cursor");
         if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (storage != null && !closeStorage()) throw new IOException("cannot return storage cursor");
         if (station != null && !closeStation()) throw new IOException("cannot return station cursor");
@@ -1027,7 +1084,7 @@ public final class StockPlayInventoryOwner {
     }
     /** A checkpoint may return transient stock in a detached copy without altering the open menu. */
     java.util.Optional<PlayerInventory<Stack>> checkpointInventory() throws ProtocolException {
-        check();
+        check();if(guestDeath!=null)return Optional.empty();
         var saved=inventory.snapshot(selected);
         var copy=PlayerInventory.restore(saved.items(),saved.equipment());
         var stacks=new ArrayList<Stack>();
@@ -1089,7 +1146,7 @@ public final class StockPlayInventoryOwner {
         table.withOutput(send, table.menu::initialize);
         return true;
     }
-    boolean tableOpen() { check(); return table != null || storage != null || station != null; }
+    boolean tableOpen() { check(); return guestDeath!=null || table != null || storage != null || station != null; }
 
     boolean openLocalMenu(LocalStockMenu view,java.util.UUID id,long entry,BooleanSupplier valid,Consumer<byte[]> send,
                           Consumer<List<byte[]>> retirementSend)throws ProtocolException{
@@ -1618,7 +1675,7 @@ public final class StockPlayInventoryOwner {
         // normal menu broadcast observes a repaired contents stack, if any.
     }
     void receiveInventory(int id,byte[] body,Consumer<byte[]> output)throws ProtocolException{
-        check();
+        check();if(guestDeath!=null)return;
         if(id==PlayContainerPackets.BUNDLE_SELECT_ID){receiveBundleSelection(body);return;}
         if(id==PlayContainerPackets.CLICK_ID&&storage!=null&&storage.contents instanceof LocalStockMenu){
             var incoming=PlayContainerPackets.readHeader(body);
@@ -1668,7 +1725,7 @@ public final class StockPlayInventoryOwner {
     }
 
     void broadcastTable(Consumer<byte[]> send) throws ProtocolException {
-        check();
+        check();if(guestDeath!=null)return;
         if(station!=null) {
             if(!station.live()) { closeStationAndNotify(send);return; }
             station.withOutput(send,()->{station.menu.broadcast();station.sendData();});
@@ -1735,6 +1792,7 @@ public final class StockPlayInventoryOwner {
      * removing the window, then tells the old extension its committed top for the last time. */
     private boolean closeLocalStorage(Consumer<byte[]> send,boolean notify)throws ProtocolException{
         if(storage==null||!(storage.contents instanceof LocalStockMenu))throw new IllegalStateException("not a local menu");
+        if(guestDeath!=null){guestDeath.retire(send,notify);return true;}
         if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
         cursor=null;var closing=storage;menu.takeSharedInventoryView(closing.menu,closing.contents.size());storage=null;
         if(notify)send.accept(PlayContainerPackets.writeClientboundClose(closing.id));

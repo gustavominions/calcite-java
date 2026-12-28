@@ -83,14 +83,22 @@ final class ResidentFallContact {
         int type=REG.blockType(state);
         return CLIMBABLE[type]||type==WEB||type==BERRY;
     }
+    static LiveItemEntities.LivingFall afterLivingEffectsWithLid(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+            Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand,double precedingDy){
+        return afterLivingEffects(cells,body,feet,width,height,ask,moved,prior,resetsOnLand,noBerryHurt(moved),precedingDy,true);
+    }
     private static LiveItemEntities.LivingFall afterLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
                                                                   Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand,boolean stillBerry){
+        return afterLivingEffects(cells,body,feet,width,height,ask,moved,prior,resetsOnLand,stillBerry,0,false);
+    }
+    private static LiveItemEntities.LivingFall afterLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+            Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand,boolean stillBerry,double precedingDy,boolean queued){
         var before=FluidCurrents.at(cells,body,true,null);
         boolean wet=before.waterDepth()>0||touchesWater(cells,body,ask,moved);
         var walk=new Walk(cells,WalkMode.LIVING,stillBerry);
         livingWalk(walk,feet,width,height,ask,moved);
         if(walk.resetFall)prior=0;
-        return new LiveItemEntities.LivingFall(BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand),
+        return new LiveItemEntities.LivingFall(BodyKinematics.fall(prior,queued?precedingDy+moved.y():moved.y(),wet,before.lavaDepth()>0,resetsOnLand),
                 walk.unsupportedStick?LiveItemEntities.ResidentStuck.NONE:walk.stuck);
     }
     static boolean touchesClimbable(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){

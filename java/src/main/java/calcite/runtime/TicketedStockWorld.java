@@ -466,6 +466,40 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(expected==null)throw new IOException("missing declared cell");
             return storage.replace(held(expected.chunk()),expected,named);
         }
+        /** Real held FULL/light editor + ordinary stock inventory
+         * prepublication intent. This consumes the local in-memory owner
+         * (it must be closed), not the saved item or terrain. No Survival
+         * network action is granted until coupled roll-forward exists. */
+        public int stageSurvivalPlacement(SavedWorldStart.DeclaredStartup.PoseSource source,PlacementSite site)throws IOException{
+            active();source.verify();
+            if(!source.usesTerrain(this)||positions.size()!=25||!published)throw new IOException("foreign declared survival intent owner");
+            var saved=source.presentation(false);var held=saved.inventory().slots().get(36+saved.selected());
+            if(held==null||held.count()<1||held.count()>64||!held.patch().isEmpty())throw new IOException("invalid ordinary survival held stack");
+            String name=calcite.world.StockItemData.name(held.item());
+            if(!name.equals("minecraft:stone")&&!name.equals("minecraft:dirt"))throw new IOException("unsupported ordinary survival item");
+            var click=site.clicked();var target=site.target();
+            var names=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();
+            int stone=names.decode(new NbtCodec.StringTag("minecraft:stone")),dirt=names.decode(new NbtCodec.StringTag("minecraft:dirt"));
+            int clicked=typedState(click);
+            var p=source.pose().position().orElseThrow();var feet=new calcite.game.Vec3(p.x(),p.y(),p.z());
+            if(clicked!=stone&&clicked!=dirt||typedState(target)!=0||
+                    !calcite.game.Mining.blockInReach(click,feet,calcite.game.PlayerPose.STANDING,1,4.5,1)||
+                    !storage.poseBorder().contains(target.x()+.5,target.z()+.5)||
+                    new calcite.game.Aabb(target.x(),target.y(),target.z(),target.x()+1,target.y()+1,target.z()+1)
+                            .intersects(calcite.game.PlayerPose.STANDING.box(feet,1)))
+                throw new IOException("declared survival intent site not ordinary held geometry");
+            var center=chunk(target);var before=held(center);
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)held(new ChunkPos(center.x()+dx,center.z()+dz));
+            var itemCandidate=source.stageSurvivalConsumption(held);
+            try(var mutation=storage.beginOrdinaryEdit(before,target,name.equals("minecraft:stone")?stone:dirt)){
+                try{
+                    var change=level.lighting().replace(new calcite.world.BlockPos(target.x(),target.y(),target.z()),
+                            name.equals("minecraft:stone")?stone:dirt).orElseThrow(()->new IOException("coupled live edit produced no change"));
+                    for(var entry:change.changes())held(entry.position());
+                    return storage.stageCoupledSurvival(change.changes(),itemCandidate);
+                }finally{failed=true;} // retire mutated memory, never publish an unstaged/partial intent.
+            }
+        }
         /** A narrow actual ordinary light-editor turn on a proved vanilla
          * stone/dirt cell. It cannot touch a custom cell or unheld halo.
          * Each changed FULL saves through the typed physical reconstruction
@@ -1486,6 +1520,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private volatile List<TicketedStockWorld> managedShutdownOwners=List.of();
         private java.util.function.BiConsumer<String,calcite.game.BlockPos> playerPushUp=(dimension,pos)->{};
         private boolean closed;
+        private StockPregenTasks pregen;
 
         public MultiDimension(SavedWorldStart save,List<Spec> specs)throws IOException {
             this.save=Objects.requireNonNull(save);Objects.requireNonNull(specs);
@@ -1775,6 +1810,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 if(loaded.skipped()>0)System.err.println("Skipped "+loaded.skipped()+
                         " unsupported saved chunk ticket entries in "+entry.getKey());
             }
+        }
+        public void restoreStockPregen()throws IOException{
+            check();var source=save.stockPregenSave();
+            if(source.isEmpty())return;
+            var levels=new LinkedHashMap<String,TicketedStockLevel>();
+            dimensions.forEach((name,world)->levels.put(name,world.level));
+            pregen=new StockPregenTasks(source.orElseThrow(),levels);
         }
         private StockConstructorReservations constructors;
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
@@ -2172,10 +2214,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.tickAt(runs);
             }
             for(var handle:managed.values())handle.world.tickAt(false);
+            if(pregen!=null)pregen.step(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()),!emptyPregenRoster());
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
         @Override public void close()throws IOException {
             check();closed=true;Exception failure=null;
+            if(pregen!=null)try{pregen.close();}catch(IOException error){failure=error;}
             for(var handle:List.copyOf(managed.values()))try{handle.close();}catch(IOException|RuntimeException error){
                 if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
             }

@@ -1386,7 +1386,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{
                 if(play.takeTicketRespawnRequest()||immediateRespawn())respawnRequested=true;
                 if(respawnRequested)tryTicketRespawn();
-                if(deathSettled)play.tickPreparedDeath(vitals.tickDeath(),()->publishDeathEvent((byte)60));
+                if(deathSettled){
+                    int deathTime=vitals.tickDeath();
+                    if(deathTime>=20)finishGuestDeathMenu();
+                    play.tickPreparedDeath(deathTime,()->publishDeathEvent((byte)60));
+                }
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
         if(stockInventory!=null&&ticketWorld!=null&&entry!=null&&vitals!=null&&play.hasActivePreparedPlay()&&!deathSettled&&vitals.health()>0){
@@ -1935,7 +1939,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             ticketWorld.flushItemTransfers(dimension);
             if(prepareSpawn)publishDeathEvent((byte)3);
             plan.completeProgress();
-            deathCheckpointReady=true;
+            deathCheckpointReady=stockInventory.pendingGuestDeath()==null;
             // This is a newly settled ordinary stock death, not the
             // saved-dead admission branch above. Persist all matching
             // scores before the existing cohort can publish them.
@@ -1952,6 +1956,31 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
         }finally{if(hold!=null)hold.close();}
     }
+    /** Native remove_dead's held-body menu removal, before ticket retirement or
+     * a successful early respawn. The ordinary death checkpoint is fenced until
+     * this exact cursor's physical writer has settled. */
+    private void finishGuestDeathMenu()throws IOException {
+        var pending=stockInventory.pendingGuestDeath();
+        if(pending==null)return;
+        pending.validate();
+        var motion=entry.motion().snapshot();String dimension=currentDimension(entry.join().dimension());
+        if(!deathSettled||vitals.health()>0||motion.profile().body().alive()||!play.preparedEntityInLevel()
+                ||!Objects.equals(dimension,deathDimension))
+            throw new IOException("guest death cursor lost its exact held body");
+        if(pending.stack()!=null){
+            var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("missing guest death item owner"));
+            var p=motion.position();var body=motion.profile().body();
+            var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
+            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+            var drop=items.prepareMenuDrops(List.of(pending.stack()),toss)
+                    .orElseThrow(()->new IOException("guest death cursor cannot be reserved at removal"));
+            pending.validate();drop.commit();
+        }
+        pending.finish(packet->play.emitPreparedPeer(List.of(packet)),true);
+        ticketWorld.flushItemTransfers(dimension);
+        deathCheckpointReady=true;
+    }
+
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
 
     /** Lift a player out of the newly raised top of a tilled block on the world owner. */
@@ -2034,6 +2063,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     ||hooks.world().replace(at,anchorStand.after()).isEmpty())
                 throw new IOException("respawn anchor changed before charge consumption");
         }
+        // All respawn landing/realm/anchor gates have passed; remove the old
+        // held body's guest menu before transferring or reviving its inventory.
+        finishGuestDeathMenu();
         int warp=entry.motion().nextTeleportId();
         var packets=new ArrayList<byte[]>();
         packets.add(PlayJoinPackets.writeAbilities(PlayJoinPackets.Abilities.of(mode)));

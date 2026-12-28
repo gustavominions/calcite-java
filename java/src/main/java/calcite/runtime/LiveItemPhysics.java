@@ -339,6 +339,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 LiveItemEntities.ResidentStuck.NONE);
         return ResidentFallContact.afterLivingEffects(residentFluids,box,feet,width,height,ask,moved,prior,land);
     }
+    @Override public LiveItemEntities.LivingFall residentLivingEffectsWithLid(Aabb box,Vec3 feet,float width,float height,
+            Vec3 ask,Vec3 moved,double prior,boolean land,double precedingDy){
+        return residentFluids==null?LiveItemEntities.World.super.residentLivingEffectsWithLid(box,feet,width,height,ask,moved,prior,land,precedingDy):
+                ResidentFallContact.afterLivingEffectsWithLid(residentFluids,box,feet,width,height,ask,moved,prior,land,precedingDy);
+    }
     @Override public boolean dryHeadlessCreakingStill(Vec3 feet,boolean grounded){
         if(feet==null||level.hasRegisteredPlayers()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return false;
         // Native stock creaking is .9F wide and 2.7F high. NoAI
@@ -743,9 +748,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     /** Actual existing collision engine, with source shove displacement
      * kept distinct from the item's own pre-push motion. */
     @Override public LiveItemEntities.Move moveItemByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested){
+        return moveResidentByLid(source,feet,velocity,requested,.25,.25);
+    }
+    @Override public LiveItemEntities.Move moveResidentByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested,double width,double height){
         if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||!grazingEdits.stablePassiveSupport()
                 ||Math.abs(requested.x())+Math.abs(requested.y())+Math.abs(requested.z())>.12)return null;
-        var b=simpleDryCover(feet,.25,.25,requested);if(b==null)return null;
+        var b=simpleDryCover(feet,width,height,requested);if(b==null)return null;
         try(var reads=new HeldCollisionReads(level)){
             for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
                 var pos=new BlockPos(x,y,z);var state=reads.state(pos);if(state.isEmpty())return null;
@@ -758,10 +766,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 return null; // no unowned push effects, special restitution or moving block
             }
         }
-        var resolved=moveItem(feet,requested,false);
+        var resolved=width==.25&&height==.25?moveItem(feet,requested,false):moveBody(feet,requested,width,height,true,0,true);
         if(!ChunkPos.containing(resolved.position().x(),resolved.position().z()).equals(ChunkPos.containing(feet.x(),feet.z())))return null;
-        var surface=itemSurface(feet,resolved);
-        if(surface.speed()!=1F)return null;
+        if(width==.25&&height==.25&&itemSurface(feet,resolved).speed()!=1F)return null;
         var p=resolved.position();
         // Native Body.restitute reads the body's original velocity,
         // not the shulker lid's requested displacement.

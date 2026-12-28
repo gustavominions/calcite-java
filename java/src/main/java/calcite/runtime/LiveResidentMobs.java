@@ -194,6 +194,9 @@ final class LiveResidentMobs {
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
+        long pushAdmission;
+        Vec3 pendingLid=new Vec3(0,0,0);
+        boolean pendingLidMove;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         // Body.stuck is transient; native body NBT never retains this multiplier.
@@ -501,6 +504,9 @@ final class LiveResidentMobs {
         var mob=mobs.get(uuid);if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
+    private long localPushAdmission;
+    private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
         this.fireballs=new LiveBlazeFireballs(world,ids,uuids,dirty,this);
@@ -770,18 +776,37 @@ final class LiveResidentMobs {
     private static void retarget(Mob mob,UUID attacker){
         mob.target=attacker;mob.externallyAlerted=false;mob.nearestPlayerGoal=false;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
     }
-    boolean nativePistonIntersects(Aabb area){
-        for(var mob:mobs.values())if(mob.box().intersects(area))return true;
-        return false;
+    record PushCandidate(int entity,long order,Vec3 feet){}
+    List<PushCandidate> nativePushCandidates(Aabb area){
+        var out=new ArrayList<PushCandidate>();
+        for(var mob:mobs.values())if(mob.box().intersects(area))out.add(new PushCandidate(mob.id,mob.pushAdmission,mob.pos));
+        return out;
+    }
+    boolean nativePushEligible(LiveItemEntities owner,BlockPos source,int entity){
+        var m=byId.get(entity);
+        return m!=null&&m.health>0&&m.death==0&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                &&simpleVerticalBody(m,owner,m.column())&&knownCarryPeer(m)&&m.invulnerableTime==0
+                &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0
+                &&new ChunkPos(source.x()>>4,source.z()>>4).equals(m.column());
+    }
+    boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int entity,Vec3 wanted){
+        Mob m=byId.get(entity);
+        if(m==null||m.health<=0||m.death!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!simpleVerticalBody(m,owner,m.column())||!knownCarryPeer(m)||m.invulnerableTime!=0
+                ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
+                ||!new ChunkPos(source.x()>>4,source.z()>>4).equals(m.column())
+                ||!owner.simpleCarryResidents(m.box(),wanted)||!isolatedDryCarry(m,wanted))return false;
+        var old=m.pos;var moved=world.moveResidentByLid(source,old,m.velocity,wanted,m.width(),m.height());
+        if(moved==null||!m.column().equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
+        m.pendingLid=new Vec3(m.pendingLid.x()+(m.pos.x()-old.x()),m.pendingLid.y()+(m.pos.y()-old.y()),m.pendingLid.z()+(m.pos.z()-old.z()));
+        m.pendingLidMove=true;dirty.add(m.column());
+        return true;
     }
     /** Existing ordinary resident body; piston effects consume this movement
      * immediately, separately from the next own Mob.inside_walk. */
-    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,Aabb area,int axis,int sign,long now){
-        Mob m=null;
-        for(var mob:mobs.values())if(mob.box().intersects(area)){
-            if(m!=null)return false; // overlapping living peers need shared found order
-            m=mob;
-        }
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int entity,int axis,int sign,long now){
+        Mob m=byId.get(entity);
         if(m==null||m.health<=0||m.death!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
                 ||!simpleVerticalBody(m,owner,m.column())||!knownCarryPeer(m)||m.invulnerableTime!=0
                 ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
@@ -1292,7 +1317,9 @@ final class LiveResidentMobs {
                 var still=new Vec3(0,0,0);
                 LiveItemEntities.LivingFall inside=null;
                 world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
-                if((!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
+                boolean lid=m.pendingLidMove;
+                if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
+                if(inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
                             :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
@@ -1309,6 +1336,10 @@ final class LiveResidentMobs {
                     // No self move consumes the native one-use Body.stuck;
                     // a later air-only still turn must not erase it.
                     if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
+                    if(lid){
+                        var pushed=m.pendingLid;m.pendingLid=new Vec3(0,0,0);m.pendingLidMove=false;
+                        finishLivingLanding(m,owner,inside.fall(),pushed);
+                    }
                 }
                 world.discardNativeResidentReads();
                 if(m.slime!=null){
@@ -1428,12 +1459,16 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            var inside=nativeInside!=null?nativeInside.contact():
+            boolean lid=m.pendingLidMove;
+            var landingDelta=lid?new Vec3(m.pendingLid.x()+delta.x(),m.pendingLid.y()+delta.y(),m.pendingLid.z()+delta.z()):delta;
+            var inside=lid?world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
+                    nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null,m.pendingLid.y()):nativeInside!=null?nativeInside.contact():
                     world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
                             nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
             if(nativeDryCarry)world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
             else world.discardNativeResidentReads();
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
+            if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
@@ -1465,27 +1500,7 @@ final class LiveResidentMobs {
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
                         unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            if(fall.landedDistance().isPresent()){
-                double distance=fall.landedDistance().getAsDouble();
-                // Native fallOn records its damage using the original landing
-                // pose, then tramples resolves the level draw and any soil lift
-                // before the damage effect is delivered. Fall immunity alone is
-                // not a reason to skip the farmland draw.
-                int damage=0;
-                if(m.landing!=null){
-                    boolean immune=StockLanding.immuneResident(m.name);
-                    boolean capped=m.impulse!=null&&m.impulse.at!=null;
-                    if(!immune||capped){
-                        damage=!capped?world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),m.landing.multiplier()):
-                                world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
-                    }
-                }
-                world.mobFarmlandLanded(m.box(),m.pos,delta,distance,(float)m.width(),(float)m.height());
-                if(damage>0){
-                    if(m.impulse!=null)m.impulse.clear();
-                    if(!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
-                }
-            }
+            finishLivingLanding(m,owner,fall,landingDelta);
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
@@ -1668,6 +1683,29 @@ final class LiveResidentMobs {
     }
     private static Vec3 corpseDisplacement(Mob m,LiveItemEntities.Move move){
         var end=move.position();return new Vec3(end.x()-m.pos.x(),end.y()-m.pos.y(),end.z()-m.pos.z());
+    }
+    private void finishLivingLanding(Mob m,LiveItemEntities owner,calcite.game.BodyKinematics.Fall fall,Vec3 delta)throws IOException{
+            if(fall.landedDistance().isPresent()){
+                double distance=fall.landedDistance().getAsDouble();
+                // Native fallOn records its damage using the original landing
+                // pose, then tramples resolves the level draw and any soil lift
+                // before the damage effect is delivered. Fall immunity alone is
+                // not a reason to skip the farmland draw.
+                int damage=0;
+                if(m.landing!=null){
+                    boolean immune=StockLanding.immuneResident(m.name);
+                    boolean capped=m.impulse!=null&&m.impulse.at!=null;
+                    if(!immune||capped){
+                        damage=!capped?world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),m.landing.multiplier()):
+                                world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
+                    }
+                }
+                world.mobFarmlandLanded(m.box(),m.pos,delta,distance,(float)m.width(),(float)m.height());
+                if(damage>0){
+                    if(m.impulse!=null)m.impulse.clear();
+                    if(!m.protectsFromOrdinaryDamage())owner.mobLanded(targetRow(m),damage);
+                }
+            }
     }
     private void finishCorpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities.Move moved,double fall)throws IOException{
         var to=ChunkPos.containing(moved.position().x(),moved.position().z());
@@ -2252,7 +2290,7 @@ final class LiveResidentMobs {
     private void relocate(Mob mob,Vec3 at){
         if(!mob.pos.equals(at))mob.retireSavedAmbient();
         long before=kinKey(mob.pos),after=kinKey(at);
-        if(before!=after){leaveKin(mob,before);enterKin(mob,after);}
+        if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
         mob.pos=at;
     }
     // CAL-2820: search only when the goal asks, through the sections and species it can see.
@@ -2885,7 +2923,7 @@ final class LiveResidentMobs {
 
     Optional<StockResidentActor> commandActor(StockResidentPick pick,Set<ChunkPos> accessible,boolean withData){
         var m=byId.get(pick.entity());
-        if(m==null||!m.uuid.equals(pick.uuid())||!m.pos.equals(pick.position())||m.health<=0||!accessible.contains(m.column())
+        if(m==null||!m.uuid.equals(pick.uuid())||!m.pos.equals(pick.position())||m.yaw!=pick.yaw()||m.pitch!=pick.pitch()||m.eyeHeight()!=pick.eyeHeight()||m.health<=0||!accessible.contains(m.column())
                 ||type(m.name)==null||!knownCarryPeer(m))return Optional.empty();
         Tag name=m.presentation.name();
         // Plain saved custom names and stock type names have the complete
@@ -2926,7 +2964,7 @@ final class LiveResidentMobs {
             // Unboxed source order may differ after a section transfer;
             // prove the current section and actual admission orders agree.
             if(selected.size()!=wanted.size()||!boxed&&!selected.equals(wanted))return Optional.empty();
-            for(var m:selected)result.add(new StockResidentPick(dimension,m.id,m.uuid,m.pos));
+            for(var m:selected)result.add(new StockResidentPick(dimension,m.id,m.uuid,m.pos,m.yaw,m.pitch,m.eyeHeight()));
         }
         return Optional.of(List.copyOf(result));
     }
@@ -3053,7 +3091,7 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
         rows.addAll(fireballs.save(pos));return rows;
     }
-    private void add(Mob m){mobs.put(m.uuid,m);byId.put(m.id,m);enterKin(m,kinKey(m.pos));}
+    private void add(Mob m){m.pushAdmission=pushAdmission.getAsLong();mobs.put(m.uuid,m);byId.put(m.id,m);enterKin(m,kinKey(m.pos));}
     private void remove(Mob m){leaveKin(m,kinKey(m.pos));mobs.remove(m.uuid,m);byId.remove(m.id,m);}
     void unload(ChunkPos pos){
         var it=mobs.values().iterator();

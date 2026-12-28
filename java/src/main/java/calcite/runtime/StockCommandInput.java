@@ -41,12 +41,13 @@ final class StockCommandInput {
     int remaining(){return tokens.size()-cursor;}
     String take(){if(!more())throw new IllegalArgumentException("missing argument");return tokens.get(cursor++);}
     String peek(){return more()?tokens.get(cursor):"";}
-    BlockPos position(PreparedCohortService.Player source) {
-        var p=source.motion().position();
+    BlockPos position(PreparedCohortService.Player source) {return position(StockCommandPose.player(source));}
+    BlockPos position(StockCommandPose source) {
+        var p=source.position();
         String a=take(),b=take(),c=take();
         if(a.startsWith("^")||b.startsWith("^")||c.startsWith("^")) {
-            var angles=source.motion().facing();
-            var origin=new calcite.game.Vec3(p.x(),p.y()+source.commandLocalAnchorLift(),p.z());
+            var angles=source.facing();
+            var origin=new calcite.game.Vec3(p.x(),p.y()+source.anchorLift(),p.z());
             var local=calcite.command.CommandLocalCoordinates.position(origin,angles.pitch(),angles.yaw(),
                     localOffset(a),localOffset(b),localOffset(c));
             return new BlockPos(floor(local.x()),floor(local.y()),floor(local.z()));

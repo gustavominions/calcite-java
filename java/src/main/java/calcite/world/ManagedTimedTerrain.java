@@ -21,6 +21,7 @@ final class ManagedTimedTerrain {
     private final Map<ChunkPos,SavedChunkTicks.Queues> queues=new LinkedHashMap<>(),pending=new LinkedHashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> edited=new LinkedHashMap<>();
     private Due activeDue;
+    private Set<ChunkPos> activeTerrain=Set.of();
     private final Set<Due> remaining=new HashSet<>();
     private final Map<ChunkPos,Long> unpacked=new HashMap<>();
     private final Map<ChunkPos,Integer> earliest=new HashMap<>();
@@ -81,9 +82,13 @@ final class ManagedTimedTerrain {
         }
         if(remaining.isEmpty())throw new IOException("managed scheduled phase has no exact due work");
     }
-    void beginCallback(Due due)throws IOException{
-        if(activeDue!=null||!remaining.contains(due))throw new IOException("managed scheduled callback outside collected phase");
-        activeDue=due;
+    void verifyFootprint(Set<ChunkPos> terrain,Set<ChunkPos> ticking)throws IOException{
+        if(published||!allowed.containsAll(terrain)||!terrain.containsAll(ticking)||!unpacked.keySet().containsAll(ticking))
+            throw new IOException("managed scheduled footprint outside owned FULL/unpacked terrain");
+    }
+    void beginCallback(Due due,Set<ChunkPos> terrain)throws IOException{
+        if(activeDue!=null||!remaining.contains(due)||!allowed.containsAll(terrain))throw new IOException("managed scheduled callback outside collected phase");
+        activeDue=due;activeTerrain=Set.copyOf(terrain);
     }
     void scheduled(boolean fluid,Tick tick,long time)throws IOException{
         if(activeDue==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
@@ -96,14 +101,14 @@ final class ManagedTimedTerrain {
     }
     void completedCallback(Due due)throws IOException{
         if(!due.equals(activeDue)||!remaining.remove(due))throw new IOException("foreign managed scheduled result");
-        activeDue=null;
+        activeDue=null;activeTerrain=Set.of();
     }
     private void refreshEarliest(ChunkPos at){
         int first=Integer.MAX_VALUE;for(var row:all(pending.get(at)))first=Math.min(first,row.delay());
         if(first==Integer.MAX_VALUE)earliest.remove(at);else earliest.put(at,first);
     }
     void edit(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(activeDue==null||published||!allowed.contains(at)||Math.abs(at.x()-(activeDue.row().position().x()>>4))>1||Math.abs(at.z()-(activeDue.row().position().z()>>4))>1)
+        if(activeDue==null||published||!activeTerrain.contains(at))
             throw new IOException("managed mutable terrain outside actual admitted callback");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position()))throw new IOException("managed scheduled terrain before-image differs");

@@ -311,7 +311,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             world.bindStockReadyCapture(replaySeeds);
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);
-        try{world.restoreSavedTickets(save);}
+        try{world.restoreSavedTickets(save);if(replaySeeds==null)world.restoreStockPregen();}
         catch(IOException|RuntimeException failure){
             if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}

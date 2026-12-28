@@ -250,6 +250,36 @@ public final class PlayerSaveFiles {
                 checkpointImage(file(source.player,".dat_old")));
     }
 
+    /** Exact compressed before/after images for the declared coupled save
+     * journal. Merely capturing them cannot publish a player file. */
+    public record CoupledImages(UUID player,byte[] primary,byte[] previous,byte[] next){
+        public CoupledImages{
+            Objects.requireNonNull(player);primary=primary.clone();previous=previous==null?null:previous.clone();next=next.clone();
+        }
+        @Override public byte[] primary(){return primary.clone();}
+        @Override public byte[] previous(){return previous==null?null:previous.clone();}
+        @Override public byte[] next(){return next.clone();}
+    }
+    public synchronized CoupledImages prepareCoupledImages(CheckpointSource source,CompoundTag next)throws IOException{
+        verifyCheckpoint(source);
+        var current=checkpointImage(file(source.player,".dat"));
+        var previous=checkpointImage(file(source.player,".dat_old"));
+        if(current==null)throw new IOException("coupled inventory requires current primary");
+        checkCheckpointSource(source,current,previous);
+        var ready=prepareCheckpoint(source,next);
+        return new CoupledImages(source.player,current.bytes(),previous==null?null:previous.bytes(),ready.bytes());
+    }
+    /** Unpublished-cut recovery checks both exact physical files without
+     * writing either, even if the player's candidate user data is valid. */
+    public synchronized void verifyUnpublishedCoupled(CoupledImages images)throws IOException{
+        Objects.requireNonNull(images);requireCheckpointDirectory(false);
+        var primary=checkpointImage(file(images.player,".dat"));
+        var backup=checkpointImage(file(images.player,".dat_old"));
+        if(primary==null||!Arrays.equals(primary.bytes(),images.primary())||
+                !Arrays.equals(backup==null?null:backup.bytes(),images.previous()))
+            throw new IOException("coupled player before-images changed");
+    }
+
     /** A pure encode from the authoritative owner's immutable snapshot. */
     public static PreparedCheckpoint prepareCheckpoint(CheckpointSource source,CompoundTag data)throws IOException{
         Objects.requireNonNull(source);

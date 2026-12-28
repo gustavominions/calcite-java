@@ -366,7 +366,63 @@ public final class DeclaredBlockStorageEpochTest {
                         new SavedPlayerPosition.Rotation(45,10)));
         check(Arrays.equals(beforeArea,Files.readAllBytes(world.resolve("players/data/"+areaPlayer+".dat_old"))),
                 "creative area inventory or previous primary changed");
-        System.out.println("25 declared FULL/halo, two ordinary edits, exact cold typed reopen; verified stock actor save and Creative area ordinary placement/digging");
+        // Actual Survival held stack and actual live FULL edit prepared
+        // together. No network placement or family publication is allowed
+        // until the durable intent can recover a partially published cut.
+        var survival=new UUID(1743,90);long sh=survival.getMostSignificantBits(),sl=survival.getLeastSignificantBits();
+        var survivalFields=new LinkedHashMap<>(creativeFields);
+        survivalFields.put("UUID",new IntArrayTag(new int[]{(int)(sh>>>32),(int)sh,(int)(sl>>>32),(int)sl}));
+        survivalFields.put("playerGameType",new IntTag(0));
+        var survivalData=PlayerSaveFiles.withPose(new CompoundTag(survivalFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(10.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(survival,survivalData);files.save(survival,survivalData);
+        var survivalPrimary=world.resolve("players/data/"+survival+".dat");var survivalBackup=world.resolve("players/data/"+survival+".dat_old");
+        byte[] beforeSurvival=Files.readAllBytes(survivalPrimary),beforeSurvivalBackup=Files.readAllBytes(survivalBackup);
+        var physicalBefore=new LinkedHashMap<ChunkPos,byte[]>();for(var at:columns)physicalBefore.put(at,raw(region,at));
+        var intent=world.resolve("calcite-java-declared-survival-intent.bin");
+        try(var runtime=host(temp.resolve("multi-survival-intent-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("coupled survival FULLs missing");Thread.sleep(1);}
+                try(var source=startup.capturePoseSource(survival,live)){
+                    var site=new TicketedStockWorld.DeclaredTerrain.PlacementSite(new BlockPos(11,79,1),calcite.game.PlayerBlockUse.Face.UP);
+                    eq(live.typedState(new BlockPos(11,80,1)),0);
+                    int durable=live.stageSurvivalPlacement(source,site);
+                    check(durable==Files.size(intent),"coupled intent durable readback length");
+                    var expectedInventory=new LinkedHashMap<>(survivalData.children());
+                    expectedInventory.put("Inventory",new ListTag(10,List.of(new CompoundTag(Map.of(
+                            "Slot",new ByteTag((byte)2),"id",new StringTag("minecraft:stone"),"count",new IntTag(6))))));
+                    // Existing stock writer may add canonical equipment fields:
+                    // obtain its exact expected snapshot through the same stock codec.
+                    var expectedOwner=new calcite.runtime.StockPlayInventoryOwner(survivalData,2,()->true);
+                    check(expectedOwner.consumeHeld(expectedOwner.held()),"expected actual held consumption");
+                    var expected=files.stockInventory().write(survivalData,expectedOwner.inventory(),2);
+                    DeclaredCoupledIntentFixture.assertCandidate(world,snapshot.facts().registry(),survival,expected,CENTER,11,80,1,stone);
+                    refuses(live::stockPacket,"prospectively mutated local owner cannot expose unpublished state");
+                }
+            }
+            check(Files.isRegularFile(intent),"abandoned intent missing");
+            refuses(()->{try(var ignored=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch())){}},
+                    "unresolved coupled intent must fence declared startup");
+            refuses(()->{try(var ignored=SavedWorldStart.open(world)){}},
+                    "unresolved coupled intent must fence ordinary open");
+            var stamp=Files.getLastModifiedTime(survivalBackup);
+            Files.write(survivalBackup,new byte[]{1,2,3});
+            try{refuses(()->SavedWorldStart.abortUnpublishedDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch()),
+                    "changed player family must retain coupled intent");}
+            finally{Files.write(survivalBackup,beforeSurvivalBackup);Files.setLastModifiedTime(survivalBackup,stamp);}
+            check(Files.isRegularFile(intent),"changed before-image removed coupled intent");
+            SavedWorldStart.abortUnpublishedDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch());
+            check(Files.notExists(intent),"proved entirely unpublished intent did not retire");
+        }
+        check(Arrays.equals(beforeSurvival,Files.readAllBytes(survivalPrimary))&&Arrays.equals(beforeSurvivalBackup,Files.readAllBytes(survivalBackup)),
+                "coupled staging/abort published player family");
+        for(var at:columns)check(Arrays.equals(physicalBefore.get(at),raw(region,at)),"coupled staging/abort published terrain "+at);
+        System.out.println("25 declared FULL/halo, actual verified actor and Creative area actions; durable Survival two-family intent from actual editor and stock consumption, unresolved cut fenced, entirely unpublished recovery");
+
     }
 
     public static void main(String[] args)throws Exception{

@@ -172,6 +172,7 @@ public final class LiveItemEntities {
         default List<Aabb> ordinaryPistonPushBoxes(BlockPos source,ResidentPistonShape moving){return List.of();}
         default Move moveResidentByPiston(BlockPos source,ResidentPistonShape moving,Vec3 feet,Vec3 velocity,Vec3 requested,double width,double height){return null;}
         default Move moveItemByPiston(BlockPos source,ResidentPistonShape moving,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
+        default Move moveResidentByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested,double width,double height){return null;}
         default Move moveItemByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
         default calcite.game.BodyKinematics.Fall itemFallWithLid(Aabb body,Vec3 asked,Vec3 actual,double prior,
                 boolean ground,double preceding,boolean queued){
@@ -300,6 +301,10 @@ public final class LiveItemEntities {
                                                   Vec3 ask,Vec3 moved,double prior,boolean land){
             return new LivingFall(residentLivingFall(box,feet,width,height,ask,moved,prior,land),ResidentStuck.NONE);
         }
+        default LivingFall residentLivingEffectsWithLid(Aabb box,Vec3 feet,float width,float height,
+                Vec3 ask,Vec3 moved,double prior,boolean land,double precedingDy){
+            return residentLivingEffects(box,feet,width,height,ask,moved,prior,land);
+        }
         /** Null where a complete stationary dry inside witness is unavailable. */
         default LivingFall stillDryResidentContact(Aabb box,Vec3 feet,float width,float height,double prior){return null;}
         /** Only a grounded still contact that removes positive fall before the landing checks. */
@@ -349,7 +354,7 @@ public final class LiveItemEntities {
         CompoundTag trackedStack;
         CompoundTag actualSource,trackedSource;
         Stack actualValue,trackedValue;
-        long admission;
+        long admission,pushAdmission;
         long stackRevision,honeyLandings;
         double fallDistance;
         final boolean noGravity;
@@ -819,12 +824,22 @@ public final class LiveItemEntities {
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
-    private long itemAdmission;
+    private long itemAdmission,pushAdmission;
+    private long nextPushAdmission(){return ++pushAdmission;}
+    private static boolean sameNativeSection(Vec3 a,Vec3 b){
+        return (((int)Math.floor(a.x()))>>4)==(((int)Math.floor(b.x()))>>4)
+                &&(((int)Math.floor(a.z()))>>4)==(((int)Math.floor(b.z()))>>4)
+                &&ResidentTurns.section(a.y())==ResidentTurns.section(b.y());
+    }
+    private void relocatePushItem(Item item,Vec3 to){
+        if(!sameNativeSection(item.position,to))item.pushAdmission=nextPushAdmission();
+        item.position=to;
+    }
 
     private void admit(Item item){
         var old=items.put(item.uuid,item);
-        if(old==null)item.admission=++itemAdmission;
-        else {leave(old,old.column());item.admission=old.admission;}
+        if(old==null){item.admission=++itemAdmission;if(item.pushAdmission==0)item.pushAdmission=nextPushAdmission();}
+        else {leave(old,old.column());item.admission=old.admission;item.pushAdmission=sameNativeSection(old.position,item.position)?old.pushAdmission:nextPushAdmission();}
         enter(item,item.column());
     }
     private void enter(Item item,ChunkPos at){
@@ -895,6 +910,7 @@ public final class LiveItemEntities {
         this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
         this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty);
         this.mobs=new LiveResidentMobs(world,this.ids,uuids,dirty);
+        this.mobs.bindPushAdmission(this::nextPushAdmission);
         this.snowballs=new LiveSnowballs(world,this.ids,uuids,dirty,mobs,projectilePlayers);
         this.arrows=new LiveEmbeddedArrows(world,this.ids,dirty);
     }
@@ -1247,6 +1263,7 @@ public final class LiveItemEntities {
             var item=parsed.orElseThrow();
             if (items.containsKey(item.uuid) || !seen.add(item.uuid))
                 throw new IOException("duplicate item UUID in entity section");
+            item.pushAdmission=nextPushAdmission(); // saved root order, before deferred item map admission
             loaded.add(item);
             } finally {
                 if(observed!=null){
@@ -1853,25 +1870,45 @@ public final class LiveItemEntities {
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     LiveResidentMobs.ParentGoalView residentParentGoal(UUID uuid){check();return mobs.parentGoal(uuid);}
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
-    /** Real native shulker lid callback. One witnessed held ordinary item,
-     * not the other species' unavailable shove/teleport/break owners. */
-    void pushNativeLid(BlockPos source,Aabb sweep,Vec3 wanted){
-        check();Item selected=null;
-        for(var item:inRectangle(sweep.minX()-.125,sweep.minZ()-.125,sweep.maxX()+.125,sweep.maxZ()+.125,true)){
-            if(item.data.removed()||!box(item.position).intersects(sweep))continue;
-            if(selected!=null)return; // native multiple-entity ordering remains outside this lane
-            selected=item;
+    /** Shared native found-section receipt. The current admitted one-column
+     * body owner uses its signed packed Y section then actual entry order. */
+    private record PushTurn(int section,long order,Item item,int mob){}
+    private List<PushTurn> nativePushTurns(BlockPos source,Aabb area){
+        var turns=new ArrayList<PushTurn>();
+        var column=new ChunkPos(source.x()>>4,source.z()>>4);
+        if(!world.residentSearchAccessible(column)||!simpleVerticalResidents(column))return List.of();
+        for(var item:inRectangle(area.minX()-.125,area.minZ()-.125,area.maxX()+.125,area.maxZ()+.125,true)){
+            if(item.data.removed()||!box(item.position).intersects(area))continue;
+            if(!item.nativeLidCandidate||item.portalCooldown!=0||!column.equals(item.column()))return List.of();
+            turns.add(new PushTurn(ResidentTurns.section(item.position.y()),item.pushAdmission,item,-1));
         }
-        if(selected==null||!selected.nativeLidCandidate||selected.portalCooldown!=0
-                ||!simpleCarryResidents(box(selected.position),wanted))return;
-        var old=selected.position;var from=selected.column();
-        var moved=world.moveItemByLid(source,old,selected.velocity,wanted);
-        if(moved==null||!from.equals(columnOf(moved.position())))return;
-        selected.retireSavedEscape();
-        selected.position=moved.position();selected.velocity=moved.velocity();selected.ground=moved.onGround();
-        selected.pendingLidDy+=moved.position().y()-old.y();selected.pendingLidMove=true;
-        // Body.moves is not yet last_moves and must not certify a quick tick.
-        dirty.add(from);pendingTransfers=true;
+        var residents=mobs.nativePushCandidates(area);
+        if(residents.size()>1)return List.of(); // unresolved living peer effects remain outside the receipt
+        if(!residents.isEmpty()&&!turns.isEmpty()&&(!world.headlessFrameAudienceFree()
+                ||!orbs.views().isEmpty()||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()
+                ||arrows.count()!=0||!mobs.fireballViews().isEmpty()))return List.of();
+        for(var mob:residents){
+            if(!column.equals(columnOf(mob.feet()))||!mobs.nativePushEligible(this,source,mob.entity()))return List.of();
+            turns.add(new PushTurn(ResidentTurns.section(mob.feet().y()),mob.order(),null,mob.entity()));
+        }
+        turns.sort(java.util.Comparator.comparingInt(PushTurn::section).thenComparingLong(PushTurn::order));
+        return turns;
+    }
+    /** Native lid push records each body movement but no fall effects yet. */
+    void pushNativeLid(BlockPos source,Aabb sweep,Vec3 wanted){
+        check();
+        for(var turn:nativePushTurns(source,sweep)){
+            var item=turn.item();
+            if(item==null){if(mobs.pushNativeLid(this,source,turn.mob(),wanted))pendingTransfers=true;continue;}
+            if(!simpleCarryResidents(box(item.position),wanted))continue;
+            var old=item.position;var from=item.column();
+            var moved=world.moveItemByLid(source,old,item.velocity,wanted);
+            if(moved==null||!from.equals(columnOf(moved.position())))continue;
+            item.retireSavedEscape();
+            relocatePushItem(item,moved.position());item.velocity=moved.velocity();item.ground=moved.onGround();
+            item.pendingLidDy+=moved.position().y()-old.y();item.pendingLidMove=true;
+            dirty.add(from);pendingTransfers=true;
+        }
     }
     /** Native moving block tick, ordinary dry non-source stone/dirt piston pieces.
      * Each physical item's immediate push effects are separate from its own move list. */
@@ -1891,22 +1928,13 @@ public final class LiveItemEntities {
             };
             faces.add(face);area=area==null?face.union(b):area.union(face).union(b);
         }
-        var selected=new ArrayList<Item>();
-        for(var item:inRectangle(area.minX()-.125,area.minZ()-.125,area.maxX()+.125,area.maxZ()+.125,true)){
-            if(item.data.removed()||!box(item.position).intersects(area))continue;
-            if(!item.nativeLidCandidate||item.portalCooldown!=0||item.pendingLidMove)return;
-            selected.add(item);
-        }
-        // Until cross-kind section admission is shared, only one actual
-        // body-kind group can publish this native push's immediate effects.
-        if(mobs.nativePistonIntersects(area)){
-            if(selected.isEmpty()&&mobs.pushNativePiston(this,source,piston,faces,area,axis,sign,now))pendingTransfers=true;
-            return;
-        }
-        // For this one held column owner, native section traversal is Y then
-        // admission order within the section. No cross-column body transfer.
-        selected.sort(java.util.Comparator.comparingInt(i->ResidentTurns.section(i.position.y())));
-        for(var item:selected){
+        for(var turn:nativePushTurns(source,area)){
+            var item=turn.item();
+            if(item==null){
+                if(mobs.pushNativePiston(this,source,piston,faces,turn.mob(),axis,sign,now))pendingTransfers=true;
+                continue;
+            }
+            if(item.pendingLidMove)continue;
             var body=box(item.position);double delta=0;
             for(var face:faces)if(face.intersects(body))
                 delta=Math.max(delta,sign>0?face.hi(axis)-body.lo(axis):body.hi(axis)-face.lo(axis));
@@ -1924,7 +1952,7 @@ public final class LiveItemEntities {
             if(moved==null||!item.column().equals(columnOf(moved.position())))continue;
             item.pistonTime=now;item.pistonDeltas=next;
             item.retireSavedEscape();
-            if(!noMove){item.position=moved.position();item.velocity=moved.velocity();item.ground=moved.onGround();}
+            if(!noMove){relocatePushItem(item,moved.position());item.velocity=moved.velocity();item.ground=moved.onGround();}
             // Native piston_effects runs even if the limit leaves nowhere to go;
             // no push displacement survives into the item's next own fall check.
             settleItemFall(item,old,noMove?new Vec3(0,0,0):asked,item.position,item.ground,false);
@@ -1943,7 +1971,7 @@ public final class LiveItemEntities {
             if(rise<=0)continue;
             var p=item.position;
             item.retireSavedEscape();
-            item.position=new Vec3(p.x(),p.y()+rise,p.z());
+            relocatePushItem(item,new Vec3(p.x(),p.y()+rise,p.z()));
             dirty.add(item.column());pendingTransfers=true;
         }
     }
@@ -3245,7 +3273,7 @@ public final class LiveItemEntities {
                 }
                 if (!destination.equals(from)) activate(destination);
                 nativeMove=moved;
-                i.position=moved.position(); i.ground=moved.onGround();
+                relocatePushItem(i,moved.position()); i.ground=moved.onGround();
                 if(!from.equals(destination)){leave(i,from);enter(i,destination);}
                 // Entity.move's speed factor acts on motion before ItemEntity's air/ground drag.
                 var surface=escape==null?world.itemSurface(old,moved):new ItemSurface(1F,i.ground?(float)world.groundFriction(i.position):.6F);

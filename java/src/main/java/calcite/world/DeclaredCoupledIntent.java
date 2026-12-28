@@ -1,0 +1,130 @@
+package calcite.world;
+
+import calcite.runtime.PlayerSaveFiles;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/**
+ * Durable exact two-family intent, not a gameplay grant. Only an entirely
+ * unpublished cut can currently be aborted; any partly published or changed
+ * image retains the intent and refuses normal or declared world startup.
+ * No path is read from the receipt: the world, Overworld MCA positions and
+ * current UUID's two ordinary player files are the only possible targets.
+ */
+final class DeclaredCoupledIntent {
+    static final String FILE="calcite-java-declared-survival-intent.bin";
+    private static final int MAGIC=0x44435331,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
+    record Row(ChunkPos at,int timestamp,byte[] before,int codec,byte[] after){
+        Row{
+            Objects.requireNonNull(at);before=before.clone();after=after.clone();
+        }
+        @Override public byte[] before(){return before.clone();}
+        @Override public byte[] after(){return after.clone();}
+    }
+    record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,List<Row> terrain){
+        Receipt{epoch=epoch.clone();Objects.requireNonNull(player);terrain=List.copyOf(terrain);}
+        @Override public byte[] epoch(){return epoch.clone();}
+    }
+    static boolean present(Path root){return !Files.notExists(root.resolve(FILE),NOFOLLOW_LINKS);}
+    static void refusePending(Path root)throws IOException{
+        if(present(root))throw new IOException("declared survival coupled intent requires explicit recovery");
+    }
+    private static byte[] digest(byte[] bytes){
+        try{return MessageDigest.getInstance("SHA-256").digest(bytes);}
+        catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    private static void put(DataOutputStream out,byte[] bytes,int limit,boolean nullable)throws IOException{
+        if(bytes==null){if(!nullable)throw new IOException("missing coupled image");out.writeInt(-1);return;}
+        if(bytes.length<1||bytes.length>limit)throw new IOException("coupled image outside bound");
+        out.writeInt(bytes.length);out.write(bytes);
+    }
+    private static byte[] get(DataInputStream in,int limit,boolean nullable)throws IOException{
+        int n=in.readInt();
+        if(n==-1&&nullable)return null;
+        if(n<1||n>limit||n>in.available())throw new IOException("invalid coupled image length");
+        return in.readNBytes(n);
+    }
+    private static byte[] encode(Receipt receipt)throws IOException{
+        if(receipt.terrain().isEmpty()||receipt.terrain().size()>25)throw new IOException("invalid coupled terrain footprint");
+        var raw=new ByteArrayOutputStream();
+        try(var out=new DataOutputStream(raw)){
+            out.writeInt(MAGIC);put(out,receipt.epoch(),512,false);
+            var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
+            put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
+            out.writeInt(receipt.terrain().size());var seen=new HashSet<ChunkPos>();
+            for(var row:receipt.terrain()){
+                if(!seen.add(row.at())||Math.abs((long)row.at().x())>1_875_000||Math.abs((long)row.at().z())>1_875_000)
+                    throw new IOException("invalid coupled chunk position");
+                out.writeInt(row.at().x());out.writeInt(row.at().z());out.writeInt(row.timestamp());
+                put(out,row.before(),MAX_CHUNK,false);out.writeByte(row.codec());put(out,row.after(),MAX_CHUNK,false);
+                if(raw.size()>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
+            }
+        }
+        byte[] payload=raw.toByteArray();if(payload.length>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
+        raw.write(digest(payload));return raw.toByteArray();
+    }
+    private static Receipt decode(byte[] raw)throws IOException{
+        if(raw.length<=32||raw.length>MAX_FILE)throw new IOException("coupled receipt outside bound");
+        var payload=Arrays.copyOf(raw,raw.length-32);
+        if(!Arrays.equals(digest(payload),Arrays.copyOfRange(raw,raw.length-32,raw.length)))throw new IOException("coupled checksum differs");
+        try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
+            if(in.readInt()!=MAGIC)throw new IOException("coupled receipt version differs");
+            var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
+            var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false));
+            int n=in.readInt();if(n<1||n>25)throw new IOException("coupled receipt terrain count");
+            var rows=new ArrayList<Row>();var seen=new HashSet<ChunkPos>();
+            for(int i=0;i<n;i++){
+                var at=new ChunkPos(in.readInt(),in.readInt());int stamp=in.readInt();
+                if(!seen.add(at)||Math.abs((long)at.x())>1_875_000||Math.abs((long)at.z())>1_875_000)
+                    throw new IOException("invalid coupled chunk position");
+                var before=get(in,MAX_CHUNK,false);int codec=in.readUnsignedByte();AnvilCompression.fromId(codec);
+                rows.add(new Row(at,stamp,before,codec,get(in,MAX_CHUNK,false)));
+            }
+            if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
+            return new Receipt(epoch,player,rows);
+        }
+    }
+    private static byte[] read(Path root)throws IOException{
+        var file=root.resolve(FILE);
+        if(!Files.readAttributes(file,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())throw new IOException("coupled intent not a regular file");
+        try(var in=Files.newInputStream(file,NOFOLLOW_LINKS)){
+            var bytes=in.readNBytes(MAX_FILE+1);
+            if(bytes.length>MAX_FILE)throw new IOException("coupled intent exceeds bound");
+            return bytes;
+        }
+    }
+    static int stage(Path root,Receipt receipt)throws IOException{
+        refusePending(root);byte[] bytes=encode(receipt);
+        var tmp=Files.createTempFile(root,".calcite-declared-survival-",".tmp");
+        try{
+            try(var out=FileChannel.open(tmp,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+                var pending=ByteBuffer.wrap(bytes);while(pending.hasRemaining())out.write(pending);out.force(true);
+            }
+            refusePending(root);Files.move(tmp,root.resolve(FILE),StandardCopyOption.ATOMIC_MOVE);
+            RescueFilesystem.syncDirectory(root);
+            if(!Arrays.equals(bytes,read(root)))throw new IOException("coupled durable readback differs");
+            return bytes.length;
+        }finally{Files.deleteIfExists(tmp);}
+    }
+    static Receipt inspect(Path root)throws IOException{return decode(read(root));}
+    static void abortUnpublished(Path root,Path region,Path playerFolder,byte[] exactEpoch)throws IOException{
+        byte[] bytes=read(root);var receipt=decode(bytes);
+        if(!Arrays.equals(exactEpoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
+        PlayerSaveFiles.readOnly(playerFolder).verifyUnpublishedCoupled(receipt.player());
+        for(var row:receipt.terrain())
+            try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
+                if(file.timestamp(row.at())!=row.timestamp()||
+                        !Arrays.equals(file.readInlineRecord(row.at()).orElse(null),row.before()))
+                    throw new IOException("coupled terrain before-image changed");
+            }
+        if(!Arrays.equals(bytes,read(root)))throw new IOException("coupled intent changed during recovery");
+        Files.delete(root.resolve(FILE));RescueFilesystem.syncDirectory(root);
+    }
+}
