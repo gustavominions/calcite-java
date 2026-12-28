@@ -322,7 +322,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     void pistonBodyPush(LivePistons.BodyPush push){pistons.bodyPush(push);}
     void bindManagedHopperRows(){hoppers.bindManagedRows();}
-    void tickManagedHopper(BlockPos pos,int state,java.util.Set<BlockPos> stores)throws IOException{hoppers.tickManaged(pos,state,stores);}
+    void tickManagedHopper(BlockPos pos,int state,java.util.Set<BlockPos> stores,LiveItemEntities.ManagedHopperItem suction,calcite.world.ManagedRuntimeLease lease)throws IOException{hoppers.tickManaged(pos,state,stores,suction,lease);}
     void resumeBlockEntity(calcite.wire.NbtCodec.CompoundTag entity) { pistons.resume(entity); hoppers.resume(entity); }
     void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk);bells.unload(chunk); }
     int noteInstrument(BlockPos pos,int state){

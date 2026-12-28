@@ -261,7 +261,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 if(!pos.chunk().equals(column)||plans.size()>=64||plans.putIfAbsent(pos,hopperPlan(pos))!=null)throw unsupported();
             }
         }
-        if(!plans.isEmpty()&&!hopperRosterProved){lease.requireEmptyHopperRoster();hopperRosterProved=true;}
+        if(!plans.isEmpty()&&!hopperRosterProved){
+            var suction=new LinkedHashSet<BlockPos>();for(var pos:plans.keySet())
+                if(live.blocks().isAir(state(pos.offset(0,1,0)))&&live.blocks().isAir(state(pos.offset(0,2,0))))suction.add(pos);
+            lease.prepareHopperRoster(suction);hopperRosterProved=true;
+        }
         return plans;
     }
     void prepare(List<Due> due,long time)throws IOException{
@@ -406,7 +410,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     if(prior==null||!prior.rows.keySet().equals(now.rows.keySet())||!prior.circuit.components.equals(now.circuit.components)||!prior.circuit.terrain.equals(now.circuit.terrain))throw unsupported();
                     activeHopperCircuit=now.circuit;try{
                         lease.beginAdoptedHopper(pos,now.rows,now.circuit.terrain,owner.gameTime());
-                        live.blocks().tickManagedHopper(pos,state(pos),now.rows.keySet());
+                        var source=lease.hopperItemSource(pos);LiveItemEntities.ManagedHopperItem suction=null;
+                        if(source.isPresent()){
+                            if(!live.blocks().isAir(state(pos.offset(0,1,0)))||!live.blocks().isAir(state(pos.offset(0,2,0))))throw unsupported();
+                            suction=owner.liveItems(lease.generator().dimension()).orElseThrow(ManagedScheduledBlocks::unsupported).prepareManagedHopperItem(source.orElseThrow());
+                        }
+                        live.blocks().tickManagedHopper(pos,state(pos),now.rows.keySet(),suction,lease);
                         lease.completedAdoptedHopper(pos,owner.gameTime());hopperRows.remove(pos);
                     }finally{activeHopperCircuit=null;}continue;
                 }

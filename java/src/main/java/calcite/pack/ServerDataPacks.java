@@ -133,6 +133,19 @@ public final class ServerDataPacks {
         return !overrides.isEmpty() || filters.stream().anyMatch(rules -> !rules.isEmpty());
     }
 
+    /** These captured resource kinds cannot change entity registry, dimensions,
+     * geometry, or selector type membership. A separate read-only command lens
+     * may use the complete existing physical item owner; no constructor/tick
+     * owner or ordinary-stock admission gate is relaxed. */
+    public boolean stockCommandEntityLensOnly() {
+        if(filters.stream().anyMatch(rules->!rules.isEmpty()))return false;
+        return overrides.keySet().stream().allMatch(id->{
+            String path=id.path();
+            return path.startsWith("function/")||path.startsWith("predicate/")||
+                    path.startsWith("tags/function/")||path.startsWith("loot_table/blocks/");
+        });
+    }
+
     /** Whether a resource from a lower stock layer survives every selected pack filter. */
     public boolean includesStock(String namespace, String path) {
         var id = new Id(namespace, path);

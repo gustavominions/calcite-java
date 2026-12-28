@@ -132,10 +132,36 @@ public final class LocalNetworkSleepSupervisorTest {
             await(proc,log,()->{try{return parked(log)==2;}catch(IOException e){return false;}});
             try(var opened=SavedWorldStart.open(world)){check(opened.metadata().time()>before,"second real child cold saved age");}
             check(status(port).equals(awake)&&proc.children().findFirst().isEmpty(),"second parked status without wake");
-            proc.getOutputStream().write("stop\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));proc.getOutputStream().flush();
-            check(proc.waitFor(15,TimeUnit.SECONDS)&&proc.exitValue()==0,"parked console stop "+Files.readString(log));
+            // Native D2663 considers a transferred client joining even when
+            // the server disables transfers. Preserve the ordinary refusal:
+            // the gate must not accept credentials or enable transfer admission.
+            try(var transfer=connect(port)){
+                FRAMES.write(transfer.getOutputStream(),new MinecraftProtocol.Handshake(779,"localhost",port,MinecraftProtocol.Intent.TRANSFER).encode());
+                transfer.getOutputStream().flush();
+                byte[] refusal=FRAMES.read(transfer.getInputStream());
+                check(Arrays.equals(refusal,LoginPackets.writeTranslatedDisconnect("multiplayer.disconnect.transfers_disabled")),"wrong real child transfer policy");
+            }
+            await(proc,log,()->{try{return parked(log)==3;}catch(IOException e){return false;}});
+            check(proc.children().findFirst().isEmpty()&&status(port).equals(awake),"third generation did not park");
+            // An old ping or a bare TCP health check must not wake the world.
+            try(var legacy=connect(port)){legacy.getOutputStream().write(0xfe);legacy.getOutputStream().flush();}
+            try(var bare=connect(port)){}
+            check(proc.children().findFirst().isEmpty(),"old ping/health probe woke the world");
+            // Send only the start of an existing local read-only command. The
+            // holder must wake without consuming it, then the ordinary child
+            // console must see the complete line when the remainder arrives.
+            var console=proc.getOutputStream();
+            console.write("update ch".getBytes(java.nio.charset.StandardCharsets.US_ASCII));console.flush();
+            await(proc,log,()->proc.children().findFirst().isPresent());
+            console.write("annel\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));console.flush();
+            await(proc,log,()->{try{return Files.readString(log).contains("Local release channel:");}catch(IOException e){return false;}});
+            await(proc,log,()->{try{return parked(log)==4;}catch(IOException e){return false;}});
+            check(Files.readString(log).lines().filter(s->s.startsWith("Local release channel:")).count()==1,"console command consumed or repeated");
+            check(status(port).equals(awake)&&proc.children().findFirst().isEmpty(),"fourth parked status differs");
+            console.write("stop\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));console.flush();
+            check(proc.waitFor(60,TimeUnit.SECONDS)&&proc.exitValue()==0,"parked console stop "+Files.readString(log));
             try(var freed=new ServerSocket(port,1,InetAddress.getByName("127.0.0.1"))){check(freed.isBound(),"port released on stop");}
-            System.out.println("actual held network sleep: persistent loopback port/status, incompatible login never wakes, retained valid socket gets real new JVM online challenge, pending login prevents sleep, two cold durable saves");
+            System.out.println("actual held network sleep: persistent loopback status, incompatible/legacy/health probes do not wake, retained valid login challenge and actual transfer refusal, pending login prevents sleep, split console command delivered exactly once through fourth generation, clean stop");
         }finally{
             if(holder!=null&&holder.isAlive()){holder.destroy();holder.waitFor(40,TimeUnit.SECONDS);}
             try(var paths=Files.walk(tmp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}

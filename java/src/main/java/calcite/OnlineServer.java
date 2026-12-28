@@ -293,7 +293,7 @@ final class OnlineServer {
                 if(options.localHangSeconds>0)holder.enableHangGuard();
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&(options.recordReplay==null||recordingRestart(options)),
                         localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options),
-                        releaseChannel==null?null:releaseChannel::submit,localHangingMove(options));
+                        releaseChannel==null?null:releaseChannel::submit,localHangingMove(options),options.localNetworkSleep);
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -557,7 +557,7 @@ final class OnlineServer {
                     private Optional<List<byte[]>> consoleCommand(String command,int permission)throws IOException {
                         var world=java.util.Objects.requireNonNull(liveWorld.get());
                         var function=functionCommands.execute(command,permission,false,world.functions(),this::consoleCommand,
-                                (target,path)->dataCommands.functionArguments(target,path,null,List.of()));
+                                (target,path)->dataCommands.functionArguments(target,path,null,List.of(),world));
                         if(function.isPresent())return function;
                         var schedule=functionCommands.schedule(command,permission,false,world.functions(),
                                 world.scheduledFunctions(),world.gameTime());
@@ -868,7 +868,7 @@ final class OnlineServer {
                         if(schedule.isPresent())return schedule;
                         var function=functionCommands.execute(command,permission,commandFeedback.get(),world.functions(),
                                 (nested,level)->dispatch(player,nested,players,access,level),
-                                (target,path)->dataCommands.functionArguments(target,path,player,players));
+                                (target,path)->dataCommands.functionArguments(target,path,player,players,world));
                         if(function.isPresent())return function;
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,world,access,dataCommands,scoreboard.get(),(nested,source,online)->dispatch(source,nested,online,access,permission));

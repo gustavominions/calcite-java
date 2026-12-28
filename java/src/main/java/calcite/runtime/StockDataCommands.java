@@ -367,6 +367,11 @@ public final class StockDataCommands {
     /** Read a function macro's compound from the same storage and entity views as /data. */
     public Optional<CompoundTag> functionArguments(String target, String path,
             PreparedCohortService.Player source, List<PreparedCohortService.Player> players)throws IOException {
+        return functionArguments(target,path,source,players,null);
+    }
+    public Optional<CompoundTag> functionArguments(String target,String path,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world)throws IOException {
         var in=new StockCommandInput(target);
         try {
             String kind=in.take(), name=in.take();
@@ -374,6 +379,13 @@ public final class StockDataCommands {
             Tag data;
             if(kind.equals("storage"))data=read(Id.read(name));
             else if(kind.equals("entity")) {
+                var lens=StockStorageLensItemQuery.parse(name);
+                if(lens.isPresent()){
+                    StockPlayerSelectors.validate(name);
+                    // Exact native #1788 macro source. The Item Compound is the
+                    // already-owned stack, not synthetic full entity data.
+                    return "Item".equals(path)?lens.orElseThrow().first(world):Optional.empty();
+                }
                 var selected=StockPlayerSelectors.select(name,source,players);
                 if(selected.size()!=1)return Optional.empty();
                 data=playerData(selected.getFirst());
@@ -384,7 +396,7 @@ public final class StockDataCommands {
                 data=values.value();
             }
             return data instanceof CompoundTag compound?Optional.of(compound):Optional.empty();
-        } catch(IllegalArgumentException | StockPlayerSelectors.UnsupportedOption invalid) {
+        } catch(IllegalArgumentException | StockPlayerSelectors.UnsupportedOption | StockBlockLoot.UnsupportedLoot invalid) {
             return Optional.empty();
         }
     }

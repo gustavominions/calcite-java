@@ -397,7 +397,10 @@ public final class StockExecuteCommand {
             if(elapsed.isEmpty())return new Outcome(false,0,reply(true,true,"commands.stopwatch.does_not_exist",text(op.stopwatch.id)).orElseThrow());
             pass=op.stopwatch.range.matches(StockStopwatchCommand.seconds(elapsed.getAsLong()));
         }else if(op.predicate!=null){
-            try{pass=op.predicate.matches();}catch(StockBlockLoot.UnsupportedLoot refused){throw new IllegalArgumentException(refused);}
+            if(!a.isEmpty()&&a.getFirst().equals("lens_entity")){
+                count=StockStorageLensItemQuery.parse(a.get(1)).orElseThrow().count(world,op.predicate);
+                pass=count>0;
+            }else try{pass=op.predicate.matches();}catch(StockBlockLoot.UnsupportedLoot refused){throw new IllegalArgumentException(refused);}
         }else if(a.getFirst().equals("score")){
             var r=board.residentMatches(c.resident,a.get(2),StockResidentScoreFilter.Range.parse(a.get(3)),expected,feedback);
             return new Outcome(r.success(),r.result(),r.packets());
@@ -585,6 +588,13 @@ public final class StockExecuteCommand {
                     String type=input.take();args.add(type);
                     if(type.equals("entity")){
                         String target=input.take();
+                        var selectedLens=StockStorageLensItemQuery.parse(target);
+                        if(selectedLens.isPresent()){
+                            StockPlayerSelectors.validate(target);args.clear();args.add("lens_entity");args.add(target);
+                            ops.add(new Op(kind,List.copyOf(args),predicates.apply(selectedLens.orElseThrow().predicate())));
+                            if(!input.more())return new Plan(List.copyOf(ops),null,null);
+                            continue;
+                        }
                         if(plainResidentCount(target).isPresent()){
                             StockPlayerSelectors.validate(target);args.add(target);
                         }else{
@@ -902,12 +912,23 @@ public final class StockExecuteCommand {
                         }else if(op.predicate!=null){
                             // A refused lens read is not false, especially for
                             // "unless". Preserve the existing unsupported route.
-                            try{pass=op.predicate.matches();}
+                            int selectedCount=-1;
+                            if(!a.isEmpty()&&a.getFirst().equals("lens_entity")){
+                                selectedCount=StockStorageLensItemQuery.parse(a.get(1)).orElseThrow().count(world,op.predicate);
+                                pass=selectedCount>0;
+                            }else try{pass=op.predicate.matches();}
                             catch(StockBlockLoot.UnsupportedLoot refused){throw new IllegalArgumentException(refused);}
                             if(terminal){
                                 if(++budget.branches>MAX_BRANCHES)throw new Limit();
-                                if(pass==op.kind.equals("if"))packets.addAll(reply(feedback,false,"commands.execute.conditional.pass").orElseThrow());
-                                else if(!forked)packets.addAll(reply(true,true,"commands.execute.conditional.fail").orElseThrow());
+                                boolean positive=op.kind.equals("if");
+                                if(pass==positive||!forked){
+                                    var result=selectedCount<0?reply(pass==positive?feedback:true,pass!=positive,
+                                            pass==positive?"commands.execute.conditional.pass":"commands.execute.conditional.fail"):
+                                            positive?(pass?reply(feedback,false,"commands.execute.conditional.pass_count",number(selectedCount)):
+                                                    reply(true,true,"commands.execute.conditional.fail")):
+                                                    (pass?reply(true,true,"commands.execute.conditional.fail_count",number(selectedCount)):reply(feedback,false,"commands.execute.conditional.pass"));
+                                    packets.addAll(result.orElseThrow());
+                                }
                                 continue;
                             }
                         }else if(op.stopwatch!=null){

@@ -60,7 +60,10 @@ final class LocalDeepSleepGate implements AutoCloseable {
     synchronized boolean closed(){return closed;}
     private record Route(Backend target,Optional<String> cachedStatus){}
     private synchronized Route awaitRoute(MinecraftProtocol.Handshake handshake,Backend refused,long end)throws InterruptedException{
-        boolean join=handshake.intent()==MinecraftProtocol.Intent.LOGIN&&handshake.protocolVersion()==MinecraftProtocol.PROTOCOL_VERSION;
+        // A transferred client also came to play. The real successor decides
+        // whether transfers are enabled and still owns direct authentication.
+        boolean join=(handshake.intent()==MinecraftProtocol.Intent.LOGIN||handshake.intent()==MinecraftProtocol.Intent.TRANSFER)
+                &&handshake.protocolVersion()==MinecraftProtocol.PROTOCOL_VERSION;
         while(!closed){
             if(backend!=null&&(refused==null||!backend.secret.equals(refused.secret)))return new Route(backend,null);
             // The old target may still be listed while its atomic idle cut

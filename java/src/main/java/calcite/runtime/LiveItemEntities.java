@@ -1730,6 +1730,21 @@ public final class LiveItemEntities {
         }
         return java.util.OptionalLong.of(count);
     }
+    Optional<PreparedCohortService.TicketedWorld.StorageLensItemCut> storageLensItemCut(Set<ChunkPos> accessible,boolean first){
+        check();var count=selectorItemCount(accessible);if(count.isEmpty())return Optional.empty();
+        long n=count.getAsLong();CompoundTag stack=null;
+        if(first&&n>0){
+            // Legacy selected-pack constructors are not the native seed lane.
+            // A single physical row has unambiguous arbitrary selection; the
+            // native arrival order of multiple rows is not inferred here.
+            if(n!=1)return Optional.empty();
+            for(var i:items.values())if(!i.data.removed()&&accessible.contains(i.column())){
+                if(!i.data.isEmpty())stack=i.data.stack();break;
+            }
+            if(stack==null)return Optional.empty();
+        }
+        return Optional.of(new PreparedCohortService.TicketedWorld.StorageLensItemCut(n,stack));
+    }
     java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tags){
         return selectorLivingCount("minecraft:pig",accessible,tags);
     }
@@ -3677,6 +3692,30 @@ public final class LiveItemEntities {
             }
         }
         return total;
+    }
+    /** Opaque current entity-body receipt for private native block-entity
+     * hopper suction. No player pickup event or new entity is manufactured. */
+    final class ManagedHopperItem {
+        private final Item item;
+        private final calcite.world.ManagedRuntimeLease.HopperItemSource source;
+        private final CompoundTag stack;
+        private boolean consumed;
+        private ManagedHopperItem(Item item,calcite.world.ManagedRuntimeLease.HopperItemSource source){this.item=item;this.source=source;stack=item.data.stack();}
+        CompoundTag stack(){return stack;}
+        calcite.world.ManagedRuntimeLease.HopperItemSource source(){return source;}
+        void consume(int moved)throws IOException{
+            check();if(consumed||items.get(source.uuid())!=item||item.data.removed()||!stack.equals(item.data.stack())||!item.position.equals(source.position())||moved<1||moved>source.count())
+                throw new IOException("managed hopper item receipt retired or changed");
+            item.data.setCount(source.count()-moved);dirty.add(item.column());pendingTransfers=true;consumed=true;
+            if(source.count()==moved){item.data.discard();remove(item);}
+        }
+    }
+    ManagedHopperItem prepareManagedHopperItem(calcite.world.ManagedRuntimeLease.HopperItemSource source)throws IOException{
+        check();var item=items.get(source.uuid());if(item==null||item.data.removed()||!item.noGravity||!item.position.equals(source.position())||
+                item.velocity.x()!=0||item.velocity.y()!=0||item.velocity.z()!=0)throw new IOException("managed hopper live stationary resident differs");
+        var stack=view(item).stack();if(stack==null||stack.count()!=source.count()||!StockItemData.name(stack.item()).equals(source.item())||!stack.patch().isEmpty())
+            throw new IOException("managed hopper live item count differs");
+        return new ManagedHopperItem(item,source);
     }
     /** Reserve the actual ready ordinary item on this one loaded column.
      * No normal item removal/inventory write occurs before coupled durable

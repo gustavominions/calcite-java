@@ -107,12 +107,16 @@ final class LocalServerHolder {
         }
         synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
                 java.util.function.Consumer<String> releaseChannel,boolean canHangingMove){
+            openConsole(input,canRestart,canRefresh,canReload,releaseChannel,canHangingMove,false);
+        }
+        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
+                java.util.function.Consumer<String> releaseChannel,boolean canHangingMove,boolean networkWake){
             if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
             Objects.requireNonNull(input);
-            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel,canHangingMove));
+            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel,canHangingMove,networkWake));
         }
         private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
-                java.util.function.Consumer<String> releaseChannel,boolean canHangingMove){
+                java.util.function.Consumer<String> releaseChannel,boolean canHangingMove,boolean networkWake){
             byte[] line=new byte[canHangingMove?160:64];
             int length=0;
             boolean over=false;
@@ -135,7 +139,10 @@ final class LocalServerHolder {
                                 stopFromConsole();
                                 return;
                             }
-                            if(command.equals("restart")){
+                            if(networkWake&&command.equals("wake")){
+                                // The sleeping parent leaves console bytes intact;
+                                // waking alone needs no further child-side operation.
+                            }else if(command.equals("restart")){
                                 if(canRestart&&!stopped.get())consoleRestart.set(true);
                                 else if(!canRestart)System.err.println("Local restart unavailable with one-shot world creation or recording; stop and start again.");
                             }else if(command.equals("checkpoint-world")){
@@ -288,6 +295,7 @@ final class LocalServerHolder {
     private final String entryClass;
     private final String[] playArgs;
     private final Path recording;
+    private final Path pidFile;
     private final int hangSeconds;
     private final int networkSleepPort;
     private Active active;
@@ -298,9 +306,29 @@ final class LocalServerHolder {
     // The production entry fixes this to ServerMain.class.
     LocalServerHolder(Class<?> entry,String[] args){
         entryClass=Objects.requireNonNull(entry).getName();
-        if(entry==ServerMain.class)args=OnlineServer.supervisedArgs(args);
+        Path requestedPidFile=null;
+        if(entry==ServerMain.class){
+            var childArgs=new ArrayList<String>();
+            for(int i=0;i<args.length;i++){
+                String arg=args[i];
+                if(!arg.equals("--pidFile")&&!arg.startsWith("--pidFile=")){childArgs.add(arg);continue;}
+                if(requestedPidFile!=null)throw new IllegalArgumentException("duplicate --pidFile");
+                String value;
+                if(arg.equals("--pidFile")){
+                    if(++i>=args.length)throw new IllegalArgumentException("missing value for --pidFile");
+                    value=args[i];
+                }else value=arg.substring("--pidFile=".length());
+                if(value.isBlank()||value.startsWith("--"))throw new IllegalArgumentException("invalid --pidFile");
+                requestedPidFile=Path.of(value).toAbsolutePath().normalize();
+            }
+            args=OnlineServer.supervisedArgs(childArgs.toArray(String[]::new));
+        }
+        pidFile=requestedPidFile;
         playArgs=args.clone();
         recording=entry==ServerMain.class?OnlineServer.supervisedRecording(playArgs).orElse(null):null;
+        if(recording!=null&&pidFile!=null&&(pidFile.equals(recording.toAbsolutePath().normalize())
+                ||pidFile.equals(calcite.runtime.ReplayWorldSnapshot.beside(recording).toAbsolutePath().normalize())))
+            throw new IllegalArgumentException("--pidFile must not name the recording or its snapshot");
         int requested=0;
         for(int i=0;i<args.length;i++)if(args[i].equals("--local-hang-seconds")){
             if(i+1>=args.length||requested>0)throw new IllegalArgumentException("invalid local hang guard option");
@@ -326,6 +354,11 @@ final class LocalServerHolder {
         Thread shutdown=Thread.ofPlatform().name("calcite-local-holder-shutdown").unstarted(this::stopAndWait);
         Runtime.getRuntime().addShutdownHook(shutdown);
         try(var gate=networkSleepPort==0?null:new LocalDeepSleepGate(networkSleepPort)){
+            // Native holder PID belongs to the process that actually remains
+            // across generations. This explicit local output is never forwarded
+            // to a child and never replaces an existing filesystem object.
+            if(pidFile!=null)Files.writeString(pidFile,Long.toString(ProcessHandle.current().pid()),StandardCharsets.US_ASCII,
+                    StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
             while(true){
                 Active now;
                 if(gate!=null)gate.starting();
@@ -396,7 +429,7 @@ final class LocalServerHolder {
                         if(!awaitLocalWake(System.in))return 0;
                     }else{
                         gate.park();
-                        System.out.println("Local server asleep; local gate listening. Connect to play or type wake/stop.");
+                        System.out.println("Local server asleep; local gate listening. Connect to play or type a local console command.");
                         if(!awaitNetworkWake(gate,System.in))return 0;
                     }
                 }
@@ -429,20 +462,12 @@ final class LocalServerHolder {
     }
 
     private boolean awaitNetworkWake(LocalDeepSleepGate gate,InputStream input)throws IOException,InterruptedException{
-        byte[] line=new byte[64];int length=0;boolean over=false;
         while(!lifecycle.stopping()&&!gate.closed()){
-            while(input.available()>0){
-                int b=input.read();if(b<0){lifecycle.requestStop();return false;}
-                if(b=='\n'){
-                    if(!over){
-                        String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
-                        if(command.equals("stop")){lifecycle.requestStop();return false;}
-                        if(command.equals("wake")||command.equals("restart"))return lifecycle.wakeLocal();
-                    }
-                    length=0;over=false;
-                }else if(length<line.length)line[length++]=(byte)b;else over=true;
-            }
-            if(gate.wakeRequested())return lifecycle.wakeLocal();
+            // D2663: do not read even a byte here, including a partial console
+            // line. The actual new server inherits the same stdin and handles
+            // its already-supported commands (even stop) itself. No parent-side
+            // parser can swallow a command or split it from the successor.
+            if(input.available()>0||gate.wakeRequested())return lifecycle.wakeLocal();
             Thread.sleep(25);
         }
         lifecycle.requestStop();return false;

@@ -131,8 +131,15 @@ public final class StockSelectedLensExecuteOwnerTest {
                     eq(r.exec("execute unless predicate "+name+" run data modify storage lent:other impossible set value 4",2,true,A).isPresent(),false);
                 }
                 eq(r.exec("execute if predicate lent:five",1,true,A).isPresent(),false);
-                eq(r.exec("execute store result storage lent:other impossible int 1 if predicate lent:five",2,true,A).isPresent(),false);
-                eq(r.exec("execute if predicate lent:five store result storage lent:other impossible int 1 run data get storage lent:box v",2,true,A).isPresent(),false);
+                // The common typed execute owner now runs native selected
+                // predicates with a real storage callback. A terminal false
+                // condition yields 0; a fork rejected before its store never
+                // attaches that callback. Isolate these native receipts from
+                // lent's original physical journal witness.
+                eq(r.exec("execute store result storage guard:probe false_condition int 1 if predicate lent:five",2,true,A).isPresent(),true);
+                eq(save.commandStorageReader().read("guard","probe").children().get("false_condition"),new IntTag(0));
+                eq(r.exec("execute if predicate lent:five store result storage guard:probe skipped int 1 run data get storage lent:box v",2,true,A).orElseThrow(),List.of());
+                eq(save.commandStorageReader().read("guard","probe").children().containsKey("skipped"),false);
                 eq(r.calls,List.of());eq(Files.exists(file),false);eq(Arrays.equals(damagedBytes,Files.readAllBytes(damaged)),true);
                 save.rescueTick(1);r.mutate("data modify storage lent:other five set value 5");
                 save.rescueTick(2);r.mutate("data modify storage lent:box v set value 5");

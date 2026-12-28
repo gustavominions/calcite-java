@@ -372,6 +372,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         }):null;
     }
     private void checkpointOrdinary(Map<ChunkPos,byte[]> images)throws IOException{
+        validateHopperImages(images);
         var terrain=timedTerrain==null?Map.<ChunkPos,StockWorldRescue.TerrainImage>of():timedTerrain.images(residentTick);
         var compressed=new LinkedHashMap<ChunkPos,byte[]>();terrain.forEach((at,image)->compressed.put(at,image.deflate()));
         if(localChanged()){
@@ -422,11 +423,76 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         }
         return stockStations;
     }
-    /** The bounded hopper owner has no entity-store or loose item suction
-     * route. Verify its entire real resident cut is initially empty. */
-    public synchronized void requireEmptyHopperRoster()throws IOException{
-        active();if(timedTerrain==null||residentSteps!=0)throw new IOException("managed hopper requires exact initial empty resident cut");
-        for(var at:allowed)if(!entityStore.read(at).entities().isEmpty())throw new IOException("managed hopper cannot admit resident pickup or entity containers");
+    /** The existing native suction box is admitted for one actual stationary
+     * plain item above each selected hopper. No entityInside or inventory
+     * entity fallback is impersonated by this block-entity phase. */
+    public record HopperItemSource(UUID uuid,calcite.game.BlockPos hopper,calcite.game.Vec3 position,String item,int count){}
+    private Map<calcite.game.BlockPos,HopperItemSource> hopperItems;
+    private HopperItemSource pendingSuction;
+    private int pendingSuctionCount;
+    private static calcite.game.Vec3 hopperVector(Tag raw)throws IOException{
+        if(!(raw instanceof ListTag list)||list.elementType()!=6||list.elements().size()!=3)throw new IOException("invalid hopper resident vector");
+        return new calcite.game.Vec3(((DoubleTag)list.elements().get(0)).value(),((DoubleTag)list.elements().get(1)).value(),((DoubleTag)list.elements().get(2)).value());
+    }
+    private static HopperItemSource hopperItem(CompoundTag row,calcite.game.BlockPos pos)throws IOException{
+        var fields=row.children();var uuid=calcite.game.EntityUuids.read(fields.get("UUID"));
+        if(uuid==null||!new StringTag("minecraft:item").equals(fields.get("id"))||!new ByteTag((byte)1).equals(fields.get("NoGravity"))||
+                fields.containsKey("Owner")||fields.containsKey("Thrower")||!(fields.get("Item") instanceof CompoundTag item)||
+                !item.children().keySet().equals(Set.of("id","count"))||!(fields.get("Age") instanceof ShortTag age)||age.value()<0||age.value()>=6000)
+            throw new IOException("managed hopper requires an exact plain stationary resident item");
+        var position=hopperVector(fields.get("Pos"));var velocity=hopperVector(fields.get("Motion"));
+        // Complete .25-wide body stays outside the actual hopper block cell,
+        // entirely inside the native SUCK_AABB. No collision inside callback.
+        if(velocity.x()!=0||velocity.y()!=0||velocity.z()!=0||!(position.x()>pos.x()+.125&&position.x()<pos.x()+.875&&position.z()>pos.z()+.125&&position.z()<pos.z()+.875&&
+                position.y()>pos.y()+1.0&&position.y()<pos.y()+1.75))throw new IOException("managed hopper item outside stationary suction box");
+        var slotted=new LinkedHashMap<>(item.children());slotted.put("Slot",new ByteTag((byte)0));
+        var value=ManagedHeatStation.canonicalStack(new CompoundTag(slotted),false);if(value==null)throw new IOException("managed hopper item stack not exact stock");
+        return new HopperItemSource(uuid,pos,position,StockItemData.name(value.item()),value.count());
+    }
+    public synchronized void prepareHopperRoster(Set<calcite.game.BlockPos> suction)throws IOException{
+        active();if(timedTerrain==null||residentSteps!=0||hopperItems!=null)throw new IOException("managed hopper requires exact initial resident cut");
+        var selected=new LinkedHashMap<calcite.game.BlockPos,HopperItemSource>();
+        for(var at:allowed)for(var row:entityStore.read(at).entities()){
+            var pos=hopperVector(row.children().get("Pos"));
+            var hopper=new calcite.game.BlockPos((int)Math.floor(pos.x()),(int)Math.floor(pos.y())-1,(int)Math.floor(pos.z()));
+            if(!suction.contains(hopper))throw new IOException("managed hopper cannot admit resident pickup or entity containers outside exact suction");
+            var source=hopperItem(row,hopper);
+            if(((ShortTag)row.children().get("Age")).value()>=5900||selected.values().stream().anyMatch(other->
+                    Math.abs(other.position().x()-source.position().x())<2&&Math.abs(other.position().y()-source.position().y())<2&&Math.abs(other.position().z()-source.position().z())<2)||
+                    selected.putIfAbsent(hopper,source)!=null)throw new IOException("managed hopper suction needs isolated nonexpiring residents");
+        }
+        hopperItems=selected;
+    }
+    public synchronized Optional<HopperItemSource> hopperItemSource(calcite.game.BlockPos pos)throws IOException{
+        active();if(hopperItems==null)throw new IOException("managed hopper roster not prepared");return Optional.ofNullable(hopperItems.get(pos)).filter(s->s.count()>0);
+    }
+    public synchronized void beginHopperSuction(HopperItemSource source,int moved,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick||hopperItems==null||!source.equals(hopperItems.get(source.hopper()))||pendingSuction!=null||moved<1||moved>source.count())
+            throw new IOException("managed hopper item source differs");
+        timedTerrain.beginSuction(source.hopper(),source.item(),moved);pendingSuction=source;pendingSuctionCount=moved;
+    }
+    public synchronized void completedHopperSuction(HopperItemSource source,int moved,long time)throws IOException{
+        active();if(time!=residentTick||!source.equals(pendingSuction)||pendingSuctionCount!=moved)throw new IOException("managed hopper item publication differs");
+        timedTerrain.completedSuction(source.hopper(),source.item(),moved);
+        hopperItems.put(source.hopper(),new HopperItemSource(source.uuid(),source.hopper(),source.position(),source.item(),source.count()-moved));
+        pendingSuction=null;pendingSuctionCount=0;
+    }
+    private void validateHopperImages(Map<ChunkPos,byte[]> images)throws IOException{
+        if(hopperItems==null)return;if(pendingSuction!=null)throw new IOException("managed suction not completed");
+        var physical=new LinkedHashMap<>(physicalRows(folder.resolve("entities"),center,allowed));
+        for(var row:images.entrySet()){if(row.getValue()==null)physical.remove(row.getKey());else physical.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));}
+        var expected=new HashMap<UUID,HopperItemSource>();for(var source:hopperItems.values())if(source.count()>0)expected.put(source.uuid(),source);
+        for(var column:physical.entrySet()){
+            var decoded=calcite.wire.NbtCodec.readNamed(column.getValue(),calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
+            if(!(decoded instanceof CompoundTag root))throw new IOException("managed hopper entity image not compound");
+            var actual=EntityChunkData.readCurrent(column.getKey(),root);
+            if(actual.placement()!=EntityChunkData.Placement.RIGHT||!actual.diagnostics().isEmpty())throw new IOException("managed hopper entity image invalid");
+            for(var row:actual.entities()){
+                var proof=expected.remove(calcite.game.EntityUuids.read(row.children().get("UUID")));
+                if(proof==null||!proof.equals(hopperItem(row,proof.hopper())))throw new IOException("managed hopper physical item conservation differs");
+            }
+        }
+        if(!expected.isEmpty())throw new IOException("managed hopper item image omitted surviving body");
     }
     public synchronized void beginAdoptedHopper(calcite.game.BlockPos pos,Map<calcite.game.BlockPos,CompoundTag> rows,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row outside actual local turn");timedTerrain.beginHopper(pos,rows,terrain);

@@ -82,7 +82,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
-    private boolean closed,startupListWritten,playAdmissionWritten,recordedTransient;
+    private boolean closed,startupListWritten,playAdmissionWritten,recordedTransient,recordedStagedFull;
     private final java.util.Map<String,Long> levelSeeds=new java.util.LinkedHashMap<>();
     private int consumedLevelSeeds;
     private String replayMotd="Calcite Java";
@@ -210,6 +210,7 @@ public final class ReplayInputTape implements AutoCloseable {
         inputs.remove();
     }
     boolean recordedTransient(){return recordedTransient;}
+    boolean recordedStagedFull(){return recordedStagedFull;}
     boolean stockTransient(long connection,java.util.UUID player,byte[] body,boolean accepted)throws IOException{
         owner();if(!stockViewAudit)throw new IllegalStateException("stock transient owner not bound");
         if(mode==Mode.RECORD){
@@ -236,8 +237,12 @@ public final class ReplayInputTape implements AutoCloseable {
         var read=CalciteInputLog.decode(Files.readAllBytes(path));
         var seeds=readLevelSeeds(read);
         var tape=new ReplayInputTape(Mode.REPLAY,null,read);
-        for(var record:read.records())if(record.tag()==StockPlayReceipt.TAG&&
-                StockPlayReceipt.decode(record.body()).kind()==StockPlayReceipt.Kind.TRANSIENT)tape.recordedTransient=true;
+        for(var record:read.records()){
+            if(record.tag()==StockPlayReceipt.TAG&&StockPlayReceipt.decode(record.body()).kind()==StockPlayReceipt.Kind.TRANSIENT)
+                tape.recordedTransient=true;
+            if(record.tag()==StockCompletionReceipt.TAG&&StockCompletionReceipt.decode(record.body()).kind()==StockWorkReceipt.JobKind.FULL_STAGED)
+                tape.recordedStagedFull=true;
+        }
         tape.levelSeeds.putAll(seeds);
         if(!tape.inputs.isEmpty()&&tape.inputs.peek().tag()==JAVA_SERVER_LIST){
             var fields=new PacketReader(tape.inputs.remove().body());

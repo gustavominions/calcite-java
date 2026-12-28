@@ -125,10 +125,27 @@ final class LiveHoppers {
         if(!managedRows&&"true".equals(blocks.prop(state,"enabled")))world.scheduleBlock(blocks.blockKind(state),p,1,0);
     }
     void unload(BlockPos.ChunkPos chunk) { readyAt.keySet().removeIf(p->p.chunk().equals(chunk)); }
+    /** Actual bounded native add_stack into the hopper's existing ordered
+     * slots. Partial absorption preserves the entity and does not itself
+     * report a completed suck; the receipt owns the real body decrement. */
+    private boolean suckManagedItem(Store self,LiveItemEntities.ManagedHopperItem receipt,calcite.world.ManagedRuntimeLease lease)throws IOException{
+        if(receipt==null)return false;var source=receipt.source();var item=receipt.stack();
+        if(!source.hopper().equals(self.pos)||count(item)!=source.count())throw new IOException("managed suction owner differs");
+        int remaining=count(item);
+        for(int slot=0;slot<self.slots.length&&remaining>0;slot++){
+            var prior=self.slots[slot];if(prior!=null&&!same(prior,item))continue;
+            int had=prior==null?0:count(prior),moved=Math.min(remaining,LiveAnalogOutputs.maximumStack(item)-had);
+            if(moved<=0)continue;self.slots[slot]=stack(item,had+moved,slot);remaining-=moved;
+        }
+        int moved=source.count()-remaining;if(moved==0)return false;
+        lease.beginHopperSuction(source,moved,world.gameTime());
+        save(self);receipt.consume(moved);lease.completedHopperSuction(source,moved,world.gameTime());
+        blocks.analogChanged(self.pos);return remaining==0;
+    }
     /** Native ordinary block-entity row timing. The private caller proves
-     * exact physical stores and absence of entity holders/suction; no synthetic
-     * scheduled wake or global random draws. The transfer loop above is shared. */
-    void tickManaged(BlockPos p,int state,Set<BlockPos> stores)throws IOException{
+     * exact physical stores and the optional actual stationary item; no synthetic
+     * scheduled wake or global random draws. */
+    void tickManaged(BlockPos p,int state,Set<BlockPos> stores,LiveItemEntities.ManagedHopperItem suction,calcite.world.ManagedRuntimeLease lease)throws IOException{
         var source=world.blockEntity(p).orElseThrow(()->new IOException("managed hopper source disappeared"));
         if(!managedRows||!calcite.world.ManagedHopperContainer.canonical(source)||!stores.contains(p)||!path(state).equals("hopper"))throw new IOException("managed hopper source differs");
         managedTicked.put(p,world.gameTime());
@@ -143,6 +160,7 @@ final class LiveHoppers {
         if(stores.contains(output)&&target==null||stores.contains(input)&&from==null)throw new IOException("managed hopper neighbor store disappeared");
         boolean pushed=transfer(self,target,Direction.DOWN,facing.opposite(),true);
         boolean pulled=transfer(from,self,Direction.DOWN,Direction.UP,true);
+        if(suction!=null){if(from!=null)throw new IOException("managed hopper item cannot bypass input store");pulled=suckManagedItem(self,suction,lease);}
         if(pushed||pulled)world.blockEntityField(p,"TransferCooldown",new IntTag(8));
     }
     void tick(BlockPos p,int state) {

@@ -695,6 +695,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     });
                 } catch(UncheckedIOException failure){throw failure.getCause();}
             }
+            @Override public Optional<StorageLensItemCut> storageLensItemCut(boolean first){
+                return replaySeeds==null&&save.dataPacks().stockCommandEntityLensOnly()?world.storageLensItemCut(first):Optional.empty();
+            }
             @Override public java.util.OptionalLong selectorStockCount(String family,List<String> tags){
                 return stockSelectorOwner?world.selectorStockCount(family,tags):java.util.OptionalLong.empty();
             }

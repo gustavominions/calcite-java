@@ -700,6 +700,9 @@ public final class PreparedCohortService {
         default Optional<LiveItemEntities> liveItems(String dimension)throws IOException { return Optional.empty(); }
         /** Count all currently accessible stock loose items or refuse an incomplete owner cut. */
         default java.util.OptionalLong selectorItemCount(){return java.util.OptionalLong.empty();}
+        record StorageLensItemCut(long count,calcite.wire.NbtCodec.CompoundTag first){}
+        /** Selected deterministic world-storage lens, no entity actor or mutation authority. */
+        default Optional<StorageLensItemCut> storageLensItemCut(boolean first){return Optional.empty();}
         default java.util.OptionalLong selectorPigCount(List<String> tags){return java.util.OptionalLong.empty();}
         /** Positive exact type of an already admitted stock living owner only. */
         default java.util.OptionalLong selectorLivingCount(String family,List<String> tags){

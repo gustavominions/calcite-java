@@ -187,13 +187,15 @@ public final class ServerMain {
             var play=Arrays.copyOfRange(args,1,args.length);
             if(play.length==1&&play[0].equals("--help")){
                 System.out.println("Opt-in local process holder; normal play options follow. No automatic crash restart.");
-                System.out.println("Local console: stop or restart (same application after a clean save; restart requires an existing world without recording).");
+                System.out.println("Local console: stop or restart (same application after a clean save; existing stock local recording starts a new generation).");
+                System.out.println("Optional --pidFile NEW_FILE: writes the stable local holder PID once, not the child PID.");
                 System.out.println("Local loopback stock server: refresh-registry (same verified registry, existing loaded players).");
                 System.out.println("Local loopback with one trusted standalone Java SPI JAR: reload-plugin (same pinned registry and permission declarations).");
                 System.out.print(OnlineServer.HELP);
                 return 0;
             }
-            return new LocalServerHolder(ServerMain.class,play).hold();
+            try{return new LocalServerHolder(ServerMain.class,play).hold();}
+            catch(IllegalArgumentException invalid){System.err.println("Invalid local holder options: "+invalid.getMessage());return 2;}
         }
         if(args.length>0&&args[0].equals("--replay-play"))
             return ReplayCommand.run(Arrays.copyOfRange(args,1,args.length));

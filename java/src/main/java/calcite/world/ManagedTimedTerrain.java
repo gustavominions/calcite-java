@@ -24,6 +24,9 @@ final class ManagedTimedTerrain {
     private calcite.game.BlockPos activeDaylight,activeStation,activeHopper;
     private Map<calcite.game.BlockPos,CompoundTag> hopperRows=Map.of();
     private Map<String,Integer> hopperBefore=Map.of();
+    private String suctionItem;
+    private int suctionCount;
+    private boolean suctionWritten;
     private CompoundTag currentStation;
     private Set<ChunkPos> activeTerrain=Set.of();
     private final Set<Due> remaining=new HashSet<>();
@@ -163,9 +166,31 @@ final class ManagedTimedTerrain {
         activeHopper=pos;activeTerrain=Set.copyOf(terrain);hopperRows=new LinkedHashMap<>(rows);hopperBefore=hopperTotals(rows);
     }
     void completedHopper(calcite.game.BlockPos pos)throws IOException{
-        if(!pos.equals(activeHopper))throw new IOException("foreign managed hopper row result");
+        if(!pos.equals(activeHopper)||suctionItem!=null)throw new IOException("foreign managed hopper row result");
         if(!hopperBefore.equals(hopperTotals(hopperRows)))throw new IOException("managed hopper pair did not conserve its exact items");
         activeHopper=null;activeTerrain=Set.of();hopperRows=Map.of();hopperBefore=Map.of();
+    }
+    void beginSuction(calcite.game.BlockPos pos,String item,int count)throws IOException{
+        if(!pos.equals(activeHopper)||suctionItem!=null||count<1)throw new IOException("managed suction outside actual hopper row");
+        suctionItem=item;suctionCount=count;suctionWritten=false;
+    }
+    void completedSuction(calcite.game.BlockPos pos,String item,int count)throws IOException{
+        if(!pos.equals(activeHopper)||!item.equals(suctionItem)||count!=suctionCount||!suctionWritten)throw new IOException("managed suction inventory not published");
+        var total=new HashMap<>(hopperBefore);total.merge(item,count,Integer::sum);hopperBefore=Map.copyOf(total);
+        suctionItem=null;suctionCount=0;suctionWritten=false;
+    }
+    private static boolean suctionAdds(Tag before,Tag after,String item,int count){
+        var a=new HashMap<Byte,CompoundTag>();var b=new HashMap<Byte,CompoundTag>();
+        for(var raw:((ListTag)before).elements()){var row=(CompoundTag)raw;a.put(((ByteTag)row.children().get("Slot")).value(),row);}
+        for(var raw:((ListTag)after).elements()){var row=(CompoundTag)raw;b.put(((ByteTag)row.children().get("Slot")).value(),row);}
+        int added=0;var slots=new HashSet<Byte>(a.keySet());slots.addAll(b.keySet());
+        for(var slot:slots){
+            var old=a.get(slot);var next=b.get(slot);if(Objects.equals(old,next))continue;
+            if(next==null||!new StringTag(item).equals(next.children().get("id"))||old!=null&&!old.children().get("id").equals(next.children().get("id")))return false;
+            int from=old==null?0:((IntTag)old.children().get("count")).value(),to=((IntTag)next.children().get("count")).value();
+            if(to<=from)return false;added+=to-from;
+        }
+        return added==count;
     }
     private static Map<String,Integer> hopperTotals(Map<calcite.game.BlockPos,CompoundTag> rows){
         var counts=new HashMap<String,Integer>();
@@ -197,7 +222,9 @@ final class ManagedTimedTerrain {
             if(!source.equals(hopperRows.get(pos))||!source.children().get("id").equals(row.children().get("id")))return false;
             var original=source.children().get("Items");var items=row.children().get("Items");
             boolean inventory=!original.equals(items),cooldown=!Objects.equals(source.children().get("TransferCooldown"),row.children().get("TransferCooldown"));
-            if(inventory==cooldown||inventory&&!oneItem(original,items))return false;
+            if(inventory==cooldown)return false;
+            if(inventory&&suctionItem!=null){if(suctionWritten||!pos.equals(activeHopper)||!suctionAdds(original,items,suctionItem,suctionCount))return false;suctionWritten=true;}
+            else if(inventory&&!oneItem(original,items))return false;
             changed=pos;replacement=row;
         }
         if(changed==null)return false;hopperRows.put(changed,replacement);return true;

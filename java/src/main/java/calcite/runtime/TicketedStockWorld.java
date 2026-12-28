@@ -1838,6 +1838,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         // have not been admitted the item owner refuses the whole count.
         return items.selectorItemCount(publishedFullEntityCut(level));
     }
+    @Override public Optional<StorageLensItemCut> storageLensItemCut(boolean first){
+        check();return items==null?Optional.empty():items.storageLensItemCut(publishedFullEntityCut(level),first);
+    }
     @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
         return selectorLivingCount("minecraft:pig",tags);
     }
@@ -2640,6 +2643,17 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
             check();return world(dimension).liveItems(dimension);
+        }
+        @Override public Optional<StorageLensItemCut> storageLensItemCut(boolean first){
+            check();
+            if(!dimensions.keySet().equals(java.util.Set.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")))return Optional.empty();
+            long count=0;calcite.wire.NbtCodec.CompoundTag selected=null;
+            for(String name:List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")){
+                var realm=dimensions.get(name);
+                var cut=realm.storageLensItemCut(first&&selected==null).orElse(null);if(cut==null)return Optional.empty();
+                count=Math.addExact(count,cut.count());if(selected==null)selected=cut.first();
+            }
+            return Optional.of(new StorageLensItemCut(count,selected));
         }
         @Override public java.util.OptionalLong selectorItemCount(){
             check();

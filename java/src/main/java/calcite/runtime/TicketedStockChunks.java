@@ -258,10 +258,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
 
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
-    private record FarmPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
+    private record GeneratedPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
                                List<StockWorldGeneration.LateDecoration> late){}
     private record HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,
-                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing,FarmPending farm){
+                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing,GeneratedPending publication){
         HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,long revision,
                  Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing){
             this(demand,body,revision,halo,missing,null);
@@ -508,6 +508,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         auditJob(kind,at,demand);
         return completionAudit==null?null:completionAudit.issue(kind,at,demand);
     }
+    private boolean stagedGeneratedPublication(){
+        return completionAudit!=null&&(stockReadyTape.mode()==ReplayInputTape.Mode.RECORD||stockReadyTape.recordedStagedFull());
+    }
     private <T extends Future<?>> T ownJob(StockCompletionReceipt receipt,T future){
         return completionAudit==null?future:completionAudit.own(receipt,future);
     }
@@ -659,7 +662,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var created=new Work(demand);
             boolean mayAwaitHalo=localPregen(position);
             long time=gameTime.getAsLong();
-            var receipt=issueJob(StockWorkReceipt.JobKind.FULL,position,demand);
+            // New audit recordings make the fresh generation result an
+            // immutable stage; an early worker cannot write the world before its
+            // actual completion is observed. Older tapes retain their original job.
+            boolean stagedPublication=stagedGeneratedPublication();
+            var receipt=issueJob(stagedPublication?StockWorkReceipt.JobKind.FULL_STAGED:StockWorkReceipt.JobKind.FULL,position,demand);
             boolean farm=stockReadyTape==null&&generationFarmOwner!=null&&generationFarmOwner.generationFarmEnabled();
             created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
@@ -693,8 +700,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                                 position,columns.get(position).terrain().column());
                         if(planned.isPresent()&&!planned.orElseThrow().isEmpty())
                             return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),
-                                    new FarmPending(full,planned.orElseThrow(),late)));
+                                    new GeneratedPending(full,planned.orElseThrow(),late)));
                     }
+                    if(stagedPublication)
+                        return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),new GeneratedPending(full,List.of(),late)));
                     created.generated=null;
                     return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
                             won -> created.generated=won,late),demand,created.permitted,created.permitted,mayAwaitHalo);
@@ -711,17 +720,22 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
-                }else if(read.farm()!=null){
+                }else if(read.publication()!=null){
                     if(!current.permitted.get()){retire(position,current);return startedHalo;}
-                    var pending=read.farm();
-                    var rows=generationFarmOwner.generateFarmRows(pending.animals());
-                    var generated=new FreshStockLighting.Generated(pending.full().full(),pending.full().document(),rows,pending.full().pois());
+                    var pending=read.publication();
+                    var generated=pending.full();
+                    if(!pending.animals().isEmpty()){
+                        var rows=generationFarmOwner.generateFarmRows(pending.animals());
+                        generated=new FreshStockLighting.Generated(pending.full().full(),pending.full().document(),rows,pending.full().pois());
+                    }
+                    final var publishBody=generated;
                     current.generated=null;
                     boolean mayAwaitHalo=localPregen(position);
                     var publishing=current;
-                    current.job=decorations.submit(()->CompletableFuture.completedFuture(
-                            prepareHalo(position,storage.publishForTicket(position,generated,publishing.permitted,
-                                    won->publishing.generated=won,pending.late()),demand,publishing.permitted,publishing.permitted,mayAwaitHalo)));
+                    var publishingReceipt=issueJob(StockWorkReceipt.JobKind.PUBLISH_FULL,position,demand);
+                    current.job=ownJob(publishingReceipt,decorations.submit(()->CompletableFuture.completedFuture(
+                            prepareHalo(position,storage.publishForTicket(position,publishBody,publishing.permitted,
+                                    won->publishing.generated=won,pending.late()),demand,publishing.permitted,publishing.permitted,mayAwaitHalo))));
                 }else {
                     current.full=full;acceptHalo(current,read);
                     borders.remove(position);
