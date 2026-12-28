@@ -57,12 +57,14 @@ public final class StockProductionHeadlessFrameFixture {
         var dir=root.resolve("dimensions/minecraft/overworld");Files.createDirectories(dir.resolve("region"));Files.createDirectories(dir.resolve("entities"));
         var doc=ChunkNbtDocument.createFull(c,-4);
         if(!blocks.isEmpty()){
-            var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
+            var palettes=new TreeMap<Integer,RuntimePalette>();
             for(var e:blocks.entrySet()){
-                var p=e.getKey();if(p.y()>>4!=4)throw new AssertionError("one section only");
+                var p=e.getKey();var palette=palettes.computeIfAbsent(p.y()>>4,sy->
+                        new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0));
                 palette.set(p.x()&15,p.y()&15,p.z()&15,e.getValue());
             }
-            doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),palette));
+            for(var entry:palettes.entrySet())doc=doc.withSection(ChunkSectionNbt.create(entry.getKey())
+                    .withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),entry.getValue()));
         }
         var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));f.put("block_entities",new ListTag(0,List.of()));
         try(var region=AnvilRegionFile.open(dir.resolve("region"),c.regionX(),c.regionZ(),true)){

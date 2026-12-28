@@ -72,11 +72,20 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface ConfigurationDebugTurns {
         void schedule(Runnable work)throws IOException;
     }
+    /** A verified owner may pair the already permitted read callback with
+     * its scheduled About state at one global receipt position. */
+    @FunctionalInterface public interface OrderedConfigurationDebugTurns extends ConfigurationDebugTurns {
+        void schedule(Runnable read,Runnable work)throws IOException;
+        @Override default void schedule(Runnable work)throws IOException{schedule(null,work);}
+    }
+    @FunctionalInterface public interface ConfigurationReadReceipt {void run()throws IOException;}
     private ConfigurationDebugTurns debugTurns;
     public void observeConfigurationDebugTurns(ConfigurationDebugTurns turns){debugTurns=Objects.requireNonNull(turns);}
     public interface ConfigurationChannelObserver {
         List<String> channelNames() throws IOException;
         void received(String name,byte[] payload) throws IOException;
+        /** Only an already bound world owner may provide this callback receipt. */
+        default ConfigurationReadReceipt readReceipt(String name,byte[] payload){return null;}
         default boolean supportsDeferred(){return false;}
         /** A nonnull sink belongs only to this authenticated configuration leg. */
         default void deferred(java.util.function.Consumer<ConfigurationPackets.CustomPayload> sink){}
@@ -1090,6 +1099,13 @@ public final class LoginConfigurationSession {
                     var message = debugTurns==null?ConfigurationPackets.readCustomPayload(SERVERBOUND,packet)
                             :ConfigurationPackets.readVerifiedCustomPayload(CONFIGURATION,packet);
                     boolean debug=message.channel().equals("minecraft:brand")||message.channel().equals("minecraft:mod_list");
+                    // Native read callback and scheduled About are one admission,
+                    // but the sole socket writer still performs all CONFIG sends.
+                    if(debug&&debugTurns instanceof OrderedConfigurationDebugTurns
+                            &&channels.contains(message.channel())&&ClientDebugDiagnostics.callbackReady(message)){
+                        var read=channelObserver.readReceipt(message.channel(),message.bytes());
+                        if(read!=null){about.submit(message,read);flushConfigurationSends(channel);break;}
+                    }
                     // Standalone compatibility retains its direct validation.
                     if(debug&&debugTurns==null)about.submit(message);
                     if(channelObserver!=null && (message.channel().equals("minecraft:register")||message.channel().equals("minecraft:unregister"))){
@@ -1211,15 +1227,17 @@ public final class LoginConfigurationSession {
                 ClientDebugDiagnostics.report(payload,invalid);throw invalid;
             }
         }
-        void submit(ConfigurationPackets.CustomPayload payload)throws IOException{
+        void submit(ConfigurationPackets.CustomPayload payload)throws IOException{submit(payload,null);}
+        void submit(ConfigurationPackets.CustomPayload payload,ConfigurationReadReceipt read)throws IOException{
             if(turns==null){
                 try{accept(payload);}catch(ProtocolException invalid){disconnect(channel,"disconnect.packetError");throw invalid;}
                 return;
             }
             var done=new CompletableFuture<ProtocolException>();pending.addLast(done);
             var inbox=channel.deferred;
-            turns.schedule(()->{
-                if(closed||done.isCancelled())return;
+            var readDone=read==null?null:new CompletableFuture<Void>();
+            Runnable accept=()->{
+                if(closed||done.isCancelled()||readDone!=null&&readDone.isCompletedExceptionally())return;
                 var invalid=failed.get();
                 if(invalid==null){
                     try{accept(payload);}
@@ -1230,7 +1248,16 @@ public final class LoginConfigurationSession {
                 }
                 done.complete(invalid);
                 if(invalid!=null)inbox.ready(()->drain(false));
-            });
+            };
+            if(readDone==null){turns.schedule(accept);return;}
+            ((OrderedConfigurationDebugTurns)turns).schedule(()->{
+                if(closed||readDone.isCancelled()){readDone.cancel(false);return;}
+                try{read.run();readDone.complete(null);}
+                catch(Throwable error){readDone.completeExceptionally(error);}
+            },accept);
+            try{readDone.get(10,TimeUnit.SECONDS);}
+            catch(InterruptedException interrupted){readDone.cancel(false);Thread.currentThread().interrupt();throw new IOException("configuration callback interrupted",interrupted);}
+            catch(ExecutionException|TimeoutException error){readDone.cancel(false);throw new IOException("configuration callback failed",error);}
         }
         /** At preparation/finish only, join all previous About work so
          * immutable verifier-bound metadata and the existing mod state agree. */

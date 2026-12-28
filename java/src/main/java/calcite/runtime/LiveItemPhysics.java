@@ -1033,8 +1033,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         boolean topHoney=false;
         try(var reads=new HeldCollisionReads(level)){
             for(int y=b.y0;y<=b.y1;y++){
-                int plane=-1;
-                for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
+                // Native flat moves read their layer once, including at a
+                // chunk edge. Prove the complete layer from held storage;
+                // never substitute the first cell for edited terrain. A
+                // mixed or unavailable row must use the preceding scalar
+                // witness (its covered rectangle may still be uniform).
+                int plane=reads.uniformPlane(b.x0,b.z0,b.x1,b.z1,y);
+                if(plane<0)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
                     var state=reads.state(new BlockPos(x,y,z));
                     if(state.isEmpty())return null;
                     int id=state.getAsInt();
@@ -1042,6 +1047,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     if(plane==-1)plane=id;
                     else if(id!=plane)return null;
                 }
+                if(plane>=shapes.stateCount())return null;
                 if(plane==0)continue;
                 String name=registry.commandText(plane);
                 if(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air")){

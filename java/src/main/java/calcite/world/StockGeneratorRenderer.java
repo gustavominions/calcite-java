@@ -392,7 +392,7 @@ public final class StockGeneratorRenderer {
         return densityPicture(layout,()->{
             var ctx=graph.context();
             return (x,atY,z)->graph.terrainValue(ctx,field,x,atY,z,false);
-        });
+        },densityWorkers(layout));
     }
 
     /** CAL-2493: any named function actually present in the authenticated
@@ -409,10 +409,38 @@ public final class StockGeneratorRenderer {
             default->throw new IllegalArgumentException("there's no stock dimension "+selected);
         };
         var assets=EnvironmentAssets.load(verifiedVanillaBundle,false,true).stockDensity();
-        var sampler=assets.compilePoint(preset,function,seed);
-        // This point sampler has cached=false; its volume preparation is not
-        // used by pictures. The same compiled point graph serves the rows.
-        return densityPicture(layout,sampler::sample);
+        return namedDensity(assets,seed,preset,function,layout,densityWorkers(layout));
+    }
+
+    /** Native point-mode sampling uses an uncached context for each row. Java's
+     * compiled graph may own scratch, so each private worker gets its own graph;
+     * no mutable graph or volume context is shared between row owners. */
+    static DensityDrawn density(StockDensityAssets assets,long seed,String dimension,String function,
+                                 Area area,Line line,HeightRange y,int scale,int workers){
+        String selected=ClimateRouter.qualified(dimension);
+        var layout=densityLayout(selected,area,line,y,scale);
+        String preset=switch(selected){
+            case "minecraft:overworld"->"minecraft:overworld";
+            case "minecraft:the_nether"->"minecraft:nether";
+            case "minecraft:the_end"->"minecraft:end";
+            default->throw new IllegalArgumentException("there's no stock dimension "+selected);
+        };
+        return namedDensity(assets,seed,preset,function,layout,workers);
+    }
+    private static DensityDrawn namedDensity(StockDensityAssets assets,long seed,String preset,String function,
+                                              DensityLayout layout,int workers){
+        // Compile and validate before creating any worker; transfer this first
+        // immutable point graph to one owner and seed the others independently.
+        var initial=new java.util.concurrent.atomic.AtomicReference<>(assets.compilePoint(preset,function,seed).sample());
+        var graphs=ThreadLocal.withInitial(()->{
+            var first=initial.getAndSet(null);
+            return first!=null?first:assets.compilePoint(preset,function,seed).sample();
+        });
+        try{return densityPicture(layout,graphs::get,workers);}
+        finally{graphs.remove();}
+    }
+    private static int densityWorkers(DensityLayout layout){
+        return Math.min(4,SceneBands.workers(layout.width,layout.height,false));
     }
 
     private record DensityLayout(Area map,Cut cut,int y,int scale,int width,int height){}
@@ -429,20 +457,27 @@ public final class StockGeneratorRenderer {
         fits(width,height);
         return new DensityLayout(map,cut,inY,scale,(int)width,(int)height);
     }
-    private static DensityDrawn densityPicture(DensityLayout layout,java.util.function.Supplier<StockDensityAssets.Sample> rows){
+    private static DensityDrawn densityPicture(DensityLayout layout,java.util.function.Supplier<StockDensityAssets.Sample> rows,int workers){
         Area map=layout.map;Cut cut=layout.cut;int inY=layout.y,scale=layout.scale,w=layout.width,h=layout.height;
-        float[] values=new float[w*h];float min=Float.POSITIVE_INFINITY,max=Float.NEGATIVE_INFINITY;
-        for(int row=0;row<h;row++){
-            var sampler=rows.get();
-            for(int col=0;col<w;col++){
-                final int x,z,atY;
-                if(cut==null){x=map.x1()+col*scale;z=map.z1()+row*scale;atY=inY;}
-                else {var point=cut.line().at((long)col*scale);x=point.x();z=point.z();atY=(int)((long)cut.heights().low()+(long)(h-1-row)*scale);}
-                float v=sampler.at(x,atY,z);
-                values[row*w+col]=v;
-                if(Float.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}
+        if(workers<1||workers>4)throw new IllegalArgumentException("invalid density worker count");
+        float[] values=new float[w*h];
+        // Native density.draw evaluates independent rows first, then scans the
+        // finite range and failures in image order. Bands bound pending jobs;
+        // each worker writes only its own rows, and SceneBands drains on cancellation.
+        SceneBands.run(h,workers,(first,count)->{
+            for(int row=first;row<first+count;row++){
+                SceneBands.check();var sampler=rows.get();
+                for(int col=0;col<w;col++){
+                    if((col&255)==0)SceneBands.check();
+                    final int x,z,atY;
+                    if(cut==null){x=map.x1()+col*scale;z=map.z1()+row*scale;atY=inY;}
+                    else {var point=cut.line().at((long)col*scale);x=point.x();z=point.z();atY=(int)((long)cut.heights().low()+(long)(h-1-row)*scale);}
+                    values[row*w+col]=sampler.at(x,atY,z);
+                }
             }
-        }
+        });
+        float min=Float.POSITIVE_INFINITY,max=Float.NEGATIVE_INFINITY;
+        for(float v:values)if(Float.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);}
         if(min>max)min=max=0;
         float farthest=Math.max(Math.max(max,-min),Float.MIN_NORMAL);
         var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);

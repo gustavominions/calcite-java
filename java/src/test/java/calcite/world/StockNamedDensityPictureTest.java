@@ -71,6 +71,28 @@ public final class StockNamedDensityPictureTest {
                 "six-root asset-free compatibility");
         System.out.println("223/223 native direct-rendered pixels across new maps/slices/three dimensions; default full End height and asset-free six-root compatibility");
     }
+    private static void parallelRows(StockDensityAssets assets)throws Exception{
+        int pixels=0;
+        for(int mode=0;mode<3;mode++){
+            String dimension=List.of("overworld","the_nether","the_end").get(mode);
+            String name=List.of("overworld/final_density","nether/base_3d_noise","end/islands").get(mode);
+            for(boolean slice:List.of(false,true)){
+                Area area=slice?null:new Area(-105,93,-3,260);
+                Line line=slice?new Line(13,-24,-107,62):null;
+                var heights=slice?new HeightRange(-64,113):new HeightRange(37,37);
+                var serial=StockGeneratorRenderer.density(assets,OTHER,dimension,name,area,line,heights,3,1);
+                var parallel=StockGeneratorRenderer.density(assets,OTHER,dimension,name,area,line,heights,3,4);
+                check(Float.floatToRawIntBits(serial.least())==Float.floatToRawIntBits(parallel.least())
+                        &&Float.floatToRawIntBits(serial.most())==Float.floatToRawIntBits(parallel.most())
+                        &&pixelDigest(serial.image()).equals(pixelDigest(parallel.image())),"independent row sampling changed picture");
+                var a=new java.io.ByteArrayOutputStream();var b=new java.io.ByteArrayOutputStream();
+                ImageIO.write(serial.image(),"png",a);ImageIO.write(parallel.image(),"png",b);
+                check(Arrays.equals(a.toByteArray(),b.toByteArray()),"parallel PNG bytes changed");
+                pixels+=serial.image().getWidth()*serial.image().getHeight();
+            }
+        }
+        System.out.println("native row owner: six stock maps/signed slices, 1/4 workers, "+pixels+" exact pixels, finite extrema and PNG bytes");
+    }
     private static void cli(Path bundle)throws Exception{
         Path root=Files.createTempDirectory("stock-density-named");
         try{
@@ -95,6 +117,7 @@ public final class StockNamedDensityPictureTest {
         String source=System.getenv("CALCITE_TEST_VANILLA_BUNDLE");
         if(source==null){calcite.test.StandaloneSkip.missing("verified stock bundle");return;}
         Path bundle=Path.of(source);
-        raw(EnvironmentAssets.load(bundle,false,true).stockDensity());pictures(bundle);cli(bundle);
+        var assets=EnvironmentAssets.load(bundle,false,true).stockDensity();
+        raw(assets);pictures(bundle);parallelRows(assets);cli(bundle);
     }
 }

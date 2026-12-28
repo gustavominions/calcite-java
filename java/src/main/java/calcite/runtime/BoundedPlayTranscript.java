@@ -638,6 +638,24 @@ public final class BoundedPlayTranscript {
      * per-connection inbox. Only the world owner consumes these receipts. */
     static final class GlobalIngressOrder {
         private long sequence;
+        private final java.util.ArrayDeque<ConfigurationReceipt> configuration=new java.util.ArrayDeque<>();
+        static final class ConfigurationReceipt {
+            final long sequence;
+            final Runnable work;
+            boolean readReady;
+            ConfigurationReceipt(long sequence,Runnable work,boolean ready){this.sequence=sequence;this.work=work;readReady=ready;}
+        }
+        synchronized void admitConfiguration(Runnable read,Runnable work,java.util.function.Consumer<Runnable> turns){
+            var receipt=new ConfigurationReceipt(Math.incrementExact(sequence),work,read==null);
+            sequence=receipt.sequence;
+            configuration.addLast(receipt);
+            if(read!=null)turns.accept(()->{try{read.run();}finally{receipt.readReady=true;}});
+        }
+        synchronized ConfigurationReceipt configurationHead(){return configuration.peekFirst();}
+        synchronized int configurationSize(){return configuration.size();}
+        synchronized void removeConfiguration(ConfigurationReceipt receipt){
+            if(configuration.removeFirst()!=receipt)throw new IllegalStateException("configuration receipt order");
+        }
         synchronized boolean admit(Exchange e,byte[] body,ReadPayload read,Runnable callback,java.util.function.Consumer<Runnable> turns){
             long next=Math.incrementExact(sequence);
             if(!e.inbound.offer(new Ingress(next,body,read)))return false;

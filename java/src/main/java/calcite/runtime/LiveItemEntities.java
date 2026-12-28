@@ -475,7 +475,7 @@ public final class LiveItemEntities {
             for(var run:col.headlessFrames)frames.put(run.row,run);
             for(var run:col.headlessPaintings)paintings.put(run.row,run);
             // Actual native saved rows establish the sole admitted
-            // same-section iteration order. Neither index chooses it.
+            // source-column tick order. Neither spatial index chooses it.
             for(var row:col.untouched){
                 var frame=frames.get(row);var painting=paintings.get(row);
                 if(frame!=null)order.add(new MixedHanging(frame,null,index.admit(frame.body)));
@@ -483,6 +483,33 @@ public final class LiveItemEntities {
             }
         }
         boolean complete(Column col){return order.size()==col.untouched.size()&&index.size()==order.size();}
+    }
+    /** Source read_entity -> add_hanging -> put_new appends rows
+     * to the tick list regardless of the vertical section. Do not
+     * sort by spatial key; it is only candidate membership. */
+    private static boolean needsSectionHangingRoster(Column col){
+        if(!col.headlessFrames.isEmpty()&&!col.headlessPaintings.isEmpty())return true;
+        Integer sy=null;
+        for(var run:col.headlessFrames){
+            int next=run.body.anchor().y()>>4;
+            if(sy!=null&&sy!=next)return true;sy=next;
+        }
+        for(var run:col.headlessPaintings){
+            if(StockHeadlessPainting.crossesSection(run.body))return true;
+            int next=run.body.anchor().y()>>4;
+            if(sy!=null&&sy!=next)return true;sy=next;
+        }
+        return false;
+    }
+    private boolean completeHangingGeometry(ChunkPos pos,List<CompoundTag> rows){
+        var seen=new HashSet<UUID>();
+        for(var row:rows){
+            var frame=StockHeadlessFrame.read(row,pos,world.minY());
+            if(frame!=null){if(!seen.add(frame.uuid()))return false;continue;}
+            var painting=StockHeadlessPainting.read(row,pos,world.minY(),stockPaintingSizes,true);
+            if(painting==null||!seen.add(painting.uuid()))return false;
+        }
+        return !seen.isEmpty();
     }
     private final Set<ChunkPos> headlessPaintingColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> mixedHangingColumns=new LinkedHashSet<>();
@@ -842,6 +869,7 @@ public final class LiveItemEntities {
         var allObserved=frameMapObservation==null?null:new HashSet<Integer>();
         var observed=frameMapObservation==null?null:new ArrayList<Integer>();
         boolean completed=false;
+        Boolean sectionPaintingRoster=null;
         try {
         for (var row : snapshot.entities()) {
             if(observed!=null)observed.clear();
@@ -912,6 +940,16 @@ public final class LiveItemEntities {
                 continue;
             }
             var painting=productionSupport&&!stockPaintingSizes.isEmpty()?StockHeadlessPainting.read(row,pos,world.minY(),stockPaintingSizes):null;
+            if(painting==null&&productionSupport&&!stockPaintingSizes.isEmpty()){
+                var crossing=StockHeadlessPainting.read(row,pos,world.minY(),stockPaintingSizes,true);
+                if(crossing!=null){
+                    // This source was outside the narrower one-section
+                    // parser. Only a complete canonical ordinary root cut
+                    // can extend it, never an opaque neighboring row.
+                    if(sectionPaintingRoster==null)sectionPaintingRoster=completeHangingGeometry(pos,snapshot.entities());
+                    if(sectionPaintingRoster)painting=crossing;
+                }
+            }
             if(painting!=null&&opaqueStockIdentityAvailable(painting.uuid(),pos)&&
                     StockBelowWorldCushion.uniqueRoot(painting.uuid(),snapshot.entities())&&world.headlessPaintingSupport(painting)!=null){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid painting identity");
@@ -1030,7 +1068,7 @@ public final class LiveItemEntities {
         if(!column.headlessCushions.isEmpty())headlessCushionColumns.add(pos);
         if(!column.headlessFrames.isEmpty())headlessFrameColumns.add(pos);
         if(!column.headlessPaintings.isEmpty())headlessPaintingColumns.add(pos);
-        if(!column.headlessFrames.isEmpty()&&!column.headlessPaintings.isEmpty()){
+        if(needsSectionHangingRoster(column)){
             column.mixedHangings=new MixedHeadlessHangings(column);mixedHangingColumns.add(pos);
         }
         if(!column.creakingRoots.isEmpty())savedCreakingColumns.add(pos);
@@ -2620,17 +2658,13 @@ public final class LiveItemEntities {
     private boolean mixedHangingOrderKnown(PreparedResidents cut){
         if(!world.headlessFrameAudienceFree()||!nativeSavedRootSource()||!items.isEmpty()||!mobs.views().isEmpty()||
                 !orbs.views().isEmpty()||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return false;
-        ChunkPos owner=null;Integer sy=null;
+        ChunkPos owner=null;
         for(var pos:cut.active){
             var col=columns.get(pos);if(col==null)return false;
             if(col.untouched.isEmpty())continue;
             var mixed=col.mixedHangings;
             if(mixed==null||!mixed.complete(col)||owner!=null)return false;
             owner=pos;
-            for(var run:mixed.order){
-                int next=(run.frame!=null?run.frame.body.anchor():run.painting.body.anchor()).y()>>4;
-                if(sy!=null&&sy!=next)return false;sy=next;
-            }
         }
         return owner!=null;
     }

@@ -988,7 +988,10 @@ public final class PreparedCohortService {
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
                             if(sameStockRefresh)session.beforeVerifiedConfiguration(profile->gates.awaitRegistry());
-                            session.observeConfigurationDebugTurns(configurationEvents::add);
+                            if(globalGameplay)session.observeConfigurationDebugTurns(new LoginConfigurationSession.OrderedConfigurationDebugTurns(){
+                                public void schedule(Runnable read,Runnable work){ingressOrder.admitConfiguration(read,work,configurationEvents::addRead);}
+                            });
+                            else session.observeConfigurationDebugTurns(configurationEvents::add);
                             if(afterTick.hasConfigurationChannels()||afterTick.hasPlayChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
                                 public List<String> channelNames()throws IOException{
                                     return configurationResult(configurationEvents,afterTick::configurationChannelNames);
@@ -1004,6 +1007,10 @@ public final class PreparedCohortService {
                                 public void received(String channel,byte[] bytes)throws IOException{
                                     var snapshot=slot.directPeer(policy.compressionThreshold());
                                     configurationResult(configurationEvents::addRead,()->{afterTick.configurationPayload(snapshot,channel,bytes);return null;});
+                                }
+                                public LoginConfigurationSession.ConfigurationReadReceipt readReceipt(String channel,byte[] bytes){
+                                    var snapshot=slot.directPeer(policy.compressionThreshold());
+                                    return ()->afterTick.configurationPayload(snapshot,channel,bytes);
                                 }
                             });
                             if(afterTick.listensForConfigurationStart())session.observeConfigurationStart(profile->{
@@ -1645,8 +1652,16 @@ public final class PreparedCohortService {
                     afterTick.beforeTick(number);
                     // Seal read callbacks before scheduled About and before any world/connection
                     // packet drain. The old total owner budget remains 64.
-                    gameplayCut=globalGameplay?ingressOrder.seal():0;
-                    var cut=configurationEvents.cutBoth(64);
+                    ConfigurationTurns.Cut cut;
+                    if(globalGameplay){
+                        // Same lock order as receipt admission: no future paired read can
+                        // slip into this cut after its scheduled sequence was sealed.
+                        synchronized(ingressOrder){
+                            gameplayCut=ingressOrder.seal();
+                            cut=configurationEvents.cutBoth(64,Math.min(16,ingressOrder.configurationSize()));
+                        }
+                    }else{gameplayCut=0;cut=configurationEvents.cutBoth(64);}
+                    configurationBudget=64-cut.reads().size()-cut.scheduled().size();
                     for(var event:cut.reads())event.run();
                     for(var event:cut.scheduled())event.run();
                     // Retire exits that arrived between ticks before levels use their previous positions.
@@ -1656,6 +1671,7 @@ public final class PreparedCohortService {
                     return true;
                 }
                 private long gameplayCut;
+                private int configurationBudget;
                 public void global(calcite.world.SavedWorldStart unused,long now)throws IOException {
                     if(worldFactory!=null){
                         var tickWorld=ticketed.getNow(null);
@@ -1793,8 +1809,19 @@ public final class PreparedCohortService {
                         for(var entry:globalTurns)if(entry.getValue().headSequence()<=packetCut)offered.add(entry.getValue());
                         // Earliest head wins globally. The original per-peer
                         // input cap remains a hard cut, even if other heads wait.
-                        while(!offered.isEmpty()){
-                            var next=offered.poll();
+                        while(true){
+                            var next=offered.peek();
+                            var configuration=ingressOrder.configurationHead();
+                            if(configuration!=null&&configuration.sequence<=packetCut
+                                    &&(next==null||configuration.sequence<next.headSequence())){
+                                if(configurationBudget==0||!configuration.readReady)break;
+                                ingressOrder.removeConfiguration(configuration);
+                                configurationBudget--;
+                                configuration.work.run();
+                                continue;
+                            }
+                            if(next==null)break;
+                            offered.remove();
                             if(!next.canDrain())break;
                             if(next.drainOne()&&next.headSequence()<=packetCut)offered.add(next);
                         }
@@ -2113,11 +2140,13 @@ public final class PreparedCohortService {
         private final java.util.ArrayDeque<Runnable> pending=new java.util.ArrayDeque<>(),read=new java.util.ArrayDeque<>();
         synchronized void addRead(Runnable event){read.addLast(java.util.Objects.requireNonNull(event));}
         record Cut(List<Runnable> reads,List<Runnable> scheduled){}
-        synchronized Cut cutBoth(int limit){
-            // Keep a bounded share for scheduled configuration work so a
-            // continuous read stream cannot starve admission.
-            var reads=cutRead(limit-Math.min(pending.size(),16));
-            return new Cut(reads,cut(limit-reads.size()));
+        synchronized Cut cutBoth(int limit){return cutBoth(limit,0);}
+        synchronized Cut cutBoth(int limit,int orderedReservation){
+            // Keep bounded shares for each class of scheduled configuration
+            // work. The total legacy owner budget is unchanged.
+            int local=limit-orderedReservation;
+            var reads=cutRead(local-Math.min(pending.size(),16));
+            return new Cut(reads,cut(local-reads.size()));
         }
         private List<Runnable> cutRead(int limit){
             var batch=new ArrayList<Runnable>(Math.min(limit,read.size()));

@@ -40,7 +40,7 @@ public final class ServerMain {
         Cold managed logical deletion: --delete-managed-world or --resume-managed-world-delete WORLD OWNER:PATH TYPE GENERATOR SEED
              Append -journaled and X Z JOURNAL_DIR for an exact managed journal owner.
         Cold managed-world rollback (unjournaled): --rollback-managed-world or --resume-managed-world-rollback WORLD OWNER:PATH TYPE GENERATOR SEED SNAPSHOT_UUID
-        Private local managed runtime: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR
+        Private local managed runtime: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS]
         Cold managed-world creation: --create-managed-world WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED ASSETS
         Cold managed-world snapshot: --snapshot-managed-world[-journaled] WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED [X Z JOURNAL_DIR]
         Journaled managed chunk: --stage-managed-chunk-journaled or --finish-managed-chunk-journaled WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR

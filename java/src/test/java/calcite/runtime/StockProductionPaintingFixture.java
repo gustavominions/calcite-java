@@ -19,7 +19,7 @@ public final class StockProductionPaintingFixture {
     private static final String DIM="minecraft:overworld";
     private static final long NOW=23456,GOLDEN=0x9e3779b97f4a7c15L;
     private static final ChunkPos DROP=new ChunkPos(300,90),UNKNOWN=new ChunkPos(310,90),
-            STALE=new ChunkPos(330,90),MIXED=new ChunkPos(340,90);
+            STALE=new ChunkPos(330,90),MIXED=new ChunkPos(340,90),SECTIONS=new ChunkPos(350,90);
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static void eq(Object a,Object b,String why){if(!Objects.equals(a,b))throw new AssertionError(why+": "+a+" != "+b);}
     static List<Map.Entry<String,StockPaintingSize>> representatives(Map<String,StockPaintingSize> sizes){
@@ -68,6 +68,28 @@ public final class StockProductionPaintingFixture {
         // of either same-facing pair breaks; its later neighbor survives.
         return List.of(row(mixedPainting(0)),StockProductionHeadlessFrameFixture.row(mixedFrame(0)),
                 StockProductionHeadlessFrameFixture.row(mixedFrame(1)),row(mixedPainting(1)));
+    }
+    private static StockHeadlessPainting.Body sectionPainting(int i){
+        // First center is exactly y80 (section5), second y79 (section4).
+        return new StockHeadlessPainting.Body(new UUID(1793,10000+i*2),
+                new BlockPos(SECTIONS.x()*16+(i==0?5:10),i==0?79:78,SECTIONS.z()*16+(i==0?5:10)),
+                2,"minecraft:pointer",4,4,true);
+    }
+    private static StockHeadlessFrame.Body sectionFrame(int i){
+        var a=sectionPainting(i).anchor();
+        return new StockHeadlessFrame.Body(new UUID(1793,10001+i*2),new BlockPos(a.x(),i==0?79:80,a.z()),2,false,true);
+    }
+    private static StockHeadlessFrame.Body movedSectionFrame(){
+        // Offline before-image replacement after true unload: same UUID,
+        // next section, now colliding with the surviving lower painting.
+        return new StockHeadlessFrame.Body(sectionFrame(0).uuid(),sectionFrame(1).anchor(),2,false,true);
+    }
+    private static List<CompoundTag> sectionRows(){
+        return List.of(StockProductionHeadlessFrameFixture.row(sectionFrame(0)),row(sectionPainting(0)),
+                StockProductionHeadlessFrameFixture.row(sectionFrame(1)),row(sectionPainting(1)));
+    }
+    private static List<CompoundTag> sectionSurvivors(){
+        return List.of(StockProductionHeadlessFrameFixture.row(sectionFrame(0)),row(sectionPainting(1)));
     }
     private static void mixedPhysical(List<CompoundTag> rows)throws Exception{
         eq(rows.size(),4,"two remaining hangings and two native births");
@@ -121,6 +143,7 @@ public final class StockProductionPaintingFixture {
         area(root,UNKNOWN,refused(sizes),Map.of());
         area(root,STALE,List.of(staleRow(false)),Map.of());
         area(root,MIXED,mixedRows(),supportBlocks(List.of(mixedPainting(0),mixedPainting(1))));
+        area(root,SECTIONS,sectionRows(),supportBlocks(List.of(sectionPainting(0),sectionPainting(1))));
     }
     private record Birth(UUID uuid,float yaw,Vec3 motion,long random){}
     private static Birth birth(int id){
@@ -188,8 +211,27 @@ public final class StockProductionPaintingFixture {
             }
             items.unload(MIXED);
         }
+        owner.stockGameRules().set("entity_drops",0);
+        try(var hold=held(owner,SECTIONS)){
+            reserved(save,57);turns(items,SECTIONS,1,100);
+            eq(disk.read(SECTIONS).entities(),sectionRows(),"cross-section pre-check roots");
+            turns(items,SECTIONS,101,101);reserved(save,57);
+            eq(disk.read(SECTIONS).entities(),sectionSurvivors(),"native upper-center excluded, lower-center included");
+            eq(items.views().size(),0,"no section drops");items.unload(SECTIONS);
+        }
+        // Re-admit exact physically moved before-image only after the old
+        // owner has retired. It must not keep the old section candidate.
+        var moved=List.of(StockProductionHeadlessFrameFixture.row(movedSectionFrame()),row(sectionPainting(1)));
+        disk.write(Map.of(SECTIONS,disk.read(SECTIONS)),Map.of(SECTIONS,moved),202,()->{});
+        try(var hold=held(owner,SECTIONS)){
+            reserved(save,59);turns(items,SECTIONS,1,100);
+            eq(disk.read(SECTIONS).entities(),moved,"new physical section owner");
+            turns(items,SECTIONS,101,101);reserved(save,59);
+            eq(disk.read(SECTIONS).entities(),List.of(row(sectionPainting(1))),"new section candidate sees actual lower center");
+            eq(items.views().size(),0,"no reindexed drops");items.unload(SECTIONS);
+        }
         try(var hold=held(owner,UNKNOWN)){
-            reserved(save,53);turns(items,UNKNOWN,1,202);reserved(save,53);
+            reserved(save,59);turns(items,UNKNOWN,1,202);reserved(save,59);
             eq(disk.read(UNKNOWN).entities(),refused(sizes),"cross-section and unknown stock variant retained opaque");eq(items.views().size(),0,"no new unsupported birth");
             eq(items.headlessPaintingIndexRows(UNKNOWN),0,"unknown geometry cannot enter the spatial owner");
         }
@@ -218,7 +260,8 @@ public final class StockProductionPaintingFixture {
         physical(disk.read(DROP).entities(),sizes);eq(disk.read(UNKNOWN).entities(),refused(sizes),"cold unknown/cross-section rows");
         eq(disk.read(STALE).entities(),List.of(staleRow(true)),"cold stale preserved");
         mixedPhysical(disk.read(MIXED).entities());
+        eq(disk.read(SECTIONS).entities(),List.of(row(sectionPainting(1))),"cold reindexed section survivor");
         try(var hold=held(owner,DROP)){eq(owner.liveItems(DIM).orElseThrow().views().size(),4,"cold ordinary painting drops");}
-        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, six exact seeded item births (two mixed-order), two actual audible drops only, cold physical/refusal");
+        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, six exact seeded item births (two mixed-order), four vertical roots and physical section re-admission, two actual audible drops only, cold physical/refusal");
     }
 }

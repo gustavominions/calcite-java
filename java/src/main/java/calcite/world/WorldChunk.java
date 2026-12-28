@@ -113,6 +113,7 @@ public final class WorldChunk {
         if(s.nonEmpty==0 && properties.air(state)) return -1;
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
+        s.forgetUniformRow(y&15);
         boolean wasEmpty=s.nonEmpty==0;
         s.count(old,-1); s.count(state,1);
         s.changedRow(y&15,!properties.air(old),!properties.air(state),wasEmpty);
@@ -318,6 +319,16 @@ public final class WorldChunk {
             if(want==0xffff||(ensureYMask(i)&want)!=0)return false;
         }
         return true;
+    }
+
+    /** Exact flat-layer read for a held stock column (native flat_layer_state).
+     * A mixed row is not a proof, even if its first cell is the expected floor.
+     * An ordinary edited column may stop matching and become uniform again.
+     * Like block(), an entirely empty section reads as canonical air. */
+    public int stockUniformRow(int y) {
+        if(y<minY||y>=maxY||properties!=ChunkProperties.vanilla26_4_1())return -1;
+        var section=sectionFor(y);
+        return section.nonEmpty==0?0:section.uniformRow(y&15);
     }
 
     public int highestSectionBase() {
@@ -526,7 +537,23 @@ public final class WorldChunk {
         // Native uses sixteen u16 counts once rows are known. A null array
         // with a nonempty section deliberately means the mask is conservative.
         short[] yCounts;
-        void resetRows(){ yCounts=null;nonEmptyY=nonEmpty==0?0:0xffff; }
+        // Allocated only for nonuniform palettes actually examined by a held
+        // flat movement proof. -2 unknown, -1 mixed, >=0 exact state ID.
+        int[] uniformRows;
+        void resetRows(){ yCounts=null;uniformRows=null;nonEmptyY=nonEmpty==0?0:0xffff; }
+        void forgetUniformRow(int row){if(uniformRows!=null)uniformRows[row]=-2;}
+        int uniformRow(int row){
+            if(blocks.bits()==0)return blocks.get(0);
+            if(uniformRows==null){
+                uniformRows=new int[16];Arrays.fill(uniformRows,-2);
+            }
+            int state=uniformRows[row];
+            if(state!=-2)return state;
+            int first=row<<8;
+            state=blocks.get(first);
+            for(int i=first+1,end=first+256;i<end;i++)if(blocks.get(i)!=state){state=-1;break;}
+            return uniformRows[row]=state;
+        }
         void changedRow(int row,boolean oldNonEmpty,boolean newNonEmpty,boolean wasEmpty){
             if(oldNonEmpty==newNonEmpty)return;
             if(nonEmpty==0){resetRows();return;}

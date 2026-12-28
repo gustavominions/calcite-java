@@ -1335,6 +1335,10 @@ public final class SavedWorldStart implements AutoCloseable {
      * exact named journal and one bounded FULL demand is admitted. */
     public synchronized ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
             Path assets,ChunkPos center,Path journal)throws IOException {
+        return openManagedRuntime(owner,dimension,request,assets,center,journal,false);
+    }
+    public synchronized ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
+            Path assets,ChunkPos center,Path journal,boolean resident)throws IOException{
         active();requireKnownSave();
         if(managedRuntime!=null||managedProviderQueue!=null||lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()
                 ||!playerSessions.isEmpty()||stockClockSave!=null||rescue!=null||firstLevel!=null
@@ -1349,7 +1353,7 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("private managed runtime requires structure-free owner");
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
         return managedRuntime;
     }
 

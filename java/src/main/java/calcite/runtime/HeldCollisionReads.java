@@ -28,7 +28,28 @@ final class HeldCollisionReads implements AutoCloseable {
 
     OptionalInt state(BlockPos at){
         check();Objects.requireNonNull(at);
-        long key=((at.x()>>4)&0xffffffffL)|((long)(at.z()>>4)<<32);
+        var column=column(at.x()>>4,at.z()>>4);
+        if(column==null||at.y()<column.minY()||at.y()>=column.maxYExclusive())return OptionalInt.empty();
+        return OptionalInt.of(column.block(at.x()&15,at.y(),at.z()&15));
+    }
+
+    /** A complete plane must agree at every held chunk in the sweep.
+     * The owner is the same four-slot load=false scope as scalar state().
+     * Missing and mixed both decline to the ordinary voxel traversal. */
+    int uniformPlane(int x0,int z0,int x1,int z1,int y){
+        check();int state=-1;
+        for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++){
+            var column=column(x,z);
+            if(column==null)return -1;
+            int found=column.stockUniformRow(y);
+            if(found<0||state>=0&&state!=found)return -1;
+            state=found;
+        }
+        return state;
+    }
+
+    private WorldChunk column(int chunkX,int chunkZ){
+        long key=(chunkX&0xffffffffL)|((long)chunkZ<<32);
         WorldChunk column=null;
         boolean found=false;
         for(int i=0;i<size;i++)if(keys[i]==key){
@@ -45,8 +66,7 @@ final class HeldCollisionReads implements AutoCloseable {
             keys[0]=key;columns[0]=column;
             size=Math.min(size+1,SLOTS);
         }
-        if(column==null||at.y()<column.minY()||at.y()>=column.maxYExclusive())return OptionalInt.empty();
-        return OptionalInt.of(column.block(at.x()&15,at.y(),at.z()&15));
+        return column;
     }
 
     /** Native newest-first lookup receipt, no WorldChunk escapes. */

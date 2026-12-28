@@ -43,6 +43,9 @@ final class StockHeadlessPainting {
         }
     }
     static Body read(CompoundTag row,ChunkPos owner,int minY,Map<String,StockPaintingSize> variants){
+        return read(row,owner,minY,variants,false);
+    }
+    static Body read(CompoundTag row,ChunkPos owner,int minY,Map<String,StockPaintingSize> variants,boolean sectionRoster){
         var f=row.children();
         if(!new StringTag("minecraft:painting").equals(f.get("id"))||!FIELDS.containsAll(f.keySet())||
                 !(f.get("variant") instanceof StringTag variant)||!(f.get("facing") instanceof ByteTag face)||
@@ -67,15 +70,19 @@ final class StockHeadlessPainting {
         var body=new Body(uuid,at,direction,variant.value(),size.width(),size.height(),
                 f.get("Silent") instanceof ByteTag silent&&silent.value()==1);
         if(!body.position().equals(pos))return null;
-        var box=body.popBox();var back=body.supportBox();int sy=at.y()>>4;
-        // The admitted native nearby-section search cannot reach another
-        // physical horizontal entity column. Refuse crossing vertical
-        // geometry too: this is the same-section saved-row owner only.
+        var box=body.popBox();
+        // No extra column demand or unknown horizontal resident source.
+        // A complete held vertical roster can use native section bounds
+        // even when the painting reaches a section above/below its center.
         double minX=owner.x()*16.0+2,minZ=owner.z()*16.0+2;
         if(box.minX()<=minX||box.maxX()>=minX+12||box.minZ()<=minZ||box.maxZ()>=minZ+12||
-                box.minY()<minY+1.0||((int)Math.floor(box.minY())>>4)!=sy||
-                ((int)Math.floor(Math.nextDown(box.maxY()))>>4)!=sy||
-                ((int)Math.floor(back.minY())>>4)!=sy||((int)Math.floor(back.maxY())>>4)!=sy)return null;
+                box.minY()<minY+1.0||!sectionRoster&&crossesSection(body))return null;
         return body;
+    }
+    static boolean crossesSection(Body body){
+        var box=body.popBox();var back=body.supportBox();int sy=body.anchor().y()>>4;
+        return ((int)Math.floor(box.minY())>>4)!=sy||
+                ((int)Math.floor(Math.nextDown(box.maxY()))>>4)!=sy||
+                ((int)Math.floor(back.minY())>>4)!=sy||((int)Math.floor(back.maxY())>>4)!=sy;
     }
 }
