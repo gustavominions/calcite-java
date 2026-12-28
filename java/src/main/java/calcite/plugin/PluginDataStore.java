@@ -21,12 +21,15 @@ final class PluginDataStore {
     private static final int MAGIC = 0x434a5031; // CJP1, Java-only format
 
     private final Path file;
+    private final PluginRecordTombstone deletion;
+    private String persisted;
     private final Map<PluginDataKey, byte[]> values = new HashMap<>();
     private boolean dirty;
 
     PluginDataStore(Path directory) throws IOException {
         Files.createDirectory(directory);
         file = directory.resolve("records-v1.bin");
+        deletion=new PluginRecordTombstone(directory,MAX_FILE_BYTES);
     }
 
     PluginDataStore(Path directory, boolean existing) throws IOException {
@@ -34,7 +37,10 @@ final class PluginDataStore {
         if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Invalid plugin state directory");
         file = directory.resolve("records-v1.bin");
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return;
+        deletion=new PluginRecordTombstone(directory,MAX_FILE_BYTES);
+        deletion.recover();
+        persisted=deletion.image();
+        if(persisted==null)return;
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_FILE_BYTES)
             throw new IOException("Invalid plugin state snapshot");
         try (var input = new DataInputStream(new BufferedInputStream(
@@ -59,6 +65,7 @@ final class PluginDataStore {
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid plugin state key", e);
         }
+        if(!persisted.equals(deletion.image()))throw new IOException("Plugin record image changed during load");
     }
 
     Optional<byte[]> get(PluginDataKey key) {
@@ -100,10 +107,18 @@ final class PluginDataStore {
 
     void flush() throws IOException {
         if (!dirty) return;
+        // Replay a committed intent before starting a newer checkpoint.
+        // The local owner's persisted baseline may already be physically gone.
+        if(deletion.recoverPending())persisted=null;
         var saved = new TreeMap<PluginDataKey, byte[]>();
         for (var entry : values.entrySet())
             if (entry.getKey().lifetime() == PluginDataKey.Lifetime.SAVED)
                 saved.put(entry.getKey(), entry.getValue());
+        if(saved.isEmpty()){
+            deletion.delete(persisted);persisted=null;dirty=false;return;
+        }
+        if(!java.util.Objects.equals(persisted,deletion.image()))
+            throw new IOException("Plugin record image changed before checkpoint");
         var temp = Files.createTempFile(file.getParent(), ".plugin-state-", ".bin");
         try {
             try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
@@ -118,7 +133,13 @@ final class PluginDataStore {
                     output.write(entry.getValue());
                 }
             }
+            PluginRecordTombstone.forceFile(temp);
+            String expected=deletion.digest(temp);
+            if(!java.util.Objects.equals(persisted,deletion.image()))throw new IOException("Plugin record image changed before publication");
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            persisted=expected;
+            if(!expected.equals(deletion.image()))throw new IOException("Plugin record snapshot publication differs");
+            PluginRecordTombstone.forceDirectory(file.getParent());
             dirty = false;
         } finally {
             Files.deleteIfExists(temp);

@@ -78,6 +78,7 @@ public final class PluginHostTest {
                     cx.log("world " + cx.read(WORLD).map(Fixture::text).orElse("empty"));
                     cx.log("player " + cx.read(PERSON).map(Fixture::text).orElse("empty"));
                     cx.write(SAVED, data("working"));
+                    cx.subscribe("remove_saved",PluginContext.Priority.NORMAL,c->c.remove(SAVED));
                     cx.write(WORLD, data("world-visit"));
                     cx.write(PERSON, data("player-visit"));
                     cx.schedule(0, 2, c -> c.log("timer " + c.tick()));
@@ -136,6 +137,7 @@ public final class PluginHostTest {
             playerPresence(testRoot, classes);
             tickOrder(testRoot, classes);
             testLoadAndDependencyOrdering(testRoot, classes);
+            lastOwnedRecordRemoval(testRoot,classes);
             verifyAbi();
             System.out.println("PluginHostTest passed: lifecycle, isolation, transactional events/tasks/data, dependency order, ABI gates");
         } finally {
@@ -252,6 +254,23 @@ public final class PluginHostTest {
         Files.write(storeRoot.resolve("alpha/records-v1.bin"), new byte[]{1}, java.nio.file.StandardOpenOption.APPEND);
         try (PluginHost host = host(storeRoot, Set.of("alpha"), log)) {
             expectFailure(() -> host.loadTrusted(alpha), "Trailing data");
+        }
+    }
+
+    private static void lastOwnedRecordRemoval(Path root,Path classes)throws Exception {
+        var plugin=jar(root.resolve("tomb-plugin"),classes,"alpha","events,persistence","",false);
+        var storage=root.resolve("tomb-host");var log=new ArrayList<String>();
+        var file=storage.resolve("alpha/records-v1.bin");
+        try(var host=host(storage,Set.of("alpha"),log)){
+            host.loadTrusted(plugin);host.flush();
+            check(Files.isRegularFile(file),"host did not save owned record");
+            host.dispatch(event("remove_saved"));host.flush();
+            check(!Files.exists(file),"host retained the last deleted record");
+        }
+        log.clear();
+        try(var host=host(storage,Set.of("alpha"),log)){
+            host.loadTrusted(plugin);
+            check(log.stream().anyMatch(s->s.endsWith("saved empty")),"deleted host record came back on restart");
         }
     }
 

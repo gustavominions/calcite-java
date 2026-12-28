@@ -10,7 +10,19 @@ final class CalciteV1GuestMailbox {
     private static final int RETAINED=1024, RETAINED_BYTES=8*1024*1024;
     private static final int FRESH=2*RETAINED, FRESH_BYTES=2*RETAINED_BYTES;
     private static final long SOFT_MAIL_NS=9_000_000;
-    record Message(String sender,String recipient,long player,long channel,byte[] payload){}
+    /** A held nonplayer resident loan, never an identity inferred from the numeric ID alone. */
+    record Resident(long entity,long world,long region,UUID uuid){
+        static Resident from(CalciteV1PlayerView.EntityLoan loan){
+            return new Resident(loan.snapshot().entity(),loan.world(),loan.region(),loan.snapshot().uuid());
+        }
+        boolean matches(CalciteV1PlayerView.EntityLoan current){
+            return current!=null&&current.world()==world&&current.region()==region
+                    &&current.snapshot().entity()==entity&&current.snapshot().uuid().equals(uuid);
+        }
+    }
+    record Message(String sender,String recipient,long player,Resident resident,long channel,byte[] payload){
+        boolean regional(){return player!=0||resident!=null;}
+    }
     private final Supplier<List<String>> order;
     private final Predicate<String> live;
     private final LongSupplier clock;
@@ -27,11 +39,11 @@ final class CalciteV1GuestMailbox {
         private final List<Message> messages=new ArrayList<>();
         private int bytes;
         Stage(String sender){this.sender=sender;}
-        int post(String recipient,long player,long channel,byte[] payload){
+        int post(String recipient,long player,Resident resident,long channel,byte[] payload){
             if(!live.test(sender)||!live.test(recipient))return -9; // not_found
             if(payload.length>MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
             if(messages.size()>=FRESH-freshCount||payload.length>FRESH_BYTES-freshBytes-bytes)return -15;
-            messages.add(new Message(sender,recipient,player,channel,payload));bytes+=payload.length;
+            messages.add(new Message(sender,recipient,player,resident,channel,payload));bytes+=payload.length;
             return CalciteV1.OK;
         }
         void finish(boolean accept){
@@ -51,7 +63,7 @@ final class CalciteV1GuestMailbox {
         fresh.clear();freshCount=freshBytes=0;
         spent.clear();
         for(var message:queued){
-            if(message.player()!=0){regional.addLast(message);continue;}
+            if(message.regional()){regional.addLast(message);continue;}
             deliverOne(message,deliver);
         }
         if(late.isEmpty())warned=false;

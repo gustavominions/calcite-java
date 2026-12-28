@@ -180,6 +180,7 @@ public final class LoginConfigurationSession {
         private final List<Conduct> conduct;
         private final boolean resourcePackRequired;
         private final byte[] resourcePack, resourcePackInPlay;
+        private LocalPluginPack localPack;
         private final PinnedVanillaRegistrySnapshot checkedVanilla;
         private final boolean biomeIdsBound,blockTagsBound;
         private final SyncedDamageView damageIds;
@@ -368,9 +369,34 @@ public final class LoginConfigurationSession {
             knownRegistryPackets=compact;fullRegistryPackets=full;this.tags=tags;
         }
 
+        /** Explicit local artifact owner; ordinary remote/configured packs retain their existing path. */
+        public Configuration withLocalPluginPack(LocalPluginPack owner)throws IOException{
+            if(localPack!=null||resourcePack!=null)throw new IllegalStateException("existing pack configuration");
+            return new Configuration(this,Objects.requireNonNull(owner),owner.currentOffer());
+        }
+        private Configuration(Configuration base,LocalPluginPack owner,Optional<ConfigurationPackets.ResourcePackOffer> pack)throws IOException{
+            checkedVanilla=base.checkedVanilla;biomeIdsBound=base.biomeIdsBound;blockTagsBound=base.blockTagsBound;
+            damageIds=base.damageIds;dimensionIds=base.dimensionIds;offeredPacks=base.offeredPacks;opening=base.opening;
+            linksInPlay=base.linksInPlay;conduct=base.conduct;knownRegistryPackets=base.knownRegistryPackets;fullRegistryPackets=base.fullRegistryPackets;tags=base.tags;
+            resourcePackRequired=false;resourcePack=pack.isPresent()?ConfigurationPackets.writeResourcePackOffer(pack.orElseThrow()):null;
+            resourcePackInPlay=pack.isPresent()?ConfigurationPackets.writeResourcePackOffer(PLAY,pack.orElseThrow()):null;
+            localPack=owner;
+        }
+        private Configuration currentLocalPack()throws IOException{
+            return localPack==null?this:new Configuration(this,localPack,localPack.currentOffer());
+        }
+        private boolean sameBoundStock(Configuration base){
+            return base==this||base!=null&&localPack!=null&&base.localPack==localPack&&base.checkedVanilla==checkedVanilla
+                    &&base.knownRegistryPackets==knownRegistryPackets&&base.tags==tags&&base.opening==opening;
+        }
+        private List<byte[]> pendingLocalPackPackets()throws IOException{
+            if(localPack==null)return List.of();
+            var previous=resourcePack==null?Optional.<ConfigurationPackets.ResourcePackOffer>empty():Optional.of(ConfigurationPackets.readResourcePackOffer(resourcePack));
+            return localPack.refreshPackets(previous);
+        }
         private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
         public boolean supportsSameStockReload(){return checkedVanilla!=null&&!biomeIdsBound&&!blockTagsBound&&damageIds==null
-                &&dimensionIds==null&&resourcePack==null&&conduct.isEmpty();}
+                &&dimensionIds==null&&(resourcePack==null||localPack!=null)&&conduct.isEmpty();}
         public boolean resourcePackRequired(){return resourcePackRequired;}
 
         private static List<byte[]> opening(String brand, List<String> features, byte[] packOffer,
@@ -587,9 +613,13 @@ public final class LoginConfigurationSession {
         }
         /** Only an unprojected stock configuration may be replayed, unchanged, for this admission. */
         public RegistryReconfiguration bindSameStockRegistry(Configuration original){
-            if(channel.secureChat||original!=channel.stockConfiguration||original==null||!original.supportsSameStockReload())
+            if(channel.secureChat||channel.stockConfiguration==null||!channel.stockConfiguration.sameBoundStock(original)||!channel.stockConfiguration.supportsSameStockReload())
                 throw new IllegalStateException("not the admitted unmodified vanilla registry");
-            return channel.bindRegistryReload(original);
+            return channel.bindRegistryReload(channel.stockConfiguration);
+        }
+        /** Compare the actual verified admission's previous offer to the current local artifact owner. */
+        public List<byte[]> pendingLocalPackPackets()throws IOException{
+            return channel.stockConfiguration==null?List.of():channel.stockConfiguration.pendingLocalPackPackets();
         }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }
@@ -895,10 +925,11 @@ public final class LoginConfigurationSession {
         if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
         try (var prepared = new PreparedScope(preparation)) {
             if(beforeConfiguration!=null)beforeConfiguration.started(profile);
-            prepared.admittedConfiguration=configuration;
-            Result result = configure(channel, profile, prepared, address);
-            prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null,
-                    configuration.resourcePackRequired(),configuration.playIds());
+            Configuration admitted=configuration.currentLocalPack();
+            prepared.admittedConfiguration=admitted;
+            Result result = configure(channel, profile, prepared, address,admitted);
+            prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,admitted.checkedVanilla!=null,
+                    admitted.resourcePackRequired(),admitted.playIds());
             return result;
         }
     }
@@ -974,8 +1005,8 @@ public final class LoginConfigurationSession {
     }
 
     private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
-                             Optional<VelocityForwarding.Address> address) throws IOException {
-        try{return configurationLoop(channel,profile,prepared,address);}
+                             Optional<VelocityForwarding.Address> address,Configuration configuration) throws IOException {
+        try{return configurationLoop(channel,profile,prepared,address,configuration);}
         finally{
             if(channel.about!=null)channel.about.close();
             try{endDeferred(channel);}finally{prepared.stopPreparation();}
@@ -999,7 +1030,7 @@ public final class LoginConfigurationSession {
         if(channel.postsBound){channel.postsBound=false;channelObserver.deferred(null);}
     }
     private Result configurationLoop(Channel channel,LoginPackets.Profile profile,PreparedScope prepared,
-                                     Optional<VelocityForwarding.Address> address)throws IOException{
+                                     Optional<VelocityForwarding.Address> address,Configuration configuration)throws IOException{
         channel.alive=new ConnectionKeepAlive(monotonicMillis());
         channel.deferred=new ConfigurationInbox();
         int offer=configuration.opening.size()-1;

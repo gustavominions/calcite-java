@@ -1130,6 +1130,19 @@ public final class SavedWorldStart implements AutoCloseable {
         return StockFunctionHolds.open(root,catalog,selected,replay);
     }
 
+    /** Invoked only after the actual stock owner and all storage workers drained without error.
+     * The still-exclusive saved-world lease and exact matched catalog bound this late publication. */
+    public synchronized void persistRecoveredFunction(calcite.pack.ServerFunctions catalog,
+            calcite.runtime.StockFunctionCommands.FunctionSite site)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||stockClockSave==null||stockClockSave.inFlight!=null
+                ||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty()
+                ||!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()
+                ||!failedPlayerMigrations.isEmpty()||!catalog.matches(site.id(),site.sourceSha256()))
+            throw new IOException("recovered function has no drained exact world lease");
+        StockFunctionHolds.open(root,catalog,site.id()+"="+site.sourceSha256(),false);
+    }
+
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {

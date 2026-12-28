@@ -763,7 +763,7 @@ final class LiveResidentMobs {
         if(type==null){
             if(!name.value().equals(StockSavedSlime.ID)||!singleSeededRoot||ambientSounds==null)return false;
             slime=StockSavedSlime.read(f);
-            if(slime==null)return false;
+            if(slime==null||!StockSavedSlime.flag(f,"Invulnerable")&&world.mobDrops())return false;
             type=slime.type();
         }
         if(EntityNumbers.byteOr(f.get("IsBaby"),0)!=0
@@ -1064,7 +1064,7 @@ final class LiveResidentMobs {
             // If the known dry body becomes unsupported, hand its last authoritative record
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
-                    ||!(m.slime.ai==null?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
+                    ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
                     ||m.slime.ai!=null&&(mobs.size()!=1||!owner.noSlimeReceivers(m.pos)||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
@@ -1102,6 +1102,9 @@ final class LiveResidentMobs {
             }
             if(m.health<=0){
                 if(alreadyDying&&++m.death>=20){
+                    if(m.slime!=null&&!splitSlime(m,owner)){
+                        m.death=19;owner.returnSavedSlime(from,m.save());remove(m);continue;
+                    }
                     m.endTurn();m.age++;dirty.add(from);
                     remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
@@ -1109,7 +1112,11 @@ final class LiveResidentMobs {
                 }
                 // isImmobile disables AI input, not ordinary residual motion. The
                 // dead body's living-only inside/landing effects remain skipped.
-                corpseTravel(m,from,activate,owner);
+                if(m.slime!=null){
+                    // Bounded non-invulnerable NoAI cut: immobile ai_start_as
+                    // snaps small retained components, then skips travel.
+                    m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
+                }else corpseTravel(m,from,activate,owner);
                 // Native tick_thinking_on still enters aiStep on a retained
                 // dying ordinary animal; immobile only suppresses its AI.
                 // Age progression is alive-only, but the late forced-age
@@ -1909,6 +1916,72 @@ final class LiveResidentMobs {
                 "minecraft:entity.slime.attack",calcite.wire.PlaySoundPackets.Source.HOSTILE,1F,0),m.pos,pitch));
         dirty.add(m.column());
     }
+    private boolean isolatedIdleSlimes(Mob mob){
+        // Actual NoAI siblings may meet at faces but cannot overlap/push.
+        for(var peer:mobs.values())if(peer!=mob&&(peer.slime==null||peer.slime.ai!=null
+                ||peer.invulnerable||mob.box().intersects(peer.box())))return false;
+        for(var p:nearbyPlayers.values())if(mob.box().intersects(p.box()))return false;
+        for(var p:naturalPlayers.values())if(mob.box().intersects(p.box()))return false;
+        return true;
+    }
+    boolean slimeStrikeWitness(Target target,Vec3 source,UUID attacker,LiveItemEntities owner){
+        var m=mobs.get(target.uuid());var peer=players.get(attacker);
+        if(m==null||m.id!=target.entity()||m.health<=0||m.slime==null||m.invulnerable||!m.noAi()
+                ||peer==null||!source.equals(peer.position())||world.mobDrops()||!owner.exactSlimeBirthSource()
+                ||m.fireTicks!=0||m.namedPersistent||m.presentation.name()!=null||!teams.unaffiliated(m.uuid)||!world.stockSlimeContactListed(m.column())
+                ||!owner.isolatedSavedSlime(m.box())||!owner.noSlimeReceivers(m.pos)||!world.noSlimeReceivers(m.pos)
+                ||!m.slime.held(world,m.pos,m.ground)||!isolatedIdleSlimes(m)||m.slime.wasGround!=m.ground)return false;
+        double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
+        // Do not enter native random knock direction fallback in this lane.
+        return dx*dx+dz*dz>=1e-5F;
+    }
+    private boolean splitSlime(Mob parent,LiveItemEntities owner)throws IOException{
+        if(parent.slime.size<=1)return true;
+        if(parent.invulnerable||!parent.noAi()||!owner.exactSlimeBirthSource()||!teams.unaffiliated(parent.uuid)
+                ||parent.fireTicks!=0||parent.namedPersistent||parent.presentation.name()!=null||!world.stockSlimeContactListed(parent.column())||!owner.noSlimeReceivers(parent.pos)
+                ||!world.noSlimeReceivers(parent.pos)||!isolatedIdleSlimes(parent))return false;
+        var plan=parent.slime.split(parent.pos,parent.aiRandom.snapshot());
+        float width=.52F*plan.size();
+        var boxes=new ArrayList<Aabb>();
+        for(var child:plan.children()){
+            var p=child.position();double half=width/2.0;
+            var box=new Aabb(p.x()-half,p.y(),p.z()-half,p.x()+half,p.y()+width,p.z()+half);
+            if(!ChunkPos.containing(p.x(),p.z()).equals(parent.column())||(world.simpleDryAir(p,width,width,SavedBodyMotion.REST)==null&&world.simpleDryFloor(p,width,width,SavedBodyMotion.REST,false)==null)
+                    ||!owner.simpleCarryResidents(box,SavedBodyMotion.REST))return false;
+            for(var peer:mobs.values())if(peer!=parent&&box.intersects(peer.box()))return false;
+            for(var peer:nearbyPlayers.values())if(box.intersects(peer.box()))return false;
+            for(var peer:naturalPlayers.values())if(box.intersects(peer.box()))return false;
+            for(var prior:boxes)if(box.intersects(prior))return false;
+            boxes.add(box);
+        }
+        // All geometry and ownership proved before the first constructor.
+        var children=new ArrayList<Mob>();
+        var fresh=new HashSet<UUID>();
+        for(var child:plan.children()){
+            int id=ids.getAsInt();
+            long seed=owner.reserveSlimeBirthSeed(id);
+            var draw=new WorldgenRandom.Legacy(seed);var uuid=ResidentBodyRandom.uuid(draw);
+            var birth=ResidentBodyRandom.afterUuid(StockSavedSlime.ID,draw.snapshot());
+            if(id<0||byId.containsKey(id)||!fresh.add(uuid)||!owner.slimeBirthIdentity(uuid,parent.column()))
+                throw new IOException("invalid native split body identity");
+            var f=new LinkedHashMap<String,Tag>();
+            f.put("id",new StringTag(StockSavedSlime.ID));f.put("UUID",LiveItemEntities.uuidTag(uuid));
+            f.put("Pos",vector(child.position()));f.put("Motion",vector(SavedBodyMotion.REST));
+            f.put("Rotation",new ListTag(5,List.of(new FloatTag(child.yaw()),new FloatTag(0))));
+            f.put("Health",new FloatTag(plan.size()*plan.size()));f.put("Size",new IntTag(plan.size()-1));
+            f.put("NoAI",new ByteTag((byte)1));f.put("OnGround",new ByteTag((byte)0));f.put("wasOnGround",new ByteTag((byte)0));
+            for(String k:List.of("LeftHanded","NoGravity","Silent","PersistenceRequired"))
+                if(StockSavedSlime.flag(parent.original.children(),k))f.put(k,new ByteTag((byte)1));
+            var stock=Objects.requireNonNull(StockSavedSlime.read(f));
+            var mob=new Mob(id,uuid,StockSavedSlime.ID,stock.type(),new CompoundTag(f),child.position(),SavedBodyMotion.REST,
+                    plan.size()*plan.size(),0,birth);
+            mob.slime=stock;mob.rotation(child.yaw(),0);mob.ground=false;
+            children.add(mob);
+        }
+        parent.aiRandom.restore(plan.after());
+        for(var child:children)add(child);
+        dirty.add(parent.column());return true;
+    }
     private boolean isolatedSlimePursuit(Mob mob,Vec3 to){
         if(mobs.size()!=1)return false;
         var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
@@ -2422,7 +2495,7 @@ final class LiveResidentMobs {
     }
     private Strike planStrike(Target target,float amount,HitKind kind,float editedAmount,double editedPush){
         var m=mobs.get(target.uuid());
-        if(m==null||m.slime!=null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
+        if(m==null||m.slime!=null&&(m.invulnerable||!m.noAi()||kind!=HitKind.ORDINARY)||m.id!=target.entity()||m.health<=0||m.health!=target.health()
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
                 ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
                 ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)
@@ -2559,6 +2632,10 @@ final class LiveResidentMobs {
         if(m.growth!=null)m.growth.resetLove();
         recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL);
         m.velocity=knocked(m,strike,source,m.aiRandom);
+        if(m.slime!=null&&strike.timing().hit()==CombatRules.Hit.FULL){
+            var sound=m.slime.struck(m.health<=0,m.presentation.silent(),m.pos,m.aiRandom);
+            if(sound!=null)ambientSounds.accept(sound);
+        }
         dirty.add(m.column());return m.health;
     }
     private static Vec3 knocked(Mob m,Strike strike,Vec3 source,WorldgenRandom.Legacy random){

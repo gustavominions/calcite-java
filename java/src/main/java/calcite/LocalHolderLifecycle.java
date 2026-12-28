@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class LocalHolderLifecycle {
     enum Phase { READY, STARTING, RUNNING, DRAINING, PARKED, EXITED }
-    enum Completion { NONE, RESTART, INVALID, SLEEP_UNAVAILABLE, LOCAL_SLEEP }
+    enum Completion { NONE, RESTART, INVALID, SLEEP_UNAVAILABLE, LOCAL_SLEEP, FUNCTION_RECOVERY }
     record Start(long generation) {}
     record Child(Start start,Process process) {
         Child {Objects.requireNonNull(start);Objects.requireNonNull(process);}
@@ -94,7 +94,7 @@ final class LocalHolderLifecycle {
             phase=Phase.PARKED;
             return new Decision(0,false);
         }
-        if(completion==Completion.RESTART){
+        if(completion==Completion.RESTART||completion==Completion.FUNCTION_RECOVERY){
             phase=Phase.READY;
             return new Decision(0,true);
         }

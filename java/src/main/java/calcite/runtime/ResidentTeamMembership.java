@@ -47,6 +47,7 @@ final class ResidentTeamMembership {
         }
         membership=known?Map.copyOf(projected):Map.of();
     }
+    boolean unaffiliated(UUID mob){return known&&!membership.containsKey(mob.toString());}
     boolean allows(UUID mob,UUID target,boolean player,String playerName){
         if(!known||target==null||mob.equals(target))return false;
         // Production player team keys are their observed profile names.

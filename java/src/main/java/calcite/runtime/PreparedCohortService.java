@@ -254,8 +254,9 @@ public final class PreparedCohortService {
     public record TransferResult(Transfer request,boolean moved,Optional<String> failure) {}
     public record Exit(Optional<UUID> player,boolean saved,Optional<String> failure) {}
     public enum RescueDrain { NOT_CONFIGURED, RETIRED, RETAINED }
-    public record Completion(long ticks,List<Exit> exits,RescueDrain rescueDrain) {
-        public Completion {exits=List.copyOf(exits);Objects.requireNonNull(rescueDrain);}
+    public record Completion(long ticks,List<Exit> exits,RescueDrain rescueDrain,Optional<StockFunctionCommands.FunctionSite> recoveredFunction) {
+        public Completion {exits=List.copyOf(exits);Objects.requireNonNull(rescueDrain);Objects.requireNonNull(recoveredFunction);}
+        public Completion(long ticks,List<Exit> exits,RescueDrain rescueDrain){this(ticks,exits,rescueDrain,Optional.empty());}
         public Completion(long ticks,List<Exit> exits){this(ticks,exits,RescueDrain.NOT_CONFIGURED);}
     }
     /** Owner-confined packet delivery for a live plugin callback. */
@@ -493,6 +494,11 @@ public final class PreparedCohortService {
         }
         default void bindFunctionRunner(FunctionRunner runner) {}
         default Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions(){return Optional.empty();}
+        /** Only an opt-in exact local stock function owner can offer terminal recovery. */
+        default Optional<StockFunctionCommands.FunctionSite> functionRecovery(Throwable failure){return Optional.empty();}
+        default void persistFunctionRecovery(StockFunctionCommands.FunctionSite site)throws IOException{
+            throw new IOException("function recovery unavailable");
+        }
         default Optional<calcite.pack.ServerFunctions> functions() { return Optional.empty(); }
         default Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.empty();}
         /** Seed of this dimension's generation owner, when present (CAL-3259).
@@ -871,6 +877,7 @@ public final class PreparedCohortService {
         var selectorEntries=new java.util.concurrent.atomic.AtomicLong();
         var acceptFailure=new AtomicReference<IOException>();
         var tickFailure=new AtomicReference<IOException>();
+        var recoveredFunction=new AtomicReference<StockFunctionCommands.FunctionSite>();
         var loop=new AtomicReference<TickLoop>();
         var freezeSent=new java.util.concurrent.atomic.AtomicLong(policy.rate().freezeRevision());
         var exits=new ArrayList<Exit>();
@@ -1855,6 +1862,19 @@ public final class PreparedCohortService {
                 try{
                     return regions.tick(now);
                 }catch(IOException|RuntimeException failure){
+                    // This is deliberately a clean-stop conversion only for a known,
+                    // exact unchecked stock function fault with no connections. Any
+                    // later shutdown failure retains its normal failure path.
+                    if(worldFactory!=null&&ticketed.isDone()&&!ticketed.isCompletedExceptionally()
+                            &&gates.snapshot().isEmpty()&&failure instanceof RuntimeException){
+                        var site=ticketed.getNow(null).functionRecovery(failure);
+                        if(site.isPresent())try{
+                            if(listener.idle(true)){
+                                recoveredFunction.set(site.get());
+                                current.requestStop();return false;
+                            }
+                        }catch(IOException admissionFailure){failure.addSuppressed(admissionFailure);}
+                    }
                     tickFailure.set(failure instanceof IOException io?io:new IOException("cohort owner failed",failure));
                     current.requestStop();return false;
                 }
@@ -1937,7 +1957,14 @@ public final class PreparedCohortService {
                         if(world.checkpointDrainedRescue())drain=RescueDrain.RETIRED;
                     }finally{shutdown.journalRemoval=false;}
                 }
-                return new Completion(ticks.completedTicks(),exits,drain);
+                var recovered=recoveredFunction.get();
+                if(recovered!=null){
+                    if(drain==RescueDrain.RETAINED||!exits.isEmpty())throw new IOException("function fault recovery did not drain cleanly");
+                    // In non-journal mode reach the same worker fence before writing the hold.
+                    if(rescue==null){peers.close();storage.close();}
+                    ticketed.getNow(null).persistFunctionRecovery(recovered);
+                }
+                return new Completion(ticks.completedTicks(),exits,drain,Optional.ofNullable(recovered));
             }finally{
                 shutdown.enter("listener, storage and saved world release");
                 gates.stop();accept.interrupt();

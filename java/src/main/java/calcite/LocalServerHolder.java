@@ -35,7 +35,7 @@ final class LocalServerHolder {
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
         private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean();
         private volatile boolean localSleep;
-        private boolean confirmedSleep;
+        private boolean confirmedSleep,confirmedFunctionRecovery;
         private Thread console;
         private boolean restartWaitReported;
         private IOException consoleStopFailure;
@@ -164,11 +164,13 @@ final class LocalServerHolder {
                 throw new IOException("Local restart refused: rescue journal retained; full physical checkpoint not proven");
             }
             confirmedSleep=localSleep&&!stopped.get();
+            confirmedFunctionRecovery=!stopped.get()&&result.recoveredFunction().isPresent()&&result.rescueDrain()!=calcite.runtime.PreparedCohortService.RescueDrain.RETAINED;
         }
         private synchronized void completed(int status)throws IOException {
             refreshStop();
             if(status==0&&!stopped.get()){
-                if(localSleep&&confirmedSleep){
+                if(confirmedFunctionRecovery)writeMarker(dir.resolve("recovered-function"),nonce);
+                else if(localSleep&&confirmedSleep){
                     // A local restart entered while the idle save was draining
                     // resumes immediately instead of losing the console request.
                     writeMarker(dir.resolve(consoleRestart.get()?"restart":"sleep"),nonce);
@@ -222,6 +224,7 @@ final class LocalServerHolder {
     private final String entryClass;
     private final String[] playArgs;
     private Active active;
+    private boolean recoveredFunctionOnce;
     private final LocalHolderLifecycle lifecycle=new LocalHolderLifecycle();
 
     // Package-private injection is used only by standalone disposable tests.
@@ -270,6 +273,14 @@ final class LocalServerHolder {
                             completion=completion==LocalHolderLifecycle.Completion.NONE&&matches(now.directory.resolve("sleep"),now.nonce)
                                     &&Arrays.asList(playArgs).contains("--local-idle-seconds")
                                     ?LocalHolderLifecycle.Completion.LOCAL_SLEEP:LocalHolderLifecycle.Completion.INVALID;
+                        }
+                        if(!stop&&now.child().exitValue()==0&&Files.exists(now.directory.resolve("recovered-function"),LinkOption.NOFOLLOW_LINKS)){
+                            boolean valid=completion==LocalHolderLifecycle.Completion.NONE&&!recoveredFunctionOnce
+                                    &&Arrays.asList(playArgs).contains("--recover-function-crashes")
+                                    &&matches(now.directory.resolve("recovered-function"),now.nonce);
+                            completion=valid?LocalHolderLifecycle.Completion.FUNCTION_RECOVERY:LocalHolderLifecycle.Completion.INVALID;
+                            recoveredFunctionOnce|=valid;
+                            if(valid)System.out.println("Local exact function held after clean drain; starting again once.");
                         }
                         decision=lifecycle.exited(now.generation,completion,stop);
                     }finally{cleanup(now.directory);}
@@ -323,7 +334,7 @@ final class LocalServerHolder {
             command.add(entryClass);command.add(HELD);
             command.add(Long.toString(ProcessHandle.current().pid()));
             command.add(dir.toString());command.add(nonce);
-            Collections.addAll(command,playArgs);
+            for(String arg:playArgs)if(!recoveredFunctionOnce||!arg.equals("--recover-function-crashes"))command.add(arg);
             Process child=new ProcessBuilder(command).inheritIO().start();
             return new Active(lifecycle.started(permit,child),dir,nonce);
         }catch(IOException|RuntimeException failure){
@@ -360,7 +371,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart","sleep"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep","recovered-function"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

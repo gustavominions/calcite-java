@@ -69,6 +69,8 @@ final class OnlineServer {
           [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
           [--chat-keys PEM_FILE]
           [--local-plugin-pack ZIP --local-plugin-pack-sha1 SHA1]
+          [--next-local-plugin-pack ZIP --next-local-plugin-pack-sha1 SHA1 | --remove-local-plugin-pack]
+            (explicit local holder only; stdin refresh-registry; same pinned registries)
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
         stonecutter.tsv and recipe-book.tsv. The world must already exist unless
@@ -82,6 +84,7 @@ final class OnlineServer {
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts. No sleeping network facade.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
+        --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
         The recording covers owner events and is not a complete online replay.
@@ -103,11 +106,12 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
-        String localPluginPackSha1 = null,holdFailedFunction=null;
+        String localPluginPackSha1 = null,holdFailedFunction=null,nextPluginPackSha1=null;
+        Path nextPluginPack=null;
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
@@ -125,7 +129,7 @@ final class OnlineServer {
             if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
                     &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
-            if(key.equals("--bonus-chest")||key.equals("--create-from-properties"))continue;
+            if(key.equals("--recover-function-crashes")||key.equals("--bonus-chest")||key.equals("--create-from-properties")||key.equals("--remove-local-plugin-pack"))continue;
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -136,6 +140,8 @@ final class OnlineServer {
                 case "--chat-keys" -> chatKeys = Path.of(value);
                 case "--local-plugin-pack" -> localPluginPack = Path.of(value);
                 case "--local-plugin-pack-sha1" -> localPluginPackSha1 = value;
+                case "--next-local-plugin-pack" -> nextPluginPack=Path.of(value);
+                case "--next-local-plugin-pack-sha1" -> nextPluginPackSha1=value;
                 case "--rescue-journal" -> rescueJournal = Path.of(value);
                 case "--rescue-journal-max-mb" -> rescueMiB = Long.parseLong(value);
                 case "--create-seed" -> createSeed = Long.parseLong(value);
@@ -177,6 +183,11 @@ final class OnlineServer {
                 ||localPluginPack!=null&&(!localPluginPackSha1.matches("[a-f0-9]{40}")||port==0
                 ||!Set.of("127.0.0.1","::1").contains(host)||recordReplay!=null))
             throw new IllegalArgumentException("local plugin pack requires both ZIP and lowercase SHA-1, numeric loopback/fixed port and no recording");
+        boolean removePluginPack=seen.contains("--remove-local-plugin-pack");
+        if((nextPluginPack==null)!=(nextPluginPackSha1==null)||nextPluginPack!=null&&(!nextPluginPackSha1.matches("[a-f0-9]{40}")||removePluginPack)
+                ||(nextPluginPack!=null||removePluginPack)&&(localPluginPack==null||createSeed!=null||createFlatSeed!=null||seen.contains("--create-from-properties")
+                ||recordReplay!=null||chatKeys!=null||!wasm.isEmpty()||!nativePlugins.isEmpty()||!plugins.isEmpty()))
+            throw new IllegalArgumentException("local pack refresh requires an existing stock server and explicit old/new pins or removal");
         if((createSeed!=null?1:0)+(createFlatSeed!=null?1:0)+(seen.contains("--create-from-properties")?1:0)>1)throw new IllegalArgumentException("choose one world creation seed");
         if(seen.contains("--bonus-chest")&&createSeed==null&&createFlatSeed==null&&!seen.contains("--create-from-properties"))
             throw new IllegalArgumentException("bonus chest requires a world creation seed");
@@ -196,10 +207,14 @@ final class OnlineServer {
         if(holdFailedFunction!=null&&(!Set.of("127.0.0.1","::1").contains(host)||createSeed!=null||createFlatSeed!=null
                 ||seen.contains("--create-from-properties")||recordReplay!=null))
             throw new IllegalArgumentException("select a failed function only on an existing local non-recorded world");
+        if(seen.contains("--recover-function-crashes")&&(!Set.of("127.0.0.1","::1").contains(host)||createSeed!=null||createFlatSeed!=null
+                ||seen.contains("--create-from-properties")||recordReplay!=null||localPluginPack!=null||nextPluginPack!=null||removePluginPack||
+                !plugins.isEmpty()||!wasm.isEmpty()||!nativePlugins.isEmpty()))
+            throw new IllegalArgumentException("automatic function recovery requires existing supervised numeric loopback without plugins, recording or pack listener");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"));
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -209,8 +224,8 @@ final class OnlineServer {
         Options options;
         try { options = options(args); }
         catch (IllegalArgumentException error) { System.err.println("Invalid play options: " + error.getMessage()); return 2; }
-        if(options.localIdleSeconds>0&&holder==null){
-            System.err.println("--local-idle-seconds requires --play-supervised");return 2;
+        if((options.localIdleSeconds>0||options.recoverFunctionCrashes)&&holder==null){
+            System.err.println("local idle or automatic function recovery requires --play-supervised");return 2;
         }
         var stopping = new AtomicBoolean();
         var finished = new CountDownLatch(1);
@@ -228,9 +243,11 @@ final class OnlineServer {
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
+            if(holder==null&&(options.nextPluginPack!=null||options.removePluginPack))
+                throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
-                        localRegistryRefresh(options),localPluginReload(options));
+                        localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options));
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -343,6 +360,7 @@ final class OnlineServer {
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
         factory.holdFailedFunction(opts.holdFailedFunction);
+        factory.recoverFunctionFaults(opts.recoverFunctionCrashes);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());
@@ -391,8 +409,10 @@ final class OnlineServer {
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
                     roster,listing,perAddress,logIps)) {
                 if(localPack!=null)localPack.bind(listener);
+                var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacement(opts.nextPluginPack,opts.nextPluginPackSha1):
+                        opts.removePluginPack?localPack.prepareRemoval():null;
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
-                boolean localRefresh=holder!=null&&localRegistryRefresh(opts);
+                boolean localRefresh=holder!=null&&(localRegistryRefresh(opts)||replacement!=null);
                 boolean localReload=holder!=null&&localPluginReload(opts);
                 var observer = new PreparedCohortService.AfterTick() {
                     private boolean refreshRound,reloadRound,reloadProcessed;
@@ -402,9 +422,13 @@ final class OnlineServer {
                         reloadRound=localReload&&holder.takePluginReload();reloadProcessed=false;
                     }
                     public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound||reloadRound;}
-                    public boolean requiresFullStockRegistryRoster(){return reloadRound;}
+                    public boolean requiresFullStockRegistryRoster(){return reloadRound||refreshRound&&replacement!=null;}
                     public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
-                        if(!reloadRound)return true;
+                        if(!reloadRound){
+                            if(replacement==null)return true;
+                            try{return replacement.commit();}
+                            catch(IOException failed){System.err.println("Local pack refresh refused: "+failed.getMessage());return false;}
+                        }
                         reloadProcessed=true;
                         String id=opts.plugins.keySet().iterator().next();
                         var reloaded=plugins.reloadTrustedLocal(id);
@@ -486,8 +510,8 @@ final class OnlineServer {
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     @Override public calcite.wire.LoginConfigurationSession.Configuration networkConfiguration(
                             calcite.wire.LoginConfigurationSession.Configuration config)throws IOException {
-                        return calcite.wire.ServerNetworkSettings.load(config,properties,Path.of("codeofconduct"),
-                                localPack==null?Optional.empty():Optional.of(localPack.offer()));
+                        return localPack==null?calcite.wire.ServerNetworkSettings.load(config,properties,Path.of("codeofconduct")):
+                                calcite.wire.ServerNetworkSettings.loadLocalPack(config,properties,Path.of("codeofconduct"),localPack);
                     }
                     public Optional<calcite.runtime.PlaySignedChatAudience.Moderation> moderateChat(
                             calcite.wire.AuthenticatedPlayChat.MessageAccepted message) throws IOException {
@@ -800,6 +824,7 @@ final class OnlineServer {
                         presentation, callbacks, startupFactory, publications, chat, opts.rescueJournal==null?null:
                                 new PreparedCohortService.RescueOptions(opts.rescueJournal,opts.rescueBytes));
                 if(holder!=null)holder.confirmCohortStopped(result);
+                result.recoveredFunction().ifPresent(site->System.err.println("Exact function fault held after durable drain: "+site.id()+" "+site.sourceSha256()));
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }
         }

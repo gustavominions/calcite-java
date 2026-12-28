@@ -193,6 +193,16 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 new RegionBinding(players,new CalciteV1AdmissionView(region,null),null));
     }
 
+    Result residentMessage(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+                           CalciteV1GuestMailbox.Resident target,long channel,byte[] input,long tick){
+        require(State.LOADED);
+        var subject=directory.entity(target.entity());
+        if(!target.matches(subject)||subject.saved()==null||!region.owns(subject)||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("resident message outside exact held owner");
+        return run(Phase.CALL,3,channel,input,hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),null));
+    }
+
     /** Only the cohort's committed, read-only global-event route enters here, not generic calls/tasks. */
     Result readOnlyGlobalEvent(long target, byte[] input, long tick) {
         require(State.LOADED);

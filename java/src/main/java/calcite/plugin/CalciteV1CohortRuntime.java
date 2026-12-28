@@ -501,7 +501,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             boolean joined = online.put(p.id(), p) == null;
             if (joined) presence(p, false);
         }
-        if(host.hasPlayerMessages())host.playerMessages(view(Set.of()),tick);
+        if(host.hasRegionalMessages())host.regionalMessages(view(Set.of()),tick);
         host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         return next.continuePlaying(tick, players);
     }

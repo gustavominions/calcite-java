@@ -48,6 +48,10 @@ public final class ServerNetworkSettings {
         return config.withServerOptions(codes,localPack.isPresent()?localPack:resourcePack(properties),links);
     }
 
+    public static Configuration loadLocalPack(Configuration config,OrderedProperties properties,Path conductDirectory,LocalPluginPack owner)throws IOException{
+        requireLocalPackCompatible(properties);
+        return load(config,properties,conductDirectory).withLocalPluginPack(owner);
+    }
     private static String setting(OrderedProperties p,String key){String v=p.get(key);return v==null?"":v;}
     private static boolean enabled(OrderedProperties p,String key){return "true".equalsIgnoreCase(p.get(key));}
     private static void warn(String text){LOG.log(System.Logger.Level.WARNING,text);}

@@ -702,6 +702,13 @@ public final class LiveItemEntities {
         var seed=constructorReservations.selected(lastConstructor,id);
         lastConstructor=null;return seed;
     }
+    boolean exactSlimeBirthSource(){check();return nativeSavedRootSource();}
+    long reserveSlimeBirthSeed(int id){check();return savedRootSeed(id);}
+    boolean slimeBirthIdentity(UUID uuid,ChunkPos col){
+        check();if(!opaqueStockIdentityAvailable(uuid,col))return false;
+        var held=columns.get(col);return held!=null&&held.saved.entities().stream()
+                .noneMatch(row->uuid.equals(calcite.game.EntityUuids.read(row.children().get("UUID"))));
+    }
     private boolean nativeSavedRootSource(){return itemBodySeeds!=null||constructorReservations!=null&&constructorReservations.precise();}
     private long savedRootSeed(int id){return itemBodySeeds!=null?itemBodySeeds.applyAsLong(id):takeSelectedConstructor(id).orElseThrow();}
     private boolean keptArmorStandRoots;
@@ -866,7 +873,7 @@ public final class LiveItemEntities {
             if(arrows.load(row,pos,snapshot.entities().size()==1))continue;
             boolean slimeCut=false;
             if(row.children().get("id") instanceof StringTag kind&&StockSavedSlime.ID.equals(kind.value())
-                    &&snapshot.entities().size()==1&&nativeSavedRootSource()){
+                    &&(snapshot.entities().size()==1||savedIdleSlimeGroup(snapshot.entities(),pos))&&nativeSavedRootSource()){
                 var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
                 slimeCut=uuid!=null&&opaqueStockIdentityAvailable(uuid,pos);
             }
@@ -959,6 +966,23 @@ public final class LiveItemEntities {
             if(!completed&&allObserved!=null)for(int id:allObserved)frameMapObservation.accept(id,false);
             if(!columns.containsKey(pos))for(var view:frameViews)if(view.mapStack()!=null)leaveFrameMap.accept(view);
         }
+    }
+    private boolean savedIdleSlimeGroup(List<CompoundTag> rows,ChunkPos col){
+        if(world.mobDrops()||rows.size()<2||rows.size()>4)return false;
+        var boxes=new ArrayList<Aabb>();var ids=new HashSet<UUID>();
+        for(var row:rows){
+            var f=row.children();
+            var slime=StockSavedSlime.read(f);var id=calcite.game.EntityUuids.read(f.get("UUID"));
+            if(!(f.get("id") instanceof StringTag kind)||!StockSavedSlime.ID.equals(kind.value())||slime==null||slime.active
+                    ||StockSavedSlime.flag(f,"Invulnerable")||id==null||!ids.add(id))return false;
+            var at=savedPosition(f.get("Pos"));
+            if(at==null||!columnOf(at).equals(col)||!slime.held(world,at,StockSavedSlime.flag(f,"OnGround")))return false;
+            double half=slime.width()/2.0;
+            var box=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+slime.width(),at.z()+half);
+            for(var other:boxes)if(box.intersects(other))return false;
+            boxes.add(box);
+        }
+        return true;
     }
     record FrameColumn(ChunkPos pos,List<FixedFramePresentation.View> views){}
     List<FrameColumn> fixedFrameColumns(Vec3 viewer,double range,
@@ -1547,6 +1571,8 @@ public final class LiveItemEntities {
     }
     Runnable prepareMobStrike(LiveResidentMobs.Target target,float damage,Vec3 source,UUID attacker,Stack held)throws IOException{
         check();
+        if(target.type().equals(StockSavedSlime.ID)&&(damageListener!=null||held!=null&&StockEquipmentSlots.enchanted(held)
+                ||!mobs.slimeStrikeWitness(target,source,attacker,this)))return null;
         var strike=mobs.planStrike(target,damage,LiveResidentMobs.HitKind.ORDINARY);
         // Do not invent player_attack for a mace smash or an item with its own damage_type.
         if(strike!=null&&damageListener!=null&&attacker!=null&&(held==null||
@@ -1663,6 +1689,7 @@ public final class LiveItemEntities {
     private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player,java.util.function.Supplier<Stack> mainHand)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
+        if(target.type().equals(StockSavedSlime.ID)&&(!player||world.mobDrops()||!exactSlimeBirthSource()))return null;
         boolean eligible=strike.dealt()>=target.health()&&(!target.baby()||target.type().equals("minecraft:zombie"));
         // Prepare a successful reservation before the caller consumes its attack, as before.
         boolean requested=eligible&&world.mobDrops();
@@ -1670,6 +1697,7 @@ public final class LiveItemEntities {
         if(requested&&planned==null)return null;
         return ()->{
             check();
+            if(target.type().equals(StockSavedSlime.ID)&&!mobs.slimeStrikeWitness(target,source,attacker,this))return;
             DeathRewards reward=planned;
             if(eligible){
                 // CAL-2872: the rule as it is now, not as the mob's last turn or the

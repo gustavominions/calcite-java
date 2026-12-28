@@ -24,6 +24,7 @@ public record PlayRegistryResume(RegistryReconfiguration machine, int entityId, 
     interface TicketedWorld extends World {
         List<byte[]> scoreboard() throws IOException;
         List<PlayAttributePackets.Attribute> attributes();
+        default List<byte[]> pendingPackPackets()throws IOException{return List.of();}
     }
     public record View(SavedChunkViewSource.Reader chunks, PlayerChunkView.Rate rate, int radius,
                        int slots, int requestsPerTick, int bytesPerTick, TicketedStockLevel level) {
@@ -80,8 +81,10 @@ public record PlayRegistryResume(RegistryReconfiguration machine, int entityId, 
         for(var entry:list)if(!seen.add(entry.id()))throw new ProtocolException("duplicate registry resume player list entry");
         var out=new ArrayList<>(prefix.encode());
         if(world instanceof TicketedWorld stock){
+            var pack=stock.pendingPackPackets();
             var attributes=stock.attributes();
             if(!attributes.isEmpty())out.add(1,PlayAttributePackets.write(new PlayAttributePackets.Update(entityId,attributes)));
+            out.addAll(1,pack);
         }
         out.add(PlayRecipePackets.writeUpdate(state.recipes()));
         out.add(PlayJoinBootstrap.writeEntityEvent(state.permissions()));

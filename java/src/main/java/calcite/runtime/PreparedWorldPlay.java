@@ -870,8 +870,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     boolean refreshStockRegistry(PreparedCohortService.Player receipt){
         return canRefreshStockRegistry(receipt)&&play.requestRegistryReload();
     }
-    private PlayRegistryResume.TicketedWorld stockRegistryWorld(){
+    private PlayRegistryResume.TicketedWorld stockRegistryWorld(VerifiedPlay peer){
         return new PlayRegistryResume.TicketedWorld(){
+            public List<byte[]> pendingPackPackets()throws IOException{return peer.pendingLocalPackPackets();}
             public List<calcite.wire.PlayAttributePackets.Attribute> attributes(){
                 return vitals.presentation(entry.motion().snapshot()).attributes();
             }
@@ -1215,7 +1216,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 };
                 if(sameStockRegistry!=null) {
                     var machine=peer.bindSameStockRegistry(sameStockRegistry);
-                    play.run(peer.finish().result(),channel,new PlayRegistryResume(machine,entry.join().entityId(),stockRegistryWorld()));
+                    play.run(peer.finish().result(),channel,new PlayRegistryResume(machine,entry.join().entityId(),stockRegistryWorld(peer)));
                 } else if(cohortChatAudience!=null) {
                     var chat=peer.bindChat(cohortChatKeys);
                     play.runWithSignedChat(peer.finish().result(),channel,chat,cohortChatAudience);

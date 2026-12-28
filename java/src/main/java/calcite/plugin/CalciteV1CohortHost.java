@@ -146,24 +146,36 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         } finally { busy = false; }
     }
 
-    boolean hasPlayerMessages(){return guestMail.hasRegional();}
+    boolean hasRegionalMessages(){return guestMail.hasRegional();}
     /** End-of-peer turn, after current departures/reconnections/dimensions have been published. */
-    void playerMessages(CalciteV1PlayerView players,long tick){
+    void regionalMessages(CalciteV1PlayerView players,long tick){
         idle();
         if(!started||!tickOpen||tick!=lastTick)throw new IllegalStateException("invalid message barrier");
         busy=true;
         try{
             guestMail.drainRegional(message->{
+                if(message.resident()!=null){
+                    var current=players.entity(message.resident().entity());
+                    return message.resident().matches(current)&&current.saved()!=null;
+                }
                 var subject=players.session(CalciteV1.Scope.REGION.code(),message.player());
                 return subject!=null&&!subject.departing();
             },message->{
-                var target=players.session(CalciteV1.Scope.REGION.code(),message.player());
-                if(target==null||target.departing())return;
                 var loaded=plugins.get(message.recipient());
                 if(loaded==null)return;
-                var region=CalciteV1AdmissionView.Region.forOwner(target.region(),target.world());
                 try{
-                    loaded.endpoint().playerMessage(region,players,message.player(),message.channel(),message.payload(),tick);
+                    if(message.resident()!=null){
+                        var snapshot=message.resident();
+                        var current=players.entity(snapshot.entity());
+                        if(!snapshot.matches(current)||current.saved()==null)return;
+                        var region=CalciteV1AdmissionView.Region.forOwner(current.region(),current.world());
+                        loaded.endpoint().residentMessage(region,players,snapshot,message.channel(),message.payload(),tick);
+                    }else{
+                        var target=players.session(CalciteV1.Scope.REGION.code(),message.player());
+                        if(target==null||target.departing())return;
+                        var region=CalciteV1AdmissionView.Region.forOwner(target.region(),target.world());
+                        loaded.endpoint().playerMessage(region,players,message.player(),message.channel(),message.payload(),tick);
+                    }
                 }catch(RuntimeException failure){
                     if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
                     plugins.remove(message.recipient());

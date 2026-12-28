@@ -7,6 +7,8 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,7 +20,7 @@ import java.util.UUID;
 public final class LocalPluginPack implements AutoCloseable {
     public static final UUID ID=UUID.nameUUIDFromBytes("calcite:plugin-assets".getBytes(StandardCharsets.UTF_8));
     private final InetSocketAddress address;
-    private final ConfigurationPackets.ResourcePackOffer offer;
+    private ConfigurationPackets.ResourcePackOffer offer;
     private final ResourcePackDownloads downloads;
     private boolean bound,closed;
 
@@ -36,17 +38,70 @@ public final class LocalPluginPack implements AutoCloseable {
             throw new IllegalArgumentException("local plugin pack requires a fixed numeric loopback and lowercase SHA-1");
         var responder=new ResourcePackDownloads("/");
         try {
-            String name=expectedSha1+".zip";
-            String actual=responder.publish(zip,name);
-            if(!actual.equals(expectedSha1))throw new IOException("local plugin pack SHA-1 differs from pinned identity");
+            var checked=responder.inspectPinned(zip,expectedSha1);
+            responder.commit(checked);
+            String actual=checked.hash();
             // URL is generated exclusively from the bound numeric loopback, never a
             // peer handshake or user-supplied remote address.
-            String url;
-            try{url=new URI("http",null,address.getAddress().getHostAddress(),address.getPort(),"/"+name,null,null).toASCIIString();}
-            catch(URISyntaxException invalid){throw new IOException("invalid local resource pack URL",invalid);}
-            var offer=new ConfigurationPackets.ResourcePackOffer(ID,url,actual,false,Optional.empty());
+            var offer=offer(address,actual);
             return new LocalPluginPack(address,offer,responder);
         }catch(IOException|RuntimeException failure){responder.close();throw failure;}
+    }
+
+    private static ConfigurationPackets.ResourcePackOffer offer(InetSocketAddress address,String sha)throws IOException{
+        try{
+            String url=new URI("http",null,address.getAddress().getHostAddress(),address.getPort(),"/"+sha+".zip",null,null).toASCIIString();
+            return new ConfigurationPackets.ResourcePackOffer(ID,url,sha,false,Optional.empty());
+        }catch(URISyntaxException invalid){throw new IOException("invalid local resource pack URL",invalid);}
+    }
+    /** A detached receipt for an explicit operator-supplied immutable ZIP. No
+     * URL or file path is derived from a client; inspect before the tick cut. */
+    public static final class Replacement {
+        private final LocalPluginPack owner;
+        private final ConfigurationPackets.ResourcePackOffer previous,next;
+        private final ResourcePackDownloads.CheckedPack candidate;
+        private boolean used;
+        private Replacement(LocalPluginPack owner,ConfigurationPackets.ResourcePackOffer previous,
+                ConfigurationPackets.ResourcePackOffer next,ResourcePackDownloads.CheckedPack candidate){
+            this.owner=owner;this.previous=previous;this.next=next;this.candidate=candidate;
+        }
+        public boolean commit()throws IOException{return owner.commit(this);}
+    }
+    public Replacement prepareReplacement(Path zip,String expectedSha1)throws IOException{
+        final ConfigurationPackets.ResourcePackOffer before;
+        synchronized(this){if(closed)throw new IOException("local pack closed");before=offer;}
+        if(before!=null)downloads.verifyPublishedPin(before.hash());
+        var checked=downloads.inspectPinned(zip,expectedSha1);
+        return new Replacement(this,before,offer(address,expectedSha1),checked);
+    }
+    public Replacement prepareRemoval()throws IOException{
+        final ConfigurationPackets.ResourcePackOffer before;
+        synchronized(this){if(closed)throw new IOException("local pack closed");before=offer;}
+        if(before!=null)downloads.verifyPublishedPin(before.hash());
+        return new Replacement(this,before,null,null);
+    }
+    private synchronized boolean commit(Replacement change)throws IOException{
+        if(closed||!bound||change.used||change.previous!=offer)throw new IOException("stale local pack receipt");
+        change.used=true;
+        if(offer!=null&&!downloads.stillPublished(offer.hash()))throw new IOException("old pinned pack changed");
+        if(Objects.equals(offer,change.next))return false;
+        if(change.candidate!=null)downloads.commit(change.candidate);
+        if(offer!=null)downloads.withdraw(offer.hash());
+        offer=change.next;return true;
+    }
+    public synchronized Optional<ConfigurationPackets.ResourcePackOffer> currentOffer(){
+        if(closed||!bound)throw new IllegalStateException("local plugin pack is not bound");
+        return Optional.ofNullable(offer);
+    }
+    /** Native update_plugin_resource_pack: remove only that offer; push the
+     * replacement (optional) after the new Play Login packet. */
+    synchronized List<byte[]> refreshPackets(Optional<ConfigurationPackets.ResourcePackOffer> previous)throws IOException{
+        var next=currentOffer();
+        if(previous.equals(next))return List.of();
+        var packets=new ArrayList<byte[]>(2);
+        previous.ifPresent(old->packets.add(ConfigurationPackets.writeResourcePackPop(MinecraftProtocol.State.PLAY,Optional.of(old.id()))));
+        if(next.isPresent())packets.add(ConfigurationPackets.writeResourcePackOffer(MinecraftProtocol.State.PLAY,next.orElseThrow()));
+        return List.copyOf(packets);
     }
 
     /** Binding precedes any accepts; this object's publication belongs to
@@ -56,8 +111,7 @@ public final class LocalPluginPack implements AutoCloseable {
         listener.withPackDownloads(downloads);bound=true;
     }
     public synchronized ConfigurationPackets.ResourcePackOffer offer() {
-        if(closed||!bound)throw new IllegalStateException("local plugin pack is not bound");
-        return offer;
+        return currentOffer().orElseThrow(()->new IllegalStateException("no current local pack offer"));
     }
     @Override public synchronized void close() {
         if(closed)return;

@@ -1,7 +1,7 @@
 # local ABI 1.1 guest messages
 
 The existing operator-admitted cohort guest owner now routes `message_send` (92,
-global instance, key/flags zero, or current player from an admitted region callback) and `message_send_plugin` (93, existing messaging
+global instance, key/flags zero, or a current player or held nonplayer resident from an admitted region callback) and `message_send_plugin` (93, existing messaging
 grant bit 5 only). The native ABI version and feature mask remain unchanged.
 Neither external networking nor a new default grant is introduced. The already
 admitted local NET callback can stage a self-global post using its existing scope. A recipient's ordinary
@@ -10,7 +10,13 @@ payload as input. For player messages the existing cohort directory must know
 the source handle during the REGION callback. Its same incarnation is resolved
 again at the end-of-peer-turn barrier after departures/reconnections and world
 changes, and the ordinary current world/region loan is lent to `on_call`.
-Unknown, wrong-kind, departing and retired player handles do not route. The dispatch gate still checks scope and grant before copying.
+Unknown, wrong-kind, departing and retired player handles do not route.
+Resident messages use the same retained queue and exact REGION invocation,
+but require the active source-region entity loan (including its saved-body
+owner), not just the numeric ID. The receipt pins raw handle, UUID, world and
+region. Each barrier resolves that held owner again without loading a chunk.
+An unloaded, replaced, foreign or moved-to-another-owner body is not retargeted.
+Player-as-entity handles remain refused; normal player targets use their own lane. The dispatch gate still checks scope and grant before copying.
 A failed or trapped call cannot publish a queued post. Unknown recipients are
 refused, retired senders and recipients are skipped, and callback-generated mail
 is not reentrant.
@@ -23,7 +29,7 @@ posts follow in stable admitted-plugin order, then send order. The recipient's
 mail-phase wall time is observed at a 9 ms soft cutoff; ordinary runtime per-call
 fuel and all existing fault behavior remain unchanged. This is a bounded
 mail-phase analogue, not native whole-tick CPU/held-time accounting, crowded
-backpressure fault escalation, arbitrary regional/offline mail, global-to-player
+backpressure fault escalation, chunk/offline mail, cross-owner resident routing, global-to-player
 lookup without a current source loan, or load/unload delivery.
 
 The optional `calcite.plugin.ChicoryGlobalGuestPostFixture` uses actual local
@@ -43,3 +49,12 @@ refused. It separately runs the existing operator-granted local configuration
 channel owner: a successful NET callback emits exactly its copied payload on
 the following global callback, while a negative return discards its proposal.
 Neither fixture adds a production capability or permits a new channel.
+
+The optional `calcite.plugin.ChicoryResidentGuestPostFixture` uses actual saved
+pig and item bodies in the stock Anvil entity owner. The real guest posts each
+resident from its ordinary interaction region and reads the current exact wire
+snapshot plus authoritative live NBT during delivery. A negative callback
+publishes neither proposal. A complete physical flush/withdraw/reopen gives the
+same UUIDs new handles: neither old queued message retargets the new instances,
+and fresh receipts deliver both new handles. There is no ticket request,
+arbitrary entity handle admission, changed capability or guest ABI version.

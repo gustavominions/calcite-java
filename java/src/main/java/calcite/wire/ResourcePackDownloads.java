@@ -76,6 +76,35 @@ public final class ResourcePackDownloads implements AutoCloseable {
     }
     /** Register only an owner-produced immutable ZIP, not a client path. Hashing is outside the accept loop. */
     public String publish(Path immutableZip,String fileName)throws IOException{
+        var checked=inspect(immutableZip,fileName);commit(checked);return checked.hash();
+    }
+    record CheckedPack(String hash,Pack pack){}
+    CheckedPack inspectPinned(Path zip,String expected)throws IOException{
+        if(!HASH.matcher(expected).matches())throw new IllegalArgumentException("invalid pinned pack hash");
+        var checked=inspect(zip,expected+".zip");
+        if(!checked.hash.equals(expected))throw new IOException("local plugin pack SHA-1 differs from pinned identity");
+        return checked;
+    }
+    void verifyPublishedPin(String hash)throws IOException{
+        final Pack before;
+        synchronized(this){before=packs.get(hash);}
+        if(before==null||!same(before.published,attributes(before.path)))throw new IOException("old pinned pack changed");
+        var checked=inspectPinned(before.path,hash);
+        synchronized(this){
+            if(packs.get(hash)!=before||!same(before.published,checked.pack.published))
+                throw new IOException("old pinned pack changed during validation");
+        }
+    }
+    synchronized boolean stillPublished(String hash)throws IOException{
+        var pack=packs.get(hash);return pack!=null&&same(pack.published(),attributes(pack.path()));
+    }
+    synchronized void commit(CheckedPack checked)throws IOException{
+        if(closed)throw new IOException("pack downloads closed");
+        var pack=checked.pack();
+        if(!same(pack.published(),attributes(pack.path())))throw new IOException("pack changed before publication");
+        packs.put(checked.hash(),pack);
+    }
+    private CheckedPack inspect(Path immutableZip,String fileName)throws IOException{
         if(!fileName.matches("[A-Za-z0-9_ .-]+\\.zip")||fileName.length()>255)
             throw new IllegalArgumentException("invalid download filename");
         Path absolute=immutableZip.toAbsolutePath().normalize();
@@ -102,11 +131,7 @@ public final class ResourcePackDownloads implements AutoCloseable {
         }
         if(count!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while hashing");
         String hash=HexFormat.of().formatHex(sha.digest());
-        synchronized(this){
-            if(closed)throw new IOException("pack downloads closed");
-            packs.put(hash,new Pack(absolute,fileName,count,before));
-        }
-        return hash;
+        return new CheckedPack(hash,new Pack(absolute,fileName,count,before));
     }
     /** Verify the bounded ordinary ZIP32 directory extent on the same
      * open file later hashed. Multi-disk/ZIP64/oversized-directory prebuilt

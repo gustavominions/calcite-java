@@ -55,6 +55,16 @@ public final class StockFunctionCommands {
         return Optional.empty();
     }
 
+    /** Only a terminal unchecked command-owner failure is a candidate; I/O, permissions,
+     * cancellation and VM faults are not proof that a function should be held. */
+    public static Optional<FunctionSite> recoverableSite(Throwable failure){
+        if(!(failure instanceof RuntimeException))return Optional.empty();
+        var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Throwable,Boolean>());
+        for(Throwable at=failure;at!=null&&seen.add(at);at=at.getCause())
+            if(at instanceof IOException||at instanceof SecurityException||at instanceof InterruptedException||
+                    at instanceof java.util.concurrent.CancellationException||at instanceof Error)return Optional.empty();
+        return trace(failure).map(Trace->Trace.sites().getFirst()).filter(site->site.commandIndex()>0);
+    }
     private int depth;
     private int remaining;
 

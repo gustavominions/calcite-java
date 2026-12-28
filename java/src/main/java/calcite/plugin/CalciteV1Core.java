@@ -104,6 +104,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if(guestMail==null)return CalciteV1.UNSUPPORTED;
         String recipient;
         long channel,ptr,len,player=0;
+        CalciteV1GuestMailbox.Resident resident=null;
         if(id==92){
             if(args[5]>3)return BAD_ARGUMENT;
             if(args[5]!=0)return CalciteV1.UNSUPPORTED;
@@ -114,6 +115,16 @@ public final class CalciteV1Core implements AutoCloseable {
                 var target=playerView.session(invocation.token().scope(),args[1]);
                 if(target==null||target.departing())return STALE_HANDLE;
                 player=target.identity().handle();
+            }else if(args[0]==2){
+                if(invocation.token().scope()!=CalciteV1.Scope.REGION.code()||playerView==null||admission==null)
+                    return CalciteV1.UNSUPPORTED;
+                var raw=new CalciteV1.Handle(args[1]);
+                if(!raw.isKind(2))return BAD_HANDLE;
+                if(CalciteV1PlayerView.playerEntityHandle(raw))return CalciteV1.UNSUPPORTED;
+                var target=playerView.entity(args[1]);
+                if(target==null||target.snapshot().entity()!=args[1]||target.saved()==null)return STALE_HANDLE;
+                if(!admission.owns(target))return CalciteV1AdmissionView.OUT_OF_REGION;
+                resident=CalciteV1GuestMailbox.Resident.from(target);
             }else if(args[0]!=0||args[1]!=0)return CalciteV1.UNSUPPORTED;
             recipient=new String(pluginId,StandardCharsets.UTF_8);channel=args[2];ptr=args[3];len=args[4];
         }else{
@@ -124,7 +135,7 @@ public final class CalciteV1Core implements AutoCloseable {
         }
         if(channel<0||channel>0xffff_ffffL||len>1_048_576||!fits(memory,ptr,len))return BAD_ARGUMENT;
         if(len>CalciteV1GuestMailbox.MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
-        return guestMail.post(recipient,player,channel,len==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+len)));
+        return guestMail.post(recipient,player,resident,channel,len==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+len)));
     }
     private CalciteV1ConnectionPosts connectionPosts;
     private ArrayList<CalciteV1ConnectionPosts.Post> deferredPosts;

@@ -46,6 +46,10 @@ public final class ReadyLightWithdrawalSaveTest {
             check(Arrays.equals(baseline.bytes(),retried.bytes())&&Arrays.equals(baseline.bytes(),reheld.bytes()),
                     "pregen retries changed persisted light");
             System.out.println("ok: real PREGEN pending halo retries and canceled-worker rehold preserve physical FULL bytes");
+            var ghostControl=retainedRetryTrial(Files.createDirectories(root.resolve("ghost-control")),false);
+            var ghostOwner=retainedRetryTrial(Files.createDirectories(root.resolve("ghost-owner")),true);
+            check(ghostControl.equals(ghostOwner),"retained auxiliary generation changed cold FULL receipts");
+            System.out.println("ok: retained physical ghost rehold and canceled read receipts "+ghostOwner);
             var incomplete=trial(Files.createDirectories(root.resolve("incomplete")),Mode.INCOMPLETE,false);
             check(!savedLit(incomplete),"incomplete halo was incorrectly made lit");
             System.out.println("ready FULL withdrawal: exact explicit-completion bytes on self/halo removal and durable retry; missing halo remains unlit");
@@ -194,6 +198,73 @@ public final class ReadyLightWithdrawalSaveTest {
         public boolean isShutdown(){return false;}
         public boolean isTerminated(){return false;}
         public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+
+    private static String retainedRetryTrial(Path root,boolean retained)throws Exception{
+        SavedWorldStartTest.setUp(root);
+        var folder=Files.createDirectories(root.resolve("dimensions/fixture/deep/region"));
+        var east=new ChunkPos(LAST.x()+1,LAST.z());
+        var missing=new ChunkPos(LAST.x()+1,LAST.z()+1);
+        var area=new LinkedHashSet<ChunkPos>();
+        for(var center:List.of(LAST,east))for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)area.add(new ChunkPos(center.x()+dx,center.z()+dz));
+        for(var at:area)if(!retained||!at.equals(missing))write(folder,doc(at,!at.equals(LAST)&&!at.equals(east)));
+        var settings=settings(root);var queue=new Queued();var reads=new java.util.concurrent.atomic.AtomicInteger();
+        try(var world=SavedWorldStart.open(root)){
+            var storage=world.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            var gated=new TicketedStockChunks.Storage(){
+                public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{
+                    reads.incrementAndGet();return storage.load(p);
+                }
+                public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated data,
+                        java.util.concurrent.atomic.AtomicBoolean permit){throw new AssertionError("ghost regenerated terrain");}
+                public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,
+                        java.util.concurrent.atomic.AtomicBoolean permit)throws IOException{storage.save(p,before,after,permit);}
+            };
+            var graph=new ChunkDistanceManager();
+            for(var at:List.of(LAST,east))graph.addTicket(at.pack(),new Ticket(Type.PREGEN,33));
+            settle(graph);
+            try(var chunks=new TicketedStockChunks(graph,gated,p->{throw new AssertionError("unexpected PREGEN generation");},
+                    queue,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+                // Normal owner admits LAST plus its unlit auxiliary east.
+                check(chunks.advance(LAST,true),"initial owner missing");queue.runAll();chunks.advance(LAST,false);
+                chunks.advance(east,true);queue.runAll();chunks.advance(east,false);
+                if(retained){
+                    check(chunks.ready(LAST).isEmpty()&&chunks.ready(east).isEmpty(),"incomplete halo escaped");
+                    var old=graph.fullDemand(LAST.pack()).orElseThrow();
+                    var body=chunks.lighting().column(LAST).orElseThrow().world();
+                    for(int i=0;queue.jobs.isEmpty()&&i<128;i++)chunks.advance(LAST,true);
+                    check(!queue.jobs.isEmpty(),"expected outstanding private halo read");
+                    // EAST keeps LAST installed as its needed ghost, while LAST's
+                    // direct FULL epoch is revoked. The body isn't the read permit.
+                    graph.removeTicket(LAST.pack(),Type.PREGEN,33);settle(graph);chunks.reap();
+                    check(graph.fullDemand(LAST.pack()).isEmpty()&&chunks.lighting().column(LAST).orElseThrow().world()==body,"needed auxiliary body retired");
+                    graph.addTicket(LAST.pack(),new Ticket(Type.PREGEN,33));settle(graph);
+                    check(!old.equals(graph.fullDemand(LAST.pack()).orElseThrow()),"stale epoch reused");
+                    check(!chunks.advance(LAST,true)&&chunks.ready(LAST).isEmpty(),"successor advanced before ghost read returned");
+                    write(folder,doc(missing,true));
+                    int before=reads.get();queue.runAll();
+                    check(reads.get()==before,"revoked ghost read touched storage");
+                    check(chunks.ready(LAST).isEmpty(),"revoked ghost receipt published");
+                    check(chunks.advance(LAST,true),"successor didn't reproduce detached read");
+                    queue.runAll();
+                }
+                for(int i=0;i<256&&(chunks.ready(LAST).isEmpty()||chunks.ready(east).isEmpty());i++){
+                    chunks.advance(LAST,true);queue.runAll();chunks.advance(east,true);queue.runAll();
+                }
+                for(var at:List.of(LAST,east)){
+                    check(chunks.ready(at).isPresent()&&savedLit(storage.load(at).orElseThrow().document()),"retained ghost never became durably FULL");
+                }
+            }
+        }
+        var digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(var reopened=SavedWorldStart.open(root)){
+            var storage=reopened.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            for(var at:List.of(LAST,east)){
+                var doc=storage.load(at).orElseThrow().document();check(savedLit(doc),"cold ghost unlit");
+                digest.update(doc.bytes());
+            }
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest());
     }
 
     private static void stage(TicketedStockChunks chunks,ChunkDistanceManager graph,TicketedStockChunks.Storage storage,

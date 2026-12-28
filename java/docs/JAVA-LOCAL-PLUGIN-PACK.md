@@ -28,8 +28,8 @@ The local owner uses the native plugin-assets UUID
 `6eaa18f6-0f93-30a9-bb5a-f3979f07952b` and hash-address
 `http://127.0.0.1:PORT/SHA1.zip` (bracketed IPv6 equivalent).
 The offer is optional and has no prompt. This bounded Java owner uses the
-existing Configuration resource-pack task; it does **not** implement
-native plugin asset Play push or the connected hot-handoff status machine.
+existing Configuration resource-pack task. The bounded local registry
+refresh also supports the native Play pop/push order for stock artifacts.
 
 Actual clean local holder successors retain the same configured ZIP and
 pin. A new process revalidates the same artifact; its content address,
@@ -52,7 +52,32 @@ Tests:
   Refuses zero/non-loopback/unresolved address, wrong pin, wrong listener,
   unbound offer and duplicate binding.
 
-Native #1752 remains partial: no connected hot socket adoption or client's
-loaded-pack marker/retry retention, plugin pack asset merge, dynamic
-resource pack service, custom block model/display or translated registry
-owner. No public remote listener or deployment is claimed.
+## Connected local stock refresh
+
+For a held existing loopback stock server, add either
+`--next-local-plugin-pack NEW.zip --next-local-plugin-pack-sha1 NEW_SHA1`
+or `--remove-local-plugin-pack` to the original pinned pack options. The
+operator explicitly enters `refresh-registry` on local stdin. No client
+chooses a file or URL. The existing owner validates the old SHA and stages
+the new ZIP/SHA before serving; bad pins and changed staged files never
+publish. The owner commits once at the complete verified roster cut; new
+connections wait until that roster exits Configuration and then receive the
+actual current optional offer. Each old listener receives the new Login,
+a specific old UUID pop (not remove-all), and optional replacement push
+before difficulty/abilities. Removal emits no push. The old URL is retired.
+The player's phase, entity, and inventory remain on the old verified session.
+
+This is an in-process, one-shot stock listener replacement, not native hot
+restart/socket handoff. A cold successor still uses its explicit startup
+arguments; to make the replacement its initial artifact the operator must
+start with the new pin rather than the old one.
+
+`StockLocalPackRefreshTcpTest` exercises real encrypted play, same listener
+HTTP downloads, changed and removed artifacts, wrong SHA/stale candidate
+refusals, exact targeted pop and optional push, waiting initial admission
+with the new hash, final admission without an offer, 98 exact resent chunk
+bodies and three player saves.
+
+Native #1752 remains partial: no hot socket adoption, loaded/custom block
+models or pack retry retention, native merged plugin assets, registries changed
+by plugins, or translated protocol. No remote publication or deployment.

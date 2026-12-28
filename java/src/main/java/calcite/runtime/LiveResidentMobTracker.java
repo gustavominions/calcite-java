@@ -16,9 +16,10 @@ import java.util.function.Predicate;
 final class LiveResidentMobTracker {
     private record Seen(LiveResidentMobs.View view,Vec3 sentVelocity,List<calcite.wire.PlayEquipmentPackets.Slot> sentEquipment) {}
     private Map<UUID,Seen> known=new HashMap<>();
+    private boolean trackedSlime;
     private final PinnedVanillaRegistrySnapshot registry;
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
-    void reset(){known.clear();}
+    void reset(){known.clear();trackedSlime=false;}
     boolean knows(int entity){return known.values().stream().anyMatch(v->v.view().entity()==entity);}
     List<byte[]> refresh(LiveItemEntities owner,Vec3 viewer,int radius,Predicate<ChunkPos> sent)throws IOException{
         return update(owner.mobViews(viewer,radius,sent),owner.mobDeaths(),viewer);
@@ -32,7 +33,21 @@ final class LiveResidentMobTracker {
     private List<byte[]> update(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
                                 Vec3 viewer)throws IOException{
         var out=new ArrayList<byte[]>();var visible=new HashMap<UUID,Seen>();
+        // Native slime tickDeath emits event 60 BEFORE Shown.Split creates
+        // its child entities. Preserve that owner order for a tracked parent.
+        HashSet<UUID> earlySlimeDeaths=null;
+        if(trackedSlime)for(var death:deaths){
+            var old=known.get(death.uuid());
+            if(old!=null&&old.view().entity()==death.entity()&&old.view().type().equals(StockSavedSlime.ID)
+                    &&mobs.stream().noneMatch(m->m.uuid().equals(death.uuid()))){
+                out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(death.entity(),(byte)60)));
+                if(earlySlimeDeaths==null)earlySlimeDeaths=new HashSet<>();
+                earlySlimeDeaths.add(death.uuid());
+            }
+        }
+        trackedSlime=false;
         for(var mob:mobs){
+            if(mob.slimeSize()>0)trackedSlime=true;
             var p=mob.position();
             var previous=known.get(mob.uuid());
             var old=previous==null?null:previous.view();
@@ -120,7 +135,7 @@ final class LiveResidentMobTracker {
         if(!removed.isEmpty()){
             for(var death:deaths){
                 var old=known.get(death.uuid());
-                if(old!=null&&old.view().entity()==death.entity()&&!visible.containsKey(death.uuid()))
+                if(old!=null&&old.view().entity()==death.entity()&&!visible.containsKey(death.uuid())&&(earlySlimeDeaths==null||!earlySlimeDeaths.contains(death.uuid())))
                     out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(death.entity(),(byte)60)));
             }
             out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));

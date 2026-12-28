@@ -136,6 +136,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     /** Bind the existing owner recording before any world opens. Replay takes runtime seeds
      * from this tape, not from the saved generation seed or new system entropy. */
     private String selectedFunctionHold;
+    private boolean recoverFunctionFaults;
+    void recoverFunctionFaults(boolean enabled){recoverFunctionFaults=enabled;}
     void holdFailedFunction(String selection){selectedFunctionHold=selection;}
 
     void withReplaySeeds(calcite.runtime.ReplayInputTape tape){
@@ -298,6 +300,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             private void noteRows(Map<String,calcite.runtime.StockStateNotices.Row> before,int cause,int mask){
                 if(stateNotices!=null)stateNotices.changed(before,noticeRows(),cause,mask);
+            }
+            private boolean functionRecoveryDrained;
+            @Override public Optional<calcite.runtime.StockFunctionCommands.FunctionSite> functionRecovery(Throwable failure){
+                if(!recoverFunctionFaults||replaySeeds!=null)return Optional.empty();
+                return calcite.runtime.StockFunctionCommands.recoverableSite(failure).filter(site->
+                        functions.matches(site.id(),site.sourceSha256())&&!functions.resolve(site.id()).map(fs->functions.held(fs.getFirst())).orElse(true));
+            }
+            @Override public void persistFunctionRecovery(calcite.runtime.StockFunctionCommands.FunctionSite site)throws IOException{
+                if(!functionRecoveryDrained||!recoverFunctionFaults)throw new IOException("recovering function before real world close");
+                save.persistRecoveredFunction(functions,site);
             }
             private boolean postReload=true;
             @Override public Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.of(sequenceSave.values());}
@@ -563,6 +575,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 sequenceSave.checkpoint();
                 stopwatchSave.checkpoint();
                 clockSave.flush(time, clocks, Instant.now().toEpochMilli(),difficulty,finalWeather,finalBorders);
+                functionRecoveryDrained=true;
             }
         };
     }
