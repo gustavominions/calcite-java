@@ -19,17 +19,18 @@ final class StockMaterialSuggestions {
     private enum ItemWant { NOTHING, GIVE_OR_TAKE, TAKE, ASSIGN, NEXT }
 
     static Optional<PlayCommandSuggestions.Response> suggestions(PlayCommandSuggestions.Request request,
-            CommandParser.CompletionCursor at,List<Integer> tail) {
+            CommandParser.CompletionCursor at,List<Integer> tail,
+            java.util.function.Supplier<java.util.Map<String,List<String>>> blockTags) {
         return switch(at.parent()) {
             // setblock / fill actual block-state argument, not their filter predicates.
             case 2141 -> tail.equals(List.of(2140,2141))?block(request,at.start()):Optional.empty();
             case 1360 -> tail.equals(List.of(1358,1359,1360))?block(request,at.start()):Optional.empty();
-            // Native BlockPredicateArgument: these existing owners compare only
-            // the stock block type. Properties, tags and NBT are not executable.
-            case 54,126 -> tail.isEmpty()?blockType(request,at.start()):Optional.empty();
-            case 1366 -> tail.equals(List.of(1358,1359,1360,1361,1366))?blockType(request,at.start()):Optional.empty();
-            case 394 -> tail.equals(List.of(382,383,384,385,394))?blockType(request,at.start()):Optional.empty();
+            // Native syntactic BlockPredicateArgument hints. This does not change the live executor.
+            case 54,126 -> tail.isEmpty()?StockBlockPredicateSuggestions.suggestions(request,at.start(),blockTags):Optional.empty();
+            case 1366 -> tail.equals(List.of(1358,1359,1360,1361,1366))?StockBlockPredicateSuggestions.suggestions(request,at.start(),blockTags):Optional.empty();
+            case 394 -> tail.equals(List.of(382,383,384,385,394))?StockBlockPredicateSuggestions.suggestions(request,at.start(),blockTags):Optional.empty();
             case 1643 -> tail.equals(List.of(1642,1643))?item(request,at.start()):Optional.empty();
+            case 1865 -> tail.equals(List.of(1765,1852,1853,1864,1865))?mineTool(request,at.start()):Optional.empty();
             // item replace/fill/override, entity or block, with an explicit item stack.
             case 1662 -> tail.equals(List.of(1648,1649,1650,1651,1652,1662))?item(request,at.start()):Optional.empty();
             case 1677 -> tail.equals(List.of(1648,1649,1665,1666,1667,1677))?item(request,at.start()):Optional.empty();
@@ -39,6 +40,25 @@ final class StockMaterialSuggestions {
             case 1739 -> tail.equals(List.of(1648,1711,1727,1728,1729,1739))?item(request,at.start()):Optional.empty();
             default -> Optional.empty();
         };
+    }
+
+    /** Native ItemParser tool argument plus its two literal siblings. The full
+     * pinned candidate set is merged before the 1000-entry wire cap. */
+    private static Optional<PlayCommandSuggestions.Response> mineTool(PlayCommandSuggestions.Request request,int start){
+        String input=request.command();
+        String typed=input.substring(start);
+        var names=StockGiveArguments.completionItemNames();
+        var r=new CommandReader(input,start);
+        try{
+            String id=r.identifier();
+            if(java.util.Collections.binarySearch(names,id)>=0)return item(request,start);
+        }catch(CommandReader.Syntax invalid){/* partial resource */}
+        if(typed.indexOf(' ')>=0)return Optional.empty();
+        var choices=resources(typed,names,Integer.MAX_VALUE).stream()
+                .map(v->StockSuggestionOrder.Choice.text(start,input.length(),v)).toList();
+        return Optional.of(StockSuggestionOrder.mergedResponse(request,List.of(
+                StockSuggestionOrder.create(input,choices),StockSuggestionOrder.literal(input,start,"mainhand"),
+                StockSuggestionOrder.literal(input,start,"offhand"))));
     }
 
     private static Optional<PlayCommandSuggestions.Response> item(PlayCommandSuggestions.Request request,int start) {
@@ -108,21 +128,6 @@ final class StockMaterialSuggestions {
         }
         choices.sort(String.CASE_INSENSITIVE_ORDER);
         return reply(request,r.at,choices);
-    }
-
-    private static Optional<PlayCommandSuggestions.Response> blockType(PlayCommandSuggestions.Request request,int start) {
-        String typed=request.command().substring(start);
-        // These stock owners consume a single plain type identifier. Do not
-        // advertise native tags, property/NBT predicates or an extra token.
-        if(typed.indexOf(' ')>=0||typed.indexOf('#')>=0||typed.indexOf('[')>=0||typed.indexOf('{')>=0||
-                typed.indexOf('\"')>=0||typed.indexOf('\'')>=0)return Optional.empty();
-        var reader=new CommandReader(request.command(),start);
-        try{
-            String type=reader.identifier();
-            if(reader.at>start&&!reader.more()&&CommandBlockProperties.defined(type))
-                return reply(request,reader.at,List.of());
-        }catch(CommandReader.Syntax invalid){/* native resource prefix matching */}
-        return resource(request,start,CommandBlockProperties.names());
     }
 
     private static Optional<PlayCommandSuggestions.Response> block(PlayCommandSuggestions.Request request,int start) {

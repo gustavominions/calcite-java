@@ -20,12 +20,15 @@ final class StockSlimeAi {
     private boolean aggressive;
     StockSlimeAi(float constructorYaw){direction=180F*constructorYaw/3.1415927F;}
     record Turn(float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
-                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target){}
+                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target,Vec3 wanted,boolean fastReadEligible,LiveItemEntities.Move bodyMove){}
     Turn step(int id,int ticks,int size,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
               boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner,
               Map<UUID,LiveResidentMobs.Player> players,Predicate<UUID> permitted,
               double followRange,Predicate<Vec3> isolated,boolean dying){
         // Speculate on a private copy. Never consume RNG or a control timer for a refused world read.
+        double extra=jumpCooldown>0?(double)(.2F+.1F*size):0.0;
+        boolean fastReady=ticks>1&&Math.abs(velocity.x())<.8&&Math.abs(velocity.z())<.8
+                &&(!ground||fall==0&&distance+((float)((Math.abs(velocity.x())+Math.abs(velocity.z())+extra)*.62)+.005F)<=nextStep);
         Legacy r=Legacy.fromState(body.snapshot());
         int dir=directionWait,delay=jumpWait,cool=Math.max(0,jumpCooldown-1);
         float way=direction,randomDir=randomWay;
@@ -108,6 +111,9 @@ final class StockSlimeAi {
         var move=world.simpleDryFloor(at,.52F*size,.52F*size,want,ground);
         if(move==null&&!ground)move=world.simpleDryAir(at,.52F*size,.52F*size,want);
         if(move==null)return null;
+        // Destination and peer witness queries below are proof-only. Keep
+        // their private moves out of the actual body's native cache trace.
+        world.freezeNativeResidentReads(move);
         var to=move.position();
         if(!isolated.test(to))return null;
         boolean on=move.onGround();double actual=to.y()-at.y();
@@ -129,7 +135,7 @@ final class StockSlimeAi {
         var after=new Vec3(vx*(double)grip,((on?0:vy)-.08)*(double).98F,vz*(double)grip);
         body.restore(r.snapshot());direction=way;directionWait=dir;jumpWait=delay;jumpCooldown=cool;
         distance=moved;nextStep=step;randomWay=randomDir;target=chosen;unseen=lost;attackLeft=tired;aggressive=rush;
-        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen);
+        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen,want,fastReady&&!dying&&!landed&&!stepped&&chosen==null,move);
     }
     private static float turn(float a,float b,float limit){
         float d=(b-a)%360F;

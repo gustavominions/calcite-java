@@ -209,6 +209,14 @@ final class WorldTimeFiles {
                            Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
                            long lastPlayed,String difficulty)throws IOException {
+        return prepareStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                rules,publishedRules,lastPlayed,difficulty,java.util.Set.of());
+    }
+    static StockPlan prepareStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather)throws IOException {
         source.verify();
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
@@ -254,10 +262,15 @@ final class WorldTimeFiles {
                 for(String dimension:weather.overrides().keySet()) {
                     var image=source.borders.get(dimension);
                     if(image==null)throw new IOException("unknown saved weather override "+dimension);
-                    weatherBorders.put(dimension,currentBorder(document(image),dimension));
+                    NbtCodec.Named doc=image.bytes()!=null?currentBorder(document(image),dimension):null;
+                    if(doc==null&&authorizedWeather.contains(dimension)&&borders!=null&&borders.containsKey(dimension))
+                        doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                                "data",PreparedWorldBorder.pack(borders.get(dimension)))));
+                    if(doc==null)throw new IOException("missing border document for weather override "+dimension);
+                    weatherBorders.put(dimension,doc);
                 }
                 var update=SavedWorldWeather.plan(globalWeather,weatherBorders,weather,
-                        java.util.Optional.ofNullable(publishedWeather));
+                        java.util.Optional.ofNullable(publishedWeather),authorizedWeather);
                 if(update.global().isPresent()) {
                     var doc=update.global().orElseThrow();
                     stageSaved(staged,source.weather,encode(doc.name(),(CompoundTag)doc.tag()));

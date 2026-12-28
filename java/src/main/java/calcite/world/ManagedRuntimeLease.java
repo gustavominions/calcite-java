@@ -24,7 +24,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private final ChunkPos center;
     private final Set<ChunkPos> allowed,centers;
     private final ManagedOrdinaryLedger ordinaryLedger;
-    private final boolean resident;
+    private final boolean resident,hostileMode,slimeMode;
     private final String residentIdentity;
     private final ItemEntityAnvil entityStore;
     private WorldTimeFiles.Image clockImage;
@@ -284,7 +284,9 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         this.root=root;this.folder=folder;this.region=folder.resolve("region");this.name=name;this.descriptor=descriptor;
         this.generator=generator;this.center=center;this.journal=journal;this.receipt=receipt;this.identity=identity;
         this.lock=lock;this.ticks=ticks;this.rescue=rescue;this.bounds=bounds;this.release=release;
-        this.allowed=allowed;this.centers=centers;this.ordinaryLedger=ledger;this.resident=resident;this.residentIdentity=residentIdentity;
+        this.allowed=allowed;this.centers=centers;this.ordinaryLedger=ledger;this.resident=resident;
+        var families=ledger==null?null:ledger.families();
+        this.hostileMode=families!=null&&families.hostiles();this.slimeMode=families!=null&&families.slime();this.residentIdentity=residentIdentity;
         this.clockImage=restoredClock;this.persistedLocal=ManagedResidentBank.local(restoredClock.bytes());
         this.localClocks=persistedLocal==null?null:persistedLocal.clocks();
         this.borderMode=borderMode;this.liveBorder=persistedLocal==null?new PreparedWorldBorder(PreparedWorldBorder.Settings.defaults(),29_999_984):persistedLocal.border();
@@ -339,6 +341,8 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public boolean residentMode(){return resident;}
     public Set<ChunkPos> residentCenters(){return centers;}
     public boolean ordinaryMode(){return ordinaryLedger!=null;}
+    public boolean hostileMode(){return hostileMode;}
+    public boolean slimeMode(){return slimeMode;}
     public synchronized Optional<SavedWorldClocks> localClocks(){return Optional.ofNullable(localClocks);}
     /** The actual local timeline has advanced before its body turn. */
     public synchronized void acceptResidentClock(long gameTime,SavedWorldClocks advanced,boolean advanceTime)throws IOException{

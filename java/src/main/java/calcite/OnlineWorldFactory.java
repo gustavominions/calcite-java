@@ -588,6 +588,27 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void generationCpuRoomTicks(boolean active){
                 if(generationCpuRoom!=null)generationCpuRoom.ticking(active);
             }
+            private final java.util.ArrayList<PluginWorldStateMutation> pendingPluginWeather=new java.util.ArrayList<>();
+            @Override public boolean pluginWeatherSupported(String dimension){return stockSelectorOwner&&weather.supports(dimension);}
+            @Override public void applyPluginWeather(String dimension,int kind,int ticks)throws IOException{
+                if(!pluginWeatherSupported(dimension)||kind<0||kind>2||ticks<=0)throw new IllegalArgumentException("invalid weather");
+                var before=noticeRows();
+                clockSave.authorizeWeatherOverride(dimension);
+                weather.pluginWeather(dimension,calcite.runtime.StockWeatherCommands.Kind.values()[kind],ticks);
+                noteRows(before,3,2);
+            }
+            @Override public void deferPluginWeatherChanges(PluginWorldStateMutation mutation){pendingPluginWeather.add(mutation);}
+            @Override public void bindPluginWeatherChoice(calcite.runtime.StockWeatherCycle.Choice choice){
+                if(stockSelectorOwner)weather.bindChoice(choice);
+            }
+            @Override public void flushPluginWeather()throws IOException{
+                if(pendingPluginWeather.isEmpty())return;
+                var pending=List.copyOf(pendingPluginWeather);pendingPluginWeather.clear();
+                for(var p:pending)p.apply();
+            }
+            @Override public calcite.runtime.StockWeatherCommands.Kind sharedWeatherKind(calcite.runtime.StockWeatherCommands.Kind fallback){
+                return weather.sharedKind();
+            }
             public void changeWeather(String dimension,calcite.runtime.StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {
                 var before=noticeRows();weather.changeWeather(dimension,kind,duration);
                 noteRows(before,0,2);

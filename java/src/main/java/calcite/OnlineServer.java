@@ -589,7 +589,8 @@ final class OnlineServer {
                             var duration=parts.length==3?calcite.command.CommandParser.timeTicks(parts[2],1):
                                     java.util.OptionalInt.empty();
                             if(kind!=null&&(parts.length==2||duration.isPresent())) {
-                                world.changeWeather("minecraft:overworld",kind,duration);
+                                try{world.changeWeather("minecraft:overworld",kind,duration);}
+                                catch(calcite.runtime.StockWeatherCycle.WeatherCancelled cancelled){return Optional.empty();}
                                 return Optional.of(List.of());
                             }
                         }
@@ -715,7 +716,25 @@ final class OnlineServer {
                             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                         return suggestions(player,request,()->List.of(player));
                     }
+                    private final java.util.Map<Integer,calcite.wire.CommandTreePacket.Tree> completionTrees=new java.util.HashMap<>();
+                    private java.util.Map<String,List<String>> blockSuggestionTags;
+                    private java.util.Map<String,List<String>> blockSuggestionTags(){
+                        if(blockSuggestionTags==null)blockSuggestionTags=calcite.command.StockScalarSuggestions.completionBlockTags(registry);
+                        return blockSuggestionTags;
+                    }
                     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+                            calcite.wire.PlayCommandSuggestions.Request request,
+                            java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
+                        int permission=operatorLevel(player.id());
+                        var owned=ownedSuggestions(player,request,roster);
+                        var world=liveWorld.get();
+                        boolean clock=world!=null&&world.stockTimeMarkersAvailable();
+                        int projection=permission*2+(clock?1:0);
+                        var tree=completionTrees.computeIfAbsent(projection,k->commandTree(player,calcite.command.StockCommandTree.player(permission)));
+                        return calcite.command.StockCompletionDispatcher.mergeProjected(request,permission,tree,
+                                name->registry.verifiedExport()?registry.entryNames(name):null,owned);
+                    }
+                    private calcite.wire.PlayCommandSuggestions.Response ownedSuggestions(PreparedCohortService.Player player,
                             calcite.wire.PlayCommandSuggestions.Request request,
                             java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
@@ -761,7 +780,12 @@ final class OnlineServer {
                         }
                         if(world!=null&&world.stockTimeMarkersAvailable()){
                             var markers=calcite.command.StockTimeMarkerSuggestions.suggestions(request,operatorLevel(player.id()),player.dimension(),world);
-                            if(markers.isPresent())return markers.orElseThrow();
+                            if(markers.isPresent()){
+                                var marker=markers.orElseThrow();
+                                return calcite.command.StockSuggestionOrder.mergedResponse(request,List.of(
+                                        calcite.command.StockSuggestionOrder.part(marker),
+                                        calcite.command.StockScalarSuggestions.timeUnits(request,marker.start())));
+                            }
                             var timelines=calcite.command.StockTimelineSuggestions.suggestions(request,operatorLevel(player.id()),world);
                             if(timelines.isPresent())return timelines.orElseThrow();
                         }
@@ -775,7 +799,7 @@ final class OnlineServer {
                                     if(world==null)return false;
                                     var rules=world.stockGameRules();
                                     return rules.known(name)&&!rules.number(name);
-                                },name->calcite.runtime.StockExecuteCommand.completionEnchantmentTagIds(world,name));
+                                },name->calcite.runtime.StockExecuteCommand.completionEnchantmentTagIds(world,name),this::blockSuggestionTags);
                         if(scalar.isPresent())return scalar.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).suggestions(player,request,operatorLevel(player.id()),roster);
                     }

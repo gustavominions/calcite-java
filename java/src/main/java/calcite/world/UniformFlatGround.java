@@ -55,6 +55,8 @@ final class UniformFlatGround {
         post=java.util.Collections.nCopies(level.height()>>4,List.of());
     }
 
+    boolean matchesDryBlocks(WorldChunk column){return column.matchesFlatBlocks(ground);}
+
     boolean matches(FreshStockDecoration.Column column){
         var terrain=column.terrain();
         return terrain.uniformOwner()==this&&terrain.column().matchesUniformGround(ground)

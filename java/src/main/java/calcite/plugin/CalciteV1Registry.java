@@ -33,6 +33,9 @@ public final class CalciteV1Registry {
     private Stage active;
     private boolean frozen,blocksFrozen;
     private BlockSnapshot blockSnapshot;
+    private BlockLease blockLease;
+    private long blockAuthorizationEpoch;
+    private final Set<String> invalidBlockOwners=new HashSet<>();
     private record BlockMode(boolean reload,boolean append,boolean modded){}
     private static final class StockBlocks {
         static final int TYPES=VanillaWorldRegistries.v26_4_1().blockTypeCount();
@@ -84,7 +87,7 @@ public final class CalciteV1Registry {
 
     public Stage begin(String plugin) {
         checkOwner();
-        if (frozen || active != null) throw new IllegalStateException("registry is frozen or already lent");
+        if(frozen||active!=null||blockLease!=null)throw new IllegalStateException("registry is frozen or already lent");
         if (plugin == null || !plugin.matches("[a-z][a-z0-9_-]{0,63}")
                 || plugin.equals("minecraft") || plugin.equals("calcite"))
             throw new IllegalArgumentException("invalid plugin namespace");
@@ -97,7 +100,7 @@ public final class CalciteV1Registry {
     Stage beginTrustedBlocks(CalciteV1LoaderPreview.Descriptor descriptor,CalciteV1ManifestOrder.Manifest manifest,
             CalciteV1LoaderPreview.Target target,CalciteV1LoaderPreview.OperatorPolicy policy,long granted,boolean reload,boolean append){
         checkOwner();
-        if(active!=null||reload!=blocksFrozen||append&&!reload)throw new IllegalStateException("block declaration phase is not available");
+        if(active!=null||blockLease!=null||reload!=blocksFrozen||append&&!reload)throw new IllegalStateException("block declaration phase is not available");
         String id=descriptor.id();
         long registries=1L<<CalciteV1Catalog.CAPABILITIES.get("registries"),modded=1L<<CalciteV1Catalog.CAPABILITIES.get("modded_clients");
         if(!id.equals(manifest.id())||!policy.trusted().contains(id)||!explicitGrant(descriptor,policy,"registries")||(granted&registries)==0
@@ -110,12 +113,53 @@ public final class CalciteV1Registry {
         var rule=policy.rules().get(descriptor.id());
         return descriptor.requested().contains(capability)&&rule!=null&&rule.grant().contains(capability)&&!rule.deny().contains(capability);
     }
-    void freezeBlockDescriptors(){checkOwner();if(active!=null)throw new IllegalStateException("registry is lent");blocksFrozen=true;}
+    void freezeBlockDescriptors(){checkOwner();if(active!=null||blockLease!=null)throw new IllegalStateException("registry is lent");blocksFrozen=true;}
     public BlockSnapshot stagedBlockSnapshot(){checkOwner();return blockSnapshot==null?StockBlocks.EMPTY:blockSnapshot;}
+    /** A one-shot exact frozen generation, issued only by this trusted owner.
+     * The saved-world owner must claim it before any physical state admission. */
+    public static final class BlockEpoch {
+        private final CalciteV1Registry registry;
+        private final BlockSnapshot snapshot;
+        private final long authorization;
+        private boolean used;
+        private BlockEpoch(CalciteV1Registry registry){this.registry=registry;snapshot=registry.stagedBlockSnapshot();authorization=registry.blockAuthorizationEpoch;}
+        public BlockLease claim(){
+            registry.checkOwner();
+            if(used||registry.active!=null||registry.blockLease!=null||!registry.blocksFrozen
+                    ||registry.stagedBlockSnapshot()!=snapshot||registry.blockAuthorizationEpoch!=authorization
+                    ||!registry.invalidBlockOwners.isEmpty())throw new IllegalStateException("stale or occupied frozen block epoch");
+            used=true;return registry.blockLease=new BlockLease(registry,snapshot,authorization);
+        }
+    }
+    public static final class BlockLease implements AutoCloseable {
+        private final CalciteV1Registry registry;
+        private final BlockSnapshot snapshot;
+        private final long authorization;
+        private boolean closed;
+        private BlockLease(CalciteV1Registry registry,BlockSnapshot snapshot,long authorization){this.registry=registry;this.snapshot=snapshot;this.authorization=authorization;}
+        public BlockSnapshot snapshot(){
+            registry.checkOwner();
+            if(closed||registry.blockLease!=this||registry.stagedBlockSnapshot()!=snapshot
+                    ||registry.blockAuthorizationEpoch!=authorization)throw new IllegalStateException("declared block epoch retired or revoked");
+            return snapshot;
+        }
+        @Override public void close(){registry.checkOwner();if(closed)return;closed=true;if(registry.blockLease==this)registry.blockLease=null;}
+    }
+    BlockEpoch frozenBlockEpoch(){
+        checkOwner();if(!blocksFrozen||active!=null||blockLease!=null||!invalidBlockOwners.isEmpty()||stagedBlockSnapshot().entries().isEmpty())
+            throw new IllegalStateException("no available authorized frozen block epoch");
+        return new BlockEpoch(this);
+    }
+    void invalidateBlockOwner(String plugin){
+        checkOwner();
+        if(blockSnapshot!=null&&blockSnapshot.entries().stream().anyMatch(e->e.plugin().equals(plugin))&&invalidBlockOwners.add(plugin))
+            blockAuthorizationEpoch=Math.incrementExact(blockAuthorizationEpoch);
+    }
+    void requireUnclaimedBlockEpoch(){checkOwner();if(blockLease!=null)throw new IllegalStateException("physical declared-block owner must close first");}
     public void freeze() {
         checkOwner();
-        if (active != null) throw new IllegalStateException("registry is lent");
-        frozen = true;blocksFrozen=true;
+        if(active!=null||blockLease!=null)throw new IllegalStateException("registry is lent");
+        frozen=true;blocksFrozen=true;
     }
 
     public List<Entry> entries(int registry) {

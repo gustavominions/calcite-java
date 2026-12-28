@@ -38,7 +38,11 @@ public final class StockWeatherCommands {
             duration=CommandParser.timeTicks(parts[2],1);
             if(duration.isEmpty())return Optional.empty();
         }
-        world.changeWeather(player.dimension(),kind,duration);
+        try{world.changeWeather(player.dimension(),kind,duration);}
+        catch(StockWeatherCycle.WeatherCancelled cancelled){
+            return Optional.of(List.of(new PlayChatPresentation.SystemMessage(new TranslatableText("command.failed").toNbt(),false).encode()));
+        }
+        kind=world.sharedWeatherKind(kind);
         if(!feedback)return Optional.of(List.of());
         String key="commands.weather.set."+kind.name().toLowerCase(Locale.ROOT);
         var message=new TranslatableText(key).toNbt();

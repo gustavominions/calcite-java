@@ -33,6 +33,16 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean acceptResidentReads(NativeResidentChunkReads.Plan plan){
         check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()&&residentReads.accept(plan,key->chunks.readyOrder(ChunkPos.unpack(key)));
     }
+    boolean dryFlatAround(ChunkPos at){check();return residentReadWhole&&!closing&&chunks.dryFlatAround(at);}
+    private long nativeFlatSlimeReceipts;
+    long nativeFlatSlimeReceipts(){check();return nativeFlatSlimeReceipts;}
+    boolean acceptFlatSlimeReads(NativeResidentChunkReads.Plan about,NativeResidentChunkReads.Plan replay){
+        check();boolean accepted= residentReadWhole&&!closing&&chunks.permitsOrdinaryResidentReads()
+                &&residentReads.acceptFlatSlime(about,replay,key->chunks.readyOrder(ChunkPos.unpack(key)));
+        if(accepted)nativeFlatSlimeReceipts++;
+        return accepted;
+    }
+    List<Long> residentReadSlots(){check();return residentReads.readSlots();}
     private void takeResidentReads(){
         if(!residentReadWhole||!chunks.permitsOrdinaryResidentReads()){residentReads.discard();return;}
         residentReads.drain(key->chunks.readyOrder(ChunkPos.unpack(key)),key->{

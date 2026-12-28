@@ -55,7 +55,7 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
             if(id==422||id==423)return readState(id,args);
-            if (id < 190 || id > 196)
+            if (id < 190 || id > 197)
                 return playerLoan == null ? Reply.status(CalciteV1.UNSUPPORTED) : playerLoan.invoke(id, args);
             if (worlds == null || !worlds.directoryAvailable()) return Reply.status(CalciteV1.WRONG_PHASE);
             var handle = new CalciteV1.Handle(args.getFirst().bits());
@@ -83,14 +83,15 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                 }
                 double a = id >= 195 ? (int)args.get(1).bits() : id >= 193 ? args.get(1).bits() : args.get(1).f64();
                 double b = id == 192 ? args.get(2).f64() : 0;
-                int ticks = id == 191 ? (int) args.get(2).bits() : 0;
+                int ticks = id == 191 || id == 197 ? (int) args.get(2).bits() : 0;
                 if (!Double.isFinite(a) || !Double.isFinite(b) || (id == 193 || id == 194) && a != 0 && a != 1
-                        || id == 195 && (a < 0 || a > 3) || id == 196 && a < 0
+                        || id == 195 && (a < 0 || a > 3) || id == 196 && a < 0 || id == 197 && (a<0||a>2||ticks<=0)
                         || id == 191 && (a < 1 || a > PreparedWorldBorder.MAX_SIZE || ticks < 0)
                         || id == 192 && (Math.abs(a) > PreparedWorldBorder.MAX_CENTER || Math.abs(b) > PreparedWorldBorder.MAX_CENTER))
                     return Reply.status(-1);
                 if (id == 195 && world.pluginDifficulty(dimension).isEmpty()) return Reply.status(CalciteV1.UNSUPPORTED);
                 if (id == 196 && world.pluginClock(dimension).isEmpty()) return Reply.status(CalciteV1.UNSUPPORTED);
+                if(id==197&&!world.pluginWeatherSupported(dimension))return Reply.status(CalciteV1.UNSUPPORTED);
                 if (changes.size() >= (8 << 20) / (256 + 48)) return Reply.status(-15);
                 changes.add(new Change(dimension, border, id, a, b, ticks));
                 return Reply.status(0);
@@ -114,6 +115,7 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                 case 194 -> flags=c.a()!=0?flags|StockWorldState.SPAWNING:flags&~StockWorldState.SPAWNING;
                 case 195 -> difficulty=row.has(StockWorldState.HARDCORE)?3:(int)c.a();
                 case 196 -> time=(int)c.a();
+                case 197 -> flags=(flags&~3)|((int)c.a()==0?0:(int)c.a()==1?1:3);
                 default -> {}
             }
             if(id==423){
@@ -142,7 +144,15 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                 return;
             }
             try {
-                for (var change : changes) {
+                var committed=List.copyOf(changes);
+                if(committed.stream().anyMatch(c->c.id()==197))
+                    world.deferPluginWeatherChanges(()->apply(committed));
+                else apply(committed);
+            } catch(IOException failure){throw new UncheckedIOException(failure);}
+            if (playerLoan != null) playerLoan.finish(true);
+        }
+        private void apply(List<Change> committed)throws IOException{
+                for (var change : committed) {
                     PreparedWorldBorder border;
                     try { border = world.border(change.dimension()); }
                     catch (IllegalArgumentException retired) { continue; }
@@ -159,11 +169,10 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                             var clock=world.pluginClock(change.dimension());
                             if(clock.isPresent())clock.orElseThrow().set((int)change.a());
                         });
+                        case 197 -> world.applyPluginWeather(change.dimension(),(int)change.a(),change.ticks());
                         default -> throw new AssertionError();
                     }
                 }
-            } catch (IOException failure) { throw new UncheckedIOException(failure); }
-            if (playerLoan != null) playerLoan.finish(true);
         }
 
         @Override public void close() {

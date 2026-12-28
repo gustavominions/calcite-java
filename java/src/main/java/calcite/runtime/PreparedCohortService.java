@@ -627,6 +627,12 @@ public final class PreparedCohortService {
         default Optional<calcite.wire.PlayJoinPackets.DifficultyChange> difficulty(String dimension){return difficulty();}
         @FunctionalInterface interface PluginClock { void set(int ticks) throws IOException; }
         default Optional<PluginClock> pluginClock(String dimension){return Optional.empty();}
+        default boolean pluginWeatherSupported(String dimension){return false;}
+        default void applyPluginWeather(String dimension,int kind,int ticks)throws IOException{}
+        default void deferPluginWeatherChanges(PluginWorldStateMutation mutation)throws IOException{mutation.apply();}
+        default void bindPluginWeatherChoice(StockWeatherCycle.Choice choice){}
+        default void flushPluginWeather()throws IOException{}
+        default StockWeatherCommands.Kind sharedWeatherKind(StockWeatherCommands.Kind fallback){return fallback;}
         default java.util.Map<String,List<byte[]>> drainPluginClocks(PinnedVanillaRegistrySnapshot registry)throws IOException{return java.util.Map.of();}
         record DifficultyPolicy(boolean hardcore,boolean locked){}
         default Optional<DifficultyPolicy> pluginDifficulty(String dimension){return Optional.empty();}

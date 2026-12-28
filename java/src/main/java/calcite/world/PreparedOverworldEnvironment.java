@@ -83,7 +83,7 @@ public final class PreparedOverworldEnvironment {
         return new Sky(light, (int) (15f - light));
     }
 
-    private static Weather advanceTimers(Weather weather,IntUnaryOperator nextInt) {
+    public static Weather advanceTimers(Weather weather,IntUnaryOperator nextInt) {
         int clear = weather.clearTime(), rain = weather.rainTime(), thunder = weather.thunderTime();
         boolean raining = weather.raining(), thundering = weather.thundering();
         if (clear > 0) {

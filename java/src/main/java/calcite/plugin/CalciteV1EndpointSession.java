@@ -251,6 +251,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, 0, target, input, hooks.call(), null, tick, new RegionBinding(null, null, observation, true));
     }
 
+    /** Editable stock weather event on the owner global phase. */
+    Result stockWeatherEvent(long target,byte[] input,CalciteV1Core.EventState edits,long tick){
+        require(State.LOADED);
+        if(!stockWorldStateProfile||edits.eventId()!=38||(int)target!=38||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("invalid stock weather event");
+        return run(Phase.CALL,0,target,input,hooks.call(),null,tick,new RegionBinding(null,null,edits,true));
+    }
+
     /** Editable command-preprocess event, lent only for a verified player in its owner region. */
     Result playerCommandPreprocess(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,
             long player,long target,byte[] input,CalciteV1Core.EventState edits,long tick) {

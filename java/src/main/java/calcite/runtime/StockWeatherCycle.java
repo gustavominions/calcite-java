@@ -22,6 +22,29 @@ public final class StockWeatherCycle {
     private final Map<String,List<byte[]>> packets=new LinkedHashMap<>();
     private final SavedWorldStart.StockWeatherStart start;
     private boolean advanceWeather;
+    @FunctionalInterface public interface Choice {
+        Optional<Weather> choose(String dimension,Weather proposed);
+    }
+    private Choice choice;
+    public void bindChoice(Choice choice){check();this.choice=choice;}
+    private Optional<Weather> choose(String dimension,Weather old,Weather proposed,boolean timedClear){
+        if(choice==null||old.raining()==proposed.raining()&&old.thundering()==proposed.thundering())return Optional.of(proposed);
+        return choice.choose(dimension,proposed).map(w->timedClear&&(w.raining()||w.thundering())?
+                new Weather(0,proposed.clearTime(),proposed.clearTime(),w.raining(),w.thundering(),true):w);
+    }
+    private static Weather parameters(StockWeatherCommands.Kind kind,int ticks){
+        return switch(kind){
+            case CLEAR->new Weather(ticks,0,0,false,false,true);
+            case RAIN->new Weather(0,ticks,ticks,true,false,true);
+            case THUNDER->new Weather(0,ticks,ticks,true,true,true);
+        };
+    }
+    public boolean supports(String dimension){check();return start.weathered().contains(dimension);}
+    public void pluginWeather(String dimension,StockWeatherCommands.Kind kind,int ticks){
+        check();if(!supports(dimension)||ticks<=0)throw new IllegalArgumentException("unsupported local weather");
+        choose(dimension,local.getOrDefault(dimension,shared),parameters(kind,ticks),kind==StockWeatherCommands.Kind.CLEAR)
+                .ifPresent(w->local.put(dimension,w));
+    }
 
     public StockWeatherCycle(SavedWorldStart.StockWeatherStart start,Map<String,RandomGenerator> randoms) {
         this.start=start;this.shared=start.shared();this.advanceWeather=start.advanceWeather();
@@ -34,8 +57,12 @@ public final class StockWeatherCycle {
         check();
         if(!runs||!start.weathered().contains(dimension))return;
         boolean override=local.containsKey(dimension);
-        var step=PreparedOverworldEnvironment.stepWeather(override?local.get(dimension):shared,
-                levels.get(dimension),advanceWeather,randoms.get(dimension)::nextInt);
+        var old=override?local.get(dimension):shared;
+        var random=randoms.get(dimension);
+        var proposed=advanceWeather?PreparedOverworldEnvironment.advanceTimers(old,random::nextInt):old;
+        var accepted=choose(dimension,old,proposed,false).orElseGet(()->new Weather(proposed.clearTime(),proposed.rainTime(),
+                proposed.thunderTime(),old.raining(),old.thundering(),proposed.dirty()));
+        var step=PreparedOverworldEnvironment.stepWeather(accepted,levels.get(dimension),false,random::nextInt);
         levels.put(dimension,step.levels());
         if(override)local.put(dimension,step.weather());
         else shared=step.weather();
@@ -66,24 +93,28 @@ public final class StockWeatherCycle {
         java.util.Objects.requireNonNull(duration);
         if(duration.isPresent()&&duration.getAsInt()<1)throw new IllegalArgumentException("invalid weather duration");
         int ticks=duration.isPresent()?duration.getAsInt():random.nextInt(kind.maximum-kind.minimum+1)+kind.minimum;
-        shared=switch(kind){
-            case CLEAR->new Weather(ticks,0,0,false,false,true);
-            case RAIN->new Weather(0,ticks,ticks,true,false,true);
-            case THUNDER->new Weather(0,ticks,ticks,true,true,true);
-        };
+        var accepted=choose("minecraft:overworld",shared,parameters(kind,ticks),kind==StockWeatherCommands.Kind.CLEAR);
+        if(accepted.isEmpty())throw new WeatherCancelled();
+        shared=accepted.get();
     }
 
     /** Native sleep_through_night -> Weather.reset: only the actual level's
      * visible rain threshold after weather, not its bank's raining bit.
      * Leave fades, queued notices, clear timer and RNG alone until the next
      * ordinary weather turn. The production stock subset owns no overrides. */
+    public static final class WeatherCancelled extends RuntimeException {}
+    public StockWeatherCommands.Kind sharedKind(){
+        check();return shared.thundering()?StockWeatherCommands.Kind.THUNDER:shared.raining()?StockWeatherCommands.Kind.RAIN:StockWeatherCommands.Kind.CLEAR;
+    }
     public boolean resetSharedAfterSleep(String dimension,boolean enabled) {
         check();
-        if(!enabled||!dimension.equals("minecraft:overworld")||!local.isEmpty()
-                ||!start.weathered().contains(dimension))return false;
+        if(!enabled||!dimension.equals("minecraft:overworld")||choice==null&&!local.isEmpty()||!start.weathered().contains(dimension))return false;
         var visible=levels.get(dimension);
         if(visible==null||!visible.raining())return false;
-        shared=new Weather(shared.clearTime(),0,0,false,false,true);
+        var old=local.getOrDefault(dimension,shared);
+        var accepted=choose(dimension,old,new Weather(old.clearTime(),0,0,false,false,true),false);
+        if(accepted.isEmpty())return false;
+        if(local.containsKey(dimension))local.put(dimension,accepted.get());else shared=accepted.get();
         return true;
     }
 

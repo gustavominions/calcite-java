@@ -16,9 +16,10 @@ final class NativeResidentChunkReads {
     private int size;
     private final LinkedHashMap<Long,Long> pending=new LinkedHashMap<>();
 
-    private sealed interface Step permits Read,Air {}
+    private sealed interface Step permits Read,Air,Inside {}
     private record Read(long key,boolean load) implements Step {}
     private record Air(int x0,int y0,int z0,int x1,int y1,int z1) implements Step {}
+    private record Inside(long x0,long z0,long x1,long z1,Plan fallback) implements Step {}
     /** Detached private geometry trace. Adjacent repeated reads have exactly
      * the same source cache effect as one; raw per-block work is not retained. */
     static final class Plan {
@@ -54,6 +55,16 @@ final class NativeResidentChunkReads {
                 if(!qualify(pack(x,z)))return;
             add(new Air(x0,y0,z0,x1,y1,z1));
         }
+        void insideAir(int x0,int z0,int x1,int z1,Plan fallback){
+            if(fallback.refused){refused=true;return;}
+            for(var row:fallback.expected.entrySet()){
+                var previous=expected.putIfAbsent(row.getKey(),row.getValue());
+                if(previous!=null&&previous.longValue()!=row.getValue()||expected.size()>MAX_PLAN){refused=true;return;}
+            }
+            for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
+                if(!qualify(pack(x,z)))return;
+            add(new Inside(x0>>4,z0>>4,x1>>4,z1>>4,fallback));
+        }
         /** Merge a private candidate's exact captured generations and source
          * read sequence into the already-proved earlier body phase. */
         void append(Plan later){
@@ -75,13 +86,40 @@ final class NativeResidentChunkReads {
     boolean accept(Plan plan,LongUnaryOperator current){
         var byKey=plan.qualify(current);
         if(byKey==null)return false;
-        // No slot from a retired holder generation survives a next receipt.
-        for(int i=size-1;i>=0;i--)if(current.applyAsLong(keys[i])!=stamps[i])erase(i);
-        for(var s:plan.steps){
-            if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load());
-            else air((Air)s,byKey);
+        clean(current);
+        apply(plan,byKey);
+        return true;
+    }
+    boolean acceptFlatSlime(Plan about,Plan replay,LongUnaryOperator current){
+        var near=about.qualify(current);
+        if(near==null)return false;
+        clean(current);
+        if(near.size()==1||near.keySet().stream().allMatch(key->slot(key)>=0)){
+            apply(about,near);
+        }else {
+            // The native top/rise guard constrains only the new cold
+            // multi-column shortcut. A pre-existing cache hit never needs it.
+            var exact=replay==null?null:replay.qualify(current);
+            if(exact==null)return false;
+            apply(replay,exact);
         }
         return true;
+    }
+    private void clean(LongUnaryOperator current){
+        // No slot from a retired holder generation survives a next receipt.
+        for(int i=size-1;i>=0;i--)if(current.applyAsLong(keys[i])!=stamps[i])erase(i);
+    }
+    private void apply(Plan plan,Map<Long,Long> byKey){
+        for(var s:plan.steps){
+            if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load());
+            else if(s instanceof Air a)air(a,byKey);
+            else {
+                var in=(Inside)s;boolean all=true;
+                for(long z=in.z0;z<=in.z1;z++)for(long x=in.x0;x<=in.x1;x++)all&=slot(pack((int)x,(int)z))>=0;
+                if(in.x0==in.x1&&in.z0==in.z1){long k=pack((int)in.x0,(int)in.z0);read(k,byKey.get(k),true);}
+                else if(!all)apply(in.fallback,byKey);
+            }
+        }
     }
     private void erase(int i){
         int n=size-i-1;
@@ -127,6 +165,7 @@ final class NativeResidentChunkReads {
         try{pending.forEach((key,stamp)->{if(current.applyAsLong(key)==stamp)accept.accept(key);});}
         finally{pending.clear();}
     }
+    List<Long> readSlots(){var out=new ArrayList<Long>(size);for(int i=0;i<size;i++)out.add(keys[i]);return List.copyOf(out);}
     void clearSlots(){size=0;}
     void discard(){clearSlots();pending.clear();}
 }

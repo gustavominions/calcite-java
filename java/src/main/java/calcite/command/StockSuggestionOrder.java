@@ -89,6 +89,34 @@ public final class StockSuggestionOrder {
         return create(input,hashSetOrder(all));
     }
 
+    /** Serialize one globally merged stock reply; the native cap is applied after create/merge. */
+    public static PlayCommandSuggestions.Response mergedResponse(PlayCommandSuggestions.Request request,List<Suggestions> parts){
+        var result=merge(request.command(),parts);
+        var texts=new ArrayList<String>();
+        var tips=new java.util.HashMap<Integer,String>();
+        for(var choice:result.choices()){
+            if(texts.size()==STOCK_LIMIT)break;
+            if(choice.tooltipKey()!=null)tips.put(texts.size(),choice.tooltipKey());
+            texts.add(choice.text());
+        }
+        return new PlayCommandSuggestions.Response(request.id(),result.start(),result.end()-result.start(),texts,tips);
+    }
+
+    /** Recover an existing single-range provider's exact text/tooltip choices. */
+    public static Suggestions part(PlayCommandSuggestions.Response response){
+        if(response.suggestions().isEmpty())return new Suggestions(0,0,List.of());
+        var choices=new ArrayList<Choice>();
+        for(int i=0;i<response.suggestions().size();i++)
+            choices.add(new Choice(response.start(),response.start()+response.length(),response.suggestions().get(i),null,response.tooltipKeys().get(i)));
+        return new Suggestions(response.start(),response.start()+response.length(),choices);
+    }
+
+    public static Suggestions literal(String input,int start,String literal){
+        String typed=input.substring(start);
+        return create(input,!literal.equals(typed)&&literal.toLowerCase(Locale.ROOT).startsWith(typed.toLowerCase(Locale.ROOT))
+                ?List.of(Choice.text(start,input.length(),literal)):List.of());
+    }
+
     /** Native from_units keeps UTF-16 indices, but a surrogate left
      * alone at a slice boundary is the literal '?' rather than an
      * invalid Unicode scalar. Common valid/ASCII slices allocate no

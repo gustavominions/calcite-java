@@ -189,6 +189,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             }
         }
         host.start(tick);
+        if(openedWorld!=null&&host.hasStockWorldStateProfile()){
+            openedWorld.bindPluginWeatherChoice((name,proposed)->{
+                Long handle=worlds.get(name);return handle==null?Optional.of(proposed):host.chooseStockWeather(handle,proposed,this.tick);
+            });
+            openedWorld.flushPluginWeather();
+        }
         if(host.listensForPistons())levels.forEach((name,w)->{
             if(w.live()!=null){
                 var region=CalciteV1AdmissionView.Region.forOwner(0,world(name));
@@ -220,6 +226,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         this.tick = tick;
         chunkRecords.settle(data);
         host.beginTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
+        if(openedWorld!=null)openedWorld.flushPluginWeather();
         next.beforeTick(tick);
     }
 
@@ -505,6 +512,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         }
         if(host.hasRegionalMessages())host.regionalMessages(view(Set.of()),tick);
         if(openedWorld!=null){
+            openedWorld.flushPluginWeather();
+            var stateBatch=new ArrayList<CalciteV1CohortHost.StockNotice>();
             for(var notice:openedWorld.drainGuestStockStateNotices()){
                 var f=notice.fields();
                 var row=new LinkedHashMap<String,calcite.wire.NbtCodec.Tag>();
@@ -523,11 +532,13 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                         row.put(key,new calcite.wire.NbtCodec.StringTag(new String(f.get(key),java.nio.charset.StandardCharsets.UTF_8)));
                     event=81;
                 }else continue;
-                host.stockStateNotice(event,row,tick);
+                stateBatch.add(new CalciteV1CohortHost.StockNotice(event,row));
             }
+            host.stockStateNotices(stateBatch,tick);
             openedWorld.guestStockStateNotices(host.listensStockStateNotices());
         }
         host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
+        if(openedWorld!=null)openedWorld.flushPluginWeather();
         return next.continuePlaying(tick, players);
     }
 

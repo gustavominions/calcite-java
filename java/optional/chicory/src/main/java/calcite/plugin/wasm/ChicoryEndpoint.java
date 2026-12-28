@@ -177,6 +177,13 @@ public final class ChicoryEndpoint implements AutoCloseable {
     }
     /** Explicit local stock world-state extension. No other ABI1.23 functionality is linked. */
     public static CalciteV1PluginRuntime.Factory stockWorldStateModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes){
+        return stockWorldStateModule(manifest,bytes,false);
+    }
+    /** Explicit local raw-wall fallback, never inferred from a manifest or ordinary module. */
+    public static CalciteV1PluginRuntime.Factory stockWorldStateRawTimedModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes){
+        return stockWorldStateModule(manifest,bytes,true);
+    }
+    private static CalciteV1PluginRuntime.Factory stockWorldStateModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes,boolean rawTimed){
         Objects.requireNonNull(manifest);var module=Objects.requireNonNull(bytes).clone();
         if(module.length>GeneralWasmProfile.MAX_BYTES||manifest.abiMajor()!=1||manifest.abiMinor()<23||manifest.abiMinor()>26
                 ||!manifest.requested().contains("events"))throw new IllegalArgumentException("stock world-state profile requires native ABI1.23 and events");
@@ -188,7 +195,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
             if(bit==null||!List.of("events","world_write").contains(name))throw new IllegalArgumentException("outside stock world-state profile capabilities");
             mask|=1L<<bit;
         }final long requested=mask;
-        return ()->{var endpoint=new ChicoryEndpoint(manifest.id(),module,0,0,null,null,true,false,false,true);
+        return ()->{var endpoint=new ChicoryEndpoint(manifest.id(),module,0,0,null,null,true,rawTimed,false,true);
             endpoint.stockWorldStateRequestedGrants=requested;return new Backend(endpoint);};
     }
 

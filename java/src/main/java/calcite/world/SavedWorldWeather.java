@@ -64,8 +64,16 @@ public final class SavedWorldWeather {
      */
     public static Update plan(Optional<Named> global,Map<String,Named> borders,Banks next,
                               Optional<Banks> published)throws IOException {
-        if(published.isPresent()&&!published.orElseThrow().overrides().keySet().equals(next.overrides().keySet()))
-            throw new IOException("saved weather override ownership changed");
+        return plan(global,borders,next,published,java.util.Set.of());
+    }
+    static Update plan(Optional<Named> global,Map<String,Named> borders,Banks next,
+                       Optional<Banks> published,java.util.Set<String> authorized)throws IOException{
+        if(published.isPresent()){
+            var oldKeys=published.orElseThrow().overrides().keySet();
+            var owned=new java.util.HashSet<>(oldKeys);owned.addAll(authorized);
+            if(!owned.containsAll(next.overrides().keySet())||!next.overrides().keySet().containsAll(oldKeys))
+                throw new IOException("saved weather override ownership changed");
+        }
         var prior=published.orElse(null);
         var globalUpdate=Optional.<Named>empty();
         if(next.shared().dirty()&&(prior==null||prior.shared()!=next.shared()))
@@ -77,7 +85,7 @@ public final class SavedWorldWeather {
             if(!bank.dirty()||(prior!=null&&prior.overrides().get(dimension)==bank))continue;
             var border=borders.get(dimension);
             if(border==null)throw new IOException("missing saved border with weather override for "+dimension);
-            localUpdates.put(dimension,overrideDocument(border,bank));
+            localUpdates.put(dimension,overrideDocument(border,bank,authorized.contains(dimension)));
         }
         return new Update(globalUpdate,localUpdates);
     }
@@ -100,14 +108,15 @@ public final class SavedWorldWeather {
         return new Named(doc.name(),replace(replace(root,"data",payload),"DataVersion",version));
     }
 
-    private static Named overrideDocument(Named doc,Weather weather)throws IOException {
+    private static Named overrideDocument(Named doc,Weather weather,boolean authorized)throws IOException {
         var root=compound(doc.tag(),"world border root");
         // A weather write cannot claim to migrate the border or its clock and permission fields.
         if(version(root)!=MinecraftProtocol.DATA_VERSION)
             throw new IOException("saved border requires migration before writing its weather override");
         var border=compound(root.children().get("data"),"world border data");
-        var settings=compound(border.children().get(SETTINGS),"world border dimension settings");
-        if(!settings.children().containsKey("weather"))throw new IOException("missing original weather override");
+        var raw=border.children().get(SETTINGS);
+        var settings=raw==null&&authorized?new CompoundTag(Map.of()):compound(raw,"world border dimension settings");
+        if(!settings.children().containsKey("weather")&&!authorized)throw new IOException("missing original weather override");
         var old=settings.children().get("weather");
         var payload=old instanceof CompoundTag c?merge(c,pack(weather)):pack(weather);
         return new Named(doc.name(),replace(root,"data",replace(border,SETTINGS,replace(settings,"weather",payload))));

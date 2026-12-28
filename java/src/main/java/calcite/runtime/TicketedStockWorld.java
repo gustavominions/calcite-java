@@ -547,17 +547,29 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         itemSave=save;
     }
 
-    private void bindPrivateManagedItems(calcite.world.ManagedRuntimeLease lease)throws IOException{
+    private void bindPrivateManagedItems(SavedWorldStart save,calcite.world.ManagedRuntimeLease lease)throws IOException{
         check();if(items!=null||!lease.residentMode())throw new IOException("private managed resident owner unavailable");
         var bounds=bounds(spec);
         var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),bounds.minY(),bounds.maxY(),
                 null,()->false,()->false);
+        if(lease.ordinaryMode()){
+            physics.residentFluids(new ManagedResidentFluidReads(level,lease.generator().stockFluidFacts(),bounds.minY(),bounds.maxY()));
+            physics.growthBorder(border::bounds);
+        }
         var ids=new StockEntityIds();
         items=new LiveItemEntities(physics,lease.entityStore(),ids,java.util.UUID::randomUUID);
         // This is existing saved item lifecycle, not natural spawning or an
         // admitted player. Unknown/active resident families were refused by
         // the exact managed physical/journal owner before this binding.
         items.spawnRules(()->false,()->false);
+        if(lease.slimeMode()){
+            // Same current exclusive world's constructor seed owner used by
+            // the ordinary server. It is separate from generation seeds.
+            items.bindNativeSavedConstructorReservations(new StockConstructorReservations(save.stockConstructorSeeds(),System.currentTimeMillis()));
+            // An exclusively private world has no sound recipients; the real
+            // cube owner still advances its native body draws on every turn.
+            items.bindResidentIdleAmbient(sound->{});
+        }
         privateManagedItems=lease;
     }
 
@@ -571,7 +583,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private void flushItems()throws IOException {
         if(items==null)return;
         boolean[] started={false};
-        try{items.flushEntityRows((int)(System.currentTimeMillis()/1000),()->started[0]=true);}
+        try{
+            if(privateManagedItems!=null&&privateManagedItems.hostileMode())items.requirePrivateManagedRoots();
+            items.flushEntityRows((int)(System.currentTimeMillis()/1000),()->started[0]=true);
+        }
         catch(IOException|RuntimeException failure){
             if(privateManagedItems!=null){privateManagedItems.fence();throw failure;}
             if(started[0])throw itemSave.fenceStockEntityWrite(failure);
@@ -764,9 +779,29 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 // Actual local timeline and native owner bodies, not a
                 // fabricated listing or input event. The root remains paused.
                 try{
-                    world.level.settleBetweenTicks();world.timeline.advance(true,time->{});
+                    world.level.settleBetweenTicks();
+                    if(lease.hostileMode()){
+                        for(var center:lease.residentCenters()){
+                            world.items.activate(center);
+                            if(lease.slimeMode()){
+                                // Existing cube control requires real resident
+                                // absence in the full 3x3 receiver halo. The
+                                // exclusive ledger admits a sole physical cube;
+                                // activate only actual held FULL empty peers, no
+                                // new tickets or entity-level ticking authority.
+                                for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+                                    var at=new calcite.world.ChunkPos(center.x()+dx,center.z()+dz);
+                                    if(!world.level.fullResident(at))throw new IOException("private stock cube halo not held");
+                                    world.items.activate(at);
+                                }
+                            }
+                        }
+                        world.items.requirePrivateManagedRoots();
+                    }
+                    world.timeline.advance(true,time->{});
                     lease.acceptResidentClock(world.timeline.gameTime,world.timeline.clocks.effective(lease.generator().dimension()),world.timeline.advanceTime());
                     world.tickAt(true);
+                    if(lease.hostileMode())world.items.requirePrivateManagedRoots();
                     lease.acceptResidentBorder(world.border.settings());
                 }catch(IOException|RuntimeException failure){
                     // An incomplete owner turn cannot later be presented as
@@ -807,7 +842,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
                 child=new TicketedStockWorld(save,spec,privateTimeline,true,lease);
                 if(lease.residentMode()){
-                    child.bindPrivateManagedItems(lease);
+                    child.bindPrivateManagedItems(save,lease);
                     for(var center:lease.residentCenters())if(!child.level.holdPrivateManagedResident(center))
                         throw new IOException("managed forced resident holder refused");
                 }else if(!child.level.holdPregen(lease.center()))throw new IOException("managed PREGEN holder refused");

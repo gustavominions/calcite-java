@@ -722,7 +722,66 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private NativeResidentChunkReads.Plan residentReadPlan(){
         return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)));
     }
-    private boolean captureResidentReads,readAlive,readEntryGround,readTravel;
+    /** Native CAL-3225 short slime tick: the real flat generator, matching held
+     * 3x3 template and the accepted body witness are jointly required. Never
+     * turn a coincidental local slab of stone into a native flat cache receipt. */
+    @Override public boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean ground,StockSlimeAi.Turn turn){
+        if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
+                ||!grazingEdits.stablePassiveSupport()||level.hasRegisteredPlayers())return false;
+        var center=ChunkPos.containing(feet.x(),feet.z());
+        if(!level.dryFlatAround(center))return false;
+        float width=.52F*size,eyes=.325F*size;
+        double half=width/2F,speed=(double)(.2F+.1F*size);
+        var border=growthBorder.get();
+        if(border==null||!border.contains(new Aabb(feet.x()-half-4,feet.y(),feet.z()-half-4,
+                feet.x()+half+4,feet.y()+width,feet.z()+half+4)))return false;
+        int fy=floor(feet.y());
+        int max=(int)Math.ceil(feet.y()+width+Math.abs(velocity.y())+33);
+        if(feet.y()<=minY+2)return false;
+        double rx=half+Math.abs(velocity.x())+speed+1.000001,rz=half+Math.abs(velocity.z())+speed+1.000001;
+        int x0=floor(feet.x()-rx),x1=floor(feet.x()+rx),z0=floor(feet.z()-rz),z1=floor(feet.z()+rz);
+        if((x0>>4)<center.x()-1||(x1>>4)>center.x()+1||(z0>>4)<center.z()-1||(z1>>4)>center.z()+1)return false;
+        try{
+            var chunk=level.editable(center).orElseThrow().world();
+            int surf=fy;
+            while(surf>=fy-(ground?0:3)&&(chunk.stockUniformRow(surf)!=0||chunk.stockUniformRow(surf-1)<=0))surf--;
+            if(surf<fy-(ground?0:3)||ground&&feet.y()!=surf||!ground&&feet.y()+(Math.abs(velocity.y())<.003?0:velocity.y())<=surf+1e-6)return false;
+            double rise=Math.max(Math.max(velocity.y(),(double).42F),.5)+.1;
+            if(rise>=64||!chunk.stockAirRows(surf,(int)Math.ceil(feet.y()+width+rise)))return false;
+            String st=registry.commandText(chunk.stockUniformRow(surf-1));
+            if(!st.equals("minecraft:stone")&&!st.equals("minecraft:dirt")&&!st.equals("minecraft:bedrock")
+                    &&!st.equals("minecraft:grass_block[snowy=false]"))return false;
+        }catch(IOException ex){return false;}
+        var about=residentReadPlan();
+        for(int cz=z0>>4;cz<=z1>>4;cz++)for(int cx=x0>>4;cx<=x1>>4;cx++)about.peek(new BlockPos(cx*16,fy,cz*16));
+        // Top bounds are not part of native flat_about; its one-column
+        // lookup or all-held hit can still use the pre-existing fast lane.
+        if(max>=maxY)return level.acceptFlatSlimeReads(about,null);
+        var exact=residentReadPlan();
+        var from=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+width,feet.z()+half);
+        if(!baseBodyReads(exact,feet,width,width,eyes,true))return false;
+        exact.load(readBlock(feet,0));
+        var went=turn.wanted();
+        if(went.x()!=0||went.y()!=0||went.z()!=0)slimeAskBox(exact,from.sweep(went.x(),went.y(),went.z()));
+        var end=turn.at();
+        var to=new Aabb(end.x()-half,end.y(),end.z()-half,end.x()+half,end.y()+width,end.z()+half);
+        if(turn.ground())slimeAskBox(exact,new Aabb(to.minX(),to.minY()-1e-6,to.minZ(),to.maxX(),to.minY(),to.maxZ()));
+        var here=readBlock(end,0);exact.load(here);
+        var fallback=residentReadPlan();
+        var moved=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        ResidentFallContact.acceptedInsideReads(feet,width,width,went,moved,minY,maxY,fallback);
+        exact.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
+                floor(Math.max(from.maxX(),to.maxX())),floor(Math.max(from.maxZ(),to.maxZ())),fallback);
+        exact.load(here);
+        return level.acceptFlatSlimeReads(about,exact);
+    }
+    private static void slimeAskBox(NativeResidentChunkReads.Plan plan,Aabb a){
+        int y0=floor(a.minY()-1e-7)-1,y1=Math.max(y0+2,floor(a.maxY()+1e-7)+1);
+        plan.air(floor(a.minX()-1e-7)-1,y0,floor(a.minZ()-1e-7)-1,
+                floor(a.maxX()+1e-7)+1,y1,floor(a.maxZ()+1e-7)+1);
+    }
+
+    private boolean captureResidentReads,frozenResidentReads,readAlive,readEntryGround,readTravel;
     private NativeResidentChunkReads.Plan baseResidentReads,tracedResidentReads;
     private LiveItemEntities.Move tracedResidentMove;
     @Override public void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){
@@ -740,8 +799,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         captureResidentReads=true;readAlive=alive;readEntryGround=grounded;readTravel=travel;baseResidentReads=plan;
     }
+    @Override public void freezeNativeResidentReads(LiveItemEntities.Move accepted){
+        frozenResidentReads=captureResidentReads&&accepted==tracedResidentMove;
+        captureResidentReads=false;
+    }
     @Override public void discardNativeResidentReads(){
-        captureResidentReads=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
+        frozenResidentReads=false;captureResidentReads=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
     }
     private LiveItemEntities.Move tracedMove(LiveItemEntities.Move move,NativeResidentChunkReads.Plan plan){
         if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;}
@@ -820,7 +883,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public void acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
         var plan=baseResidentReads;
         var geometry=move==tracedResidentMove?tracedResidentReads:null;
-        boolean captured=captureResidentReads,alive=readAlive,grounded=readEntryGround,travel=readTravel;
+        boolean captured=captureResidentReads||frozenResidentReads,alive=readAlive,grounded=readEntryGround,travel=readTravel;
         discardNativeResidentReads();
         if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return;
         if(travel)plan.append(geometry);

@@ -114,6 +114,7 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
     }
 
     boolean stockMenuProfile(){return module.stockMenuProfile();}
+    boolean stockWorldStateProfile(){return module.stockWorldStateProfile();}
 
     public CalciteV1EndpointSession session() {
         if (Thread.currentThread() != owner || closed) throw new IllegalStateException("plugin session unavailable");

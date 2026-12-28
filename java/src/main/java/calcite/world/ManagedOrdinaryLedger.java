@@ -22,6 +22,8 @@ final class ManagedOrdinaryLedger {
     private Intent intent;
     private boolean begun;
     private final boolean borderMode;
+    private static final Set<String> HOSTILES=Set.of("minecraft:zombie","minecraft:blaze","minecraft:slime");
+    private static final Set<String> HOSTILE_FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","Health","NoAI","NoGravity","Invulnerable","PersistenceRequired","OnGround","Silent","LeftHanded","IsBaby","Fire","HurtTime","DeathTime","fall_distance","current_impulse_context_reset_grace_time");
     private static final Set<String> ANIMALS=Set.of("minecraft:cow","minecraft:pig","minecraft:sheep","minecraft:mooshroom","minecraft:chicken");
     static String label(ChunkPos at){return at.x()+","+at.z();}
     static String digest(byte[] raw){return raw==null?"-":SavedWorldWritePlan.digest(raw);}
@@ -40,6 +42,19 @@ final class ManagedOrdinaryLedger {
         double result=((DoubleTag)v.elements().get(index)).value();
         if(!Double.isFinite(result))throw new IOException("nonfinite ordinary resident vector");return result;
     }
+    private static boolean plainBoolean(Tag tag){return tag==null||tag instanceof ByteTag b&&(b.value()==0||b.value()==1);}
+    private static boolean zero(Tag tag){return tag==null||ChunkSidecarNbt.number(tag)!=null&&ChunkSidecarNbt.number(tag).doubleValue()==0;}
+    private static void plainHostile(Map<String,Tag> f)throws IOException{
+        if(!HOSTILE_FIELDS.containsAll(f.keySet())||!new ByteTag((byte)1).equals(f.get("NoAI"))||!new ByteTag((byte)1).equals(f.get("Invulnerable"))||
+                !(f.get("Health") instanceof FloatTag health)||!Float.isFinite(health.value())||health.value()<=0||health.value()>20||
+                !(f.get("Motion") instanceof ListTag)||!(f.get("Rotation") instanceof ListTag rot&&rot.elementType()==5&&rot.elements().size()==2&&
+                    rot.elements().stream().allMatch(t->t instanceof FloatTag a&&Float.isFinite(a.value()))))
+            throw new IOException("unsupported ordinary managed hostile body");
+        for(String key:List.of("NoGravity","PersistenceRequired","OnGround","Silent","LeftHanded"))if(!plainBoolean(f.get(key)))
+            throw new IOException("invalid ordinary managed hostile flag");
+        for(String key:List.of("IsBaby","Fire","HurtTime","DeathTime","fall_distance","current_impulse_context_reset_grace_time"))if(!zero(f.get(key)))
+            throw new IOException("unsupported ordinary managed hostile active effect");
+    }
     private static List<CompoundTag> rows(ChunkPos at,byte[] raw)throws IOException{
         var tag=NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS).tag();
         if(!(tag instanceof CompoundTag root))throw new IOException("invalid resident document");
@@ -52,42 +67,59 @@ final class ManagedOrdinaryLedger {
         return data.entities();
     }
     /** Known body types routed through the existing ordinary owner. Gravity,
-     * position, velocity, merge/delete and ordinary passive goals may change.
+     * position, velocity, merge/delete and already-owned isolated stock goals may change.
      * No riders, player ownership, hostile attacks, breeding or block edits. */
-    private static void validateRoster(Map<ChunkPos,byte[]> images)throws IOException{
-        var uuids=new HashSet<String>();int count=0;
-        for(var entry:images.entrySet())for(var row:rows(entry.getKey(),entry.getValue())){
-            var f=row.children();
-            if(++count>64||!(f.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4||
-                    !uuids.add(Arrays.toString(uuid.value()))||!(f.get("id") instanceof StringTag type)
-                    ||f.containsKey("Passengers")||f.containsKey("Vehicle")||f.containsKey("Owner")||f.containsKey("Thrower"))
-                throw new IOException("unsupported or duplicate ordinary managed resident");
-            if(!(f.get("Pos") instanceof ListTag pos))throw new IOException("ordinary resident missing position");
-            double x=coordinate(pos,0),y=coordinate(pos,1),z=coordinate(pos,2);
-            if(!ChunkPos.containing(x,z).equals(entry.getKey())||y<0||y>=256)
-                throw new IOException("ordinary resident outside its owned column");
-            if(f.get("Motion") instanceof ListTag motion){
-                for(int i=0;i<3;i++)if(Math.abs(coordinate(motion,i))>4)throw new IOException("ordinary resident velocity outside bounded cut");
-            }else if(f.containsKey("Motion"))throw new IOException("invalid resident motion");
-            var kind=type.value();
-            if(kind.equals("minecraft:item")){
-                if(!(f.get("Item") instanceof CompoundTag item))throw new IOException("ordinary item missing stack");
-                var stack=StockItemData.fromSavedPlay(item);
-                if(stack.status()!=StockItemData.Read.DecodedStatus.OK||stack.stack()==null)throw new IOException("unknown ordinary item");
-                int age=number(f.get("Age"),0),pickup=number(f.get("PickupDelay"),0);
-                if(age<-32768||age>=6000||pickup<0||pickup>32767)throw new IOException("invalid ordinary item age/delay");
-            }else if(kind.equals("minecraft:experience_orb")){
-                if(number(f.get("Value"),0)<=0||number(f.get("Count"),1)<=0||number(f.get("Age"),0)>=6000)
-                    throw new IOException("invalid ordinary orb");
-            }else if(ANIMALS.contains(kind)){
-                var health=ChunkSidecarNbt.number(f.get("Health"));
-                if(health!=null&&(!Double.isFinite(health.doubleValue())||health.doubleValue()<=0)||
-                        number(f.get("InLove"),0)!=0||number(f.get("DeathTime"),0)!=0||f.containsKey("Brain")||
-                        f.containsKey("active_effects")||f.containsKey("equipment")||
-                        kind.equals("minecraft:chicken")&&number(f.get("EggLayTime"),0)<120)
-                    throw new IOException("ordinary managed animal has unsupported active lifecycle");
-            }else throw new IOException("unsupported ordinary managed resident "+kind);
+    record Families(boolean hostiles,boolean slime){}
+    private static Families validateRoster(Map<ChunkPos,byte[]> images)throws IOException{
+        var uuids=new HashSet<String>();int count=0,mobs=0,slimes=0;boolean hostiles=false;
+        for(var entry:images.entrySet()){
+            var bodies=rows(entry.getKey(),entry.getValue());
+            for(var row:bodies){
+                var f=row.children();
+                if(++count>64||!(f.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4||
+                        !uuids.add(Arrays.toString(uuid.value()))||!(f.get("id") instanceof StringTag type)
+                        ||f.containsKey("Passengers")||f.containsKey("Vehicle")||f.containsKey("Owner")||f.containsKey("Thrower"))
+                    throw new IOException("unsupported or duplicate ordinary managed resident");
+                if(!(f.get("Pos") instanceof ListTag pos))throw new IOException("ordinary resident missing position");
+                double x=coordinate(pos,0),y=coordinate(pos,1),z=coordinate(pos,2);
+                if(!ChunkPos.containing(x,z).equals(entry.getKey())||y<0||y>=256)
+                    throw new IOException("ordinary resident outside its owned column");
+                if(f.get("Motion") instanceof ListTag motion){
+                    for(int i=0;i<3;i++)if(Math.abs(coordinate(motion,i))>4)throw new IOException("ordinary resident velocity outside bounded cut");
+                }else if(f.containsKey("Motion"))throw new IOException("invalid resident motion");
+                var kind=type.value();
+                if(kind.equals("minecraft:item")){
+                    if(!(f.get("Item") instanceof CompoundTag item))throw new IOException("ordinary item missing stack");
+                    var stack=StockItemData.fromSavedPlay(item);
+                    if(stack.status()!=StockItemData.Read.DecodedStatus.OK||stack.stack()==null)throw new IOException("unknown ordinary item");
+                    int age=number(f.get("Age"),0),pickup=number(f.get("PickupDelay"),0);
+                    if(age<-32768||age>=6000||pickup<0||pickup>32767)throw new IOException("invalid ordinary item age/delay");
+                }else if(kind.equals("minecraft:experience_orb")){
+                    if(number(f.get("Value"),0)<=0||number(f.get("Count"),1)<=0||number(f.get("Age"),0)>=6000)
+                        throw new IOException("invalid ordinary orb");
+                }else if(HOSTILES.contains(kind)){
+                    mobs++;hostiles=true;
+                    if(kind.equals("minecraft:slime")){
+                        slimes++;
+                        // Same native cube admission (actual dry geometry is
+                        // checked later by the held resident owner). The current
+                        // invulnerable single-cube control must stay isolated.
+                        if(!calcite.runtime.LiveItemEntities.managedStockSlime(row)||bodies.size()!=1)
+                            throw new IOException("unsupported managed isolated stock cube");
+                    }else plainHostile(f);
+                }else if(ANIMALS.contains(kind)){
+                    mobs++;
+                    var health=ChunkSidecarNbt.number(f.get("Health"));
+                    if(health!=null&&(!Double.isFinite(health.doubleValue())||health.doubleValue()<=0)||
+                            number(f.get("InLove"),0)!=0||number(f.get("DeathTime"),0)!=0||f.containsKey("Brain")||
+                            f.containsKey("active_effects")||f.containsKey("equipment")||
+                            kind.equals("minecraft:chicken")&&number(f.get("EggLayTime"),0)<120)
+                        throw new IOException("ordinary managed animal has unsupported active lifecycle");
+                }else throw new IOException("unsupported ordinary managed resident "+kind);
+            }
         }
+        if(slimes>0&&(slimes!=1||mobs!=1||count!=1))throw new IOException("managed stock cube requires isolated resident owner");
+        return new Families(hostiles,slimes!=0);
     }
     static ManagedOrdinaryLedger open(Path receipt,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean known,boolean borderMode)throws IOException{
         Path current=receipt.resolveSibling(receipt.getFileName()+".ordinary"),pending=current.resolveSibling(current.getFileName()+".pending");
@@ -117,6 +149,7 @@ final class ManagedOrdinaryLedger {
     private Map<ChunkPos,byte[]> entityImages()throws IOException{
         var images=ManagedRuntimeLease.physicalRows(entities,center,allowed);validateRoster(images);return images;
     }
+    Families families()throws IOException{return validateRoster(ManagedRuntimeLease.physicalRows(entities,center,allowed));}
     private Map<String,String> state(Map<ChunkPos,byte[]> images,byte[] clockImage)throws IOException{
         if(clockImage!=null)ManagedResidentBank.local(clockImage);
         var state=new TreeMap<String,String>();for(var at:allowed)state.put(label(at),digest(images.get(at)));

@@ -24,6 +24,8 @@ public final class WorldChunk {
     private final BitStorage[] heights;
     private final int minY,maxY,bottomSection;
     private long nonEmptyMask;
+    private WorldChunk checkedFlatGround;
+    private boolean checkedFlatMatch;
     private final ChunkProperties properties;
     private final int initialBiome;
 
@@ -70,6 +72,17 @@ public final class WorldChunk {
         return true;
     }
 
+    /** The immutable configured flat template, not a guessed local floor. */
+    boolean matchesFlatBlocks(WorldChunk template){
+        if(checkedFlatGround==template)return checkedFlatMatch;
+        boolean same=properties==template.properties&&minY==template.minY&&maxY==template.maxY;
+        for(int i=0;same&&i<sections.length;i++){
+            if(sections[i].fluid!=0||template.sections[i].fluid!=0){same=false;break;}
+            for(int y=0;y<16&&same;y++)same=stockUniformRow(minY+i*16+y)==template.stockUniformRow(minY+i*16+y);
+        }
+        checkedFlatGround=template;checkedFlatMatch=same;return same;
+    }
+
     /** Worker read cut of the occupied block palettes, with no mutable chunk,
      * biome, heightmap or section-cache reference. Owned by one admission wave. */
     static final class SkySourceCut {
@@ -113,6 +126,7 @@ public final class WorldChunk {
         if(s.nonEmpty==0 && properties.air(state)) return -1;
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
+        checkedFlatGround=null;
         s.forgetUniformRow(y&15);
         boolean wasEmpty=s.nonEmpty==0;
         s.count(old,-1); s.count(state,1);
@@ -271,6 +285,7 @@ public final class WorldChunk {
             target.biomes = biomes;
         }
         if (blocks != null) target.blocks = blocks;
+        checkedFlatGround=null;
         target.groups=null;
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
@@ -481,6 +496,7 @@ public final class WorldChunk {
     }
 
     public void recount() {
+        checkedFlatGround=null;
         for(int i=0;i<sections.length;i++) {
             Section s=sections[i];
             s.groups=null;

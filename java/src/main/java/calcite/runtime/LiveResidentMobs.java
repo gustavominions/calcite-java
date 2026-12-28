@@ -2067,10 +2067,25 @@ final class LiveResidentMobs {
         return highX-lowX<=1&&highZ-lowZ<=1;
     }
     private boolean tickActiveSlime(Mob m,LiveItemEntities owner,boolean dying){
+        // A normal body still has a FULL read owner when the native
+        // flat-to-ask shortcut is refused. Capture the actual geometry once,
+        // then accept only the source-selected trace after the body commits.
+        boolean nativeReads=!dying&&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty();
+        if(nativeReads)world.beginNativeResidentReads(m.pos,m.slime.width(),m.slime.width(),m.slime.eyes(),true,m.ground,true);
         var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
                 m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
                 id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying);
-        if(turn==null)return false;
+        if(turn==null){if(nativeReads)world.discardNativeResidentReads();return false;}
+        boolean fast=false;
+        if(nativeReads&&turn.fastReadEligible()&&!m.noGravity&&m.hurtTime==0&&m.damageCooldown==0&&m.fireTicks<=0&&m.playerMemory==0
+                &&m.lastLivingAttacker==null&&m.lastPlayer==null&&m.target==null
+                &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty())
+            fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.ground,turn);
+        if(nativeReads){
+            if(fast)world.discardNativeResidentReads();
+            else world.acceptNativeResidentReads(turn.bodyMove(),m.pos,m.slime.width(),m.slime.width(),turn.wanted(),
+                    new Vec3(turn.at().x()-m.pos.x(),turn.at().y()-m.pos.y(),turn.at().z()-m.pos.z()));
+        }
         if(turn.jump()!=null)ambientSounds.accept(turn.jump());
         if(!dying)m.noAction++;
         m.target=turn.target();m.yaw=turn.yaw();if(!dying)m.pitch=0;

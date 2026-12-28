@@ -203,6 +203,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     }
     void freezeTrustedBlockDescriptors(){idle();registries.freezeBlockDescriptors();}
     CalciteV1Registry.BlockSnapshot trustedBlockSnapshot(){idle();return registries.stagedBlockSnapshot();}
+    CalciteV1Registry.BlockEpoch trustedBlockEpoch(){idle();return registries.frozenBlockEpoch();}
 
     /** Order candidates by their declared dependencies and isolate each failed load. */
     public LoadReport loadAll(List<Candidate> candidates) {
@@ -362,7 +363,11 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     public void revoke(String id, int capability) {
         idle();
         Plugin p = plugins.get(id);
-        if (p != null && capability >= 0 && capability < 64) p.granted &= ~(1L << capability);
+        if(p!=null&&capability>=0&&capability<64){
+            long bit=1L<<capability;boolean had=(p.granted&bit)!=0;p.granted&=~bit;
+            if(had&&(capability==CalciteV1Catalog.CAPABILITIES.get("registries")||capability==CalciteV1Catalog.CAPABILITIES.get("modded_clients")))
+                registries.invalidateBlockOwner(id);
+        }
     }
 
     public void forgetPlayer(java.util.UUID player) { idle(); data.forgetPlayer(player); }
@@ -383,6 +388,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     private void disable(Plugin p) {
         if (!p.enabled) return;
         p.enabled = false;
+        registries.invalidateBlockOwner(p.id());
         customEvents = customEvents.forReload(p.id());
         permissions.forgetPlugin(p.id());
         tasks.forgetPlugin(p.id());
@@ -437,7 +443,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
 
     @Override public void close() throws IOException {
         if (closed) return;
-        idle();
+        idle();registries.requireUnclaimedBlockEpoch();
         var order = new ArrayList<>(plugins.keySet());
         Collections.reverse(order);
         for (String id : order) if (plugins.containsKey(id)) unload(id, false);

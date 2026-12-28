@@ -170,7 +170,9 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Only the actual admitted stock living turn opens and commits this
          * private read cut. Other movement/geometry calls own no requests. */
+        default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean grounded,StockSlimeAi.Turn move){return false;}
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
+        default void freezeNativeResidentReads(Move accepted){}
         default void discardNativeResidentReads(){}
         default void acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){}
         /** Witness only a dry, collision-free ordinary vertical travel. */
@@ -996,6 +998,19 @@ public final class LiveItemEntities {
         check();if(!(rawIds instanceof StockEntityIds allocator)||constructorReservations!=null)throw new IllegalStateException("no compatible regional reserver for shared entity IDs");
         if(bodySeedCounter!=null&&bodySeedCounter!=seeds)throw new IllegalArgumentException("regional seeds must share the level entity source");
         return draws.begin(active,allocator,seeds,now);
+    }
+    /** Read-only validation of the existing stock cube owner for a private
+     * local save. No new registry, spawn or guest authority is granted. */
+    public static boolean managedStockSlime(CompoundTag row){
+        var f=row.children();var slime=StockSavedSlime.read(f);
+        return new StringTag(StockSavedSlime.ID).equals(f.get("id"))&&slime!=null&&StockSavedSlime.flag(f,"Invulnerable")&&
+                !f.containsKey("last_hurt_by_mob")&&!f.containsKey("last_hurt_by_player");
+    }
+    /** An ordinary private admission must be positively loaded, never an
+     * opaque sidecar returned when a geometry or body owner declines. */
+    void requirePrivateManagedRoots()throws IOException{
+        check();for(var column:columns.values())if(!column.untouched.isEmpty())
+            throw new IOException("private managed ordinary body not admitted by its actual stock owner");
     }
     /** Load a held entity section. Unsupported records remain in the sidecar unchanged. */
     public void activate(ChunkPos pos) throws IOException {

@@ -140,6 +140,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public long seed() { return seed; }
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
+    /** Same pinned state-fact asset as this actual generation owner. */
+    public StockFluidFacts stockFluidFacts()throws IOException{return StockFluidFacts.open(facts);}
+    public boolean matchesDryFlatGround(WorldChunk chunk){return ground!=null&&ground.matchesDryBlocks(chunk);}
     /** First exact regional animal lane: stock noise Overworld, modern region RNG, no ceiling. */
     public boolean stockInitialFarmGeneration() {
         return kind==Kind.NOISE&&sky&&"minecraft:overworld".equals(dimensionType)&&!surfaces.readSettings(noise).legacy();

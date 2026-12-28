@@ -1,11 +1,13 @@
 """Build native active split, immobile travel and pair-push kernel from source.
 Usage: python saved_slime_active_split_trace.py /path/to/upstream /path/to/calx /tmp/empty-work
 The probe stores no represented entity or terrain outside the stated level plane.
-Pass --group-seams for ordered active groups across held flat chunk corners."""
+Pass --group-seams for ordered active groups across held flat chunk corners;
+--group-seams-high repeats at surface 288 to cross the native cold top guard."""
 import pathlib, sys, subprocess
 src=pathlib.Path(sys.argv[1]).resolve()/'src'
 work=pathlib.Path(sys.argv[3]).resolve()
-group_seams='--group-seams' in sys.argv[4:]
+group_high='--group-seams-high' in sys.argv[4:]
+group_seams=group_high or '--group-seams' in sys.argv[4:]
 work.mkdir(parents=True,exist_ok=True)
 (work/'src').mkdir(exist_ok=True)
 for module in ['math','java','random']:
@@ -209,5 +211,7 @@ pub fn main(){
  }
 }
 """
+if group_high:
+    c=c.replace('y: f64=64.0','y: f64=288.0').replace('yo: f64=64.0','yo: f64=288.0').replace('fast_slime_travel(64,','fast_slime_travel(288,')
 (work/'src/probe.calx').write_text(c)
 subprocess.run([sys.argv[2],'run','src/probe.calx'],cwd=work,check=True)

@@ -55,6 +55,15 @@ public final class StockScalarSuggestions {
             PlayCommandSuggestions.Request request,int permission,
             Supplier<List<String>> dimensions,Supplier<Set<String>> clocks,
             Supplier<Set<String>> itemTags,Predicate<String> booleanRule,Function<String,Set<Integer>> enchantmentTags) {
+        return suggestions(request,permission,dimensions,clocks,itemTags,booleanRule,enchantmentTags,java.util.Map::of);
+    }
+    public static java.util.Map<String,List<String>> completionBlockTags(calcite.wire.PinnedVanillaRegistrySnapshot registry){
+        return StockBlockPredicateSuggestions.tags(registry);
+    }
+    public static Optional<PlayCommandSuggestions.Response> suggestions(
+            PlayCommandSuggestions.Request request,int permission,Supplier<List<String>> dimensions,Supplier<Set<String>> clocks,
+            Supplier<Set<String>> itemTags,Predicate<String> booleanRule,Function<String,Set<Integer>> enchantmentTags,
+            Supplier<java.util.Map<String,List<String>>> blockTags){
         if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command();
         String text=command.startsWith("/")?command.substring(1):command;
@@ -62,7 +71,7 @@ public final class StockScalarSuggestions {
         if(!(text.startsWith("gamemode ")||text.startsWith("execute ")
                 ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")
                 ||text.startsWith("setblock ")||text.startsWith("fill ")||text.startsWith("clone ")||text.startsWith("give ")
-                ||text.startsWith("item ")||text.startsWith("clear ")||text.startsWith("particle ")
+                ||text.startsWith("item ")||text.startsWith("clear ")||text.startsWith("particle ")||text.startsWith("loot ")
                 ||text.startsWith("gamerule ")))return Optional.empty();
 
         CommandParser.CompletionCursor at;
@@ -122,7 +131,7 @@ public final class StockScalarSuggestions {
                 var slots=StockSlotSuggestions.suggestions(request,at,tail);
                 if(slots.isPresent())return slots;
                 var target=StockTargetSuggestions.suggestions(request,at,tail,itemTags,booleanRule,enchantmentTags);
-                return target.isPresent()?target:StockMaterialSuggestions.suggestions(request,at,tail);
+                return target.isPresent()?target:StockMaterialSuggestions.suggestions(request,at,tail,blockTags);
             }
         }
         int start=Math.min(at.start(),command.length());
@@ -150,6 +159,18 @@ public final class StockScalarSuggestions {
         if(match==Match.COLOR)for(String literal:List.of("hex","reset"))
             if(!literal.equals(given)&&literal.startsWith(typed))found.add(literal);
         return Optional.of(StockSuggestionOrder.response(request,start,found));
+    }
+
+    /** Native TimeArgument's independent generic child, including its own range. */
+    public static StockSuggestionOrder.Suggestions timeUnits(PlayCommandSuggestions.Request request,int start){
+        var reader=new CommandReader(request.command(),start);
+        try{reader.number("float");}
+        catch(CommandReader.Syntax invalid){return new StockSuggestionOrder.Suggestions(0,0,List.of());}
+        int at=reader.at;
+        String typed=request.command().substring(at);
+        return StockSuggestionOrder.create(request.command(),UNITS.stream()
+                .filter(v->!v.equals(typed)&&StockSuggestionMatches.part(typed.toLowerCase(Locale.ROOT),v))
+                .map(v->StockSuggestionOrder.Choice.text(at,request.command().length(),v)).toList());
     }
 
     private static PlayCommandSuggestions.Response empty(PlayCommandSuggestions.Request request) {

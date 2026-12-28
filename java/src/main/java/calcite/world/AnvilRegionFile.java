@@ -64,6 +64,10 @@ public final class AnvilRegionFile implements AutoCloseable {
         return new AnvilRegionFile(regionDirectory, rx, rz, false, Mode.READ_ONLY, null);
     }
 
+    /** Existing durable region under an exclusive physical world owner. */
+    static AnvilRegionFile openExistingDurable(Path directory,int rx,int rz)throws IOException{
+        return new AnvilRegionFile(directory,rx,rz,true,Mode.EXISTING,null);
+    }
     /** Never open a file that appeared after replay preflight, or recreate one that disappeared. */
     static AnvilRegionFile openForReplay(Path directory, int rx, int rz, boolean missing) throws IOException {
         return new AnvilRegionFile(directory, rx, rz, true, missing ? Mode.CREATE_NEW : Mode.EXISTING, null);

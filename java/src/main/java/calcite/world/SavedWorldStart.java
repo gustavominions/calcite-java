@@ -70,6 +70,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private final calcite.runtime.RegionCounters.Seeds playerEntitySeeds=new calcite.runtime.RegionCounters.Seeds(null,0);
     private final boolean poseContinuity,editableContinuity;
     private volatile boolean ticketedBootstrap;
+    private boolean declaredRegistryPresent,ordinaryRegistryUsed;
+    private DeclaredBlockStorage declaredBlockStorage;
     // Separate from the world I/O monitor: an occupied UUID can be refused even while a write blocks.
     private final Map<UUID,PlayerSession> playerSessions=new HashMap<>();
     // Same small reservation monitor, never the filesystem monitor. The lists
@@ -300,7 +302,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Permit validated entity and block-entity data when the ticketed world owns their activation. */
     public synchronized void enableTicketedBootstrap() {
         active();
-        if(lock.isShared()||!poseContinuity||editableContinuity||ticketedBootstrap)
+        if(declaredRegistryPresent||declaredBlockStorage!=null||lock.isShared()||!poseContinuity||editableContinuity||ticketedBootstrap)
             throw new IllegalStateException("ticketed bootstrap requires a fresh exclusive player lease");
         ticketedBootstrap=true;
     }
@@ -457,6 +459,9 @@ public final class SavedWorldStart implements AutoCloseable {
             catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
             if(held==null)throw new IOException("world session.lock is already held");
             StorageProviderPin.requireAnvil(root);
+            boolean declaredMarker=DeclaredBlockStorage.markerPresent(root);
+            if(declaredMarker&&(poseContinuity||editableContinuity||preflight||setup!=null||stockStartup))
+                throw new IOException("declared-block world requires its explicit frozen physical registry owner");
             if(!preflight)markExclusiveLock(lockPath,channel,created);
             if(stockStartup&&setup==null&&!preflight&&Files.notExists(root.resolve("level.dat"),NOFOLLOW_LINKS)
                     &&Files.exists(root.resolve("level.dat_old"),NOFOLLOW_LINKS)){
@@ -498,7 +503,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(raw instanceof CompoundTag doc&&doc.children().get("Data") instanceof CompoundTag data)
                     currentBefore=LevelData.dataVersion(data)==MinecraftProtocol.DATA_VERSION;
             }
-            WorldMetadataMigration.open(root,preflight);
+            WorldMetadataMigration.open(root,preflight||declaredMarker);
             var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,stockStartup);
             if(reopenedFirstLevel&&currentBefore&&world.level.initialized()){
                 world.firstLevel=world.new FirstLevelOwner(WorldTimeFiles.prepareFirstLevel(root,world.level,lastPlayed),deferred);
@@ -613,6 +618,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private SavedWorldStart(Path root,FileChannel lockFile,FileLock lock,boolean poseContinuity,boolean editableContinuity,
                             boolean stockStartup,LevelData priorLevel)throws IOException {
         this.root=root;this.lockFile=lockFile;this.lock=lock;this.poseContinuity=poseContinuity;this.editableContinuity=editableContinuity;
+        declaredRegistryPresent=DeclaredBlockStorage.markerPresent(root);
         level=priorLevel==null?LevelDatFile.readCurrent(root):priorLevel;
         if(!level.initialized()&&!stockStartup)throw new IOException("world is not initialized");
         if(level.features()!=LevelData.VANILLA_FEATURES)
@@ -1088,8 +1094,8 @@ public final class SavedWorldStart implements AutoCloseable {
 
     public ServerDataPacks dataPacks(){return dataPacks;}
     /** The same registry view must be used for configuration, join and dimension transfers. */
-    public PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
-        active();
+    public synchronized PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
+        active();requireOrdinaryRegistry();ordinaryRegistryUsed=true;
         if(!dataPacks.hasWorldChanges())return base;
         var entries=new LinkedHashMap<>(ServerRegistryEntries.load(dataPacks,base));
         var dimensions=dimensionTypes.networkEntries();
@@ -1099,7 +1105,8 @@ public final class SavedWorldStart implements AutoCloseable {
         return bound;
     }
 
-    private SavedChunkFeed chunkFeed(Path region, Realm realm,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
+    private synchronized SavedChunkFeed chunkFeed(Path region, Realm realm,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
+        requireOrdinaryRegistry();ordinaryRegistryUsed=true;
         var vanilla=VanillaWorldRegistries.v26_4_1();
         var biomes=biomeBindings;
         if(biomes==null) {
@@ -1117,6 +1124,36 @@ public final class SavedWorldStart implements AutoCloseable {
                 .children().get("seed"),true);
     }
 
+    /** Bind an exact frozen descriptor epoch before any ordinary terrain,
+     * player or registry admission. This is a physical cold owner, not a live
+     * simulation or client-remapping capability. */
+    public synchronized DeclaredBlockStorage openDeclaredBlockStorage(calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        active();requireUnfencedSave();
+        if(!level.initialized()||lock.isShared()||poseContinuity||editableContinuity||ticketedBootstrap||ordinaryRegistryUsed
+                ||declaredBlockStorage!=null||!stockStorageOpened.isEmpty()||voidFrontier!=null||managedProviderQueue!=null||managedRuntime!=null
+                ||rescue!=null||stockClockSave!=null||!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()
+                ||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
+            throw new IOException("declared-block storage requires the fresh exclusive cold stock world");
+        var realm=realm(OVERWORLD).orElseThrow(()->new IOException("declared-block storage requires the stock Overworld"));
+        if(!realm.type().equals(OVERWORLD))throw new IOException("unsupported declared-block dimension type");
+        var region=directory(dimensionPath(OVERWORLD)+"/region",true);
+        var claimed=Objects.requireNonNull(epoch).claim();boolean accepted=false;
+        try{
+            var storage=new DeclaredBlockStorage(this,claimed,root,region,realm.bounds());
+            declaredBlockStorage=storage;declaredRegistryPresent=true;accepted=true;return storage;
+        }finally{if(!accepted){claimed.close();declaredRegistryPresent=DeclaredBlockStorage.markerPresent(root);}}
+    }
+    synchronized void checkDeclaredStorage(DeclaredBlockStorage storage)throws IOException{
+        active();requireUnfencedSave();
+        if(declaredBlockStorage!=storage||!declaredRegistryPresent||lock.isShared())throw new IOException("foreign declared-block storage owner");
+    }
+    synchronized SaveWriteUncertain declaredTerrainUncertain(DeclaredBlockStorage storage,Throwable failure){
+        if(declaredBlockStorage!=storage)throw new IllegalStateException("foreign declared-block storage owner");
+        var fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);uncertainSave=fence;return fence;
+    }
+    private void requireOrdinaryRegistry()throws IOException{
+        if(declaredRegistryPresent||declaredBlockStorage!=null)throw new IOException("declared-block world is fenced from ordinary stock terrain and players");
+    }
     /** Opt in to one owner-bound frontier on a locked, stock Void save; no listener or generation yet. */
     public synchronized VoidChunkFrontier openVoidFrontier(VoidChunkGeneration generation)throws IOException{
         active();
@@ -3191,6 +3228,15 @@ public final class SavedWorldStart implements AutoCloseable {
                 authorizedClocks.add(dimension);
             }
         }
+        private final Set<String> authorizedWeather=new HashSet<>();
+        public void authorizeWeatherOverride(String dimension)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(used||!sources.borders().containsKey(dimension)||!weatherStart.weathered().contains(dimension))
+                    throw new IOException("unknown, weatherless or retired local weather owner");
+                authorizedWeather.add(dimension);
+            }
+        }
         private final StockWeatherStart weatherStart;
         private WorldTimeFiles.StockSources sources;
         private String persistedDifficulty;
@@ -3248,8 +3294,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
                 if(!ownedClocks.equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
-                if(weather!=null&&!weatherStart.overrides().keySet().equals(weather.overrides().keySet()))
-                    throw new IOException("stock weather override ownership changed");
+                if(weather!=null){
+                    var ownedWeather=new HashSet<>(weatherStart.overrides().keySet());ownedWeather.addAll(authorizedWeather);
+                    if(!ownedWeather.containsAll(weather.overrides().keySet())||!weather.overrides().keySet().containsAll(weatherStart.overrides().keySet()))
+                        throw new IOException("stock weather override ownership changed");
+                }
                 if(borders!=null&&!sources.borders().keySet().equals(borders.keySet()))
                     throw new IOException("stock border ownership changed");
                 if(drained)used=true;
@@ -3259,7 +3308,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 var capturedBorders=borders==null?null:Map.copyOf(borders);
                 long savedTick=capturedRescueTick();
                 var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed);
+                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather));
                 try{
                     RescueJournalRotation.MetadataBase[] base={null};
                     plan.seal(ignored->{
@@ -5534,7 +5583,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(journalFailed!=null)throw new IOException("saved world is fenced after a failed rescue journal write",journalFailed);
     }
     private void requireKnownSave()throws IOException{
-        requireUnfencedSave();
+        requireOrdinaryRegistry();requireUnfencedSave();
         if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
     }
 
@@ -5610,6 +5659,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
         if(managedRuntime!=null)throw new IOException("private managed runtime must drain and close before saved world lease");
+        if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();
             var firstFailure=drainFirstLevel();

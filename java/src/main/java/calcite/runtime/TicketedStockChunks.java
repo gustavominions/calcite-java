@@ -1078,6 +1078,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return (int)Math.clamp((long)count*2,1,128);
     }
 
+    boolean dryFlatAround(ChunkPos center){
+        check();
+        if(!(generate instanceof StockWorldGeneration stock)||!permitsOrdinaryResidentReads())return false;
+        try{
+            for(int z=center.z()-1;z<=center.z()+1;z++)for(int x=center.x()-1;x<=center.x()+1;x++){
+                var at=new ChunkPos(x,z);var held=editable(at);
+                if(readyOrder(at)==0||held.isEmpty()||!stock.matchesDryFlatGround(held.orElseThrow().world()))return false;
+            }
+        }catch(IOException ex){return false;}
+        return true;
+    }
     boolean permitsOrdinaryResidentReads(){check();return !stopping&&stockReadyTape==null;}
     boolean readyForTicketExpiry(ChunkPos position){
         check();

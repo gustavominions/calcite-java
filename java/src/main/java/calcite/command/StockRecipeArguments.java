@@ -29,19 +29,23 @@ public final class StockRecipeArguments {
         if(permission<2||permission>4)return java.util.Optional.empty();
         String command=request.command();
         if(command.length()>4096)return java.util.Optional.empty();
-        int offset=command.startsWith("/")?1:0;
-        if(!command.startsWith("recipe give ",offset)&&!command.startsWith("recipe take ",offset))
-            return java.util.Optional.empty();
-        var reader=new CommandReader(command,offset+12);
+        String text=command.startsWith("/")?command.substring(1):command;
+        if(!text.startsWith("recipe ")&&!text.startsWith("execute "))return java.util.Optional.empty();
         try {
-            CommandSelectors.check(reader,Grammar.VALUE.entities,true,false,true);
-            if(!reader.more()||reader.peek()!=' ')return java.util.Optional.empty();
-            int start=++reader.at;
+            var at=CommandParser.completionCursor(command,permission,StockGiveArguments::completionSnapshotNames);
+            var path=at.path();int offset=0;
+            while(offset<path.size()&&StockCommandTree.supportedExecuteNode(path.get(offset)))offset++;
+            var tail=path.subList(offset,path.size());
+            if(!(tail.equals(java.util.List.of(2025,2026,2027))||tail.equals(java.util.List.of(2025,2030,2031))))
+                return java.util.Optional.empty();
+            int start=at.start();
             String typed=command.substring(start);
             if(typed.chars().anyMatch(Character::isWhitespace))return java.util.Optional.empty();
             var choices=learnable.stream().filter(key->!key.equals(typed)&&StockSuggestionMatches.resource(typed,key)).toList();
-            return java.util.Optional.of(StockSuggestionOrder.response(request,start,choices));
-        } catch(CommandReader.Syntax invalid) {return java.util.Optional.empty();}
+            return java.util.Optional.of(StockSuggestionOrder.mergedResponse(request,java.util.List.of(
+                    StockSuggestionOrder.create(command,choices.stream().map(v->StockSuggestionOrder.Choice.text(start,command.length(),v)).toList()),
+                    StockSuggestionOrder.literal(command,start,"*"))));
+        } catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid) {return java.util.Optional.empty();}
     }
 
     public static boolean validSelector(String selector) {

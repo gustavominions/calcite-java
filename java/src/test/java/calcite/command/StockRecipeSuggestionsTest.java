@@ -49,7 +49,7 @@ public final class StockRecipeSuggestionsTest {
         assert learned.size()==1791&&special==316:learned.size()+"/"+special;
         var all=StockRecipeArguments.suggestions(new Request(81,"/recipe give @s "),4,learned).orElseThrow();
         assert all.suggestions().size()==1000;
-        assert all.suggestions().equals(learned.stream().distinct().sorted().limit(1000).toList());
+        assert all.suggestions().equals(java.util.stream.Stream.concat(java.util.stream.Stream.of("*"),learned.stream()).distinct().sorted().limit(1000).toList());
         assert all.start()==16&&all.length()==0;
         assert !all.suggestions().contains("minecraft:repair_item");
         var reader=new PacketReader(all.encode());

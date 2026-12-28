@@ -25,6 +25,10 @@ public final class CommandBlockProperties {
         if(block==null)return List.of();
         return Arrays.stream(block.props()).map(p->new Choices(p.name(),List.of(p.options()),p.firstInteger()!=null)).toList();
     }
+    public static boolean hasBlockEntity(String name){
+        var block=Registry.DATA.definedBlock(name);
+        return block!=null&&BlockEntityStates.hasBlockEntity(block.first()+block.defaultOffset());
+    }
     public static boolean hasProperty(String name,String key) {
         var block=Registry.DATA.definedBlock(name);
         if (block==null) return false;

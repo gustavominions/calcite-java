@@ -610,6 +610,7 @@ public final class CalciteV1Core implements AutoCloseable {
             status=CalciteV1.OK;
         }else status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
+        if(id==197&&!stockWorldStateProfile)return CalciteV1.UNSUPPORTED;
         if(readOnlySuggestion&&!suggestionRead(id))return CalciteV1.UNSUPPORTED;
         if(CalciteV1WasmImportContract.stockMenuExtension(id)||id==71&&virtualMenus!=null){
             int expected=CalciteV1WasmImportContract.stockMenuImport(id).arity();

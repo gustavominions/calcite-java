@@ -238,13 +238,98 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         finally { busy = false; }
     }
 
+    boolean hasStockWorldStateProfile(){idle();return plugins.values().stream().anyMatch(p->p.module().stockWorldStateProfile());}
+    java.util.Optional<calcite.world.PreparedOverworldEnvironment.Weather> chooseStockWeather(long world,
+            calcite.world.PreparedOverworldEnvironment.Weather proposed,long tick){
+        idle();if(!started||tick<now)throw new IllegalArgumentException("invalid weather event cut");
+        if(plugins.values().stream().noneMatch(p->p.module().stockWorldStateProfile()&&p.plan().eventMasks().getOrDefault(38L,0)!=0))
+            return Optional.of(proposed);
+        busy=true;
+        try{
+            now=tick;
+            var input=frame(Map.of("world",new NbtCodec.LongTag(world),"raining",new NbtCodec.ByteTag((byte)(proposed.raining()?1:0)),
+                    "thundering",new NbtCodec.ByteTag((byte)(proposed.thundering()?1:0))));
+            var plans=plugins.values().stream().filter(p->p.module().stockWorldStateProfile()).map(Loaded::plan).toList();
+            var active=CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet()));
+            var dispatcher=new CalciteV1LiveEvents((route,scope,bytes,edits)->{
+                var loaded=plugins.get(route.plugin());
+                if(loaded==null)return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.SKIPPED,0);
+                try{
+                    var result=loaded.endpoint().stockWeatherEvent(route.target(),bytes,edits,tick);
+                    return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.RETURNED,result.status());
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());loaded.close();
+                    return new CalciteV1LiveEvents.Return(CalciteV1LiveEvents.End.FAULT_DISABLED,-19);
+                }
+            },CalciteV1LiveEvents.basicValues(),active);
+            var outcome=dispatcher.dispatch(38,CalciteV1.Scope.GLOBAL,input);
+            if(outcome.cancelled())return Optional.empty();
+            var changed=(NbtCodec.CompoundTag)NbtCodec.readNetwork(outcome.input());
+            boolean rain=((NbtCodec.ByteTag)changed.children().get("raining")).value()!=0;
+            boolean thunder=((NbtCodec.ByteTag)changed.children().get("thundering")).value()!=0;
+            return Optional.of(new calcite.world.PreparedOverworldEnvironment.Weather(proposed.clearTime(),proposed.rainTime(),proposed.thunderTime(),rain,thunder,proposed.dirty()));
+        }catch(IOException malformed){throw new UncheckedIOException(malformed);}
+        finally{busy=false;}
+    }
     boolean listensStockStateNotices(){
         idle();return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(80L,0)!=0||p.plan().eventMasks().getOrDefault(81L,0)!=0);
     }
-    void stockStateNotice(int event,Map<String,NbtCodec.Tag> fields,long tick){
-        idle();if(event!=80&&event!=81||!started||tick<now)throw new IllegalArgumentException("invalid stock state event");
-        byte[] bytes=frame(fields);
-        busy=true;try{now=tick;dispatch(event,bytes,tick);}finally{busy=false;}
+    record StockNotice(int event,Map<String,NbtCodec.Tag> fields){
+        StockNotice{
+            if(event!=80&&event!=81)throw new IllegalArgumentException("invalid stock state event");
+            fields=Map.copyOf(fields);
+        }
+        Object subject(){return fields.get(event==80?"world":"rule");}
+        Object field(){return event==80?fields.get("what"):null;}
+    }
+    // The concrete Loaded owner is the reload epoch, not a textual plugin ID.
+    // These records cannot survive host replacement, faults or a closed module.
+    private record LateNotice(Loaded owner,int priorities,StockNotice notice){}
+    private record LateKey(Loaded owner,int priorities,int event,Object subject,Object field){}
+    private final LinkedHashMap<LateKey,LateNotice> lateStateNotices=new LinkedHashMap<>();
+    private void retainLate(Loaded owner,int priorities,StockNotice notice){
+        if(!plugins.containsValue(owner))return;
+        var key=new LateKey(owner,priorities,notice.event(),notice.subject(),notice.field());
+        var old=lateStateNotices.get(key);
+        if(old!=null){
+            var before=old.notice().fields().get("before");
+            if(before.equals(notice.fields().get("after"))){lateStateNotices.remove(key);return;}
+            var fields=new LinkedHashMap<>(notice.fields());fields.put("before",before);
+            notice=new StockNotice(notice.event(),fields);
+        }
+        lateStateNotices.put(key,new LateNotice(owner,priorities,notice));
+    }
+    /** Native tell_state_changes: old missed routes first, then fresh owner changes.
+     * A hard-spent raw meter is a skip, while a callback that ran and failed is not. */
+    void stockStateNotices(List<StockNotice> fresh,long tick){
+        idle();if(!started||tick<now)throw new IllegalArgumentException("invalid stock state cut");
+        if(fresh.isEmpty()&&lateStateNotices.isEmpty())return;
+        busy=true;
+        try{
+            now=tick;
+            var active=CalciteV1EventRegistration.activeBuiltIns(plugins.values().stream().map(Loaded::plan).toList(),Set.copyOf(plugins.keySet()));
+            var previous=List.copyOf(lateStateNotices.values());lateStateNotices.clear();
+            for(var late:previous)if(plugins.containsValue(late.owner()))
+                sendStateNotice(active,late.notice(),late.owner(),late.priorities(),tick);
+            for(var notice:fresh)sendStateNotice(active,notice,null,15,tick);
+        }finally{busy=false;}
+    }
+    private void sendStateNotice(CalciteV1EventRegistration.ActiveBuiltIns active,StockNotice notice,Loaded only,int priorities,long tick){
+        var missed=new LinkedHashMap<Loaded,Integer>();
+        byte[] bytes=frame(notice.fields());
+        for(var route:active.routes(notice.event())){
+            int bit=1<<route.priority().wire;
+            if((priorities&bit)==0)continue;
+            var loaded=plugins.get(route.plugin());
+            if(loaded==null||only!=null&&loaded!=only)continue;
+            var meter=loaded.module().session().rawTick();
+            if(meter!=null&&meter.active(tick)&&meter.hardSpent()){
+                missed.merge(loaded,bit,(a,b)->a|b);continue;
+            }
+            call(route.plugin(),EVENT,route.target(),bytes,tick);
+        }
+        for(var entry:missed.entrySet())retainLate(entry.getKey(),entry.getValue(),notice);
     }
     private List<Delivery> dispatch(int event, byte[] frame, long tick) {
         var plans = plugins.values().stream().map(Loaded::plan).toList();
@@ -1045,7 +1130,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
                 }
             }
             return List.copyOf(results);
-        } finally { connectionPosts.clear(); guestMail.clear(); busy = false; closed = true; }
+        } finally { connectionPosts.clear(); guestMail.clear(); lateStateNotices.clear(); busy = false; closed = true; }
     }
 
     private static Delivery delivery(String plugin, int kind, long target, CalciteV1EndpointSession.Result result) {
@@ -1077,6 +1162,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             System.err.println("plugin " + entry.getKey() + " disabled after repeated faults");
         }
         for (String id : retired) plugins.remove(id);
+        if(!retired.isEmpty())lateStateNotices.values().removeIf(late->!plugins.containsValue(late.owner()));
     }
 
     @Override public void close() { stop(now); }
