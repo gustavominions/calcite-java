@@ -104,6 +104,71 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         if(!markerPresent(root))throw new IOException("coupled recovery requires declared physical epoch marker");
         DeclaredCoupledIntent.abortUnpublished(root,region,playerFolder,marker(lease.snapshot()));
     }
+    static void rollForwardSurvival(Path root,Path region,Path playerFolder,
+            CalciteV1Registry.BlockLease lease,int defaultMode,DeclaredCoupledIntent.RecoveryWitness witness)throws IOException{
+        checkStartupEpoch(root,lease);
+        if(!markerPresent(root))throw new IOException("coupled recovery requires declared physical epoch marker");
+        var snapshot=lease.snapshot();
+        DeclaredCoupledIntent.rollForward(root,region,playerFolder,marker(snapshot),snapshot,defaultMode,witness);
+    }
+    /** Replay only one exact ordinary air-to-consumed-item edit plus the
+     * already prepared native light-only rows; custom typed states may not
+     * change anywhere even if their stock representation is identical. */
+    static void validateCoupledTerrain(DeclaredCoupledIntent.Receipt receipt,CalciteV1Registry.BlockSnapshot snapshot,String consumed)throws IOException{
+        var registry=snapshot.facts().registry();var stock=VanillaWorldRegistries.v26_4_1().blockStates();
+        int target=stock.decode(new StringTag(consumed));var at=receipt.target();
+        var bounds=new SavedChunkFeed.Dimension(-64,24,true);
+        if(target!=receipt.targetState()||at.y()<bounds.minY()||at.y()>=bounds.maxY()||
+                Math.abs((long)at.x())>=29_999_984||Math.abs((long)at.z())>=29_999_984)
+            throw new IOException("coupled terrain target does not match consumed item");
+        var targetChunk=new ChunkPos(at.x()>>4,at.z()>>4);int changes=0;
+        var targetPresent=false;
+        for(var row:receipt.terrain()){
+            if(Math.abs((long)row.at().x()-targetChunk.x())>1||Math.abs((long)row.at().z()-targetChunk.z())>1)throw new IOException("coupled terrain row outside owned 3x3 lighting halo");
+            var raw=row.before();
+            if(raw.length<6||ByteBuffer.wrap(raw).getInt()!=raw.length-4||Byte.toUnsignedInt(raw[4])!=row.codec())
+                throw new IOException("coupled terrain before framing differs");
+            var codec=AnvilCompression.fromId(row.codec());
+            var before=ChunkNbtDocument.read(codec.decompress(Arrays.copyOfRange(raw,5,raw.length)));
+            var after=ChunkNbtDocument.read(codec.decompress(row.after()));
+            for(var doc:List.of(before,after)){
+                var fields=doc.tag().children();
+                if(!doc.position().equals(row.at())||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(fields.get("DataVersion"))
+                        ||!new IntTag(bounds.minSection()).equals(fields.get("yPos"))||!lit(doc)
+                        ||doc.status().filter(status->status.equals("full")||status.equals("minecraft:full")).isEmpty())
+                    throw new IOException("coupled typed terrain image outside current lit FULL");
+                for(String key:List.of("block_entities","block_ticks","fluid_ticks","PostProcessing","post_processing"))
+                    if(!emptyWork(fields.get(key)))throw new IOException("coupled typed terrain contains unsupported work");
+                // Existing typed feed validates all named states, bounds and light.
+                for(var section:doc.sections()){
+                    section.validatePalette(RuntimePalette.Kind.BLOCK_STATES,registry.names());
+                    section.validatePalette(RuntimePalette.Kind.BIOMES,VanillaWorldRegistries.v26_4_1().biomes());
+                }
+                SavedChunkFeed.decodeStock(stockProjection(doc,registry),bounds);
+            }
+            var oldShadow=stockProjection(before,registry);var newShadow=stockProjection(after,registry);
+            if(row.at().equals(targetChunk)){
+                targetPresent=true;
+                if(!SavedWorldWritePlan.ordinaryTerrainBody(oldShadow,newShadow,bounds))
+                    throw new IOException("coupled target is not ordinary stock terrain edit");
+            }else if(!SavedWorldWritePlan.ordinaryLightBody(oldShadow,newShadow,bounds))
+                throw new IOException("coupled nontarget row is not light-only");
+            for(int y=bounds.minSection();y<bounds.minSection()+bounds.sections();y++){
+                var a=before.section(y).flatMap(section->section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names()));
+                var b=after.section(y).flatMap(section->section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names()));
+                if(Objects.equals(before.section(y).map(section->section.tag().children().get("block_states")),
+                        after.section(y).map(section->section.tag().children().get("block_states"))))continue;
+                for(int i=0;i<4096;i++){
+                    int from=a.isEmpty()?0:a.orElseThrow().get(i),to=b.isEmpty()?0:b.orElseThrow().get(i);
+                    if(from==to)continue;
+                    int expected=((at.y()&15)<<8)|((at.z()&15)<<4)|(at.x()&15);
+                    if(++changes!=1||!row.at().equals(targetChunk)||y!=at.y()>>4||i!=expected||from!=0||to!=target)
+                        throw new IOException("coupled receipt includes unexpected typed state mutation");
+                }
+            }
+        }
+        if(!targetPresent||changes!=1)throw new IOException("coupled receipt lacks exact single typed stock placement");
+    }
     private static void verifyPassive(CalciteV1Registry.BlockSnapshot snapshot)throws IOException{
         var registry=snapshot.facts().registry();
         var stockNames=VanillaWorldRegistries.v26_4_1().blockStates();
@@ -157,8 +222,10 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         for(var at:positions)position(Math.multiplyExact(at.x(),16),bounds.minY(),Math.multiplyExact(at.z(),16));
         return ticketed=new TicketedColumn(positions);
     }
-    private ChunkNbtDocument stockProjection(ChunkNbtDocument document)throws IOException{
+    private ChunkNbtDocument stockProjection(ChunkNbtDocument document)throws IOException{return stockProjection(document,registry);}
+    private static ChunkNbtDocument stockProjection(ChunkNbtDocument document,GeneratedBlockRegistry registry)throws IOException{
         var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();
+        int stockStates=vanilla.size(),stone=vanilla.decode(new StringTag("minecraft:stone"));
         var projected=document;
         for(var section:document.sections()){
             var found=section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names());
@@ -297,9 +364,12 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             private final calcite.game.BlockPos pos;
             private final int before,after;
             private boolean committed,closed;
+            private DeclaredCoupledIntent.Receipt coupled;
+            private final Set<ChunkPos> coupledSaved=new HashSet<>();
             private OrdinaryEdit(calcite.game.BlockPos pos,int before,int after){this.pos=pos;this.before=before;this.after=after;}
             public void complete()throws IOException{
                 checkOwner();if(edit!=this||!committed)throw new IOException("declared ordinary edit not physically committed");
+                if(coupled!=null)throw new IOException("declared coupled edit still pending");
             }
             @Override public void close(){
                 if(Thread.currentThread()!=owner||edit!=this||closed)throw new IllegalStateException("foreign declared ordinary edit");
@@ -374,6 +444,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             checkOwner();DeclaredCoupledIntent.refusePending(root);
             if(edit==null||edit.committed||changes.isEmpty())throw new IOException("coupled intent lacks live ordinary edit");
             var rows=new ArrayList<DeclaredCoupledIntent.Row>();boolean target=false;
+            int afterStamp=(int)Instant.now().getEpochSecond();
             var seen=new HashSet<ChunkPos>();
             for(var change:changes){
                 var at=change.position();var owned=bodies.get(at);
@@ -396,14 +467,34 @@ public final class DeclaredBlockStorage implements AutoCloseable {
                     if(!samePhysical(before.physical,read(file,at,true)))throw new IOException("coupled physical before-image changed");
                     file.checkEncodedReplacePreflight(at,packed.length,before.physical.codec);
                 }
-                rows.add(new DeclaredCoupledIntent.Row(at,before.physical.timestamp(),before.physical.inline(),before.physical.codec.id(),packed));
+                rows.add(new DeclaredCoupledIntent.Row(at,before.physical.timestamp(),afterStamp,before.physical.inline(),before.physical.codec.id(),packed));
             }
             if(!target)throw new IOException("coupled intent lacks actual stock target delta");
-            checkOwner();return DeclaredCoupledIntent.stage(root,new DeclaredCoupledIntent.Receipt(epochMarker,player,rows));
+            checkOwner();calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data")).verifyUnpublishedCoupled(player);
+            var pos=new BlockPos(edit.pos.x(),edit.pos.y(),edit.pos.z());
+            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows);
+            var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
+            validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(player,world.metadata().gameType()));
+            int length=DeclaredCoupledIntent.stage(root,receipt);edit.coupled=receipt;return length;
+        }
+        /** Same held edit that staged the journal must first publish every
+         * exact FULL through the ticket owner. Only then may the player
+         * pair roll forward and the journal retire. */
+        public synchronized void completeCoupledSurvival()throws IOException{
+            checkOwner();
+            if(edit==null||edit.coupled==null||!edit.committed||edit.coupledSaved.size()!=edit.coupled.terrain().size())
+                throw new IOException("coupled held FULL publications incomplete");
+            var receipt=edit.coupled;DeclaredCoupledIntent.verifyStaged(root,receipt);
+            DeclaredCoupledIntent.rollForward(root,region,root.resolve("players/data"),epochMarker,snapshot,
+                    world.metadata().gameType(),ignored->{});
+            edit.coupled=null;
         }
         @Override public synchronized void save(ChunkPos wanted,ChunkNbtDocument expected,
                 ChunkNbtDocument updated,AtomicBoolean permit)throws IOException{
-            DeclaredCoupledIntent.refusePending(root);var before=current(expected);
+            var coupled=edit==null?null:edit.coupled;
+            if(coupled==null)DeclaredCoupledIntent.refusePending(root);
+            else DeclaredCoupledIntent.verifyStaged(root,coupled);
+            var before=current(expected);
             if(!permit.get()||!wanted.equals(expected.position())||!wanted.equals(updated.position())||!lit(updated))
                 throw new IOException("invalid declared ticket publication");
             // A genuine unlit FULL's halo may finish it. The same ordinary
@@ -417,17 +508,24 @@ public final class DeclaredBlockStorage implements AutoCloseable {
                 throw new IOException("declared ticket save is not an owned ordinary edit or light-only publication");
             var named=reconstruct(before,updated);byte[] bytes=named.bytes(),packed=before.physical.codec.compress(bytes);
             if(packed.length+5>255L*4096)throw new IOException("declared ticket save exceeds inline ownership");
+            var row=coupled==null?null:coupled.terrain().stream().filter(r->r.at().equals(wanted)).findFirst()
+                    .orElseThrow(()->new IOException("unplanned coupled FULL publication"));
+            if(row!=null&&(edit.coupledSaved.contains(wanted)||row.timestamp()!=before.physical.timestamp()
+                    ||!Arrays.equals(row.before(),before.physical.inline())||row.codec()!=before.physical.codec.id()
+                    ||!Arrays.equals(row.after(),packed)))throw new IOException("coupled held FULL differs from exact planned image");
             boolean publishing=false;
             try(var file=AnvilRegionFile.openExistingDurable(region,wanted.regionX(),wanted.regionZ())){
                 var now=read(file,wanted,true);
                 if(!samePhysical(now,before.physical))throw new IOException("declared physical before-image changed");
                 file.checkEncodedReplacePreflight(wanted,packed.length,now.codec);
                 checkOwner();if(!permit.get())throw new IOException("declared ticket publication withdrawn");
-                publishing=true;file.writePreflightCompressed(wanted,packed,now.codec,(int)Instant.now().getEpochSecond());file.force();
+                publishing=true;file.writePreflightCompressed(wanted,packed,now.codec,row==null?(int)Instant.now().getEpochSecond():row.afterTimestamp());file.force();
                 var written=read(file,wanted);
-                if(!Arrays.equals(bytes,written.nbt))throw new IOException("declared ticket write readback differs");
+                if(!Arrays.equals(bytes,written.nbt)||row!=null&&(written.timestamp()!=row.afterTimestamp()
+                        ||!Arrays.equals(written.inline(),row.afterInline())))throw new IOException("declared ticket write readback differs");
                 bodies.put(wanted,new Body(written,updated));
                 if(ordinary)edit.committed=true;
+                if(row!=null)edit.coupledSaved.add(wanted);
             }catch(IOException|RuntimeException failure){
                 if(publishing)throw world.declaredTerrainUncertain(DeclaredBlockStorage.this,failure);
                 if(failure instanceof IOException io)throw io;

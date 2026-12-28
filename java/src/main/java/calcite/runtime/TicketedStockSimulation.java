@@ -99,6 +99,26 @@ public final class TicketedStockSimulation implements AutoCloseable {
         managed.acceptSchedule(fluid,tick,loaded,duplicate);return loaded;
     }
     boolean hasBlockTick(int kind,calcite.game.BlockPos pos){check();return blocks.has(kind,pos);}
+    /** A command clone's source must have no block ticks to copy until the
+     * native clone tick-transfer owner exists. Inspect live queued + pending
+     * storage, or the actual held FULL saved row before tick admission. */
+    boolean cloneSourceTicksAbsent(calcite.game.BlockPos min,calcite.game.BlockPos max)throws IOException{
+        check();
+        for(int x=min.x()>>4;x<=max.x()>>4;x++)for(int z=min.z()>>4;z<=max.z()>>4;z++){
+            var at=new ChunkPos(x,z);var held=level.editable(new calcite.world.ChunkPos(x,z));
+            if(held.isEmpty())return false;
+            var queued=blocks.save(at,gameTime());
+            if(queued.isEmpty()){
+                var raw=held.orElseThrow().originalDocument().tag().children().get("block_ticks");
+                if(raw!=null&&(!(raw instanceof calcite.wire.NbtCodec.ListTag list)||!list.elements().isEmpty()))return false;
+            }else for(var tick:queued.orElseThrow())if(inCloneArea(tick.position(),min,max))return false;
+        }
+        for(int i=runningBlockAt;i<runningBlocks.size();i++)if(inCloneArea(runningBlocks.get(i).tick().position(),min,max))return false;
+        return true;
+    }
+    private static boolean inCloneArea(calcite.game.BlockPos pos,calcite.game.BlockPos min,calcite.game.BlockPos max){
+        return pos.x()>=min.x()&&pos.x()<=max.x()&&pos.y()>=min.y()&&pos.y()<=max.y()&&pos.z()>=min.z()&&pos.z()<=max.z();
+    }
     private record RunningBlock(int kind,calcite.game.BlockPos pos){}
     private List<ScheduledBlockTicks.Owned> runningBlocks=List.of();
     private int runningBlockAt;

@@ -140,6 +140,15 @@ public final class ExperienceOrb {
     private double gravity() { return noGravity ? 0 : GRAVITY; }
 
     public void setVelocity(Vec3 v) { velocity = Objects.requireNonNull(v); }
+    /** The stock resident owner has resolved an external body shove against
+     * the held collision shell. Unlike tick(), this does not age, merge,
+     * follow, apply friction, or consume a member of the orb stack. */
+    public void applyResolvedPush(Vec3 at,Vec3 motion,boolean grounded,boolean vertically,BlockPos standing){
+        position=Objects.requireNonNull(at);velocity=Objects.requireNonNull(motion);
+        onGround=grounded;verticalCollision=vertically;groundCollision=grounded;
+        support=standing;blocklessSupport=grounded&&standing==null;
+        syncRequired=true;
+    }
     /** Restore the saved ground flag before the first live tick. */
     public void restoreGround(boolean ground) { onGround=ground; }
     /** A player collected one member of this merged orb. */

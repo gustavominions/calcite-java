@@ -421,7 +421,113 @@ public final class DeclaredBlockStorageEpochTest {
         check(Arrays.equals(beforeSurvival,Files.readAllBytes(survivalPrimary))&&Arrays.equals(beforeSurvivalBackup,Files.readAllBytes(survivalBackup)),
                 "coupled staging/abort published player family");
         for(var at:columns)check(Arrays.equals(physicalBefore.get(at),raw(region,at)),"coupled staging/abort published terrain "+at);
-        System.out.println("25 declared FULL/halo, actual verified actor and Creative area actions; durable Survival two-family intent from actual editor and stock consumption, unresolved cut fenced, entirely unpublished recovery");
+        // Repeat the same actual intent and fault between the two durable
+        // families. Neither the before-player nor AFTER-player cut may
+        // duplicate consumption or publish an unexpected terrain image.
+        try(var runtime=host(temp.resolve("multi-survival-replay-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("replay survival FULLs missing");Thread.sleep(1);}
+                try(var source=startup.capturePoseSource(survival,live)){
+                    var site=new TicketedStockWorld.DeclaredTerrain.PlacementSite(new BlockPos(11,79,1),calcite.game.PlayerBlockUse.Face.UP);
+                    live.stageSurvivalPlacement(source,site);
+                }
+            }
+            var stamp=Files.getLastModifiedTime(survivalBackup);
+            Files.write(survivalBackup,new byte[]{1,2,3});
+            try{refuses(()->SavedWorldStart.recoverDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch()),
+                    "unknown player image before coupled terrain publication");}
+            finally{Files.write(survivalBackup,beforeSurvivalBackup);Files.setLastModifiedTime(survivalBackup,stamp);}
+            for(var at:columns)check(Arrays.equals(physicalBefore.get(at),raw(region,at)),"unknown player cut published terrain");
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterTerrain(world,runtime.trustedBlockEpoch()),"actual interrupted coupled terrain cut");
+            DeclaredCoupledIntentFixture.assertTerrainAfter(world,region);
+            check(Arrays.equals(beforeSurvival,Files.readAllBytes(survivalPrimary))&&Arrays.equals(beforeSurvivalBackup,Files.readAllBytes(survivalBackup)),
+                    "terrain cut consumed player inventory too early");
+            check(Files.isRegularFile(intent),"terrain cut lost durable intent");
+            var afterTerrain=new LinkedHashMap<ChunkPos,byte[]>();for(var at:columns)afterTerrain.put(at,raw(region,at));
+            // Actual between-backup-and-primary representation; replay must
+            // never consume a second stack or replace the prior primary.
+            var currentStamp=Files.getLastModifiedTime(survivalPrimary);
+            Files.write(survivalBackup,beforeSurvival);Files.setLastModifiedTime(survivalBackup,currentStamp);
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterPlayer(world,runtime.trustedBlockEpoch()),"actual interrupted coupled player cut");
+            DeclaredCoupledIntentFixture.assertTerrainAfter(world,region);DeclaredCoupledIntentFixture.assertPlayerAfter(world);
+            byte[] afterPlayer=Files.readAllBytes(survivalPrimary);
+            check(Files.isRegularFile(intent),"player cut lost durable intent");
+            SavedWorldStart.recoverDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch());
+            check(Files.notExists(intent),"fully replayed coupled intent did not retire");
+            check(Arrays.equals(afterPlayer,Files.readAllBytes(survivalPrimary))&&Arrays.equals(beforeSurvival,Files.readAllBytes(survivalBackup)),
+                    "idempotent replay changed player pair");
+            for(var at:columns)check(Arrays.equals(afterTerrain.get(at),raw(region,at)),"idempotent replay changed physical terrain");
+            var expectedOwner=new calcite.runtime.StockPlayInventoryOwner(survivalData,2,()->true);
+            check(expectedOwner.consumeHeld(expectedOwner.held()),"expected stock consumption");
+            eq(PlayerSaveFiles.readOnly(world.resolve("players/data")).load(survival).orElseThrow().data(),
+                    files.stockInventory().write(survivalData,expectedOwner.inventory(),2));
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold coupled replay FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(new BlockPos(11,80,1)),stone);
+                eq(live.typedState(namedCenter),base);
+                eq(live.typedState(namedEast),base);
+                for(var at:columns)check(Arrays.equals(afterTerrain.get(at),raw(region,at)),"cold coupled replay rewrote terrain");
+            }
+        }
+        // Real encrypted Survival action on the same held ticket owner.
+        // Validate both physical families from the client at the moment
+        // of ACK, before clean departure can replace the consumed primary.
+        var livePlayer=new UUID(1743,91);long lh=livePlayer.getMostSignificantBits(),ll=livePlayer.getLeastSignificantBits();
+        survivalFields.put("UUID",new IntArrayTag(new int[]{(int)(lh>>>32),(int)lh,(int)(ll>>>32),(int)ll}));
+        var liveData=PlayerSaveFiles.withPose(new CompoundTag(survivalFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(1.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(livePlayer,liveData);files.save(livePlayer,liveData);
+        Path livePrimary=world.resolve("players/data/"+livePlayer+".dat"),liveBackup=world.resolve("players/data/"+livePlayer+".dat_old");
+        byte[] liveBefore=Files.readAllBytes(livePrimary);
+        var expectedInventory=new calcite.runtime.StockPlayInventoryOwner(liveData,2,()->true);
+        check(expectedInventory.consumeHeld(expectedInventory.held()),"real Survival candidate");
+        var consumedData=files.stockInventory().write(liveData,expectedInventory.inventory(),2);
+        var consumedRaw=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        try(var runtime=host(temp.resolve("multi-survival-live-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("actual Survival FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(new BlockPos(3,80,2)),0);
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var profile=new LoginPackets.Profile(livePlayer,"Alex",List.of());var sessionId=new UUID(1743,92);
+                var verifier=new LoginConfigurationSession((login,hash,address)->Optional.of(profile),
+                        LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared survival area"),sessionId,32,true);
+                try(var source=startup.capturePoseSource(livePlayer,live);
+                        var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    var client=DeclaredPreviewClient.survive(listener,profile,player,sessionId,()->{
+                        eq(PlayerSaveFiles.readOnly(world.resolve("players/data")).load(livePlayer).orElseThrow().data(),consumedData);
+                        check(Arrays.equals(liveBefore,Files.readAllBytes(liveBackup)),"ACK before exact backup");
+                        var doc=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),CENTER,snapshot.facts().registry()).orElseThrow();
+                        eq(doc.world().block(3,80,2),stone);eq(doc.world().block(1,79,1),base);
+                        check(Files.notExists(intent),"ACK before coupled retirement");
+                        consumedRaw.set(Files.readAllBytes(livePrimary));
+                    });
+                    eq(live.serveVerifiedSurvivalArea(listener.accept(),verifier,pristine,source,Set.copyOf(columns)).profile(),profile);
+                    eq(client.get(10,TimeUnit.SECONDS),25);
+                }
+                eq(live.typedState(new BlockPos(3,80,2)),stone);eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+            }
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold actual Survival FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(new BlockPos(3,80,2)),stone);eq(live.typedState(namedCenter),base);
+                eq(PlayerSaveFiles.readOnly(world.resolve("players/data")).load(livePlayer).orElseThrow().data(),
+                        PlayerSaveFiles.withPose(consumedData,"minecraft:overworld",new SavedPlayerPosition.Position(2.5,80,1.5),
+                                new SavedPlayerPosition.Rotation(45,10)));
+                check(Arrays.equals(consumedRaw.get(),Files.readAllBytes(liveBackup)),"departure did not rebase consumed primary");
+            }
+        }
+        System.out.println("25 declared FULL/halo, verified Creative and Survival actions, durable ACK and exact consumed departure; two-family terrain/player fault cuts and idempotent recovery");
 
     }
 

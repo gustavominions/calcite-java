@@ -79,17 +79,22 @@ public final class DeclaredPreviewClient {
      * and every batch, then send one ordinary horizontal movement before
      * a clean framed EOF. No locally manufactured server receipt. */
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false,false);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false,false,null);}
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false,false);}
+            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false,false,null);}
     public static CompletableFuture<Integer> place(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,false);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,false,null);}
     public static CompletableFuture<Integer> refusedPlacement(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true,false);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true,false,null);}
     public static CompletableFuture<Integer> area(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,true);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,true,null);}
+    @FunctionalInterface public interface SurvivalAck { void verify() throws Exception; }
+    public static CompletableFuture<Integer> survive(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session,SurvivalAck durable){
+        return actor(listener,profile,claimed,session,false,false,false,false,Objects.requireNonNull(durable));
+    }
     private static CompletableFuture<Integer> actor(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement,boolean area){
+            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement,boolean area,SurvivalAck survival){
         var result=new CompletableFuture<Integer>();
         Thread.ofVirtual().start(()->{
             try(var socket=new Socket()){
@@ -158,6 +163,33 @@ public final class DeclaredPreviewClient {
                                     }
                                     if(!acknowledgements.equals(Set.of(41,42,43,44))||!eastPlaced||!eastBroken||!centerPlaced)
                                         throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
+                                }else if(survival!=null){
+                                    var custom=new calcite.game.BlockPos(1,79,1);
+                                    var ordinary=new calcite.game.BlockPos(3,79,2);var target=ordinary.offset(0,1,0);
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,custom.pack(),1,.5f,1,.5f,false,false,51)));
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,ordinary.pack(),1,.5f,1,.5f,false,false,52)));
+                                    boolean denied=false,placed=false,delta=false,consumed=false;
+                                    int stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:stone"));
+                                    for(int k=0;k<128&&!placed;k++){
+                                        var response=client.read();
+                                        var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                        if(kind.equals("block_update")){
+                                            var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                            if(update.packedPosition()==custom.offset(0,1,0).pack()&&update.stateId()==stone)
+                                                throw new AssertionError("Survival custom clicked block admitted");
+                                            if(update.packedPosition()==target.pack()&&update.stateId()==stone)delta=true;
+                                        }else if(kind.equals("container_set_slot")){
+                                            var slot=PlayContainerPackets.readSlot(response,ScalarItemStacks.builtin().stockMapCodec());
+                                            if(slot.container()!=0||slot.slot()!=38||slot.stack()==null||slot.stack().count()!=6)
+                                                throw new AssertionError("incorrect actual Survival slot delta");
+                                            consumed=true;
+                                        }else if(kind.equals("block_changed_ack")){
+                                            var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
+                                            if(ack.sequence()==51)denied=true;
+                                            else if(ack.sequence()==52){survival.verify();placed=true;}
+                                        }
+                                    }
+                                    if(!denied||!placed||!delta||!consumed)throw new AssertionError("Survival durable packet receipt mismatch");
                                 }else if(creativePlacement){
                                     // First try a declared custom support (must
                                     // refuse); then exactly the operator-owned

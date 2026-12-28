@@ -620,6 +620,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(liveLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void settleBeforeGlobalPhase() {world.settleBeforeGlobalPhase();}
+            @Override public List<String> localStockPregen(String command)throws IOException{return world.localStockPregen(command);}
             public boolean generationCpuRoomBound(){return generationCpuRoom!=null;}
             public void generationCpuRoomTicks(boolean active){
                 if(generationCpuRoom!=null)generationCpuRoom.ticking(active);

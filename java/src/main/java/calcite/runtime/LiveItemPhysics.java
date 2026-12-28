@@ -743,7 +743,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double requested=asked.x()*asked.x()+asked.y()*asked.y()+asked.z()*asked.z();
         var next=resolved>1e-7||requested-resolved<1e-7?new Vec3(feet.x()+moved.x(),feet.y()+moved.y(),feet.z()+moved.z()):feet;
         if(!ChunkPos.containing(next.x(),next.z()).equals(ChunkPos.containing(feet.x(),feet.z())))return null;
-        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,null,false);
+        BlockPos support=null;
+        if(ground){
+            var landed=body.move(next.x()-feet.x(),next.y()-feet.y(),next.z()-feet.z());
+            support=calcite.game.BodyKinematics.support(probe->blocks(probe,false),landed,next,moved.x(),moved.z(),false).orElse(null);
+        }
+        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,ground);
     }
     /** Actual existing collision engine, with source shove displacement
      * kept distinct from the item's own pre-push motion. */

@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.BlockPos;
 import calcite.game.EntityNumbers;
 import calcite.game.ExperienceOrb;
 import calcite.game.Vec3;
@@ -34,7 +35,10 @@ final class LiveExperienceOrbs {
     private static final class Resident {
         final ExperienceOrb orb;final CompoundTag original;final float pitch;
         final StockSelectorTags selectorTags;
-        long admission,honeyLandings;
+        long admission,honeyLandings,pushAdmission,pistonTime=Long.MIN_VALUE;
+        Vec3 pistonDeltas=new Vec3(0,0,0);
+        boolean nativePushCandidate,pendingLidMove;
+        double pendingLidDy;
         boolean savedEscapeSeed,savedEscapeRetired;
         void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
         double fallDistance;
@@ -61,7 +65,15 @@ final class LiveExperienceOrbs {
     private final Supplier<UUID> uuids;
     private final Map<UUID,Resident> orbs=new LinkedHashMap<>();
     private final Map<ChunkPos,TreeMap<Long,Resident>> byColumn=new HashMap<>();
-    private long admission;
+    private long admission,localPushAdmission;
+    private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
+    private void movedSection(Resident r,Vec3 before){
+        var after=r.orb.position();
+        if((((int)Math.floor(before.x()))>>4)!=(((int)Math.floor(after.x()))>>4)
+                ||(((int)Math.floor(before.z()))>>4)!=(((int)Math.floor(after.z()))>>4)
+                ||ResidentTurns.section(before.y())!=ResidentTurns.section(after.y()))r.pushAdmission=pushAdmission.getAsLong();
+    }
     private java.util.function.IntToLongFunction bodySeeds;
     private java.util.function.IntFunction<java.util.OptionalLong> savedBodySeeds;
     private java.util.function.Predicate<ExperienceOrb> savedEscapeOwnerGate=ignored->false;
@@ -79,7 +91,7 @@ final class LiveExperienceOrbs {
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var r=orbs.get(uuid);return r==null||r.savedEscapeRetired?Optional.empty():r.orb.bodyRandomState();
     }
-    private void admit(Resident r){r.admission=++admission;orbs.put(r.orb.uuid(),r);enter(r,r.column());}
+    private void admit(Resident r){r.admission=++admission;r.pushAdmission=pushAdmission.getAsLong();orbs.put(r.orb.uuid(),r);enter(r,r.column());}
     private void enter(Resident r,ChunkPos column){byColumn.computeIfAbsent(column,k->new TreeMap<>()).put(r.admission,r);}
     private void leave(Resident r,ChunkPos column){
         var group=byColumn.get(column);if(group==null||group.remove(r.admission)!=r)throw new IllegalStateException("orb column index changed");
@@ -162,6 +174,7 @@ final class LiveExperienceOrbs {
                 ExperienceOrb.restoreSeeded(id,seed.getAsLong(),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         var resident=new Resident(orb,tag,rotation.pitch());
+        resident.nativePushCandidate=StockSavedOrbConstructor.canonical(tag);
         resident.savedEscapeSeed=seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
         admit(resident);return true;
     }
@@ -245,6 +258,63 @@ final class LiveExperienceOrbs {
         }
         return ()->{for(var r:staged)admit(r);if(!staged.isEmpty())dirty.add(at);};
     }
+    record PushCandidate(int entity,long order,Vec3 feet,boolean eligible){}
+    List<PushCandidate> nativePushCandidates(Aabb area){
+        var out=new ArrayList<PushCandidate>();
+        for(var r:candidates(area))if(!r.orb.removed()&&r.orb.box().intersects(area))
+            out.add(new PushCandidate(r.orb.id(),r.pushAdmission,r.orb.position(),r.nativePushCandidate&&r.orb.following()==null));
+        return out;
+    }
+    private Resident nativePushResident(int entity){
+        for(var r:orbs.values())if(r.orb.id()==entity&&!r.orb.removed()&&r.nativePushCandidate&&r.orb.following()==null)return r;
+        return null;
+    }
+    private void applyPush(Resident r,Vec3 old,Vec3 asked,LiveItemEntities.Move moved){
+        var actual=moved.position().y()-old.y();
+        r.orb.applyResolvedPush(moved.position(),moved.velocity(),moved.onGround(),
+                moved.onGround()||Math.abs(asked.y()-actual)>1e-7,moved.support());
+        movedSection(r,old);r.retireSavedEscape();dirty.add(r.column());
+    }
+    boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int entity,Vec3 wanted){
+        var r=nativePushResident(entity);if(r==null||!owner.simpleCarryResidents(r.orb.box(),wanted))return false;
+        var old=r.orb.position();var from=r.column();var moved=terrain.moveResidentByLid(source,old,r.orb.velocity(),wanted,.5,.5);
+        if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        applyPush(r,old,wanted,moved);r.pendingLidDy+=r.orb.position().y()-old.y();r.pendingLidMove=true;
+        return true;
+    }
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int entity,int axis,int sign,long now){
+        var r=nativePushResident(entity);if(r==null)return false;
+        var o=r.orb;var body=o.box();double delta=0;
+        for(var face:faces)if(face.intersects(body))delta=Math.max(delta,sign>0?face.hi(axis)-body.lo(axis):body.hi(axis)-face.lo(axis));
+        if(delta<=0)return false;
+        double amount=sign*(Math.min(delta,.5)+.01);
+        var prior=r.pistonTime==now?r.pistonDeltas:new Vec3(0,0,0);
+        double had=axis==0?prior.x():axis==1?prior.y():prior.z();
+        double most=Math.clamp(had+amount,-.51,.51),limited=most-had;
+        var next=axis==0?new Vec3(most,prior.y(),prior.z()):axis==1?new Vec3(prior.x(),most,prior.z()):new Vec3(prior.x(),prior.y(),most);
+        var asked=axis==0?new Vec3(limited,0,0):axis==1?new Vec3(0,limited,0):new Vec3(0,0,limited);
+        if(!owner.simpleCarryResidents(body,asked))return false;
+        var old=o.position();var from=r.column();var moved=terrain.moveResidentByPiston(source,piston,old,o.velocity(),asked,.5,.5);
+        if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        r.pistonTime=now;r.pistonDeltas=next;
+        if(Math.abs(limited)>(double)1e-5F)applyPush(r,old,asked,moved);
+        // Separate immediate effects on the push alone, not its next own movement.
+        settleFall(r,old,asked,false);dirty.add(from);
+        return true;
+    }
+    private void settleFall(Resident r,Vec3 old,Vec3 requested,boolean own){
+        var o=r.orb;var feet=o.position();
+        var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
+        boolean queued=own&&r.pendingLidMove;
+        if(r.fallDistance!=0||delta.y()<0||queued){
+            var body=new Aabb(old.x()-.25,old.y(),old.z()-.25,old.x()+.25,old.y()+ExperienceOrb.HEIGHT,old.z()+.25);
+            var fall=queued?terrain.itemFallWithLid(body,requested,delta,r.fallDistance,o.onGround(),r.pendingLidDy,true):
+                    terrain.residentFall(body,requested,delta,r.fallDistance,o.onGround());
+            if(queued){r.pendingLidMove=false;r.pendingLidDy=0;}
+            r.fallDistance=fall.pendingDistance();
+            if(fall.landedDistance().isPresent()&&physics.landed(o,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))r.honeyLandings++;
+        }
+    }
     void bindRoster(Roster roster,String realm){this.roster=roster;this.realm=realm;}
     void viewer(ExperienceOrb.Player player){roster.put(realm,player);}
     void forgetPlayer(int entity){roster.remove(realm,entity);}
@@ -256,8 +326,12 @@ final class LiveExperienceOrbs {
         var world=new ExperienceOrb.World(){
             public List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){return physics.blocks(area);}
             public int minimumY(){return physics.minimumY();}
-            public boolean underwaterEyes(ExperienceOrb o){return physics.underwaterEyes(o);}
-            public boolean inLavaBlock(ExperienceOrb o){return physics.inLavaBlock(o);}
+            public boolean underwaterEyes(ExperienceOrb o){
+                boolean wet=physics.underwaterEyes(o);if(wet){var r=orbs.get(o.uuid());if(r!=null)r.nativePushCandidate=false;}return wet;
+            }
+            public boolean inLavaBlock(ExperienceOrb o){
+                boolean lava=physics.inLavaBlock(o);if(lava){var r=orbs.get(o.uuid());if(r!=null)r.nativePushCandidate=false;}return lava;
+            }
             public float supportFriction(ExperienceOrb o,calcite.game.BlockPos p){return physics.supportFriction(o,p);}
             public float speedFactor(ExperienceOrb o,calcite.game.BlockPos p){return physics.speedFactor(o,p);}
             public float blockBounce(ExperienceOrb o,calcite.game.BlockPos p){return physics.blockBounce(o,p);}
@@ -277,24 +351,15 @@ final class LiveExperienceOrbs {
                 physics.applyBlockEffects(o,old,requested);
                 var resident=orbs.get(o.uuid());
                 if(resident==null)throw new IllegalStateException("orb body is not resident");
-                // Body.land, after block effects of the turn's actual move and before its friction.
-                // Match the exact rounded positions, not the pre-move vertical velocity.
-                var feet=o.position();
-                var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
-                if(resident.fallDistance!=0||delta.y()<0){
-                    var body=new Aabb(old.x()-.25,old.y(),old.z()-.25,old.x()+.25,old.y()+ExperienceOrb.HEIGHT,old.z()+.25);
-                    var fall=terrain.residentFall(body,requested,delta,resident.fallDistance,o.onGround());
-                    resident.fallDistance=fall.pendingDistance();
-                    if(fall.landedDistance().isPresent()&&physics.landed(o,
-                            EntityNumbers.intOr(resident.original.children().get("Silent"),0)!=0))
-                        resident.honeyLandings++;
-                }
+                // Own turn consumes any prior lid recording; piston never adds one.
+                settleFall(resident,old,requested,true);
             }
             public void matchMerges(ExperienceOrb o){merge(o);}
         };
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
-            var from=r.column();o.tick(world,gameTime,players,roster::retained);var to=r.column();
+            var from=r.column();var before=o.position();
+            o.tick(world,gameTime,players,roster::retained);var to=r.column();movedSection(r,before);
             if(!from.equals(to)){
                 if(!terrain.available(to))throw new IOException("orb entered unavailable column");
                 activate.at(to);leave(r,from);enter(r,to);

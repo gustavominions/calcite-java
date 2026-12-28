@@ -158,6 +158,7 @@ public final class LivePlayWorld {
     boolean fluidSections(int x,int z,int minY,int maxY) { check(); return level.fluidSections(x,z,minY,maxY); }
     int light(BlockPos pos, boolean sky) { check(); return level.light(pos, sky); }
     boolean hasBlockTick(int kind, BlockPos pos) { check(); return simulation().hasBlockTick(kind, pos); }
+    boolean cloneSourceTicksAbsent(BlockPos min,BlockPos max)throws IOException {check();return simulation().cloneSourceTicksAbsent(min,max);}
     boolean willBlockTickThisTick(int kind,BlockPos pos){check();return simulation().willBlockTickThisTick(kind,pos);}
     /** Bind once after the dimension's simulation has been constructed. */
     public void bind(TicketedStockSimulation simulation) {

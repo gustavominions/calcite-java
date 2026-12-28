@@ -25,4 +25,31 @@ public final class DeclaredCoupledIntentFixture {
         var retained=doc.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,registry.names()).orElseThrow();
         if(retained.get(1,0,1)<vanilla)throw new AssertionError("coupled named state erased");
     }
+    public static void interruptAfterTerrain(Path root,calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws Exception{
+        SavedWorldStart.recoverDeclaredSurvivalIntent(root,epoch,cut->{
+            if(cut==DeclaredCoupledIntent.Cut.AFTER_TERRAIN)throw new java.io.IOException("fixture cut after durable terrain family");
+        });
+        throw new AssertionError("missed terrain fault cut");
+    }
+    public static void interruptAfterPlayer(Path root,calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws Exception{
+        SavedWorldStart.recoverDeclaredSurvivalIntent(root,epoch,cut->{
+            if(cut==DeclaredCoupledIntent.Cut.AFTER_PLAYER)throw new java.io.IOException("fixture cut after durable player family");
+        });
+        throw new AssertionError("missed player fault cut");
+    }
+    public static void assertTerrainAfter(Path root,Path region)throws Exception{
+        var receipt=DeclaredCoupledIntent.inspect(root);
+        for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
+            if(file.timestamp(row.at())!=row.afterTimestamp()||
+                    !Arrays.equals(file.readInlineRecord(row.at()).orElseThrow(),row.afterInline()))
+                throw new AssertionError("coupled terrain physical replay differs "+row.at());
+        }
+    }
+    public static void assertPlayerAfter(Path root)throws Exception{
+        var player=DeclaredCoupledIntent.inspect(root).player();
+        var folder=root.resolve("players/data");
+        if(!Arrays.equals(java.nio.file.Files.readAllBytes(folder.resolve(player.player()+".dat")),player.next())||
+                !Arrays.equals(java.nio.file.Files.readAllBytes(folder.resolve(player.player()+".dat_old")),player.primary()))
+            throw new AssertionError("coupled ordinary player pair after image differs");
+    }
 }

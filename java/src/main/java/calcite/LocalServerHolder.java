@@ -35,6 +35,7 @@ final class LocalServerHolder {
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
         private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean();
         private final java.util.concurrent.atomic.AtomicReference<String> consoleHangingMove=new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.ArrayBlockingQueue<String> consolePregen=new java.util.concurrent.ArrayBlockingQueue<>(16);
         private volatile boolean localSleep;
         private boolean confirmedSleep,confirmedFunctionRecovery;
         private Thread console;
@@ -122,6 +123,10 @@ final class LocalServerHolder {
                         if(over)System.err.println("Local console line exceeds "+line.length+" bytes and was ignored.");
                         else{
                             String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
+                            if(canHangingMove&&(command.equals("pregen")||command.startsWith("pregen "))){
+                                if(!stopped.get()&&!consolePregen.offer(command))System.err.println("Local pregen command queue is full.");
+                                length=0;over=false;continue;
+                            }
                             if(canHangingMove&&calcite.runtime.StockLocalHangingCommand.accepts(command)){
                                 if(!stopped.get()&&!consoleHangingMove.compareAndSet(null,command))
                                     System.err.println("One local hanging move is already pending.");
@@ -159,7 +164,7 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);
+            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);consolePregen.clear();
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
@@ -178,6 +183,7 @@ final class LocalServerHolder {
         /** Queued only by exact opt-in local stdin; the game owner still
          * checks its active verified stock realm and physical source. */
         String takeHangingMove(){return stopped.get()?null:consoleHangingMove.getAndSet(null);}
+        String takePregen(){return stopped.get()?null:consolePregen.poll();}
         /** Called only by the actual owner at an accepted tick boundary. */
         boolean acceptConsole(){return acceptConsole(false);}
         boolean acceptConsole(boolean registryPending){

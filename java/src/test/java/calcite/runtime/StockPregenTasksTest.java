@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class StockPregenTasksTest {
     static final String DIM="fixture:deep";
     static final ChunkPos WEST=new ChunkPos(111,104), EAST=new ChunkPos(112,104), MISSING=new ChunkPos(110,104);
+    static final ChunkPos TENTH=new ChunkPos(120,104), SEVENTEENTH=new ChunkPos(127,104);
     static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,16,false);
     public static void main(String[] args)throws Exception{
@@ -22,11 +23,11 @@ public final class StockPregenTasksTest {
             SavedWorldStartTest.setUp(root);
             var folder=Files.createDirectories(root.resolve("dimensions/fixture/deep/region"));
             var area=new LinkedHashSet<ChunkPos>();
-            for(var center:List.of(WEST,EAST))for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)area.add(new ChunkPos(center.x()+dx,center.z()+dz));
-            for(var at:area)if(!at.equals(MISSING))write(folder,at,!at.equals(WEST)&&!at.equals(EAST));
+            for(int x=111;x<=128;x++)for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)area.add(new ChunkPos(x+dx,104+dz));
+            for(var at:area)if(!at.equals(MISSING))write(folder,at,!List.of(WEST,EAST,TENTH,SEVENTEENTH).contains(at));
             var descriptor=Files.createDirectories(root.resolve("data/calcite")).resolve("pregen.dat");
             var row=new CompoundTag(Map.of("dimension",new StringTag(DIM),"shape",new StringTag("rectangle"),"pattern",new StringTag("loop"),
-                    "center_x",new DoubleTag(1792),"center_z",new DoubleTag(1672),"radius",new DoubleTag(8),"radius_z",new DoubleTag(0),
+                    "center_x",new DoubleTag(1920),"center_z",new DoubleTag(1672),"radius",new DoubleTag(136),"radius_z",new DoubleTag(0),
                     "passed",new LongTag(0),"spent",new LongTag(0),"paused",new ByteTag((byte)0)));
             var payload=new CompoundTag(Map.of("tasks",new ListTag(10,List.of(row))));
             Files.write(descriptor,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
@@ -42,15 +43,25 @@ public final class StockPregenTasksTest {
                     tasks.step(0,true);level.settleBetweenTicks();check(level.fullDemand().isEmpty(),"give way admitted task");
                     tasks.step(1,false);level.settleBetweenTicks();
                     check(level.fullDemand().containsAll(List.of(WEST,EAST)),"task failed actual hold");
-                    for(int i=0;i<128;i++){
+                    for(int i=0;i<512;i++){
                         queue.advance(1,(p,e)->{if(!p.equals(MISSING))throw new AssertionError(p.toString(),e);});workers.runAll();tasks.step(i+2,false);level.settleBetweenTicks();
+                        check(!level.fullDemand().contains(SEVENTEENTH),"bounded native double window let seventeenth center escape first hole");
                     }
                     // East may finish, but the missing west halo forbids skipping its hole.
                     check(Arrays.equals(initial,Files.readAllBytes(descriptor)),"descriptor overtook missing first chunk");
                     check(!level.fullResident(WEST),"missing halo published");
                     check(storage.load(EAST).orElseThrow().document().tag().children().get("isLightOn") instanceof ByteTag b&&b.value()!=0,
                             "later center never physically finished across first hole");
-                    tasks.close();level.settleBetweenTicks();
+                    check(storage.load(TENTH).orElseThrow().document().tag().children().get("isLightOn") instanceof ByteTag tenth&&tenth.value()!=0,
+                            "completed slots must free active capacity past the original eight-position limit");
+                    tasks.step(30_000,false);
+                    var saved=taskRow(descriptor);
+                    check(((LongTag)saved.children().get("passed")).value()==0&&((LongTag)saved.children().get("spent")).value()==30_000,
+                            "periodic native save must retain the contiguous prefix and elapsed milliseconds");
+                    tasks.step(30_250,false);tasks.close();level.settleBetweenTicks();
+                    var closed=taskRow(descriptor);
+                    check(((LongTag)closed.children().get("passed")).value()==0&&((LongTag)closed.children().get("spent")).value()==30_250,
+                            "shutdown must save elapsed time without overtaking first missing halo");
                 }
             }
             write(folder,MISSING,true);
@@ -60,7 +71,7 @@ public final class StockPregenTasksTest {
                 try(var level=new TicketedStockLevel(2,2,storage,p->{throw new AssertionError("saved pregen regenerated "+p);},workers,false,TICKS,()->0L,BOUNDS)){
                     var tasks=new StockPregenTasks(owner.stockPregenSave().orElseThrow(),Map.of(DIM,level));
                     var queue=new PlayerChunkWorkQueue(level);
-                    for(int i=0;i<256&&!((ListTag)payload(descriptor).children().get("tasks")).elements().isEmpty();i++){
+                    for(int i=0;i<1024&&!((ListTag)payload(descriptor).children().get("tasks")).elements().isEmpty();i++){
                         tasks.step(i,false);level.settleBetweenTicks();queue.advance(1,(p,e)->{throw new AssertionError(p.toString(),e);});workers.runAll();
                     }
                     check(((ListTag)payload(descriptor).children().get("tasks")).elements().isEmpty(),"cold task never completed");
@@ -69,12 +80,12 @@ public final class StockPregenTasksTest {
             }
             try(var owner=SavedWorldStart.open(root)){
                 var storage=owner.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
-                for(var at:List.of(WEST,EAST)){
+                for(var at:List.of(WEST,EAST,TENTH,SEVENTEENTH)){
                     var doc=storage.load(at).orElseThrow().document();
                     check(doc.tag().children().get("isLightOn") instanceof ByteTag b&&b.value()!=0,"descriptor preceded physical FULL");
                 }
             }
-            System.out.println("stock persisted PREGEN: 36 walks, held first hole remains durable, cold descriptor resumes both real FULLs");
+            System.out.println("stock persisted PREGEN: 36 walks, held first hole remains durable across bounded double window, periodic/shutdown saves, cold descriptor resumes real FULLs");
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
     static void walks()throws IOException{
@@ -89,6 +100,7 @@ public final class StockPregenTasksTest {
         var spiral=new StockPregenTasks.Selection("square","spiral",8,8,16,16).walk();
         check(spiral.equals(List.of(new ChunkPos(0,0),new ChunkPos(1,0),new ChunkPos(1,1),new ChunkPos(0,1),new ChunkPos(-1,1),new ChunkPos(-1,0),new ChunkPos(-1,-1),new ChunkPos(0,-1),new ChunkPos(1,-1))),"spiral native order");
     }
+    static CompoundTag taskRow(Path path)throws IOException{return (CompoundTag)((ListTag)payload(path).children().get("tasks")).elements().getFirst();}
     static CompoundTag payload(Path path)throws IOException{
         return (CompoundTag)((CompoundTag)NbtCodec.readNamed(AnvilCompression.GZIP.decompress(Files.readAllBytes(path)),NbtCodec.DEFAULT_LIMITS).tag()).children().get("data");
     }

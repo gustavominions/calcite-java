@@ -648,6 +648,14 @@ final class OnlineServer {
                         if(reloadRound&&!reloadProcessed)System.err.println("Local plugin reload refused: the complete verified stock roster is not ready.");
                         if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
                         if(localMove){
+                            for(int commands=0;commands<4;commands++){
+                                var pregen=holder.takePregen();if(pregen==null)break;
+                                if(registryPending)System.err.println("Local stock pregen unavailable during registry refresh.");
+                                else try{
+                                    for(var line:java.util.Objects.requireNonNull(liveWorld.get()).localStockPregen(pregen))System.out.println(line);
+                                }catch(calcite.world.SavedWorldStart.SaveWriteUncertain uncertain){throw uncertain;}
+                                catch(IOException refused){System.err.println("Local stock pregen refused: "+refused.getMessage());}
+                            }
                             var move=holder.takeHangingMove();
                             if(move!=null){
                                 if(registryPending||!players.isEmpty()||!listener.idle(false)||

@@ -252,9 +252,10 @@ public final class PlayerSaveFiles {
 
     /** Exact compressed before/after images for the declared coupled save
      * journal. Merely capturing them cannot publish a player file. */
-    public record CoupledImages(UUID player,byte[] primary,byte[] previous,byte[] next){
+    public record CoupledImages(UUID player,byte[] primary,byte[] previous,byte[] next,long modifiedSeconds,int modifiedNanos){
         public CoupledImages{
-            Objects.requireNonNull(player);primary=primary.clone();previous=previous==null?null:previous.clone();next=next.clone();
+            Objects.requireNonNull(player);if(modifiedNanos<0||modifiedNanos>=1_000_000_000)throw new IllegalArgumentException("coupled timestamp");
+            primary=primary.clone();previous=previous==null?null:previous.clone();next=next.clone();
         }
         @Override public byte[] primary(){return primary.clone();}
         @Override public byte[] previous(){return previous==null?null:previous.clone();}
@@ -267,7 +268,8 @@ public final class PlayerSaveFiles {
         if(current==null)throw new IOException("coupled inventory requires current primary");
         checkCheckpointSource(source,current,previous);
         var ready=prepareCheckpoint(source,next);
-        return new CoupledImages(source.player,current.bytes(),previous==null?null:previous.bytes(),ready.bytes());
+        var stamp=current.modified().toInstant();
+        return new CoupledImages(source.player,current.bytes(),previous==null?null:previous.bytes(),ready.bytes(),stamp.getEpochSecond(),stamp.getNano());
     }
     /** Unpublished-cut recovery checks both exact physical files without
      * writing either, even if the player's candidate user data is valid. */
@@ -278,6 +280,63 @@ public final class PlayerSaveFiles {
         if(primary==null||!Arrays.equals(primary.bytes(),images.primary())||
                 !Arrays.equals(backup==null?null:backup.bytes(),images.previous()))
             throw new IOException("coupled player before-images changed");
+    }
+
+    private static boolean equalImage(CheckpointImage current,byte[] expected){
+        return Arrays.equals(current==null?null:current.bytes(),expected);
+    }
+    public enum CoupledPhase { BEFORE,BACKUP_PUBLISHED,AFTER }
+    /** The only player pairs this exact terrain-before-player transaction can
+     * have produced. No tolerance for an unrelated primary or previous file. */
+    public synchronized CoupledPhase coupledPhase(CoupledImages images)throws IOException{
+        requireCheckpointDirectory(true);
+        var primary=checkpointImage(file(images.player,".dat"));
+        var previous=checkpointImage(file(images.player,".dat_old"));
+        if(equalImage(primary,images.next())&&equalImage(previous,images.primary()))return CoupledPhase.AFTER;
+        if(equalImage(primary,images.primary())){
+            if(equalImage(previous,images.previous()))return CoupledPhase.BEFORE;
+            if(equalImage(previous,images.primary()))return CoupledPhase.BACKUP_PUBLISHED;
+        }
+        throw new IOException("coupled player images are neither exact before, backup cut, nor after");
+    }
+    /** Re-derive the exact ordinary selected stack consumption; reject an
+     * intent with a changed UUID, named root, pose, unrelated NBT or item. */
+    public synchronized String validateCoupledConsumption(CoupledImages images,int defaultMode)throws IOException{
+        var before=decodeNamed(images.primary());var after=decodeNamed(images.next());
+        var old=(CompoundTag)before.tag();var next=(CompoundTag)after.tag();
+        requireVersion(old);requireVersion(next);requireCheckpointUuid(images.player,old);requireCheckpointUuid(images.player,next);
+        if(!before.name().equals(after.name()))throw new IOException("coupled player named root differs");
+        var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
+        var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));
+        int selected=slot==null?0:slot.intValue();
+        if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
+            throw new IOException("coupled player is not ordinary Survival source");
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);
+        var held=inventory.held();
+        if(held==null||held.count()<1||held.count()>64||!held.patch().isEmpty())
+            throw new IOException("coupled inventory source is not plain held item");
+        String name=calcite.world.StockItemData.name(held.item());
+        if(!name.equals("minecraft:stone")&&!name.equals("minecraft:dirt")||!inventory.consumeHeld(held))
+            throw new IOException("coupled inventory consumption not supported");
+        var expected=stockInventory.write(old,inventory.inventory(),selected);
+        if(!expected.equals(next)||!Arrays.equals(prepare(images.player,expected,before.name()).bytes(),images.next()))
+            throw new IOException("coupled player candidate differs from exact consumption");
+        return name;
+    }
+    /** Replay only the remaining exact player pair publication. The caller
+     * owns the terrain journal and must retain it until all readbacks pass. */
+    public synchronized void rollForwardCoupled(CoupledImages images)throws IOException{
+        ensureWritable();var phase=coupledPhase(images);
+        if(phase==CoupledPhase.AFTER)return;
+        Path primary=file(images.player,".dat"),previous=file(images.player,".dat_old");
+        var stamp=FileTime.from(java.time.Instant.ofEpochSecond(images.modifiedSeconds(),images.modifiedNanos()));
+        try(var next=CheckpointStage.create(primary,images.next(),null);
+                var old=phase==CoupledPhase.BEFORE?CheckpointStage.create(previous,images.primary(),stamp):null){
+            if(coupledPhase(images)!=phase)throw new IOException("coupled player phase changed during preflight");
+            if(old!=null)MetadataPublication.replacePair(old.temporary,previous,next.temporary,primary,p->{});
+            else{next.publish();MetadataPublication.syncMoved(primary);}
+        }
+        if(coupledPhase(images)!=CoupledPhase.AFTER)throw new IOException("coupled player replay readback differs");
     }
 
     /** A pure encode from the authoritative owner's immutable snapshot. */

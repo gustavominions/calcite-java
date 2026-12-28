@@ -28,15 +28,27 @@ public final class StockWorldCommands {
         return command.startsWith("setblock ")||command.startsWith("fill ")||command.startsWith("clone ");
     }
     public static Optional<List<byte[]>> executeAt(String command,int permission,boolean feedback,
-            StockCommandPose source,PreparedCohortService.TicketedWorld world)throws IOException {
-        if(permission<2||permission>4)return Optional.empty();
+            StockCommandPose source,PreparedCohortService.TicketedWorld world)throws IOException{
+        return outcomeAt(command,permission,feedback,source,world,false).map(WorldOutcome::packets);
+    }
+    /** Native result is taken at the actual mutation, never decoded from translated feedback. */
+    public record WorldOutcome(boolean success,int result,List<byte[]> packets){
+        public WorldOutcome{packets=List.copyOf(packets);}
+    }
+    private static Optional<WorldOutcome> outcome(boolean success,int result,boolean feedback,String key,
+            calcite.wire.TranslatableText.Argument... args)throws IOException{
+        return Optional.of(new WorldOutcome(success,result,reply(feedback,!success,key,args).orElseThrow()));
+    }
+    static Optional<WorldOutcome> outcomeAt(String command,int permission,boolean feedback,StockCommandPose source,
+            PreparedCohortService.TicketedWorld world,boolean exactStore)throws IOException {
+        if(permission<2||permission>4||source==null||world==null)return Optional.empty();
         var in=new StockCommandInput(command);
         if(!in.more())return Optional.empty();
         String verb=in.take();
         if(!List.of("setblock","fill","clone").contains(verb))return Optional.empty();
         if(!StockCommandInput.valid(command,permission))return Optional.empty();
         var hooks=world.liveHooks(source.dimension());
-        if(hooks.isEmpty())return reply(true,true,"argument.pos.unloaded");
+        if(hooks.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
         var live=hooks.orElseThrow().world();
         try {
             if(verb.equals("setblock")) {
@@ -45,21 +57,21 @@ public final class StockWorldCommands {
                 String mode=in.more()?in.take():"replace";
                 if(in.more()||!List.of("replace","keep","strict").contains(mode))return Optional.empty();
                 var old=live.state(pos);
-                if(old.isEmpty())return reply(true,true,"argument.pos.unloaded");
+                if(old.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
                 if(mode.equals("keep")&&!air(old.getAsInt())||old.getAsInt()==state)
-                    return reply(true,true,"commands.setblock.failed");
+                    return outcome(false,0,true,"commands.setblock.failed");
                 if(live.replace(pos,state,mode.equals("strict")?2:3).isEmpty())
-                    return reply(true,true,"commands.setblock.failed");
-                return reply(feedback,false,"commands.setblock.success",number(pos.x()),number(pos.y()),number(pos.z()));
+                    return outcome(false,0,true,"commands.setblock.failed");
+                return outcome(true,1,feedback,"commands.setblock.success",number(pos.x()),number(pos.y()),number(pos.z()));
             }
             var a=in.position(source);var b=in.position(source);
             long x=(long)Math.max(a.x(),b.x())-Math.min(a.x(),b.x())+1;
             long y=(long)Math.max(a.y(),b.y())-Math.min(a.y(),b.y())+1;
             long z=(long)Math.max(a.z(),b.z())-Math.min(a.z(),b.z())+1;
             long volume=x>LIMIT||y>LIMIT||z>LIMIT?Long.MAX_VALUE:x*y*z;
-            if(volume>LIMIT)return reply(true,true,"commands."+verb+".toobig",number(LIMIT),
+            if(volume>LIMIT)return outcome(false,0,true,"commands."+verb+".toobig",number(LIMIT),
                     new calcite.wire.TranslatableText.Number(new calcite.wire.NbtCodec.LongTag(volume)));
-            if(verb.equals("clone"))return clone(in,source,live,a,b,feedback);
+            if(verb.equals("clone"))return clone(in,source,live,a,b,feedback,exactStore);
             int state=state(in.take());
             String mode=in.more()?in.take():"replace";
             String filter=mode.equals("replace")&&in.more()?in.take():null;
@@ -70,7 +82,7 @@ public final class StockWorldCommands {
             for(int dz=0;dz<z;dz++)for(int dy=0;dy<y;dy++)for(int dx=0;dx<x;dx++) {
                 var pos=new BlockPos(Math.min(a.x(),b.x())+dx,Math.min(a.y(),b.y())+dy,Math.min(a.z(),b.z())+dz);
                 var old=live.state(pos);
-                if(old.isEmpty())return reply(true,true,"argument.pos.unloaded");
+                if(old.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
                 boolean edge=dx==0||dy==0||dz==0||dx==x-1||dy==y-1||dz==z-1;
                 if(mode.equals("outline")&&!edge||mode.equals("keep")&&!air(old.getAsInt())
                         ||filterType!=null&&BLOCKS.blockType(old.getAsInt())!=filterType)continue;
@@ -78,7 +90,7 @@ public final class StockWorldCommands {
                 if(old.getAsInt()!=next)changes.add(new Change(pos,next));
             }
             int count=apply(live,changes,mode.equals("strict")?2:3);
-            return count==0?reply(true,true,"commands.fill.failed"):reply(feedback,false,"commands.fill.success",number(count));
+            return count==0?outcome(false,0,true,"commands.fill.failed"):outcome(true,count,feedback,"commands.fill.success",number(count));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
     }
 
@@ -95,8 +107,8 @@ public final class StockWorldCommands {
         for(var change:changes)if(live.replace(change.pos,change.state,flags).isPresent())count++;
         return count;
     }
-    private static Optional<List<byte[]>> clone(StockCommandInput in,StockCommandPose source,
-            LivePlayWorld live,BlockPos a,BlockPos b,boolean feedback)throws IOException {
+    private static Optional<WorldOutcome> clone(StockCommandInput in,StockCommandPose source,
+            LivePlayWorld live,BlockPos a,BlockPos b,boolean feedback,boolean exactStore)throws IOException {
         var dst=in.position(source);
         String mask=in.more()?in.take():"replace";
         String filter=mask.equals("filtered")?in.take():null;
@@ -108,19 +120,29 @@ public final class StockWorldCommands {
         int x0=Math.min(a.x(),b.x()),y0=Math.min(a.y(),b.y()),z0=Math.min(a.z(),b.z());
         int x1=Math.max(a.x(),b.x()),y1=Math.max(a.y(),b.y()),z1=Math.max(a.z(),b.z());
         long ex=(long)dst.x()+x1-x0,ey=(long)dst.y()+y1-y0,ez=(long)dst.z()+z1-z0;
-        if(ex>Integer.MAX_VALUE||ey>Integer.MAX_VALUE||ez>Integer.MAX_VALUE)return reply(true,true,"argument.pos.outofworld");
+        if(ex>Integer.MAX_VALUE||ey>Integer.MAX_VALUE||ez>Integer.MAX_VALUE)return outcome(false,0,true,"argument.pos.outofworld");
         if(!mode.equals("force")&&x0<=ex&&x1>=dst.x()&&y0<=ey&&y1>=dst.y()&&z0<=ez&&z1>=dst.z())
-            return reply(true,true,"commands.clone.overlap");
+            return outcome(false,0,true,"commands.clone.overlap");
+        // Native clone first installs barriers and copies source block ticks
+        // and block entities. Existing direct stock clone lacks these owners.
+        // A result callback may borrow only a proved changed, plain, tick-free
+        // copy, where every accepted ordinary edit has the native count.
+        if(exactStore&&!live.cloneSourceTicksAbsent(new BlockPos(x0,y0,z0),new BlockPos(x1,y1,z1)))return Optional.empty();
+        int barrier=exactStore?state("minecraft:barrier"):-1;
         var changes=new ArrayList<Change>();
         for(int z=z0;;z++) {
             for(int y=y0;;y++) {
                 for(int x=x0;;x++) {
-                    var from=live.state(new BlockPos(x,y,z));
-                    var to=new BlockPos(dst.x()+x-x0,dst.y()+y-y0,dst.z()+z-z0);
-                    if(from.isEmpty()||live.state(to).isEmpty())return reply(true,true,"argument.pos.unloaded");
+                    var at=new BlockPos(x,y,z);var from=live.state(at);
+                    var to=new BlockPos(dst.x()+x-x0,dst.y()+y-y0,dst.z()+z-z0);var old=live.state(to);
+                    if(from.isEmpty()||old.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
                     int state=from.getAsInt();
-                    if((!mask.equals("masked")||!air(state))&&(filterType<0||BLOCKS.blockType(state)==filterType))
+                    if((!mask.equals("masked")||!air(state))&&(filterType<0||BLOCKS.blockType(state)==filterType)){
+                        if(exactStore&&(state==barrier||state==old.getAsInt()||
+                                calcite.world.BlockEntityStates.hasBlockEntity(state)||calcite.world.BlockEntityStates.hasBlockEntity(old.getAsInt())||
+                                live.blockEntity(at).isPresent()||live.blockEntity(to).isPresent()))return Optional.empty();
                         changes.add(new Change(to,state));
+                    }
                     if(x==x1)break;
                 }
                 if(y==y1)break;
@@ -128,7 +150,7 @@ public final class StockWorldCommands {
             if(z==z1)break;
         }
         int count=apply(live,changes,mode.equals("strict")?2:3);
-        return count==0?reply(true,true,"commands.clone.failed"):reply(feedback,false,"commands.clone.success",number(count));
+        return count==0?outcome(false,0,true,"commands.clone.failed"):outcome(true,count,feedback,"commands.clone.success",number(count));
     }
     private static String qualified(String name){return name.indexOf(':')<0?"minecraft:"+name:name;}
     private static boolean air(int state) {

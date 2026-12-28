@@ -259,6 +259,19 @@ public final class SavedWorldStart implements AutoCloseable {
      * stays fenced, not guessed or silently rolled back. */
     public static void abortUnpublishedDeclaredSurvivalIntent(Path path,
             calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        resolveDeclaredSurvivalIntent(path,epoch,false,ignored->{});
+    }
+    /** Explicit local owner roll-forward, never an ordinary startup bypass. */
+    public static void recoverDeclaredSurvivalIntent(Path path,
+            calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        recoverDeclaredSurvivalIntent(path,epoch,ignored->{});
+    }
+    static void recoverDeclaredSurvivalIntent(Path path,calcite.plugin.CalciteV1Registry.BlockEpoch epoch,
+            DeclaredCoupledIntent.RecoveryWitness witness)throws IOException{
+        resolveDeclaredSurvivalIntent(path,epoch,true,witness);
+    }
+    private static void resolveDeclaredSurvivalIntent(Path path,calcite.plugin.CalciteV1Registry.BlockEpoch epoch,
+            boolean rollForward,DeclaredCoupledIntent.RecoveryWitness witness)throws IOException{
         try(var claimed=Objects.requireNonNull(epoch).claim()){
             Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
             for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
@@ -274,7 +287,15 @@ public final class SavedWorldStart implements AutoCloseable {
                         region=region.resolve(part);requireDirectory(region,true);
                     }
                     var player=root;for(String part:List.of("players","data")){player=player.resolve(part);requireDirectory(player,true);}
-                    DeclaredBlockStorage.abortUnpublishedSurvival(root,region,player,claimed);
+                    if(rollForward){
+                        WorldMetadataMigration.open(root,true);
+                        var metadata=LevelDatFile.readCurrent(root);
+                        var packs=ServerDataPacks.open(root,metadata.packs(),metadata.features());
+                        if(!metadata.initialized()||metadata.features()!=LevelData.VANILLA_FEATURES||packs.hasWorldChanges()
+                                ||!packs.enabled().equals(List.of("vanilla")))
+                            throw new IOException("declared coupled recovery requires initialized pinned stock metadata");
+                        DeclaredBlockStorage.rollForwardSurvival(root,region,player,claimed,metadata.gameType(),witness);
+                    }else DeclaredBlockStorage.abortUnpublishedSurvival(root,region,player,claimed);
                 }
             }
         }
@@ -304,9 +325,9 @@ public final class SavedWorldStart implements AutoCloseable {
             private final calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain;
             private final SavedPlayerPosition pose;
             private DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut;
-            private final PlayerSaveFiles.CheckpointSource before;
-            private final PlayerSaveFiles.PreparedCheckpoint candidate;
-            private final CompoundTag data;
+            private PlayerSaveFiles.CheckpointSource before;
+            private PlayerSaveFiles.PreparedCheckpoint candidate;
+            private CompoundTag data;
             private LoginConfigurationSession.VerifiedPreparation preparation;
             private LoginConfigurationSession.VerifiedFinish admitted;
             private boolean released,committed;
@@ -404,6 +425,22 @@ public final class SavedWorldStart implements AutoCloseable {
                 world.players.verifyCheckpoint(before);
                 terrainCut=Objects.requireNonNull(receipt).take(this,admitted);
                 verifyAdmitted(admitted);
+            }
+            /** Rebase only from the same authenticated actor's exact
+             * completed coupled terrain and selected-stock consumption. */
+            public StockPresentation acceptSurvivalPlacement(calcite.runtime.TicketedStockWorld.DeclaredTerrain.PlacementReceipt receipt)throws IOException{
+                active();
+                var cut=Objects.requireNonNull(receipt).takeSurvival(this,admitted);var images=cut.inventory();
+                if(released||committed||sources.get(player)!=this||admitted==null||!player.equals(images.player())
+                        ||world.players.coupledPhase(images)!=PlayerSaveFiles.CoupledPhase.AFTER)
+                    throw new IOException("declared Survival placement lacks exact admitted durable player pair");
+                var next=world.players.captureCheckpoint(player);
+                var nextData=next.current().orElseThrow(()->new IOException("coupled player primary missing"));
+                var nextCandidate=PlayerSaveFiles.prepareCheckpoint(next.source(),nextData);
+                if(!Arrays.equals(nextCandidate.bytes(),images.next()))throw new IOException("coupled player checkpoint differs");
+                terrainCut=cut.terrain();
+                before=next.source();data=nextData;candidate=nextCandidate;
+                verifyAdmitted(admitted);return presentation(false);
             }
             /** Only the opaque actual actor's clean departing receipt can
              * publish. The exact player primary/backup and typed FULL are
@@ -2026,12 +2063,16 @@ public final class SavedWorldStart implements AutoCloseable {
                 ||!dataPacks.enabled().equals(List.of("vanilla")))return Optional.empty();
         Path path=directory("data/calcite",false).resolve("pregen.dat");
         var image=WorldTimeFiles.Image.capture(path);
-        if(image.bytes()==null)return Optional.empty();
+        CompoundTag payload;
+        if(image.bytes()==null)payload=new CompoundTag(Map.of("tasks",new ListTag(10,List.of())));
+        else {
         var named=WorldTimeFiles.document(image);
         if(!(named.tag() instanceof CompoundTag root)
                 ||integer(root.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
-                ||!(root.children().get("data") instanceof CompoundTag payload))
+                ||!(root.children().get("data") instanceof CompoundTag existing))
             throw new IOException("unsupported stock pregen descriptor");
+        payload=existing;
+        }
         if(stockPregenClaimed)throw new IOException("stock pregen descriptor already owned");
         image.verify();stockPregenClaimed=true;return Optional.of(new StockPregenSave(image,payload));
     }
@@ -2043,9 +2084,11 @@ public final class SavedWorldStart implements AutoCloseable {
         public void checkpoint(CompoundTag next)throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
-                if(lock.isShared()||rescue!=null||coalesceOrdinaryRegionSync||!image.path().equals(directory("data/calcite",true).resolve("pregen.dat")))
+                if(lock.isShared()||rescue!=null||coalesceOrdinaryRegionSync||!image.path().equals(directory("data/calcite",false).resolve("pregen.dat")))
                     throw new IOException("stock pregen descriptor owner changed");
                 if(next.equals(payload))return;
+                image.verify();
+                if(image.bytes()==null)ensureStockDirectory("data/calcite");
                 var publication=new SavePublication();
                 try{image=WorldTimeFiles.writeTicketData(image,next,()->publication.part=SaveWriteUncertain.Part.CHUNK_TICKETS,ignored->{});payload=next;}
                 catch(IOException|RuntimeException failure){

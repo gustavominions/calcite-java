@@ -515,6 +515,7 @@ public final class PreparedCohortService {
         /** Called only for read-only out-of-owner stop diagnosis. */
         /** Explicit trusted local synchronous stock checkpoint, no guest or network command. */
         default void checkpointLocalWorld()throws IOException {throw new IOException("local world checkpoint unavailable");}
+        default List<String> localStockPregen(String command)throws IOException{return List.of("Local stock pregen unavailable");}
         default List<DimensionShutdownWait> shutdownWaits(){return List.of();}
         @FunctionalInterface interface FunctionRunner {
             void run(calcite.world.SavedScheduledFunctions.Callback callback)throws IOException;

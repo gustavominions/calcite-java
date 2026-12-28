@@ -139,7 +139,7 @@ public final class StockExecuteCommand {
             // execute plans. A store plan is admitted only with an exact
             // typed stock data/count or fixed-score get terminal and positionless modifiers.
             if(hasStore&&(storage==null||!typedStoragePlan(plan,permission,scoreboard!=null)))return Optional.empty();
-            if(source==null&&!positionless(plan))return Optional.empty();
+            if(source==null&&(!positionless(plan)||hasWorldTerminal(plan)))return Optional.empty();
             var context=source==null?new Context(null,null,null,null,false):
                     new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0);
             var packets=new ArrayList<byte[]>();var budget=new Budget();
@@ -232,7 +232,6 @@ public final class StockExecuteCommand {
                 }else return Optional.empty();
             }
             case "setblock","fill","clone" -> {
-                if(store!=null)return Optional.empty(); // world owner has no typed numeric result yet
                 terminal=new ResidentWorldWrite(terminalText);input.at=input.text.length();
             }
             default -> {return Optional.empty();}
@@ -254,10 +253,13 @@ public final class StockExecuteCommand {
         for(var turn:turns){
             var pose=residentPose(c,origin,turn.actor.pick(),poseOps);
             if(terminal instanceof ResidentWorldWrite write){
-                var result=StockWorldCommands.executeAt(write.command,permission,feedback,pose,world);
+                var result=StockWorldCommands.outcomeAt(write.command,permission,feedback,pose,world,store!=null);
                 if(result.isEmpty()){
                     if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
-                }else packets.addAll(result.orElseThrow());
+                    continue; // unsupported clone source is not a native failure/result
+                }
+                var outcome=result.orElseThrow();packets.addAll(outcome.packets());
+                if(store!=null)scoreboard.residentStore(turn.actor,store.objective,outcome.success(),outcome.result(),store.success,access);
                 continue;
             }
             StockScoreboardCommands.ScoreGetOutcome outcome=switch(terminal){
@@ -326,6 +328,9 @@ public final class StockExecuteCommand {
         return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null||op.predicate!=null)
                 &&(plan.nested==null||positionless(plan.nested));
     }
+    private static boolean hasWorldTerminal(Plan plan){
+        return plan.command!=null&&StockWorldCommands.positional(plan.command)||plan.nested!=null&&hasWorldTerminal(plan.nested);
+    }
     private static boolean hasStore(Plan plan){
         return plan.ops.stream().anyMatch(op->op.store!=null)||(plan.nested!=null&&hasStore(plan.nested));
     }
@@ -333,7 +338,8 @@ public final class StockExecuteCommand {
         if(plan.ops.stream().anyMatch(op->op.storage==null&&op.store==null))return false;
         if(plan.nested!=null)return typedStoragePlan(plan.nested,permission,scoreOwner);
         if(plan.command!=null)return StockDataCommands.canGet(plan.command,permission)
-                ||scoreOwner&&StockScoreboardCommands.canGetFixed(plan.command,permission);
+                ||scoreOwner&&StockScoreboardCommands.canGetFixed(plan.command,permission)
+                ||StockWorldCommands.positional(plan.command)&&StockCommandInput.valid(plan.command,permission);
         return !plan.ops.isEmpty()&&plan.ops.getLast().storage!=null;
     }
     private static final class UnsupportedSelector extends RuntimeException {}
@@ -853,6 +859,14 @@ public final class StockExecuteCommand {
             if(plan.nested!=null) {
                 run(plan.nested,List.of(c),players,world,access,storage,scoreboard,dispatcher,budget,feedback,forked,packets,permission,stores);
             } else if(!stores.isEmpty()){
+                if(StockWorldCommands.positional(plan.command)){
+                    var result=StockWorldCommands.outcomeAt(plan.command,permission,feedback,c.pose(),world,true);
+                    if(result.isPresent()){
+                        var outcome=result.orElseThrow();storeAll(storage,stores,outcome.success(),outcome.result());
+                        if(outcome.success()||!forked)packets.addAll(outcome.packets());
+                    }else if(feedback&&!forked)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
+                    continue;
+                }
                 var dataResult=storage.getOutcome(plan.command,permission,feedback);
                 if(dataResult.isPresent()){
                     var result=dataResult.orElseThrow();

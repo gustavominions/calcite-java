@@ -20,16 +20,17 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  */
 final class DeclaredCoupledIntent {
     static final String FILE="calcite-java-declared-survival-intent.bin";
-    private static final int MAGIC=0x44435331,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
-    record Row(ChunkPos at,int timestamp,byte[] before,int codec,byte[] after){
+    private static final int MAGIC=0x44435332,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
+    record Row(ChunkPos at,int timestamp,int afterTimestamp,byte[] before,int codec,byte[] after){
         Row{
             Objects.requireNonNull(at);before=before.clone();after=after.clone();
         }
         @Override public byte[] before(){return before.clone();}
         @Override public byte[] after(){return after.clone();}
+        byte[] afterInline(){return ByteBuffer.allocate(after.length+5).putInt(after.length+1).put((byte)codec).put(after).array();}
     }
-    record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,List<Row> terrain){
-        Receipt{epoch=epoch.clone();Objects.requireNonNull(player);terrain=List.copyOf(terrain);}
+    record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
+        Receipt{epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
         @Override public byte[] epoch(){return epoch.clone();}
     }
     static boolean present(Path root){return !Files.notExists(root.resolve(FILE),NOFOLLOW_LINKS);}
@@ -58,11 +59,13 @@ final class DeclaredCoupledIntent {
             out.writeInt(MAGIC);put(out,receipt.epoch(),512,false);
             var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
             put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
+            out.writeLong(p.modifiedSeconds());out.writeInt(p.modifiedNanos());
+            var target=receipt.target();out.writeInt(target.x());out.writeInt(target.y());out.writeInt(target.z());out.writeInt(receipt.targetState());
             out.writeInt(receipt.terrain().size());var seen=new HashSet<ChunkPos>();
             for(var row:receipt.terrain()){
                 if(!seen.add(row.at())||Math.abs((long)row.at().x())>1_875_000||Math.abs((long)row.at().z())>1_875_000)
                     throw new IOException("invalid coupled chunk position");
-                out.writeInt(row.at().x());out.writeInt(row.at().z());out.writeInt(row.timestamp());
+                out.writeInt(row.at().x());out.writeInt(row.at().z());out.writeInt(row.timestamp());out.writeInt(row.afterTimestamp());
                 put(out,row.before(),MAX_CHUNK,false);out.writeByte(row.codec());put(out,row.after(),MAX_CHUNK,false);
                 if(raw.size()>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
             }
@@ -77,18 +80,19 @@ final class DeclaredCoupledIntent {
         try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
             if(in.readInt()!=MAGIC)throw new IOException("coupled receipt version differs");
             var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
-            var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false));
+            var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false),in.readLong(),in.readInt());
+            var target=new BlockPos(in.readInt(),in.readInt(),in.readInt());int targetState=in.readInt();
             int n=in.readInt();if(n<1||n>25)throw new IOException("coupled receipt terrain count");
             var rows=new ArrayList<Row>();var seen=new HashSet<ChunkPos>();
             for(int i=0;i<n;i++){
-                var at=new ChunkPos(in.readInt(),in.readInt());int stamp=in.readInt();
+                var at=new ChunkPos(in.readInt(),in.readInt());int stamp=in.readInt(),afterStamp=in.readInt();
                 if(!seen.add(at)||Math.abs((long)at.x())>1_875_000||Math.abs((long)at.z())>1_875_000)
                     throw new IOException("invalid coupled chunk position");
                 var before=get(in,MAX_CHUNK,false);int codec=in.readUnsignedByte();AnvilCompression.fromId(codec);
-                rows.add(new Row(at,stamp,before,codec,get(in,MAX_CHUNK,false)));
+                rows.add(new Row(at,stamp,afterStamp,before,codec,get(in,MAX_CHUNK,false)));
             }
             if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
-            return new Receipt(epoch,player,rows);
+            return new Receipt(epoch,player,target,targetState,rows);
         }
     }
     private static byte[] read(Path root)throws IOException{
@@ -114,6 +118,68 @@ final class DeclaredCoupledIntent {
         }finally{Files.deleteIfExists(tmp);}
     }
     static Receipt inspect(Path root)throws IOException{return decode(read(root));}
+    static void verifyStaged(Path root,Receipt receipt)throws IOException{
+        if(!Arrays.equals(encode(receipt),read(root)))throw new IOException("coupled active intent changed");
+    }
+    private enum TerrainPhase { BEFORE,AFTER }
+    enum Cut { AFTER_TERRAIN,AFTER_PLAYER }
+    @FunctionalInterface interface RecoveryWitness {void observe(Cut cut)throws IOException;}
+    private static TerrainPhase phase(AnvilRegionFile file,Row row)throws IOException{
+        var raw=file.readInlineRecord(row.at()).orElseThrow(()->new IOException("coupled terrain record missing"));
+        int stamp=file.timestamp(row.at());
+        if(stamp==row.afterTimestamp()&&Arrays.equals(raw,row.afterInline()))return TerrainPhase.AFTER;
+        if(stamp==row.timestamp()&&Arrays.equals(raw,row.before()))return TerrainPhase.BEFORE;
+        throw new IOException("coupled terrain image is neither exact before nor after: "+row.at());
+    }
+    /** Exact native storage order: preflight ALL known images before a
+     * publication, commit remaining physical terrain, then ordinary
+     * player backup/primary, verify every readback, retire durable intent. */
+    static void rollForward(Path root,Path region,Path playerFolder,byte[] epoch,
+            calcite.plugin.CalciteV1Registry.BlockSnapshot snapshot,int defaultMode,
+            RecoveryWitness witness)throws IOException{
+        byte[] raw=read(root);var receipt=decode(raw);
+        if(!Arrays.equals(epoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
+        var readers=PlayerSaveFiles.readOnly(playerFolder);
+        String consumed=readers.validateCoupledConsumption(receipt.player(),defaultMode);
+        DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,consumed);
+        var phases=new LinkedHashMap<ChunkPos,TerrainPhase>();
+        for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
+            phases.put(row.at(),phase(file,row));
+        }
+        var playerPhase=readers.coupledPhase(receipt.player());
+        if(playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&phases.containsValue(TerrainPhase.BEFORE))
+            throw new IOException("coupled player published before terrain completed");
+        if(!Arrays.equals(raw,read(root)))throw new IOException("coupled intent changed before recovery publication");
+        // Every target checked read-only above; exact same native inline
+        // preflight for each actual still-before physical owned slot.
+        for(var row:receipt.terrain())if(phases.get(row.at())==TerrainPhase.BEFORE)
+            try(var file=AnvilRegionFile.openExistingDurable(region,row.at().regionX(),row.at().regionZ())){
+                if(phase(file,row)!=TerrainPhase.BEFORE)throw new IOException("coupled terrain changed during preflight");
+                file.checkEncodedReplacePreflight(row.at(),row.after().length,AnvilCompression.fromId(row.codec()));
+            }
+        // Never write on an unexpected player/terrain cut discovered before
+        // publication; the journal remains a durable fence thereafter.
+        if(readers.coupledPhase(receipt.player())!=playerPhase)throw new IOException("coupled player phase changed");
+        for(var row:receipt.terrain()){
+            try(var file=AnvilRegionFile.openExistingDurable(region,row.at().regionX(),row.at().regionZ())){
+                if(phase(file,row)!=phases.get(row.at()))throw new IOException("coupled terrain changed before replay");
+                if(phases.get(row.at())==TerrainPhase.BEFORE){
+                    file.writePreflightCompressed(row.at(),row.after(),AnvilCompression.fromId(row.codec()),row.afterTimestamp());file.force();
+                }
+                if(phase(file,row)!=TerrainPhase.AFTER)throw new IOException("coupled terrain replay readback differs");
+            }
+        }
+        witness.observe(Cut.AFTER_TERRAIN);
+        if(readers.coupledPhase(receipt.player())!=playerPhase)throw new IOException("coupled player changed before replay");
+        new PlayerSaveFiles(playerFolder,java.time.Clock.systemUTC()).rollForwardCoupled(receipt.player());
+        witness.observe(Cut.AFTER_PLAYER);
+        if(readers.coupledPhase(receipt.player())!=PlayerSaveFiles.CoupledPhase.AFTER)throw new IOException("coupled player replay incomplete");
+        for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
+            if(phase(file,row)!=TerrainPhase.AFTER)throw new IOException("coupled terrain changed after replay");
+        }
+        if(!Arrays.equals(raw,read(root)))throw new IOException("coupled intent changed before retirement");
+        Files.delete(root.resolve(FILE));RescueFilesystem.syncDirectory(root);
+    }
     static void abortUnpublished(Path root,Path region,Path playerFolder,byte[] exactEpoch)throws IOException{
         byte[] bytes=read(root);var receipt=decode(bytes);
         if(!Arrays.equals(exactEpoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
