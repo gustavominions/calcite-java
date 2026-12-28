@@ -38,7 +38,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private final String id;
     private final Instance instance;
     private final boolean canUnload;
-    private final int abi;
+    private final int abi,requiredImportMinor;
     private final CalciteV1EndpointSession session;
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
@@ -91,7 +91,9 @@ public final class ChicoryEndpoint implements AutoCloseable {
         var checked = general ? GeneralWasmProfile.check(module) : null;
         canUnload = checked != null ? checked.unload() : StraightLineProfile.check(module, services != null);
         var imports = ImportValues.builder();
-        for (var h : checked != null ? checked.imports() : StraightLineProfile.HOST) {
+        var linked=checked!=null?checked.imports():StraightLineProfile.HOST;
+        requiredImportMinor=linked.stream().mapToInt(CalciteV1WasmImportContract.Entry::sinceMinor).max().orElse(0);
+        for (var h : linked) {
             var params = new ArrayList<ValType>();
             for (char c : h.signature().parameters().toCharArray()) params.add(switch (c) {
                 case 'I' -> ValType.I64; case 'f' -> ValType.F32; case 'F' -> ValType.F64; default -> ValType.I32;
@@ -168,6 +170,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         private State state = State.NEW;
         Backend(ChicoryEndpoint endpoint) { this.endpoint = endpoint; }
         @Override public int abiVersion() { return endpoint.abi; }
+        @Override public int requiredImportMinor(){return endpoint.requiredImportMinor;}
         @Override public boolean measureCallThreadCpu(){return endpoint.rawTimed;}
         @Override public boolean rawTickBudget(){return endpoint.rawTimed;}
         @Override public int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) {

@@ -165,6 +165,11 @@ public final class LiveItemEntities {
         default boolean commitArrowLand(ArrowLandPost post)throws IOException{return false;}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
+        /** Only the actual admitted stock living turn opens and commits this
+         * private read cut. Other movement/geometry calls own no requests. */
+        default void beginNativeResidentReads(){}
+        default void discardNativeResidentReads(){}
+        default void acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){}
         /** Witness only a dry, collision-free ordinary vertical travel. */
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
         /** Collision-free stock-air sweep for an otherwise isolated dry adult body. */
@@ -767,6 +772,21 @@ public final class LiveItemEntities {
     private java.util.OptionalLong takeSelectedConstructor(int id){
         var seed=constructorReservations.selected(lastConstructor,id);
         lastConstructor=null;return seed;
+    }
+    boolean generationFarmEnabled(){check();return constructorReservations!=null&&constructorReservations.precise()&&spawnMobs.getAsBoolean();}
+    List<CompoundTag> generateFarmRows(List<StockGenerationFarm.Animal> plan)throws IOException{
+        check();if(!generationFarmEnabled())return List.of();
+        var rows=new ArrayList<CompoundTag>(plan.size());
+        var identities=new java.util.HashSet<UUID>();
+        for(var animal:plan){
+            int id=nextConstructorId();
+            long seed=takeSelectedConstructor(id).orElseThrow();
+            var row=mobs.generatedFarm(animal,id,seed);
+            UUID uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+            if(!identities.add(uuid))throw new IOException("duplicate generated farm constructor");
+            rows.add(row);
+        }
+        return List.copyOf(rows);
     }
     boolean exactSlimeBirthSource(){check();return nativeSavedRootSource();}
     long reserveSlimeBirthSeed(int id){check();return savedRootSeed(id);}

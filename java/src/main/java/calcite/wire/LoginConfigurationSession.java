@@ -63,6 +63,8 @@ public final class LoginConfigurationSession {
     private final boolean verifyAddress;
     @FunctionalInterface public interface ResourcePackObserver {
         void received(ConfigurationPackets.ResourcePackReply reply) throws IOException;
+        /** Same already bound callback, when the scheduled packet owns the world turn. */
+        default ConfigurationReadReceipt ownerReceipt(ConfigurationPackets.ResourcePackReply reply){return null;}
     }
     @FunctionalInterface public interface ConfigurationStartObserver {
         void started(LoginPackets.Profile profile) throws IOException;
@@ -1076,8 +1078,7 @@ public final class LoginConfigurationSession {
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
         var brand = new ClientBrand(Optional.empty(),false);
         var about=new ConfigurationAbout(channel,brand,debugTurns);channel.about=about;
-        boolean replied = false, accepted = false;
-        boolean awaitingConduct = false, awaitingPack = false;
+        var tasks=new ConfigurationTasks(configuration);
         for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
             // The join reservation retired the old post sink, but the finish ACK still has a deadline.
             if(channel.deferred==null)channel.deferred=new ConfigurationInbox();
@@ -1119,7 +1120,10 @@ public final class LoginConfigurationSession {
                     if(debug&&debugTurns!=null)about.submit(message);
                 }
                 case "pong" -> ConfigurationPackets.readPong(packet);
-                case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(packet);
+                case "custom_click_action" -> {
+                    ConfigurationPackets.readCustomClickAction(packet);
+                    about.task(()->null); // native server-thread task; no additional hook is granted
+                }
                 case "cookie_response" -> {
                     ConfigurationPackets.readCookieReply(packet);
                     disconnect(channel,"multiplayer.disconnect.unexpected_query_response");
@@ -1133,61 +1137,40 @@ public final class LoginConfigurationSession {
                 }
                 case "accept_code_of_conduct" -> {
                     ConfigurationPackets.readAcceptedCodeOfConduct(packet);
-                    if (!awaitingConduct) throw new ProtocolException("unexpected code of conduct acknowledgement");
-                    awaitingConduct = false;
-                    if (configuration.resourcePack != null) {
-                        channel.send(configuration.resourcePack);
-                        awaitingPack = true;
-                    } else {
-                        about.drain(true);
-                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
-                    }
+                    boolean pack=about.task(tasks::conduct);
+                    if(pack)channel.send(configuration.resourcePack);
+                    else {about.drain(true);finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis()));}
                 }
                 case "resource_pack" -> {
                     var reply = ConfigurationPackets.readResourcePackReply(packet);
-                    resourcePackObserver.received(reply);
+                    var receipt=debugTurns instanceof OrderedConfigurationDebugTurns?resourcePackObserver.ownerReceipt(reply):null;
+                    if(receipt==null)resourcePackObserver.received(reply);
+                    var decision=about.task(()->{if(receipt!=null)receipt.run();return tasks.pack(reply);});
                     flushConfigurationSends(channel);
-                    if (reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED && configuration.resourcePackRequired) {
+                    if(decision==ConfigurationTasks.PackDecision.REJECT){
                         disconnect(channel,"multiplayer.requiredTexturePrompt.disconnect");
                         throw new ProtocolException("required resource pack declined");
                     }
-                    // Calcite completes the active task on any terminal report, even a different
-                    // UUID. Reports outside that task are observed by plugins in the original.
-                    if (awaitingPack && reply.action().isTerminal()) {
-                        awaitingPack = false;
-                        about.drain(true);
-                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
-                    }
+                    if(decision==ConfigurationTasks.PackDecision.FINISH){about.drain(true);
+                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis()));}
                 }
                 case "select_known_packs" -> {
-                    var reply = ConfigurationPackets.readKnownPacks(SERVERBOUND, packet);
-                    accepted = configuration.offeredPacks.equals(reply);
-                    for (byte[] registry : accepted ? configuration.knownRegistryPackets : configuration.fullRegistryPackets) {
-                        channel.send(registry);
-                    }
+                    var reply=ConfigurationPackets.readKnownPacks(SERVERBOUND,packet);
+                    var decision=about.task(()->tasks.packs(reply));
+                    for(byte[] registry:tasks.accepted?configuration.knownRegistryPackets:configuration.fullRegistryPackets)channel.send(registry);
                     channel.send(configuration.tags);
-                    // Registry synchronization is answered for each reply. Only the first
-                    // completes the active synchronization task and starts the next task.
-                    if (replied) continue;
-                    replied = true;
-                    if (!configuration.conduct.isEmpty()) {
+                    if(decision==ConfigurationTasks.PacksDecision.CONDUCT)
                         channel.send(ConfigurationPackets.writeCodeOfConduct(codeFor(configuration.conduct,information.language())));
-                        awaitingConduct = true;
-                    } else if (configuration.resourcePack != null) {
-                        channel.send(configuration.resourcePack);
-                        awaitingPack = true;
-                    } else {
-                        about.drain(true);
-                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
-                    }
+                    else if(decision==ConfigurationTasks.PacksDecision.PACK)channel.send(configuration.resourcePack);
+                    else if(decision==ConfigurationTasks.PacksDecision.FINISH){about.drain(true);
+                        finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis()));}
                 }
                 case "finish_configuration" -> {
                     ConfigurationPackets.readAcceptedFinish(packet);
-                    // The upstream logs an out-of-order JoinWorld completion while this task is
-                    // pending and keeps serving configuration.
-                    if (!channel.sentFinish) continue;
+                    // Preserve the previously checked JoinWorld preparation gate.
+                    if(!about.task(()->channel.sentFinish))continue;
                     about.drain(true);
-                    return new Result(profile, information, brand.value(), accepted, address,channel.alive.latencyMillis());
+                    return new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis());
                 }
                 default -> throw new ProtocolException("unsupported configuration packet " + name);
             }
@@ -1195,6 +1178,34 @@ public final class LoginConfigurationSession {
         throw new ProtocolException("configuration packet budget exceeded");
     }
 
+    /** CONFIG's five native scheduled packet types make state decisions on
+     * the same owner as gameplay. I/O and asynchronous spawn preparation
+     * stay on the original verified connection's writer. */
+    private static final class ConfigurationTasks {
+        enum PacksDecision { REPEAT,CONDUCT,PACK,FINISH }
+        enum PackDecision { KEEP,REJECT,FINISH }
+        final Configuration configuration;
+        boolean accepted,replied,awaitingConduct,awaitingPack;
+        ConfigurationTasks(Configuration configuration){this.configuration=configuration;}
+        PacksDecision packs(List<ConfigurationPackets.KnownPack> reply){
+            accepted=configuration.offeredPacks.equals(reply);
+            if(replied)return PacksDecision.REPEAT;
+            replied=true;
+            if(!configuration.conduct.isEmpty()){awaitingConduct=true;return PacksDecision.CONDUCT;}
+            if(configuration.resourcePack!=null){awaitingPack=true;return PacksDecision.PACK;}
+            return PacksDecision.FINISH;
+        }
+        boolean conduct()throws ProtocolException{
+            if(!awaitingConduct)throw new ProtocolException("unexpected code of conduct acknowledgement");
+            awaitingConduct=false;
+            return awaitingPack=configuration.resourcePack!=null;
+        }
+        PackDecision pack(ConfigurationPackets.ResourcePackReply reply){
+            if(reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED&&configuration.resourcePackRequired)return PackDecision.REJECT;
+            if(awaitingPack&&reply.action().isTerminal()){awaitingPack=false;return PackDecision.FINISH;}
+            return PackDecision.KEEP;
+        }
+    }
     static String codeFor(List<Conduct> codes,String language) {
         String key=language.toLowerCase(Locale.ROOT);
         for (var code : codes) if (code.language().equals(key)) return code.text();
@@ -1258,6 +1269,37 @@ public final class LoginConfigurationSession {
             try{readDone.get(10,TimeUnit.SECONDS);}
             catch(InterruptedException interrupted){readDone.cancel(false);Thread.currentThread().interrupt();throw new IOException("configuration callback interrupted",interrupted);}
             catch(ExecutionException|TimeoutException error){readDone.cancel(false);throw new IOException("configuration callback failed",error);}
+        }
+        /** A decoded CONFIG task is admitted before any state change or socket
+         * reply. Earlier About failure suppresses it like the native closing
+         * connection check. No owner turn performs blocking transport I/O. */
+        <T> T task(java.util.concurrent.Callable<T> work)throws IOException{
+            if(!(turns instanceof OrderedConfigurationDebugTurns)){
+                // Ownerless and legacy fixture adapters retain their original
+                // packet and writer behavior.
+                try{return work.call();}
+                catch(IOException|RuntimeException failed){throw failed;}
+                catch(Exception failed){throw new IOException("configuration task failed",failed);}
+            }
+            var done=new CompletableFuture<T>();
+            turns.schedule(()->{
+                if(closed||done.isCancelled())return;
+                if(failed.get()!=null){done.complete(null);return;}
+                try{done.complete(work.call());}catch(Throwable invalid){done.completeExceptionally(invalid);}
+            });
+            try{
+                var result=done.get(10,TimeUnit.SECONDS);
+                drain(true);
+                return result;
+            }catch(InterruptedException interrupted){
+                done.cancel(false);Thread.currentThread().interrupt();throw new IOException("configuration task interrupted",interrupted);
+            }catch(TimeoutException timeout){done.cancel(false);throw new IOException("configuration task timed out",timeout);}
+            catch(ExecutionException rejected){
+                drain(true);var cause=rejected.getCause();
+                if(cause instanceof IOException io)throw io;
+                if(cause instanceof RuntimeException runtime)throw runtime;
+                throw new IOException("configuration task failed",cause);
+            }
         }
         /** At preparation/finish only, join all previous About work so
          * immutable verifier-bound metadata and the existing mod state agree. */

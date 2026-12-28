@@ -93,11 +93,59 @@ public final class ChicoryEndpointTest {
         }
     }
 
+    private static void section(ByteArrayOutputStream os,int id,byte[] bytes){os.write(id);put(os,bytes.length);os.writeBytes(bytes);}
+    private static void wasmName(ByteArrayOutputStream os,String name){var bytes=utf(name);put(os,bytes.length);os.writeBytes(bytes);}
+    /** Authored module declares exactly one import but never calls it; no capability or host data is requested. */
+    private static byte[] negotiationModule(String name,byte[] type){
+        var out=new ByteArrayOutputStream();out.writeBytes(hex("0061736d01000000"));
+        var types=new ByteArrayOutputStream();types.write(4);types.writeBytes(type);
+        types.writeBytes(hex("6000017f60017e017f60047e7f7e7f017f"));section(out,1,types.toByteArray());
+        var imports=new ByteArrayOutputStream();imports.write(1);wasmName(imports,"calcite_v1");wasmName(imports,name);imports.writeBytes(hex("0000"));section(out,2,imports.toByteArray());
+        section(out,3,hex("03010203"));section(out,5,hex("01010101"));
+        var exports=new ByteArrayOutputStream();exports.write(4);
+        for(var e:new String[]{"calcite_v1_plugin_abi","calcite_v1_on_load","calcite_v1_on_call"}){
+            wasmName(exports,e);exports.write(0);exports.write(e.endsWith("abi")?1:e.endsWith("load")?2:3);
+        }
+        wasmName(exports,"memory");exports.writeBytes(hex("0200"));section(out,7,exports.toByteArray());
+        section(out,10,hex("030600418180040b040041000b040041130b"));return out.toByteArray();
+    }
+    private static void liveManifestNegotiation()throws Exception{
+        var good=negotiationModule("player_selected_slot",hex("60037e7e7f017f"));
+        var future=negotiationModule("inventory_set_virtual_interactive",hex("60047e7e7e7e017f"));
+        expect(IllegalArgumentException.class,"inventory_set_virtual_interactive requires ABI 1.25; host is 1.1",
+            ()->ChicoryEndpoint.general("future",future,0,1,null,null));
+        var tmp=Files.createTempDirectory("calcite-abi-import-manifest");
+        try(var host=new calcite.plugin.CalciteV1PluginRuntime(tmp,new calcite.plugin.CalciteV1DataService.Owners(){
+            public java.util.UUID player(long handle){return null;}public String world(long handle){return null;}
+        },h->null,null,new calcite.plugin.CalciteV1LoaderPreview.Target(1,779,1),
+            new calcite.plugin.CalciteV1LoaderPreview.OperatorPolicy(java.util.Set.of(),java.util.Map.of(),calcite.plugin.CalciteV1LoaderPreview.Budgets.defaults()),
+            1,4,java.time.Duration.ofSeconds(30),ignored->{})){
+            for(int minor:new int[]{0,1,26}){
+                String id="negotiation-"+minor;
+                var descriptor=new calcite.plugin.CalciteV1LoaderPreview.Descriptor(id,1,minor,java.util.List.of(),java.util.List.of());
+                var manifest=new calcite.plugin.CalciteV1ManifestOrder.Manifest(id,new calcite.plugin.CalciteV1ManifestDigest.Version(1,0,0,""),java.util.List.of());
+                var candidate=new calcite.plugin.CalciteV1PluginRuntime.Candidate(descriptor,manifest,ChicoryEndpoint.module(id,good));
+                try{
+                    var loaded=host.load(candidate);
+                    if(minor==0)throw new AssertionError("underdeclared module loaded");
+                    check(loaded.enabled()&&loaded.granted()==0&&loaded.features()==1);
+                    check(host.call(id,calcite.plugin.CalciteV1.Scope.GLOBAL,0,0,new byte[0])==19);
+                }catch(java.io.IOException refusal){
+                    if(minor!=0||!refusal.getMessage().contains("imports require ABI 1.1; manifest declares 1.0"))throw refusal;
+                    check(host.plugins().isEmpty());
+                }
+            }
+        }finally{try(var paths=Files.walk(tmp)){for(var p:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.delete(p);}}
+        System.out.println("live Wasm negotiation: exact 1.1 import rejected from 1.0 manifest; 1.1/1.26 legacy subset loaded with zero grants; 1.25 guest menu import refused by unchanged 1.1 host");
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] module = hex(Files.readString(Path.of("fixtures/echo.hex")).replaceAll("\\s",""));
         var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(module));
         check(digest.equals("9d5344fd6ac9436267ad209a3047139baec0372c72d14df665e7ef5b1b8fc5b4"));
         versionedGeneralImports(module);
+        liveManifestNegotiation();
+        if(args.length==1&&args[0].equals("--abi-negotiation-only"))return;
         ChicoryCallStartFixture.run(module);
         ChicoryLazyErrorWordsFixture.run();
         byte[] input = utf("déterministe");

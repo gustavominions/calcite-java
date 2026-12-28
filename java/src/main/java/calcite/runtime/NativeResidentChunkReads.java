@@ -1,0 +1,121 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import java.util.*;
+import java.util.function.LongUnaryOperator;
+
+/** Native FULL cache and wait queue for accepted stock resident moves only.
+ * Worker/witness reads are not requests. Every queued key carries its current
+ * already-published FULL generation, never a request to admit missing land. */
+final class NativeResidentChunkReads {
+    static final int MAX_PENDING=8192;
+    private static final int MAX_PLAN=8192;
+    private static final int SLOTS=4;
+    private static long pack(int x,int z){return (x&0xffffffffL)|((long)z<<32);}
+    private final long[] keys=new long[SLOTS],stamps=new long[SLOTS];
+    private int size;
+    private final LinkedHashMap<Long,Long> pending=new LinkedHashMap<>();
+
+    private sealed interface Step permits Read,Air {}
+    private record Read(long key,boolean load) implements Step {}
+    private record Air(int x0,int y0,int z0,int x1,int y1,int z1) implements Step {}
+    /** Detached private geometry trace. Adjacent repeated reads have exactly
+     * the same source cache effect as one; raw per-block work is not retained. */
+    static final class Plan {
+        private final ArrayList<Step> steps=new ArrayList<>();
+        private final HashMap<Long,Long> expected=new HashMap<>();
+        private final LongUnaryOperator issue;
+        private boolean refused;
+        Plan(LongUnaryOperator issue){this.issue=Objects.requireNonNull(issue);}
+        private boolean qualify(long key){
+            if(refused)return false;
+            if(expected.containsKey(key))return true;
+            if(expected.size()==MAX_PLAN){refused=true;return false;}
+            long stamp=issue.applyAsLong(key);
+            if(stamp==0){refused=true;return false;}
+            expected.put(key,stamp);return true;
+        }
+        private void add(Step step){
+            if(refused)return;
+            if(!steps.isEmpty()&&steps.getLast().equals(step))return;
+            if(steps.size()==MAX_PLAN){refused=true;steps.clear();return;}
+            steps.add(step);
+        }
+        void peek(BlockPos pos){read(pos,false);}
+        void load(BlockPos pos){read(pos,true);}
+        private void read(BlockPos pos,boolean load){
+            if(pos.x()<-30_000_000||pos.x()>=30_000_000||pos.z()<-30_000_000||pos.z()>=30_000_000){refused=true;return;}
+            long key=pack(pos.x()>>4,pos.z()>>4);
+            if(!steps.isEmpty()&&steps.getLast() instanceof Read r&&r.key()==key&&r.load()==load)return;
+            if(qualify(key))add(new Read(key,load));
+        }
+        void air(int x0,int y0,int z0,int x1,int y1,int z1){
+            for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
+                if(!qualify(pack(x,z)))return;
+            add(new Air(x0,y0,z0,x1,y1,z1));
+        }
+        private Map<Long,Long> qualify(LongUnaryOperator current){
+            if(refused)return null;
+            for(var row:expected.entrySet())if(current.applyAsLong(row.getKey())!=row.getValue())return null;
+            return expected;
+        }
+
+    }
+    boolean accept(Plan plan,LongUnaryOperator current){
+        var byKey=plan.qualify(current);
+        if(byKey==null)return false;
+        // No slot from a retired holder generation survives a next receipt.
+        for(int i=size-1;i>=0;i--)if(current.applyAsLong(keys[i])!=stamps[i])erase(i);
+        for(var s:plan.steps){
+            if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load());
+            else air((Air)s,byKey);
+        }
+        return true;
+    }
+    private void erase(int i){
+        int n=size-i-1;
+        if(n>0){System.arraycopy(keys,i+1,keys,i,n);System.arraycopy(stamps,i+1,stamps,i,n);}
+        size--;
+    }
+    private int slot(long key){for(int i=0;i<size;i++)if(keys[i]==key)return i;return -1;}
+    /** Native misses insert newest; hits never promote. Pending UNKNOWN rows
+     * deduplicate by key and preserve first occurrence until the owner drains. */
+    private boolean read(long key,long stamp,boolean load){
+        int at=slot(key);
+        if(at>=0&&stamps[at]==stamp)return false;
+        if(at>=0)erase(at);
+        if(load){
+            Long previous=pending.get(key);
+            if(previous!=null&&previous!=stamp)pending.remove(key);
+            if(pending.size()<MAX_PENDING)pending.putIfAbsent(key,stamp);
+        }
+        int n=Math.min(size,SLOTS-1);
+        System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);
+        keys[0]=key;stamps[0]=stamp;size=Math.min(size+1,SLOTS);return true;
+    }
+    private void air(Air a,Map<Long,Long> byKey){
+        int cx0=a.x0>>4,cx1=a.x1>>4,cz0=a.z0>>4,cz1=a.z1>>4;
+        if(cx0==cx1&&cz0==cz1){long key=pack(cx0,cz0);read(key,byKey.get(key),false);return;}
+        boolean allHeld=true;
+        for(int z=cz0;z<=cz1;z++)for(int x=cx0;x<=cx1;x++)allHeld&=slot(pack(x,z))>=0;
+        if(allHeld)return;
+        for(int cz=cz0;cz<=cz1;cz++){
+            boolean found=false;
+            for(int z=Math.max(cz<<4,a.z0);z<=Math.min((cz<<4)+15,a.z1);z++)for(int y=a.y0;y<=a.y1&&!found;y++){
+                boolean edges=(z==a.z0||z==a.z1)&&(y==a.y0||y==a.y1);
+                int inset=edges?1:0;boolean missed=false;
+                for(int cx=(a.x0+inset)>>4;cx<=(a.x1-inset)>>4;cx++){
+                    long key=pack(cx,cz);missed|=read(key,byKey.get(key),false);
+                }
+                found=!edges&&!missed;
+            }
+        }
+    }
+    /** A generation changed after capture is dropped, never revived by a read. */
+    void drain(LongUnaryOperator current,java.util.function.LongConsumer accept){
+        try{pending.forEach((key,stamp)->{if(current.applyAsLong(key)==stamp)accept.accept(key);});}
+        finally{pending.clear();}
+    }
+    void clearSlots(){size=0;}
+    void discard(){clearSlots();pending.clear();}
+}

@@ -272,6 +272,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             advanceFull(budget);
             level.settleBetweenTicks();
             refreshQueues(turn.gameTime,heldFull());
+            level.clearResidentReadSlots();
         });
         turn.chunkPhase=true;
     }

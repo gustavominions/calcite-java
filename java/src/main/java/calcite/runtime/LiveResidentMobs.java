@@ -551,7 +551,19 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.name.equals("minecraft:chicken")&&near.intersects(mob.box()))return true;
         return false;
     }
+    /** A regional generation mob has an exact reserved constructor but does
+     * not enter the live roster: its save row is handed to FULL publication. */
+    CompoundTag generatedFarm(StockGenerationFarm.Animal animal,int id,long seed)throws IOException{
+        var random=new WorldgenRandom.Legacy(seed);
+        var identity=checkedIdentity(animal.type(),id,ResidentBodyRandom.uuid(random),
+                ResidentBodyRandom.afterUuid(animal.type(),random.snapshot()));
+        return materialize(identity.finish(animal.position(),animal.yaw(),animal.traits(),null,null)).save();
+    }
     boolean spawn(Spawn spawn){
+        var mob=materialize(spawn);
+        add(mob);dirty.add(mob.column());return true;
+    }
+    private Mob materialize(Spawn spawn){
         String name=spawn.type();Vec3 pos=spawn.position();float yaw=spawn.yaw();int color=spawn.color();
         UUID uuid=spawn.uuid();int id=spawn.entity();var type=type(name);
         if(type==null||mobs.containsKey(uuid)||byId.containsKey(id))throw new IllegalStateException("reserved mob changed");
@@ -590,7 +602,7 @@ final class LiveResidentMobs {
         }
         var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color,birth);
         m.rotation(yaw,0);m.ground=spawn.ground();
-        add(m);dirty.add(m.column());return true;
+        return m;
     }
     private static void spawnTraits(Map<String,Tag> fields,double base,double followBonus,boolean left){
         spawnTraits(fields,base,followBonus,left,null);
@@ -1219,6 +1231,7 @@ final class LiveResidentMobs {
                 // Witness the dry stationary, nonlanding ordinary body.
                 var still=new Vec3(0,0,0);
                 LiveItemEntities.LivingFall inside=null;
+                world.beginNativeResidentReads();
                 if((!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
@@ -1231,11 +1244,13 @@ final class LiveResidentMobs {
                     inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
                 }
                 if(inside!=null){
+                    world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
                     m.fallDistance=inside.fall().pendingDistance();
                     // No self move consumes the native one-use Body.stuck;
                     // a later air-only still turn must not erase it.
                     if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
                 }
+                world.discardNativeResidentReads();
                 if(m.slime!=null){
                     var sound=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
                     if(sound!=null)ambientSounds.accept(sound);
@@ -1276,6 +1291,7 @@ final class LiveResidentMobs {
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
+                world.beginNativeResidentReads();
                 // Native climb_clamp resets fall and caps the current
                 // zero-input carry on a stock climbable before self travel.
                 // Only unblocked airborne exits into air are proved (no
@@ -1344,9 +1360,10 @@ final class LiveResidentMobs {
             boolean unstuck=(nativeDryCarry||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
             if(unstuck)ask=m.stuck.scale(ask);
             m.stuck=LiveItemEntities.ResidentStuck.NONE;
+            if(!nativeDryCarry)world.discardNativeResidentReads();
             var moved=nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
+            if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
@@ -1354,6 +1371,8 @@ final class LiveResidentMobs {
             var inside=nativeInside!=null?nativeInside.contact():
                     world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
                             nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
+            if(nativeDryCarry)world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
+            else world.discardNativeResidentReads();
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();

@@ -22,15 +22,20 @@ public final class CalciteV1WasmImportContract {
     private CalciteV1WasmImportContract() {}
 
     public static final class Entry {
-        private final int id, sinceMinor;
+        private final int id, sinceMinor, scopesMask, featureBit, capabilityBit, arity;
+        private final boolean loadOnly, protocolPinned;
+        private final String nativeWire;
         private final String name;
         private final Signature signature;
         private final long wideMask;
 
-        Entry(int id, String name, int sinceMinor, String parameters) {
+        Entry(int id, String name, int sinceMinor, String parameters, int scopesMask, int featureBit,
+              int capabilityBit, boolean loadOnly, boolean protocolPinned, int arity, String nativeWire) {
             if (parameters.length() > 63) throw new IllegalStateException("oversized ABI declaration");
             this.id = id;
             this.sinceMinor = sinceMinor;
+            this.scopesMask=scopesMask;this.featureBit=featureBit;this.capabilityBit=capabilityBit;
+            this.loadOnly=loadOnly;this.protocolPinned=protocolPinned;this.arity=arity;this.nativeWire=nativeWire;
             this.name = name;
             signature = new Signature(parameters, "i");
             long wide = 0;
@@ -45,6 +50,13 @@ public final class CalciteV1WasmImportContract {
         public String name() { return name; }
         public int sinceMinor() { return sinceMinor; }
         public Signature signature() { return signature; }
+        public int scopesMask(){return scopesMask;}
+        public int featureBit(){return featureBit;}
+        public int capabilityBit(){return capabilityBit;}
+        public boolean loadOnly(){return loadOnly;}
+        public boolean protocolPinned(){return protocolPinned;}
+        public int arity(){return arity;}
+        public String nativeWire(){return nativeWire;}
 
         /** Bit k is set iff parameter k occupies a 64-bit scalar carrier, including the context. */
         public long wideMask() { return wideMask; }
@@ -59,6 +71,16 @@ public final class CalciteV1WasmImportContract {
             return ((wideMask >>> slot) & 1L) == 0 ? Integer.toUnsignedLong((int) raw) : raw;
         }
     }
+
+    /** Source declarations only: unlike registered event routes, none grants a subscription. */
+    public record Event(int id,String name,int sinceMinor,int scopesMask,int featureBit,boolean cancellable,
+                        List<CalciteV1Catalog.Field> fields) {
+        public Event{fields=List.copyOf(fields);}
+    }
+    public static int publishedMinor(){return CalciteV1PublishedImports.MINOR;}
+    public static List<Entry> publishedFunctions(){return PUBLISHED;}
+    public static List<Event> publishedEvents(){return CalciteV1PublishedImports.EVENTS;}
+    public static List<CalciteV1Catalog.Provider> publishedProviders(){return CalciteV1PublishedImports.PROVIDERS;}
 
     /** Known imports only, in ABI ID order. Not a set of implemented or allowed functions. */
     public static List<Entry> all() { return IMPORTS; }

@@ -14,7 +14,7 @@ final class ResidentFallContact {
     private static final boolean[] CLIMBABLE=climbable();
     private static final int WEB=REG.blockTypeId("minecraft:cobweb"),BERRY=REG.blockTypeId("minecraft:sweet_berry_bush"),
             POWDER=REG.blockTypeId("minecraft:powder_snow");
-    private enum WalkMode { WATER, CLIMBABLE, LIVING }
+    private enum WalkMode { WATER, CLIMBABLE, LIVING, READS }
 
     private static boolean[] climbable(){
         var names=Set.of("minecraft:ladder","minecraft:vine","minecraft:scaffolding",
@@ -90,6 +90,15 @@ final class ResidentFallContact {
     static boolean touchesClimbable(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){
         return livingWalk(new Walk(cells,WalkMode.CLIMBABLE),feet,width,height,ask,moved);
     }
+    /** Same accepted body legs and signed cursor order as native visit_cell.
+     * Native read_air/read_plain can replace a one-column walk by one read;
+     * successive same-key rows have the identical four-slot/cache effect. */
+    static void acceptedInsideReads(Vec3 feet,float width,float height,Vec3 ask,Vec3 moved,int minY,int maxY,
+                                     NativeResidentChunkReads.Plan plan){
+        var walk=new Walk(null,WalkMode.READS);
+        walk.reads=pos->{if(pos.y()>=minY&&pos.y()<maxY)plan.load(pos);};
+        livingWalk(walk,feet,width,height,ask,moved);
+    }
     private static boolean livingWalk(Walk walk,Vec3 feet,float width,float height,Vec3 ask,Vec3 moved){
         if(moved.y()==0&&moved.x()==0&&moved.z()==0){
             var b=boxAt(feet,width,height);return walk.leg(b,b,feet,1,0);
@@ -138,6 +147,7 @@ final class ResidentFallContact {
         final boolean stillBerry;
         Vec3 feet;
         boolean resetFall,unsupportedStick;
+        java.util.function.Consumer<BlockPos> reads;
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         Walk(FluidCurrents.Blocks cells){this(cells,WalkMode.WATER);}
         Walk(FluidCurrents.Blocks cells,WalkMode mode){this(cells,mode,false);}
@@ -208,6 +218,7 @@ final class ResidentFallContact {
         boolean cell(Aabb body,int axis,double delta,int x,int y,int z,HashSet<BlockPos> seen){
             var p=new BlockPos(x,y,z);
             if(seen!=null&&!seen.add(p))return false;
+            if(mode==WalkMode.READS){reads.accept(p);return false;}
             int state=cells.state(p);
             if(mode!=WalkMode.WATER){
                 if(state<=0||state>=REG.blockStates().size())return false;

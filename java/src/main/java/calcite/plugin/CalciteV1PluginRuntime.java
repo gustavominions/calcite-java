@@ -22,6 +22,9 @@ import java.util.function.LongFunction;
 public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1LiveEvents.Backend {
     public interface Module extends AutoCloseable {
         int abiVersion() throws Exception;
+        /** Minimum ABI minor of imports actually selected from a validated guest module.
+         * Trusted native adapters retain their existing default; this is not the SDK marker. */
+        default int requiredImportMinor(){return 0;}
         /** Bind the native host table when applicable. Wasm backends can use the default. */
         default boolean bind() throws Exception { return true; }
         /** Trusted host backend requests diagnostic CPU samples, never a guest grant or budget change. */
@@ -130,6 +133,12 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
             module = Objects.requireNonNull(candidate.factory().open());
             int abi = module.abiVersion();
             if ((abi >>> 16) != target.abiMajor()) throw new IOException("plugin ABI major mismatch: " + id);
+            int requiredMinor=module.requiredImportMinor();
+            if(requiredMinor<0||requiredMinor>CalciteV1Catalog.ABI_MINOR)
+                throw new IOException("plugin imports require unsupported host ABI: "+id);
+            if(candidate.descriptor().abiMinor()<requiredMinor)
+                throw new IOException("plugin imports require ABI "+target.abiMajor()+"."+requiredMinor
+                        +"; manifest declares "+candidate.descriptor().abiMajor()+"."+candidate.descriptor().abiMinor()+": "+id);
             if (!module.bind()) throw new IOException("plugin bind failed: " + id);
             Plugin p = new Plugin(candidate, module, report.predictedCapMask(), report.predictedFeatures());
             var invocation = invocation(p, CalciteV1.Scope.GLOBAL, true);

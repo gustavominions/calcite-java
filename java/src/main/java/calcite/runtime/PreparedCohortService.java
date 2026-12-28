@@ -945,9 +945,9 @@ public final class PreparedCohortService {
                     &&listener.boundAddress().getAddress().isLoopbackAddress()&&config.supportsSameStockReload()&&!world.dataPacks().hasWorldChanges();
             boolean emptyLocalPack=worldFactory!=null&&tape==null&&chat==null&&listener.boundAddress().getAddress().isLoopbackAddress()
                     &&config.supportsEmptyLocalPackPublication()&&!world.dataPacks().hasWorldChanges();
-            // The same verified direct cohort owns hot stock registry input.
-            // Recording and authenticated signed-chat retain their separate drivers.
-            boolean globalGameplay=worldFactory!=null&&tape==null&&chat==null&&(afterTick.hasPlayChannels()||sameStockRefresh);
+            // All direct ticketed peers share native admission ordering.
+            // Offline recording retains its separately pinned replay driver.
+            boolean globalGameplay=worldFactory!=null&&tape==null;
             var ingressOrder=new BoundedPlayTranscript.GlobalIngressOrder();
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),
                     System::currentTimeMillis,tracking::knowsTab,message->{
@@ -1017,9 +1017,15 @@ public final class PreparedCohortService {
                                 var snapshot=slot.directPeer(policy.compressionThreshold());
                                 configurationTurn(configurationEvents,()->afterTick.configurationStarted(snapshot,profile));
                             });
-                            session.observeResourcePacks(reply->{
-                                var snapshot=slot.directPeer(policy.compressionThreshold());
-                                configurationTurn(configurationEvents,()->afterTick.configurationResourcePackStatus(snapshot,reply));
+                            session.observeResourcePacks(new LoginConfigurationSession.ResourcePackObserver(){
+                                public void received(calcite.wire.ConfigurationPackets.ResourcePackReply reply)throws IOException{
+                                    var snapshot=slot.directPeer(policy.compressionThreshold());
+                                    configurationTurn(configurationEvents,()->afterTick.configurationResourcePackStatus(snapshot,reply));
+                                }
+                                public LoginConfigurationSession.ConfigurationReadReceipt ownerReceipt(calcite.wire.ConfigurationPackets.ResourcePackReply reply){
+                                    var snapshot=slot.directPeer(policy.compressionThreshold());
+                                    return ()->afterTick.configurationResourcePackStatus(snapshot,reply);
+                                }
                             });
                             @FunctionalInterface interface PreparePeer {
                                 PreparedWorldPlay prepare(LoginConfigurationSession.VerifiedPreparation receipt,
@@ -1038,7 +1044,7 @@ public final class PreparedCohortService {
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);
                                 if(globalGameplay)owner.bindGlobalIngressOrder(ingressOrder);
-                                if(tape==null&&(afterTick.hasPlayChannels()||sameStockRefresh&&afterTick.hasConfigurationChannels()))
+                                if(tape==null&&(afterTick.hasPlayChannels()||chat!=null||sameStockRefresh&&afterTick.hasConfigurationChannels()))
                                     owner.withCohortReadTurns(configurationEvents::addRead);
                                 if(sameStockRefresh&&afterTick.hasConfigurationChannels())owner.withCohortConfigurationChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.configurationChannelNames();}

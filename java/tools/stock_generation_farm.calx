@@ -1,0 +1,44 @@
+module test.stock_generation_farm
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import random.worldgen.{WorldgenRandom}
+
+pub fn main() {
+    for seed in [2i64,9i64,10i64] {
+        let xo = 48
+        let zo = -32
+        var r = WorldgenRandom.new(LegacyRandom.new(0))
+        _ = r.set_decoration_seed(seed,xo,zo)
+        var source = AnyRandom.of(false,seed)
+        let positional = source.fork_positional()
+        var named = positional.from_hash_of(String("minecraft:worldgen_region_random"))
+        let regional = named.fork_positional()
+        var region = regional.at(xo,0,zo)
+        while r.next_float() < 0.1f32 {
+            let pick = r.next_int_below(46)
+            assert(pick < 12,"sheep witness")
+            var x = xo + r.next_int_below(16)
+            var z = zo + r.next_int_below(16)
+            let sx = x
+            let sz = z
+            for i in 0..4 {
+                let width = f64(0.45f32*2.0f32)
+                let fx = f64(x).max(f64(xo)+width).min(f64(xo)+16.0-width)
+                let fz = f64(z).max(f64(zo)+width).min(f64(zo)+16.0-width)
+                let turn = r.next_float()*360.0f32
+                let k = region.next_int_below(100)
+                let color = if k<5 {15} else if k<10 {7} else if k<15 {8} else if k<18 {12} else if region.next_int_below(500)<499 {0} else {6}
+                let baby = i>0 and region.next_float() <= 0.05f32
+                let follow = 0.0+0.11485000000000001*(region.next_double()-region.next_double())
+                let left = region.next_float()<0.05f32
+                println("{seed}\t{fx.to_bits()}\t{fz.to_bits()}\t{turn.to_bits()}\t{color}\t{baby}\t{follow.to_bits()}\t{left}")
+                x += r.next_int_below(5)-r.next_int_below(5)
+                z += r.next_int_below(5)-r.next_int_below(5)
+                while x<xo or x>=xo+16 or z<zo or z>=zo+16 {
+                    x = sx+r.next_int_below(5)-r.next_int_below(5)
+                    z = sz+r.next_int_below(5)-r.next_int_below(5)
+                }
+            }
+        }
+    }
+}

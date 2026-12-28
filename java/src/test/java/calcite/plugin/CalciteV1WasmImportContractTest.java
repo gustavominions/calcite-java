@@ -5,12 +5,12 @@ import static calcite.plugin.CalciteV1WasmImportContract.*;
 
 public final class CalciteV1WasmImportContractTest {
     public static void main(String[] args) {
-        if (args.length > 1 || args.length == 1 && !args[0].equals("--synced") && !args[0].equals("--published"))
-            throw new IllegalArgumentException("expected no arguments, --synced or --published");
+        if (args.length > 1 || args.length == 1 && !args[0].equals("--synced") && !args[0].equals("--published") && !args[0].equals("--latest"))
+            throw new IllegalArgumentException("expected no arguments, --synced, --published or --latest");
         equal(199, CalciteV1Catalog.FUNCTIONS.size());
         equal(205, CalciteV1SyncedCatalog.FUNCTIONS.size());
         equal(205, all().size());
-        int referenceCount = args.length == 0 ? 199 : args[0].equals("--synced") ? 205 : 276;
+        int referenceCount = args.length == 0 ? 199 : args[0].equals("--synced") ? 205 : args[0].equals("--published") ? 276 : 427;
         System.out.printf("module %s imports=%d%n", MODULE, referenceCount);
         for (int id = 0; id < CalciteV1PublishedImports.ALL.size(); id++) {
             var f = CalciteV1PublishedImports.ALL.get(id);
@@ -47,11 +47,19 @@ public final class CalciteV1WasmImportContractTest {
             equal(f.sinceMinor() <= 1, byId(f.id()).isPresent());
             equal(f.sinceMinor() <= 1, byName(MODULE, f.name()).isPresent());
         }
-        equal(276, CalciteV1PublishedImports.ALL.size());
+        equal(427, CalciteV1PublishedImports.ALL.size());
+        equal(26,publishedMinor()); equal(82,publishedEvents().size()); equal(16,publishedProviders().size());
+        var interactive=declaredAt(1,25,MODULE,"inventory_set_virtual_interactive").orElseThrow();
+        equal(425,interactive.id());equal("IIII",interactive.signature().parameters());equal(97,interactive.scopesMask());
+        equal(5,interactive.featureBit());equal(6,interactive.capabilityBit());equal(3,interactive.arity());equal("u64 u64 u64 u64",interactive.nativeWire());
+        var event=publishedEvents().get(61);equal("virtual_menu",event.name());equal(4,event.sinceMinor());equal(1,event.scopesMask());
+        equal(5,event.featureBit());equal(false,event.cancellable());equal(11,event.fields().size());
+        equal(new CalciteV1Catalog.Field("inventory","handle:inventory",false,true),event.fields().getLast());
+        equal(true,byId(425).isEmpty());equal(true,byName(MODULE,interactive.name()).isEmpty());
         equal("IIii", declaredAt(1, 3, MODULE, "connection_info").orElseThrow().signature().parameters());
         equal("IIiiIiii", declaredAt(1, 3, MODULE, "storage_file_read_at").orElseThrow().signature().parameters());
         equal(275, declaredAt(1, 17, MODULE, "event_flags").orElseThrow().id());
-        equal(true, declaredAt(1, 18, MODULE, "log").isEmpty());
+        equal(true, declaredAt(1, 27, MODULE, "log").isEmpty());
         equal(true, declaredAt(2, 0, MODULE, "log").isEmpty());
     }
 

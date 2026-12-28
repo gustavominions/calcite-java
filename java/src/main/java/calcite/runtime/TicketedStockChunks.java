@@ -253,8 +253,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
 
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
+    private record FarmPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
+                               List<StockWorldGeneration.LateDecoration> late){}
     private record HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,
-                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing){
+                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing,FarmPending farm){
+        HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,long revision,
+                 Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing){
+            this(demand,body,revision,halo,missing,null);
+        }
         HaloRead{halo=Map.copyOf(halo);missing=Set.copyOf(missing);}
     }
     private static final class Work {
@@ -285,6 +291,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,Border> borders=new java.util.LinkedHashMap<>();
     private final Map<ChunkPos,ChunkDistanceManager.Demand> deferredBorders=new HashMap<>();
     private final Generate generate;
+    private StockSpawnSettings generationFarmSettings;
+    private LiveItemEntities generationFarmOwner;
+    void bindGenerationFarm(StockSpawnSettings settings,LiveItemEntities owner){
+        check();
+        if(generationFarmOwner!=null)throw new IllegalStateException("generation farm already bound");
+        if(generate instanceof StockWorldGeneration stock&&stock.stockInitialFarmGeneration()){
+            generationFarmSettings=Objects.requireNonNull(settings);generationFarmOwner=Objects.requireNonNull(owner);
+        }
+    }
     private final ExecutorService workers;
     private final LiveDecorationJobs decorations;
     private final boolean sky;
@@ -635,6 +650,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             boolean mayAwaitHalo=localPregen(position);
             long time=gameTime.getAsLong();
             var receipt=issueJob(StockWorkReceipt.JobKind.FULL,position,demand);
+            boolean farm=stockReadyTape==null&&generationFarmOwner!=null&&generationFarmOwner.generationFarmEnabled();
             created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
@@ -661,9 +677,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     if(!created.permitted.get()||columns==null)return Optional.empty();
                     var full=FreshStockLighting.finish(position,columns,sky,tickCodec,time);
                     if(!created.permitted.get())return Optional.empty();
+                    var late=reused!=null?reused.late:cohort.lateDecorations();
+                    if(farm&&full.entities().isEmpty()){
+                        var planned=StockGenerationFarm.plan(((StockWorldGeneration)generate).seed(),generationFarmSettings,
+                                position,columns.get(position).terrain().column());
+                        if(planned.isPresent()&&!planned.orElseThrow().isEmpty())
+                            return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),
+                                    new FarmPending(full,planned.orElseThrow(),late)));
+                    }
                     created.generated=null;
                     return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
-                            won -> created.generated=won,reused!=null?reused.late:cohort.lateDecorations()),demand,created.permitted,created.permitted,mayAwaitHalo);
+                            won -> created.generated=won,late),demand,created.permitted,created.permitted,mayAwaitHalo);
                 });
             }));
             work.put(position,created);
@@ -677,6 +701,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
+                }else if(read.farm()!=null){
+                    if(!current.permitted.get()){retire(position,current);return startedHalo;}
+                    var pending=read.farm();
+                    var rows=generationFarmOwner.generateFarmRows(pending.animals());
+                    var generated=new FreshStockLighting.Generated(pending.full().full(),pending.full().document(),rows,pending.full().pois());
+                    current.generated=null;
+                    boolean mayAwaitHalo=localPregen(position);
+                    var publishing=current;
+                    current.job=decorations.submit(()->CompletableFuture.completedFuture(
+                            prepareHalo(position,storage.publishForTicket(position,generated,publishing.permitted,
+                                    won->publishing.generated=won,pending.late()),demand,publishing.permitted,publishing.permitted,mayAwaitHalo)));
                 }else {
                     current.full=full;acceptHalo(current,read);
                     borders.remove(position);
@@ -1043,6 +1078,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return (int)Math.clamp((long)count*2,1,128);
     }
 
+    boolean permitsOrdinaryResidentReads(){check();return !stopping&&stockReadyTape==null;}
     boolean readyForTicketExpiry(ChunkPos position){
         check();
         var demand=tickets.fullDemand(position.pack()).orElse(null);

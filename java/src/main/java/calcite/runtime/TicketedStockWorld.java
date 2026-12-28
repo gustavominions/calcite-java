@@ -935,7 +935,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.items.sheepColors(colors,world.simulation::nextSheepColor);
         }
         public void spawnSettings(StockSpawnSettings settings){
-            check();for(var world:dimensions.values())world.items.spawnSettings(settings);
+            check();for(var world:dimensions.values()){
+                world.items.spawnSettings(settings);
+                world.level.bindGenerationFarm(settings,world.items);
+            }
         }
         /** Route block displacement to the connected players of each dimension. */
         public void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {

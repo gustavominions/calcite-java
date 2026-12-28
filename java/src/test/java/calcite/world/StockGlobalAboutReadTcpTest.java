@@ -45,12 +45,40 @@ public final class StockGlobalAboutReadTcpTest{
         return c;
     }
     static SavedWorldTcpAdmissionTest.Client joinRegistered(Socket socket,PreparedCohortListener listener,LoginPackets.Profile who)throws Exception{
+        return joinRegistered(socket,listener,who,false);
+    }
+    static SavedWorldTcpAdmissionTest.Client joinRegistered(Socket socket,PreparedCohortListener listener,LoginPackets.Profile who,boolean conduct)throws Exception{
         var c=enter(socket,listener,who);
         c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of()));
         for(String registry:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER)eq(ConfigurationPackets.readRegistry(c.read()).id(),registry);
         check(!ConfigurationPackets.readTags(c.read()).isEmpty(),"registered tags");
+        if(conduct){
+            eq(ConfigurationPackets.readCodeOfConduct(c.read()),"fixture conduct");
+            c.send(new PacketWriter().varInt(PacketRegistry.id(MinecraftProtocol.State.CONFIGURATION,SERVERBOUND,"custom_click_action"))
+                    .string("test:click",32767).byteArray(NbtCodec.writeNetwork(NbtCodec.End.INSTANCE),65536).toByteArray());
+            c.send(ConfigurationPackets.acceptCodeOfConduct());
+        }
         check(Arrays.equals(c.read(),ConfigurationPackets.finish()),"initial finish");
         c.send(ConfigurationPackets.acceptedFinish());return c;
+    }
+    static byte[] sign(java.security.PrivateKey key,String algorithm,byte[] bytes)throws Exception{
+        var signer=java.security.Signature.getInstance(algorithm);signer.initSign(key);signer.update(bytes);return signer.sign();
+    }
+    static PlayPlayerListPacket.ChatSession certificate(UUID profile,UUID session,java.security.KeyPair pair,java.security.KeyPair authority)throws Exception{
+        byte[] key=pair.getPublic().getEncoded();long expiry=System.currentTimeMillis()+120_000;
+        return new PlayPlayerListPacket.ChatSession(session,expiry,key,sign(authority.getPrivate(),"SHA1withRSA",new PacketWriter().uuid(profile).i64(expiry).raw(key).toByteArray()));
+    }
+    static PlayChatPackets.Message signed(UUID profile,UUID session,java.security.KeyPair pair)throws Exception{
+        String content="ordered signed chat";byte[] text=content.getBytes(java.nio.charset.StandardCharsets.UTF_8);long now=System.currentTimeMillis(),salt=9;
+        byte[] data=new PacketWriter().i32(1).uuid(profile).uuid(session).i32(0).i64(salt).i64(Math.floorDiv(now,1000)).i32(text.length).raw(text).i32(0).toByteArray();
+        return new PlayChatPackets.Message(content,now,salt,Optional.of(new PlayChatPackets.Signature(sign(pair.getPrivate(),"SHA256withRSA",data))),new PlayChatPackets.Seen(0,0,(byte)0));
+    }
+    static void awaitCertificate(SavedWorldTcpAdmissionTest.Client client,UUID subject)throws Exception{
+        for(int i=0;i<256;i++){
+            var frame=client.read();if(!name(frame).equals("player_info_update"))continue;
+            var update=PlayPlayerListPacket.readUpdate(frame);
+            if((update.actions()&PlayPlayerListPacket.INITIALIZE_CHAT)!=0&&update.entries().stream().anyMatch(e->e.id().equals(subject)&&e.chat().isPresent()))return;
+        }throw new AssertionError("verified chat session missing");
     }
     public static void main(String[] args)throws Exception{
         String supplied=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(supplied==null){StandaloneSkip.missing("stock play assets");return;}
@@ -65,6 +93,9 @@ public final class StockGlobalAboutReadTcpTest{
             var stop=new AtomicBoolean();var requestCut=new AtomicBoolean();var cut=new CountDownLatch(1);var release=new CountDownLatch(1);
             var ready=ConcurrentHashMap.<UUID>newKeySet();var trace=new CopyOnWriteArrayList<String>();var record=new AtomicBoolean();
             var configurationReads=new AtomicInteger();
+            var generator=java.security.KeyPairGenerator.getInstance("RSA");generator.initialize(2048);
+            var authority=generator.generateKeyPair();var chatKey=generator.generateKeyPair();UUID chatSession=new UUID(1797,6);
+            var signed=signed(B.id(),chatSession,chatKey);
             var actions=new PreparedCohortService.AfterTick(){
                 public void worldOpened(PreparedCohortService.TicketedWorld w)throws java.io.IOException{
                     w.bindFunctionRunner(s->{});w.setGameRule("spawn_mobs",0);w.setGameRule("random_tick_speed",0);w.setGameRule("advance_weather",0);
@@ -76,10 +107,24 @@ public final class StockGlobalAboutReadTcpTest{
                         catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new java.io.IOException(interrupted);}
                     }
                 }
+                public LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)throws java.io.IOException{
+                    return config.withServerOptions(List.of(new LoginConfigurationSession.Conduct("en_us","fixture conduct")),Optional.empty(),List.of());
+                }
+                public Optional<String> preprocessCommand(PreparedCohortService.Player player,String command){
+                    if(record.get()){eq(player.id(),B.id());eq(command,"list");trace.add("command");}
+                    return Optional.of(command);
+                }
                 public boolean hasConfigurationChannels(){return true;}
                 public List<String> configurationChannelNames(){return List.of("minecraft:brand");}
                 public void configurationPayload(Net peer,String channel,byte[] bytes){
                     eq(channel,"minecraft:brand");configurationReads.incrementAndGet();
+                }
+                public void configurationResourcePackStatus(Net peer,ConfigurationPackets.ResourcePackReply reply){
+                    if(record.get()){eq(reply.action(),ConfigurationPackets.ResourcePackAction.ACCEPTED);trace.add("config pack");}
+                }
+                public Optional<PlaySignedChatAudience.Moderation> moderateChat(calcite.wire.AuthenticatedPlayChat.MessageAccepted message){
+                    if(record.get()){eq(message.profile().id(),B.id());eq(message.content(),signed.message());check(message.trusted(),"signed chat must be verified");trace.add("signed chat");}
+                    return Optional.of(new PlaySignedChatAudience.Moderation(new PlayChatPackets.Pass(),false,Set.of()));
                 }
                 public boolean hasPlayChannels(){return true;}
                 public List<String> playChannelNames(){return List.of("minecraft:brand","minecraft:mod_list");}
@@ -111,12 +156,15 @@ public final class StockGlobalAboutReadTcpTest{
                 var worker=Executors.newSingleThreadExecutor()){
                 var drive=worker.submit(()->PreparedCohortService.runWithTicketedWorld(listener,world,registry,
                         (n,digest,ip)->List.of(A,B,C).stream().filter(p->p.name().equals(n)).findFirst(),policy,
-                        (a,j)->new PreparedJoinPresentation.OwnerView(new WireServer.Status(3,0,"global read fixture"),0,2,0,rate.snapshot(),recipes,effects,
+                        (a,j)->new PreparedJoinPresentation.OwnerView(new WireServer.Status(3,0,"global read fixture",List.of(),Optional.empty(),true,""),0,2,0,rate.snapshot(),recipes,effects,
                                 new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
-                        actions,LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub));
+                        actions,LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub,
+                        new PreparedCohortService.ChatPolicy(List.of(authority.getPublic()),100,100)));
                 try(var sa=new Socket();var sb=new Socket();var sc=new Socket()){
-                    var a=joinRegistered(sa,listener,A);readView(a);var b=joinRegistered(sb,listener,B);readView(b);
+                    var a=joinRegistered(sa,listener,A,true);readView(a);var b=joinRegistered(sb,listener,B,true);readView(b);
                     SavedWorldTcpAdmissionTest.until(()->ready.containsAll(Set.of(A.id(),B.id())));
+                    b.send(PlayChatPackets.writeInbound(new PlayChatPackets.SessionUpdate(certificate(B.id(),chatSession,chatKey,authority))));
+                    awaitCertificate(b,B.id());
                     var c=enter(sc,listener,C);
                     c.send(ConfigurationPackets.writeCustomPayload(SERVERBOUND,"minecraft:brand",new PacketWriter().string("config",32767).toByteArray()));
                     SavedWorldTcpAdmissionTest.until(()->configurationReads.get()==1);
@@ -125,14 +173,17 @@ public final class StockGlobalAboutReadTcpTest{
                     // All six scheduled bodies and their read receipts enter before the owner cut.
                     // Reverse admission order, then interleave another packet from B.
                     SavedWorldTcpAdmissionTest.move(b,new Vec3(8.75,64,1.5),0,0);
-                    b.send(mods());readFence(b,172);
-                    // The unregistered CONFIG About packets are still native scheduled
-                    // metadata. The first registry response fences their real admission,
-                    // which must stay between the earlier B and later A movement.
+                    b.send(mods());b.send(PlayChatPackets.writeInbound(signed));b.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("list")));readFence(b,172);
+                    // Resource status is an actual CONFIG scheduled task, not
+                    // a separate callback turn ahead of already admitted PLAY.
+                    c.send(ConfigurationPackets.writeResourcePackReply(new ConfigurationPackets.ResourcePackReply(new UUID(1797,7),ConfigurationPackets.ResourcePackAction.ACCEPTED)));
                     c.send(mods(MinecraftProtocol.State.CONFIGURATION));
                     c.send(mods(MinecraftProtocol.State.CONFIGURATION));
                     c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,List.of()));
-                    eq(ConfigurationPackets.readRegistry(c.read()).id(),PinnedVanillaRegistrySnapshot.REGISTRY_ORDER.getFirst());
+                    // No registry response can escape while the task's world owner is held.
+                    sc.setSoTimeout(300);
+                    try{c.read();throw new AssertionError("CONFIG task output escaped owner cut");}
+                    catch(SocketTimeoutException expected){}finally{sc.setSoTimeout(12000);}
                     SavedWorldTcpAdmissionTest.move(a,new Vec3(1.75,64,1.5),30,12);
                     a.send(brand("old"));readFence(a,171);
                     a.send(brand("duplicate"));
@@ -144,18 +195,23 @@ public final class StockGlobalAboutReadTcpTest{
                     for(int i=0;i<256;i++)if(name(a.read()).equals("disconnect")){rejected=true;break;}
                     check(rejected,"duplicate About did not reject");
                     SavedWorldTcpAdmissionTest.until(()->trace.stream().filter(x->x.equals("move Steve")).count()==2);
-                    eq(List.copyOf(trace),List.of("read mods","read old","read duplicate","move Steve","config rejected","move Alex","move Steve"));
-                    boolean configRejected=false;
-                    for(int i=0;i<64;i++){
-                        byte[] body=c.read();String kind=PacketRegistry.name(MinecraftProtocol.State.CONFIGURATION,CLIENTBOUND,new PacketReader(body).varInt());
-                        if(kind.equals("disconnect")){var why=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(body);
-                            eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));configRejected=true;break;}
-                    }
-                    check(configRejected,"CONFIG duplicate not refused");eq(configurationReads.get(),1);
+                    byte[] body=c.read();String kind=PacketRegistry.name(MinecraftProtocol.State.CONFIGURATION,CLIENTBOUND,new PacketReader(body).varInt());
+                    eq(kind,"disconnect");var why=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(body);
+                    eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                    eq(List.copyOf(trace),List.of("read mods","signed chat","command","read old","read duplicate","move Steve","config pack","move Alex","move Steve","config rejected"));
+                    eq(configurationReads.get(),1);
                     eq(trace.stream().filter(x->x.equals("move Alex")).count(),1L);
                     eq(trace.stream().filter(x->x.equals("move Steve")).count(),2L);
-                    // The independent peer remains verified and alive.
-                    readFence(b,174);sb.shutdownOutput();
+                    // The independent peer gets the original verified signed body once.
+                    boolean sawChat=false;
+                    for(int i=0;i<256;i++){
+                        var frame=b.read();if(!name(frame).equals("player_chat"))continue;
+                        var message=PlayChatPackets.readPlayerMessage(frame);
+                        eq(message.sender(),B.id());eq(message.body().signedText(),signed.message());
+                        check(Arrays.equals(message.signature().orElseThrow().bytes(),signed.signature().orElseThrow().bytes()),"verified signature unchanged");
+                        sawChat=true;break;
+                    }
+                    check(sawChat,"signed chat missing");readFence(b,174);sb.shutdownOutput();
                 }catch(Exception|AssertionError failed){release.countDown();stop.set(true);throw new AssertionError("read ordering trace "+trace+" exits "+drive.get(30,TimeUnit.SECONDS).exits(),failed);}
                 finally{release.countDown();stop.set(true);}
                 var exits=drive.get(30,TimeUnit.SECONDS).exits();check(exits.size()==3,"three real peers");
@@ -163,7 +219,7 @@ public final class StockGlobalAboutReadTcpTest{
                 check(exits.stream().anyMatch(x->x.player().equals(Optional.of(A.id()))&&x.failure().orElse("").contains("Brand already set to old")),"exact debug failure");
                 check(exits.stream().anyMatch(x->x.player().isEmpty()&&!x.saved()&&x.failure().orElse("").contains("Duplicate mod property: test:mod/key:v")),"CONFIG failed before world admission");
             }finally{System.setErr(originalErr);}
-            System.out.println("actual three verified peers: CONFIG callback once, CONFIG duplicate rejects between B and A PLAY movement in shared FIFO; PLAY read callbacks precede scheduled movement; duplicate PLAY closes only A, B remains healthy");
+            System.out.println("actual three verified peers: signed chat/command read-phase with unchanged signature, all five CONFIG task types including conduct/custom click; CONFIG resource status ordered between B and A moves, duplicate CONFIG suppresses later known-pack output, duplicate PLAY closes only A; B remains healthy");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

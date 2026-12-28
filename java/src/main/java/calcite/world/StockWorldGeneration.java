@@ -140,6 +140,10 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public long seed() { return seed; }
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
+    /** First exact regional animal lane: stock noise Overworld, modern region RNG, no ceiling. */
+    public boolean stockInitialFarmGeneration() {
+        return kind==Kind.NOISE&&sky&&"minecraft:overworld".equals(dimensionType)&&!surfaces.readSettings(noise).legacy();
+    }
 
     /** Positive-only native proof for the stock nether-complexes placement, with both passes.
      * Reject missing/unknown starts here; the separate explicit starts owner is not yet

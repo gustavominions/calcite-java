@@ -718,6 +718,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(y0<minY||y1>=maxY)return null;
         return new ColliderBounds(x0,y0,z0,x1,y1,z1);
     }
+    private NativeResidentChunkReads.Plan residentReadPlan(){
+        return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)));
+    }
+    private boolean captureResidentReads;
+    private NativeResidentChunkReads.Plan tracedResidentReads;
+    private LiveItemEntities.Move tracedResidentMove;
+    @Override public void beginNativeResidentReads(){
+        discardNativeResidentReads();
+        captureResidentReads=shapes.pinnedStock()&&residentFluids instanceof LiveFluidCurrents&&grazingEdits!=null;
+    }
+    @Override public void discardNativeResidentReads(){
+        captureResidentReads=false;tracedResidentReads=null;tracedResidentMove=null;
+    }
+    private LiveItemEntities.Move tracedMove(LiveItemEntities.Move move,NativeResidentChunkReads.Plan plan){
+        if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;}
+        return move;
+    }
+    @Override public void acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
+        var plan=move==null?residentReadPlan():move==tracedResidentMove?tracedResidentReads:null;
+        boolean captured=captureResidentReads;
+        discardNativeResidentReads();
+        if(!captured||plan==null||!grazingEdits.stablePassiveSupport())return;
+        // The no-load geometry receipt belongs to the exact accepted Move.
+        // Replay the existing native inside iterator only after acceptance;
+        // no refused witness or candidate state can reach the level queue.
+        ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
+        level.acceptResidentReads(plan);
+    }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
         var bounds=simpleVerticalCover(feet,width,height,dy);
         if(bounds==null)return null;
@@ -1006,7 +1034,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // have the same native friction/speed, no special landing effect
         // and no entity/border collider can enter the witnessed sweep.
         calcite.game.BodyKinematics.Move moved;
-        try(var reads=new HeldCollisionReads(level)){
+        var plan=captureResidentReads?residentReadPlan():null;
+        try(var reads=new HeldCollisionReads(level,plan)){
             moved=calcite.game.BodyKinematics.resolve(area->blocks(area,true,reads),List.of(),body,feet,wanted,
                     .6F,entryGround,true,false,false,false,false,null);
         }
@@ -1019,8 +1048,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // horizontal step can still set vertical_collision independently.
         if(moved.verticalCollision()&&(wanted.y()!=0.0||moved.hitX()||moved.hitZ()))
             vy=(0.0-wanted.y())*1.0*0.0;
-        return new LiveItemEntities.DryFloor(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),moved.onGround(),
-                moved.support(),true),.6F,1F,false);
+        return new LiveItemEntities.DryFloor(tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),moved.onGround(),
+                moved.support(),true),plan),.6F,1F,false);
     }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
         return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
@@ -1178,7 +1207,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // One native no-load cache for the actual collision and its related
         // support probes. The body only computes response; it never dispatches
         // plugins, advances tickets or edits terrain until this scope closes.
-        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
+        var plan=captureResidentReads?residentReadPlan():null;
+        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level,plan):null){
             if(!heldAirSweep(bounds,reads))collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit,reads);
             Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
             boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
@@ -1210,7 +1240,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 double drag=1+portion*((double).98F-1);
                 vy=(compensation-velocity.y())*drag*restitution;
             }
-            return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground);
+            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground),plan);
         }
     }
     private static final double PRECISE_DISTANCE=0.9999900000002526;

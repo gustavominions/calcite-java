@@ -24,10 +24,15 @@ final class HeldCollisionReads implements AutoCloseable {
     private final WorldChunk[] columns=new WorldChunk[SLOTS];
     private int size;
     private boolean closed;
-    HeldCollisionReads(TicketedStockLevel level){this.level=Objects.requireNonNull(level);}
+    private final NativeResidentChunkReads.Plan trace;
+    HeldCollisionReads(TicketedStockLevel level){this(level,null);}
+    HeldCollisionReads(TicketedStockLevel level,NativeResidentChunkReads.Plan trace){
+        this.level=Objects.requireNonNull(level);this.trace=trace;
+    }
 
     OptionalInt state(BlockPos at){
         check();Objects.requireNonNull(at);
+        if(trace!=null)trace.peek(at);
         var column=column(at.x()>>4,at.z()>>4);
         if(column==null||at.y()<column.minY()||at.y()>=column.maxYExclusive())return OptionalInt.empty();
         return OptionalInt.of(column.block(at.x()&15,at.y(),at.z()&15));
@@ -83,14 +88,18 @@ final class HeldCollisionReads implements AutoCloseable {
     boolean rememberAirSweep(int x0,int y0,int z0,int x1,int y1,int z1){
         check();
         int cx0=x0>>4,cx1=x1>>4,cz0=z0>>4,cz1=z1>>4;
-        if(cx0==cx1&&cz0==cz1)return column(cx0,cz0)!=null;
+        if(cx0==cx1&&cz0==cz1){
+            boolean held=column(cx0,cz0)!=null;
+            if(held&&trace!=null)trace.air(x0,y0,z0,x1,y1,z1);
+            return held;
+        }
         boolean allHeld=true;
         for(int cz=cz0;cz<=cz1;cz++)for(int cx=cx0;cx<=cx1;cx++){
             int held=slotAt(cx,cz);
             if(held>=0&&columns[held]==null)return false;
             allHeld&=held>=0;
         }
-        if(allHeld)return true;
+        if(allHeld){if(trace!=null)trace.air(x0,y0,z0,x1,y1,z1);return true;}
         for(int cz=cz0;cz<=cz1;cz++){
             boolean found=false;
             for(int z=Math.max(cz<<4,z0);z<=Math.min((cz<<4)+15,z1);z++){
@@ -108,6 +117,7 @@ final class HeldCollisionReads implements AutoCloseable {
                 }
             }
         }
+        if(trace!=null)trace.air(x0,y0,z0,x1,y1,z1);
         return true;
     }
     private int slotAt(int cx,int cz){

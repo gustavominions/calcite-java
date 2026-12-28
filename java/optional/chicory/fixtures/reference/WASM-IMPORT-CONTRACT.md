@@ -17,16 +17,23 @@ with `--synced` after the Java test class name to compare all 205 declarations
 in the synced ABI 1.1 snapshot. The default Java output keeps the original
 199-row reference. At the pinned source target `1644c95eee1d00e37f5a1442c961dde3dc5e6620`,
 use `--published` for all 276 declarations through ABI 1.17. All modes
-check the version boundary; none of them enables an import.
+check the version boundary; none of them enables an import. At native
+`0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, use `--latest` for all 427 declarations
+through ABI 1.26. This also publishes the native 82 event and 16 provider descriptors,
+including function 425 and event 61 for virtual menus, without making them linkable.
 
 The reference runs the original generated `plugin.wasm_v1.wasm_import`
 and `valkinds` for every known ABI ID in the chosen snapshot, and checks that
 out-of-range IDs are absent. Java takes those exact lowered signatures and their
 declared minors from the pinned upstream Wasm table and TOML. From this checkout,
-`python3 java/tools/gen-wasm-import-catalog.py /path/to/upstream --check` checks both.
+`python3 java/tools/gen-wasm-import-catalog.py /path/to/upstream --check` checks the pinned
+source. `--source-tree` can instead validate an exact extracted native tree by the three
+SHA-256 hashes; no unpinned tree can supply declarations.
 The general Chicory loader binds only distinct imports requested by the module
 and declared for the host ABI (still 1.1). A same-major guest using older calls
-can load, but a 1.17-only import cannot link. Grants, features and owner scopes
+can load, but any newer import cannot link. The shared live plugin loader also rejects
+an operator-provided manifest below the actual linked import minor before guest `on_load`;
+the independent SDK marker remains major-only, as in Calx. Grants, features and owner scopes
 are still enforced when the plugin calls the host.
 The comparison covers exact numeric parameter and result types, context
 and handle carriers, pointer/length pairs, scalar output pointers, and

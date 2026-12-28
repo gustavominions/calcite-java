@@ -56,7 +56,10 @@ public final class BoundedPlayTranscript {
         boolean handled;
         IOException failure;
         final MinecraftProtocol.State phase;
-        ReadPayload(calcite.wire.ConfigurationPackets.CustomPayload payload,MinecraftProtocol.State phase){this.payload=payload;this.phase=phase;}
+        final byte[] chatBody;
+        final int chatId;
+        ReadPayload(calcite.wire.ConfigurationPackets.CustomPayload payload,MinecraftProtocol.State phase){this.payload=payload;this.phase=phase;chatBody=null;chatId=-1;}
+        ReadPayload(byte[] body,int id){payload=null;phase=PLAY;chatBody=body;chatId=id;}
     }
     private record Output(List<byte[]> bodies,long bytes) {}
     private record Terminal(byte[] body,CloseReason reason,List<byte[]> preceding) {
@@ -76,6 +79,7 @@ public final class BoundedPlayTranscript {
             CLIENT_COMMAND=id("client_command"), CLIENT_INFORMATION=id("client_information"), CUSTOM_PAYLOAD=id("custom_payload"),
             RESOURCE_PACK=id("resource_pack"), CUSTOM_CLICK=id("custom_click_action"),
             LATENCY=id("ping_request"), PONG=id("pong"), COOKIE_REPLY=id("cookie_response");
+    private static final int CHAT_SESSION=id("chat_session_update");
     private static final int CONFIG_CUSTOM_PAYLOAD=PacketRegistry.id(MinecraftProtocol.State.CONFIGURATION,
             PacketRegistry.Direction.SERVERBOUND,"custom_payload");
     private static final int CONFIG_COOKIE_REPLY=PacketRegistry.id(MinecraftProtocol.State.CONFIGURATION,
@@ -1195,8 +1199,12 @@ public final class BoundedPlayTranscript {
                     }
                     // Phase interpretation is permitted only after the previous
                     // switch ACK was committed by the original verified owner.
+                    byte[] body=p.clone();
                     ReadPayload read=null;
-                    if(globalReadTurns!=null&&(stable&&id==CUSTOM_PAYLOAD||configuring&&id==CONFIG_CUSTOM_PAYLOAD)){
+                    if(globallyOrdered&&globalReadTurns!=null&&e.chatSetup!=null&&stable&&id!=CHAT_SESSION&&
+                            (AuthenticatedPlayChat.supportsPacketId(id)||AuthenticatedPlayChat.supportsCommandPacketId(id)))
+                        read=new ReadPayload(body,id);
+                    else if(globalReadTurns!=null&&(stable&&id==CUSTOM_PAYLOAD||configuring&&id==CONFIG_CUSTOM_PAYLOAD)){
                         try{
                             var inboundPhase=configuring?MinecraftProtocol.State.CONFIGURATION:PLAY;
                             var payload=e.mods.readPayload(inboundPhase,p);
@@ -1206,7 +1214,7 @@ public final class BoundedPlayTranscript {
                     CountDownLatch fence=globallyOrdered&&e.reload!=null&&phaseAcknowledgement(phase,p)?new CountDownLatch(1):null;
                     if(fence!=null)e.phaseFence=fence;
                     if(read!=null)e.pendingReads.incrementAndGet();
-                    byte[] body=p.clone();var pending=read;
+                    var pending=read;
                     Runnable callback=read==null?null:()->readPayloadTurn(e,pending);
                     if(!(globallyOrdered?globalIngress.admit(e,body,read,fence,callback,globalReadTurns):e.inbound.offer(read==null?body:new Ingress(0,body,read,null)))){
                         if(read!=null)e.pendingReads.decrementAndGet();
@@ -1264,6 +1272,12 @@ public final class BoundedPlayTranscript {
         try{
             boolean configuring=read.phase==MinecraftProtocol.State.CONFIGURATION;
             if(e.reload!=null&&(configuring?!configPhase(e.reload.machine().phase()):!playPhase(e.reload.machine().phase())))return;
+            if(read.chatBody!=null){
+                if(e.chat==null||AuthenticatedPlayChat.supportsCommandPacketId(read.chatId)&&e.session.peerCommand==null)return;
+                var output=new TickOutput();
+                if(handleAuthenticatedChat(e,e.session,read.chatId,read.chatBody,output))e.emit(output.bodies);
+                read.handled=true;return;
+            }
             var callbacks=configuring?e.session.configurationChannels:e.session.playChannels;
             if(callbacks!=null){
                 var outbound=new ArrayList<byte[]>();
@@ -1438,6 +1452,10 @@ public final class BoundedPlayTranscript {
                 if(packet==null)return false;
                 t.consumed++;
                 observePacket(packet);
+                if(callback!=null&&callback.read()!=null&&callback.read().chatBody!=null){
+                    var read=callback.read();if(read.failure!=null)throw read.failure;
+                    if(read.handled)return true; // already verified and routed in the shared read turn
+                }
                 int id=packet.length!=0&&packet[0]>=0 ? packet[0] : new PacketReader(packet).varInt();
                 // A reload-capable connection has reached this branch only while in Play.
                 if(id==LATENCY){
@@ -1473,30 +1491,7 @@ public final class BoundedPlayTranscript {
                         endKeepAlive(e,outputs);t.terminated=true;return false;
                     }
                 }else if(s.peerCommand!=null&&e.chat!=null&&AuthenticatedPlayChat.supportsCommandPacketId(id)){
-                    var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
-                    if(decision instanceof AuthenticatedPlayChat.Close close){
-                        endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);t.terminated=true;return false;
-                    }
-                    if(decision instanceof AuthenticatedPlayChat.Notice notice){
-                        outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
-                    }else if(decision instanceof AuthenticatedPlayChat.CommandAccepted command){
-                        var edited=preprocessCommand(s.peerCommand,command.command());
-                        if(edited.isPresent()){
-                            String text=edited.orElseThrow();
-                            if(text.equals(command.command()))commandReplies(e,s.peerCommand.executeValidated(command),outputs);
-                            else {
-                                var unsigned=e.chat.validateRewrittenCommand(text,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
-                                if(unsigned instanceof AuthenticatedPlayChat.Notice notice)
-                                    outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
-                                else if(unsigned instanceof AuthenticatedPlayChat.CommandAccepted)
-                                    commandReplies(e,s.peerCommand.execute(text),outputs);
-                                else throw new ProtocolException("unexpected rewritten command validation");
-                            }
-                        }
-                    }else throw new ProtocolException("unexpected command routing result");
-                    if(!e.chat.commandProcessed()){
-                        endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);t.terminated=true;return false;
-                    }
+                    if(!handleAuthenticatedChat(e,s,id,packet,outputs)){t.terminated=true;return false;}
                 }else if(id==calcite.wire.PlayCommandSuggestions.REQUEST){
                     var request=calcite.wire.PlayCommandSuggestions.read(packet);
                     var response=s.peerCommand==null?calcite.wire.PlayCommandSuggestions.empty(request):
@@ -1524,12 +1519,7 @@ public final class BoundedPlayTranscript {
                 }else if(s.savedRecipes!=null&&PreparedSavedRecipeBook.supports(id)){
                     s.savedRecipes.receive(id,packet);
                 }else if(e.chat!=null&&AuthenticatedPlayChat.supportsPacketId(id)){
-                    var step=e.chat.receive(packet);
-                    for(var body:step.packets())outputs.add(body);
-                    if(step.terminal().isPresent()){
-                        endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
-                        t.terminated=true;return false;
-                    }
+                    if(!handleAuthenticatedChat(e,s,id,packet,outputs)){t.terminated=true;return false;}
                 }else if(id==CLIENT_INFORMATION){
                     var information=calcite.wire.PlayClientInformationPacket.read(packet);
                     e.chatVisibility=information.chatVisibility();
@@ -1725,6 +1715,45 @@ public final class BoundedPlayTranscript {
         });
     }
 
+    /** Reuse the single authenticated chat and permission-aware command
+     * route in both native read and scheduled session-update turns. No
+     * certificate, signature, sender or authorization checks are duplicated. */
+    private boolean handleAuthenticatedChat(Exchange e,Session s,int id,byte[] packet,TickOutput outputs)throws IOException{
+        if(AuthenticatedPlayChat.supportsCommandPacketId(id)){
+            var decision=e.chat.routeCommand(packet,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
+            if(decision instanceof AuthenticatedPlayChat.Close close){
+                endWithTranslation(e,outputs.bodies,close.translationKey(),CloseReason.REJECTED_PACKET);return false;
+            }
+            if(decision instanceof AuthenticatedPlayChat.Notice notice){
+                outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
+            }else if(decision instanceof AuthenticatedPlayChat.CommandAccepted command){
+                var edited=preprocessCommand(s.peerCommand,command.command());
+                if(edited.isPresent()){
+                    String text=edited.orElseThrow();
+                    if(text.equals(command.command()))commandReplies(e,s.peerCommand.executeValidated(command),outputs);
+                    else {
+                        var unsigned=e.chat.validateRewrittenCommand(text,s.peerCommand.permission(),s.peerCommand::commandRegistryNames);
+                        if(unsigned instanceof AuthenticatedPlayChat.Notice notice)
+                            outputs.add(PlaySignedChatAudience.notice(notice.translationKey()));
+                        else if(unsigned instanceof AuthenticatedPlayChat.CommandAccepted)
+                            commandReplies(e,s.peerCommand.execute(text),outputs);
+                        else throw new ProtocolException("unexpected rewritten command validation");
+                    }
+                }
+            }else throw new ProtocolException("unexpected command routing result");
+            if(!e.chat.commandProcessed()){
+                endWithTranslation(e,outputs.bodies,"disconnect.spam",CloseReason.REJECTED_PACKET);return false;
+            }
+        }else{
+            var step=e.chat.receive(packet);
+            for(var body:step.packets())outputs.add(body);
+            if(step.terminal().isPresent()){
+                endWithTranslation(e,outputs.bodies,step.terminal().orElseThrow(),CloseReason.REJECTED_PACKET);
+                return false;
+            }
+        }
+        return true;
+    }
     private static void installSignedChat(Exchange e)throws ProtocolException{
         if(e.chatSetup==null)return;
         e.chat=e.chatSetup.audience().join(e.authenticated,e.chatSetup.adapter(),e::canTrack,(body,terminal)->{

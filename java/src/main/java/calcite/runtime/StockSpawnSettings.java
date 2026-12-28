@@ -30,12 +30,13 @@ public final class StockSpawnSettings {
     private record Climate(boolean precipitation,float temperature,boolean frozen) {}
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
+    private final Set<String> explicitGenerationProbability;
     private final Map<String,Climate> climates;
     private final Map<String,MonsterLight> dimensionLights;
     private final Map<String,Map<String,SpawnCost>> costs;
     private final Map<String,Map<String,SpawnOverride>> structures;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights){
-        this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights,Set<String> explicitGenerationProbability){
+        this.explicitGenerationProbability=Set.copyOf(explicitGenerationProbability);this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         return load(VerifiedVanillaBundle.open(bundle));
@@ -47,6 +48,7 @@ public final class StockSpawnSettings {
         var structures=new HashMap<String,Map<String,SpawnOverride>>();
         var costs=new HashMap<String,Map<String,SpawnCost>>();
         var dimensionLights=new HashMap<String,MonsterLight>();
+        var explicitGenerationProbability=new HashSet<String>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=bundle.serverEntries()){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
@@ -62,6 +64,8 @@ public final class StockSpawnSettings {
                         if(!"minecraft:uniform".equals(range.get("type")))throw new IOException("unsupported spawn light provider "+name);
                         min=number(range.get("min_inclusive"));max=number(range.get("max_inclusive"));
                     }else min=max=number(test);
+                    if(map.get("attributes") instanceof Map<?,?> attrs&&attrs.containsKey("minecraft:gameplay/creature_world_gen_spawn_probability"))
+                        explicitGenerationProbability.add("dimension:minecraft:"+name.substring(dimensionPrefix.length(),name.length()-5));
                     dimensionLights.put("minecraft:"+name.substring(dimensionPrefix.length(),name.length()-5),
                             new MonsterLight(number(map.get("monster_spawn_block_light_limit")),min,max,(float)decimal(map.get("ambient_light"))));
                     continue;
@@ -126,6 +130,8 @@ public final class StockSpawnSettings {
                         groups.put(category,List.copyOf(list));
                     }
                     String biome="minecraft:"+name.substring(prefix.length(),name.length()-5);
+                    if(map.get("attributes") instanceof Map<?,?> attrs&&attrs.containsKey("minecraft:gameplay/creature_world_gen_spawn_probability"))
+                        explicitGenerationProbability.add(biome);
                     biomes.put(biome,Map.copyOf(groups));
                     if(!(map.get("has_precipitation") instanceof Boolean precipitation)
                             || !(map.get("temperature") instanceof JsonReader.NumberToken temperature))
@@ -138,7 +144,11 @@ public final class StockSpawnSettings {
         structures.values().forEach(groups->groups.forEach((category,rule)->
                 rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights);
+        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights,explicitGenerationProbability);
+    }
+    boolean defaultGenerationProbability(String dimensionType,String biome){
+        return dimensionLights.containsKey(dimensionType)&&biomes.containsKey(biome)
+                &&!explicitGenerationProbability.contains("dimension:"+dimensionType)&&!explicitGenerationProbability.contains(biome);
     }
     MonsterLight monsterLight(String dimensionType){
         var light=dimensionLights.get(dimensionType);

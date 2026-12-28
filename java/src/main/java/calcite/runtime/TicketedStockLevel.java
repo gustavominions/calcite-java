@@ -28,6 +28,19 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final Thread owner=Thread.currentThread();
     private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged,this::scheduledReady);
     private final TicketedStockChunks chunks;
+    private final NativeResidentChunkReads residentReads=new NativeResidentChunkReads();
+    private boolean residentReadWhole=true;
+    boolean acceptResidentReads(NativeResidentChunkReads.Plan plan){
+        check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()&&residentReads.accept(plan,key->chunks.readyOrder(ChunkPos.unpack(key)));
+    }
+    private void takeResidentReads(){
+        if(!residentReadWhole||!chunks.permitsOrdinaryResidentReads()){residentReads.discard();return;}
+        residentReads.drain(key->chunks.readyOrder(ChunkPos.unpack(key)),key->{
+            graph.addTicket(key,new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.UNKNOWN,ChunkDistanceManager.FULL_LEVEL));
+            dirty=true;
+        });
+    }
+    void clearResidentReadSlots(){check();residentReads.clearSlots();}
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private final Map<ChunkPos,java.util.Set<String>> locatedStarts=new HashMap<>();
     private long locateEpoch,locateCacheVersion;
@@ -420,6 +433,7 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     void bindStockCompletionAudit(){check();chunks.bindStockCompletionAudit();}
 
+    void bindGenerationFarm(StockSpawnSettings settings,LiveItemEntities owner){check();chunks.bindGenerationFarm(settings,owner);}
     void bindPregenRoster(java.util.function.BooleanSupplier empty){check();chunks.bindPregenRoster(empty);}
     boolean hasRegisteredPlayers(){check();return !players.isEmpty();}
 
@@ -653,6 +667,10 @@ public final class TicketedStockLevel implements AutoCloseable {
     private RegionalSpawnFootprint regionalNear;
     void publishRegionCut(RegionLayout.Snapshot layout,int dimension){
         check();
+        // Native separate region caches need their own ownership router.
+        // The whole-level stock read lane neither merges nor transfers them.
+        boolean whole=layout.regionsIn(dimension).size()<=1;
+        if(whole!=residentReadWhole){residentReads.discard();residentReadWhole=whole;}
         chunks.publishLightRegionCut(layout,dimension);
         if(!layout.playersApart(dimension)||Runtime.getRuntime().availableProcessors()<2)regionalNear=null;
         else if(regionalNear==null)regionalNear=new RegionalSpawnFootprint(layout,dimension);
@@ -1047,7 +1065,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     Map<Long,Long> portalTicketTimers(){check();return graph.portalTicketTimers();}
 
     void ageTickets(boolean runsNormally){
-        check();
+        check();takeResidentReads();
         if(runsNormally&&graph.ageTickets(key->chunks.readyForTicketExpiry(ChunkPos.unpack(key))))dirty=true;
         settleBetweenTicks();
     }
@@ -1070,7 +1088,7 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Call once after all sessions have reported movement for this world tick. */
     public void settleBetweenTicks(){
-        check();
+        check();takeResidentReads();
         try{chunks.pollInhabitedCheckpoint();}catch(IOException failure){throw new UncheckedIOException(failure);}
         if(!dirty) {
             chunks.reapWithdrawals();
@@ -1107,7 +1125,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(managedStartsRead!=null)managedStartsRead.close();
         if(locateCommandPhase!=null)locateCommandPhase.close();
         if(mapReadPhase!=null)mapReadPhase.close();
-        closing=true;
+        closing=true;residentReads.discard();
         try { chunks.close(); } finally { closed=true; }
         players.clear();blockBodies.clear();locatedStarts.clear();startsReadKnown.clear();
         if (!fullExit.isEmpty()) fullAt.keySet().forEach(key -> leftFull(ChunkPos.unpack(key)));
