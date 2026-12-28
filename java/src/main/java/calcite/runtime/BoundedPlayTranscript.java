@@ -58,8 +58,11 @@ public final class BoundedPlayTranscript {
         final MinecraftProtocol.State phase;
         final byte[] chatBody;
         final int chatId;
-        ReadPayload(calcite.wire.ConfigurationPackets.CustomPayload payload,MinecraftProtocol.State phase){this.payload=payload;this.phase=phase;chatBody=null;chatId=-1;}
-        ReadPayload(byte[] body,int id){payload=null;phase=PLAY;chatBody=body;chatId=id;}
+        final boolean callbackAllowed;
+        Ingress receipt;
+        ReadPayload(calcite.wire.ConfigurationPackets.CustomPayload payload,MinecraftProtocol.State phase,boolean callbackAllowed){this.payload=payload;this.phase=phase;this.callbackAllowed=callbackAllowed;chatBody=null;chatId=-1;}
+        ReadPayload(byte[] body,int id){payload=null;phase=PLAY;chatBody=body;chatId=id;callbackAllowed=true;}
+        boolean about(){return payload!=null&&(payload.channel().equals("minecraft:brand")||payload.channel().equals("minecraft:mod_list"));}
     }
     private record Output(List<byte[]> bodies,long bytes) {}
     private record Terminal(byte[] body,CloseReason reason,List<byte[]> preceding) {
@@ -665,8 +668,9 @@ public final class BoundedPlayTranscript {
         }
         synchronized boolean admit(Exchange e,byte[] body,ReadPayload read,CountDownLatch fence,Runnable callback,java.util.function.Consumer<Runnable> turns){
             long next=Math.incrementExact(sequence);
-            if(!e.inbound.offer(new Ingress(next,body,read,fence)))return false;
-            sequence=next;if(read!=null)turns.accept(callback);return true;
+            var receipt=new Ingress(next,body,read,fence);
+            if(!e.inbound.offer(receipt))return false;
+            sequence=next;if(read!=null){read.receipt=receipt;turns.accept(callback);}return true;
         }
         synchronized long seal(){return sequence;}
     }
@@ -1176,51 +1180,11 @@ public final class BoundedPlayTranscript {
                         // Only a valid common payload can exceed the ordinary packet budget.
                         e.mods.readPayload(PLAY,p);
                     }
-                    boolean globallyOrdered=globalIngress!=null;
-                    var phase=e.reload==null?RegistryReconfiguration.Phase.NEW:e.reload.machine().phase();
-                    boolean stable=e.reload==null||globallyOrdered&&playPhase(phase);
-                    boolean configuring=globallyOrdered&&e.reload!=null&&configPhase(phase);
-                    int id=stable||configuring?new PacketReader(p).varInt():-1;
-                    if(stable&&(id==LATENCY||id==PONG)){
-                        if(e.reload==null){
-                            if(id==LATENCY)e.enqueue(List.of(latencyPong(p)));
-                            else ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
-                            continue;
-                        }
-                        // The hot sender's transition uses this same cut; a
-                        // stale Play latency reply must not follow StartConfiguration.
-                        synchronized(globalIngress){
-                            if(playPhase(e.reload.machine().phase())){
-                                if(id==LATENCY)e.enqueue(List.of(latencyPong(p)));
-                                else ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
-                                continue;
-                            }
-                        }
-                    }
-                    // Phase interpretation is permitted only after the previous
-                    // switch ACK was committed by the original verified owner.
-                    byte[] body=p.clone();
-                    ReadPayload read=null;
-                    if(globallyOrdered&&globalReadTurns!=null&&e.chatSetup!=null&&stable&&id!=CHAT_SESSION&&
-                            (AuthenticatedPlayChat.supportsPacketId(id)||AuthenticatedPlayChat.supportsCommandPacketId(id)))
-                        read=new ReadPayload(body,id);
-                    else if(globalReadTurns!=null&&(stable&&id==CUSTOM_PAYLOAD||configuring&&id==CONFIG_CUSTOM_PAYLOAD)){
-                        try{
-                            var inboundPhase=configuring?MinecraftProtocol.State.CONFIGURATION:PLAY;
-                            var payload=e.mods.readPayload(inboundPhase,p);
-                            if(calcite.wire.ClientDebugDiagnostics.callbackReady(payload))read=new ReadPayload(payload,inboundPhase);
-                        }catch(ProtocolException deferred){/* original owner handles the rejection */}
-                    }
-                    CountDownLatch fence=globallyOrdered&&e.reload!=null&&phaseAcknowledgement(phase,p)?new CountDownLatch(1):null;
-                    if(fence!=null)e.phaseFence=fence;
-                    if(read!=null)e.pendingReads.incrementAndGet();
-                    var pending=read;
-                    Runnable callback=read==null?null:()->readPayloadTurn(e,pending);
-                    if(!(globallyOrdered?globalIngress.admit(e,body,read,fence,callback,globalReadTurns):e.inbound.offer(read==null?body:new Ingress(0,body,read,null)))){
-                        if(read!=null)e.pendingReads.decrementAndGet();
-                        throw new ProtocolException("Play transcript ingress limit exceeded");
-                    }
-                    if(read!=null&&!globallyOrdered)globalReadTurns.accept(callback);
+                    CountDownLatch fence;
+                    // The phase used to classify a receipt and the admission
+                    // itself are linearized against StartConfiguration.
+                    if(globalIngress!=null&&e.reload!=null)synchronized(globalIngress){fence=admitFrame(e,p);}
+                    else fence=admitFrame(e,p);
                     if(fence!=null){
                         if(!fence.await(drainNanos,TimeUnit.NANOSECONDS))throw new IOException("registry phase acknowledgement not drained by owner");
                         e.phaseFence=null;
@@ -1242,6 +1206,55 @@ public final class BoundedPlayTranscript {
             else e.stopInput(new IOException("Play transcript abandoned before owner drain"));
             if(writer.isAlive())writer.interrupt();
         }
+    }
+    private CountDownLatch admitFrame(Exchange e,byte[] p)throws IOException{
+        boolean globallyOrdered=globalIngress!=null;
+        var phase=e.reload==null?RegistryReconfiguration.Phase.NEW:e.reload.machine().phase();
+        boolean stable=e.reload==null||globallyOrdered&&playPhase(phase);
+        boolean configuring=globallyOrdered&&e.reload!=null&&configPhase(phase);
+        int id=stable||configuring?new PacketReader(p).varInt():-1;
+        if(stable&&(id==LATENCY||id==PONG)){
+            if(e.reload==null){
+                if(id==LATENCY)e.enqueue(List.of(latencyPong(p)));
+                else ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
+                return null;
+            }
+            // The hot sender's transition uses this same cut; a
+            // stale Play latency reply must not follow StartConfiguration.
+            synchronized(globalIngress){
+                if(playPhase(e.reload.machine().phase())){
+                    if(id==LATENCY)e.enqueue(List.of(latencyPong(p)));
+                    else ConnectionPackets.readPing(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
+                    return null;
+                }
+            }
+        }
+        // Phase interpretation is permitted only after the previous
+        // switch ACK was committed by the original verified owner.
+        byte[] body=p.clone();
+        ReadPayload read=null;
+        if(globallyOrdered&&globalReadTurns!=null&&e.chatSetup!=null&&stable&&id!=CHAT_SESSION&&
+                (AuthenticatedPlayChat.supportsPacketId(id)||AuthenticatedPlayChat.supportsCommandPacketId(id)))
+            read=new ReadPayload(body,id);
+        else if(globalReadTurns!=null&&(stable&&id==CUSTOM_PAYLOAD||configuring&&id==CONFIG_CUSTOM_PAYLOAD)){
+            try{
+                var inboundPhase=configuring?MinecraftProtocol.State.CONFIGURATION:PLAY;
+                var payload=e.mods.readPayload(inboundPhase,p);
+                boolean ready=calcite.wire.ClientDebugDiagnostics.callbackReady(payload);
+                if(ready||globallyOrdered)read=new ReadPayload(payload,inboundPhase,ready);
+            }catch(ProtocolException deferred){/* original owner handles the rejection */}
+        }
+        CountDownLatch fence=globallyOrdered&&e.reload!=null&&phaseAcknowledgement(phase,p)?new CountDownLatch(1):null;
+        if(fence!=null)e.phaseFence=fence;
+        if(read!=null)e.pendingReads.incrementAndGet();
+        var pending=read;
+        Runnable callback=read==null?null:()->readPayloadTurn(e,pending);
+        if(!(globallyOrdered?globalIngress.admit(e,body,read,fence,callback,globalReadTurns):e.inbound.offer(read==null?body:new Ingress(0,body,read,null)))){
+            if(read!=null)e.pendingReads.decrementAndGet();
+            throw new ProtocolException("Play transcript ingress limit exceeded");
+        }
+        if(read!=null&&!globallyOrdered)globalReadTurns.accept(callback);
+        return fence;
     }
     private static boolean phaseAcknowledgement(RegistryReconfiguration.Phase phase,byte[] packet){
         if(packet.length>5)return false;
@@ -1279,12 +1292,19 @@ public final class BoundedPlayTranscript {
                 read.handled=true;return;
             }
             var callbacks=configuring?e.session.configurationChannels:e.session.playChannels;
-            if(callbacks!=null){
+            if(callbacks!=null&&read.callbackAllowed){
                 var outbound=new ArrayList<byte[]>();
                 for(var send:callbacks.received(read.payload.channel(),read.payload.bytes()))
                     outbound.add(calcite.wire.ConfigurationPackets.writeCustomPayload(read.phase,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
                 if(configuring)e.enqueue(outbound);else e.emit(outbound);
                 read.handled=true;
+            }
+            // Native schedule_about drops all other channels once their read
+            // hook has run. They retain bounded admission until this turn,
+            // then no longer consume scheduled gameplay slots.
+            if(globalIngress!=null&&!read.about()&&read.receipt!=null){
+                if(configuring)e.reload.machine().consumedReadPayload(read.payload);
+                if(!e.inbound.remove(read.receipt))throw new IllegalStateException("generic read receipt was not retained");
             }
         }catch(IOException failure){read.failure=failure;}
         catch(RuntimeException failure){read.failure=new IOException("Play registered payload callback failed",failure);}
@@ -1370,9 +1390,9 @@ public final class BoundedPlayTranscript {
             }
             if(e.reloadRequested||e.reconfiguring){
                 if(globalIngress==null){registryTick(e,now);return null;}
-                registryBegin(e,now);
+                boolean began=registryBegin(e,now);
                 if(e.turn==null)e.turn=new TickTurn(e);
-                return e.turn.resetRegistry(e.session,now,readsComplete(e,cut));
+                return e.turn.resetRegistry(e.session,now,began&&readsComplete(e,cut));
             }
             var s=e.session;
             if(s.awaitingRealmAck>=0){
@@ -1437,7 +1457,13 @@ public final class BoundedPlayTranscript {
             t.consumed++;
             try{
                 if(in.read()!=null&&in.read().failure!=null)throw in.read().failure;
-                if(!registryReceive(e,in.body(),now)){t.terminated=true;return false;}
+                if(in.read()!=null&&in.read().phase==PLAY&&in.read().about()){
+                    // Queued About was already decoded/read before transition;
+                    // its state belongs to the fresh epoch, unlike old gameplay.
+                    observePacket(in.body());
+                    var machine=e.reload.machine();
+                    if(!publishReloadStep(e,machine,machine.queuedAbout(in.read().payload))){t.terminated=true;return false;}
+                }else if(!registryReceive(e,in.body(),now)){t.terminated=true;return false;}
                 return true;
             }catch(IOException|RuntimeException failure){t.terminated=true;playbackFailure(e,failure);return false;}
             finally{if(in.phaseFence()!=null)in.phaseFence().countDown();}
@@ -1637,7 +1663,7 @@ public final class BoundedPlayTranscript {
     void endTick(TickTurn t){
         if(t==null||t.terminated)return;
         var e=t.e;var s=t.s;var outputs=t.outputs;long now=t.now;
-        if(t.registry){try{registryEnd(e,now);}catch(IOException|RuntimeException failed){playbackFailure(e,failed);}return;}
+        if(t.registry){if(e.reconfiguring)try{registryEnd(e,now);}catch(IOException|RuntimeException failed){playbackFailure(e,failed);}return;}
         try{
             if(s.held!=null)s.held.tick();
             if(s.punch!=null)s.punch.tick();
@@ -1840,15 +1866,21 @@ public final class BoundedPlayTranscript {
         }
         registryEnd(e,now);
     }
-    private void registryBegin(Exchange e,long now)throws IOException{
-        var machine=e.reload.machine();
-        if(e.reloadRequested){
-            e.reloadRequested=false;e.reconfiguring=true;
-            // The old client sender and its reads retire; membership and its world graph do not.
-            if(e.session.distance!=null)e.session.saved.close();
-            if(globalIngress==null)e.enqueue(machine.begin(now,e.liveness.latencyMillis()).packets());
-            else synchronized(globalIngress){e.enqueue(machine.begin(now,e.liveness.latencyMillis()).packets());}
+    private boolean registryBegin(Exchange e,long now)throws IOException{
+        if(!e.reloadRequested)return true;
+        if(globalIngress==null){beginRegistryNow(e,now);return true;}
+        synchronized(globalIngress){
+            // Every callback read before StartConfiguration must finish in old
+            // PLAY. Leave its queued About state for the new tick/epoch.
+            if(e.pendingReads.get()!=0)return false;
+            beginRegistryNow(e,now);return true;
         }
+    }
+    private static void beginRegistryNow(Exchange e,long now)throws IOException{
+        e.reloadRequested=false;e.reconfiguring=true;
+        // The old client sender and its reads retire; membership and its world graph do not.
+        if(e.session.distance!=null)e.session.saved.close();
+        e.enqueue(e.reload.machine().begin(now,e.liveness.latencyMillis()).packets());
     }
     private boolean registryReceive(Exchange e,byte[] packet,long now)throws IOException{
             var plan=e.reload;var machine=plan.machine();

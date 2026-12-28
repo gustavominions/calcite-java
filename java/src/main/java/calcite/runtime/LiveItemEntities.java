@@ -167,7 +167,7 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Only the actual admitted stock living turn opens and commits this
          * private read cut. Other movement/geometry calls own no requests. */
-        default void beginNativeResidentReads(){}
+        default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
         default void discardNativeResidentReads(){}
         default void acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){}
         /** Witness only a dry, collision-free ordinary vertical travel. */

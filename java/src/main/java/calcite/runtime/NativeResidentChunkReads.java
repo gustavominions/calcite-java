@@ -54,6 +54,17 @@ final class NativeResidentChunkReads {
                 if(!qualify(pack(x,z)))return;
             add(new Air(x0,y0,z0,x1,y1,z1));
         }
+        /** Merge a private candidate's exact captured generations and source
+         * read sequence into the already-proved earlier body phase. */
+        void append(Plan later){
+            if(refused)return;
+            if(later.refused){refused=true;return;}
+            for(var row:later.expected.entrySet()){
+                var previous=expected.putIfAbsent(row.getKey(),row.getValue());
+                if(previous!=null&&previous.longValue()!=row.getValue()||expected.size()>MAX_PLAN){refused=true;return;}
+            }
+            for(var step:later.steps)add(step);
+        }
         private Map<Long,Long> qualify(LongUnaryOperator current){
             if(refused)return null;
             for(var row:expected.entrySet())if(current.applyAsLong(row.getKey())!=row.getValue())return null;

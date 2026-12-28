@@ -206,18 +206,7 @@ public final class RegistryReconfiguration {
             case "pong" -> ConfigurationPackets.readPong(body);
             case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(body);
             case "custom_payload" -> {
-                var message=mods.readPayload(CONFIGURATION,body);
-                if(message.channel().equals("minecraft:brand")) {
-                    try{brand.accept(message.bytes());}
-                    catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
-                        if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
-                        return close("disconnect.packetError");}
-                }else if(message.channel().equals("minecraft:mod_list")){
-                    try{mods.append(message.bytes());}
-                    catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
-                        if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
-                        return close("disconnect.packetError");}
-                }
+                return clientAbout(mods.readPayload(CONFIGURATION,body));
             }
             case "cookie_response" -> {
                 ConfigurationPackets.readCookieReply(body);
@@ -241,6 +230,40 @@ public final class RegistryReconfiguration {
         return packets(List.of());
     }
 
+    /** CAL-3047's About is not a fast Play packet: metadata decoded before
+     * StartConfiguration remains scheduled even though ordinary old Play is retired.
+     * This never parses a late old-state body and uses the fresh debug epoch. */
+    public Step queuedAbout(ConfigurationPackets.CustomPayload message)throws IOException{
+        claim();
+        if(phase==Phase.NEW||phase==Phase.COMPLETE||phase==Phase.FAILED||!about(message))
+            throw new IllegalStateException("not a pending registry About receipt");
+        return clientAbout(message);
+    }
+    /** An already read generic CONFIG payload has no scheduled state, but
+     * still consumes the original bounded registry input budget. */
+    public void consumedReadPayload(ConfigurationPackets.CustomPayload message)throws ProtocolException{
+        claim();
+        if(phase!=Phase.SYNCHRONIZING&&phase!=Phase.WAIT_CONFIGURATION_ACK||about(message))
+            throw new IllegalStateException("not a generic verified CONFIG read receipt");
+        if(++seen>BETWEEN_STATES_BUDGET){phase=Phase.FAILED;throw new ProtocolException("registry reload packet budget exceeded");}
+    }
+    private static boolean about(ConfigurationPackets.CustomPayload message){
+        return message.channel().equals("minecraft:brand")||message.channel().equals("minecraft:mod_list");
+    }
+    private Step clientAbout(ConfigurationPackets.CustomPayload message)throws IOException{
+        if(message.channel().equals("minecraft:brand")) {
+            try{brand.accept(message.bytes());}
+            catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
+                if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
+                return close("disconnect.packetError");}
+        }else if(message.channel().equals("minecraft:mod_list")){
+            try{mods.append(message.bytes());}
+            catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
+                if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
+                return close("disconnect.packetError");}
+        }
+        return packets(List.of());
+    }
     private Step close(String key) throws IOException {
         phase=Phase.FAILED;
         var reason=new NbtCodec.CompoundTag(java.util.Map.of("translate",new NbtCodec.StringTag(key)));

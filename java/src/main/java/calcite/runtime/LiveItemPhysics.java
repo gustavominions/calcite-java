@@ -721,30 +721,109 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private NativeResidentChunkReads.Plan residentReadPlan(){
         return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)));
     }
-    private boolean captureResidentReads;
-    private NativeResidentChunkReads.Plan tracedResidentReads;
+    private boolean captureResidentReads,readAlive,readEntryGround,readTravel;
+    private NativeResidentChunkReads.Plan baseResidentReads,tracedResidentReads;
     private LiveItemEntities.Move tracedResidentMove;
-    @Override public void beginNativeResidentReads(){
+    @Override public void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){
         discardNativeResidentReads();
-        captureResidentReads=shapes.pinnedStock()&&residentFluids instanceof LiveFluidCurrents&&grazingEdits!=null;
+        if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
+                ||!grazingEdits.stablePassiveSupport())return;
+        var plan=residentReadPlan();
+        if(!baseBodyReads(plan,feet,width,height,eyes,alive))return;
+        // The native grounded entry uses its retained supporting block. Java's
+        // old body owner doesn't retain it; an entire one-column foot box
+        // proves the actual cache key independently of that missing detail.
+        if(travel){
+            if(grounded){if(!oneFootColumn(feet,width))return;plan.load(readBlock(feet,.500001F));}
+            plan.load(readBlock(feet,0)); // native climb_clamp / on_climbable
+        }
+        captureResidentReads=true;readAlive=alive;readEntryGround=grounded;readTravel=travel;baseResidentReads=plan;
     }
     @Override public void discardNativeResidentReads(){
-        captureResidentReads=false;tracedResidentReads=null;tracedResidentMove=null;
+        captureResidentReads=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
     }
     private LiveItemEntities.Move tracedMove(LiveItemEntities.Move move,NativeResidentChunkReads.Plan plan){
         if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;}
         return move;
     }
+    private static BlockPos readBlock(Vec3 feet,float offset){
+        return new BlockPos(floor(feet.x()),floor(feet.y()-(double)offset),floor(feet.z()));
+    }
+    private static boolean oneFootColumn(Vec3 feet,float width){
+        double half=width/2F;
+        return (floor(feet.x()-half)>>4)==(floor(feet.x()+half)>>4)
+                &&(floor(feet.z()-half)>>4)==(floor(feet.z()+half)>>4);
+    }
+    /** The actual native dry fluid phase first peeks every chunk around its
+     * inner box (cz then cx), even when no section contains a fluid. These
+     * reads are before the living-only eyes and before movement geometry. */
+    private boolean baseBodyReads(NativeResidentChunkReads.Plan plan,Vec3 feet,float width,float height,float eyes,boolean alive){
+        double half=width/2F;
+        var inner=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half).deflate(.001);
+        int x0=floor(inner.minX()),y0=floor(inner.minY()),z0=floor(inner.minZ());
+        int x1=(int)Math.ceil(inner.maxX())-1,y1=(int)Math.ceil(inner.maxY())-1,z1=(int)Math.ceil(inner.maxZ())-1;
+        if(y0<minY||y1>=maxY)return false;
+        boolean any=false;
+        for(int cz=(z0-1)>>4;cz<=(z1+1)>>4;cz++)for(int cx=(x0-1)>>4;cx<=(x1+1)>>4;cx++){
+            if(!level.loadedColumn(cx,cz))return false;
+            plan.peek(new BlockPos(cx<<4,y0,cz<<4));
+            any|=level.fluidSections(cx,cz,y0,y1);
+        }
+        if(any)for(int x=x0;x<=x1;x++)for(int y=y0;y<=y1;y++)for(int z=z0;z<=z1;z++){
+            var at=new BlockPos(x,y,z);var state=level.block(at);
+            if(state.isEmpty()||residentFluids.fluid(state.getAsInt()).id()!=residentFluids.emptyFluid())return false;
+            plan.load(at);
+        }
+        if(alive){
+            double eye=feet.y()+(double)eyes,eyeHalf=(double)(width*.8F)/2.0;
+            var b=new Aabb(feet.x()-eyeHalf,eye-1e-6/2,feet.z()-eyeHalf,feet.x()+eyeHalf,eye+1e-6/2,feet.z()+eyeHalf);
+            if(b.minY()<minY||b.maxY()>=maxY)return false;
+            for(int y=floor(b.minY());y<=floor(b.maxY());y++)for(int z=floor(b.minZ());z<=floor(b.maxZ());z++)for(int x=floor(b.minX());x<=floor(b.maxX());x++){
+                var at=new BlockPos(x,y,z);var state=level.block(at);
+                if(state.isEmpty()||state.getAsInt()<0||state.getAsInt()>=shapes.stateCount())return false;
+                // Admit only an unobstructed eyes read. A possible suffocation
+                // branch would short-circuit native reads and needs its owner.
+                for(var collision:shapes.byState(state.getAsInt()).boxes())if(ShapeCollision.meets(collision.move(x,y,z),b))return false;
+                plan.load(at);
+            }
+        }
+        return true;
+    }
+    private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
+                                      float height,Vec3 ask,Vec3 actual){
+        var end=move==null?feet:move.position();
+        boolean ground=move==null?grounded:move.onGround();
+        BlockPos support=move!=null&&move.supportKnown()?move.support():null;
+        if(ground&&support==null&&!oneFootColumn(end,width))return false;
+        var effect=StockLanding.onBlock(level,end,support);
+        if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
+        if(travel){
+            // Body.collide_move's effect read, then slow_by_block's feet and
+            // optional lower block. Standing is same support key here; the
+            // unknown living step/event path remains excluded, not invented.
+            plan.load(effect);
+            var here=readBlock(end,0);var state=level.block(here);
+            if(state.isEmpty())return false;
+            plan.load(here);int type=registry.blockType(state.getAsInt());
+            if(type!=WATER_TYPE&&type!=BUBBLE_TYPE&&shapes.factors(type).speedFactor()==1F){
+                if(support!=null&&support.y()!=floor(end.y()-(double).500001F))plan.load(support);
+                plan.load(StockLanding.onBlock(level,end,support,.500001F));
+            }
+        }
+        // Mob.inside_walk gives dead bodies *no* living contacts. Its final
+        // check_fall_dy nevertheless reads the effect block for an owned body.
+        if(alive)ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
+        if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
+        plan.load(effect);return true;
+    }
     @Override public void acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
-        var plan=move==null?residentReadPlan():move==tracedResidentMove?tracedResidentReads:null;
-        boolean captured=captureResidentReads;
+        var plan=baseResidentReads;
+        var geometry=move==tracedResidentMove?tracedResidentReads:null;
+        boolean captured=captureResidentReads,alive=readAlive,grounded=readEntryGround,travel=readTravel;
         discardNativeResidentReads();
-        if(!captured||plan==null||!grazingEdits.stablePassiveSupport())return;
-        // The no-load geometry receipt belongs to the exact accepted Move.
-        // Replay the existing native inside iterator only after acceptance;
-        // no refused witness or candidate state can reach the level queue.
-        ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
-        level.acceptResidentReads(plan);
+        if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return;
+        if(travel)plan.append(geometry);
+        if(fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual))level.acceptResidentReads(plan);
     }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
         var bounds=simpleVerticalCover(feet,width,height,dy);
@@ -1180,8 +1259,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Native modified_friction with modifier=1, then f32 multiply, then f64 motion.
         float friction=(1F-(1F-.6F)*1F)*(1F-(1F-.91F)*1F);
         float up=1F-(1F-.98F)*1F;
-        return new LiveItemEntities.Move(moved.position(),new Vec3(velocity.x()*(double)friction,
-                -.08*(double)up,velocity.z()*(double)friction),true);
+        return tracedMove(new LiveItemEntities.Move(moved.position(),new Vec3(velocity.x()*(double)friction,
+                -.08*(double)up,velocity.z()*(double)friction),true,moved.support(),moved.supportKnown()),
+                moved==tracedResidentMove?tracedResidentReads:null);
     }
     private LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height,boolean item,double gravity,
                                           boolean allowHeldCenterEdge){
@@ -1222,6 +1302,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
             var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
             BlockPos support=null;
+            if(captureResidentReads&&ground&&!item){
+                var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
+                support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid,reads),at,next,moved.x(),moved.z(),false).orElse(null);
+            }
             if(item&&ground){
                 // Body.setOnGroundWithMovement precedes restitution; reuse the exact support
                 // for the later speed/friction lookup instead of repeating the shape query.
@@ -1240,7 +1324,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 double drag=1+portion*((double).98F-1);
                 vy=(compensation-velocity.y())*drag*restitution;
             }
-            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground),plan);
+            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground),plan);
         }
     }
     private static final double PRECISE_DISTANCE=0.9999900000002526;

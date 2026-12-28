@@ -1231,7 +1231,7 @@ final class LiveResidentMobs {
                 // Witness the dry stationary, nonlanding ordinary body.
                 var still=new Vec3(0,0,0);
                 LiveItemEntities.LivingFall inside=null;
-                world.beginNativeResidentReads();
+                world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
                 if((!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
@@ -1291,7 +1291,7 @@ final class LiveResidentMobs {
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
-                world.beginNativeResidentReads();
+                world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
                 // Native climb_clamp resets fall and caps the current
                 // zero-input carry on a stock climbable before self travel.
                 // Only unblocked airborne exits into air are proved (no
@@ -1521,79 +1521,93 @@ final class LiveResidentMobs {
         // BEFORE Living.ai_start_as snaps its small components.
         double vy=blaze&&!m.ground&&v.y()<0?v.y()*.6:v.y();
         var clipped=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
-        // Keep the established default grounded neutral-floor death path.
-        if(m.ground&&!m.noGravity&&!m.noAi()){
-            var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
-            if(old!=null){
-                finishCorpseTravel(m,from,activate,old,0);
+        boolean knownReadSpecies=m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")||m.name.equals("minecraft:sheep")
+                ||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:zombie")||m.noAi()&&(chicken||blaze);
+        boolean ownReads=knownReadSpecies&&owner!=null&&knownCarryPeer(m)&&plainLifecycle(fields)&&m.fireTicks==0;
+        if(ownReads)world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),false,m.ground,!m.noAi());
+        try{
+            // Keep the established default grounded neutral-floor death path.
+            if(m.ground&&!m.noGravity&&!m.noAi()){
+                var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
+                if(old!=null){
+                    if(ownReads&&world.available(ChunkPos.containing(old.position().x(),old.position().z())))
+                        world.acceptNativeResidentReads(old,m.pos,(float)m.width(),(float)m.height(),clipped,corpseDisplacement(m,old));
+                    finishCorpseTravel(m,from,activate,old,0);
+                    return;
+                }
+            }
+            if(owner==null)return; // no held peer/column proof for the extended lane
+            // CAL-3051: immobile suppresses all AI inputs, not travel. The
+            // unmodified adult zombie has these same default carry factors;
+            // its native burn_undead returns before any RNG if it isn't alive.
+            boolean adultAnimal=m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0
+                    &&(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
+                            ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")||chicken&&stillWings);
+            boolean adultZombie=m.name.equals("minecraft:zombie");
+            if(!(adultAnimal||adultZombie||blaze&&stillWings)||m.baby()||m.fireTicks!=0
+                    ||m.impulse!=null||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                    ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
+                    ||fields.containsKey("active_effects")||!plainLifecycle(fields)
+                    ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying"))return;
+            if(m.noAi()){
+                // Mob.tick_thinking_after_fox still calls ai_start_as before
+                // the NoAI gate. It snaps the retained delta but tick_rest
+                // disables travel, hence no gravity, drag, or ground changes.
+                // check_fall_dy remains; positive grounded fallOn is excluded.
+                if(m.ground&&m.fallDistance!=0)return;
+                var still=new Vec3(0,0,0);
+                if(!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still))return;
+                var witness=!m.ground?world.simpleDryAir(m.pos,m.width(),m.height(),still):null;
+                if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
+                if(witness==null&&!m.ground&&knownCarryPeer(m))
+                    witness=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),still);
+                if(witness==null)return;
+                if(ownReads)world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                // Native Chicken.aiStep scales the falling delta only AFTER
+                // the snap and (disabled here) travel. Its alive-only egg clock
+                // is not entered. No path moved, so no flap travel/event.
+                m.velocity=chicken&&!m.ground&&clipped.y()<0
+                        ?new Vec3(clipped.x(),clipped.y()*.6,clipped.z()):clipped;
+                if(m.ground)m.fallDistance=0;
                 return;
             }
-        }
-        if(owner==null)return; // no held peer/column proof for the extended lane
-        // CAL-3051: immobile suppresses all AI inputs, not travel. The
-        // unmodified adult zombie has these same default carry factors;
-        // its native burn_undead returns before any RNG if it isn't alive.
-        boolean adultAnimal=m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0
-                &&(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
-                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")||chicken&&stillWings);
-        boolean adultZombie=m.name.equals("minecraft:zombie");
-        if(!(adultAnimal||adultZombie||blaze&&stillWings)||m.baby()||m.fireTicks!=0
-                ||m.impulse!=null||m.stuck!=LiveItemEntities.ResidentStuck.NONE
-                ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
-                ||fields.containsKey("active_effects")||!plainLifecycle(fields)
-                ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying"))return;
-        if(m.noAi()){
-            // Mob.tick_thinking_after_fox still calls ai_start_as before
-            // the NoAI gate. It snaps the retained delta but tick_rest
-            // disables travel, hence no gravity, drag, or ground changes.
-            // check_fall_dy remains; positive grounded fallOn is excluded.
-            if(m.ground&&m.fallDistance!=0)return;
-            var still=new Vec3(0,0,0);
-            if(!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still))return;
-            var witness=!m.ground?world.simpleDryAir(m.pos,m.width(),m.height(),still):null;
-            if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
-            if(witness==null&&!m.ground&&knownCarryPeer(m))
-                witness=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),still);
-            if(witness==null)return;
-            // Native Chicken.aiStep scales the falling delta only AFTER
-            // the snap and (disabled here) travel. Its alive-only egg clock
-            // is not entered. No path moved, so no flap travel/event.
-            m.velocity=chicken&&!m.ground&&clipped.y()<0
-                    ?new Vec3(clipped.x(),clipped.y()*.6,clipped.z()):clipped;
-            if(m.ground)m.fallDistance=0;
-            return;
-        }
-        var ask=new Vec3(clipped.x()+0.0,clipped.y()+0.0,clipped.z()+0.0);
-        if(!isolatedDryCarry(m,ask)||!owner.simpleCarryResidents(m.box(),ask))return;
-        boolean entryGround=m.ground;
-        var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;
-        if(collision==null)collision=world.simpleDryFloor(m.pos,m.width(),m.height(),ask,entryGround);
-        boolean neutralCollision=false;
-        if(collision==null&&!entryGround&&knownCarryPeer(m)){
-            collision=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),ask);
-            if(collision==null){
-                collision=world.simpleDryCollision(m.pos,m.width(),m.height(),ask);
-                neutralCollision=collision!=null;
+            var ask=new Vec3(clipped.x()+0.0,clipped.y()+0.0,clipped.z()+0.0);
+            if(!isolatedDryCarry(m,ask)||!owner.simpleCarryResidents(m.box(),ask))return;
+            boolean entryGround=m.ground;
+            var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;
+            if(collision==null)collision=world.simpleDryFloor(m.pos,m.width(),m.height(),ask,entryGround);
+            boolean neutralCollision=false;
+            if(collision==null&&!entryGround&&knownCarryPeer(m)){
+                collision=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),ask);
+                if(collision==null){
+                    collision=world.simpleDryCollision(m.pos,m.width(),m.height(),ask);
+                    neutralCollision=collision!=null;
+                }
             }
-        }
-        if(collision==null)return;
-        double dy=collision.position().y()-m.pos.y();
-        // Positive-fall landing events/sounds need the full living fallOn
-        // owner even for a dying body. Do not extend that branch here.
-        if(collision.onGround()&&(m.fallDistance!=0||dy<0))return;
-        float friction=entryGround?1F-(1F-.6F)*1F:1F;
-        float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
-        double gravity=m.noGravity?0:.08;
-        var delta=neutralCollision?collision.velocity():ask;
-        var carried=new Vec3(delta.x()*(double)across,
-                ((collision.onGround()?0:delta.y())-gravity)*(double)up,delta.z()*(double)across);
-        // Dead Mob.inside_walk passes an empty contact list, but still runs
-        // check_fall_dy. Pure dry air, neutral support or these empty-shape
-        // sticky cells cannot reset its fall. Accumulate actual displacement.
-        double fall=m.fallDistance;
-        if(dy<0)fall-=dy;
-        if(collision.onGround())fall=0;
-        finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(collision.position(),carried,collision.onGround()),fall);
+            if(collision==null)return;
+            double dy=collision.position().y()-m.pos.y();
+            // Positive-fall landing events/sounds need the full living fallOn
+            // owner even for a dying body. Do not extend that branch here.
+            if(collision.onGround()&&(m.fallDistance!=0||dy<0))return;
+            float friction=entryGround?1F-(1F-.6F)*1F:1F;
+            float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
+            double gravity=m.noGravity?0:.08;
+            var delta=neutralCollision?collision.velocity():ask;
+            var carried=new Vec3(delta.x()*(double)across,
+                    ((collision.onGround()?0:delta.y())-gravity)*(double)up,delta.z()*(double)across);
+            // Dead Mob.inside_walk passes an empty contact list, but still runs
+            // check_fall_dy. Pure dry air, neutral support or these empty-shape
+            // sticky cells cannot reset its fall. Accumulate actual displacement.
+            double fall=m.fallDistance;
+            if(dy<0)fall-=dy;
+            if(collision.onGround())fall=0;
+            if(ownReads&&world.available(ChunkPos.containing(collision.position().x(),collision.position().z())))
+                world.acceptNativeResidentReads(collision,m.pos,(float)m.width(),(float)m.height(),ask,corpseDisplacement(m,collision));
+            finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(collision.position(),carried,collision.onGround()),fall);
+        }finally{if(ownReads)world.discardNativeResidentReads();}
+    }
+    private static Vec3 corpseDisplacement(Mob m,LiveItemEntities.Move move){
+        var end=move.position();return new Vec3(end.x()-m.pos.x(),end.y()-m.pos.y(),end.z()-m.pos.z());
     }
     private void finishCorpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities.Move moved,double fall)throws IOException{
         var to=ChunkPos.containing(moved.position().x(),moved.position().z());

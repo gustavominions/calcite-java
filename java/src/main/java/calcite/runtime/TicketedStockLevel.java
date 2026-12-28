@@ -998,17 +998,17 @@ public final class TicketedStockLevel implements AutoCloseable {
             throw new IllegalStateException("owned PREGEN ticket disappeared");
         dirty=true;return true;
     }
-    private ChunkPos privateManagedForced;
+    private final Set<ChunkPos> privateManagedForced=new HashSet<>();
     boolean holdPrivateManagedResident(ChunkPos center){
-        check();if(privateManagedForced!=null||hasRegisteredPlayers())return false;
+        check();if(privateManagedForced.contains(center)||hasRegisteredPlayers())return false;
         if(!graph.addTicket(center.pack(),new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.FORCED,
                 ChunkDistanceManager.ENTITY_LEVEL)))return false;
-        privateManagedForced=center;dirty=true;return true;
+        privateManagedForced.add(center);dirty=true;return true;
     }
     void releasePrivateManagedResident(ChunkPos center){
-        check();if(!center.equals(privateManagedForced)||!graph.removeTicket(center.pack(),calcite.game.ChunkTickets.Type.FORCED,
+        check();if(!privateManagedForced.remove(center)||!graph.removeTicket(center.pack(),calcite.game.ChunkTickets.Type.FORCED,
                 ChunkDistanceManager.ENTITY_LEVEL))throw new IllegalStateException("private managed forced holder missing");
-        privateManagedForced=null;dirty=true;
+        dirty=true;
     }
     boolean hasBorderWork(ChunkPos at){check();return chunks.hasBorderWork(at);}
     int inFlight(){check();return chunks.inFlight();}

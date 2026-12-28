@@ -1044,8 +1044,7 @@ public final class PreparedCohortService {
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);
                                 if(globalGameplay)owner.bindGlobalIngressOrder(ingressOrder);
-                                if(tape==null&&(afterTick.hasPlayChannels()||chat!=null||sameStockRefresh&&afterTick.hasConfigurationChannels()))
-                                    owner.withCohortReadTurns(configurationEvents::addRead);
+                                if(globalGameplay||tape==null&&afterTick.hasPlayChannels())owner.withCohortReadTurns(configurationEvents::addRead);
                                 if(sameStockRefresh&&afterTick.hasConfigurationChannels())owner.withCohortConfigurationChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.configurationChannelNames();}
                                     public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{

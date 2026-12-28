@@ -35,28 +35,36 @@ public final class NativeResidentChunkReadsTest {
         check(cache.accept(plan,current),"native all-air logical read");cache.drain(current,drained::add);
         check(drained.equals(List.of(key(0))),"logical sweep did not preserve native four-slot order "+drained);
     }
-    private static void physical(boolean admitted)throws Exception{
+    private static void physical(boolean admitted,boolean alive,boolean noAi)throws Exception{
         var root=Files.createTempDirectory("resident-native-reads");
         try{
             var disk=new ItemEntityAnvil(root);
             var row=new CompoundTag(Map.of("id",new StringTag("minecraft:cow"),"UUID",LiveItemEntities.uuidTag(new UUID(0,3242)),
-                    "Pos",vector(admitted?8.5:1.1,72,8.5),"Motion",vector(0,0,0),"NoAI",new ByteTag((byte)1),
-                    "NoGravity",new ByteTag((byte)1),"fall_distance",new FloatTag(2F)));
+                    "Pos",vector(admitted?8.5:1.1,72,8.5),"Motion",vector(noAi?0:.125,noAi?0:-.125,0),"NoAI",new ByteTag((byte)(noAi?1:0)),
+                    "NoGravity",new ByteTag((byte)1),"fall_distance",new FloatTag(2F),"Health",new FloatTag(alive?10:0),"DeathTime",new ShortTag((short)0)));
             disk.initializeIfAbsent(CENTER,List.of(row),0,()->{});
             try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(CENTER)){
                 level.settleBetweenTicks();level.startWork(CENTER,true);level.startWork(CENTER,false);
                 check(level.fullResident(CENTER),"physical held owner");
                 var owner=ResidentWaterFallTest.residents(level,disk,true);
                 owner.tick(List.of(CENTER),1,2);owner.flush(1,()->{});
+                // An accepted complete body phase first performed the native
+                // fluid peek, then (living only) eyes/inside reads and the
+                // fall effect read. A subsequent actual owner FULL load read
+                // of that same held key hits. The refused shell never primed
+                // it, so the independent later read exercises real UNKNOWN.
+                var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+                plan.load(at(0));check(level.acceptResidentReads(plan),"independent held follow-up read");
                 hold.close();level.settleBetweenTicks();
-                check(level.fullDemand().contains(CENTER)==admitted,"actual accepted resident UNKNOWN retention "+admitted);
+                check(level.fullDemand().contains(CENTER)!=admitted,"body phase native peek/fall cache "+admitted+":"+alive+":"+noAi);
                 level.ageTickets(true);level.ageTickets(true);
                 check(!level.fullDemand().contains(CENTER),"native UNKNOWN did not expire");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     public static void main(String[] args)throws Exception{
-        ordered();physical(true);physical(false);
-        System.out.println("native resident FULL read order, pending de-duplication and stale cut refusal; accepted stationary resident retains real UNKNOWN after hold exit, then expires; refused geometry emits none");
+        ordered();physical(true,true,true);physical(false,true,true);
+        physical(true,false,true);physical(true,false,false);
+        System.out.println("native resident FULL ordered requests, stale refusal, dry fluid-peek/living-inside/dead fall cache on three actual resident turns; independent miss retains real UNKNOWN then expires");
     }
 }

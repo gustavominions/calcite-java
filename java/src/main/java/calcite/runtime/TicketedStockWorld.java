@@ -758,7 +758,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             private final TicketedStockWorld world;
             private boolean ended;
             private ManagedHeadless(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld world){this.lease=lease;this.world=world;}
-            public boolean ready(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.residentMode()?world.level.entitiesTicking(lease.center()):world.level.available(lease.center());}
+            public boolean ready(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.residentMode()?lease.residentCenters().stream().allMatch(world.level::entitiesTicking):world.level.available(lease.center());}
             public void residentTick()throws IOException{
                 check();if(ended||!lease.residentMode()||!ready())throw new IOException("managed resident holder not ready");
                 // Actual local timeline and native owner bodies, not a
@@ -781,7 +781,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 if(ended)return;ended=true;
                 try(lease){
                     try{
-                        if(lease.residentMode())world.level.releasePrivateManagedResident(lease.center());
+                        if(lease.residentMode())for(var center:lease.residentCenters())world.level.releasePrivateManagedResident(center);
                         else world.level.unholdPregen(lease.center());
                     }finally{world.close();}
                 }finally{
@@ -795,7 +795,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             String name=lease.generator().dimension();
             if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
                 throw new IOException("managed runtime requires private unoccupied dimension");
-            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(),2,2,1,8,()->false,time->{});
+            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
             TicketedStockWorld child=null;
             try{
                 var privateTimeline=lease.residentMode()?new Timeline(save.stockClockStart()):timeline;
@@ -807,7 +807,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 child=new TicketedStockWorld(save,spec,privateTimeline,true,lease);
                 if(lease.residentMode()){
                     child.bindPrivateManagedItems(lease);
-                    if(!child.level.holdPrivateManagedResident(lease.center()))throw new IOException("managed forced resident holder refused");
+                    for(var center:lease.residentCenters())if(!child.level.holdPrivateManagedResident(center))
+                        throw new IOException("managed forced resident holder refused");
                 }else if(!child.level.holdPregen(lease.center()))throw new IOException("managed PREGEN holder refused");
                 var handle=new ManagedHeadless(lease,child);
                 managed.put(name,handle);managedShutdownOwners=List.of(child);

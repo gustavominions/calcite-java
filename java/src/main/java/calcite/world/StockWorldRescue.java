@@ -11,6 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -255,6 +256,23 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(savedTick,entries))throw new IOException("managed resident clock checkpoint lacks durable receipt");
     }
 
+    /** Native ordinary managed entity-storage batch, including exact
+     * cleared slots and optional local clock; all records forced together. */
+    synchronized void managedOrdinaryCheckpoint(String folder,Map<ChunkPos,byte[]> images,byte[] clock,long savedTick)throws IOException{
+        if(!folder.startsWith("dimensions/")||images.isEmpty()&&clock==null)throw new IOException("invalid ordinary managed checkpoint");
+        var entries=new ArrayList<RescueJournalRotation.Entry>();
+        for(var image:images.entrySet()){
+            String key=spatial(folder+"/entities",image.getKey());
+            byte[] payload=image.getValue()==null?new byte[0]:compressed(image.getValue());
+            RescueJournalPlan.validateCheckpointRecord(1,key,payload);
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,savedTick,key,payload),generation,true));
+        }
+        if(clock!=null){
+            String key=folder+"/data/minecraft/world_border.dat";RescueJournalPlan.validateCheckpointRecord(1,key,clock);
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,savedTick,key,clock),generation,true));
+        }
+        if(!rotation.append(savedTick,entries))throw new IOException("ordinary managed checkpoint lacks durable receipt");
+    }
     synchronized long captureTerrainGeneration(){return generation;}
 
     /** The exact already encoded ordinary region batch, before its actual
