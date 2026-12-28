@@ -568,6 +568,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }
             private final boolean stockSelectorOwner=replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))
                     &&!save.dataPacks().hasWorldChanges();
+            @Override public boolean stockTemplateAvailable(){return stockSelectorOwner&&save.stockTemplateOverridesAbsent();}
+            @Override public Optional<calcite.world.StockTemplatePlacement.Plan> stockTemplatePlan(String id,BlockPos position,int rotation,int mirror,float integrity,int seed)throws IOException{
+                return stockTemplateAvailable()?calcite.world.StockTemplatePlacement.plan(structures.templates(),facts,id,position,rotation,mirror,integrity,seed):Optional.empty();
+            }
             @Override public void bindStockBreedingRecipient(java.util.function.Predicate<java.util.UUID> recipient){
                 if(stockSelectorOwner)world.bindStockBreedingRecipient(recipient);
             }

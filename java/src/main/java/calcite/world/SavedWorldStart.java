@@ -276,21 +276,24 @@ public final class SavedWorldStart implements AutoCloseable {
             private final UUID player;
             private final calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain;
             private final SavedPlayerPosition pose;
-            private final DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut;
+            private DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut;
             private final PlayerSaveFiles.CheckpointSource before;
             private final PlayerSaveFiles.PreparedCheckpoint candidate;
-            private boolean released;
+            private final CompoundTag data;
+            private LoginConfigurationSession.VerifiedPreparation preparation;
+            private LoginConfigurationSession.VerifiedFinish admitted;
+            private boolean released,committed;
             private PoseSource(UUID player,calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain,
                     SavedPlayerPosition pose,DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut,
-                    PlayerSaveFiles.CheckpointSource before,PlayerSaveFiles.PreparedCheckpoint candidate){
-                this.player=player;this.terrain=terrain;this.pose=pose;this.terrainCut=terrainCut;this.before=before;this.candidate=candidate;
+                    PlayerSaveFiles.CheckpointSource before,PlayerSaveFiles.PreparedCheckpoint candidate,CompoundTag data){
+                this.player=player;this.terrain=terrain;this.pose=pose;this.terrainCut=terrainCut;this.before=before;this.candidate=candidate;this.data=data;
             }
             public UUID player(){return player;}
             public SavedPlayerPosition pose(){return pose;}
             /** Same actual held physical terrain plus both exact player file
              * images, on the explicit early epoch's owner thread. */
             public void verify()throws IOException{
-                active();if(released||sources.get(player)!=this)throw new IOException("retired declared pose source");
+                active();if(released||committed||sources.get(player)!=this)throw new IOException("retired declared pose source");
                 terrain.verifySavedPose(storage,pose,terrainCut);world.players.verifyCheckpoint(before);
             }
             /** Future normal admission must use the actual verifier-bound ACK,
@@ -301,6 +304,89 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!player.equals(finish.preparation().result().profile().id())||!player.equals(finish.result().profile().id())
                         ||finish.result().forwardedAddress().isPresent())
                     throw new IOException("declared pose source does not match verified direct peer");
+            }
+            public boolean usesTerrain(calcite.runtime.TicketedStockWorld.DeclaredTerrain owner){return terrain==owner;}
+            public record StockPresentation(int selected,calcite.wire.PlayContainerPackets.ContentUpdate<calcite.wire.ScalarItemStacks.Stack> inventory){}
+            /** Capture the saved ordinary inventory without exposing an edit
+             * owner. Only an ordinary stationary Survival source is supported;
+             * stateful effects, vehicles, flight and nonzero saved motion refuse. */
+            public StockPresentation presentation()throws IOException{return presentation(false);}
+            public StockPresentation presentation(boolean creativePlacement)throws IOException{
+                verify();var f=data.children();
+                int mode=integer(f.get("playerGameType"),world.level.gameType());
+                if(mode!=(creativePlacement?1:0)||f.containsKey("RootVehicle")||f.containsKey("SleepingX")||f.containsKey("SleepingY")||f.containsKey("SleepingZ")
+                        ||integer(f.get("PortalCooldown"),0)!=0)
+                    throw new IOException("declared local pose session requires stationary survival");
+                for(String name:List.of("active_effects","ActiveEffects"))
+                    if(f.containsKey(name)&&(!(f.get(name) instanceof ListTag list)||!list.elements().isEmpty()))
+                        throw new IOException("declared local pose effects unavailable");
+                var motion=f.get("Motion");
+                if(motion!=null&&(!(motion instanceof ListTag list)||list.elements().size()!=3||
+                        list.elements().stream().anyMatch(v->{var n=BlockEntitySaveOracle.number(v);return n==null||n.doubleValue()!=0;})))
+                    throw new IOException("declared local pose source has nonzero motion");
+                if(f.get("abilities") instanceof CompoundTag abilities&&(flag(abilities.children().get("flying"),false)
+                        ||!creativePlacement&&(flag(abilities.children().get("mayfly"),false)||flag(abilities.children().get("instabuild"),false))))
+                    throw new IOException("declared local pose abilities unavailable");
+                var health=BlockEntitySaveOracle.number(f.get("Health"));
+                if(health!=null&&(!Double.isFinite(health.doubleValue())||health.doubleValue()<=0))
+                    throw new IOException("declared local pose source not alive");
+                int selected=integer(f.get("SelectedItemSlot"),0);
+                if(selected<0||selected>8)throw new IOException("declared saved slot invalid");
+                var inventory=world.players.stockInventory().restore(data);
+                var slots=new ArrayList<calcite.wire.ScalarItemStacks.Stack>(46);
+                for(int i=0;i<46;i++)slots.add(inventory.menuSlot(i));
+                return new StockPresentation(selected,new calcite.wire.PlayContainerPackets.ContentUpdate<>(0,0,slots,null));
+            }
+            /** Actual direct verifier preparation and CONFIG ACK, each used
+             * once, with this exact local UUID and retained physical sources. */
+            public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
+                verify();Objects.requireNonNull(proof);
+                if(preparation!=null||!player.equals(proof.result().profile().id())||proof.result().forwardedAddress().isPresent())
+                    throw new IOException("foreign or repeated declared pose preparation");
+                preparation=proof;
+            }
+            public void bindVerifiedFinish(LoginConfigurationSession.VerifiedFinish finish)throws IOException{
+                verifyFor(finish);
+                if(preparation==null||finish.preparation()!=preparation||admitted!=null)
+                    throw new IOException("foreign or repeated declared pose finish");
+                admitted=finish;
+            }
+            public void verifyAdmitted(LoginConfigurationSession.VerifiedFinish finish)throws IOException{
+                if(finish==null||admitted!=finish)throw new IOException("declared pose is not the admitted local session");
+                verifyFor(finish);
+            }
+            /** Rebind the otherwise immutable pose terrain cut only through
+             * a successful actual creative ordinary action whose actor and
+             * prior source were verified before physical publication. No
+             * inventory consumption, arbitrary refresh or new permission. */
+            public void acceptOrdinaryPlacement(calcite.runtime.TicketedStockWorld.DeclaredTerrain.PlacementReceipt receipt)throws IOException{
+                active();
+                if(released||committed||sources.get(player)!=this||admitted==null)
+                    throw new IOException("declared placement lacks its admitted pose owner");
+                world.players.verifyCheckpoint(before);
+                terrainCut=Objects.requireNonNull(receipt).take(this,admitted);
+                verifyAdmitted(admitted);
+            }
+            /** Only the opaque actual actor's clean departing receipt can
+             * publish. The exact player primary/backup and typed FULL are
+             * revalidated before the ordinary durable checkpoint writer. */
+            public void commitVerifiedDeparture(calcite.runtime.TicketedStockWorld.DeclaredTerrain.PoseDeparture departure)throws IOException{
+                verifyAdmitted(admitted);
+                var finalPose=Objects.requireNonNull(departure).take(this,admitted);
+                terrain.verifyDeparturePose(this,finalPose);
+                var next=PlayerSaveFiles.withPose(data,OVERWORLD,finalPose.position().orElseThrow(),finalPose.rotation().orElseThrow());
+                var ready=PlayerSaveFiles.prepareCheckpoint(before,next);
+                var writer=new PlayerSaveFiles(world.directory("players/data",true),Clock.systemUTC());
+                boolean[] begun={false};
+                try{
+                    var published=writer.publishCheckpoint(ready,()->{verifyAdmitted(admitted);terrain.verifyDeparturePose(this,finalPose);begun[0]=true;});
+                    writer.verifyCheckpoint(published);committed=true;
+                }catch(IOException|RuntimeException failure){
+                    if(begun[0]){
+                        var fence=new SaveWriteUncertain(SaveWriteUncertain.Part.PLAYER,failure);world.uncertainSave=fence;throw fence;
+                    }
+                    if(failure instanceof IOException io)throw io;throw new IOException("declared local pose checkpoint refused",failure);
+                }
             }
             public byte[] unchangedCheckpointCandidate()throws IOException{verify();return candidate.bytes();}
             @Override public void close(){
@@ -322,7 +408,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var terrainCut=terrain.captureSavedPose(storage,pose);
             var candidate=PlayerSaveFiles.prepareCheckpoint(capture.source(),data);
             world.players.verifyCheckpoint(capture.source());
-            var result=new PoseSource(approved,terrain,pose,terrainCut,capture.source(),candidate);
+            var result=new PoseSource(approved,terrain,pose,terrainCut,capture.source(),candidate,data);
             sources.put(approved,result);return result;
         }
         @Override public void close()throws IOException{
@@ -1216,6 +1302,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public ServerDataPacks dataPacks(){return dataPacks;}
+    public boolean stockTemplateOverridesAbsent(){return Files.notExists(root.resolve("generated"),java.nio.file.LinkOption.NOFOLLOW_LINKS);}
     /** The same registry view must be used for configuration, join and dimension transfers. */
     public synchronized PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
         active();requireOrdinaryRegistry();ordinaryRegistryUsed=true;

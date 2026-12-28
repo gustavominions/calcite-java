@@ -75,4 +75,103 @@ public final class DeclaredPreviewClient {
         });
         return result;
     }
+    /** Complete actual held 25-column join, acknowledge movement bootstrap
+     * and every batch, then send one ordinary horizontal movement before
+     * a clean framed EOF. No locally manufactured server receipt. */
+    public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false);}
+    public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false);}
+    public static CompletableFuture<Integer> place(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false);}
+    public static CompletableFuture<Integer> refusedPlacement(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true);}
+    private static CompletableFuture<Integer> actor(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement){
+        var result=new CompletableFuture<Integer>();
+        Thread.ofVirtual().start(()->{
+            try(var socket=new Socket()){
+                socket.connect(listener.boundAddress());socket.setSoTimeout(10000);
+                var client=new SavedWorldTcpAdmissionTest.Client(socket);
+                client.configure(profile,listener.boundAddress().getPort(),claimed,session,false);
+                if(!Arrays.equals(client.read(),ConfigurationPackets.finish()))throw new AssertionError("missing verified pose CONFIG finish");
+                client.send(ConfigurationPackets.acceptedFinish());
+                boolean login=false,permissions=false,inventory=false;var chunks=new HashSet<ChunkPos>();
+                for(int i=0;i<128;i++){
+                    byte[] body=client.read();String name=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(body).varInt());
+                    switch(name){
+                        case "login"->{
+                            var l=PlayJoinPackets.readLogin(body);
+                            if(l.spawn().mode()!=(creativePlacement?PlayJoinPackets.GameMode.CREATIVE:PlayJoinPackets.GameMode.SURVIVAL)||!l.onlineMode())
+                                throw new AssertionError("not exact ordinary verified saved game mode");
+                            login=true;
+                        }
+                        case "entity_event"->{
+                            if(PlayJoinBootstrap.readEntityEvent(body).event()!=24)throw new AssertionError("unexpected pose privileges");
+                            permissions=true;
+                        }
+                        case "container_set_content"->{
+                            var content=PlayContainerPackets.readContent(body,ScalarItemStacks.builtin().stockMapCodec());
+                            if(content.slots().size()!=46||content.slots().get(38)==null||content.slots().get(38).count()!=7)
+                                throw new AssertionError("actual stock saved inventory missing");
+                            inventory=true;
+                        }
+                        case "player_position"->{
+                            var p=PlayJoinBootstrap.readPosition(body);
+                            if(p.x()!=1.5||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
+                            SavedWorldTcpAdmissionTest.ack(client,p);
+                            client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+                        }
+                        case "level_chunk_with_light"->{
+                            if(!chunks.add(ChunkPacket.decode(body).position()))throw new AssertionError("duplicate held FULL pose batch");
+                        }
+                        case "chunk_batch_finished"->{
+                            client.send(PlayWorldPackets.writeBatchAcknowledged(64));
+                            if(chunks.size()==25){
+                                if(!login||!permissions||!inventory)throw new AssertionError("incomplete verified actor prelude");
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(2.5,80,1.5,45f,10f,1)));
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                if(rejectedAction)client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
+                                        0,new calcite.game.BlockPos(1,79,1).pack(),1,17)));
+                                if(creativePlacement){
+                                    // First try a declared custom support (must
+                                    // refuse); then exactly the operator-owned
+                                    // ordinary clicked face and destination.
+                                    var custom=new calcite.game.BlockPos(1,79,1);
+                                    var ordinary=new calcite.game.BlockPos(3,79,1);
+                                    var target=ordinary.offset(0,1,0);
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,custom.pack(),1,.5f,1,.5f,false,false,31)));
+                                    client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,ordinary.pack(),1,.5f,1,.5f,false,false,32)));
+                                    boolean denied=false,placed=false,delta=false;
+                                    int stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:stone"));
+                                    for(int k=0;k<128&&!placed;k++){
+                                        var response=client.read();
+                                        var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                        if(kind.equals("block_update")){
+                                            var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                            if(update.packedPosition()==custom.offset(0,1,0).pack()&&update.stateId()==stone)
+                                                throw new AssertionError("custom clicked block admitted ordinary placement");
+                                            if(update.packedPosition()==target.pack()&&update.stateId()==stone)delta=true;
+                                        }else if(kind.equals("block_changed_ack")){
+                                            var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
+                                            if(ack.sequence()==31)denied=true;
+                                            else if(ack.sequence()==32)placed=true;
+                                        }
+                                    }
+                                    if(!denied||!placed||delta==rejectPlacement)throw new AssertionError("ordinary typed placement delta/ACK mismatch");
+                                }
+                                socket.shutdownOutput();
+                                if(client.next()!=null)throw new AssertionError("unexpected actor packet after clean EOF");
+                                result.complete(chunks.size());return;
+                            }
+                        }
+                        default->{}
+                    }
+                }
+                throw new AssertionError("declared pose actor did not publish all FULLs");
+            }catch(Throwable failed){result.completeExceptionally(failed);}
+        });
+        return result;
+    }
 }

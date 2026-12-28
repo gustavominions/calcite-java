@@ -19,6 +19,9 @@ final class LivePistons {
     private final SignalQueries signals;
     private final VanillaWorldRegistries registry=VanillaWorldRegistries.v26_4_1();
     private final int air;
+    interface BodyPush { void push(BlockPos source, ResidentPistonShape piston, long now); }
+    private BodyPush bodyPush=(p,m,t)->{};
+    void bodyPush(BodyPush push){bodyPush=Objects.requireNonNull(push);}
     LivePistons(LivePlayWorld world,LiveBlockUpdates blocks,SignalQueries signals) {
         this.world=world;this.blocks=blocks;this.signals=signals;
         air=registry.blockStates().decode(new StringTag("minecraft:air"));
@@ -257,6 +260,8 @@ final class LivePistons {
         float value=progress instanceof FloatTag f?f.value():0;
         try {
             if(value>=1) {finish(p);return;}
+            var moving=ResidentPistonShape.read(entity.get());
+            if(moving!=null)bodyPush.push(p,moving,world.gameTime());
             world.blockEntityField(p,"progress",new FloatTag(Math.min(1,value+.5F)));
             world.scheduleBlock(blocks.blockKind(s),p,1,0);
         } catch(IOException failure) { throw new UncheckedIOException(failure); }

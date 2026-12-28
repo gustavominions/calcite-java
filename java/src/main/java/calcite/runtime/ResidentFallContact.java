@@ -26,9 +26,15 @@ final class ResidentFallContact {
     }
     private ResidentFallContact(){}
     static BodyKinematics.Fall after(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
+        return after(cells,body,ask,moved,prior,resetsOnLand,0,false);
+    }
+    /** Native risen adds previously recorded dry lid moves, in order, to
+     * this own movement before the one landing/fall check. */
+    static BodyKinematics.Fall after(FluidCurrents.Blocks cells,Aabb body,Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand,
+                                    double precedingDy,boolean hasPreceding){
         var before=FluidCurrents.at(cells,body,true,null);
         boolean wet=before.waterDepth()>0 || touchesWater(cells,body,ask,moved);
-        return BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
+        return BodyKinematics.fall(prior,hasPreceding?precedingDy+moved.y():moved.y(),wet,before.lavaDepth()>0,resetsOnLand);
     }
     /** Mob.inside_walk_resolved resets the existing accumulated distance
      * at an admitted center-inside climbable contact, before check_fall_dy

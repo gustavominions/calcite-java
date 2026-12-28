@@ -611,6 +611,10 @@ final class OnlineServer {
                         return opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&tape==null
                                 &&calcite.runtime.StockSummonCommand.available(world,dimension);
                     }
+                    private boolean stockTemplateAvailable(PreparedCohortService.TicketedWorld world,String dimension){
+                        return opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&tape==null
+                                &&calcite.runtime.StockPlaceTemplateCommand.available(world,dimension);
+                    }
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                             calcite.wire.CommandTreePacket.Tree stock){
                         int permission=operatorLevel(player.id());
@@ -619,7 +623,8 @@ final class OnlineServer {
                         var timelines=calcite.command.StockCommandTree.withClockTimelines(markers,permission,world!=null&&world.stockTimeMarkersAvailable());
                         var controls=calcite.command.StockCommandTree.withTickControls(
                                 calcite.command.StockCommandTree.withDialogs(timelines,permission),permission);
-                        return calcite.command.StockCommandTree.withStockSummon(controls,permission,stockSummonAvailable(world,player.dimension()));
+                        var summon=calcite.command.StockCommandTree.withStockSummon(controls,permission,stockSummonAvailable(world,player.dimension()));
+                        return calcite.command.StockCommandTree.withStockTemplate(summon,permission,stockTemplateAvailable(world,player.dimension()));
                     }
                     private long idleSince;
                     private boolean idleCounting;
@@ -735,7 +740,7 @@ final class OnlineServer {
                         var world=liveWorld.get();
                         boolean clock=world!=null&&world.stockTimeMarkersAvailable();
                         boolean summon=stockSummonAvailable(world,player.dimension());
-                        int projection=permission*4+(clock?1:0)+(summon?2:0);
+                        int projection=permission*8+(clock?1:0)+(summon?2:0)+(stockTemplateAvailable(world,player.dimension())?4:0);
                         var tree=completionTrees.computeIfAbsent(projection,k->commandTree(player,calcite.command.StockCommandTree.player(permission)));
                         return calcite.command.StockCompletionDispatcher.mergeProjected(request,permission,tree,
                                 name->registry.verifiedExport()?registry.entryNames(name):null,owned);
@@ -743,6 +748,12 @@ final class OnlineServer {
                     private calcite.wire.PlayCommandSuggestions.Response ownedSuggestions(PreparedCohortService.Player player,
                             calcite.wire.PlayCommandSuggestions.Request request,
                             java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
+                        var dialog=calcite.command.StockDialogSuggestions.suggestions(request,operatorLevel(player.id()),
+                                ()->registry.verifiedExport()?registry.entryNames("minecraft:dialog"):Set.of());
+                        if(dialog.isPresent())return dialog.orElseThrow();
+                        var template=calcite.command.StockTemplateSuggestions.suggestions(request,operatorLevel(player.id()),
+                                ()->stockTemplateAvailable(liveWorld.get(),player.dimension()));
+                        if(template.isPresent())return template.orElseThrow();
                         var summon=calcite.command.StockSummonSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->stockSummonAvailable(liveWorld.get(),player.dimension()));
                         if(summon.isPresent())return summon.orElseThrow();
@@ -850,6 +861,10 @@ final class OnlineServer {
                         var particles=calcite.runtime.StockParticleCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access);
                         if(particles.isPresent())return particles;
+                        if(command.startsWith("place template ")&&stockTemplateAvailable(world,player.dimension())){
+                            var placed=calcite.runtime.StockPlaceTemplateCommand.execute(command,permission,commandFeedback.get(),player,world,access);
+                            if(placed.isPresent())return placed;
+                        }
                         if(command.startsWith("summon ")&&stockSummonAvailable(world,player.dimension())){
                             var summoned=calcite.runtime.StockSummonCommand.execute(command,permission,commandFeedback.get(),player,players,world,access);
                             if(summoned.isPresent())return summoned;

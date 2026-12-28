@@ -14,7 +14,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Bounded private managed Anvil owners: stock End resident/PREGEN and
  * actual paused stock noise Overworld with a proven empty initial farm.
  * No foreign stores, generated entity/POI sidecars, guest/player capability
- * or mutable terrain gameplay. The named rescue journal is bound to the
+ * or unrestricted mutable terrain gameplay. The named rescue journal is bound to the
  * exact descriptor and owned centers before recovery. */
 public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,AutoCloseable {
     private final Path root,folder,region,journal,receipt;
@@ -374,8 +374,15 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public synchronized void startResidentAge(long time)throws IOException{
         active();if(timedTerrain!=null){if(time<timedTerrain.age())throw new IOException("adopted resident age before physical source");residentTick=time;}
     }
-    public synchronized void beforeResidentTurn(long time)throws IOException{
-        active();if(timedTerrain!=null){if(time!=residentTick+1||residentSteps>=100)throw new IOException("adopted resident time outside bounded drain");timedTerrain.beforeTurn(time);}
+    public synchronized List<calcite.game.ScheduledBlockTicks.Saved> beforeResidentTurn(long time)throws IOException{
+        active();if(timedTerrain==null)return List.of();
+        if(time!=residentTick+1||residentSteps>=100)throw new IOException("adopted resident time outside bounded drain");return timedTerrain.beforeTurn(time);
+    }
+    public synchronized void beginAdoptedBlock(calcite.game.ScheduledBlockTicks.Saved row,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed block turn owner absent");timedTerrain.beginBlock(row,time);
+    }
+    public synchronized void completedAdoptedBlock(calcite.game.ScheduledBlockTicks.Saved row,calcite.game.BlockPos receiver,int kind,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed block turn owner absent");timedTerrain.completedBlock(row,receiver,kind,time);
     }
     public synchronized void adoptedUnpack(calcite.game.BlockPos.ChunkPos pos,long time)throws IOException{
         active();if(timedTerrain==null)throw new IOException("adopted terrain owner absent");timedTerrain.unpacked(new ChunkPos(pos.x(),pos.z()),time);
@@ -483,8 +490,10 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         }catch(IOException|RuntimeException failure){failed=true;throw failure;}
     }
     @Override public synchronized void save(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permitted)throws IOException{
-        active();if(!allowed.contains(at)||!Arrays.equals(before.bytes(),after.bytes()))
-            throw new IOException("managed runtime does not admit mutable gameplay");
+        active();if(!allowed.contains(at)||!permitted.get())throw new IOException("managed runtime save outside exact held lease");
+        if(Arrays.equals(before.bytes(),after.bytes()))return;
+        if(timedTerrain==null)throw new IOException("managed runtime does not admit mutable gameplay");
+        timedTerrain.edit(at,before,after);
     }
     @Override public synchronized void close()throws IOException{
         if(closed)return;

@@ -38,6 +38,9 @@ final class LiveShulkerLids {
     private final TicketedStockLevel level;
     private boolean registered;
     LiveShulkerLids(TicketedStockLevel level){this.level=level;}
+    @FunctionalInterface interface LidPush {void push(BlockPos source,Aabb sweep,calcite.game.Vec3 wanted);}
+    private LidPush bodyPush=(source,sweep,wanted)->{};
+    void bodyPush(LidPush owner){bodyPush=Objects.requireNonNull(owner);}
     private Predicate<Aabb> clearance=box->false;
     void clearance(Predicate<Aabb> probe){clearance=Objects.requireNonNull(probe);}
     int phase(BlockPos pos){var lid=live.get(pos);return lid==null?CLOSED:lid.phase;}
@@ -104,6 +107,17 @@ final class LiveShulkerLids {
                 int state=level.block(p).orElse(-1);
                 if(state>=0)neighbors.accept(p,state);
             }
+            // Native shulker_tick publishes openers and neighbour updates
+            // before moveCollidedEntities. Only opening, never closing.
+            if(phase==OPENING&&live.get(p)==lid){
+                int state=level.block(p).orElse(-1);
+                if(state>=0&&ResidentSpawnPosition.lidded(state)){
+                    var sweep=sweptLid(state,p,lid.previous,lid.progress);
+                    var d=direction(state);
+                    bodyPush.push(p,sweep,new calcite.game.Vec3((sweep.maxX()-sweep.minX()+.01)*d[0],
+                            (sweep.maxY()-sweep.minY()+.01)*d[1],(sweep.maxZ()-sweep.minZ()+.01)*d[2]));
+                }
+            }
             if(lid.phase==CLOSED&&lid.viewers<=0&&lid.menus==0)live.remove(p,lid);
         }
     }
@@ -126,6 +140,22 @@ final class LiveShulkerLids {
         return STEPS[switch(name.substring(name.indexOf('=')+1,name.length()-1)){
             case "down"->0;case "north"->2;case "south"->3;case "west"->4;case "east"->5;default->1;
         }];
+    }
+    /** Native lid_sweep uses the full progress strip, not the half-progress
+     * visual collision shape returned by box(). Preserve operation order. */
+    static Aabb sweptLid(int state,BlockPos p,float from,float to){
+        double most=(double)Math.max(from,to),least=(double)Math.min(from,to);
+        var d=direction(state);double dx=d[0],dy=d[1],dz=d[2];
+        double x0=-.5,y0=0,z0=-.5,x1=.5,y1=1,z1=.5;
+        if(dx>0)x1+=dx*most;else x0+=dx*most;
+        if(dy>0)y1+=dy*most;else y0+=dy*most;
+        if(dz>0)z1+=dz*most;else z0+=dz*most;
+        double cx=-dx*(1+least),cy=-dy*(1+least),cz=-dz*(1+least);
+        if(cx<0)x0-=cx;else if(cx>0)x1-=cx;
+        if(cy<0)y0-=cy;else if(cy>0)y1-=cy;
+        if(cz<0)z0-=cz;else if(cz>0)z1-=cz;
+        double ox=p.x()+.5,oy=p.y(),oz=p.z()+.5;
+        return new Aabb(x0+ox,y0+oy,z0+oz,x1+ox,y1+oy,z1+oz);
     }
     static Aabb box(int state,float progress){
         var v=direction(state);double d=.5F*progress;

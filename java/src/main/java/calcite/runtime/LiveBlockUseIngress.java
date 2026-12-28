@@ -690,7 +690,7 @@ public final class LiveBlockUseIngress {
         String text = VanillaWorldRegistries.v26_4_1().commandText(state);
         return text.equals("minecraft:air") || text.equals("minecraft:cave_air") || text.equals("minecraft:void_air");
     }
-    private static boolean onFace(PlayerBlockUse.Hit hit) {
+    static boolean onFace(PlayerBlockUse.Hit hit) {
         var p = hit.pos(); var v = hit.location();
         double x = v.x()-p.x(), y = v.y()-p.y(), z = v.z()-p.z();
         double distance = switch (hit.face()) {

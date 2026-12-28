@@ -697,6 +697,80 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){
         return moveBody(position,velocity,.25,.25,true,noGravity?0:.04,true);
     }
+    @Override public List<Aabb> ordinaryPistonPushBoxes(BlockPos source,ResidentPistonShape m){
+        if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||nativeRainActive.getAsBoolean()||m.source()||!inertEscapeCube(m.moved())||m.progress()>=1)return List.of();
+        return m.boxes(shapes).stream().map(b->b.move(source.x(),source.y(),source.z())).toList();
+    }
+    @Override public LiveItemEntities.Move moveItemByPiston(BlockPos source,ResidentPistonShape m,Vec3 feet,Vec3 velocity,Vec3 asked){
+        var b=simpleDryCover(feet,.25,.25,asked);if(b==null)return null;
+        var body=box(feet);var colliders=new ArrayList<Aabb>();
+        int movement=m.extending()?m.facing():m.facing()^1;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
+                var pos=new BlockPos(x,y,z);var state=reads.state(pos);if(state.isEmpty())return null;
+                int s=state.getAsInt();if(s==0)continue;
+                if(s<0||s>=shapes.stateCount()||residentFluids.fluid(s).id()!=residentFluids.emptyFluid())return null;
+                if(ResidentPistonShape.moving(s)){
+                    var moving=piston(pos);
+                    if(moving!=null&&(moving.extending()?moving.facing():moving.facing()^1)==movement
+                            &&moving.progress()<1&&(pos.equals(source)||!moving.source()&&inertEscapeCube(moving.moved())))continue;
+                    return null;
+                }
+                if(inertEscapeCube(s)&&shapes.factors(registry.blockType(s)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                        ||registry.blockType(s)==FARMLAND&&shapes.byState(s).boxes().equals(List.of(new Aabb(0,0,0,1,.9375,1)))
+                        &&shapes.factors(FARMLAND).equals(MovementShapeCatalog.BlockFactors.DEFAULT)){
+                    for(var shape:shapes.byState(s).boxes())colliders.add(shape.move(x,y,z));continue;
+                }
+                return null;
+            }
+        }
+        var moved=ShapeCollision.clipBoxes(colliders,body,asked);
+        boolean vertical=asked.y()!=moved.y(),ground=asked.y()<0&&vertical;
+        double vx=Math.abs(asked.x()-moved.x())>=1e-5F?-velocity.x()*0.0:velocity.x();
+        double vz=Math.abs(asked.z()-moved.z())>=1e-5F?-velocity.z()*0.0:velocity.z();
+        double vy=vertical?(0.0-velocity.y())*1.0*0.0:velocity.y();
+        double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
+        double requested=asked.x()*asked.x()+asked.y()*asked.y()+asked.z()*asked.z();
+        var next=resolved>1e-7||requested-resolved<1e-7?new Vec3(feet.x()+moved.x(),feet.y()+moved.y(),feet.z()+moved.z()):feet;
+        if(!ChunkPos.containing(next.x(),next.z()).equals(ChunkPos.containing(feet.x(),feet.z())))return null;
+        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,null,false);
+    }
+    /** Actual existing collision engine, with source shove displacement
+     * kept distinct from the item's own pre-push motion. */
+    @Override public LiveItemEntities.Move moveItemByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested){
+        if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||Math.abs(requested.x())+Math.abs(requested.y())+Math.abs(requested.z())>.12)return null;
+        var b=simpleDryCover(feet,.25,.25,requested);if(b==null)return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
+                var pos=new BlockPos(x,y,z);var state=reads.state(pos);if(state.isEmpty())return null;
+                int s=state.getAsInt();if(s==0)continue;
+                if(s<0||s>=shapes.stateCount()||residentFluids.fluid(s).id()!=residentFluids.emptyFluid())return null;
+                if(pos.equals(source)&&ResidentSpawnPosition.lidded(s)&&grazingEdits.lids.progress(pos)>0)continue;
+                if(inertEscapeCube(s)&&shapes.factors(registry.blockType(s)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))continue;
+                if(registry.blockType(s)==FARMLAND&&shapes.byState(s).boxes().equals(List.of(new Aabb(0,0,0,1,.9375,1)))
+                        &&shapes.factors(FARMLAND).equals(MovementShapeCatalog.BlockFactors.DEFAULT))continue;
+                return null; // no unowned push effects, special restitution or moving block
+            }
+        }
+        var resolved=moveItem(feet,requested,false);
+        if(!ChunkPos.containing(resolved.position().x(),resolved.position().z()).equals(ChunkPos.containing(feet.x(),feet.z())))return null;
+        var surface=itemSurface(feet,resolved);
+        if(surface.speed()!=1F)return null;
+        var p=resolved.position();
+        // Native Body.restitute reads the body's original velocity,
+        // not the shulker lid's requested displacement.
+        double dx=p.x()-feet.x(),dy=p.y()-feet.y(),dz=p.z()-feet.z();
+        double vx=Math.abs(requested.x()-dx)>=1e-5F?-velocity.x()*0.0:velocity.x();
+        double vz=Math.abs(requested.z()-dz)>=1e-5F?-velocity.z()*0.0:velocity.z();
+        double vy=resolved.onGround()||(requested.y()>0&&Math.abs(requested.y()-dy)>1e-7)?(0.0-velocity.y())*1.0*0.0:velocity.y();
+        return new LiveItemEntities.Move(p,new Vec3(vx,vy,vz),resolved.onGround(),resolved.support(),resolved.supportKnown());
+    }
+    @Override public calcite.game.BodyKinematics.Fall itemFallWithLid(Aabb body,Vec3 asked,Vec3 actual,double prior,
+            boolean ground,double preceding,boolean queued){
+        return ResidentFallContact.after(residentFluids,body,asked,actual,prior,ground,preceding,queued);
+    }
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
         return moveBody(position,velocity,width,height,false,0,true);
     }

@@ -224,7 +224,112 @@ public final class DeclaredBlockStorageEpochTest {
                 Arrays.equals(priorMarker,Files.readAllBytes(world.resolve("calcite-java-declared-block-epoch.txt")))&&
                 Arrays.equals(priorPlayer,Files.readAllBytes(primary))&&Arrays.equals(priorBackup,Files.readAllBytes(backup)),
                 "early declared pose prerequisite rewrote world/player files");
-        System.out.println("25 actual declared FULL/halo, two ordinary edits, exact cold typed reopen; early frozen epoch + physical primary/backup pose-source receipt, current NBT candidate without player admission or write");
+        // Actual local verified pose session under the same early epoch:
+        // existing stock inventory and 25 ticketed FULLs, one native accepted
+        // dry horizontal move, clean framed EOF and durable player checkpoint.
+        try(var runtime=host(temp.resolve("multi-walking-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("pose session FULLs missing");Thread.sleep(1);}
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var config=LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared pose");
+                var profile=new LoginPackets.Profile(player,"Alex",List.of());
+                var foreign=new LoginPackets.Profile(new UUID(1743,79),"Steve",List.of());
+                var sessionId=new UUID(1743,80);var calls=new java.util.concurrent.atomic.AtomicInteger();
+                var verifier=new LoginConfigurationSession((login,hash,address)->{
+                    check(address.isLoopbackAddress()&&!hash.isEmpty(),"ordinary verifier/address boundary");
+                    calls.incrementAndGet();return Optional.of(login.equals(profile.name())?profile:foreign);
+                },config,sessionId,32,true);
+                try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    try(var source=startup.capturePoseSource(player,live)){
+                        var denied=DeclaredPreviewClient.start(listener,foreign,player,sessionId,false);
+                        refuses(()->live.serveVerifiedPose(listener.accept(),verifier,pristine,source),"foreign verified pose claims owner UUID");
+                        denied.get(8,TimeUnit.SECONDS);
+                        check(Arrays.equals(priorPlayer,Files.readAllBytes(primary))&&Arrays.equals(priorBackup,Files.readAllBytes(backup)),
+                                "foreign pose touched prior player images");
+                        var rejected=DeclaredPreviewClient.walk(listener,profile,foreign.id(),sessionId,true);
+                        refuses(()->live.serveVerifiedPose(listener.accept(),verifier,pristine,source),"actual gameplay edit refused after authenticated movement");
+                        eq(rejected.get(10,TimeUnit.SECONDS),25);
+                        check(Arrays.equals(priorPlayer,Files.readAllBytes(primary))&&Arrays.equals(priorBackup,Files.readAllBytes(backup)),
+                                "rejected gameplay committed actor pose");
+                        eq(live.typedState(new BlockPos(1,79,1)),base);
+                    }
+                    try(var source=startup.capturePoseSource(player,live)){
+                        var client=DeclaredPreviewClient.walk(listener,profile,foreign.id(),sessionId);
+                        eq(live.serveVerifiedPose(listener.accept(),verifier,pristine,source).profile(),profile);
+                        eq(client.get(10,TimeUnit.SECONDS),25);eq(calls.get(),3);
+                        refuses(source::verify,"departing player source was already committed");
+                    }
+                }
+            }
+        }
+        var finalPlayer=PlayerSaveFiles.readOnly(world.resolve("players/data")).load(player).orElseThrow().data();
+        var wanted=PlayerSaveFiles.withPose(storedPlayer,"minecraft:overworld",new SavedPlayerPosition.Position(2.5,80,1.5),
+                new SavedPlayerPosition.Rotation(45,10));
+        eq(finalPlayer,wanted);
+        check(Arrays.equals(priorPlayer,Files.readAllBytes(backup)),"actual player checkpoint did not preserve exact prior primary");
+        for(var at:columns)check(Arrays.equals(afterPhysical.get(at),raw(region,at)),"verified ordinary pose session changed terrain "+at);
+        // Separate exact Creative player, already authorized local site;
+        // actual ordinary UseItemOn owner, no Survival item loss or drops.
+        var creative=new UUID(1743,81);
+        var creativeFields=new LinkedHashMap<>(baseData.children());
+        long ch=creative.getMostSignificantBits(),cl=creative.getLeastSignificantBits();
+        creativeFields.put("UUID",new IntArrayTag(new int[]{(int)(ch>>>32),(int)ch,(int)(cl>>>32),(int)cl}));
+        creativeFields.put("playerGameType",new IntTag(1));creativeFields.put("SelectedItemSlot",new IntTag(2));
+        var creativeData=PlayerSaveFiles.withPose(new CompoundTag(creativeFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(1.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(creative,creativeData);files.save(creative,creativeData);
+        var creativePrimary=world.resolve("players/data/"+creative+".dat");
+        var creativeBackup=world.resolve("players/data/"+creative+".dat_old");
+        byte[] previousCreative=Files.readAllBytes(creativePrimary);
+        try(var runtime=host(temp.resolve("multi-creative-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("creative placement FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(new BlockPos(3,80,1)),0);eq(live.typedState(new BlockPos(1,79,1)),base);
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var profile=new LoginPackets.Profile(creative,"Alex",List.of());var sessionId=new UUID(1743,82);
+                var verifier=new LoginConfigurationSession((login,hash,address)->{
+                    check(address.isLoopbackAddress()&&!hash.isEmpty(),"creative ordinary verifier/address boundary");
+                    return Optional.of(profile);
+                },LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared creative placement"),sessionId,32,true);
+                try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    try(var source=startup.capturePoseSource(creative,live)){
+                        var client=DeclaredPreviewClient.refusedPlacement(listener,profile,player,sessionId);
+                        // Even an explicitly selected site cannot turn a
+                        // declared state into an ordinary block interaction.
+                        var customSite=new TicketedStockWorld.DeclaredTerrain.PlacementSite(new BlockPos(1,79,1),calcite.game.PlayerBlockUse.Face.UP);
+                        refuses(()->live.serveVerifiedCreativePlacement(listener.accept(),verifier,pristine,source,customSite),
+                                "actual verified Creative placement against declared clicked state");
+                        eq(client.get(10,TimeUnit.SECONDS),25);
+                        eq(live.typedState(new BlockPos(1,80,1)),0);eq(live.typedState(new BlockPos(1,79,1)),base);
+                        check(Arrays.equals(previousCreative,Files.readAllBytes(creativePrimary)),"refused Creative action saved pose");
+                    }
+                    try(var source=startup.capturePoseSource(creative,live)){
+                        var client=DeclaredPreviewClient.place(listener,profile,player,sessionId);
+                        var site=new TicketedStockWorld.DeclaredTerrain.PlacementSite(new BlockPos(3,79,1),calcite.game.PlayerBlockUse.Face.UP);
+                        eq(live.serveVerifiedCreativePlacement(listener.accept(),verifier,pristine,source,site).profile(),profile);
+                        eq(client.get(10,TimeUnit.SECONDS),25);
+                    }
+                }
+                eq(live.typedState(new BlockPos(3,80,1)),stone);
+                eq(live.typedState(new BlockPos(1,79,1)),base);
+                eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+                var physical=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),CENTER,snapshot.facts().registry()).orElseThrow();
+                eq(physical.world().block(3,80,1),stone);eq(physical.world().block(1,79,1),base);
+            }
+        }
+        var finalCreative=PlayerSaveFiles.readOnly(world.resolve("players/data")).load(creative).orElseThrow().data();
+        eq(finalCreative,PlayerSaveFiles.withPose(creativeData,"minecraft:overworld",new SavedPlayerPosition.Position(2.5,80,1.5),
+                new SavedPlayerPosition.Rotation(45,10)));
+        check(Arrays.equals(previousCreative,Files.readAllBytes(creativeBackup)),"creative ordinary placement changed saved inventory or previous primary");
+        System.out.println("25 declared FULL/halo, two ordinary edits, exact cold typed reopen; actual verified stock actor pose save and Creative ordinary UseItemOn placement");
     }
 
     public static void main(String[] args)throws Exception{

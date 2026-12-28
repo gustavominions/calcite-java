@@ -186,7 +186,7 @@ public final class StockCommandTree {
         // and criteria argument parsers' absence of an explicit override.
         if((original==2097||original==2099||original==2103||original==2106||original==2110||original==2114||
                 original==2117||original==2118||original==2121||original==2125||original==2133||original==2136
-                ||original==2011||original==2014||original==2020||original==2226||original==2228)
+                ||original==1922||original==2011||original==2014||original==2020||original==2226||original==2228)
                 &&kind instanceof CommandTreePacket.Argument a)
             kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),
                     Optional.of(new CommandTreePacket.Suggestion(0,List.of())));
@@ -261,6 +261,8 @@ public final class StockCommandTree {
             case "word" -> 62;
             case "swizzle" -> 53;
             case "team_color" -> 55;
+            case "template_mirror" -> 56;
+            case "template_rotation" -> 57;
             case "vec3" -> 61;
             default -> throw new IllegalStateException("unsupported projected argument");
         };
@@ -350,6 +352,14 @@ public final class StockCommandTree {
         var nodes=new ArrayList<>(stock.nodes());var root=nodes.get(stock.root());
         var children=new ArrayList<>(root.children());
         addSelected(nodes,children,2203,id->id==2204||id==2205);
+        nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),children,root.redirect()));
+        return new CommandTreePacket.Tree(nodes,stock.root());
+    }
+
+    public static CommandTreePacket.Tree withStockTemplate(CommandTreePacket.Tree stock,int permission,boolean available){
+        if(!available||permission<2||permission>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());var root=nodes.get(stock.root());var children=new ArrayList<>(root.children());
+        addSelected(nodes,children,1909,id->id>=1921&&id<=1928);
         nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,stock.root());
     }

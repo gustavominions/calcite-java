@@ -666,6 +666,8 @@ public final class PreparedCohortService {
             throw new IOException("difficulty writes are unavailable");
         }
         default Optional<byte[]> drainDifficultyUpdate(){return Optional.empty();}
+        default boolean stockTemplateAvailable(){return false;}
+        default Optional<calcite.world.StockTemplatePlacement.Plan> stockTemplatePlan(String id,calcite.game.BlockPos position,int rotation,int mirror,float integrity,int seed)throws IOException{return Optional.empty();}
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
         /** Existing admitted in-world player cut just before the simulation turn. */
         default void arrowVibrationPlayers(java.util.Set<UUID> online){}

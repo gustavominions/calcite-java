@@ -169,6 +169,13 @@ public final class LiveItemEntities {
         default boolean commitArrowLand(ArrowLandPost post)throws IOException{return false;}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
+        default List<Aabb> ordinaryPistonPushBoxes(BlockPos source,ResidentPistonShape moving){return List.of();}
+        default Move moveItemByPiston(BlockPos source,ResidentPistonShape moving,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
+        default Move moveItemByLid(BlockPos source,Vec3 feet,Vec3 velocity,Vec3 requested){return null;}
+        default calcite.game.BodyKinematics.Fall itemFallWithLid(Aabb body,Vec3 asked,Vec3 actual,double prior,
+                boolean ground,double preceding,boolean queued){
+            return residentFall(body,asked,actual,prior,ground);
+        }
         /** Only the actual admitted stock living turn opens and commits this
          * private read cut. Other movement/geometry calls own no requests. */
         /** Native accepted short loose-item turn, then its independent
@@ -349,7 +356,11 @@ public final class LiveItemEntities {
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed;
-        boolean nativeReadCandidate;
+        boolean nativeReadCandidate,nativeLidCandidate;
+        long pistonTime=Long.MIN_VALUE;
+        Vec3 pistonDeltas=new Vec3(0,0,0);
+        double pendingLidDy;
+        boolean pendingLidMove;
         BlockPos nativeReadSupport;
         Vec3 nativeReadFrom,nativeReadTo;
         void retireSavedEscape(){if(savedEscapeSeed){bodyRandom=null;savedEscapeSeed=false;}}
@@ -1786,6 +1797,78 @@ public final class LiveItemEntities {
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     LiveResidentMobs.ParentGoalView residentParentGoal(UUID uuid){check();return mobs.parentGoal(uuid);}
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
+    /** Real native shulker lid callback. One witnessed held ordinary item,
+     * not the other species' unavailable shove/teleport/break owners. */
+    void pushNativeLid(BlockPos source,Aabb sweep,Vec3 wanted){
+        check();Item selected=null;
+        for(var item:inRectangle(sweep.minX()-.125,sweep.minZ()-.125,sweep.maxX()+.125,sweep.maxZ()+.125,true)){
+            if(item.data.removed()||!box(item.position).intersects(sweep))continue;
+            if(selected!=null)return; // native multiple-entity ordering remains outside this lane
+            selected=item;
+        }
+        if(selected==null||!selected.nativeLidCandidate||selected.portalCooldown!=0
+                ||!simpleCarryResidents(box(selected.position),wanted))return;
+        var old=selected.position;var from=selected.column();
+        var moved=world.moveItemByLid(source,old,selected.velocity,wanted);
+        if(moved==null||!from.equals(columnOf(moved.position())))return;
+        selected.retireSavedEscape();
+        selected.position=moved.position();selected.velocity=moved.velocity();selected.ground=moved.onGround();
+        selected.pendingLidDy+=moved.position().y()-old.y();selected.pendingLidMove=true;
+        // Body.moves is not yet last_moves and must not certify a quick tick.
+        dirty.add(from);pendingTransfers=true;
+    }
+    /** Native moving block tick, ordinary dry non-source stone/dirt piston pieces.
+     * Each physical item's immediate push effects are separate from its own move list. */
+    void pushNativePiston(BlockPos source,ResidentPistonShape piston,long now){
+        check();
+        var boxes=world.ordinaryPistonPushBoxes(source,piston);if(boxes.isEmpty())return;
+        int direction=piston.extending()?piston.facing():piston.facing()^1;
+        int axis=direction<2?1:direction<4?2:0;
+        int sign=(direction&1)==0?-1:1;
+        Aabb area=null;var faces=new ArrayList<Aabb>(boxes.size());
+        for(var b:boxes){
+            double edge=sign>0?b.hi(axis):b.lo(axis);
+            var face=switch(axis){
+                case 0 -> new Aabb(edge,b.minY(),b.minZ(),edge+sign*.5,b.maxY(),b.maxZ());
+                case 1 -> new Aabb(b.minX(),edge,b.minZ(),b.maxX(),edge+sign*.5,b.maxZ());
+                default -> new Aabb(b.minX(),b.minY(),edge,b.maxX(),b.maxY(),edge+sign*.5);
+            };
+            faces.add(face);area=area==null?face.union(b):area.union(face).union(b);
+        }
+        var selected=new ArrayList<Item>();
+        for(var item:inRectangle(area.minX()-.125,area.minZ()-.125,area.maxX()+.125,area.maxZ()+.125,true)){
+            if(item.data.removed()||!box(item.position).intersects(area))continue;
+            if(!item.nativeLidCandidate||item.portalCooldown!=0||item.pendingLidMove)return;
+            selected.add(item);
+        }
+        // For this one held column owner, native section traversal is Y then
+        // admission order within the section. No cross-column body transfer.
+        selected.sort(java.util.Comparator.comparingInt(i->ResidentTurns.section(i.position.y())));
+        for(var item:selected){
+            var body=box(item.position);double delta=0;
+            for(var face:faces)if(face.intersects(body))
+                delta=Math.max(delta,sign>0?face.hi(axis)-body.lo(axis):body.hi(axis)-face.lo(axis));
+            if(delta<=0)continue;
+            double amount=sign*(Math.min(delta,.5)+.01);
+            var prior=item.pistonTime==now?item.pistonDeltas:new Vec3(0,0,0);
+            double had=axis==0?prior.x():axis==1?prior.y():prior.z();
+            double most=Math.clamp(had+amount,-.51,.51),limited=most-had;
+            var next=axis==0?new Vec3(most,prior.y(),prior.z()):axis==1?new Vec3(prior.x(),most,prior.z()):new Vec3(prior.x(),prior.y(),most);
+            var asked=axis==0?new Vec3(limited,0,0):axis==1?new Vec3(0,limited,0):new Vec3(0,0,limited);
+            boolean noMove=Math.abs(limited)<=(double)1e-5F;
+            if(!simpleCarryResidents(body,asked)||!new ChunkPos(source.x()>>4,source.z()>>4).equals(item.column()))continue;
+            var old=item.position;
+            var moved=world.moveItemByPiston(source,piston,old,item.velocity,asked);
+            if(moved==null||!item.column().equals(columnOf(moved.position())))continue;
+            item.pistonTime=now;item.pistonDeltas=next;
+            item.retireSavedEscape();
+            if(!noMove){item.position=moved.position();item.velocity=moved.velocity();item.ground=moved.onGround();}
+            // Native piston_effects runs even if the limit leaves nowhere to go;
+            // no push displacement survives into the item's next own fall check.
+            settleItemFall(item,old,noMove?new Vec3(0,0,0):asked,item.position,item.ground,false);
+            dirty.add(item.column());pendingTransfers=true;
+        }
+    }
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */
     public void pushUp(calcite.game.BlockPos pos) {
@@ -3054,6 +3137,7 @@ public final class LiveItemEntities {
             if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
             var from=i.column(); var old=i.position;
             var nativeMotion=i.velocity;boolean nativeGround=i.ground;double nativeFall=i.fallDistance;
+            boolean hadLid=i.pendingLidMove;
             int nativePortal=i.portalCooldown;
             i.ticks++;
             if(i.unhurt>0)i.unhurt--;
@@ -3088,14 +3172,14 @@ public final class LiveItemEntities {
                 i.velocity=v;
                 // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
                 // Pending fall state may have been saved while already on the ground.
-                if(i.fallDistance!=0)settleItemFall(i,old,v,old,true);
+                if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false);
             }else{
                 Move moved=escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from;nativeAccepted=false; }
-                else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y())){
-                    settleItemFall(i,old,v,moved.position(),moved.onGround());
+                else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y()||i.pendingLidMove)){
+                    settleItemFall(i,old,v,moved.position(),moved.onGround(),true);
                 }
                 if (!destination.equals(from)) activate(destination);
                 nativeMove=moved;
@@ -3110,9 +3194,10 @@ public final class LiveItemEntities {
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
             }
             var nativeReads=NativeItemReads.NONE;
+            if(!nativeAccepted||nativePortal!=0)i.nativeLidCandidate=false;
             if(i.nativeReadCandidate){
                 if(!nativeAccepted||i.noGravity||nativePortal!=0)i.nativeReadCandidate=false;
-                else if(isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
+                else if(!hadLid&&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
                     nativeReads=world.acceptNativeItemReads(old,nativeMotion,nativeGround,nativeFall,i.nativeReadSupport,
                             i.nativeReadFrom,i.nativeReadTo,i.position,i.velocity,nativeMove,nativeRest,i.ticks==1);
                 if(nativeMove!=null){
@@ -3166,10 +3251,13 @@ public final class LiveItemEntities {
         }
         return true;
     }
-    private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded){
+    private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded,boolean consumeLid){
         var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
         var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
-        var fall=world.residentFall(body,requested,delta,item.fallDistance,grounded);
+        boolean queued=consumeLid&&item.pendingLidMove;
+        var fall=queued?world.itemFallWithLid(body,requested,delta,item.fallDistance,grounded,item.pendingLidDy,true)
+                :world.residentFall(body,requested,delta,item.fallDistance,grounded);
+        if(queued){item.pendingLidMove=false;item.pendingLidDy=0;}
         item.fallDistance=fall.pendingDistance();
         if(fall.landedDistance().isPresent()
                 &&world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
@@ -3479,7 +3567,8 @@ public final class LiveItemEntities {
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
         loaded.savedEscapeSeed=savedEscape;
-        loaded.nativeReadCandidate=StockSavedItemConstructor.canonical(root,decoded.stack())&&!gravity;
+        loaded.nativeLidCandidate=StockSavedItemConstructor.canonical(root,decoded.stack());
+        loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
         if(target!=null)loaded.explorerOrigin=new ExplorerOriginReceipt(target);
         return Optional.of(loaded);

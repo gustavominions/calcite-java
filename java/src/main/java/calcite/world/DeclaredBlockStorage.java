@@ -203,6 +203,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public synchronized void verifyPoseCut(ChunkNbtDocument held,PoseCut cut)throws IOException{
             if(cut==null||current(held)!=cut.body)throw new IOException("declared pose's physical FULL receipt was replaced");
         }
+        public calcite.game.BlockRaycast.Border poseBorder()throws IOException{
+            checkOwner();return world.liveBorder("minecraft:overworld").bounds();
+        }
         public void checkPoseOwner(DeclaredBlockStorage expected,double x,double z)throws IOException{
             checkOwner();
             if(expected!=DeclaredBlockStorage.this||world.liveBorder("minecraft:overworld").distance(x,z)<1)
@@ -300,8 +303,8 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             checkOwner();if(edit!=null)throw new IOException("declared ordinary edit occupied");
             int old=typedState(held,pos.x(),pos.y(),pos.z());
             int dirt=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
-            if(old==target||old!=stone&&old!=dirt||target!=stone&&target!=dirt)
-                throw new IOException("declared ordinary edit requires an actual vanilla stone/dirt cell");
+            if(old==target||old!=0&&old!=stone&&old!=dirt||target!=stone&&target!=dirt)
+                throw new IOException("declared ordinary edit requires an actual vanilla air/stone/dirt cell");
             for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
                 var adjacent=new ChunkPos(held.position().x()+dx,held.position().z()+dz);
                 var body=bodies.get(adjacent);
