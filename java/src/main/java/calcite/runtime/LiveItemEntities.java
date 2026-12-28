@@ -1907,6 +1907,9 @@ public final class LiveItemEntities {
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
         check();mobs.bindResidentTeams(save);
     }
+    void bindStockMobTeamConversions(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publish){
+        check();mobs.bindStockMobTeamConversions(board,publish);
+    }
     void forgetPlayer(int entity){
         check();
         fireworks.forgetPlayer(entity);

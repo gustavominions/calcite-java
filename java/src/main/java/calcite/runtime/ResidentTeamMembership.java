@@ -12,6 +12,13 @@ final class ResidentTeamMembership {
     private CompoundTag prior;
     private Map<String,String> membership=Map.of();
     private boolean known=true;
+    private StockScoreboardCommands conversions;
+    private java.util.function.Consumer<List<byte[]>> publications;
+    void bindConversions(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publish){
+        if(owner==null||conversions!=null)throw new IllegalStateException("stock resident conversion scoreboard unavailable");
+        conversions=Objects.requireNonNull(board);publications=Objects.requireNonNull(publish);
+        try{refresh();}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     void bind(SavedWorldStart.StockScoreboardSave save){
         if(owner!=null)throw new IllegalStateException("resident scoreboard already bound");
         owner=Objects.requireNonNull(save);
@@ -48,6 +55,28 @@ final class ResidentTeamMembership {
         membership=known?Map.copyOf(projected):Map.of();
     }
     boolean unaffiliated(UUID mob){return known&&!membership.containsKey(mob.toString());}
+    boolean ordinary(UUID mob){
+        if(!known)return false;
+        String team=membership.get(mob.toString());
+        return team==null?(conversions==null||conversions.ordinaryMobTeam(mob,null))
+                :conversions!=null&&conversions.ordinaryMobTeam(mob,team);
+    }
+    boolean finishSplit(UUID parent,List<UUID> births)throws IOException{
+        refresh();
+        if(!ordinary(parent))return false;
+        if(conversions==null)return unaffiliated(parent);
+        var packets=conversions.finishStockMobSplit(parent,membership.get(parent.toString()),births);
+        refresh();if(!packets.isEmpty())publications.accept(packets);
+        return true;
+    }
+    boolean allowsCubeTouch(UUID mob,UUID target,String playerName){
+        if(allows(mob,target,true,playerName))return true;
+        if(mob.equals(target)||playerName==null||!known||!ordinary(mob))return false;
+        String team=membership.get(mob.toString());
+        // Only the existing default-policy mutable teams are writable;
+        // they allow friendly fire. TargetGoal still excludes allies.
+        return team!=null&&team.equals(membership.get(playerName));
+    }
     boolean allows(UUID mob,UUID target,boolean player,String playerName){
         if(!known||target==null||mob.equals(target))return false;
         // Production player team keys are their observed profile names.

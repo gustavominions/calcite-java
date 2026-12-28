@@ -224,6 +224,33 @@ public final class FreshStockLighting {
                 update.isEmpty()?null:new CompoundTag(update)));
     }
 
+    /** Serialize the actual generated decorated column before any lighting operation.
+     * Empty entity/POI/structure state only: the narrow managed Anvil owner has no
+     * live sidecar authority. All six unlit heightmaps and quart palettes are retained. */
+    static ChunkNbtDocument parkManagedInitializeLight(FreshStockDecoration.Column column,long gameTime)throws java.io.IOException{
+        if(!column.entities().isEmpty()||!column.blockEntities().isEmpty()||!column.pois().isEmpty()
+                ||!LegacyProtoCompletion.emptyStructures(column.structures()))
+            throw new java.io.IOException("managed partial column would need additional storage owners");
+        var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();int bottom=world.minY()>>4;
+        var sections=new ArrayList<Tag>();
+        for(int y=bottom;y<bottom+world.sectionCount();y++)
+            sections.add(terrain.storageSection(y,GeneratedBlockRegistry.stock(),true).tag());
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:WorldChunk.Heightmap.values())heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
+        var post=new ArrayList<Tag>();
+        for(var offsets:terrain.postProcessing()){
+            var values=new ArrayList<Tag>();for(int offset:offsets)values.add(new ShortTag((short)offset));
+            post.add(new ListTag(values.isEmpty()?0:2,values));
+        }
+        var fields=new LinkedHashMap<String,Tag>(ChunkNbtDocument.createFull(pos,bottom).tag().children());
+        fields.put("status",new StringTag("minecraft:initialize_light"));fields.put("isLightOn",new ByteTag((byte)0));
+        fields.put("structures",column.structures());fields.put("Heightmaps",new CompoundTag(heights));
+        fields.put("sections",new ListTag(10,sections));fields.put("PostProcessing",new ListTag(9,post));
+        fields.put("entities",new ListTag(0,List.of()));
+        fields.putAll(SavedChunkTicks.WORLDGEN.pack(gameTime,column.ticks()).children());
+        return ChunkNbtDocument.createFull(pos,bottom).withTag(new CompoundTag(fields));
+    }
+
     private static ChunkNbtDocument save(FreshStockDecoration.Column column,SettledLight light,
                                          SavedChunkTicks ticks,long gameTime,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();

@@ -636,6 +636,8 @@ public final class PreparedCohortService {
         /** A successful ordinary stock birth credits its actual playing cause,
          * which may be in another owned dimension. No plugin listener. */
         default void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){}
+        default void bindStockMobTeamConversions(StockScoreboardCommands board){}
+        default List<byte[]> drainStockMobTeamChanges(){return List.of();}
         /** Keep the private parent-pair receipt inside the runtime. A stock
          * factory decorator only forwards the already verified recipient
          * predicate, never constructs an award/cause itself. */
@@ -1527,7 +1529,11 @@ public final class PreparedCohortService {
                                     }
                                     // Bind the actual stock owner once, not
                                     // a per-turn provider or mutable guest lens.
-                                    if(tape==null)passiveBoard.set(worldFactory.passiveScoreboard().orElse(null));
+                                    if(tape==null){
+                                        var stockBoard=worldFactory.passiveScoreboard().orElse(null);
+                                        passiveBoard.set(stockBoard);
+                                        if(stockBoard!=null)opened.bindStockMobTeamConversions(stockBoard);
+                                    }
                                 }
                                 catch(IOException|RuntimeException failure){try{opened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;}
                                 // Passive release record only after the real locked world factory
@@ -1647,6 +1653,10 @@ public final class PreparedCohortService {
                         tickWorld.arrowVibrationPlayers(java.util.Set.copyOf(online));
                         tickWorld.tick();
                         sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);
+                        var mobTeamChanges=tickWorld.drainStockMobTeamChanges();
+                        if(!mobTeamChanges.isEmpty())for(var slot:gates.snapshot())
+                            if(slot.owner!=null&&!slot.closed&&!slot.finished&&afterTick.allowPlayer(slot.owner.peerId()))
+                                slot.owner.sendPeer(mobTeamChanges);
                     }
                 }
                 public void published(calcite.world.SavedWorldStart unused,RegionLayout.Snapshot layout){

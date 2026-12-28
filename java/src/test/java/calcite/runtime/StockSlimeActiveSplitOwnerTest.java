@@ -28,7 +28,7 @@ public final class StockSlimeActiveSplitOwnerTest {
         };
         var motion=new AuthoritativeMovement(new MovementCollisionWorld(geo),at,new Angles(0,0));
         motion.markLoaded();motion.updatePhysics(new Physics(at,SavedBodyMotion.REST,true,false,false,false,null,false));
-        cold.followSnowballs(PEER,111,motion.snapshot(),-1,-1);
+        cold.followSnowballs(PEER,111,motion.snapshot(),-1,-1,ResidentHostileSight.PLAIN,null,"ally");
         var offered=cold.stockSlimeContacts(PEER,111,motion.snapshot());
         eq(offered.stream().map(LiveResidentMobs.Attack::attacker).toList(),List.of(a.entity(),b.entity()));
         var rng=WorldgenRandom.Legacy.fromState(cold.bodyRandomState(a.uuid()).orElseThrow());
@@ -52,7 +52,7 @@ public final class StockSlimeActiveSplitOwnerTest {
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)owner.activate(new ChunkPos(x,z));
         return owner;
     }
-    private static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry)throws Exception{
+    private static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry,SavedWorldStart save,StockScoreboardCommands board)throws Exception{
         var input=new LinkedHashMap<>(row(size,true,false).children());
         input.remove("Invulnerable");input.remove("NoAI");input.put("Motion",vec(SavedBodyMotion.REST));
         input.put("wasOnGround",new ByteTag((byte)1));
@@ -81,10 +81,12 @@ public final class StockSlimeActiveSplitOwnerTest {
             var physics=new LiveItemPhysics(level,shapes,-64,320,play,()->true,drops::get);
             physics.residentFluids(new LiveFluidCurrents(play,liquids));
             var ids=new AtomicInteger();var owner=boot(physics,disk,base,ids,sounds);
+            var teamPackets=new ArrayList<byte[]>();
+            if(board!=null){owner.bindResidentTeams(save.stockScoreboard());owner.bindStockMobTeamConversions(board,teamPackets::addAll);}
             eq(owner.mobViews().size(),1);
             var tracker=new LiveResidentMobTracker(registry);
             tracker.refresh(owner,POS,10,c->true);eq(tracker.knows(1),true);
-            owner.followSnowballs(PEER,111,player(),-1,-1);
+            owner.followSnowballs(PEER,111,player(),-1,-1,ResidentHostileSight.PLAIN,null,"ally");
             drops.set(true);
             eq(owner.prepareMobStrike(owner.mobTarget(1).orElseThrow(),size*size,player().position(),PEER),null);
             drops.set(false);
@@ -119,6 +121,7 @@ public final class StockSlimeActiveSplitOwnerTest {
             for(int i=2;i<=count+1;i++)eq(tracker.knows(i),true);
             var saved=new ItemEntityAnvil(root).read(C).entities();
             eq(saved.size(),count);
+            if(board!=null)checkConvertedTeam(save,board,owner,teamPackets);
             for(int n=0;n<count;n++){
                 var v=owner.mobViews().get(n);var r=births.get(n);
                 eq(v.entity(),Integer.parseInt(r[3]));eq(v.uuid(),new UUID(Long.parseLong(r[4]),Long.parseLong(r[5])));
@@ -132,6 +135,7 @@ public final class StockSlimeActiveSplitOwnerTest {
             }
             if(size==4){
                 var probe=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>());
+                if(board!=null){probe.bindResidentTeams(save.stockScoreboard());probe.bindStockMobTeamConversions(board,ignored->{});}
                 groupTouch(probe,registry);
             }
             // Real siblings advance in insertion-order, pushing each other
@@ -152,12 +156,48 @@ public final class StockSlimeActiveSplitOwnerTest {
             }
             var before=new ItemEntityAnvil(root).read(C).entities();
             var cold=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>());
+            if(board!=null){cold.bindResidentTeams(save.stockScoreboard());cold.bindStockMobTeamConversions(board,ignored->{});}
             eq(cold.mobViews().size(),count);
             for(int n=0;n<count;n++)eq(cold.mobViews().get(n).position(),owner.mobViews().get(n).position());
             cold.tick(List.of(C),37,2);cold.flush(37,()->{});
             eq(cold.mobViews().size(),count);
             eq(new ItemEntityAnvil(root).read(C).entities().size(),before.size());
         }
+    }
+    private static void checkConvertedTeam(SavedWorldStart save,StockScoreboardCommands board,LiveItemEntities owner,List<byte[]> packets)throws Exception{
+        var expected=new ArrayList<PlayTeamPackets.Team>();
+        var children=owner.mobViews();
+        for(int i=0;i<children.size();i++){
+            expected.add(new PlayTeamPackets.Team("green",new PlayTeamPackets.AddPlayers(List.of(children.get(i).uuid().toString()))));
+            if(i==0)expected.add(new PlayTeamPackets.Team("green",new PlayTeamPackets.RemovePlayers(List.of(ID.toString()))));
+        }
+        eq(packets.size(),expected.size()+1);
+        for(int i=0;i<expected.size();i++)eq(PlayTeamPackets.decode(packets.get(i)),expected.get(i));
+        eq(Arrays.equals(packets.getLast(),new PlayScoreboardPackets.ResetScore(ID.toString(),Optional.empty()).encode()),true);
+        var raw=save.stockScoreboard().data().children();
+        var team=(CompoundTag)((ListTag)raw.get("Teams")).elements().getFirst();
+        var members=((ListTag)team.children().get("Players")).elements();
+        var expectedMembers=new HashSet<Tag>();expectedMembers.add(new StringTag("ally"));
+        for(var v:children)expectedMembers.add(new StringTag(v.uuid().toString()));
+        eq(new HashSet<>(members),expectedMembers);
+        eq(((ListTag)raw.get("PlayerScores")).elements().size(),1);
+        var score=(CompoundTag)((ListTag)raw.get("PlayerScores")).elements().getFirst();
+        eq(score.children().get("Name"),new StringTag("ally"));
+        // Existing board instance's join snapshot, no stale command projection.
+        var finalJoin=board.joinSnapshot();
+        var teamJoin=finalJoin.stream().map(p->{try{return PlayTeamPackets.decode(p);}catch(IOException ignored){return null;}})
+                .filter(Objects::nonNull).filter(t->t.name().equals("green")).findFirst().orElseThrow();
+        eq(new HashSet<>(((PlayTeamPackets.Add)teamJoin.action()).players()),expectedMembers.stream().map(t->((StringTag)t).value()).collect(java.util.stream.Collectors.toSet()));
+    }
+    static void setupBoard(SavedWorldStart save)throws Exception{
+        var owner=save.stockScoreboard();var before=owner.data();
+        var objective=new CompoundTag(Map.of("Name",new StringTag("score"),"CriteriaName",new StringTag("dummy"),"DisplayName",new StringTag("score"),"RenderType",new StringTag("integer")));
+        var rows=List.<Tag>of(new CompoundTag(Map.of("Name",new StringTag(ID.toString()),"Objective",new StringTag("score"),"Score",new IntTag(9))),
+                new CompoundTag(Map.of("Name",new StringTag("ally"),"Objective",new StringTag("score"),"Score",new IntTag(4))));
+        var team=new CompoundTag(Map.of("Name",new StringTag("green"),"Players",new ListTag(8,List.of(new StringTag(ID.toString()),new StringTag("ally")))));
+        var fields=new LinkedHashMap<>(before.children());fields.put("Objectives",new ListTag(10,List.of(objective)));
+        fields.put("PlayerScores",new ListTag(10,rows));fields.put("DisplaySlots",new CompoundTag(Map.of("sidebar",new StringTag("score"))));
+        fields.put("Teams",new ListTag(10,List.of(team)));owner.checkpoint(before,new CompoundTag(fields));
     }
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("slime-split");
@@ -166,9 +206,20 @@ public final class StockSlimeActiveSplitOwnerTest {
             var all=reader.lines().map(l->l.split(" ")).toList();
             for(int size:List.of(2,4))for(long base:List.of(155L,901L,1098L)){
                 var chosen=all.stream().filter(l->Integer.parseInt(l[1])==size&&Long.parseLong(l[2])==base).toList();
-                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
+                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry,null,null);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
             }
+            var worldDir=Files.createDirectory(root.resolve("world"));
+            calcite.world.SavedWorldStartTest.setUp(worldDir);
+            CompoundTag beforeClose;
+            try(var save=SavedWorldStart.open(worldDir)){
+                setupBoard(save);
+                var board=StockScoreboardCommands.open(save);
+                var chosen=all.stream().filter(l->Integer.parseInt(l[1])==4&&Long.parseLong(l[2])==155L).toList();
+                exercise(root.resolve("team-4-155"),4,155,chosen,registry,save,board);
+                beforeClose=save.stockScoreboard().data();
+            }
+            try(var reopened=SavedWorldStart.open(worldDir)){eq(reopened.stockScoreboard().data(),beforeClose);}
         }finally{try(var s=Files.walk(root)){for(var p:s.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("6 active no-drop slime deaths, native corpse and 272 grouped travel/push frames (12 native impulses), 3 ordered two-child touch/cooldown cuts, physical child group reopen");
+        System.out.println("7 active no-drop slime deaths including committed team conversion, 304 grouped travel/push frames, 4 ordered touch/cooldown cuts, physical child and scoreboard cold reopen");
     }
 }

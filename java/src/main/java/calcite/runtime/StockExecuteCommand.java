@@ -83,7 +83,14 @@ public final class StockExecuteCommand {
         Op(String kind,List<String> args,StockBlockLoot.SelectedLensPredicate predicate){this(kind,args,null,null,null,null,predicate);}
     }
     private record Plan(List<Op> ops,String command,Plan nested) {}
-    private static final class Budget {int branches;}
+    private static final class Budget {
+        int branches;
+        private StockPlayerSelectors.Cut selectors;
+        StockPlayerSelectors.Cut selectors(List<PreparedCohortService.Player> players){
+            if(selectors==null)selectors=new StockPlayerSelectors.Cut(players);
+            return selectors;
+        }
+    }
 
     /** Empty means the command is outside the supported grammar. */
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
@@ -381,12 +388,12 @@ public final class StockExecuteCommand {
                 var a=op.args;
                 switch(op.kind) {
                     case "as","at" -> {
-                        for(var p:select(a.getFirst(),c,players))
+                        for(var p:select(a.getFirst(),c,players,budget))
                             next.add(op.kind.equals("as")?c.actor(p):c.at(p));
                     }
                     case "positioned","rotated" -> {
                         if(a.getFirst().equals("as")) {
-                            for(var p:select(a.get(1),c,players))
+                            for(var p:select(a.get(1),c,players,budget))
                                 next.add(op.kind.equals("positioned")
                                         ?new Context(c.actor,c.dimension,p.motion().position(),c.facing,false)
                                         :new Context(c.actor,c.dimension,c.pos,p.motion().facing(),c.eyes));
@@ -467,7 +474,7 @@ public final class StockExecuteCommand {
                             }
                         }else if(op.itemQuery!=null){
                             if(access==null)throw new IllegalArgumentException();
-                            var targets=select(a.get(1),c,players);
+                            var targets=select(a.get(1),c,players,budget);
                             if(targets.isEmpty())throw new UnsupportedSelector();
                             int count=0;
                             for(var target:targets){
@@ -508,7 +515,7 @@ public final class StockExecuteCommand {
                                     packets.addAll(result.orElseThrow());
                                     continue;
                                 }
-                            }else pass=!select(a.get(1),c,players).isEmpty();
+                            }else pass=!select(a.get(1),c,players,budget).isEmpty();
                         }
                         else {
                             var pos=position(a.subList(1,4),c,true);
@@ -556,8 +563,8 @@ public final class StockExecuteCommand {
         for(var callback:stores)storage.store(callback,success,result);
     }
     private static List<PreparedCohortService.Player> select(String token,Context c,
-            List<PreparedCohortService.Player> players) {
-        try{return StockPlayerSelectors.select(token,c.source(),players,c.actor);}
+            List<PreparedCohortService.Player> players,Budget budget) {
+        try{return budget.selectors(players).select(token,c.source(),c.actor);}
         catch(StockPlayerSelectors.UnsupportedOption unsupported){throw new UnsupportedSelector();}
     }
     private static double scale(String dimension){return dimension.equals("minecraft:the_nether")?8:1;}

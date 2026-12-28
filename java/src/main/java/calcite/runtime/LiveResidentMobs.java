@@ -708,6 +708,7 @@ final class LiveResidentMobs {
         ambientSounds=Objects.requireNonNull(sink);
     }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){teams.bind(save);}
+    void bindStockMobTeamConversions(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publish){teams.bindConversions(board,publish);}
     private boolean mayTarget(Mob mob,UUID target,Player player){
         return teams.allows(mob.uuid,target,player!=null,player==null?null:player.scoreboardName());
     }
@@ -1897,7 +1898,7 @@ final class LiveResidentMobs {
         ArrayList<Attack> offers=null;
         for(var mob:mobs.values()){
             if(mob.slime==null||mob.slime.ai==null||mob.slime.size<=1||mob.health<=0
-                    ||!area.intersects(mob.box())||!mob.meleeReach.meets(mob.box(),motion.box())||!mayTarget(mob,player,observed))continue;
+                    ||!area.intersects(mob.box())||!mob.meleeReach.meets(mob.box(),motion.box())||!teams.allowsCubeTouch(mob.uuid,player,observed.scoreboardName()))continue;
             if(!world.stockSlimeContactListed(mob.column())||!mob.slime.held(world,mob.pos,mob.ground)
                     ||!owner.isolatedSavedSlime(mob.box())||!owner.noSlimeReceivers(mob.pos))return List.of();
             var eye=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
@@ -1934,7 +1935,7 @@ final class LiveResidentMobs {
         var m=mobs.get(target.uuid());var peer=players.get(attacker);
         if(m==null||m.id!=target.entity()||m.health<=0||m.slime==null||m.invulnerable
                 ||peer==null||!source.equals(peer.position())||world.mobDrops()||!owner.exactSlimeBirthSource()
-                ||m.fireTicks!=0||m.namedPersistent||m.presentation.name()!=null||!teams.unaffiliated(m.uuid)||!world.stockSlimeContactListed(m.column())
+                ||m.fireTicks!=0||m.namedPersistent||m.presentation.name()!=null||!teams.ordinary(m.uuid)||!world.stockSlimeContactListed(m.column())
                 ||!owner.isolatedSavedSlime(m.box())||!owner.noSlimeReceivers(m.pos)||!world.noSlimeReceivers(m.pos)
                 ||!m.slime.held(world,m.pos,m.ground)||!(m.noAi()?isolatedIdleSlimes(m):isolatedSlimePursuit(m,m.pos))||m.slime.wasGround!=m.ground)return false;
         double dx=source.x()-m.pos.x(),dz=source.z()-m.pos.z();
@@ -1942,8 +1943,8 @@ final class LiveResidentMobs {
         return dx*dx+dz*dz>=1e-5F;
     }
     private boolean splitSlime(Mob parent,LiveItemEntities owner)throws IOException{
-        if(parent.slime.size<=1)return true;
-        if(parent.invulnerable||!owner.exactSlimeBirthSource()||!teams.unaffiliated(parent.uuid)
+        if(parent.slime.size<=1)return teams.finishSplit(parent.uuid,List.of());
+        if(parent.invulnerable||!owner.exactSlimeBirthSource()||!teams.ordinary(parent.uuid)
                 ||parent.fireTicks!=0||parent.namedPersistent||parent.presentation.name()!=null||!world.stockSlimeContactListed(parent.column())||!owner.noSlimeReceivers(parent.pos)
                 ||!world.noSlimeReceivers(parent.pos)||!(parent.noAi()?isolatedIdleSlimes(parent):isolatedSlimePursuit(parent,parent.pos)))return false;
         var plan=parent.slime.split(parent.pos,parent.aiRandom.snapshot());
@@ -1988,6 +1989,7 @@ final class LiveResidentMobs {
             mob.slime=stock;if(stock.active)stock.ai=new StockSlimeAi(birth.constructorYaw());mob.rotation(child.yaw(),0);mob.ground=false;
             children.add(mob);
         }
+        if(!teams.finishSplit(parent.uuid,children.stream().map(c->c.uuid).toList()))return false;
         parent.aiRandom.restore(plan.after());
         for(var child:children)add(child);
         dirty.add(parent.column());return true;
@@ -1999,7 +2001,7 @@ final class LiveResidentMobs {
         var col=mob.column();int section=ResidentTurns.section(mob.pos.y());
         if(!world.stockSlimeContactListed(col))return false;
         for(var peer:mobs.values())if(peer.slime==null||peer.slime.ai==null||peer.invulnerable
-                ||!teams.unaffiliated(peer.uuid)||!col.equals(peer.column())||ResidentTurns.section(peer.pos.y())!=section
+                ||!teams.ordinary(peer.uuid)||!col.equals(peer.column())||ResidentTurns.section(peer.pos.y())!=section
                 ||!peer.slime.held(world,peer.pos,peer.ground))return false;
         return true;
     }

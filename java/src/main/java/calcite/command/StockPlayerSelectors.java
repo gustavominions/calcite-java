@@ -7,6 +7,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.BitSet;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -95,11 +99,101 @@ public final class StockPlayerSelectors {
         result.sort(Comparator.comparingLong(local?Player::selectorEntered:Player::selectorJoined));
         return result;
     }
+    /** Owner-confined immutable cohort cut shared by one execute command's
+     * redirected branches. The order stamps come from the existing admitted
+     * roster, not a new entity or player lookup authority. */
+    public static final class Cut {
+        private final Thread owner=Thread.currentThread();
+        private final List<Player> input;
+        private List<Player> global;
+        private Map<String,LocalCut> local;
+        private final Map<String,List<Option>> parsed=new HashMap<>();
+        public Cut(List<Player> players){input=List.copyOf(players);}
+        private List<Option> optionsFor(String text){return parsed.computeIfAbsent(text,key->List.copyOf(options(key)));}
+        private List<Player> candidates(boolean worldLimited,String dimension,Aabb area){
+            if(!worldLimited){if(global==null)global=orderedCandidates(input,false);return global;}
+            if(local==null){
+                var groups=new HashMap<String,ArrayList<Player>>();
+                // Sort the complete cohort first, including any legacy zero
+                // stamps; filtering a dimension before that could reorder ties.
+                for(var p:orderedCandidates(input,true))groups.computeIfAbsent(p.dimension(),ignored->new ArrayList<>()).add(p);
+                local=new HashMap<>();groups.forEach((key,rows)->local.put(key,new LocalCut(List.copyOf(rows))));
+            }
+            var realm=local.get(dimension);
+            return realm==null?List.of():realm.candidates(area);
+        }
+        public List<Player> select(String text,Player source,Player executor){
+            if(Thread.currentThread()!=owner)throw new IllegalStateException("player selector cut owner");
+            return StockPlayerSelectors.select(text,source,input,executor,this);
+        }
+    }
+
+    /** Horizontal cells index the player's actual box, not feet or guessed
+     * default dimensions. Final Y/AABB and distance/health tests stay in
+     * the native ordered selector loop. */
+    private static final class LocalCut {
+        private final List<Player> rows;
+        private Map<Long,IntRows> cells;
+        private boolean built;
+        private int narrowQueries;
+        private final BitSet chosen=new BitSet();
+        LocalCut(List<Player> rows){this.rows=rows;}
+        private static final class IntRows {
+            int[] values=new int[4];int size;
+            void add(int value){if(size==values.length)values=Arrays.copyOf(values,size*2);values[size++]=value;}
+        }
+        private static boolean finite(double n){return Double.isFinite(n)&&Math.abs(n)<=40_000_000;}
+        private static int cell(double coordinate){return (int)Math.floor(coordinate)>>4;}
+        private static long key(int x,int z){return ((long)z<<32)|(x&0xffffffffL);}
+        private record Bounds(int x0,int z0,int x1,int z1){
+            long count(){return ((long)x1-x0+1)*((long)z1-z0+1);}
+        }
+        private static Bounds bounds(Aabb area){
+            if(area==null||!finite(area.minX())||!finite(area.maxX())||!finite(area.minZ())||!finite(area.maxZ()))return null;
+            return new Bounds(cell(area.minX()),cell(area.minZ()),cell(area.maxX()),cell(area.maxZ()));
+        }
+        private void build(){
+            built=true;
+            var index=new HashMap<Long,IntRows>();
+            long memberships=0;
+            for(int i=0;i<rows.size();i++){
+                var b=bounds(rows.get(i).motion().box());
+                if(b==null||b.count()>64||b.count()>65_536-memberships)return;
+                memberships+=b.count();
+                for(int x=b.x0;x<=b.x1;x++)for(int z=b.z0;z<=b.z1;z++)
+                    index.computeIfAbsent(key(x,z),ignored->new IntRows()).add(i);
+            }
+            cells=index;
+        }
+        List<Player> candidates(Aabb area){
+            if(rows.size()<32)return rows;
+            var b=bounds(area);
+            if(b==null||b.count()>Math.min(128,rows.size()))return rows;
+            // A one-off narrow query stays an ordinary owner scan. Repeated
+            // branch queries amortize the bounded spatial cut.
+            if(!built&&++narrowQueries>=2)build();
+            if(cells==null)return rows;
+            chosen.clear();
+            for(int x=b.x0;x<=b.x1;x++)for(int z=b.z0;z<=b.z1;z++){
+                var group=cells.get(key(x,z));if(group==null)continue;
+                for(int i=0;i<group.size;i++)chosen.set(group.values[i]);
+            }
+            int size=chosen.cardinality();
+            if(size>rows.size()/2)return rows;
+            var result=new ArrayList<Player>(size);
+            for(int i=chosen.nextSetBit(0);i>=0;i=chosen.nextSetBit(i+1))result.add(rows.get(i));
+            return result; // ascending native entry ordinal, including distance ties
+        }
+    }
+
     public static List<Player> select(String text,Player source,List<Player> players) {
         return select(text,source,players,source);
     }
     /** Resolve @s against the executing entity while distance uses the command position. */
     public static List<Player> select(String text,Player source,List<Player> players,Player executor) {
+        return select(text,source,players,executor,null);
+    }
+    private static List<Player> select(String text,Player source,List<Player> players,Player executor,Cut cut) {
         if(!text.startsWith("@")) {
             String name=new CommandReader(text,0).quotedOrWord();
             UUID uuid=null;
@@ -108,7 +202,7 @@ public final class StockPlayerSelectors {
             return players.stream().filter(p->p.name().equalsIgnoreCase(name)||p.id().equals(id)).limit(1).toList();
         }
         char kind=text.charAt(1);
-        var options=options(text);
+        var options=cut==null?options(text):cut.optionsFor(text);
         double x=coordinate(options,"x",source.motion().position().x());
         double y=coordinate(options,"y",source.motion().position().y());
         double z=coordinate(options,"z",source.motion().position().z());
@@ -145,7 +239,7 @@ public final class StockPlayerSelectors {
         var result=sortedDistance?null:new ArrayList<Player>();
         var keyed=sortedDistance&&!oneDistance?new ArrayList<Distant>():null;
         Player best=null;double bestDistance=0;boolean distanceBarrier=false;
-        List<Player> candidates=kind=='s'?List.of(executor):orderedCandidates(players,local);
+        List<Player> candidates=kind=='s'?List.of(executor):cut==null?orderedCandidates(players,local):cut.candidates(local,source.dimension(),box);
         for(var p:candidates) {
             if(local&&!p.dimension().equals(source.dimension()))continue;
             // Native @e/@n include Test.Alive before the option predicates.

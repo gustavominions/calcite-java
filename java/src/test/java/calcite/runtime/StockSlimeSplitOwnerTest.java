@@ -31,7 +31,7 @@ public final class StockSlimeSplitOwnerTest {
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)owner.activate(new ChunkPos(x,z));
         return owner;
     }
-    private static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry)throws Exception{
+    private static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry,SavedWorldStart save,StockScoreboardCommands board)throws Exception{
         var input=new LinkedHashMap<>(row(size,true,false).children());
         input.remove("Invulnerable");input.put("Motion",vec(SavedBodyMotion.REST));
         input.put("wasOnGround",new ByteTag((byte)1));
@@ -57,10 +57,12 @@ public final class StockSlimeSplitOwnerTest {
             var physics=new LiveItemPhysics(level,shapes,-64,320,play,()->true,drops::get);
             physics.residentFluids(new LiveFluidCurrents(play,liquids));
             var ids=new AtomicInteger();var owner=boot(physics,disk,base,ids,sounds);
+            var notices=new ArrayList<byte[]>();
+            if(board!=null){owner.bindResidentTeams(save.stockScoreboard());owner.bindStockMobTeamConversions(board,notices::addAll);}
             eq(owner.mobViews().size(),1);
             var tracker=new LiveResidentMobTracker(registry);
             tracker.refresh(owner,POS,10,c->true);eq(tracker.knows(1),true);
-            owner.tick(List.of(C),1,2);owner.followSnowballs(PEER,111,player(),-1,-1);
+            owner.tick(List.of(C),1,2);owner.followSnowballs(PEER,111,player(),-1,-1,ResidentHostileSight.PLAIN,null,"ally");
             drops.set(true);
             eq(owner.prepareMobStrike(owner.mobTarget(1).orElseThrow(),size*size,player().position(),PEER),null);
             drops.set(false);
@@ -91,6 +93,14 @@ public final class StockSlimeSplitOwnerTest {
             for(int i=2;i<=count+1;i++)eq(tracker.knows(i),true);
             var saved=new ItemEntityAnvil(root).read(C).entities();
             eq(saved.size(),count);
+            if(board!=null){
+                eq(count,0);eq(notices.size(),2);
+                eq(Arrays.equals(notices.get(0),new PlayScoreboardPackets.ResetScore(ID.toString(),Optional.empty()).encode()),true);
+                eq(PlayTeamPackets.decode(notices.get(1)),new PlayTeamPackets.Team("green",new PlayTeamPackets.RemovePlayers(List.of(ID.toString()))));
+                var fields=save.stockScoreboard().data().children();var team=(CompoundTag)((ListTag)fields.get("Teams")).elements().getFirst();
+                eq(team.children().get("Players"),new ListTag(8,List.of(new StringTag("ally"))));
+                eq(((ListTag)fields.get("PlayerScores")).elements().size(),1);
+            }
             for(int n=0;n<count;n++){
                 var v=owner.mobViews().get(n);var r=rows.get(n+1);
                 eq(v.entity(),Integer.parseInt(r[3]));eq(v.uuid(),new UUID(Long.parseLong(r[4]),Long.parseLong(r[5])));
@@ -118,9 +128,20 @@ public final class StockSlimeSplitOwnerTest {
             var all=reader.lines().map(l->l.split(" ")).toList();
             for(int size:List.of(1,2,3,4))for(long base:List.of(155L,901L,1098L)){
                 var chosen=all.stream().filter(l->Integer.parseInt(l[1])==size&&Long.parseLong(l[2])==base).toList();
-                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
+                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry,null,null);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
             }
+            var worldDir=Files.createDirectory(root.resolve("tiny-world"));
+            calcite.world.SavedWorldStartTest.setUp(worldDir);
+            CompoundTag prior;
+            try(var save=SavedWorldStart.open(worldDir)){
+                StockSlimeActiveSplitOwnerTest.setupBoard(save);
+                var board=StockScoreboardCommands.open(save);
+                var chosen=all.stream().filter(l->Integer.parseInt(l[1])==1&&Long.parseLong(l[2])==155L).toList();
+                exercise(root.resolve("team-tiny"),1,155,chosen,registry,save,board);
+                prior=save.stockScoreboard().data();
+            }
+            try(var reopened=SavedWorldStart.open(worldDir)){eq(reopened.stockScoreboard().data(),prior);}
         }finally{try(var s=Files.walk(root)){for(var p:s.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("12 native no-drop slime corpses and 240 death turns; child constructors and cold physical groups matched");
+        System.out.println("13 native no-drop slime corpses and 260 death turns; child constructors, cold physical groups and tiny scoreboard cleanup matched");
     }
 }

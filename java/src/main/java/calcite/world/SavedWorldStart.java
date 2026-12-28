@@ -1186,6 +1186,21 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedAnvilRealm.load(generator,base,settings,stockClockStart(),stockWeatherStart(),stockGameRules());
     }
 
+    /** Existing exact managed realm, cold sidecar-free level-34 pre-generation and resume.
+     * Only a stock End generation owner is admitted; its native initial mobs step is disabled. */
+    public synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
+            CompoundTag request,ChunkPos center,Path assets,boolean finish)throws IOException{
+        active();requireKnownSave();
+        if(rescue!=null||stockClockSave!=null)throw new IOException("managed partial chunks require a new cold non-journal owner");
+        if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
+                ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
+            throw new IOException("managed partial chunks currently require the exact stock End generator");
+        var prepared=prepareManagedRealm(owner,dimension,request,SurfaceAssets.open(assets.resolve("surface.json.gz")),
+                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+        var folder=directory(dimensionPath(dimension),true);
+        return ManagedRealmPartialChunks.run(root,folder,dimension,request,prepared.generation(),center,metadata().time(),finish);
+    }
+
     /** Explicit cold local snapshot of one exact host-managed Anvil realm.
      * The source and any rescue journal stay in place. Never accepts a live owner,
      * provider pin, nested world, foreign namespace or pending native operation. */

@@ -16,12 +16,12 @@ final class PluginDatabaseBackup {
     static void checkName(String name)throws IOException{
         if(name==null||!name.matches("[a-z0-9][a-z0-9_-]{0,63}"))throw new IOException("invalid plugin backup name");
     }
-    private static Object directory(Path p)throws IOException{
+    static Object directory(Path p)throws IOException{
         var attrs=Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isDirectory()||attrs.fileKey()==null)throw new IOException("plugin backup requires a physical directory identity");
         return attrs.fileKey();
     }
-    private static Object source(Path p)throws IOException{
+    static Object source(Path p)throws IOException{
         var attrs=Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.fileKey()==null)throw new IOException("invalid plugin database identity");
         for(String suffix:java.util.List.of("-wal","-journal","-shm")){

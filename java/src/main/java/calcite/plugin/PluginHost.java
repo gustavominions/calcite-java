@@ -60,6 +60,7 @@ public final class PluginHost implements AutoCloseable {
     private final int faultLimit;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final Set<String> databaseBackups=new java.util.HashSet<>();
+    private PluginDatabaseQueries databaseQueries;
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
     private PluginPermissions permissions = new PluginPermissions();
     private List<PluginPermissions.Registration> expectedReloadPermissions;
@@ -441,6 +442,26 @@ public final class PluginHost implements AutoCloseable {
         }finally{synchronized(this){databaseBackups.remove(key);}}
     }
 
+    /** Explicit trusted local integration only; never opens a guest SQL capability. The host chooses
+     * the existing owned database and runs one bounded read query on its separate worker. */
+    public java.util.concurrent.CompletableFuture<PluginSqliteQueryEngine.Result> queryDatabase(
+            String id,String sql,List<PluginSqliteQueryEngine.Value> params,int maxBytes,PluginSqliteQueryEngine engine)
+            throws IOException {
+        Loaded admitted;PluginDatabaseQueries lane;
+        synchronized(this){
+            requireOpen();checkPluginId(id);
+            admitted=plugins.get(id);
+            if(admitted==null||!admitted.enabled||!trusted.contains(id))
+                throw new IOException("plugin database is not owned by an enabled trusted plugin");
+            if(databaseQueries==null)databaseQueries=new PluginDatabaseQueries();
+            lane=databaseQueries;
+        }
+        // Bound the request and copy data outside the tick/callback monitor.
+        return lane.query(dataRoot.resolve(id),sql,params,maxBytes,engine,()->{
+            synchronized(this){return closed||plugins.get(id)!=admitted||!admitted.enabled;}
+        });
+    }
+
     public synchronized void flush() throws IOException {
         requireOpen();
         IOException first = null;
@@ -520,6 +541,7 @@ public final class PluginHost implements AutoCloseable {
     public synchronized void close() throws IOException {
         if (closed) return;
         requireOpen();
+        if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
         IOException first = null;
         var ordered = new ArrayList<>(plugins.values());
         Collections.reverse(ordered);

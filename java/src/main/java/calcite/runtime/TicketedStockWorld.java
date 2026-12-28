@@ -72,6 +72,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private LiveItemEntities items;
     private java.util.function.Consumer<StockBreedingStatistics.Parents> breedingStatistics;
     private StockNaturalAudit naturalAudit;
+    private StockScoreboardCommands mobTeamConversions;
     private SavedWorldStart itemSave;
     private int itemTicks;
     private boolean stopping,closed;
@@ -98,6 +99,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private record ClockNotice(String dimension,long age,List<PinnedJoinWire.NamedClock> readings){}
         private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
         private final java.util.List<StockGameRuleCommands.ClientChange> ruleNotices=new java.util.ArrayList<>();
+        private final List<byte[]> mobTeamNotices=new ArrayList<>();
+        List<byte[]> drainMobTeamNotices(){
+            if(mobTeamNotices.isEmpty())return List.of();
+            var result=List.copyOf(mobTeamNotices);mobTeamNotices.clear();return result;
+        }
         Timeline(SavedWorldStart world)throws IOException {
             this(world.stockClockStart());
             clockSave=world.prepareStockClockSave();
@@ -507,6 +513,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
+        if(mobTeamConversions!=null)items.bindStockMobTeamConversions(mobTeamConversions,timeline.mobTeamNotices::addAll);
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
             live.blocks().bindFrameSignals(level,items);
@@ -629,6 +636,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    @Override public void bindStockMobTeamConversions(StockScoreboardCommands board){
+        check();if(mobTeamConversions!=null)throw new IllegalStateException("mob team owner already bound");
+        mobTeamConversions=Objects.requireNonNull(board);
+        if(items!=null)items.bindStockMobTeamConversions(board,timeline.mobTeamNotices::addAll);
+    }
+    @Override public List<byte[]> drainStockMobTeamChanges(){check();return timeline.drainMobTeamNotices();}
     @Override public void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){
         check();
         if(breedingStatistics!=null)throw new IllegalStateException("birth statistics owner already bound");
@@ -900,6 +913,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
             }
         }
+        @Override public void bindStockMobTeamConversions(StockScoreboardCommands board){
+            check();for(var world:dimensions.values())world.bindStockMobTeamConversions(board);
+        }
+        @Override public List<byte[]> drainStockMobTeamChanges(){check();return timeline.drainMobTeamNotices();}
         @Override public void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){
             check();
             for(var world:dimensions.values())world.bindStockBreedingStatistics(receipt);

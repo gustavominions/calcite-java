@@ -6,6 +6,7 @@ import calcite.game.Vec3;
 import calcite.runtime.PreparedCohortService;
 import calcite.runtime.PreparedCohortService.Player;
 import calcite.runtime.StockScoreboardCommands;
+import calcite.runtime.StockExecuteCommand;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayChatPresentation;
 
@@ -163,6 +164,7 @@ public final class StockSelectorScanOwnerTest {
                     random.nextInt(13)-6,64+random.nextInt(5)-2,random.nextInt(13)-6,
                     random.nextInt(360)-180,random.nextInt(180)-90,i%13==0?0:20,i%9,i%11!=0));
         Collections.shuffle(all,random);int cases=0;long selected=0;
+        var roster=new StockPlayerSelectors.Cut(all);
         for(int shape=0;shape<4;shape++)for(int sort=0;sort<3;sort++)for(int limit:new int[]{1,2,7,39,400})for(boolean alive:new boolean[]{false,true}){
             String order=new String[]{"arbitrary","nearest","furthest"}[sort];
             String geometry=new String[]{"","distance=0..4,","dx=4,dy=0,dz=4,","level=4..,x=0,"}[shape];
@@ -170,7 +172,9 @@ public final class StockSelectorScanOwnerTest {
             StockPlayerSelectors.validate(selector);
             var expected=reference(all,shape,sort,limit,alive);
             var actual=StockPlayerSelectors.select(selector,ORIGIN,all);
-            eq(names(actual),names(expected));cases++;selected+=actual.size();
+            eq(names(actual),names(expected));
+            eq(names(roster.select(selector,ORIGIN,ORIGIN)),names(expected));
+            cases++;selected+=actual.size();
         }
         // The native strict comparator treats NaN as an insertion barrier.
         // This is only a detached robustness control, not a live position claim.
@@ -192,5 +196,69 @@ public final class StockSelectorScanOwnerTest {
         eq(probe.reads,n+3);
         System.out.println(cases+" large source-transcribed selector scans; "+selected+" ordered selected rows; "+probe.reads+" reads for ordered arbitrary limit3");
     }
-    public static void main(String[] args)throws Exception{large();owner();}
+    private static Player scaled(Player p,float scale){
+        var m=p.motion();var profile=m.profile();var old=profile.body();
+        var body=new AuthoritativeMovement.Body(old.pose(),scale,old.stepHeight(),old.noPhysics(),old.gliding(),old.spinning(),
+                old.levitation(),old.impulseGrace(),old.gravity(),old.alive());
+        var next=new AuthoritativeMovement.Profile(profile.mode(),profile.abilities(),profile.posture(),body);
+        var motion=new AuthoritativeMovement.Snapshot(m.physics(),m.facing(),next,m.firstGood(),m.lastGood(),m.knownMovement(),
+                m.tick(),m.movePackets(),m.knownPackets(),m.floating(),m.floatingTicks(),m.loaded(),m.awaitingTeleport());
+        return new Player(p.id(),p.name(),p.entity(),p.dimension(),motion,p.level(),p.food(),p.saturation(),p.selectedSlot(),p.health()).withSelectorOrder(p.selectorJoined(),p.selectorEntered());
+    }
+    private static void redirectedOwner()throws Exception{
+        var all=new ArrayList<Player>();
+        // Sparse actual player sections, deliberately staggered join/entry
+        // order, repeated distance ties, world boundaries and dead players.
+        for(int i=0;i<240;i++){
+            String dimension=i%3==0?NETHER:OVERWORLD;
+            double x=(i%24-12)*48+15.9,z=(i/24-5)*48+15.9;
+            all.add(player("A"+i,2*i+1,480-2*i,dimension,x,64,z,0,0,20,0,true));
+            all.add(player("B"+i,2*i+2,479-2*i,i%17==0?(dimension.equals(OVERWORLD)?NETHER:OVERWORLD):dimension,
+                    x+2,64,z,0,0,i%11==0?0:20,0,i%11!=0));
+        }
+        // An enlarged actual body crosses cell boundaries even though its feet
+        // are beyond a small selector box. The index must include that body.
+        var wide=scaled(player("Wide",481,481,OVERWORLD,15.9,64,15.9,0,0,20,0,true),8f);
+        all.add(wide);Collections.shuffle(all,new Random(1789));
+        var roster=new StockPlayerSelectors.Cut(all);int cases=0,rows=0;
+        for(var p:all){
+            for(var query:List.of("@e[type=player,distance=1..4,sort=nearest,limit=2]",
+                    "@a[dx=-2,dy=1,dz=-2,sort=arbitrary,limit=3]","@a[distance=..8,sort=furthest,limit=5]")){
+                var expected=StockPlayerSelectors.select(query,p,all,p);
+                var indexed=roster.select(query,p,p);
+                eq(names(indexed),names(expected));cases++;rows+=indexed.size();
+            }
+        }
+        var src=player("AtEdge",482,482,OVERWORLD,16.5,64,16.5,0,0,20,0,true);
+        eq(names(roster.select("@a[dx=0,dy=0,dz=0]",src,src)),
+                names(StockPlayerSelectors.select("@a[dx=0,dy=0,dz=0]",src,all,src)));
+        checkWide(roster,src);
+        var condition="@e[type=player,distance=1..4,sort=nearest,limit=1]";
+        var expected=new ArrayList<UUID>();
+        for(var p:StockPlayerSelectors.select("@a",ORIGIN,all))
+            if(!StockPlayerSelectors.select(condition,p,all,p).isEmpty())expected.add(p.id());
+        var dispatch=new ArrayList<UUID>();
+        String command="execute as @a at @s if entity "+condition+" run say yes";
+        var reply=StockExecuteCommand.execute(command,2,true,ORIGIN,all,null,(nested,who,players)->{
+            eq(nested,"say yes");dispatch.add(who.id());return Optional.of(List.of());
+        });
+        eq(reply.isPresent(),true);eq(dispatch,expected);
+        eq(StockExecuteCommand.execute(command,1,true,ORIGIN,all,null,(nested,who,players)->{
+            throw new AssertionError("permission changed");
+        }).isEmpty(),true);
+        // An unknown order stamp elsewhere preserves the original caller's
+        // order globally, even for world-limited selections.
+        var mixed=new ArrayList<>(all);var unknown=mixed.getFirst();
+        mixed.set(0,new Player(unknown.id(),unknown.name(),unknown.entity(),unknown.dimension(),unknown.motion(),unknown.level(),
+                unknown.food(),unknown.saturation(),unknown.selectedSlot(),unknown.health()));
+        var mixedCut=new StockPlayerSelectors.Cut(mixed);
+        for(int i=0;i<3;i++)eq(names(mixedCut.select("@a[distance=..5,limit=3]",src,src)),
+                names(StockPlayerSelectors.select("@a[distance=..5,limit=3]",src,mixed,src)));
+        System.out.println("ok: "+cases+" sparse bounded selector cuts, "+rows+" selected rows, "+dispatch.size()+" exact production execute dispatches");
+    }
+    private static void checkWide(StockPlayerSelectors.Cut cut,Player source){
+        if(!names(cut.select("@a[dx=0, dy=0, dz=0]",source,source)).contains("Wide"))
+            throw new AssertionError("cross-cell enlarged player omitted");
+    }
+    public static void main(String[] args)throws Exception{large();redirectedOwner();owner();}
 }

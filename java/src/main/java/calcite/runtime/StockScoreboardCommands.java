@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.HashSet;
 
 import static calcite.runtime.StockCommandFeedback.*;
 
@@ -837,14 +839,63 @@ public final class StockScoreboardCommands {
     private static byte[] teamPacket(String name,calcite.wire.PlayTeamPackets.Action action)throws IOException{
         return new calcite.wire.PlayTeamPackets.Team(name,action).encode();
     }
+    /** Only internal conversion of an actual removed resident. No command
+     * parser, additional permissions, or guest team mutation authority. */
+    synchronized boolean ordinaryMobTeam(UUID id,String expected){
+        if(teams==null)return false;
+        var team=teams.membership(id.toString());
+        return expected==null?team==null:team!=null&&team.mutable()&&team.name().equals(expected);
+    }
+    synchronized List<byte[]> finishStockMobSplit(UUID parent,String expected,List<UUID> children)throws IOException{
+        if(!ordinaryMobTeam(parent,expected)||children.contains(parent)||new HashSet<>(children).size()!=children.size())
+            throw new IOException("stock mob team conversion changed");
+        String name=parent.toString();
+        var team=teams.membership(name);
+        for(var child:children)if(teams.membership(child.toString())!=null||scoresByHolder.containsKey(child.toString()))
+            throw new IOException("stock mob child scoreboard identity already used");
+        boolean hadScores=scoresByHolder.containsKey(name);
+        if(team==null&&!hadScores)return List.of();
+        var next=new StockTeamBoard(teams);
+        var packets=new ArrayList<byte[]>();
+        if(team!=null&&!children.isEmpty()){
+            // Native split_cubes -> convert_team: join the first new
+            // member, then remove the old one, then join each later child.
+            for(var child:children){
+                String born=child.toString();
+                next.addMember(team.name(),born);
+                packets.add(teamPacket(team.name(),new calcite.wire.PlayTeamPackets.AddPlayers(List.of(born))));
+                if(next.membership(name)!=null){
+                    next.removeMember(team.name(),name);
+                    packets.add(teamPacket(team.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(name))));
+                }
+            }
+        }
+        // Native entity_removed after split conversion: clear the dead
+        // entity's own scores; only broadcast if an objective is tracked.
+        if(hadScores){
+            for(var key:List.copyOf(scoresByHolder.get(name)))removeScore(key);
+            if(!tracked().isEmpty())packets.add(new ResetScore(name,Optional.empty()).encode());
+        }
+        if(team!=null&&children.isEmpty()){
+            next.removeMember(team.name(),name);
+            packets.add(teamPacket(team.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(name))));
+        }
+        if(hadScores||team!=null&&children.isEmpty())holderNames=holderNames.removed(name);
+        commitTeams(next,packets,ignored->{});
+        return List.copyOf(packets);
+    }
     private void commitTeams(StockTeamBoard next,List<byte[]> packets,PreparedCohortService.CommandAccess access)throws IOException{
+        commitTeams(next,packets,access::broadcast);
+    }
+    @FunctionalInterface private interface TeamPublisher {void accept(List<byte[]> packets)throws IOException;}
+    private void commitTeams(StockTeamBoard next,List<byte[]> packets,TeamPublisher publish)throws IOException{
         Tag packed=next.packed();
         var colors=locatorColors(packed);
         if(packed==null)other.remove("Teams");else other.put("Teams",packed);
         save(); // if refused, restore() reinstalls the prior raw saved data
         teams=next;
         locatorColors=colors;
-        if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+        if(!packets.isEmpty())publish.accept(List.copyOf(packets));
     }
     private Optional<List<byte[]>> executeTeam(String command,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException{
