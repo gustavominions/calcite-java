@@ -41,7 +41,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         snapshot=lease.snapshot();registry=snapshot.facts().registry();
         stockStates=VanillaWorldRegistries.v26_4_1().blockStates().size();
         stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
-        verifyPassive();epochMarker=marker(snapshot);bindMarker(root,epochMarker);
+        verifyPassive(snapshot);epochMarker=marker(snapshot);bindMarker(root,epochMarker);
     }
     static boolean markerPresent(Path root){return !Files.notExists(root.resolve(MARKER),NOFOLLOW_LINKS);}
     private static MessageDigest sha(){try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}}
@@ -91,7 +91,17 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             if(!Arrays.equals(readMarker(root),expected))throw new IOException("declared-block epoch marker changed after publication");
         }finally{Files.deleteIfExists(tmp);}
     }
-    private void verifyPassive()throws IOException{
+    /** Called under the already acquired exclusive session lock, before
+     * startup writes or constructing the pose-capable world owner. */
+    static void checkStartupEpoch(Path root,CalciteV1Registry.BlockLease lease)throws IOException{
+        var snapshot=lease.snapshot();verifyPassive(snapshot);
+        var found=readMarker(root);
+        if(found!=null&&!Arrays.equals(found,marker(snapshot)))throw new IOException("declared block startup epoch differs from saved physical owner");
+    }
+    private static void verifyPassive(CalciteV1Registry.BlockSnapshot snapshot)throws IOException{
+        var registry=snapshot.facts().registry();
+        var stockNames=VanillaWorldRegistries.v26_4_1().blockStates();
+        int stockStates=stockNames.size(),stone=stockNames.decode(new StringTag("minecraft:stone"));
         if(snapshot.entries().isEmpty()||registry.names().size()<=stockStates||!registry.hasStockPrefix())throw new IOException("no declared stock-prefix registry");
         if(!snapshot.facts().blockItems().isEmpty()||!snapshot.facts().blockEntities().isEmpty()
                 ||snapshot.facts().callbacks().values().stream().anyMatch(flags->flags!=0))throw new IOException("declared blocks have unbound item, entity or callback owners");
@@ -122,6 +132,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         catch(IllegalStateException revoked){throw new IOException("declared block epoch retired",revoked);}
         if(!Arrays.equals(epochMarker,readMarker(root)))throw new IOException("declared-block storage marker changed");
     }
+    void checkStartupOwner()throws IOException{active();}
     boolean closed(){return closed;}
     @Override public void close(){if(closed)return;if(ticketed!=null)throw new IllegalStateException("ticketed declared owner still active");lease.close();closed=true;}
 
@@ -184,6 +195,20 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public void checkOwner()throws IOException{
             active();if(retired||ticketed!=this)throw new IOException("retired declared ticketed owner");
         }
+        public final class PoseCut {
+            private final Body body;
+            private PoseCut(Body body){this.body=body;}
+        }
+        public synchronized PoseCut capturePoseCut(ChunkNbtDocument held)throws IOException{return new PoseCut(current(held));}
+        public synchronized void verifyPoseCut(ChunkNbtDocument held,PoseCut cut)throws IOException{
+            if(cut==null||current(held)!=cut.body)throw new IOException("declared pose's physical FULL receipt was replaced");
+        }
+        public void checkPoseOwner(DeclaredBlockStorage expected,double x,double z)throws IOException{
+            checkOwner();
+            if(expected!=DeclaredBlockStorage.this||world.liveBorder("minecraft:overworld").distance(x,z)<1)
+                throw new IOException("declared pose belongs to another epoch or outside world border");
+        }
+
         private boolean samePhysical(Read a,Read b){return a.timestamp()==b.timestamp()&&Arrays.equals(a.inline(),b.inline());}
         @Override public synchronized Optional<FreshStockLighting.Full> load(ChunkPos wanted)throws IOException{
             if(retired||!positions.contains(wanted))throw new IOException("declared ticket escaped its owned FULL footprint");

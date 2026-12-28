@@ -387,6 +387,50 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public int stockPhysicsState(calcite.game.BlockPos pos)throws IOException{
             held(chunk(pos));return level.block(pos).orElseThrow(()->new IOException("outside declared FULL bounds"));
         }
+        /** Exact, local pose source at an actually published typed FULL.
+         * Only a centered dry stationary two-cell body over a proved full
+         * stone/dirt support is admitted at this prerequisite boundary.
+         * No movement, spawn search, inventory or player admission is implied. */
+        public calcite.world.DeclaredBlockStorage.TicketedColumn.PoseCut captureSavedPose(
+                calcite.world.DeclaredBlockStorage expected,SavedPlayerPosition pose)throws IOException{
+            verifySavedPose(expected,pose);
+            var p=pose.position().orElseThrow();
+            return storage.capturePoseCut(held(ChunkPos.containing(p.x(),p.z())));
+        }
+        public void verifySavedPose(calcite.world.DeclaredBlockStorage expected,SavedPlayerPosition pose,
+                calcite.world.DeclaredBlockStorage.TicketedColumn.PoseCut cut)throws IOException{
+            verifySavedPose(expected,pose);
+            var p=pose.position().orElseThrow();
+            storage.verifyPoseCut(held(ChunkPos.containing(p.x(),p.z())),cut);
+        }
+        public void verifySavedPose(calcite.world.DeclaredBlockStorage expected,SavedPlayerPosition pose)throws IOException{
+            active();
+            if(pose.diagnostic().isPresent()||!pose.dimension().orElse("").equals("minecraft:overworld")
+                    ||pose.position().isEmpty()||pose.rotation().isEmpty())throw new IOException("unsupported declared saved pose");
+            var p=pose.position().orElseThrow();var r=pose.rotation().orElseThrow();
+            if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())
+                    ||!Float.isFinite(r.yaw())||!Float.isFinite(r.pitch())||Math.abs(r.pitch())>90
+                    ||p.x()-Math.floor(p.x())!=.5||p.z()-Math.floor(p.z())!=.5||p.y()!=Math.floor(p.y())
+                    ||Math.abs(p.x())>=29_999_984||Math.abs(p.z())>=29_999_984||p.y()<storage.bounds().minY()+1
+                    ||p.y()+1>=storage.bounds().maxY())
+                throw new IOException("declared saved pose is not bounded centered stock geometry");
+            storage.checkPoseOwner(expected,p.x(),p.z());
+            var feet=new calcite.game.BlockPos((int)Math.floor(p.x()),(int)p.y(),(int)Math.floor(p.z()));
+            var head=new calcite.game.BlockPos(feet.x(),feet.y()+1,feet.z());
+            var floor=new calcite.game.BlockPos(feet.x(),feet.y()-1,feet.z());
+            var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+            var names=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();
+            int support=stockPhysicsState(floor);
+            if(support!=names.decode(new NbtCodec.StringTag("minecraft:stone"))
+                    &&support!=names.decode(new NbtCodec.StringTag("minecraft:dirt")))
+                throw new IOException("declared saved pose lacks proved passive support");
+            if(!properties.air(stockPhysicsState(feet))||!properties.air(stockPhysicsState(head)))
+                throw new IOException("declared saved pose body is blocked");
+            // Check the physical epoch receipt as well as the fixed-ID shape
+            // shadow. A stale physical edit must not lend a pose source.
+            typedState(floor);typedState(feet);typedState(head);
+        }
+
         public calcite.world.ChunkPacket stockPacket()throws IOException{return stockPacket(at);}
         public calcite.world.ChunkPacket stockPacket(ChunkPos position)throws IOException{
             held(position);
@@ -1039,6 +1083,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             public boolean ready(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.residentMode()?lease.residentCenters().stream().allMatch(world.level::entitiesTicking):world.level.available(lease.center());}
             public void residentTick()throws IOException{
                 check();if(ended||!lease.residentMode()||!ready())throw new IOException("managed resident holder not ready");
+                // Reject a future unsupported due callback before advancing
+                // the private timeline; earlier valid turns may still drain.
+                lease.beforeResidentTurn(world.timeline.gameTime+1);
                 // Actual local timeline and native owner bodies, not a
                 // fabricated listing or input event. The root remains paused.
                 try{
@@ -1138,16 +1185,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             String name=lease.generator().dimension();
             if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
                 throw new IOException("managed runtime requires private unoccupied dimension");
-            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(lease),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
+            var spec=new Spec(lease.generator(),lease.ticks(),owner->headlessHooks(lease,owner),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
             TicketedStockWorld child=null;
             try{
                 var privateTimeline=lease.residentMode()?new Timeline(save.stockClockStart()):timeline;
                 if(lease.residentMode()&&lease.localClocks().isPresent()){
                     var bank=lease.localClocks().orElseThrow();
                     privateTimeline.clocks=new WorldClockBanks(privateTimeline.clocks.global(),Map.of(name,bank));
-                    privateTimeline.defaultClock.put(name,"minecraft:the_end");
+                    save.stockDefaultClock(lease.generator().dimensionType()).ifPresent(clock->privateTimeline.defaultClock.put(name,clock));
+                }
+                if(lease.adoptedOverworld()){
+                    privateTimeline.gameTime=Math.max(privateTimeline.gameTime,lease.residentTerrainAge());
+                    lease.startResidentAge(privateTimeline.gameTime);
                 }
                 child=new TicketedStockWorld(save,spec,privateTimeline,true,lease);
+                if(lease.adoptedOverworld())child.simulation.bindRandomTicks(()->0,new StockLevelRandom(System.nanoTime()));
                 if(lease.residentMode()){
                     child.bindPrivateManagedItems(save,lease);
                     for(var center:lease.residentCenters())if(!child.level.holdPrivateManagedResident(center))
@@ -1163,14 +1215,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         /** This exact local no-player PREGEN owner cannot mutate scheduled
          * gameplay or invent resident rows. Any such work is an actual error. */
-        public static TicketedStockSimulation.Hooks headlessHooks(){return headlessHooks(null);}
-        private static TicketedStockSimulation.Hooks headlessHooks(calcite.world.ManagedRuntimeLease lease){
+        public static TicketedStockSimulation.Hooks headlessHooks(){return headlessHooks(null,null); }
+        private static TicketedStockSimulation.Hooks headlessHooks(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld owner){
             return new TicketedStockSimulation.Hooks(){
                 public void block(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed block simulation refused");}
                 public void fluid(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed fluid simulation refused");}
                 public void save(calcite.game.BlockPos.ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException{
+                    if(lease!=null&&lease.adoptedOverworld()){lease.stageAdoptedQueues(chunk,queues,gameTime);return;}
                     if(lease!=null&&lease.overworldPregen()){lease.verifyPausedQueues(chunk,queues);return;}
                     if(!queues.blocks().isEmpty()||!queues.fluids().isEmpty())throw new IOException("headless managed owner refuses gameplay queues");
+                }
+                public void beforeUnpack(calcite.game.BlockPos.ChunkPos chunk){
+                    if(lease==null||!lease.adoptedOverworld())return;
+                    try{lease.adoptedUnpack(chunk,owner.timeline.gameTime);}
+                    catch(IOException failure){lease.fence();throw new java.io.UncheckedIOException(failure);}
                 }
                 public void unavailable(calcite.world.ChunkPos chunk,IOException failure){throw new java.io.UncheckedIOException(failure);}
             };

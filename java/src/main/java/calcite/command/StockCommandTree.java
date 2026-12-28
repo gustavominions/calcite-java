@@ -177,6 +177,8 @@ public final class StockCommandTree {
         for(int child:spec.children())if(allowed.test(child))
             children.add(appendSelected(nodes,child,allowed,false));
         var kind=projectedKind(spec);
+        if(original==2204&&kind instanceof CommandTreePacket.Argument a)
+            kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),Optional.of(new CommandTreePacket.Suggestion(2,List.of())));
         if((original==1930||original>=2170&&original<=2192&&original%2==0)&&kind instanceof CommandTreePacket.Argument a)
             kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),Optional.of(new CommandTreePacket.Suggestion(1,List.of())));
         // Pinned native custom ask_server flags on scoreboard holder and
@@ -339,6 +341,17 @@ public final class StockCommandTree {
         if(parent<0)return -1;
         return nodes.get(parent).children().stream().filter(id->nodes.get(id).kind().equals(new CommandTreePacket.Literal(literal)))
                 .findFirst().orElse(-1);
+    }
+
+    /** Plain stock summon only when its real seeded farm constructor owner is present.
+     * No arbitrary command NBT, custom entities or execute-summon delegation. */
+    public static CommandTreePacket.Tree withStockSummon(CommandTreePacket.Tree stock,int permission,boolean available){
+        if(!available||permission<2||permission>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());var root=nodes.get(stock.root());
+        var children=new ArrayList<>(root.children());
+        addSelected(nodes,children,2203,id->id==2204||id==2205);
+        nodes.set(stock.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),children,root.redirect()));
+        return new CommandTreePacket.Tree(nodes,stock.root());
     }
 
     /** Expose the dialog command handled by the online world owner. */

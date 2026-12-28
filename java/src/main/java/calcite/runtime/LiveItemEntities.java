@@ -927,6 +927,37 @@ public final class LiveItemEntities {
         }
         return List.copyOf(rows);
     }
+    /** Existing exclusive stock constructor owner, no guest or arbitrary NBT admission. */
+    public boolean stockFarmSummonAvailable(){check();return nativeSavedRootSource()&&preparedResidents==null;}
+    record FarmSummon(int entity,UUID uuid,String type){}
+    static final class DuplicateFarmUuid extends IOException{
+        DuplicateFarmUuid(){super("duplicate stock summon UUID");}
+    }
+    Optional<FarmSummon> summonStockFarm(String type,Vec3 at,java.util.random.RandomGenerator levelRandom,
+            Set<UUID> admittedPlayers)throws IOException{
+        check();
+        if(!stockFarmSummonAvailable()||!calcite.world.StockFarmSpawn.PLAIN_SUMMON.contains(type)||!finite(at))return Optional.empty();
+        var column=columnOf(at);
+        if(!world.available(column))return Optional.empty();
+        // This is the same existing entity storage activation as ordinary
+        // physical drops. Never open a new terrain ticket or create chunks.
+        activate(column);
+        if(!stockFarmSummonAvailable()||!columns.containsKey(column))return Optional.empty();
+        var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
+        var biome=world.biome(block);
+        if(biome.isEmpty())return Optional.empty();
+        int id=nextConstructorId();
+        long seed=savedRootSeed(id);
+        var uuid=ResidentBodyRandom.uuid(new calcite.world.WorldgenRandom.Legacy(seed));
+        if(admittedPlayers.contains(uuid)||!slimeBirthIdentity(uuid,column))throw new DuplicateFarmUuid();
+        var identity=mobs.summonConstructor(type,id,seed);
+        // Native /summon finalizes with no group, and uses the level draw
+        // directly (not natural spawning's extra yaw draw or group child roll).
+        var traits=calcite.world.StockFarmSpawn.draw(type,biome.orElseThrow(),0,levelRandom);
+        if(!mobs.spawn(identity.finish(at,0f,traits,null,null)))return Optional.empty();
+        pendingTransfers=true; // same held entity owner flushes before retirement/close
+        return Optional.of(new FarmSummon(id,identity.uuid(),type));
+    }
     boolean exactSlimeBirthSource(){check();return nativeSavedRootSource();}
     long reserveSlimeBirthSeed(int id){check();return savedRootSeed(id);}
     boolean slimeBirthIdentity(UUID uuid,ChunkPos col){

@@ -23,6 +23,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private final CompoundTag descriptor;
     private final StockWorldGeneration generator;
     private final calcite.runtime.StockSpawnSettings emptyFarm;
+    private final ManagedTimedTerrain timedTerrain;
     private final ChunkPos center;
     private final Set<ChunkPos> allowed,centers;
     private final ManagedOrdinaryLedger ordinaryLedger;
@@ -106,7 +107,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             return null;
         }
     }
-    private static ChunkNbtDocument full(byte[] bytes,ChunkPos center,SavedChunkFeed.Dimension bounds,SavedChunkTicks ticks,calcite.runtime.StockSpawnSettings emptyFarm,long seed)throws IOException{
+    private static ChunkNbtDocument full(byte[] bytes,ChunkPos center,SavedChunkFeed.Dimension bounds,SavedChunkTicks ticks,calcite.runtime.StockSpawnSettings emptyFarm,long seed,boolean adopted)throws IOException{
         var doc=ChunkNbtDocument.read(bytes);
         var fields=doc.tag().children();
         if(!doc.position().equals(center)||!new StringTag("minecraft:full").equals(fields.get("status"))||
@@ -127,7 +128,8 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             }
         }
         var queues=ticks.read(center,doc.tag());
-        if(emptyFarm==null&&(!queues.blocks().isEmpty()||!queues.fluids().isEmpty()))throw new IOException("managed runtime refuses nonempty gameplay queues");
+        if(emptyFarm==null&&!adopted&&(!queues.blocks().isEmpty()||!queues.fluids().isEmpty()))throw new IOException("managed runtime refuses nonempty gameplay queues");
+        if(adopted&&(SavedPostProcessing.hasMarks(doc)||SavedPendingBlockEntity.waiting(doc)))throw new IOException("adopted terrain has unresolved block work");
         var terrain=SavedChunkFeed.decodeStock(doc,bounds);
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
             throw new IOException("private Overworld FULL lacks exact native zero-initial-farm proof");
@@ -150,7 +152,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         return rows;
     }
     static ManagedRuntimeLease open(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
-            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,Runnable release)throws IOException{
+            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Runnable release)throws IOException{
         if(!lock.isValid()||lock.isShared())throw new IOException("managed runtime requires exact exclusive lease");
         if(!name.equals(generator.dimension())||generator.seed()!=((LongTag)descriptor.children().get("seed")).value())
             throw new IOException("managed runtime generator differs");
@@ -158,6 +160,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             throw new IOException("managed runtime center outside bounds");
         exactShape(root,folder,descriptor,resident);
         boolean ordinary=ordinaryCenters!=null;
+        if(adopted&&(!ordinary||!resident||emptyFarm!=null||!generator.stockInitialFarmGeneration()))throw new IOException("invalid adopted resident Overworld owner");
         if(emptyFarm!=null&&(resident||ordinary||!generator.stockInitialFarmGeneration()||
                 !calcite.runtime.StockSpawnSettings.zeroInitialFarmRoll(generator.seed(),center)))
             throw new IOException("private negative-farm owner requires exact paused stock noise Overworld and native zero first roll");
@@ -201,7 +204,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(borderMode)oldClock.canonicalBorder();
         var binding="managed runtime v1\n"+name+"\n"+hash(Files.readAllBytes(folder.resolve("calcite-world.dat")))+"\n"+
             hash(journal.toString().getBytes(StandardCharsets.UTF_8))+"\n"+center.x()+" "+center.z()+"\n";
-        byte[] identity=(ordinary?binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+
+        byte[] identity=(ordinary?binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+(adopted?"saved overworld v1\n":"")+
                 (borderMode?"local-moving-border "+ManagedResidentBank.digest(oldClock.stableBorder()):"local-clock "+ManagedResidentBank.digest(oldClock.stable()))+"\n":
                 resident?binding+"resident "+residentIdentity+"\n"+
                 (oldClock==null?"":"local-clock "+ManagedResidentBank.digest(oldClock.stable())+"\n"):emptyFarm==null?binding:binding+"overworld no initial farm v1\n").getBytes(StandardCharsets.US_ASCII);
@@ -216,14 +219,16 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             }
             if(!Arrays.equals(identity,actual))throw new IOException("managed runtime descriptor, center or journal differs");
         }else{
-            if(!before.isEmpty()||!pending.isEmpty())throw new IOException("unowned runtime terrain or journal");
+            if((adopted?!before.keySet().equals(allowed):!before.isEmpty())||!pending.isEmpty())throw new IOException("unowned runtime terrain or journal");
             requireAbsent(root,name);
             RescueFilesystem.createDirectories(receipt.getParent());
         }
-        var ledger=ordinary?ManagedOrdinaryLedger.open(receipt,entities,clockPath,center,allowed,known,borderMode):null;
-        if(!known){ManagedRealmRollback.durable(receipt,identity);RescueFilesystem.syncDirectory(receipt.getParent());}
         var bounds=new SavedChunkFeed.Dimension(generator.level().minY(),generator.level().height()/16,generator.sky());
-        for(var row:before.entrySet())full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed());
+        if(adopted&&!before.keySet().equals(allowed))throw new IOException("adopted existing terrain halo incomplete");
+        for(var row:before.entrySet())full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed(),adopted);
+        if(adopted&&!known)new ManagedTimedTerrain(region,center,allowed,ticks); // validate before creating owner receipts
+        var ledger=ordinary?ManagedOrdinaryLedger.open(receipt,entities,clockPath,center,allowed,known,borderMode,adopted?region:null):null;
+        if(!known){ManagedRealmRollback.durable(receipt,identity);RescueFilesystem.syncDirectory(receipt.getParent());}
         var latest=new LinkedHashMap<>(before);byte[] nextEntity=null,nextClock=null;
         var keys=new HashMap<String,ChunkPos>();
         for(var at:allowed)keys.put("dimensions/"+name.replace(':','/')+"/region/c."+at.x()+"."+at.z()+".chunk",at);
@@ -232,6 +237,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         var ordinaryKeys=new HashMap<String,String>();
         for(var at:allowed)ordinaryKeys.put("dimensions/"+name.replace(':','/')+"/entities/c."+at.x()+"."+at.z()+".chunk",ManagedOrdinaryLedger.label(at));
         ordinaryKeys.put(clockKey,"clock");
+        if(adopted)keys.forEach((key,at)->ordinaryKeys.put(key,ManagedOrdinaryLedger.terrainLabel(at)));
         var ordinaryRecords=new TreeMap<String,String>();boolean ordinaryBatch=false;
         for(var image:pending.values()){
             var read=RescueJournalFrames.read(image);
@@ -250,6 +256,11 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                             raw=AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(payload,5,payload.length));
                         }
                         RescueJournalPlan.validateCheckpointRecord(1,record.key(),payload);
+                        var terrainAt=keys.get(record.key());
+                        if(adopted&&terrainAt!=null){
+                            if(raw==null)throw new IOException("adopted terrain cannot clear a physical column");
+                            full(raw,terrainAt,bounds,ticks,null,generator.seed(),true);latest.put(terrainAt,raw);
+                        }
                         if(ordinaryRecords.putIfAbsent(label,ManagedOrdinaryLedger.digest(raw))!=null)
                             throw new IOException("duplicate ordinary managed checkpoint record");
                     }
@@ -274,7 +285,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                     if(nextEntity!=null)throw new IOException("unsupported multiple private resident checkpoints");
                     ManagedResidentBank.forward(oldResident,ManagedResidentBank.roster(raw,center));nextEntity=raw;
                 }else{
-                    full(raw,at,bounds,ticks,emptyFarm,generator.seed());
+                    full(raw,at,bounds,ticks,emptyFarm,generator.seed(),adopted);
                     var existing=latest.putIfAbsent(at,raw);
                     if(existing!=null&&!Arrays.equals(existing,raw))throw new IOException("stale or conflicting managed runtime journal row");
                 }
@@ -294,15 +305,15 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             if(ordinary)ledger.recover(ordinaryExpected);
             else if(!Arrays.equals(nextClock!=null?nextClock:oldClockImage.bytes(),restoredClock.bytes()))
                 throw new IOException("managed runtime cold local clock recovery differs");
-            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,release);
+            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,adopted,release);
         }catch(IOException|RuntimeException failed){try{rescue.close();}catch(IOException close){failed.addSuppressed(close);}throw failed;}
     }
     private ManagedRuntimeLease(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
             ChunkPos center,Path journal,Path receipt,byte[] identity,FileLock lock,SavedChunkTicks ticks,
             StockWorldRescue rescue,SavedChunkFeed.Dimension bounds,Set<ChunkPos> allowed,Set<ChunkPos> centers,ManagedOrdinaryLedger ledger,boolean resident,String residentIdentity,
-            WorldTimeFiles.Image restoredClock,boolean borderMode,calcite.runtime.StockSpawnSettings emptyFarm,Runnable release)throws IOException{
+            WorldTimeFiles.Image restoredClock,boolean borderMode,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Runnable release)throws IOException{
         this.root=root;this.folder=folder;this.region=folder.resolve("region");this.name=name;this.descriptor=descriptor;
-        this.generator=generator;this.emptyFarm=emptyFarm;this.center=center;this.journal=journal;this.receipt=receipt;this.identity=identity;
+        this.generator=generator;this.emptyFarm=emptyFarm;this.center=center;this.timedTerrain=adopted?new ManagedTimedTerrain(region,center,allowed,ticks):null;this.journal=journal;this.receipt=receipt;this.identity=identity;
         this.lock=lock;this.ticks=ticks;this.rescue=rescue;this.bounds=bounds;this.release=release;
         this.allowed=allowed;this.centers=centers;this.ordinaryLedger=ledger;this.resident=resident;
         var families=ledger==null?null:ledger.families();
@@ -313,25 +324,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         this.entityStore=resident?new ItemEntityAnvil(folder.resolve("entities"),images->{
             synchronized(this){
                 active();
-                if(ordinaryLedger!=null){
-                    String key="dimensions/"+name.replace(':','/');
-                    if(localChanged()){
-                        var payload=localPayload();
-                        clockImage=WorldTimeFiles.writeSavedData(clockImage,payload,stages->{
-                            if(stages.size()!=1||!stages.getFirst().target().equals(clockImage.path()))throw new IOException("ordinary managed clock stage differs");
-                            var clock=Files.readAllBytes(stages.getFirst().temporary());
-                            ordinaryLedger.begin(images,clock);
-                            rescue.managedOrdinaryCheckpoint(key,images,clock,residentTick);appended=true;
-                            if(residentWitness!=null)residentWitness.appended();
-                        });
-                        persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;
-                    }else{
-                        ordinaryLedger.begin(images,null);
-                        rescue.managedOrdinaryCheckpoint(key,images,null,residentTick);appended=true;
-                        if(residentWitness!=null)residentWitness.appended();
-                    }
-                    return;
-                }
+                if(ordinaryLedger!=null){checkpointOrdinary(images);return;}
                 if(images.size()!=1||!images.containsKey(center)||images.get(center)==null)
                     throw new IOException("private resident write outside single existing item");
                 var prior=ManagedResidentBank.roster(physical(folder.resolve("entities"),center),center);
@@ -357,6 +350,39 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 }
             }
         }):null;
+    }
+    private void checkpointOrdinary(Map<ChunkPos,byte[]> images)throws IOException{
+        var terrain=timedTerrain==null?Map.<ChunkPos,StockWorldRescue.TerrainImage>of():timedTerrain.images(residentTick);
+        var compressed=new LinkedHashMap<ChunkPos,byte[]>();terrain.forEach((at,image)->compressed.put(at,image.deflate()));
+        if(localChanged()){
+            var payload=localPayload();
+            clockImage=WorldTimeFiles.writeSavedData(clockImage,payload,stages->{
+                if(stages.size()!=1||!stages.getFirst().target().equals(clockImage.path()))throw new IOException("ordinary managed clock stage differs");
+                appendOrdinary(images,Files.readAllBytes(stages.getFirst().temporary()),terrain,compressed);
+            });
+            persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;
+        }else if(!images.isEmpty()||!terrain.isEmpty())appendOrdinary(images,null,terrain,compressed);
+    }
+    private void appendOrdinary(Map<ChunkPos,byte[]> images,byte[] clock,Map<ChunkPos,StockWorldRescue.TerrainImage> terrain,Map<ChunkPos,byte[]> compressed)throws IOException{
+        ordinaryLedger.begin(images,clock,compressed);
+        rescue.managedOrdinaryCheckpoint("dimensions/"+name.replace(':','/'),images,clock,terrain,residentTick);appended=true;
+        if(residentWitness!=null)residentWitness.appended();
+        if(timedTerrain!=null)timedTerrain.publish(residentTick);
+    }
+    public boolean adoptedOverworld(){return timedTerrain!=null;}
+    public long residentTerrainAge(){return timedTerrain==null?0:timedTerrain.age();}
+    public synchronized void startResidentAge(long time)throws IOException{
+        active();if(timedTerrain!=null){if(time<timedTerrain.age())throw new IOException("adopted resident age before physical source");residentTick=time;}
+    }
+    public synchronized void beforeResidentTurn(long time)throws IOException{
+        active();if(timedTerrain!=null){if(time!=residentTick+1||residentSteps>=100)throw new IOException("adopted resident time outside bounded drain");timedTerrain.beforeTurn(time);}
+    }
+    public synchronized void adoptedUnpack(calcite.game.BlockPos.ChunkPos pos,long time)throws IOException{
+        active();if(timedTerrain==null)throw new IOException("adopted terrain owner absent");timedTerrain.unpacked(new ChunkPos(pos.x(),pos.z()),time);
+    }
+    public synchronized void stageAdoptedQueues(calcite.game.BlockPos.ChunkPos pos,SavedChunkTicks.Queues queues,long time)throws IOException{
+        active();try{if(timedTerrain==null||time!=residentTick)throw new IOException("adopted terrain owner time differs");timedTerrain.stage(new ChunkPos(pos.x(),pos.z()),queues,time);}
+        catch(IOException|RuntimeException failure){failed=true;throw failure;}
     }
     public boolean residentMode(){return resident;}
     public Set<ChunkPos> residentCenters(){return centers;}
@@ -420,12 +446,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     @Override public synchronized List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException{
         active();var out=new ArrayList<ChunkNbtDocument>();
-        for(var row:physicalRows(region,center,allowed).entrySet())out.add(full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed()));
+        for(var row:physicalRows(region,center,allowed).entrySet())out.add(full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed(),timedTerrain!=null));
         return out;
     }
     @Override public synchronized Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException{
         active();if(!allowed.contains(at))return Optional.empty();byte[] row=physical(region,at);
-        if(row==null)return Optional.empty();var doc=full(row,at,bounds,ticks,emptyFarm,generator.seed());
+        if(row==null)return Optional.empty();var doc=full(row,at,bounds,ticks,emptyFarm,generator.seed(),timedTerrain!=null);
         return Optional.of(new FreshStockLighting.Full(SavedChunkFeed.decodeStock(doc,bounds).packet(),ticks.read(at,doc.tag()),doc));
     }
     @Override public synchronized Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated body,AtomicBoolean permitted)throws IOException{
@@ -436,8 +462,9 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         active();if(!permitted.get())return Optional.empty();
         if(!allowed.contains(at))throw new IOException("managed runtime ticket outside exact owned center");
         var existing=load(at);if(existing.isPresent()){origin.accept(false);return existing;}
+        if(timedTerrain!=null)throw new IOException("adopted managed owner cannot generate missing terrain");
         if(!body.entities().isEmpty()||!body.pois().isEmpty())throw new IOException("managed runtime generation requires unsupported sidecars");
-        var doc=full(body.document().bytes(),at,bounds,ticks,emptyFarm,generator.seed());
+        var doc=full(body.document().bytes(),at,bounds,ticks,emptyFarm,generator.seed(),timedTerrain!=null);
         var compressed=AnvilCompression.DEFLATE.compress(doc.bytes());
         if(compressed.length>900000)throw new IOException("managed runtime terrain exceeds inline owner");
         long time=RescueJournalPlan.terrainTime(at,doc.tag().children());
@@ -462,18 +489,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     @Override public synchronized void close()throws IOException{
         if(closed)return;
         try(rescue){
-            if(!failed&&ordinaryLedger!=null&&localChanged()){
-                // Empty ordinary entity list still owns its explicit native
-                // local clock; the actual first/only checkpoint may be clock-only.
-                String key="dimensions/"+name.replace(':','/');
-                clockImage=WorldTimeFiles.writeSavedData(clockImage,localPayload(),stages->{
-                    if(stages.size()!=1||!stages.getFirst().target().equals(clockImage.path()))throw new IOException("ordinary managed clock target differs");
-                    var clock=Files.readAllBytes(stages.getFirst().temporary());
-                    ordinaryLedger.begin(Map.of(),clock);
-                    rescue.managedOrdinaryCheckpoint(key,Map.of(),clock,residentTick);appended=true;
-                    if(residentWitness!=null)residentWitness.appended();
-                });
-            }
+            if(!failed&&ordinaryLedger!=null)checkpointOrdinary(Map.of());
             if(failed||!lock.isValid()||appended&&!rescue.finishFullSave(lock))throw new IOException("managed runtime journal retained after incomplete drain");
             if(ordinaryLedger!=null)ordinaryLedger.retire();
         }finally{closed=true;release.run();}

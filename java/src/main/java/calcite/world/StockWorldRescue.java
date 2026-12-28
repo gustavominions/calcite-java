@@ -259,8 +259,19 @@ final class StockWorldRescue implements AutoCloseable {
     /** Native ordinary managed entity-storage batch, including exact
      * cleared slots and optional local clock; all records forced together. */
     synchronized void managedOrdinaryCheckpoint(String folder,Map<ChunkPos,byte[]> images,byte[] clock,long savedTick)throws IOException{
-        if(!folder.startsWith("dimensions/")||images.isEmpty()&&clock==null)throw new IOException("invalid ordinary managed checkpoint");
+        managedOrdinaryCheckpoint(folder,images,clock,Map.of(),savedTick);
+    }
+    synchronized void managedOrdinaryCheckpoint(String folder,Map<ChunkPos,byte[]> images,byte[] clock,Map<ChunkPos,TerrainImage> terrain,long savedTick)throws IOException{
+        if(!folder.startsWith("dimensions/")||images.isEmpty()&&clock==null&&terrain.isEmpty())throw new IOException("invalid ordinary managed checkpoint");
         var entries=new ArrayList<RescueJournalRotation.Entry>();
+        for(var row:terrain.entrySet()){
+            var image=row.getValue();if(!row.getKey().equals(image.position())||!new NbtCodec.StringTag("minecraft:full").equals(image.root().children().get("status")))
+                throw new IOException("invalid adopted terrain checkpoint");
+            String key=spatial(folder+"/region",row.getKey());byte[] payload=compressed(image.deflate());
+            long time=RescueJournalPlan.terrainTime(row.getKey(),image.root().children());
+            RescueJournalPlan.validateCheckpointRecord(1,key,payload);
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,time,key,payload),generation,true));
+        }
         for(var image:images.entrySet()){
             String key=spatial(folder+"/entities",image.getKey());
             byte[] payload=image.getValue()==null?new byte[0]:compressed(image.getValue());

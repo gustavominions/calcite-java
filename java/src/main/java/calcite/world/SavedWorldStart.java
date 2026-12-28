@@ -210,6 +210,129 @@ public final class SavedWorldStart implements AutoCloseable {
         return open(path,true,false);
     }
 
+    /**
+     * Separate explicit declared-world startup. The trusted epoch is consumed
+     * first, verified against the exact existing marker under the exclusive
+     * session lock, and bound before exposing pose-capable world ownership.
+     * No stock migrations, first-level writes, rescue/generation or ordinary
+     * player admission are enabled. The original ordinary marker guard is
+     * retained verbatim in every pre-existing open() route.
+     */
+    public static DeclaredStartup openDeclaredForStockPoseStartup(Path path,
+            calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        var claimed=Objects.requireNonNull(epoch).claim();
+        FileChannel channel=null;SavedWorldStart world=null;boolean accepted=false;
+        try{
+            Path root=Objects.requireNonNull(path).toAbsolutePath().normalize();
+            for(Path p=root;p!=null;p=p.getParent())requireDirectory(p,false);
+            OfflineWorldRecovery.requireFinishedCopy(root);
+            var lockPath=root.resolve("session.lock");
+            // A declared restart is a prepared initialized world, not a
+            // new-world or missing-lock bootstrap. No lock file is created
+            // while proving the identity of this epoch.
+            requireRegularLock(lockPath);knownSingleLink(lockPath);
+            channel=FileChannel.open(lockPath,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+            FileLock held;
+            try{held=channel.tryLock();}
+            catch(OverlappingFileLockException conflict){throw new IOException("world session.lock is already held",conflict);}
+            if(held==null)throw new IOException("world session.lock is already held");
+            StorageProviderPin.requireAnvil(root);
+            DeclaredBlockStorage.checkStartupEpoch(root,claimed);
+            WorldMetadataMigration.open(root,true);
+            world=new SavedWorldStart(root,channel,held,true,false,false);
+            var storage=world.bindDeclaredBlockStorage(claimed,true);
+            markExclusiveLock(lockPath,channel,false);
+            var result=new DeclaredStartup(world,storage);accepted=true;return result;
+        }catch(IOException|RuntimeException failed){
+            if(world!=null){
+                try{if(world.declaredBlockStorage!=null)world.declaredBlockStorage.close();world.close();}
+                catch(IOException|RuntimeException close){failed.addSuppressed(close);}
+            }
+            if(channel!=null)try{channel.close();}catch(IOException close){failed.addSuppressed(close);}
+            throw failed;
+        }finally{if(!accepted)claimed.close();}
+    }
+
+    /**
+     * Owns the declared epoch from startup, including explicit local
+     * current-version pose-source reservations. A source is a read-only
+     * checkpoint candidate and cannot publish a player save or admit a
+     * connection. Normal verified gameplay/close receipts remain required
+     * before a future owner may commit a changed pose.
+     */
+    public static final class DeclaredStartup implements AutoCloseable {
+        private final Thread owner=Thread.currentThread();
+        private final SavedWorldStart world;
+        private final DeclaredBlockStorage storage;
+        private final Map<UUID,PoseSource> sources=new HashMap<>();
+        private boolean closed;
+        private DeclaredStartup(SavedWorldStart world,DeclaredBlockStorage storage){this.world=world;this.storage=storage;}
+        private void active()throws IOException{
+            if(Thread.currentThread()!=owner||closed)throw new IOException("declared startup owner retired or foreign");
+            storage.checkStartupOwner();
+        }
+        public DeclaredBlockStorage storage()throws IOException{active();return storage;}
+        public final class PoseSource implements AutoCloseable {
+            private final UUID player;
+            private final calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain;
+            private final SavedPlayerPosition pose;
+            private final DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut;
+            private final PlayerSaveFiles.CheckpointSource before;
+            private final PlayerSaveFiles.PreparedCheckpoint candidate;
+            private boolean released;
+            private PoseSource(UUID player,calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain,
+                    SavedPlayerPosition pose,DeclaredBlockStorage.TicketedColumn.PoseCut terrainCut,
+                    PlayerSaveFiles.CheckpointSource before,PlayerSaveFiles.PreparedCheckpoint candidate){
+                this.player=player;this.terrain=terrain;this.pose=pose;this.terrainCut=terrainCut;this.before=before;this.candidate=candidate;
+            }
+            public UUID player(){return player;}
+            public SavedPlayerPosition pose(){return pose;}
+            /** Same actual held physical terrain plus both exact player file
+             * images, on the explicit early epoch's owner thread. */
+            public void verify()throws IOException{
+                active();if(released||sources.get(player)!=this)throw new IOException("retired declared pose source");
+                terrain.verifySavedPose(storage,pose,terrainCut);world.players.verifyCheckpoint(before);
+            }
+            /** Future normal admission must use the actual verifier-bound ACK,
+             * not an externally constructed Result or a claimed UUID. This
+             * check alone never admits or persists the player. */
+            public void verifyFor(LoginConfigurationSession.VerifiedFinish finish)throws IOException{
+                verify();Objects.requireNonNull(finish);
+                if(!player.equals(finish.preparation().result().profile().id())||!player.equals(finish.result().profile().id())
+                        ||finish.result().forwardedAddress().isPresent())
+                    throw new IOException("declared pose source does not match verified direct peer");
+            }
+            public byte[] unchangedCheckpointCandidate()throws IOException{verify();return candidate.bytes();}
+            @Override public void close(){
+                if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign declared pose owner");
+                if(released)return;
+                if(sources.remove(player)!=this)throw new IllegalStateException("unknown declared pose source");
+                released=true;
+            }
+        }
+        /** Reserve an explicit trusted local existing pose source after its
+         * real typed/stock FULL is owned. No new/old/corrupt player migration,
+         * no unverified general PlayerSession, no save writer. */
+        public PoseSource capturePoseSource(UUID approved,calcite.runtime.TicketedStockWorld.DeclaredTerrain terrain)throws IOException{
+            active();Objects.requireNonNull(approved);Objects.requireNonNull(terrain);
+            if(sources.size()>=32||sources.containsKey(approved))throw new IOException("declared pose source occupied");
+            var capture=world.players.captureCheckpoint(approved);
+            var data=capture.current().orElseThrow(()->new IOException("declared pose source requires an existing current player"));
+            var pose=SavedPlayerPosition.read(data);
+            var terrainCut=terrain.captureSavedPose(storage,pose);
+            var candidate=PlayerSaveFiles.prepareCheckpoint(capture.source(),data);
+            world.players.verifyCheckpoint(capture.source());
+            var result=new PoseSource(approved,terrain,pose,terrainCut,capture.source(),candidate);
+            sources.put(approved,result);return result;
+        }
+        @Override public void close()throws IOException{
+            if(Thread.currentThread()!=owner)throw new IOException("foreign declared startup owner");
+            if(closed)return;
+            if(!sources.isEmpty())throw new IOException("declared pose sources must release before startup owner");
+            storage.close();closed=true;world.close();
+        }
+    }
+
     /** Exclusive stock startup may initialize an unfinished world before admitting players. */
     public static SavedWorldStart openForStockStartup(Path path,Path journal,String journalLevel,long maxBytes)throws IOException {
         return open(path,true,false,false,journal==null?null:new RescueSetup(journal,journalLevel,maxBytes),true);
@@ -1128,20 +1251,27 @@ public final class SavedWorldStart implements AutoCloseable {
      * player or registry admission. This is a physical cold owner, not a live
      * simulation or client-remapping capability. */
     public synchronized DeclaredBlockStorage openDeclaredBlockStorage(calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws IOException{
+        checkDeclaredOwnership(false);
+        var claimed=Objects.requireNonNull(epoch).claim();boolean accepted=false;
+        try{var storage=bindDeclaredBlockStorage(claimed,false);accepted=true;return storage;}
+        finally{if(!accepted){claimed.close();declaredRegistryPresent=DeclaredBlockStorage.markerPresent(root);}}
+    }
+    private void checkDeclaredOwnership(boolean early)throws IOException{
         active();requireUnfencedSave();
-        if(!level.initialized()||lock.isShared()||poseContinuity||editableContinuity||ticketedBootstrap||ordinaryRegistryUsed
+        if(!level.initialized()||lock.isShared()||poseContinuity!=early||editableContinuity||ticketedBootstrap||ordinaryRegistryUsed
                 ||declaredBlockStorage!=null||!stockStorageOpened.isEmpty()||voidFrontier!=null||managedProviderQueue!=null||managedRuntime!=null
                 ||rescue!=null||stockClockSave!=null||!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()
                 ||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
-            throw new IOException("declared-block storage requires the fresh exclusive cold stock world");
+            throw new IOException("declared-block storage requires the fresh exclusive explicit stock world");
+    }
+    private synchronized DeclaredBlockStorage bindDeclaredBlockStorage(calcite.plugin.CalciteV1Registry.BlockLease claimed,
+            boolean early)throws IOException{
+        checkDeclaredOwnership(early);
         var realm=realm(OVERWORLD).orElseThrow(()->new IOException("declared-block storage requires the stock Overworld"));
         if(!realm.type().equals(OVERWORLD))throw new IOException("unsupported declared-block dimension type");
         var region=directory(dimensionPath(OVERWORLD)+"/region",true);
-        var claimed=Objects.requireNonNull(epoch).claim();boolean accepted=false;
-        try{
-            var storage=new DeclaredBlockStorage(this,claimed,root,region,realm.bounds());
-            declaredBlockStorage=storage;declaredRegistryPresent=true;accepted=true;return storage;
-        }finally{if(!accepted){claimed.close();declaredRegistryPresent=DeclaredBlockStorage.markerPresent(root);}}
+        var storage=new DeclaredBlockStorage(this,claimed,root,region,realm.bounds());
+        declaredBlockStorage=storage;declaredRegistryPresent=true;return storage;
     }
     synchronized void checkDeclaredStorage(DeclaredBlockStorage storage)throws IOException{
         active();requireUnfencedSave();
@@ -1390,9 +1520,11 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("private managed runtime requires an idle exclusive stock save");
         boolean end=new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))&&
                 new StringTag("minecraft:end").equals(request.children().get("generator"));
-        boolean pausedOverworld=!resident&&ordinaryCenters==null&&new StringTag("minecraft:overworld").equals(request.children().get("dimension_type"))&&
+        boolean noiseOverworld=new StringTag("minecraft:overworld").equals(request.children().get("dimension_type"))&&
                 new StringTag("minecraft:overworld").equals(request.children().get("generator"));
-        if(!end&&!pausedOverworld)throw new IOException("private managed runtime requires exact stock End or paused noise Overworld");
+        boolean pausedOverworld=!resident&&ordinaryCenters==null&&noiseOverworld;
+        boolean adoptedOverworld=resident&&ordinaryCenters!=null&&noiseOverworld;
+        if(!end&&!pausedOverworld&&!adoptedOverworld)throw new IOException("private managed runtime requires exact stock End or bounded noise Overworld");
         var bundle=pausedOverworld?VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")):null;
         // The actual stock feature owner may produce block entities even
         // without structures. Their raw terrain is preserved in PREGEN;
@@ -1403,10 +1535,15 @@ public final class SavedWorldStart implements AutoCloseable {
                 CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),templates);
         if(flag(prepared.generation().settings().children().get("generate_structures"),true))
             throw new IOException("private managed runtime requires structure-free owner");
+        if(adoptedOverworld){
+            var rules=stockGameRules();var weather=prepared.weather().orElseThrow(()->new IOException("adopted Overworld weather source absent"));
+            if(rules.value("random_tick_speed")!=0||rules.flag("advance_weather")||rules.flag("mob_griefing")||rules.flag("mob_drops")||prepared.spawning()||weather.raining()||weather.thundering())
+                throw new IOException("adopted passive Overworld requires frozen clear weather, random ticks off and native spawn/grief/drop off");
+        }
         var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
         return managedRuntime;
     }
 

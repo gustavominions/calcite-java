@@ -14,6 +14,8 @@ public record StockFarmSpawn(String variant,String sound,int color,boolean baby,
             "minecraft:pig",List.of("minecraft:big","minecraft:classic","minecraft:mini"),
             "minecraft:chicken",List.of("minecraft:classic","minecraft:picky"));
     private static final int[][] COLORS={{15,7,8,12,0},{7,8,0,15,12},{8,7,0,12,15}};
+    /** Plain command finalizeSpawn shares these exact ordinary farm constructors. */
+    public static final Set<String> PLAIN_SUMMON=Set.of("minecraft:cow","minecraft:pig","minecraft:sheep","minecraft:chicken","minecraft:mooshroom");
     public static StockFarmSpawn draw(String type,String biome,int groupSize,RandomGenerator random){
         boolean warm=WARM.contains(biome),cold=COLD.contains(biome);
         String variant=null,sound=null;int color=0;

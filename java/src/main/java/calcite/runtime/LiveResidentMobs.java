@@ -546,6 +546,12 @@ final class LiveResidentMobs {
         if(uuid==null||id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("invalid spawned mob identity");
         return new NaturalMob(id,uuid,name,birth);
     }
+    /** Native plain summon: constructor UUID/body draws from an exact reserved seed,
+     * then load_empty resets pose yaw to zero. Never substitute the natural-spawn yaw roll. */
+    NaturalMob summonConstructor(String name,int id,long seed)throws IOException{
+        var random=new WorldgenRandom.Legacy(seed);
+        return checkedIdentity(name,id,ResidentBodyRandom.uuid(random),ResidentBodyRandom.afterUuid(name,random.snapshot()));
+    }
     boolean chickenNear(Vec3 p){
         var near=new Aabb(p.x()-.49F/2-5,p.y()-3,p.z()-.49F/2-5,p.x()+.49F/2+5,p.y()+.98F+3,p.z()+.49F/2+5);
         for(var mob:mobs.values())if(mob.name.equals("minecraft:chicken")&&near.intersects(mob.box()))return true;
@@ -1195,7 +1201,8 @@ final class LiveResidentMobs {
             if(!m.noAi()){
                 if(m.noAction<Integer.MAX_VALUE)m.noAction++;
                 boolean stationary=stationaryAlertObserver(m,owner);
-                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary);
+                boolean movingAlert=m.externallyAlerted&&ordinaryMovingAlertObserver(m,owner);
+                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary,movingAlert);
                 if(m.growth!=null){
                     if(m.panicTicks>0){pursuing=panicMovement(m);if(runsOrdinaryGoals(m))m.tempt.stop();}
                     else{
@@ -2460,7 +2467,33 @@ final class LiveResidentMobs {
         for(var player:nearbyPlayers.values())if(shell.intersects(player.box()))return false;
         return true;
     }
-    private boolean pursue(Mob mob,boolean stationary)throws IOException{
+    /** Native alertOther assigns setTarget, not an active TargetGoal.
+     * Ordinary walking zombies with their native movement speed can keep
+     * that living target beyond personal follow_range. Do not admit the
+     * independently unsupported custom movement-speed or rider owner. */
+    private boolean ordinaryMovingAlertObserver(Mob m,LiveItemEntities owner){
+        if(owner==null||!m.name.equals("minecraft:zombie")||m.baby()||m.wards!=null||!m.equipment.isEmpty()
+                ||m.home!=null||m.impulse!=null||m.fireTicks!=0||!players.isEmpty()
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||!world.residentSearchAccessible(m.column()))return false;
+        var f=m.original.children();
+        if(!plainLifecycle(f)||f.containsKey("active_effects")||f.containsKey("equipment")||f.containsKey("ArmorItems")
+                ||f.containsKey("HandItems")||f.containsKey("RootVehicle")||f.containsKey("Scale")||f.containsKey("scale")
+                ||f.containsKey("Pose")||f.containsKey("NoPhysics")||f.containsKey("FallFlying")||f.containsKey("SleepingX")
+                ||EntityNumbers.byteOr(f.get("IsChickenJockey"),0)!=0)return false;
+        // The only additional attribute this exact source owner needs is
+        // a plain follow range; speed stays the existing stock controller.
+        if(f.containsKey("attributes")){
+            if(!(f.get("attributes") instanceof ListTag attrs)||attrs.elements().size()!=1
+                    ||!(attrs.elements().getFirst() instanceof CompoundTag attr)
+                    ||!attr.children().keySet().equals(Set.of("id","base"))
+                    ||!new StringTag("minecraft:follow_range").equals(attr.children().get("id"))
+                    ||!Double.isFinite(ResidentAttributes.plainBase(f,"minecraft:follow_range",Double.NaN,0,2048)))return false;
+        }
+        var zero=new Vec3(0,0,0);
+        return m.ground&&m.fallDistance==0&&owner.simpleCarryResidents(m.box(),zero)
+                &&world.simpleDryFloor(m.pos,m.width(),m.height(),zero,true)!=null;
+    }
+    private boolean pursue(Mob mob,boolean stationary,boolean movingAlert)throws IOException{
         teams.refresh();
         if(mob.attackDelay>0)mob.attackDelay--;
         int tick=mob.age+1;
@@ -2483,7 +2516,13 @@ final class LiveResidentMobs {
                 else if(++mob.unseen>(mob.retaliating?150:nearest?30:60))target=null;
             }
         }
-        if(resident!=null&&!holdExternal&&(!mob.retaliating||full)){
+        boolean assigned=resident!=null&&movingAlert&&mob.externallyAlerted&&!mob.retaliating&&!mob.nearestPlayerGoal;
+        if(assigned){
+            // target_in resolves the current living Follower. An alert
+            // recipient has no Targeting continuation to expire this ID
+            // by its personal range or unseen memory.
+            if(!mayTarget(mob,mob.target,null)){resident=null;assigned=false;}
+        }else if(resident!=null&&!holdExternal&&(!mob.retaliating||full)){
             if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
             else if(canSee(mob,resident))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
@@ -2503,7 +2542,7 @@ final class LiveResidentMobs {
             if(attackerPosition!=null&&(attacker==null||attacker.entity()!=mob.id)&&stamp!=mob.retaliationStamp&&(residentAttacker!=null||!universalAnger.getAsBoolean())
                     &&mayTarget(mob,mob.lastLivingAttacker,attacker)
                     &&(mob.home==null||mob.home.contains(attackerPosition))){
-                retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;holdExternal=false;mob.retaliating=true;mob.retaliationStamp=stamp;
+                retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;holdExternal=false;assigned=false;mob.retaliating=true;mob.retaliationStamp=stamp;
                 mob.alert=mob.target;mob.alertAt=mob.pos;
             }
         }
@@ -2545,6 +2584,18 @@ final class LiveResidentMobs {
                     mob.pendingResidentAttack=new ResidentAttack(resident.id,mob.pos,mob.attackDamage);
                 }
                 return true;
+            }
+            if(assigned){
+                // MeleeAttackGoal, unlike a TargetGoal, keeps the target
+                // on a failed path and does not repath toward an unseen one.
+                // Restrict new paths to the source's max follow/required
+                // search range and Java's existing held 32-block evaluator.
+                double limit=Math.min(32,Math.max(16,mob.followRange));
+                if(!canSee(mob,resident)||distanceSquared(mob.pos,resident.pos)>limit*limit){
+                    if(mob.path.isEmpty())mob.dx=mob.dz=0;
+                    else steerPath(mob,resident.pos,.115,false);
+                    return true;
+                }
             }
             navigate(mob,resident.pos,mob.zombieBaby?.115*1.5:.115);
             return true;

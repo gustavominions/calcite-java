@@ -21,7 +21,13 @@ public final class LocalStockMenu extends StockMenuContents {
     /** Existing owner-confined retirement binding shared by the trusted SPI and guest adapter. */
     @FunctionalInterface public interface Close {boolean close()throws IOException;}
     @FunctionalInterface public interface Lease {void release();}
-    public interface HeldOwner extends java.util.function.BooleanSupplier {Lease hold(LocalStockMenu exact,Close close)throws IOException;default boolean synchronous(){return false;}}
+    public interface HeldOwner extends java.util.function.BooleanSupplier {
+        Lease hold(LocalStockMenu exact,Close close)throws IOException;
+        default boolean synchronous(){return false;}
+        default boolean admit(LocalStockMenu exact){return true;}
+        default boolean replaces(LocalStockMenu prior){return false;}
+        default Optional<LocalStockMenu> replacement(LocalStockMenu exact){return Optional.empty();}
+    }
     public enum Phase { OPENED, CLICK, CLOSED, REJECTED }
     /** The callback receives the committed read-only view, not a live inventory handle. */
     public record Event(Phase phase,long revision,List<Stack> top,List<Stack> visible,Stack carried,
@@ -71,10 +77,11 @@ public final class LocalStockMenu extends StockMenuContents {
         if(entry<=0||title==null||title.length()>256)throw new IllegalArgumentException("invalid local menu receipt or title");
         this.title=title;
         var initial=copy(slots);int size=initial.size();
-        if(size!=5&&(size<9||size>54||size%9!=0))throw new IllegalArgumentException("only hopper and generic rows");
+        if(size==3){if(!memoryOwned||(put|take)!=0)throw new IllegalArgumentException("anvil is a read-only guest button view");}
+        else if(size!=5&&(size<9||size>54||size%9!=0))throw new IllegalArgumentException("only hopper and generic rows");
         if((put>>>size)!=0||(take>>>size)!=0)throw new IllegalArgumentException("invalid interactive masks");
         validate(initial);
-        kind=size==5?16:size/9-1;this.put=put;this.take=take;image=initial;
+        kind=size==3?9:size==5?16:size/9-1;this.put=put;this.take=take;image=initial;
     }
     private static void validate(List<Stack> initial)throws ProtocolException {
         for(var s:initial)if(s!=null){
@@ -96,7 +103,7 @@ public final class LocalStockMenu extends StockMenuContents {
     public synchronized boolean edit(long expected,List<Stack> slots,String newTitle)throws ProtocolException{
         if(!onMemoryOwner()||!sameOwner()||expected!=revision||pending!=null||slots.size()!=size())return false;
         if(newTitle!=null){
-            if(size()==5||newTitle.length()>256)return false;
+            if(size()<9||newTitle.length()>256)return false;
             PlayContainerPackets.writeOpenScreen(new PlayContainerPackets.OpenScreen(1,kind,
                     new PlayContainerPackets.LiteralTitle(newTitle)));
         }
@@ -110,6 +117,10 @@ public final class LocalStockMenu extends StockMenuContents {
     /** Only the already admitted owner can withdraw its exact unapplied batch. */
     public synchronized void cancelQueued(long expected){if(onMemoryOwner()&&pending!=null&&pending.revision()==expected)pending=null;}
     boolean synchronous(){return ownerLive instanceof HeldOwner held&&held.synchronous();}
+    boolean replaces(LocalStockMenu prior){return memoryOwned&&prior.memoryOwned&&onMemoryOwner()&&prior.onMemoryOwner()
+            &&ownerLive instanceof HeldOwner held&&held.replaces(prior);}
+    Optional<LocalStockMenu> replacement(){return memoryOwned&&onMemoryOwner()&&ownerLive instanceof HeldOwner held?
+            held.replacement(this):Optional.empty();}
     synchronized Change takeChange(){
         var next=pending;pending=null;return next!=null&&sameOwner()&&next.revision()==revision?next:null;
     }
@@ -135,6 +146,7 @@ public final class LocalStockMenu extends StockMenuContents {
         if(!onMemoryOwner()||used||closed||!ownerLive.getAsBoolean()||!player.equals(id)||entry!=incarnation)return false;
         // No new guest authority: only the receipt of the already loaded SPI instance can
         // hold this real window until its own owner closes it before retiring that instance.
+        if(memoryOwned&&ownerLive instanceof HeldOwner held&&!held.admit(this))return false;
         if(interactive())try{
             if(ownerLive instanceof calcite.plugin.PluginHost.LocalOwnerReceipt receipt){var lease=receipt.holdMenu(this,close);retirement=lease::close;}
             else if(ownerLive instanceof HeldOwner receipt)retirement=receipt.hold(this,close::close);

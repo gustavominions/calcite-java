@@ -2,6 +2,8 @@ package calcite.plugin;
 
 import calcite.world.*;
 import calcite.runtime.TicketedStockWorld;
+import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.SavedPlayerPosition;
 import calcite.game.BlockPos;
 import calcite.wire.*;
 import java.net.*;
@@ -88,6 +90,7 @@ public final class DeclaredBlockStorageEpochTest {
             runtime.freezeTrustedBlockDescriptors();named=snapshot.facts().registry().names().encode(base);
             try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch())){
                 storage.replace(storage.readCell(namedCenter.x(),namedCenter.y(),namedCenter.z()),named);
+                storage.replace(storage.readCell(1,79,1),named); // actual pose support
                 storage.replace(storage.readCell(namedEast.x(),namedEast.y(),namedEast.z()),named);
             }
         }
@@ -144,12 +147,37 @@ public final class DeclaredBlockStorageEpochTest {
                 }
             }
         }
+        // Existing physical player primary+backup, not a fabricated
+        // authenticated Result and not an ordinary startup migration.
+        var player=new UUID(1743,77);long hi=player.getMostSignificantBits(),lo=player.getLeastSignificantBits();
+        var baseData=new CompoundTag(Map.of("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}),
+                "Health",new FloatTag(18),"Inventory",new ListTag(10,List.of(new CompoundTag(Map.of(
+                        "Slot",new ByteTag((byte)2),"id",new StringTag("minecraft:stone"),"count",new IntTag(7)))))));
+        var storedPlayer=PlayerSaveFiles.withPose(baseData,"minecraft:overworld",new SavedPlayerPosition.Position(1.5,80,1.5),
+                new SavedPlayerPosition.Rotation(30,12));
+        var files=new PlayerSaveFiles(world.resolve("players/data"),java.time.Clock.systemUTC());
+        files.save(player,storedPlayer);files.save(player,storedPlayer);
+        var primary=world.resolve("players/data/"+player+".dat");var backup=world.resolve("players/data/"+player+".dat_old");
+        byte[] priorPlayer=Files.readAllBytes(primary),priorBackup=Files.readAllBytes(backup);
+        byte[] priorLevel=Files.readAllBytes(world.resolve("level.dat")),priorLock=Files.readAllBytes(world.resolve("session.lock"));
+        byte[] priorMarker=Files.readAllBytes(world.resolve("calcite-java-declared-block-epoch.txt"));
+        try(var wrong=host(temp.resolve("multi-wrong-startup"))){
+            wrong.load(candidate("alpha","registries"));
+            wrong.stageTrustedBlockDescriptors("alpha",List.of(marble(true),slate()),false,false);wrong.freezeTrustedBlockDescriptors();
+            refuses(()->{try(var ignored=SavedWorldStart.openDeclaredForStockPoseStartup(world,wrong.trustedBlockEpoch())){}},
+                    "same numbering changed descriptor before declared pose startup");
+        }
+        check(Arrays.equals(priorLevel,Files.readAllBytes(world.resolve("level.dat")))&&
+                Arrays.equals(priorLock,Files.readAllBytes(world.resolve("session.lock")))&&
+                Arrays.equals(priorMarker,Files.readAllBytes(world.resolve("calcite-java-declared-block-epoch.txt")))&&
+                Arrays.equals(priorPlayer,Files.readAllBytes(primary))&&Arrays.equals(priorBackup,Files.readAllBytes(backup)),
+                "mismatched early epoch modified physical startup/player state");
         try(var runtime=host(temp.resolve("multi-plugins3"))){
             runtime.load(candidate("alpha","registries"));
             var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);
             runtime.freezeTrustedBlockDescriptors();
-            try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch());
-                    var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER,2)){
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
                 long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
                 while(!live.poll()){
                     if(System.nanoTime()>deadline)throw new AssertionError("cold multi FULL not published");
@@ -161,9 +189,42 @@ public final class DeclaredBlockStorageEpochTest {
                     check(Arrays.equals(afterPhysical.get(at),raw(region,at)),"cold multi FULL rewrote named physical body "+at);
                     mappedPacketEquals(live.stockPacket(at),beforePackets.get(at));
                 }
+                eq(live.typedState(new BlockPos(1,79,1)),base);
+                try(var pose=startup.capturePoseSource(player,live)){
+                    eq(pose.player(),player);eq(pose.pose().position().orElseThrow(),new SavedPlayerPosition.Position(1.5,80,1.5));
+                    pose.verify();
+                    var decoded=NbtCodec.readCompressedNamed(new java.io.ByteArrayInputStream(pose.unchangedCheckpointCandidate()),NbtCodec.DEFAULT_LIMITS);
+                    eq(decoded.tag(),storedPlayer);
+                    refuses(()->startup.capturePoseSource(player,live),"duplicate local declared pose source");
+                    refuses(()->startup.capturePoseSource(new UUID(1743,78),live),"missing existing declared pose primary");
+                    // Distinct stale primary/backup identity, a fixture-only
+                    // outside write while the exact source is reserved.
+                    var oldTime=Files.getLastModifiedTime(backup);
+                    Files.write(backup,new byte[]{1,2,3});
+                    try{refuses(pose::verify,"stale physical backup image");}
+                    finally{Files.write(backup,priorBackup);Files.setLastModifiedTime(backup,oldTime);}
+                    pose.verify();
+                    var support=live.readCell(new BlockPos(1,79,1));
+                    var other=snapshot.facts().registry().names().encode(base+3);
+                    var changed=live.replace(support,other);
+                    refuses(pose::verify,"typed pose FULL receipt replaced despite identical stock support");
+                    live.replace(changed,named);
+                    refuses(pose::verify,"typed pose FULL receipt ABA");
+                }
+                try(var pose=startup.capturePoseSource(player,live)){
+                    pose.verify();
+                    runtime.revoke("alpha",CalciteV1Catalog.CAPABILITIES.get("registries"));
+                    refuses(pose::verify,"revoked early declared pose source");
+                    refuses(startup::storage,"revoked declared startup storage");
+                }
             }
         }
-        System.out.println("25 actual declared FULL/halo columns, native live relight, two ordinary adjacent edits and named-state preservation across independent cold ticketed reopen");
+        check(Arrays.equals(priorLevel,Files.readAllBytes(world.resolve("level.dat")))&&
+                Arrays.equals(priorLock,Files.readAllBytes(world.resolve("session.lock")))&&
+                Arrays.equals(priorMarker,Files.readAllBytes(world.resolve("calcite-java-declared-block-epoch.txt")))&&
+                Arrays.equals(priorPlayer,Files.readAllBytes(primary))&&Arrays.equals(priorBackup,Files.readAllBytes(backup)),
+                "early declared pose prerequisite rewrote world/player files");
+        System.out.println("25 actual declared FULL/halo, two ordinary edits, exact cold typed reopen; early frozen epoch + physical primary/backup pose-source receipt, current NBT candidate without player admission or write");
     }
 
     public static void main(String[] args)throws Exception{

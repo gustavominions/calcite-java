@@ -6,6 +6,7 @@ import calcite.plugin.wasm.ChicoryEndpoint;
 import calcite.runtime.*;
 import calcite.wire.*;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks.Stack;
 import java.net.*;
 import java.nio.file.*;
 import java.time.*;
@@ -43,11 +44,11 @@ public final class ChicoryVirtualMenuTcpFixture {
                 System.setErr(capture);try{exercise(root,assets,tmp.resolve("plugin-data"),approved);}finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
             }
             var logged=logs.toString(java.nio.charset.StandardCharsets.UTF_8);
-            check(logged.lines().filter(l->l.equals("plugin menus [2] menu-closed")).count()==2,"both guest final top assertions and close notifications");
-            for(String result:List.of("drop-cancelled","drop-edited","drop-closed"))check(logged.lines().filter(l->l.equals("plugin menus [2] "+result)).count()==1,"exact native veto "+result);
+            check(logged.lines().filter(l->l.equals("plugin menus [2] menu-closed")).count()==3,"three interactive guest final top assertions and close notifications");
+            for(String result:List.of("drop-cancelled","drop-edited","drop-closed","anvil-closed"))check(logged.lines().filter(l->l.equals("plugin menus [2] "+result)).count()==1,"exact native veto "+result);
             var inv=(ListTag)saves.load(A.id()).orElseThrow().data().children().get("Inventory");
             check(inv!=null&&inv.elements().size()==1,"one cold player slot after guest close");
-            check(StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(stack(3)),"guest close carries three remaining items into physical player");
+            check(StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(stack(7)),"old replacement returned four additional cursor items before new anvil");
             var other=(ListTag)saves.load(B.id()).orElseThrow().data().children().get("Inventory");
             check(other!=null&&other.elements().size()==1&&StockItemData.fromSavedPlay((CompoundTag)other.elements().getFirst()).stack().equals(stack(3)),"other peer retained exact three carried items; stale click after closure did not deposit");
             var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));int dropped=0;
@@ -57,9 +58,9 @@ public final class ChicoryVirtualMenuTcpFixture {
                         check(calcite.game.DroppedItem.read(row,saved).thrower().equals(B.id()),"physical top thrower remains exact guest's player");}
                 }
             }
-            check(dropped==6,"guest top world items exact: eight A + sixteen B = twelve final top + six cold player + six physical world: "+dropped);
+            check(dropped==6,"guest top world items exact: 32 opened items = 16 final menu items + 10 cold player + 6 physical world: "+dropped);
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 3, six physical guest-top drops, twelve guest-asserted final top items = 24; three event16 veto routes no drop/no click");
+        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player stacks 7 and 3, six physical guest-top drops, sixteen guest-asserted final display items = 32; three event16 veto routes no drop/no click; same-player replacement closes old before read-only anvil opens");
     }
     static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
@@ -128,6 +129,32 @@ public final class ChicoryVirtualMenuTcpFixture {
                 var closeDrop=new PlayContainerPackets.Header(screen.id,screen.state,(short)2,(byte)0,4);
                 c.send(PlayContainerPackets.writeClick(closeDrop,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
                 waitClose(c,screen);
+                // A new tracked chest is opened, then a read-only guest anvil replaces that
+                // exact same owner's current screen while the player carries four items.
+                int old=screen.id;c.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
+                screen.waitFor(c,()->screen.id!=old&&screen.slots!=null);
+                check(screen.slots.get(0).equals(stack(7))&&screen.slots.get(44).equals(stack(3)),"second physical chest and retained prior player stock");
+                screen.click(c,screen.state,0,1,0,3,0,4,3);
+                int chest=screen.id;c.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
+                int anvil=0;boolean oldClosed=false;PlayContainerPackets.ContentUpdate<Stack> contents=null;
+                for(int i=0;i<4096&&contents==null;i++){
+                    var p=c.read();String kind=name(p);
+                    if(kind.equals("container_close"))oldClosed=true;
+                    else if(kind.equals("open_screen")){
+                        var open=PlayContainerPackets.readOpenScreen(p);check(oldClosed&&open.menu()==9&&open.container()!=chest,"actual old close before replacement anvil open");anvil=open.container();
+                    }else if(kind.equals("container_set_content")&&anvil>0){var update=PlayContainerPackets.readContent(p,codec.stockMapCodec());if(update.container()==anvil)contents=update;}
+                    else if(kind.equals("chunk_batch_finished"))c.send(PlayWorldPackets.writeBatchAcknowledged(64));
+                }
+                check(contents!=null&&contents.slots().size()==39&&contents.cursor()==null&&contents.slots().get(0).equals(stack(1)),"actual read-only anvil opened, old cursor returned");
+                check(contents.slots().subList(3,39).stream().filter(Objects::nonNull).mapToInt(Stack::count).sum()==7,"old cursor merged into actual player stock");
+                var click=new PlayContainerPackets.Header(anvil,contents.state(),(short)0,(byte)0,0);
+                c.send(PlayContainerPackets.writeClick(click,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
+                PlayContainerPackets.ContentUpdate<Stack> corrected=null;
+                for(int i=0;i<4096&&corrected==null;i++){var p=c.read();String kind=name(p);if(kind.equals("container_set_content")){var update=PlayContainerPackets.readContent(p,codec.stockMapCodec());if(update.container()==anvil&&update.state()!=contents.state())corrected=update;}else if(kind.equals("chunk_batch_finished"))c.send(PlayWorldPackets.writeBatchAcknowledged(64));}
+                check(corrected!=null&&corrected.slots().equals(contents.slots())&&corrected.cursor()==null,"read-only anvil button cannot move any stock");
+                c.send(PlayContainerPackets.writeClose(anvil));boolean playerRepair=false;
+                for(int i=0;i<4096&&!playerRepair;i++){var p=c.read();String kind=name(p);if(kind.equals("container_set_content"))playerRepair=PlayContainerPackets.readContent(p,codec.stockMapCodec()).container()==0;else if(kind.equals("chunk_batch_finished"))c.send(PlayWorldPackets.writeBatchAcknowledged(64));}
+                check(playerRepair,"client closed read-only replacement, exact player repair");
                 socket.shutdownOutput();other.shutdownOutput();stop.set(true);while(c.next()!=null){}while(d.next()!=null){}
             }catch(Exception|AssertionError e){stop.set(true);try{var r=drive.get(25,TimeUnit.SECONDS);e.addSuppressed(new IllegalStateException("server exits "+r.exits()));}catch(Exception x){e.addSuppressed(x);}throw e;}finally{stop.set(true);}
             var r=drive.get(30,TimeUnit.SECONDS);check(r.exits().size()==2&&r.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"clean saves "+r.exits());

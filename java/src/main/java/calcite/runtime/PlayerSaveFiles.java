@@ -239,6 +239,17 @@ public final class PlayerSaveFiles {
         return new CheckpointCapture(new CheckpointSource(folder,player,current.digest(),fingerprint(older),named.name()),Optional.of(data));
     }
 
+    /** Read-only revalidation of both exact physical checkpoint before-images.
+     * This conveys no write permission and is independent of the caller's
+     * higher-level verified player/terrain reservation. */
+    public synchronized void verifyCheckpoint(CheckpointSource source)throws IOException{
+        Objects.requireNonNull(source);
+        if(!folder.equals(source.folder))throw new IOException("checkpoint belongs to another player data folder");
+        requireCheckpointDirectory(false);
+        checkCheckpointSource(source,checkpointImage(file(source.player,".dat")),
+                checkpointImage(file(source.player,".dat_old")));
+    }
+
     /** A pure encode from the authoritative owner's immutable snapshot. */
     public static PreparedCheckpoint prepareCheckpoint(CheckpointSource source,CompoundTag data)throws IOException{
         Objects.requireNonNull(source);

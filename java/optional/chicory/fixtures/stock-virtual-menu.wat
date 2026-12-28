@@ -38,6 +38,9 @@
   (data (i32.const 1104) "\64\72\6f\70\2d\63\61\6e\63\65\6c\6c\65\64")
   (data (i32.const 1120) "\64\72\6f\70\2d\65\64\69\74\65\64")
   (data (i32.const 1136) "\64\72\6f\70\2d\63\6c\6f\73\65\64")
+  (data (i32.const 1152) "minecraft:anvil")
+  (data (i32.const 1184) "\0a\08\00\02id\00\0fminecraft:stone\03\00\05count\00\00\00\01\00")
+  (data (i32.const 1232) "anvil-closed")
   (func (export "calcite_v1_plugin_abi") (result i32) (i32.const 65561))
   (func $ok (param $status i32) local.get $status i32.const 0 i32.ne if unreachable end)
   (func (export "calcite_v1_on_load") (param $ctx i64) (result i32)
@@ -73,7 +76,31 @@
     local.get $ctx i32.const 4096 local.get $length call $input local.get $length i32.ne if unreachable end
     local.get $length i32.const 4096 i32.add local.set $end
     local.get $target i64.const 11 i64.eq if
-      global.get $opened if i32.const 0 return end
+      global.get $opened if
+        i32.const 128 i32.const 6 local.get $end call $field call $long local.set $player
+        global.get $opened i32.const 1 i32.eq if
+          local.get $ctx i32.const 12 i32.const 0 i32.const 21 i32.const 512 call $resolve call $ok
+          local.get $ctx local.get $player i32.const 512 i64.load i32.const 32 i32.const 8 i32.const 520 call $open call $ok
+          i32.const 520 i64.load local.set $inv
+          local.get $ctx local.get $inv i64.const 79 i32.const 528 call $track call $ok
+          local.get $ctx local.get $inv i64.const 0 i64.const 1 call $masks call $ok
+          local.get $ctx local.get $inv i32.const 0 i32.const 72 i32.const 36 call $set call $ok
+          i32.const 2 global.set $opened
+          local.get $ctx i32.const 1 call $cancel return
+        end
+        global.get $opened i32.const 2 i32.eq if
+          local.get $ctx i32.const 12 i32.const 1152 i32.const 15 i32.const 512 call $resolve call $ok
+          local.get $ctx local.get $player i32.const 512 i64.load i32.const 32 i32.const 8 i32.const 520 call $open call $ok
+          i32.const 520 i64.load local.set $inv
+          local.get $ctx local.get $inv i64.const 1 i64.const 1 call $masks i32.const -12 i32.ne if unreachable end
+          local.get $ctx local.get $inv i64.const 80 i32.const 528 call $track call $ok
+          local.get $ctx local.get $inv i64.const 1 i64.const 1 call $masks i32.const -4 i32.ne if unreachable end
+          local.get $ctx local.get $inv i32.const 0 i32.const 1184 i32.const 36 call $set call $ok
+          i32.const 3 global.set $opened
+          local.get $ctx i32.const 1 call $cancel return
+        end
+        i32.const 0 return
+      end
       i32.const 128 i32.const 6 local.get $end call $field call $long local.set $player
       local.get $ctx i32.const 12 i32.const 0 i32.const 21 i32.const 512 call $resolve call $ok
       local.get $ctx local.get $player i32.const 512 i64.load i32.const 32 i32.const 8 i32.const 520 call $open call $ok
@@ -123,6 +150,12 @@
     local.get $phase i32.eqz if local.get $ctx i32.const 2 i32.const 192 i32.const 11 call $log return end
     local.get $phase i32.const 1 i32.eq if
       i32.const 160 i32.const 9 local.get $end call $field call $long local.set $inv
+      i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 80 i64.eq if
+        local.get $ctx local.get $inv call $size i32.const 39 i32.ne if unreachable end
+        local.get $ctx local.get $inv i32.const 0 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end
+        i32.const 612 i32.load8_u i32.const 1 i32.ne if unreachable end
+        i32.const 0 return
+      end
       local.get $ctx local.get $inv call $size i32.const 45 i32.ne if unreachable end
       local.get $ctx local.get $inv i32.const 0 i32.const 600 i32.const 100 call $get i32.const 0 i32.le_s if unreachable end
       local.get $ctx local.get $inv i32.const 0 i32.const 0 i32.const 0 call $set i32.const -10 i32.ne if unreachable end
@@ -133,6 +166,7 @@
           local.get $phase i32.const 4 i32.eq local.get $phase i32.const 5 i32.eq i32.or if unreachable end
         else local.get $phase i32.const 2 i32.eq if unreachable end end
       end
+      i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 79 i64.eq if i32.const 0 return end
       ;; B's handled bad write poisons its entire attempted edit, not its prior top.
       i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 78 i64.eq if
         local.get $ctx global.get $bhandle call $size i32.const -3 i32.ne if unreachable end
@@ -154,11 +188,17 @@
       i32.const 0 return
     end
     local.get $phase i32.const 2 i32.eq if
+      i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 80 i64.eq if
+        local.get $ctx i32.const 2 i32.const 1232 i32.const 12 call $log return
+      end
       i32.const 160 i32.const 9 local.get $end call $field call $long local.set $inv
       local.get $ctx local.get $inv call $size i32.const 9 i32.ne if unreachable end
       ;; Final plugin-owned top is the post-transaction source, not the sent prediction.
       local.get $ctx local.get $inv i32.const 0 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end
       i32.const 612 i32.load8_u i32.const 3 i32.ne if unreachable end
+      i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 79 i64.eq if
+        local.get $ctx i32.const 2 i32.const 208 i32.const 11 call $log return
+      end
       i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 78 i64.eq if
         local.get $ctx local.get $inv i32.const 2 i32.const 600 i32.const 100 call $get i32.const 0 i32.ne if unreachable end
         local.get $ctx local.get $inv i32.const 3 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end

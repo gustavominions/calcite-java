@@ -13,7 +13,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * images before its shared rescue append. An old or invented journal is
  * not an authority over the current physical rows. */
 final class ManagedOrdinaryLedger {
-    private final Path current,pending,entities,clock;
+    private final Path current,pending,entities,clock,region;
     private final ChunkPos center;
     private final Set<ChunkPos> allowed;
     private final Set<String> labels;
@@ -22,10 +22,12 @@ final class ManagedOrdinaryLedger {
     private Intent intent;
     private boolean begun;
     private final boolean borderMode;
+    private final int minY,maxY;
     private static final Set<String> HOSTILES=Set.of("minecraft:zombie","minecraft:blaze","minecraft:slime");
     private static final Set<String> HOSTILE_FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","Health","NoAI","NoGravity","Invulnerable","PersistenceRequired","OnGround","Silent","LeftHanded","IsBaby","Fire","HurtTime","DeathTime","fall_distance","current_impulse_context_reset_grace_time");
     private static final Set<String> ANIMALS=Set.of("minecraft:cow","minecraft:pig","minecraft:sheep","minecraft:mooshroom","minecraft:chicken");
     static String label(ChunkPos at){return at.x()+","+at.z();}
+    static String terrainLabel(ChunkPos at){return "terrain:"+label(at);}
     static String digest(byte[] raw){return raw==null?"-":SavedWorldWritePlan.digest(raw);}
     private static byte[] ascii(String s){return s.getBytes(StandardCharsets.US_ASCII);}
     private static String text(byte[] raw){return new String(raw,StandardCharsets.US_ASCII);}
@@ -70,7 +72,7 @@ final class ManagedOrdinaryLedger {
      * position, velocity, merge/delete and already-owned isolated stock goals may change.
      * No riders, player ownership, hostile attacks, breeding or block edits. */
     record Families(boolean hostiles,boolean slime){}
-    private static Families validateRoster(Map<ChunkPos,byte[]> images)throws IOException{
+    private Families validateRoster(Map<ChunkPos,byte[]> images)throws IOException{
         var uuids=new HashSet<String>();int count=0,mobs=0,slimes=0;boolean hostiles=false;
         for(var entry:images.entrySet()){
             var bodies=rows(entry.getKey(),entry.getValue());
@@ -82,7 +84,7 @@ final class ManagedOrdinaryLedger {
                     throw new IOException("unsupported or duplicate ordinary managed resident");
                 if(!(f.get("Pos") instanceof ListTag pos))throw new IOException("ordinary resident missing position");
                 double x=coordinate(pos,0),y=coordinate(pos,1),z=coordinate(pos,2);
-                if(!ChunkPos.containing(x,z).equals(entry.getKey())||y<0||y>=256)
+                if(!ChunkPos.containing(x,z).equals(entry.getKey())||y<minY||y>=maxY)
                     throw new IOException("ordinary resident outside its owned column");
                 if(f.get("Motion") instanceof ListTag motion){
                     for(int i=0;i<3;i++)if(Math.abs(coordinate(motion,i))>4)throw new IOException("ordinary resident velocity outside bounded cut");
@@ -98,6 +100,7 @@ final class ManagedOrdinaryLedger {
                     if(number(f.get("Value"),0)<=0||number(f.get("Count"),1)<=0||number(f.get("Age"),0)>=6000)
                         throw new IOException("invalid ordinary orb");
                 }else if(HOSTILES.contains(kind)){
+                    if(region!=null)throw new IOException("adopted Overworld requires existing passive resident bodies");
                     mobs++;hostiles=true;
                     if(kind.equals("minecraft:slime")){
                         slimes++;
@@ -121,9 +124,9 @@ final class ManagedOrdinaryLedger {
         if(slimes>0&&(slimes!=1||mobs!=1||count!=1))throw new IOException("managed stock cube requires isolated resident owner");
         return new Families(hostiles,slimes!=0);
     }
-    static ManagedOrdinaryLedger open(Path receipt,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean known,boolean borderMode)throws IOException{
+    static ManagedOrdinaryLedger open(Path receipt,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean known,boolean borderMode,Path region)throws IOException{
         Path current=receipt.resolveSibling(receipt.getFileName()+".ordinary"),pending=current.resolveSibling(current.getFileName()+".pending");
-        var ledger=new ManagedOrdinaryLedger(current,pending,entities,clock,center,allowed,borderMode);
+        var ledger=new ManagedOrdinaryLedger(current,pending,entities,clock,center,allowed,borderMode,region);
         var physical=ledger.physical();
         if(!Files.exists(current,NOFOLLOW_LINKS)){
             if(known||Files.exists(pending,NOFOLLOW_LINKS))throw new IOException("missing ordinary managed committed identity");
@@ -141,25 +144,31 @@ final class ManagedOrdinaryLedger {
         }
         return ledger;
     }
-    private ManagedOrdinaryLedger(Path current,Path pending,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean borderMode){
-        this.current=current;this.pending=pending;this.entities=entities;this.clock=clock;this.center=center;this.allowed=allowed;this.borderMode=borderMode;
-        var keys=new TreeSet<String>();for(var at:allowed)keys.add(label(at));keys.add("clock");
+    private ManagedOrdinaryLedger(Path current,Path pending,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean borderMode,Path region){
+        this.current=current;this.pending=pending;this.entities=entities;this.clock=clock;this.center=center;this.allowed=allowed;this.borderMode=borderMode;this.region=region;
+        this.minY=region==null?0:-64;this.maxY=region==null?256:320;
+        var keys=new TreeSet<String>();for(var at:allowed){keys.add(label(at));if(region!=null)keys.add(terrainLabel(at));}keys.add("clock");
         this.labels=Collections.unmodifiableSet(keys);
     }
     private Map<ChunkPos,byte[]> entityImages()throws IOException{
         var images=ManagedRuntimeLease.physicalRows(entities,center,allowed);validateRoster(images);return images;
     }
     Families families()throws IOException{return validateRoster(ManagedRuntimeLease.physicalRows(entities,center,allowed));}
-    private Map<String,String> state(Map<ChunkPos,byte[]> images,byte[] clockImage)throws IOException{
+    private Map<ChunkPos,byte[]> terrain()throws IOException{
+        if(region==null)return Map.of();var rows=ManagedRuntimeLease.physicalRows(region,center,allowed);
+        if(!rows.keySet().equals(allowed))throw new IOException("adopted physical terrain cut incomplete");return rows;
+    }
+    private Map<String,String> state(Map<ChunkPos,byte[]> images,byte[] clockImage,Map<ChunkPos,byte[]> terrain)throws IOException{
         if(clockImage!=null)ManagedResidentBank.local(clockImage);
         var state=new TreeMap<String,String>();for(var at:allowed)state.put(label(at),digest(images.get(at)));
+        if(region!=null)for(var at:allowed)state.put(terrainLabel(at),digest(terrain.get(at)));
         state.put("clock",digest(clockImage));return Collections.unmodifiableMap(state);
     }
     // During a physical multi-column cut the source and destination may
     // temporarily contain the same UUID. Match exact known slot hashes first;
     // only a complete before/after roster is semantically validated.
     Map<String,String> physical()throws IOException{return state(ManagedRuntimeLease.physicalRows(entities,center,allowed),
-            WorldTimeFiles.Image.capture(clock).bytes());}
+            WorldTimeFiles.Image.capture(clock).bytes(),terrain());}
     private void atomic(Path target,byte[] bytes,boolean replace)throws IOException{
         Path temp=target.resolveSibling(target.getFileName()+".prepare-"+UUID.randomUUID());
         ManagedRealmRollback.durable(temp,bytes);
@@ -211,12 +220,13 @@ final class ManagedOrdinaryLedger {
             throw new IOException("ordinary managed physical slot is not an exact checkpoint cut");
     }
     /** Called at the real storage batch's durable journal boundary. */
-    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage)throws IOException{
+    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage)throws IOException{begin(compressed,clockImage,Map.of());}
+    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed)throws IOException{
         if(intent!=null||begun)throw new IOException("ordinary managed owner allows one drained checkpoint per session");
         verifyCommitted();ManagedRealmSnapshot.absent(pending);
         var images=new LinkedHashMap<>(entityImages());
         byte[] oldClock=WorldTimeFiles.Image.capture(clock).bytes();
-        var before=state(images,oldClock);
+        var terrain=new LinkedHashMap<>(terrain());var before=state(images,oldClock,terrain);
         if(!committed.equals(before))throw new IOException("ordinary managed before-image changed");
         var emitted=new HashSet<String>();
         for(var row:compressed.entrySet()){
@@ -225,9 +235,14 @@ final class ManagedOrdinaryLedger {
             else images.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));
             emitted.add(label(row.getKey()));
         }
+        for(var row:terrainCompressed.entrySet()){
+            if(region==null||!allowed.contains(row.getKey())||row.getValue()==null||!terrain.containsKey(row.getKey()))
+                throw new IOException("ordinary managed terrain update outside adopted source");
+            terrain.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));emitted.add(terrainLabel(row.getKey()));
+        }
         if(clockImage!=null){ManagedResidentBank.forward(ManagedResidentBank.local(oldClock),ManagedResidentBank.local(clockImage),borderMode);emitted.add("clock");}
         if(emitted.isEmpty())throw new IOException("empty ordinary managed checkpoint");
-        validateRoster(images);var after=state(images,clockImage==null?oldClock:clockImage);
+        validateRoster(images);var after=state(images,clockImage==null?oldClock:clockImage,terrain);
         Intent next=new Intent(before,after,Set.copyOf(emitted));
         atomic(pending,encode(next),false);
         intent=next;begun=true;

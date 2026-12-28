@@ -52,6 +52,8 @@ public final class StockPlayInventoryOwner {
     private final java.util.Set<StockLockedMapDelivery.ExplorerTarget> savedExplorerTargets;
     private Table table;
     private Storage storage;
+    private boolean applyingLocalMenu;
+    private record LocalAdmission(java.util.UUID id,long entry,BooleanSupplier valid,Consumer<List<byte[]>> retirement){}
     private Station station;
     private int nextContainer,latestExternalState;
     private void externalStateSent(int state) {
@@ -1060,22 +1062,29 @@ public final class StockPlayInventoryOwner {
 
     boolean openLocalMenu(LocalStockMenu view,java.util.UUID id,long entry,BooleanSupplier valid,Consumer<byte[]> send,
                           Consumer<List<byte[]>> retirementSend)throws ProtocolException{
-        check();
-        if(tableOpen()||cursor!=null||!ready.getAsBoolean()||spectatorMode()||!valid.getAsBoolean())return false;
+        check();if(!ready.getAsBoolean()||spectatorMode()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
-        int next=nextContainer%100+1;
-        var body=view.open(next);
-        if(!view.claim(id,entry,()->{
-            check();if(storage==null||storage.contents!=view)return true;
-            var retired=new ArrayList<byte[]>();
-            if(!closeLocalStorage(retired::add,true))return false;
-            retirementSend.accept(List.copyOf(retired));return true;
-        }))return false;
-        nextContainer=next;
-        storage=new Storage(next,view,valid);
-        send.accept(body);
-        storage.withOutput(send,storage.menu::initialize);
-        view.opened();if(storage!=null&&storage.contents==view&&view.synchronous())settleLocalMenu(storage,send);return true;
+        int next=nextContainer%100+1;var body=view.open(next); // validate new screen before retiring anything
+        boolean wasApplying=applyingLocalMenu;applyingLocalMenu=true;
+        try{
+            if(tableOpen()){
+                if(storage==null||!(storage.contents instanceof LocalStockMenu prior)||!view.replaces(prior))return false;
+                // Exactly the old memory view's owner, no physical or foreign-plugin store. The
+                // ordinary close transaction returns the real cursor and sends CLOSED first.
+                if(!closeLocalStorage(send,true))return false;
+            }
+            if(cursor!=null||tableOpen()||!ready.getAsBoolean()||spectatorMode()||!valid.getAsBoolean())return false;
+            if(!view.claim(id,entry,()->{
+                check();if(storage==null||storage.contents!=view)return true;
+                var retired=new ArrayList<byte[]>();
+                if(!closeLocalStorage(retired::add,true))return false;
+                retirementSend.accept(List.copyOf(retired));return true;
+            }))return false;
+            nextContainer=next;storage=new Storage(next,view,valid);
+            storage.localAdmission=new LocalAdmission(id,entry,valid,retirementSend);
+            send.accept(body);storage.withOutput(send,storage.menu::initialize);
+            view.opened();if(storage!=null&&storage.contents==view&&view.synchronous())settleLocalMenu(storage,send);return true;
+        }finally{applyingLocalMenu=wasApplying;}
     }
 
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
@@ -1648,10 +1657,16 @@ public final class StockPlayInventoryOwner {
     /** Apply a guest's committed menu operation before another gesture reads the window. */
     private void settleLocalMenu(Storage window,Consumer<byte[]> send)throws ProtocolException{
         if(storage!=window||!(window.contents instanceof LocalStockMenu view))return;
-        var change=view.takeChange();if(change==null)return;
-        if(change.close()){closeStorageAndNotify(send);return;}
-        if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(window.id));
-        window.withOutput(send,window.menu::cancelledClick);
+        var change=view.takeChange();
+        if(change!=null){
+            if(change.close()){closeStorageAndNotify(send);return;}
+            if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(window.id));
+            window.withOutput(send,window.menu::cancelledClick);
+        }
+        if(applyingLocalMenu||storage!=window||window.localAdmission==null)return;
+        var replacement=view.replacement();if(replacement.isEmpty())return;
+        var next=replacement.get();var admission=window.localAdmission;
+        if(!openLocalMenu(next,admission.id(),admission.entry(),admission.valid(),send,admission.retirement()))next.rejected();
     }
 
     private void closeInvalidTable(Consumer<byte[]> send) throws ProtocolException {
@@ -1716,7 +1731,7 @@ public final class StockPlayInventoryOwner {
         final BooleanSupplier valid;
         final InventoryMenu<Stack> menu;
         final PlayInventoryBinding<Stack> binding;
-        Consumer<byte[]> output;
+        Consumer<byte[]> output;LocalAdmission localAdmission;
         Storage(int id,StockMenuContents contents,BooleanSupplier valid) {
             this.id=id;this.contents=contents;this.valid=valid;
             menu=new InventoryMenu<>(this,contents instanceof LocalStockMenu?latestExternalState:0,id);
