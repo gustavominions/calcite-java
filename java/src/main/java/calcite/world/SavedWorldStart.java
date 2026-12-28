@@ -396,6 +396,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 var next=world.players.stockInventory().write(data,inventory.inventory(),inventory.selected());
                 return world.players.prepareCoupledImages(before,next);
             }
+            public PlayerSaveFiles.CoupledImages stageSurvivalDirtBreak()throws IOException{
+                verify();var saved=presentation(false);
+                if(saved.inventory().slots().get(36+saved.selected())!=null)
+                    throw new IOException("coupled dirt break requires the empty selected hand");
+                return world.players.prepareCoupledDirtBreak(before,data,world.level.gameType());
+            }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
             public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
@@ -1439,6 +1445,9 @@ public final class SavedWorldStart implements AutoCloseable {
     synchronized void checkDeclaredStorage(DeclaredBlockStorage storage)throws IOException{
         active();requireUnfencedSave();
         if(declaredBlockStorage!=storage||!declaredRegistryPresent||lock.isShared())throw new IOException("foreign declared-block storage owner");
+    }
+    synchronized calcite.runtime.RegionCounters.Seeds declaredConstructorSeeds(DeclaredBlockStorage storage)throws IOException{
+        checkDeclaredStorage(storage);return playerEntitySeeds;
     }
     synchronized SaveWriteUncertain declaredTerrainUncertain(DeclaredBlockStorage storage,Throwable failure){
         if(declaredBlockStorage!=storage)throw new IllegalStateException("foreign declared-block storage owner");

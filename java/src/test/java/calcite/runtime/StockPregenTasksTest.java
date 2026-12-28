@@ -55,6 +55,7 @@ public final class StockPregenTasksTest {
                     check(storage.load(TENTH).orElseThrow().document().tag().children().get("isLightOn") instanceof ByteTag tenth&&tenth.value()!=0,
                             "completed slots must free active capacity past the original eight-position limit");
                     tasks.step(30_000,false);
+                    check(tasks.local("pregen progress",0,0).getFirst().equals("Pregen fixture:deep: 15 of 18 chunks (83.33%), 30 s spent, at 126, 104"),"native completed-vs-prefix progress: "+tasks.local("pregen progress",0,0));
                     var saved=taskRow(descriptor);
                     check(((LongTag)saved.children().get("passed")).value()==0&&((LongTag)saved.children().get("spent")).value()==30_000,
                             "periodic native save must retain the contiguous prefix and elapsed milliseconds");
@@ -75,6 +76,18 @@ public final class StockPregenTasksTest {
                         tasks.step(i,false);level.settleBetweenTicks();queue.advance(1,(p,e)->{throw new AssertionError(p.toString(),e);});workers.runAll();
                     }
                     check(((ListTag)payload(descriptor).children().get("tasks")).elements().isEmpty(),"cold task never completed");
+                    level.settleBetweenTicks();
+                    // Actual local task admission over the old materialization bound; starts remain bounded.
+                    tasks.local("pregen dimension fixture:deep",0,0);
+                    tasks.local("pregen center 8 8",0,0);
+                    tasks.local("pregen radius 10000",0,0);
+                    var started=tasks.local("pregen start",0,0);
+                    check(started.getFirst().startsWith("Pregenerating 1565001 chunks"),"large task admission "+started);
+                    tasks.step(2000,true);level.settleBetweenTicks();
+                    check(level.fullDemand().isEmpty(),"large task should give way");
+                    check(((LongTag)taskRow(descriptor).children().get("passed")).value()==0,"large task descriptor prefix");
+                    tasks.local("pregen cancel",0,0);
+
                     tasks.close();level.settleBetweenTicks();
                 }
             }
@@ -88,16 +101,41 @@ public final class StockPregenTasksTest {
             System.out.println("stock persisted PREGEN: 36 walks, held first hole remains durable across bounded double window, periodic/shutdown saves, cold descriptor resumes real FULLs");
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
+    static List<ChunkPos> walk(StockPregenTasks.Selection selection)throws IOException{
+        var cursor=new StockPregenTasks.Walk(selection.area());var result=new ArrayList<ChunkPos>();
+        for(ChunkPos at;(at=cursor.take())!=null;)result.add(at);
+        return result;
+    }
     static void walks()throws IOException{
         for(String shape:List.of("square","rectangle","circle","ellipse","diamond","triangle","pentagon","hexagon","star")){
             Set<ChunkPos> expected=null;
             for(String pattern:List.of("loop","region","concentric","spiral")){
-                var walk=new StockPregenTasks.Selection(shape,pattern,8,8,33,19).walk();
+                var walk=walk(new StockPregenTasks.Selection(shape,pattern,8,8,33,19));
                 var distinct=new HashSet<>(walk);check(walk.size()==distinct.size(),"duplicate");
                 if(expected==null)expected=distinct;else check(expected.equals(distinct),"walk changed shape");
             }
         }
-        var spiral=new StockPregenTasks.Selection("square","spiral",8,8,16,16).walk();
+        // Native Area.count must be the exact walk size, independent of pattern or signed region seam.
+        for(String shape:List.of("square","rectangle","circle","ellipse","diamond","triangle","pentagon","hexagon","star"))
+            for(String pattern:List.of("loop","region","concentric","spiral"))
+                for(double center:new double[]{-520.125,-512,-8,0,8,511.5,512})for(double radius:new double[]{0,8,16,33,49,100}){
+                    var selection=new StockPregenTasks.Selection(shape,pattern,center,-center,radius,radius/2);
+                    var expected=walk(selection);check(selection.area().count()==expected.size(),"native area count differs from walk "+selection);
+                    var skipped=new StockPregenTasks.Walk(selection.area());
+                    skipped.skip(expected.size()/2);
+                    check(Objects.equals(skipped.take(),expected.isEmpty()?null:expected.get(expected.size()/2)),"cold prefix order "+selection);
+                }
+        var giant=new StockPregenTasks.Selection("square","region",0,0,29_999_984,29_999_984).area();
+        check(giant.count()==3_749_998L*3_749_998L,"worldborder long count");
+        var cursor=new StockPregenTasks.Walk(giant);
+        check(cursor.take().equals(new ChunkPos(-1_874_999,-1_874_999))&&
+                cursor.take().equals(new ChunkPos(-1_874_998,-1_874_999)),"worldborder streaming first positions");
+        for(String pattern:List.of("loop","region")){
+            var whole=new StockPregenTasks.Selection("square",pattern,0,0,29_999_984,29_999_984).area();
+            var end=new StockPregenTasks.Walk(whole);end.skip(whole.count()-1);
+            check(end.take().equals(new ChunkPos(1_874_998,1_874_998))&&end.take()==null,"large long prefix "+pattern);
+        }
+        var spiral=walk(new StockPregenTasks.Selection("square","spiral",8,8,16,16));
         check(spiral.equals(List.of(new ChunkPos(0,0),new ChunkPos(1,0),new ChunkPos(1,1),new ChunkPos(0,1),new ChunkPos(-1,1),new ChunkPos(-1,0),new ChunkPos(-1,-1),new ChunkPos(0,-1),new ChunkPos(1,-1))),"spiral native order");
     }
     static CompoundTag taskRow(Path path)throws IOException{return (CompoundTag)((ListTag)payload(path).children().get("tasks")).elements().getFirst();}

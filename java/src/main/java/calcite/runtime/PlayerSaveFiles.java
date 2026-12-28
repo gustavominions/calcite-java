@@ -323,6 +323,35 @@ public final class PlayerSaveFiles {
             throw new IOException("coupled player candidate differs from exact consumption");
         return name;
     }
+    /** Bounded bare-hand dirt break: no tool or inventory mutation;
+     * native successful harvest exhausts exactly .005F. */
+    private static CompoundTag coupledDirtBreak(CompoundTag old,int defaultMode)throws IOException{
+        var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
+        var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));
+        int selected=slot==null?0:slot.intValue();
+        if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8||
+                new StockPlayInventoryOwner(old,selected,()->true).held()!=null)
+            throw new IOException("coupled bare-hand dirt break requires empty selected Survival slot");
+        var status=calcite.game.PlayerStatus.read(old,20F);
+        float before=status.exhaustion();
+        if(!Float.isFinite(before)||before<0||before>=40F)throw new IOException("coupled bare-hand break exhaustion outside supported cut");
+        status.exhaust(.005F);
+        var fields=new java.util.LinkedHashMap<>(old.children());
+        fields.put("foodExhaustionLevel",new FloatTag(status.exhaustion()));
+        return new CompoundTag(fields);
+    }
+    public synchronized CoupledImages prepareCoupledDirtBreak(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
+        return prepareCoupledImages(source,coupledDirtBreak(old,defaultMode));
+    }
+    public synchronized void validateCoupledDirtBreak(CoupledImages images,int defaultMode)throws IOException{
+        var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
+        var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
+        requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
+        var expected=coupledDirtBreak(before,defaultMode);
+        if(!old.name().equals(next.name())||!expected.equals(after)||
+                !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
+            throw new IOException("coupled bare-hand break player differs from native exhaustion");
+    }
     /** Replay only the remaining exact player pair publication. The caller
      * owns the terrain journal and must retain it until all readbacks pass. */
     public synchronized void rollForwardCoupled(CoupledImages images)throws IOException{

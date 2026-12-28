@@ -37,6 +37,23 @@ public final class DeclaredCoupledIntentFixture {
         });
         throw new AssertionError("missed player fault cut");
     }
+    public static void interruptAfterEntity(Path root,calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws Exception{
+        SavedWorldStart.recoverDeclaredSurvivalIntent(root,epoch,cut->{
+            if(cut==DeclaredCoupledIntent.Cut.AFTER_ENTITY)throw new java.io.IOException("fixture cut after durable entity family");
+        });
+        throw new AssertionError("missed entity fault cut");
+    }
+    public static void interruptAfterStatistics(Path root,calcite.plugin.CalciteV1Registry.BlockEpoch epoch)throws Exception{
+        SavedWorldStart.recoverDeclaredSurvivalIntent(root,epoch,cut->{
+            if(cut==DeclaredCoupledIntent.Cut.AFTER_STATISTICS)throw new java.io.IOException("fixture cut after durable statistic family");
+        });
+        throw new AssertionError("missed statistic fault cut");
+    }
+    public static void assertBreakEntityPhase(Path root,Path folder,boolean after)throws Exception{
+        var row=DeclaredCoupledIntent.inspect(root).drop();
+        if(new ItemEntityAnvil(folder).coupledPhase(row)!=(after?ItemEntityAnvil.DropPhase.AFTER:ItemEntityAnvil.DropPhase.BEFORE))
+            throw new AssertionError("coupled entity phase differs");
+    }
     public static void assertTerrainAfter(Path root,Path region)throws Exception{
         var receipt=DeclaredCoupledIntent.inspect(root);
         for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){

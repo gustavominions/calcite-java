@@ -61,6 +61,52 @@ public final class PlayerStatisticsFiles {
         return new PlayerProgressFiles.PreparedSnapshot(stats,file,before,data);
     }
 
+    /** Exact mined statistic in an existing current verified UUID file.
+     * No legacy relocation, new directory or unrelated statistics change. */
+    public record CoupledMined(byte[] before,byte[] after){
+        public CoupledMined{before=before.clone();after=after.clone();}
+        @Override public byte[] before(){return before.clone();}
+        @Override public byte[] after(){return after.clone();}
+    }
+    private byte[] currentMinedBytes(UUID player)throws IOException{
+        if(!directory(players)||!directory(stats))throw new IOException("coupled mined statistics require existing owned folder");
+        return PlayerProgressFiles.readJson(file(player)).orElseThrow(()->new IOException("coupled mined statistic primary missing")).bytes();
+    }
+    private static byte[] nextMined(UUID player,byte[] before)throws IOException{
+        String json=new String(before,StandardCharsets.UTF_8);
+        checkedSnapshot(player,json);
+        var loaded=PlayerStatistics.decode(json,player+".json",false).stats();
+        int old=loaded.value("minecraft:mined","minecraft:dirt");
+        if(old==Integer.MAX_VALUE)throw new IOException("coupled mined statistic already saturated");
+        loaded.award("minecraft:mined","minecraft:dirt",1);
+        return checkedSnapshot(player,loaded.saveJson()).bytes();
+    }
+    public synchronized CoupledMined prepareCoupledMined(UUID player)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextMined(player,before));
+    }
+    public static void validateCoupledMined(UUID player,CoupledMined mined)throws IOException{
+        if(!java.util.Arrays.equals(mined.after(),nextMined(player,mined.before())))
+            throw new IOException("coupled mined statistic is not one exact ordinary dirt harvest");
+    }
+    public enum MinedPhase { BEFORE, AFTER }
+    public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{
+        byte[] actual=currentMinedBytes(player);
+        if(java.util.Arrays.equals(actual,mined.after()))return MinedPhase.AFTER;
+        if(java.util.Arrays.equals(actual,mined.before()))return MinedPhase.BEFORE;
+        throw new IOException("coupled mined statistic is neither exact before nor after");
+    }
+    public synchronized void preflightCoupledMined(UUID player,CoupledMined mined)throws IOException{
+        if(coupledMinedPhase(player,mined)==MinedPhase.BEFORE)
+            prepareSnapshot(player,new String(mined.after(),StandardCharsets.UTF_8)).verify();
+    }
+    public synchronized void rollForwardCoupledMined(UUID player,CoupledMined mined,MinedPhase phase)throws IOException{
+        if(coupledMinedPhase(player,mined)!=phase)throw new IOException("coupled mined statistic phase changed");
+        if(phase==MinedPhase.AFTER)return;
+        var candidate=prepareSnapshot(player,new String(mined.after(),StandardCharsets.UTF_8));
+        candidate.verify();if(coupledMinedPhase(player,mined)!=phase)throw new IOException("coupled mined statistic source changed");
+        candidate.publish(ignored->{});
+        if(coupledMinedPhase(player,mined)!=MinedPhase.AFTER)throw new IOException("coupled mined statistic readback differs");
+    }
     private static PlayerProgressFiles.Document checkedSnapshot(UUID verifiedPlayer,String json)throws IOException{
         String name=Objects.requireNonNull(verifiedPlayer)+".json";
         byte[] data=Objects.requireNonNull(json).getBytes(StandardCharsets.UTF_8);

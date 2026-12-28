@@ -81,10 +81,10 @@ public final class StockWorldResultStoreOwnerTest {
                         eq(run.apply(base+"result score @s cloneres run clone ~ ~2 ~ ~1 ~2 ~ ~ ~3 ~ replace normal"),List.of());
                         check(board,"cloneres",2);
                         // Existing valid native failures store zero even though
-                        // feedback is disabled; unsupported same-state clone does not invent a result.
+                        // feedback is disabled; native clone barriers count same-state destinations.
                         run.apply(base+"result score @s setfail run setblock ~ ~1 ~ stone");check(board,"setfail",0);
                         run.apply(base+"success score @s fillfail run fill ~ ~2 ~ ~1 ~2 ~ cobblestone");check(board,"fillfail",0);
-                        run.apply(base+"result score @s cloneguard run clone ~ ~2 ~ ~1 ~2 ~ ~ ~3 ~ replace normal");check(board,"cloneguard",7);
+                        run.apply(base+"result score @s cloneguard run clone ~ ~2 ~ ~1 ~2 ~ ~ ~3 ~ replace normal");check(board,"cloneguard",2);
                         run.apply(base+"success score @s unloaded run setblock 10000 80 10000 stone");check(board,"unloaded",0);
                         for(int x:List.of(8,12)){
                             eq(live.state(new BlockPos(x,81,8)).orElseThrow(),state("stone"));
@@ -136,7 +136,7 @@ public final class StockWorldResultStoreOwnerTest {
             }
             try(var save=SavedWorldStart.open(root)){
                 save.registry(registry);var board=StockScoreboardCommands.open(save);check(board,"setres",1);check(board,"fillres",2);check(board,"cloneres",2);
-                check(board,"setfail",0);check(board,"fillfail",0);check(board,"cloneguard",7);check(board,"unloaded",0);
+                check(board,"setfail",0);check(board,"fillfail",0);check(board,"cloneguard",2);check(board,"unloaded",0);
                 var storage=new StockDataCommands(root);storage.bind(save);
                 eq(storage.getOutcome("data get storage fixture:counts result",2,false).orElseThrow().result(),2);
                 eq(storage.getOutcome("data get storage fixture:counts success",2,false).orElseThrow().result(),0);

@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.PlayerStatisticsFiles;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -20,7 +21,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  */
 final class DeclaredCoupledIntent {
     static final String FILE="calcite-java-declared-survival-intent.bin";
-    private static final int MAGIC=0x44435332,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
+    private static final int MAGIC=0x44435332,BREAK_MAGIC=0x44435333,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
     record Row(ChunkPos at,int timestamp,int afterTimestamp,byte[] before,int codec,byte[] after){
         Row{
             Objects.requireNonNull(at);before=before.clone();after=after.clone();
@@ -29,8 +30,12 @@ final class DeclaredCoupledIntent {
         @Override public byte[] after(){return after.clone();}
         byte[] afterInline(){return ByteBuffer.allocate(after.length+5).putInt(after.length+1).put((byte)codec).put(after).array();}
     }
-    record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
-        Receipt{epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
+    record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
+            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){
+        Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
+            this(epoch,player,target,targetState,terrain,null,null);
+        }
+        Receipt{if((drop==null)!=(mined==null))throw new IllegalArgumentException("incomplete break families");epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
         @Override public byte[] epoch(){return epoch.clone();}
     }
     static boolean present(Path root){return !Files.notExists(root.resolve(FILE),NOFOLLOW_LINKS);}
@@ -56,7 +61,7 @@ final class DeclaredCoupledIntent {
         if(receipt.terrain().isEmpty()||receipt.terrain().size()>25)throw new IOException("invalid coupled terrain footprint");
         var raw=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(raw)){
-            out.writeInt(MAGIC);put(out,receipt.epoch(),512,false);
+            out.writeInt(receipt.drop()==null?MAGIC:BREAK_MAGIC);put(out,receipt.epoch(),512,false);
             var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
             put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
             out.writeLong(p.modifiedSeconds());out.writeInt(p.modifiedNanos());
@@ -69,6 +74,11 @@ final class DeclaredCoupledIntent {
                 put(out,row.before(),MAX_CHUNK,false);out.writeByte(row.codec());put(out,row.after(),MAX_CHUNK,false);
                 if(raw.size()>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
             }
+            if(receipt.drop()!=null){
+                var d=receipt.drop();out.writeInt(d.at().x());out.writeInt(d.at().z());out.writeInt(d.beforeStamp());out.writeInt(d.afterStamp());
+                put(out,d.before(),MAX_CHUNK,false);put(out,d.after(),MAX_CHUNK,false);
+                put(out,receipt.mined().before(),1<<20,false);put(out,receipt.mined().after(),1<<20,false);
+            }
         }
         byte[] payload=raw.toByteArray();if(payload.length>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
         raw.write(digest(payload));return raw.toByteArray();
@@ -78,7 +88,7 @@ final class DeclaredCoupledIntent {
         var payload=Arrays.copyOf(raw,raw.length-32);
         if(!Arrays.equals(digest(payload),Arrays.copyOfRange(raw,raw.length-32,raw.length)))throw new IOException("coupled checksum differs");
         try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
-            if(in.readInt()!=MAGIC)throw new IOException("coupled receipt version differs");
+            int magic=in.readInt();if(magic!=MAGIC&&magic!=BREAK_MAGIC)throw new IOException("coupled receipt version differs");
             var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
             var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false),in.readLong(),in.readInt());
             var target=new BlockPos(in.readInt(),in.readInt(),in.readInt());int targetState=in.readInt();
@@ -91,8 +101,14 @@ final class DeclaredCoupledIntent {
                 var before=get(in,MAX_CHUNK,false);int codec=in.readUnsignedByte();AnvilCompression.fromId(codec);
                 rows.add(new Row(at,stamp,afterStamp,before,codec,get(in,MAX_CHUNK,false)));
             }
+            ItemEntityAnvil.CoupledDrop drop=null;PlayerStatisticsFiles.CoupledMined mined=null;
+            if(magic==BREAK_MAGIC){
+                var at=new ChunkPos(in.readInt(),in.readInt());
+                drop=new ItemEntityAnvil.CoupledDrop(at,in.readInt(),in.readInt(),get(in,MAX_CHUNK,false),get(in,MAX_CHUNK,false));
+                mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
+            }
             if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
-            return new Receipt(epoch,player,target,targetState,rows);
+            return new Receipt(epoch,player,target,targetState,rows,drop,mined);
         }
     }
     private static byte[] read(Path root)throws IOException{
@@ -122,7 +138,7 @@ final class DeclaredCoupledIntent {
         if(!Arrays.equals(encode(receipt),read(root)))throw new IOException("coupled active intent changed");
     }
     private enum TerrainPhase { BEFORE,AFTER }
-    enum Cut { AFTER_TERRAIN,AFTER_PLAYER }
+    enum Cut { AFTER_TERRAIN,AFTER_ENTITY,AFTER_PLAYER,AFTER_STATISTICS }
     @FunctionalInterface interface RecoveryWitness {void observe(Cut cut)throws IOException;}
     private static TerrainPhase phase(AnvilRegionFile file,Row row)throws IOException{
         var raw=file.readInlineRecord(row.at()).orElseThrow(()->new IOException("coupled terrain record missing"));
@@ -140,8 +156,20 @@ final class DeclaredCoupledIntent {
         byte[] raw=read(root);var receipt=decode(raw);
         if(!Arrays.equals(epoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
         var readers=PlayerSaveFiles.readOnly(playerFolder);
-        String consumed=readers.validateCoupledConsumption(receipt.player(),defaultMode);
-        DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,consumed);
+        boolean breaking=receipt.drop()!=null;
+        ItemEntityAnvil entities=null;PlayerStatisticsFiles statistics=null;
+        ItemEntityAnvil.DropPhase entityPhase=null;PlayerStatisticsFiles.MinedPhase minedPhase=null;
+        if(breaking){
+            readers.validateCoupledDirtBreak(receipt.player(),defaultMode);
+            DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,"minecraft:dirt");
+            ItemEntityAnvil.validateCoupledDrop(receipt.drop(),receipt.target(),"minecraft:dirt");
+            PlayerStatisticsFiles.validateCoupledMined(receipt.player().player(),receipt.mined());
+            var entityFolder=region.getParent().resolve("entities");
+            if(!Files.isDirectory(entityFolder,NOFOLLOW_LINKS))throw new IOException("coupled entity folder missing");
+            entities=new ItemEntityAnvil(entityFolder);statistics=new PlayerStatisticsFiles(root);
+            entityPhase=entities.coupledPhase(receipt.drop());
+            minedPhase=statistics.coupledMinedPhase(receipt.player().player(),receipt.mined());
+        }else DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(receipt.player(),defaultMode));
         var phases=new LinkedHashMap<ChunkPos,TerrainPhase>();
         for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
             phases.put(row.at(),phase(file,row));
@@ -149,7 +177,15 @@ final class DeclaredCoupledIntent {
         var playerPhase=readers.coupledPhase(receipt.player());
         if(playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&phases.containsValue(TerrainPhase.BEFORE))
             throw new IOException("coupled player published before terrain completed");
+        if(breaking&&(entityPhase==ItemEntityAnvil.DropPhase.AFTER&&phases.containsValue(TerrainPhase.BEFORE)||
+                playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&entityPhase!=ItemEntityAnvil.DropPhase.AFTER||
+                minedPhase==PlayerStatisticsFiles.MinedPhase.AFTER&&playerPhase!=PlayerSaveFiles.CoupledPhase.AFTER))
+            throw new IOException("coupled break families published out of order");
         if(!Arrays.equals(raw,read(root)))throw new IOException("coupled intent changed before recovery publication");
+        if(breaking){
+            entities.preflightCoupledDrop(receipt.drop());
+            statistics.preflightCoupledMined(receipt.player().player(),receipt.mined());
+        }
         // Every target checked read-only above; exact same native inline
         // preflight for each actual still-before physical owned slot.
         for(var row:receipt.terrain())if(phases.get(row.at())==TerrainPhase.BEFORE)
@@ -159,7 +195,9 @@ final class DeclaredCoupledIntent {
             }
         // Never write on an unexpected player/terrain cut discovered before
         // publication; the journal remains a durable fence thereafter.
-        if(readers.coupledPhase(receipt.player())!=playerPhase)throw new IOException("coupled player phase changed");
+        if(readers.coupledPhase(receipt.player())!=playerPhase||breaking&&
+                (entities.coupledPhase(receipt.drop())!=entityPhase||statistics.coupledMinedPhase(receipt.player().player(),receipt.mined())!=minedPhase))
+            throw new IOException("coupled player/entity/statistics phase changed");
         for(var row:receipt.terrain()){
             try(var file=AnvilRegionFile.openExistingDurable(region,row.at().regionX(),row.at().regionZ())){
                 if(phase(file,row)!=phases.get(row.at()))throw new IOException("coupled terrain changed before replay");
@@ -170,9 +208,17 @@ final class DeclaredCoupledIntent {
             }
         }
         witness.observe(Cut.AFTER_TERRAIN);
+        if(breaking){entities.rollForwardCoupledDrop(receipt.drop(),entityPhase);witness.observe(Cut.AFTER_ENTITY);}
         if(readers.coupledPhase(receipt.player())!=playerPhase)throw new IOException("coupled player changed before replay");
         new PlayerSaveFiles(playerFolder,java.time.Clock.systemUTC()).rollForwardCoupled(receipt.player());
         witness.observe(Cut.AFTER_PLAYER);
+        if(breaking){
+            statistics.rollForwardCoupledMined(receipt.player().player(),receipt.mined(),minedPhase);
+            witness.observe(Cut.AFTER_STATISTICS);
+            if(entities.coupledPhase(receipt.drop())!=ItemEntityAnvil.DropPhase.AFTER||
+                    statistics.coupledMinedPhase(receipt.player().player(),receipt.mined())!=PlayerStatisticsFiles.MinedPhase.AFTER)
+                throw new IOException("coupled break entity/statistics readback differs");
+        }
         if(readers.coupledPhase(receipt.player())!=PlayerSaveFiles.CoupledPhase.AFTER)throw new IOException("coupled player replay incomplete");
         for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
             if(phase(file,row)!=TerrainPhase.AFTER)throw new IOException("coupled terrain changed after replay");
@@ -184,6 +230,12 @@ final class DeclaredCoupledIntent {
         byte[] bytes=read(root);var receipt=decode(bytes);
         if(!Arrays.equals(exactEpoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
         PlayerSaveFiles.readOnly(playerFolder).verifyUnpublishedCoupled(receipt.player());
+        if(receipt.drop()!=null){
+            var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));var stats=new PlayerStatisticsFiles(root);
+            if(entities.coupledPhase(receipt.drop())!=ItemEntityAnvil.DropPhase.BEFORE||
+                    stats.coupledMinedPhase(receipt.player().player(),receipt.mined())!=PlayerStatisticsFiles.MinedPhase.BEFORE)
+                throw new IOException("coupled break entity/statistics already published");
+        }
         for(var row:receipt.terrain())
             try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
                 if(file.timestamp(row.at())!=row.timestamp()||

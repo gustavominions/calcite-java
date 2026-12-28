@@ -527,6 +527,146 @@ public final class DeclaredBlockStorageEpochTest {
                 check(Arrays.equals(consumedRaw.get(),Files.readAllBytes(liveBackup)),"departure did not rebase consumed primary");
             }
         }
+        // Native actual selected bare-hand dirt harvest becomes a four
+        // family durable intent, but not a wire action. Any cuts after the
+        // terrain, item, player or mined stats must reuse the exact newborn.
+        var breakPlayer=new UUID(1743,93);long bh=breakPlayer.getMostSignificantBits(),bl=breakPlayer.getLeastSignificantBits();
+        survivalFields.put("UUID",new IntArrayTag(new int[]{(int)(bh>>>32),(int)bh,(int)(bl>>>32),(int)bl}));
+        survivalFields.put("SelectedItemSlot",new IntTag(3));
+        var breakData=PlayerSaveFiles.withPose(new CompoundTag(survivalFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(2.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(breakPlayer,breakData);files.save(breakPlayer,breakData);
+        Path breakPrimary=world.resolve("players/data/"+breakPlayer+".dat");
+        byte[] breakBefore=Files.readAllBytes(breakPrimary);
+        var stats=new calcite.runtime.PlayerStatisticsFiles(world);var beforeStats=new calcite.runtime.PlayerStatistics(false);
+        beforeStats.award("minecraft:mined","minecraft:dirt",9);stats.save(breakPlayer,beforeStats);
+        var statsPath=world.resolve("players/stats/"+breakPlayer+".json");byte[] statisticBefore=Files.readAllBytes(statsPath);
+        var entityFolder=Files.createDirectories(region.getParent().resolve("entities"));
+        try(var entityFile=AnvilRegionFile.open(entityFolder,CENTER.regionX(),CENTER.regionZ(),true)){
+            entityFile.write(CENTER,NbtCodec.writeNamed(new NbtCodec.Named("",EntityChunkData.writeCurrent(CENTER,List.of()))),AnvilCompression.DEFLATE,14);
+        }
+        byte[] entityBefore=raw(entityFolder,CENTER);
+        try(var runtime=host(temp.resolve("multi-survival-break-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            var target=new BlockPos(3,80,2);
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("break FULLs missing");Thread.sleep(1);}
+                live.replaceOrdinary(target,dirt);eq(live.typedState(target),dirt);
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                try(var source=startup.capturePoseSource(breakPlayer,live)){
+                    refuses(()->live.stageSurvivalDirtBreak(source,new BlockPos(1,79,1),pristine,
+                            assets.resolve("server-26.4.1.jar"),new java.util.Random(9)),"coupled break custom source refused");
+                    live.stageSurvivalDirtBreak(source,target,pristine,assets.resolve("server-26.4.1.jar"),new java.util.Random(10));
+                }
+            }
+            check(Arrays.equals(entityBefore,raw(entityFolder,CENTER))&&Arrays.equals(breakBefore,Files.readAllBytes(breakPrimary))&&
+                    Arrays.equals(statisticBefore,Files.readAllBytes(statsPath)),"prepared break published storage early");
+            Files.write(statsPath,new byte[]{1,2,3});
+            try{refuses(()->SavedWorldStart.recoverDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch()),"unknown mined statistic cut");}
+            finally{Files.write(statsPath,statisticBefore);}
+            check(Arrays.equals(entityBefore,raw(entityFolder,CENTER)),"unknown statistic published drop");
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterTerrain(world,runtime.trustedBlockEpoch()),"break terrain fault");
+            DeclaredCoupledIntentFixture.assertTerrainAfter(world,region);DeclaredCoupledIntentFixture.assertBreakEntityPhase(world,entityFolder,false);
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterEntity(world,runtime.trustedBlockEpoch()),"break entity fault");
+            DeclaredCoupledIntentFixture.assertBreakEntityPhase(world,entityFolder,true);
+            byte[] entityAfter=raw(entityFolder,CENTER);
+            check(Arrays.equals(breakBefore,Files.readAllBytes(breakPrimary))&&Arrays.equals(statisticBefore,Files.readAllBytes(statsPath)),
+                    "entity cut published a later family");
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterPlayer(world,runtime.trustedBlockEpoch()),"break player fault");
+            DeclaredCoupledIntentFixture.assertPlayerAfter(world);check(Arrays.equals(statisticBefore,Files.readAllBytes(statsPath)),"player cut published mined statistic");
+            refuses(()->DeclaredCoupledIntentFixture.interruptAfterStatistics(world,runtime.trustedBlockEpoch()),"break statistics fault");
+            byte[] playerAfter=Files.readAllBytes(breakPrimary),statisticAfter=Files.readAllBytes(statsPath);
+            SavedWorldStart.recoverDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch());
+            check(Files.notExists(intent)&&Arrays.equals(entityAfter,raw(entityFolder,CENTER))&&
+                    Arrays.equals(playerAfter,Files.readAllBytes(breakPrimary))&&Arrays.equals(statisticAfter,Files.readAllBytes(statsPath)),
+                    "cold break recovery repeated a drop or statistic");
+            eq(stats.load(breakPlayer,false).orElseThrow().value("minecraft:mined","minecraft:dirt"),10);
+            var drop=new ItemEntityAnvil(entityFolder).read(CENTER).entities();eq(drop.size(),1);
+            eq(drop.getFirst().children().get("id"),new StringTag("minecraft:item"));
+            var after=PlayerSaveFiles.readOnly(world.resolve("players/data")).load(breakPlayer).orElseThrow().data();
+            eq(after.children().get("foodExhaustionLevel"),new FloatTag(.005F));eq(after.children().get("Inventory"),breakData.children().get("Inventory"));
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold break FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(target),0);eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+            }
+        }
+        // Actual verified stock PlayerDigging delayed STOP. The adjacent
+        // sidecar starts physically empty; the same newborn UUID paired on
+        // the real encrypted client is the exact persisted item.
+        var liveBreak=new UUID(1743,94);long lb=liveBreak.getMostSignificantBits(),lr=liveBreak.getLeastSignificantBits();
+        survivalFields.put("UUID",new IntArrayTag(new int[]{(int)(lb>>>32),(int)lb,(int)(lr>>>32),(int)lr}));
+        var liveBreakData=PlayerSaveFiles.withPose(new CompoundTag(survivalFields),"minecraft:overworld",
+                new SavedPlayerPosition.Position(14.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        files.save(liveBreak,liveBreakData);files.save(liveBreak,liveBreakData);
+        stats.save(liveBreak,beforeStats);
+        Path liveBreakPrimary=world.resolve("players/data/"+liveBreak+".dat"),liveBreakBackup=world.resolve("players/data/"+liveBreak+".dat_old");
+        byte[] liveBreakBefore=Files.readAllBytes(liveBreakPrimary);
+        try(var entityFile=AnvilRegionFile.open(entityFolder,NEIGHBOR.regionX(),NEIGHBOR.regionZ(),true)){
+            entityFile.write(NEIGHBOR,NbtCodec.writeNamed(new NbtCodec.Named("",EntityChunkData.writeCurrent(NEIGHBOR,List.of()))),AnvilCompression.DEFLATE,15);
+        }
+        byte[] liveDropBefore=raw(entityFolder,NEIGHBOR);
+        var liveDropAfter=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        var liveConsumed=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        try(var runtime=host(temp.resolve("multi-survival-live-break-plugins"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            var target=new BlockPos(16,80,2);
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("live break FULLs missing");Thread.sleep(1);}
+                live.replaceOrdinary(target,dirt);eq(live.typedState(target),dirt);
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var profile=new LoginPackets.Profile(liveBreak,"Alex",List.of());var sessionId=new UUID(1743,95);
+                var verifier=new LoginConfigurationSession((login,hash,address)->Optional.of(profile),
+                        LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared survival dirt break"),sessionId,32,true);
+                try(var source=startup.capturePoseSource(liveBreak,live);
+                        var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    var client=DeclaredPreviewClient.breakDirt(listener,profile,player,sessionId,new DeclaredPreviewClient.DirtBreakReceipt(){
+                        @Override public void beforeMiningTime()throws Exception{
+                            check(Arrays.equals(liveDropBefore,raw(entityFolder,NEIGHBOR))&&Arrays.equals(liveBreakBefore,Files.readAllBytes(liveBreakPrimary)),
+                                    "client tick burst advanced the real mining clock");
+                            var doc=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),NEIGHBOR,snapshot.facts().registry()).orElseThrow();
+                            eq(doc.world().block(0,80,2),dirt);
+                        }
+                        @Override public void durable(UUID newborn)throws Exception{
+                            var doc=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),NEIGHBOR,snapshot.facts().registry()).orElseThrow();
+                            eq(doc.world().block(0,80,2),0);
+                            var bodies=new ItemEntityAnvil(entityFolder).read(NEIGHBOR).entities();eq(bodies.size(),1);
+                            eq(calcite.game.EntityUuids.read(bodies.getFirst().children().get("UUID")),newborn);
+                            eq(stats.load(liveBreak,false).orElseThrow().value("minecraft:mined","minecraft:dirt"),10);
+                            var next=PlayerSaveFiles.readOnly(world.resolve("players/data")).load(liveBreak).orElseThrow().data();
+                            eq(next.children().get("foodExhaustionLevel"),new FloatTag(.005F));
+                            eq(next.children().get("Inventory"),liveBreakData.children().get("Inventory"));
+                            check(Arrays.equals(liveBreakBefore,Files.readAllBytes(liveBreakBackup))&&Files.notExists(intent),
+                                    "STOP ACK before player backup or retirement");
+                            liveConsumed.set(Files.readAllBytes(liveBreakPrimary));liveDropAfter.set(raw(entityFolder,NEIGHBOR));
+                        }
+                    });
+                    eq(live.serveVerifiedSurvivalDirtBreak(listener.accept(),verifier,pristine,source,Set.copyOf(columns),
+                            assets.resolve("server-26.4.1.jar"),new java.util.Random(12)).profile(),profile);
+                    eq(client.get(10,TimeUnit.SECONDS),25);
+                }
+                eq(live.typedState(target),0);eq(live.typedState(new BlockPos(15,79,2)),base);
+            }
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold live break FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(target),0);eq(live.typedState(namedEast),base);
+                check(Arrays.equals(liveDropAfter.get(),raw(entityFolder,NEIGHBOR))&&Arrays.equals(liveConsumed.get(),Files.readAllBytes(liveBreakBackup)),
+                        "cold live break repeated entity or lost player checkpoint rebase");
+                var after=PlayerSaveFiles.readOnly(world.resolve("players/data")).load(liveBreak).orElseThrow().data();
+                eq(SavedPlayerPosition.read(after).position().orElseThrow(),new SavedPlayerPosition.Position(15.5,80,1.5));
+            }
+        }
+        System.out.println("actual verified PlayerDigging delayed STOP, no client tick acceleration, exact newborn wire UUID and four durable families");
+        System.out.println("actual prepared bare hand dirt break: exact terrain/entity/player/mined statistics, four fault cuts and no repeated newborn");
         System.out.println("25 declared FULL/halo, verified Creative and Survival actions, durable ACK and exact consumed departure; two-family terrain/player fault cuts and idempotent recovery");
 
     }

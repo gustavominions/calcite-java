@@ -116,7 +116,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
      * change anywhere even if their stock representation is identical. */
     static void validateCoupledTerrain(DeclaredCoupledIntent.Receipt receipt,CalciteV1Registry.BlockSnapshot snapshot,String consumed)throws IOException{
         var registry=snapshot.facts().registry();var stock=VanillaWorldRegistries.v26_4_1().blockStates();
-        int target=stock.decode(new StringTag(consumed));var at=receipt.target();
+        int item=stock.decode(new StringTag(consumed));boolean breaking=receipt.drop()!=null;
+        int target=breaking?0:item,source=breaking?item:0;var at=receipt.target();
+        if(breaking&&!consumed.equals("minecraft:dirt"))throw new IOException("unsupported coupled break");
         var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         if(target!=receipt.targetState()||at.y()<bounds.minY()||at.y()>=bounds.maxY()||
                 Math.abs((long)at.x())>=29_999_984||Math.abs((long)at.z())>=29_999_984)
@@ -162,7 +164,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
                     int from=a.isEmpty()?0:a.orElseThrow().get(i),to=b.isEmpty()?0:b.orElseThrow().get(i);
                     if(from==to)continue;
                     int expected=((at.y()&15)<<8)|((at.z()&15)<<4)|(at.x()&15);
-                    if(++changes!=1||!row.at().equals(targetChunk)||y!=at.y()>>4||i!=expected||from!=0||to!=target)
+                    if(++changes!=1||!row.at().equals(targetChunk)||y!=at.y()>>4||i!=expected||from!=source||to!=target)
                         throw new IOException("coupled receipt includes unexpected typed state mutation");
                 }
             }
@@ -255,6 +257,19 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             recipient=StockChunkBlockView.ofApprovedDeclarations(snapshot.facts(),approved);
         }
         public SavedChunkFeed.Dimension bounds(){return bounds;}
+        public ItemEntityAnvil coupledDropStorage()throws IOException{
+            checkOwner();DeclaredCoupledIntent.refusePending(root);
+            if(!world.stockGameRules().flag("block_drops"))throw new IOException("coupled dirt break requires block drops enabled");
+            var folder=region.getParent().resolve("entities");
+            if(!Files.isDirectory(folder,NOFOLLOW_LINKS))throw new IOException("coupled break requires existing entity directory");
+            return ItemEntityAnvil.coupledReader(folder);
+        }
+        public calcite.runtime.RegionCounters.Seeds coupledDropSeeds()throws IOException{
+            checkOwner();return world.declaredConstructorSeeds(DeclaredBlockStorage.this);
+        }
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMined(UUID player)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMined(player);
+        }
         public record PreviewInfo(LevelData metadata,SavedWorldStart.Realm realm,
                 calcite.wire.PlayLevelInfoPackets.Border border,calcite.wire.PlayLevelInfoPackets.Time time,
                 calcite.wire.PlayLevelInfoPackets.Spawn spawn){}
@@ -441,6 +456,16 @@ public final class DeclaredBlockStorage implements AutoCloseable {
          * an abandoned cut fences startup until proved entirely unpublished. */
         public synchronized int stageCoupledSurvival(List<LiveChunkEditor.Change> changes,
                 calcite.runtime.PlayerSaveFiles.CoupledImages player)throws IOException{
+            return stageCoupledSurvival(changes,player,null,null);
+        }
+        public synchronized int stageCoupledSurvivalBreak(List<LiveChunkEditor.Change> changes,
+                calcite.runtime.PlayerSaveFiles.CoupledImages player,ItemEntityAnvil.CoupledDrop drop,
+                calcite.runtime.PlayerStatisticsFiles.CoupledMined mined)throws IOException{
+            return stageCoupledSurvival(changes,player,Objects.requireNonNull(drop),Objects.requireNonNull(mined));
+        }
+        private int stageCoupledSurvival(List<LiveChunkEditor.Change> changes,
+                calcite.runtime.PlayerSaveFiles.CoupledImages player,ItemEntityAnvil.CoupledDrop drop,
+                calcite.runtime.PlayerStatisticsFiles.CoupledMined mined)throws IOException{
             checkOwner();DeclaredCoupledIntent.refusePending(root);
             if(edit==null||edit.committed||changes.isEmpty())throw new IOException("coupled intent lacks live ordinary edit");
             var rows=new ArrayList<DeclaredCoupledIntent.Row>();boolean target=false;
@@ -472,19 +497,36 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             if(!target)throw new IOException("coupled intent lacks actual stock target delta");
             checkOwner();calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data")).verifyUnpublishedCoupled(player);
             var pos=new BlockPos(edit.pos.x(),edit.pos.y(),edit.pos.z());
-            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows);
+            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows,drop,mined);
             var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
-            validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(player,world.metadata().gameType()));
+            if(drop==null)validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(player,world.metadata().gameType()));
+            else{
+                readers.validateCoupledDirtBreak(player,world.metadata().gameType());
+                validateCoupledTerrain(receipt,snapshot,"minecraft:dirt");
+                ItemEntityAnvil.validateCoupledDrop(drop,pos,"minecraft:dirt");
+                calcite.runtime.PlayerStatisticsFiles.validateCoupledMined(player.player(),mined);
+                var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));
+                if(entities.coupledPhase(drop)!=ItemEntityAnvil.DropPhase.BEFORE||
+                        new calcite.runtime.PlayerStatisticsFiles(root).coupledMinedPhase(player.player(),mined)!=calcite.runtime.PlayerStatisticsFiles.MinedPhase.BEFORE)
+                    throw new IOException("coupled break entity/statistics before-images changed");
+                entities.preflightCoupledDrop(drop);
+            }
             int length=DeclaredCoupledIntent.stage(root,receipt);edit.coupled=receipt;return length;
         }
         /** Same held edit that staged the journal must first publish every
          * exact FULL through the ticket owner. Only then may the player
          * pair roll forward and the journal retire. */
-        public synchronized void completeCoupledSurvival()throws IOException{
+        public synchronized void completeCoupledSurvival()throws IOException{completeCoupledSurvival(null);}
+        public synchronized void completeCoupledSurvivalBreak(ItemEntityAnvil.CoupledDrop exact)throws IOException{
+            completeCoupledSurvival(Objects.requireNonNull(exact));
+        }
+        private void completeCoupledSurvival(ItemEntityAnvil.CoupledDrop exact)throws IOException{
             checkOwner();
             if(edit==null||edit.coupled==null||!edit.committed||edit.coupledSaved.size()!=edit.coupled.terrain().size())
                 throw new IOException("coupled held FULL publications incomplete");
-            var receipt=edit.coupled;DeclaredCoupledIntent.verifyStaged(root,receipt);
+            var receipt=edit.coupled;
+            if(receipt.drop()!=exact)throw new IOException("coupled live entity is not the exact held reservation");
+            DeclaredCoupledIntent.verifyStaged(root,receipt);
             DeclaredCoupledIntent.rollForward(root,region,root.resolve("players/data"),epochMarker,snapshot,
                     world.metadata().gameType(),ignored->{});
             edit.coupled=null;

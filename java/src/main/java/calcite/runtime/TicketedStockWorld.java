@@ -500,6 +500,46 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }finally{failed=true;} // retire mutated memory, never publish an unstaged/partial intent.
             }
         }
+        /** Explicit local prepared dirt harvest. Build the actual stock
+         * loot, native item constructor, live light editor, exact player
+         * exhaustion and mined-statistic images, then retire the local
+         * prospective owner. No wire digging or live entity publication
+         * until the loaded sidecar/admission can be rebound. */
+        public int stageSurvivalDirtBreak(SavedWorldStart.DeclaredStartup.PoseSource source,calcite.game.BlockPos target,
+                PinnedVanillaRegistrySnapshot snapshot,java.nio.file.Path serverJar,java.util.random.RandomGenerator random)throws IOException{
+            active();source.verify();
+            if(!source.usesTerrain(this)||positions.size()!=25||!published||!snapshot.pristineVerifiedExport())
+                throw new IOException("foreign declared dirt break owner");
+            int dirt=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:dirt"));
+            var p=source.pose().position().orElseThrow();var feet=new calcite.game.Vec3(p.x(),p.y(),p.z());
+            if(typedState(target)!=dirt||target.equals(new calcite.game.BlockPos((int)Math.floor(p.x()),(int)p.y()-1,(int)Math.floor(p.z())))
+                    ||!calcite.game.Mining.blockInReach(target,feet,calcite.game.PlayerPose.STANDING,1,4.5,1)
+                    ||!storage.poseBorder().contains(target.x()+.5,target.z()+.5))
+                throw new IOException("declared dirt break outside exact ordinary supported geometry");
+            var center=chunk(target);var before=held(center);
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)held(new ChunkPos(center.x()+dx,center.z()+dz));
+            var player=source.stageSurvivalDirtBreak();var mined=storage.coupledMined(source.player());
+            var loot=StockBlockLoot.load(serverJar,snapshot);
+            var drops=loot.drops(dirt,null,random,new StockBlockLoot.BlockContext(true,
+                    (dx,dy,dz)->level.block(target.offset(dx,dy,dz)),java.util.Optional.empty()));
+            if(drops.size()!=1||drops.getFirst().item()!=calcite.world.StockItemData.id("minecraft:dirt")
+                    ||drops.getFirst().count()!=1||!drops.getFirst().patch().isEmpty())
+                throw new IOException("declared dirt loot not supported");
+            var bounds=storage.bounds();var ids=RegionCounters.IdBlock.alone(1);
+            var items=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),bounds.minY(),bounds.maxY()),
+                    storage.coupledDropStorage(),ids::take,java.util.UUID::randomUUID);
+            items.bindBodySeeds(storage.coupledDropSeeds(),System::nanoTime);
+            var reserved=items.prepareBlockDrops(target,drops,random).orElseThrow(()->new IOException("declared dirt drop not reserved"));
+            var drop=reserved.prepareCoupledInline((int)java.time.Instant.now().getEpochSecond());
+            try(var mutation=storage.beginOrdinaryEdit(before,target,0)){
+                try{
+                    var change=level.lighting().replace(new calcite.world.BlockPos(target.x(),target.y(),target.z()),0)
+                            .orElseThrow(()->new IOException("coupled dirt edit produced no live change"));
+                    for(var entry:change.changes())held(entry.position());
+                    return storage.stageCoupledSurvivalBreak(change.changes(),player,drop,mined);
+                }finally{failed=true;}
+            }
+        }
         /** A narrow actual ordinary light-editor turn on a proved vanilla
          * stone/dirt cell. It cannot touch a custom cell or unheld halo.
          * Each changed FULL saves through the typed physical reconstruction
@@ -723,35 +763,50 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             private final LoginConfigurationSession.VerifiedFinish finish;
             private final AuthoritativeMovement actor;
             private ScalarItemStacks.Stack held;
-            private final boolean survival;
+            private final boolean survival,breaking;
+            private final StockBlockLoot breakLoot;
+            private final java.util.random.RandomGenerator breakRandom;
+            private final LiveItemEntities breakItems;
+            private final LiveItemTracker breakTracker;
             private final PlayerChunkView player;
             private final calcite.game.BlockRaycast.Border border;
             private final int stone,dirt;
             private final List<byte[]> output=new ArrayList<>();
             private final calcite.game.PlayBlockUseBinding<ScalarItemStacks.Stack,Void> binding;
             private final calcite.game.PlayDiggingBinding digging;
-            private int ack=-1,last=-1,edits;
+            private final calcite.game.PlayerDigging digOwner;
+            private int ack=-1,last=-1,edits,deferredAck=-1;
+            private long nextGameTick=System.nanoTime()+50_000_000L,gameTicks;
             private boolean placed;
             private LocalPlacement(PlacementSite site,java.util.Set<ChunkPos> area,PinnedVanillaRegistrySnapshot snapshot,
                     SavedWorldStart.DeclaredStartup.PoseSource source,LoginConfigurationSession.VerifiedFinish finish,
-                    AuthoritativeMovement actor,ScalarItemStacks.Stack held,PlayerChunkView player,boolean survival)throws IOException{
-                this.survival=survival;this.site=site;this.area=area;this.source=source;this.finish=finish;this.actor=actor;this.held=held;this.player=player;
+                    AuthoritativeMovement actor,ScalarItemStacks.Stack held,PlayerChunkView player,boolean survival,
+                    java.nio.file.Path breakJar,java.util.random.RandomGenerator breakRandom)throws IOException{
+                this.survival=survival;breaking=breakJar!=null;this.breakRandom=breakRandom;this.site=site;this.area=area;this.source=source;this.finish=finish;this.actor=actor;this.held=held;this.player=player;
                 border=storage.poseBorder();
                 var names=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();
                 stone=names.decode(new NbtCodec.StringTag("minecraft:stone"));dirt=names.decode(new NbtCodec.StringTag("minecraft:dirt"));
-                if(!blockItem(held)||site!=null&&(!chunk(site.clicked()).equals(at)||!chunk(site.target()).equals(at))
+                if((breaking?held!=null:!blockItem(held))||site!=null&&(!chunk(site.clicked()).equals(at)||!chunk(site.target()).equals(at))
                         ||area!=null&&(area.isEmpty()||!positions.containsAll(area)))
                     throw new IOException("declared creative site/area/held stack not eligible");
                 binding=new calcite.game.PlayBlockUseBinding<>(new calcite.game.PlayerBlockUse<>(this));
-                if(area==null||survival)digging=null;
+                if(breaking){
+                    breakLoot=StockBlockLoot.load(breakJar,snapshot);
+                    var bounds=storage.bounds();var ids=RegionCounters.IdBlock.alone(1);
+                    breakItems=new LiveItemEntities(new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),bounds.minY(),bounds.maxY()),
+                            storage.coupledDropStorage(),ids::take,java.util.UUID::randomUUID);
+                    breakItems.bindBodySeeds(storage.coupledDropSeeds(),System::nanoTime);
+                    breakTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
+                }else{breakLoot=null;breakItems=null;breakTracker=null;}
+                if(area==null||survival&&!breaking){digging=null;digOwner=null;}
                 else{
                     var mining=calcite.game.Mining.Blocks.builtin();
                     var tool=StockMiningTools.load(snapshot).tool(held);
                     if(tool!=null)throw new IOException("declared creative area requires an actual ordinary non-tool block item");
-                    digging=new calcite.game.PlayDiggingBinding(new calcite.game.PlayerDigging(new calcite.game.PlayerDigging.World(){
+                    digOwner=new calcite.game.PlayerDigging(new calcite.game.PlayerDigging.World(){
                         @Override public calcite.game.PlayerDigging.View player(){
                             var m=actor.snapshot();return new calcite.game.PlayerDigging.View(1,0,m.loaded()&&!m.awaitingTeleport(),
-                                    m.position(),m.profile().body().pose(),m.profile().body().scale(),4.5,m.profile().mode(),true,true,0);
+                                    m.position(),m.profile().body().pose(),m.profile().body().scale(),4.5,m.profile().mode(),!breaking,true,0);
                         }
                         @Override public calcite.game.PlayerDigging.Equipment equipment(){
                             return new calcite.game.PlayerDigging.Equipment(true,tool,new calcite.game.Mining.Attributes(){
@@ -762,7 +817,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             try{
                                 if(!allowed(pos))return null;
                                 int id=typedState(pos);
-                                if(id!=0&&id!=stone&&id!=dirt)return null;
+                                if(id!=0&&id!=dirt&&(breaking||id!=stone))return null;
                                 int type=calcite.world.VanillaWorldRegistries.v26_4_1().blockType(id);
                                 return new calcite.game.PlayerDigging.Cell(id,type,mining.hardness(type),id==0,false);
                             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
@@ -783,12 +838,28 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                 var pos=target.block();int id=typedState(pos);
                                 if(!allowed(pos)||protectActorSupport(pos)||id!=stone&&id!=dirt||id!=target.state().state())
                                     return calcite.game.PlayerDigging.BreakOutcome.NOT_BROKEN;
-                                commit(pos,0);return calcite.game.PlayerDigging.BreakOutcome.BROKEN;
+                                if(breaking){
+                                    var actor=LocalPlacement.this.actor.snapshot();
+                                    if(id!=dirt||!target.correctTool()||target.player().instabuild()||held!=null||
+                                            !calcite.game.Mining.blockInReach(pos,actor.position(),actor.profile().body().pose(),
+                                                    actor.profile().body().scale(),4.5,1))
+                                        return calcite.game.PlayerDigging.BreakOutcome.NOT_BROKEN;
+                                    commitDirtBreak(pos);
+                                }else commit(pos,0);
+                                return calcite.game.PlayerDigging.BreakOutcome.BROKEN;
                             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                         }
                         @Override public void sendUpdate(calcite.game.PlayerDigging.View view,calcite.game.BlockPos pos,int state){sendBlockIn(0,pos);}
                         @Override public void sendAck(calcite.game.PlayerDigging.View view,int sequence){acknowledge(sequence);}
-                    },mining));
+                        @Override public long serverTick(){return gameTicks;}
+                        @Override public void broadcastDestruction(calcite.game.PlayerDigging.View view,calcite.game.BlockPos pos,int stage){
+                            if(breaking)output.add(calcite.game.PlayDiggingBinding.destruction(view.entity(),pos,stage));
+                        }
+                        @Override public void levelEvent(calcite.game.PlayerDigging.View view,int kind,calcite.game.BlockPos pos,int data){
+                            if(breaking)output.add(calcite.game.PlayDiggingBinding.levelEvent(kind,pos,data,false));
+                        }
+                    },mining);
+                    digging=new calcite.game.PlayDiggingBinding(digOwner);
                 }
             }
             @Override public calcite.game.PlayerBlockUse.View player(){
@@ -807,7 +878,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             @Override public boolean hidden(int dimension,calcite.game.BlockPos pos){return !player.sent(chunk(pos));}
             private boolean allowed(calcite.game.BlockPos pos){
-                if(edits>=32||pos.y()<minimumY(0)||pos.y()>maximumY(0)||!player.sent(chunk(pos))||!withinBorder(0,pos))return false;
+                if(edits>=32||breaking&&placed||pos.y()<minimumY(0)||pos.y()>maximumY(0)||!player.sent(chunk(pos))||!withinBorder(0,pos))return false;
                 if(site!=null)return !placed&&(site.clicked().equals(pos)||site.target().equals(pos));
                 if(!area.contains(chunk(pos)))return false;
                 var middle=chunk(pos);
@@ -853,6 +924,53 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 for(var packet:publications.drain())if(player.sent(packet.column()))output.add(packet.body());
                 edits++;placed=true;
             }
+            private void commitDirtBreak(calcite.game.BlockPos target)throws IOException{
+                source.verifyAdmitted(finish);
+                var images=source.stageSurvivalDirtBreak();var mined=storage.coupledMined(source.player());
+                var drops=breakLoot.drops(dirt,null,breakRandom,new StockBlockLoot.BlockContext(true,
+                        (dx,dy,dz)->level.block(target.offset(dx,dy,dz)),java.util.Optional.empty()));
+                if(drops.size()!=1||drops.getFirst().item()!=calcite.world.StockItemData.id("minecraft:dirt")
+                        ||drops.getFirst().count()!=1||!drops.getFirst().patch().isEmpty())
+                    throw new IOException("declared dirt loot not supported");
+                var reserved=breakItems.prepareBlockDrops(target,drops,breakRandom).orElseThrow(()->new IOException("declared dirt drop not reserved"));
+                var drop=reserved.prepareCoupledInline((int)java.time.Instant.now().getEpochSecond());
+                var center=chunk(target);var before=DeclaredTerrain.this.held(center);
+                try(var mutation=storage.beginOrdinaryEdit(before,target,0)){
+                    try{
+                        var change=level.lighting().replace(new calcite.world.BlockPos(target.x(),target.y(),target.z()),0)
+                                .orElseThrow(()->new IOException("coupled dirt break produced no live edit"));
+                        for(var entry:change.changes())DeclaredTerrain.this.held(entry.position());
+                        storage.stageCoupledSurvivalBreak(change.changes(),images,drop,mined);
+                        for(var entry:change.changes()){
+                            var prior=level.full(entry.position()).orElseThrow();
+                            level.save(entry.position(),new FreshStockLighting.Full(entry.packet(),prior.ticks(),entry.document()));
+                        }
+                        storage.completeCoupledSurvivalBreak(drop);mutation.complete();
+                        reserved.admitCoupledInline(drop);
+                        var cut=captureSavedPose(epochOwner,source.pose());
+                        source.acceptSurvivalPlacement(new PlacementReceipt(DeclaredTerrain.this,source,finish,cut,images));
+                        var publications=new LiveBlockPublications();publications.sink("minecraft:overworld").accept(change);
+                        for(var packet:publications.drain())if(player.sent(packet.column()))output.add(packet.body());
+                        output.addAll(breakTracker.refresh(breakItems.views(),actor.snapshot().position(),player::sent));
+                        edits++;placed=true;
+                    }catch(IOException|RuntimeException failure){failed=true;throw storage.failedLiveEdit(failure);}
+                }
+            }
+            /** Mining advances only at real owner time, not client tick
+             * framing or packet count. A delayed accepted STOP retains its
+             * acknowledgement until the exact durable action completes. */
+            private void advanceDigging(LoginConfigurationSession.VerifiedPlay peer)throws IOException{
+                if(!breaking||placed)return;
+                long now=System.nanoTime();
+                try{
+                    while(now-nextGameTick>=0&&!placed){
+                        nextGameTick+=50_000_000L;gameTicks++;
+                        digging.tickGameMode();
+                    }
+                }catch(java.io.UncheckedIOException failure){throw failure.getCause();}
+                for(byte[] response:output)peer.send(response);output.clear();
+                if(placed&&deferredAck>=0){peer.send(calcite.game.PlayDiggingBinding.ack(deferredAck));deferredAck=-1;}
+            }
             @Override public boolean spawnProtected(int dimension,calcite.game.BlockPos pos){return !allowed(pos)||site!=null&&!site.clicked().equals(pos);}
             @Override public boolean withinBorder(int dimension,calcite.game.BlockPos pos){return border.contains(pos.x()+.5,pos.z()+.5);}
             @Override public Void preparePlacement(calcite.game.PlayerBlockUse.Interaction<ScalarItemStacks.Stack> click){return null;}
@@ -888,6 +1006,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 source.verifyAdmitted(finish);
                 int sequence;
                 int id=new PacketReader(body).varInt();boolean dig=calcite.game.PlayDiggingBinding.supports(id);
+                if(breaking&&(!dig||deferredAck>=0))throw new IOException("declared dirt owner refuses unrelated or pending action");
                 if(dig){
                     if(digging==null)throw new IOException("declared site does not grant digging");
                     var packet=PlayBlockActionPackets.readAction(body);sequence=packet.sequence();
@@ -899,8 +1018,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 try{if(dig){digging.receive(body);digging.beginNetworkTick();}else binding.receive(body);}
                 catch(java.io.UncheckedIOException failure){throw failure.getCause();}
                 if(ack!=sequence)throw new IOException("declared stock action did not own prediction ACK");
-                for(byte[] response:output)peer.send(response);
-                peer.send(calcite.game.PlayDiggingBinding.ack(ack));
+                for(byte[] response:output)peer.send(response);output.clear();
+                if(breaking&&digOwner.snapshot().delayed()&&!placed)deferredAck=ack;
+                else peer.send(calcite.game.PlayDiggingBinding.ack(ack));
             }
         }
         /**
@@ -915,19 +1035,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public LoginConfigurationSession.Result serveVerifiedPose(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
                 SavedWorldStart.DeclaredStartup.PoseSource source)throws IOException{
-            return serveVerifiedActor(connection,session,snapshot,source,null,null,false);
+            return serveVerifiedActor(connection,session,snapshot,source,null,null,false,null,null);
         }
         public LoginConfigurationSession.Result serveVerifiedCreativePlacement(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
                 SavedWorldStart.DeclaredStartup.PoseSource source,PlacementSite site)throws IOException{
-            return serveVerifiedActor(connection,session,snapshot,source,Objects.requireNonNull(site),null,false);
+            return serveVerifiedActor(connection,session,snapshot,source,Objects.requireNonNull(site),null,false,null,null);
         }
         /** Explicit local area approval, a subset of the already owned
          * immutable FULL footprint; no new remote or generic permission. */
         public LoginConfigurationSession.Result serveVerifiedCreativeArea(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
                 SavedWorldStart.DeclaredStartup.PoseSource source,java.util.Set<ChunkPos> approved)throws IOException{
-            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),false);
+            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),false,null,null);
         }
         /** Exact local Survival placement approval; the genuine verified
          * stock actor consumes a plain selected item only after the coupled
@@ -936,11 +1056,22 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public LoginConfigurationSession.Result serveVerifiedSurvivalArea(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
                 SavedWorldStart.DeclaredStartup.PoseSource source,java.util.Set<ChunkPos> approved)throws IOException{
-            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),true);
+            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),true,null,null);
+        }
+        /** Explicit local verified empty-hand dirt harvest owner.
+         * One ordinary break into an existing empty inline entity slot;
+         * no pickup, further item simulation or generic survival actions. */
+        public LoginConfigurationSession.Result serveVerifiedSurvivalDirtBreak(PreparedCohortListener.Connection connection,
+                LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
+                SavedWorldStart.DeclaredStartup.PoseSource source,java.util.Set<ChunkPos> approved,
+                java.nio.file.Path serverJar,java.util.random.RandomGenerator levelRandom)throws IOException{
+            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),true,
+                    Objects.requireNonNull(serverJar),Objects.requireNonNull(levelRandom));
         }
         private LoginConfigurationSession.Result serveVerifiedActor(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
-                SavedWorldStart.DeclaredStartup.PoseSource source,PlacementSite site,java.util.Set<ChunkPos> area,boolean survival)throws IOException{
+                SavedWorldStart.DeclaredStartup.PoseSource source,PlacementSite site,java.util.Set<ChunkPos> area,boolean survival,
+                java.nio.file.Path breakJar,java.util.random.RandomGenerator levelRandom)throws IOException{
             Objects.requireNonNull(connection);
             try(connection){
                 active();source.verify();
@@ -1018,7 +1149,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                 if(!java.util.Set.copyOf(expected.chunks()).equals(java.util.Set.copyOf(positions)))
                                     throw new IOException("declared actual local view differs from held footprint");
                                 boolean teleported=false,loaded=false,moved=false,clean=false;
-                                var placement=!creative&&!survival?null:new LocalPlacement(site,area,snapshot,source,finish,controller,saved.inventory().slots().get(36+saved.selected()),player,survival);
+                                var placement=!creative&&!survival?null:new LocalPlacement(site,area,snapshot,source,finish,controller,saved.inventory().slots().get(36+saved.selected()),player,survival,breakJar,levelRandom);
                                 level.enter(1,controller.snapshot());
                                 try{
                                     level.settleBetweenTicks();player.track(expected,true);
@@ -1029,7 +1160,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                         long left=deadline-System.nanoTime();
                                         if(left<=0)throw new IOException("declared local actor budget timed out");
                                         connection.declaredPreviewReadDeadline((int)Math.min(5000,Math.max(1,TimeUnit.NANOSECONDS.toMillis(left))));
-                                        byte[] body=peer.receive();if(body==null){clean=true;break;}
+                                        byte[] body=peer.receive();
+                                        if(body==null){clean=true;break;}
+                                        if(placement!=null&&teleported&&loaded&&player.unacknowledged()==0&&positions.stream().allMatch(player::sent))
+                                            placement.advanceDigging(peer);
                                         String name=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,new PacketReader(body).varInt());
                                         if(name.equals("chunk_batch_received")){
                                             if(player.unacknowledged()==0)throw new IOException("unexpected declared local chunk acknowledgement");
@@ -1037,7 +1171,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                             player.sendNext(at,true,batch->{source.verifyAdmitted(finish);for(byte[] packet:batch.packets())peer.send(packet);});
                                             continue;
                                         }
-                                        if(placement!=null&&(name.equals("use_item_on")||!survival&&area!=null&&calcite.game.PlayDiggingBinding.supports(new PacketReader(body).varInt()))){
+                                        if(placement!=null&&(name.equals("use_item_on")||(!survival||breakJar!=null)&&area!=null&&calcite.game.PlayDiggingBinding.supports(new PacketReader(body).varInt()))){
                                             if(!teleported||!loaded||player.unacknowledged()!=0||!positions.stream().allMatch(player::sent))
                                                 throw new IOException("declared placement before actual chunk/teleport admission");
                                             placement.receive(body,peer);continue;

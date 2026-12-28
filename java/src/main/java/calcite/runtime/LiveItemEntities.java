@@ -1471,10 +1471,31 @@ public final class LiveItemEntities {
         private final ChunkPos column;
         private final List<Item> staged;
         private boolean used;
+        private ItemEntityAnvil.CoupledDrop coupled;
         BlockDrops(ChunkPos column,List<Item> staged){this.column=column;this.staged=List.copyOf(staged);}
+        ItemEntityAnvil.CoupledDrop prepareCoupledInline(int timestamp)throws IOException{
+            check();
+            var current=columns.get(column);
+            if(used||coupled!=null||current==null||staged.size()!=1||!current.saved.entities().isEmpty()
+                    ||!world.available(column)||!dirty.isEmpty()||pendingTransfers||items.containsKey(staged.getFirst().uuid))
+                throw new IOException("coupled block drop requires exact held empty ordinary entity owner");
+            return coupled=storage.prepareCoupledDrop(current.saved,staged.getFirst().save(),timestamp);
+        }
+        /** Same actual reserved native body; adopt only the exact durable
+         * sidecar receipt, never run another constructor or dirty write. */
+        void admitCoupledInline(ItemEntityAnvil.CoupledDrop receipt)throws IOException{
+            check();var current=columns.get(column);
+            if(used||coupled==null||receipt!=coupled||current==null||!world.available(column)||!current.saved.entities().isEmpty()
+                    ||!dirty.isEmpty()||pendingTransfers||items.containsKey(staged.getFirst().uuid))
+                throw new IOException("coupled live drop lost its reservation");
+            var saved=storage.verifyCoupledDropAfter(receipt);
+            var newborn=staged.getFirst();
+            if(!saved.entities().equals(List.of(newborn.save())))throw new IOException("coupled live drop differs from durable body");
+            used=true;admit(newborn);current.saved=saved;
+        }
         void commit(){
             check();
-            if(used||!columns.containsKey(column))throw new IllegalStateException("block drops lost their column");
+            if(used||coupled!=null||!columns.containsKey(column))throw new IllegalStateException("block drops lost their column");
             for(var item:staged)if(items.containsKey(item.uuid))throw new IllegalStateException("duplicate block drop UUID");
             used=true;
             for(var item:staged)admit(item);

@@ -39,18 +39,20 @@ public final class ItemEntityAnvil {
     }
     private final Path directory;
     private final Journal journal;
-    private final boolean coalescedOrdinarySync;
+    private final boolean coalescedOrdinarySync,coupledOnly;
     enum FencePhase { JOURNALED, WRITTEN, SYNCED }
     @FunctionalInterface interface FenceWitness {void observe(FencePhase phase,ChunkPos region,AnvilRegionFile held)throws IOException;}
     private FenceWitness fenceWitness;
     private boolean writeStarted;
     public ItemEntityAnvil(Path directory) { this(directory,null); }
     ItemEntityAnvil(Path directory,Journal journal) {this(directory,journal,false);}
-    ItemEntityAnvil(Path directory,Journal journal,boolean coalesce) {
-        this.directory=Objects.requireNonNull(directory).toAbsolutePath().normalize();
+    ItemEntityAnvil(Path directory,Journal journal,boolean coalesce) {this(directory,journal,coalesce,false);}
+    private ItemEntityAnvil(Path directory,Journal journal,boolean coalesce,boolean coupledOnly) {
+        this.coupledOnly=coupledOnly;this.directory=Objects.requireNonNull(directory).toAbsolutePath().normalize();
         this.journal=journal;
         coalescedOrdinarySync=coalesce&&journal!=null;
     }
+    static ItemEntityAnvil coupledReader(Path directory){return new ItemEntityAnvil(directory,null,false,true);}
     synchronized void observeOrdinaryFence(FenceWitness witness)throws IOException{
         if(!coalescedOrdinarySync||writeStarted||fenceWitness!=null)throw new IOException("entity fence witness must precede ordinary journaled writes");
         fenceWitness=Objects.requireNonNull(witness);
@@ -109,6 +111,111 @@ public final class ItemEntityAnvil {
             return new Snapshot(pos, Optional.of(SavedWorldWritePlan.digest(bytes)), root, decoded.entities());
         } catch (IllegalArgumentException invalid) { throw new IOException("unsupported entity sidecar at " + pos, invalid); }
     }
+    /** Exact existing inline sidecar prepared by a held ordinary block-drop
+     * owner. No new region, foreign root, external stream or entity removal. */
+    public record CoupledDrop(ChunkPos at,int beforeStamp,int afterStamp,byte[] before,byte[] after){
+        public CoupledDrop{
+            Objects.requireNonNull(at);before=before.clone();after=after.clone();
+        }
+        @Override public byte[] before(){return before.clone();}
+        @Override public byte[] after(){return after.clone();}
+    }
+    public synchronized CoupledDrop prepareCoupledDrop(Snapshot prior,CompoundTag drop,int timestamp)throws IOException{
+        var at=prior.position();
+        if(prior.digest().isEmpty()||!prior.entities().isEmpty())throw new IOException("coupled drop requires an owned empty inline slot");
+        try(var file=AnvilRegionFile.openExistingDurable(directory,at.regionX(),at.regionZ())){
+            if(!Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("coupled drop refuses external entity sidecar");
+            byte[] old=file.readInlineRecord(at).orElseThrow(()->new IOException("coupled empty entity slot missing"));
+            if(!read(at).equals(prior))throw new IOException("coupled entity snapshot changed");
+            var fields=new LinkedHashMap<String,Tag>(prior.root().children());
+            fields.put("Entities",new ListTag(10,List.of(drop)));
+            byte[] next=AnvilCompression.DEFLATE.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(fields))));
+            if(next.length+5>255L*4096)throw new IOException("coupled entity exceeds inline slot");
+            file.checkEncodedReplacePreflight(at,next.length,AnvilCompression.DEFLATE);
+            return new CoupledDrop(at,file.timestamp(at),timestamp,old,next);
+        }
+    }
+    private static Snapshot inlineDropSnapshot(ChunkPos pos,byte[] raw)throws IOException{
+        if(raw.length<6||java.nio.ByteBuffer.wrap(raw).getInt()!=raw.length-4)
+            throw new IOException("invalid coupled entity frame");
+        return decode(pos,AnvilCompression.fromId(Byte.toUnsignedInt(raw[4])).decompress(Arrays.copyOfRange(raw,5,raw.length)));
+    }
+    private static byte[] dropAfterInline(CoupledDrop drop){
+        byte[] packed=drop.after();
+        return java.nio.ByteBuffer.allocate(packed.length+5).putInt(packed.length+1).put((byte)AnvilCompression.DEFLATE.id()).put(packed).array();
+    }
+    /** Validate exactly one generated ordinary loose stock stack, with no
+     * changed prior root fields or alternate entity type/owner. */
+    static void validateCoupledDrop(CoupledDrop drop,BlockPos source,String expectedItem)throws IOException{
+        if(!drop.at().equals(new ChunkPos(source.x()>>4,source.z()>>4)))throw new IOException("coupled drop not in source column");
+        var old=inlineDropSnapshot(drop.at(),drop.before());var next=inlineDropSnapshot(drop.at(),dropAfterInline(drop));
+        if(!old.entities().isEmpty()||next.entities().size()!=1)throw new IOException("coupled drop is not one exact ordinary append");
+        var entity=next.entities().getFirst();var fields=entity.children();
+        var priorRoot=new LinkedHashMap<>(old.root().children());priorRoot.put("Entities",new ListTag(10,List.of(entity)));
+        if(!new CompoundTag(priorRoot).equals(next.root()))throw new IOException("coupled drop changed enclosing entity document");
+        var expected=StockItemData.toSavedPlay(new calcite.wire.ScalarItemStacks.Stack(StockItemData.id(expectedItem),1,List.of()));
+        var shape=java.util.Set.of("id","UUID","Pos","Motion","Rotation","Fire","Air","Invulnerable","PortalCooldown","fall_distance","OnGround","Health","Age","PickupDelay","Item");
+        if(!fields.keySet().equals(shape)||!new StringTag("minecraft:item").equals(fields.get("id"))
+                ||!expected.equals(fields.get("Item"))||!(fields.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4
+                ||!new ShortTag((short)5).equals(fields.get("Health"))||!new ShortTag((short)0).equals(fields.get("Age"))
+                ||!new ShortTag((short)10).equals(fields.get("PickupDelay"))||!new ByteTag((byte)0).equals(fields.get("OnGround"))
+                ||!new ShortTag((short)0).equals(fields.get("Fire"))||!new ShortTag((short)300).equals(fields.get("Air"))
+                ||!new ByteTag((byte)0).equals(fields.get("Invulnerable"))||!new IntTag(0).equals(fields.get("PortalCooldown"))
+                ||!new DoubleTag(0).equals(fields.get("fall_distance")))
+            throw new IOException("coupled entity is not an exact ordinary newborn block drop");
+        var position=dropVector(fields.get("Pos"),3,6);var speed=dropVector(fields.get("Motion"),3,6);var angle=dropVector(fields.get("Rotation"),2,5);
+        if(position[0]<source.x()+.25||position[0]>=source.x()+.75||
+                position[1]<source.y()+.125||position[1]>=source.y()+.75||
+                position[2]<source.z()+.25||position[2]>=source.z()+.75||
+                Math.abs(speed[0])>.1||Math.abs(speed[2])>.1||speed[1]!=.2||angle[0]<0||angle[0]>360||angle[1]!=0)
+            throw new IOException("coupled ordinary newborn item geometry differs");
+        if(!Arrays.equals(drop.after(),AnvilCompression.DEFLATE.compress(NbtCodec.writeNamed(new Named("",next.root())))))
+            throw new IOException("coupled entity payload is not exact ordinary encoding");
+    }
+    private static double[] dropVector(Tag tag,int length,int kind)throws IOException{
+        if(!(tag instanceof ListTag list)||list.elementType()!=kind||list.elements().size()!=length)throw new IOException("invalid coupled entity vector");
+        double[] out=new double[length];
+        for(int i=0;i<length;i++){
+            var n=BlockEntitySaveOracle.number(list.elements().get(i));
+            if(n==null||!Double.isFinite(out[i]=n.doubleValue()))throw new IOException("nonfinite coupled entity vector");
+        }
+        return out;
+    }
+    enum DropPhase { BEFORE, AFTER }
+    private static DropPhase coupledPhase(AnvilRegionFile file,CoupledDrop drop)throws IOException{
+        byte[] actual=file.readInlineRecord(drop.at()).orElseThrow(()->new IOException("coupled entity slot missing"));
+        int stamp=file.timestamp(drop.at());
+        if(stamp==drop.afterStamp()&&Arrays.equals(actual,dropAfterInline(drop)))return DropPhase.AFTER;
+        if(stamp==drop.beforeStamp()&&Arrays.equals(actual,drop.before()))return DropPhase.BEFORE;
+        throw new IOException("coupled entity image is neither exact before nor after");
+    }
+    synchronized DropPhase coupledPhase(CoupledDrop drop)throws IOException{
+        if(!Files.notExists(directory.resolve(drop.at().externalFilename()),LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("coupled entity external stream");
+        try(var file=AnvilRegionFile.openReadOnly(directory,drop.at().regionX(),drop.at().regionZ())){return coupledPhase(file,drop);}
+    }
+    public synchronized Snapshot verifyCoupledDropAfter(CoupledDrop drop)throws IOException{
+        if(!coupledOnly||coupledPhase(drop)!=DropPhase.AFTER)throw new IOException("coupled live item lacks exact durable sidecar");
+        return read(drop.at());
+    }
+    synchronized void preflightCoupledDrop(CoupledDrop drop)throws IOException{
+        if(coupledPhase(drop)==DropPhase.AFTER)return;
+        try(var file=AnvilRegionFile.openExistingDurable(directory,drop.at().regionX(),drop.at().regionZ())){
+            if(coupledPhase(file,drop)!=DropPhase.BEFORE)throw new IOException("coupled entity preflight source changed");
+            file.checkEncodedReplacePreflight(drop.at(),drop.after().length,AnvilCompression.DEFLATE);
+        }
+    }
+    synchronized void rollForwardCoupledDrop(CoupledDrop drop,DropPhase phase)throws IOException{
+        if(coupledPhase(drop)!=phase)throw new IOException("coupled entity phase changed");
+        if(phase==DropPhase.AFTER)return;
+        try(var file=AnvilRegionFile.openExistingDurable(directory,drop.at().regionX(),drop.at().regionZ())){
+            if(coupledPhase(file,drop)!=phase)throw new IOException("coupled entity changed before replay");
+            file.writePreflightCompressed(drop.at(),drop.after(),AnvilCompression.DEFLATE,drop.afterStamp());file.force();
+            if(coupledPhase(file,drop)!=DropPhase.AFTER)throw new IOException("coupled entity readback differs");
+        }
+    }
+
     /** Read-only evidence that the actual saved entity slot contains no
      * rows. Absent slot is native empty storage. Keep external streams
      * (even a decoded empty one) outside this narrow inline/absent proof;
@@ -160,6 +267,7 @@ public final class ItemEntityAnvil {
     }
     synchronized Map<ChunkPos,Snapshot> write(Map<ChunkPos,Snapshot> before,Map<ChunkPos,List<CompoundTag>> entities,
             int timestamp,Runnable beginWrite,Journal journal)throws IOException {
+        if(coupledOnly)throw new IOException("coupled entity reader has no ordinary publication owner");
         if (!before.keySet().equals(entities.keySet())) throw new IllegalArgumentException("entity write keys differ");
         Objects.requireNonNull(beginWrite);
         var ordered = before.keySet().stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();

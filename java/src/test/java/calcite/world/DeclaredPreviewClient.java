@@ -79,22 +79,30 @@ public final class DeclaredPreviewClient {
      * and every batch, then send one ordinary horizontal movement before
      * a clean framed EOF. No locally manufactured server receipt. */
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false,false,null);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,false,false,false,null,null);}
     public static CompletableFuture<Integer> walk(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false,false,null);}
+            UUID claimed,UUID session,boolean rejectedAction){return actor(listener,profile,claimed,session,rejectedAction,false,false,false,null,null);}
     public static CompletableFuture<Integer> place(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,false,null);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,false,null,null);}
     public static CompletableFuture<Integer> refusedPlacement(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true,false,null);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,true,false,null,null);}
     public static CompletableFuture<Integer> area(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,true,null);}
+            UUID claimed,UUID session){return actor(listener,profile,claimed,session,false,true,false,true,null,null);}
     @FunctionalInterface public interface SurvivalAck { void verify() throws Exception; }
     public static CompletableFuture<Integer> survive(PreparedCohortListener listener,LoginPackets.Profile profile,
             UUID claimed,UUID session,SurvivalAck durable){
-        return actor(listener,profile,claimed,session,false,false,false,false,Objects.requireNonNull(durable));
+        return actor(listener,profile,claimed,session,false,false,false,false,Objects.requireNonNull(durable),null);
+    }
+    public interface DirtBreakReceipt {
+        void beforeMiningTime()throws Exception;
+        void durable(UUID newborn)throws Exception;
+    }
+    public static CompletableFuture<Integer> breakDirt(PreparedCohortListener listener,LoginPackets.Profile profile,
+            UUID claimed,UUID session,DirtBreakReceipt receipt){
+        return actor(listener,profile,claimed,session,false,false,false,false,null,Objects.requireNonNull(receipt));
     }
     private static CompletableFuture<Integer> actor(PreparedCohortListener listener,LoginPackets.Profile profile,
-            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement,boolean area,SurvivalAck survival){
+            UUID claimed,UUID session,boolean rejectedAction,boolean creativePlacement,boolean rejectPlacement,boolean area,SurvivalAck survival,DirtBreakReceipt digging){
         var result=new CompletableFuture<Integer>();
         Thread.ofVirtual().start(()->{
             try(var socket=new Socket()){
@@ -125,7 +133,7 @@ public final class DeclaredPreviewClient {
                         }
                         case "player_position"->{
                             var p=PlayJoinBootstrap.readPosition(body);
-                            if(p.x()!=(area?14.5:1.5)||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
+                            if(p.x()!=(area||digging!=null?14.5:1.5)||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
                             SavedWorldTcpAdmissionTest.ack(client,p);
                             client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                         }
@@ -137,7 +145,7 @@ public final class DeclaredPreviewClient {
                             if(chunks.size()==25){
                                 if(!login||!permissions||!inventory)throw new AssertionError("incomplete verified actor prelude");
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(area?15.5:2.5,80,1.5,45f,10f,1)));
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(area||digging!=null?15.5:2.5,80,1.5,45f,10f,1)));
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                 if(rejectedAction)client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
                                         0,new calcite.game.BlockPos(1,79,1).pack(),1,17)));
@@ -163,6 +171,52 @@ public final class DeclaredPreviewClient {
                                     }
                                     if(!acknowledgements.equals(Set.of(41,42,43,44))||!eastPlaced||!eastBroken||!centerPlaced)
                                         throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
+                                }else if(digging!=null){
+                                    var custom=new calcite.game.BlockPos(15,79,2);
+                                    var dirt=new calcite.game.BlockPos(16,80,2);
+                                    client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,custom.pack(),1,61)));
+                                    client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,dirt.pack(),1,62)));
+                                    var initial=new LinkedHashSet<Integer>();
+                                    for(int k=0;k<64&&initial.size()<2;k++){
+                                        var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                        if(kind.equals("block_changed_ack"))initial.add(((PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response)).sequence());
+                                        else if(kind.equals("block_update")){
+                                            var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                            if(update.packedPosition()==custom.pack()&&update.stateId()==0)throw new AssertionError("custom state broken");
+                                        }
+                                    }
+                                    if(!initial.equals(Set.of(61,62)))throw new AssertionError("missing initial native mining ACKs");
+                                    client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(3,dirt.pack(),1,63)));
+                                    // A burst of packet tick ends cannot accelerate the actual owner clock.
+                                    for(int k=0;k<20;k++)client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                    Thread.sleep(120);digging.beforeMiningTime();
+                                    Thread.sleep(800);
+                                    client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                    boolean delta=false,metadata=false,acknowledged=false;UUID newborn=null;int entity=-1;
+                                    for(int k=0;k<256&&!acknowledged;k++){
+                                        var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                        if(kind.equals("block_update")){
+                                            var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                            if(update.packedPosition()==dirt.pack()&&update.stateId()==0)delta=true;
+                                        }else if(kind.equals("add_entity")){
+                                            var spawn=(PlayEntityPackets.Spawn)PlayEntityPackets.read(response);
+                                            if(newborn!=null)throw new AssertionError("duplicate drop pairing");
+                                            newborn=spawn.uuid();entity=spawn.entity();
+                                        }else if(kind.equals("set_entity_data")){
+                                            var r=new PacketReader(response);r.varInt();
+                                            if(r.varInt()==entity){
+                                                if(r.u8()!=8||r.varInt()!=7)throw new AssertionError("wrong loose item metadata");
+                                                var stack=ScalarItemStacks.builtin().stockMapCodec().read(r);
+                                                if(stack==null||stack.item()!=StockItemData.id("minecraft:dirt")||stack.count()!=1||r.u8()!=255)
+                                                    throw new AssertionError("wrong actual dirt drop stack");
+                                                metadata=true;
+                                            }
+                                        }else if(kind.equals("block_changed_ack")){
+                                            var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
+                                            if(ack.sequence()==63){if(newborn==null)throw new AssertionError("STOP ACK before item pairing");digging.durable(newborn);acknowledged=true;}
+                                        }
+                                    }
+                                    if(!delta||!metadata||!acknowledged)throw new AssertionError("actual durable dirt break missing packet");
                                 }else if(survival!=null){
                                     var custom=new calcite.game.BlockPos(1,79,1);
                                     var ordinary=new calcite.game.BlockPos(3,79,2);var target=ordinary.offset(0,1,0);

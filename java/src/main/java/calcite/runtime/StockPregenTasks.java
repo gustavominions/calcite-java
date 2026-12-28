@@ -9,84 +9,193 @@ import java.util.*;
 /** Resumes a locally persisted native pregen task through its actual level's FULL owner.
  * Only a durable contiguous prefix is checkpointed; later ready chunks cannot skip a hole. */
 final class StockPregenTasks {
-    private static final int MAX_AREA = 1 << 18, MAX_HELD = 8, WINDOW = MAX_HELD * 2, STARTS = 4;
+    private static final int MAX_HELD = 8, WINDOW = MAX_HELD * 2, STARTS = 4;
     private final SavedWorldStart.StockPregenSave save;
     private final List<Task> tasks = new ArrayList<>();
     private final Map<String,TicketedStockLevel> levels;
     private Selection choice=new Selection("square","region",0,0,500,500);
     private String dimension="minecraft:overworld";
-    private long logEvery=5_000,lastLog=Long.MIN_VALUE,lastSave=Long.MIN_VALUE;
+    private long logEvery=5_000,lastSave=Long.MIN_VALUE;
     private boolean silent;
 
     record Selection(String shape,String pattern,double x,double z,double rx,double rz) {
-        List<ChunkPos> walk() throws IOException {
-            double radiusX=Math.max(0,rx),radiusZ=Math.max(0,shape.equals("rectangle")||shape.equals("ellipse")?rz:rx);
-            if(!Double.isFinite(x)||!Double.isFinite(z)||!Double.isFinite(rx)||!Double.isFinite(rz)
-                ||Math.abs(x)+radiusX>=29_999_984||Math.abs(z)+radiusZ>=29_999_984)
+        Area area() throws IOException { return new Area(this); }
+    }
+    static final class Area {
+        final Selection choice;final double rx,rz;final int minX,maxX,minZ,maxZ,cx,cz;
+        final double[] px,pz;
+        Area(Selection s)throws IOException{
+            choice=s;rx=Math.max(0,s.rx);rz=Math.max(0,s.shape.equals("rectangle")||s.shape.equals("ellipse")?s.rz:s.rx);
+            if(!Double.isFinite(s.x)||!Double.isFinite(s.z)||!Double.isFinite(s.rx)||!Double.isFinite(s.rz)
+                ||Math.abs(s.x)+rx>29_999_984||Math.abs(s.z)+rz>29_999_984)
                 throw new IOException("unsupported pregen bounds");
-            int minX=(int)Math.ceil((x-radiusX-8)/16),maxX=(int)Math.floor((x+radiusX-8)/16);
-            int minZ=(int)Math.ceil((z-radiusZ-8)/16),maxZ=(int)Math.floor((z+radiusZ-8)/16);
-            if(maxX<minX||maxZ<minZ)return List.of();
-            if((long)(maxX-minX+1)*(maxZ-minZ+1)>MAX_AREA)throw new IOException("pregen area exceeds stock task bound");
-            int points=switch(shape){case "triangle"->3;case "pentagon"->5;case "hexagon"->6;case "star"->10;
+            if(!Set.of("region","concentric","spiral","loop").contains(s.pattern))throw new IOException("unknown pregen pattern");
+            minX=(int)Math.ceil((s.x-rx-8)/16);maxX=(int)Math.floor((s.x+rx-8)/16);
+            minZ=(int)Math.ceil((s.z-rz-8)/16);maxZ=(int)Math.floor((s.z+rz-8)/16);
+            cx=(int)Math.floor(s.x/16);cz=(int)Math.floor(s.z/16);
+            int points=switch(s.shape){case "triangle"->3;case "pentagon"->5;case "hexagon"->6;case "star"->10;
                 case "square","rectangle","circle","ellipse","diamond"->0;default->throw new IOException("unknown pregen shape");};
-            double[] px=new double[points],pz=new double[points];
-            for(int i=0;i<points;i++){double r=shape.equals("star")&&i%2!=0?radiusX*0.3819660112501051:radiusX;
+            px=new double[points];pz=new double[points];
+            for(int i=0;i<points;i++){double r=s.shape.equals("star")&&i%2!=0?rx*0.3819660112501051:rx;
                 double a=6.283185307179586*i/points;px[i]=r*Math.sin(a);pz[i]=-r*Math.cos(a);}
-            ArrayList<ChunkPos> out=new ArrayList<>();
-            for(int zz=minZ;zz<=maxZ;zz++)for(int xx=minX;xx<=maxX;xx++){
-                double dx=16d*xx+8-x,dz=16d*zz+8-z;
-                boolean inside=switch(shape){
-                    case "square","rectangle"->Math.abs(dx)<=radiusX&&Math.abs(dz)<=radiusZ;
-                    case "circle"->dx*dx+dz*dz<=radiusX*radiusX;
-                    case "ellipse"->radiusX>0&&radiusZ>0&&(dx/radiusX)*(dx/radiusX)+(dz/radiusZ)*(dz/radiusZ)<=1;
-                    case "diamond"->Math.abs(dx)+Math.abs(dz)<=radiusX;
-                    default->polygon(px,pz,dx,dz);
-                };if(inside)out.add(new ChunkPos(xx,zz));
-            }
-            int cx=(int)Math.floor(x/16),cz=(int)Math.floor(z/16);
-            switch(pattern){
-                case "loop"->{}
-                case "region"->out.sort(Comparator.comparingInt(ChunkPos::regionZ).thenComparingInt(ChunkPos::regionX)
-                    .thenComparingInt(ChunkPos::z).thenComparingInt(ChunkPos::x));
-                case "concentric"->out.sort(Comparator.comparingLong(p->rank(p.x()-cx,p.z()-cz,false)));
-                case "spiral"->out.sort(Comparator.comparingLong(p->rank(p.x()-cx,p.z()-cz,true)));
-                default->throw new IOException("unknown pregen pattern");
-            }
-            return List.copyOf(out);
         }
-        private static boolean polygon(double[] x,double[] z,double dx,double dz){
-            boolean inside=false;int j=x.length-1;
-            for(int i=0;i<x.length;j=i++)if((z[i]>dz)!=(z[j]>dz)&&dx<(x[j]-x[i])*(dz-z[i])/(z[j]-z[i])+x[i])inside=!inside;
+        boolean empty(){return maxX<minX||maxZ<minZ;}
+        double middleX(int x){return 16d*x+8-choice.x;}
+        boolean contains(int x,int z){
+            if(x<minX||x>maxX||z<minZ||z>maxZ)return false;
+            double dx=middleX(x),dz=16d*z+8-choice.z;
+            return switch(choice.shape){
+                case "square","rectangle"->Math.abs(dx)<=rx&&Math.abs(dz)<=rz;
+                case "circle"->dx*dx+dz*dz<=rx*rx;
+                case "ellipse"->rx>0&&rz>0&&(dx/rx)*(dx/rx)+(dz/rz)*(dz/rz)<=1;
+                case "diamond"->Math.abs(dx)+Math.abs(dz)<=rx;
+                default->polygon(dx,dz);
+            };
+        }
+        private boolean polygon(double dx,double dz){
+            boolean inside=false;int j=px.length-1;
+            for(int i=0;i<px.length;j=i++)if((pz[i]>dz)!=(pz[j]>dz)&&dx<(px[j]-px[i])*(dz-pz[i])/(pz[j]-pz[i])+px[i])inside=!inside;
             return inside;
         }
-        private static long rank(int x,int z,boolean spiral){
-            int r=Math.max(Math.abs(x),Math.abs(z));if(r==0)return 0;
-            long base=(2L*r-1)*(2L*r-1);
-            if(!spiral){
-                int n=z==-r&&x<r?x+r:x==r&&z<r?2*r+z+r:z==r&&x>-r?4*r+r-x:6*r+r-z;
-                return base+n;
+        long count(){
+            if(empty())return 0;
+            if(choice.shape.equals("ellipse")&&(rx==0||rz==0))return 0;
+            double[] crossings=new double[px.length];long total=0;
+            for(int z=minZ;z<=maxZ;z++){
+                double dz=16d*z+8-choice.z;
+                if(px.length!=0){
+                    int n=0,j=px.length-1;
+                    for(int i=0;i<px.length;j=i++)if((pz[i]>dz)!=(pz[j]>dz))
+                        crossings[n++]=(px[j]-px[i])*(dz-pz[i])/(pz[j]-pz[i])+px[i];
+                    Arrays.sort(crossings,0,n);
+                    for(int i=0;i+1<n;i+=2)total+=between(crossings[i],crossings[i+1]);
+                }else{
+                    double half=switch(choice.shape){
+                        case "circle"->Math.sqrt(Math.max(0,rx*rx-dz*dz));
+                        case "ellipse"->rx*Math.sqrt(Math.max(0,1-(dz/rz)*(dz/rz)));
+                        case "diamond"->Math.max(0,rx-Math.abs(dz));
+                        default->rx;
+                    };
+                    int lo=Math.max(minX,(int)Math.ceil((choice.x-half-8)/16)),hi=Math.min(maxX,(int)Math.floor((choice.x+half-8)/16));
+                    while(lo>minX&&contains(lo-1,z))lo--;
+                    while(lo<=hi&&!contains(lo,z))lo++;
+                    while(hi<maxX&&contains(hi+1,z))hi++;
+                    while(hi>=lo&&!contains(hi,z))hi--;
+                    if(hi>=lo)total+=hi-lo+1;
+                }
+            }return total;
+        }
+        private long between(double a,double b){
+            int lo=Math.max(minX,(int)Math.ceil((a+choice.x-8)/16));
+            while(lo>minX&&middleX(lo-1)>=a)lo--;
+            while(lo<=maxX&&middleX(lo)<a)lo++;
+            int hi=Math.min(maxX,(int)Math.floor((b+choice.x-8)/16));
+            while(hi<maxX&&middleX(hi+1)<b)hi++;
+            while(hi>=minX&&middleX(hi)>=b)hi--;
+            return hi<lo?0:hi-lo+1;
+        }
+    }
+    /** Native coordinate walk, retaining only its cursor and at most one pending position. */
+    static final class Walk {
+        final Area a;final int reach;final long spiralPlaces;
+        int x,z,rx,rz,ring,along,way,leg=1,legStep,legsAtLength;
+        long taken;boolean ended;ChunkPos pending;
+        Walk(Area a){
+            this.a=a;reach=Math.max(0,Math.max(Math.max(a.cx-a.minX,a.maxX-a.cx),Math.max(a.cz-a.minZ,a.maxZ-a.cz)));
+            spiralPlaces=(2L*reach+1)*(2L*reach+1);x=a.minX;z=a.minZ;rx=x>>5;rz=z>>5;ended=a.empty();
+        }
+        ChunkPos peek(){
+            if(pending!=null)return pending;
+            while(!ended){
+                ChunkPos p=switch(a.choice.pattern){
+                    case "loop"->row();case "region"->region();case "concentric"->ring();case "spiral"->spiral();
+                    default->throw new AssertionError("validated pattern");
+                };
+                if(p!=null&&a.contains(p.x(),p.z()))return pending=p;
+            }return null;
+        }
+        ChunkPos take(){ChunkPos at=peek();pending=null;return at;}
+        // The native prefix is a long; skip complete row/region rectangles in one arithmetic turn
+        // rather than rewalking billions of positions on a local saved task's cold start.
+        void skip(long count)throws IOException{
+            if(count==0)return;
+            boolean fullRectangle=(a.choice.shape.equals("square")||a.choice.shape.equals("rectangle"))
+                    &&a.contains(a.minX,a.minZ)&&a.contains(a.maxX,a.maxZ)
+                    &&a.contains(a.minX,a.maxZ)&&a.contains(a.maxX,a.minZ);
+            if(fullRectangle&&a.choice.pattern.equals("loop")){
+                long width=a.maxX-a.minX+1L;
+                z=a.minZ+(int)(count/width);x=a.minX+(int)(count%width);ended=z>a.maxZ;
+                return;
             }
-            // East from the previous north-east corner, then south, west, north, east.
-            int n=x==r&&z>-r?z+r-1:z==r?2*r+r-x-1:x==-r?4*r+r-z-1:6*r+x+r-1;
-            // corners belong to the incoming edge, not the following edge.
-            if(z==r&&x!=r)n=2*r+(r-1-x);
-            if(x==-r&&z!=r)n=4*r+(r-1-z);
-            if(z==-r&&x!=-r)n=6*r+(x+r-1);
-            return base+n;
+            if(fullRectangle&&a.choice.pattern.equals("region")){
+                long width=a.maxX-a.minX+1L;
+                for(;rz<=a.maxZ>>5;rz++){
+                    int loZ=Math.max(a.minZ,rz<<5),hiZ=Math.min(a.maxZ,(rz<<5)+31),height=hiZ-loZ+1;
+                    long rows=width*height;
+                    if(count>=rows){count-=rows;continue;}
+                    for(rx=a.minX>>5;rx<=a.maxX>>5;rx++){
+                        int loX=Math.max(a.minX,rx<<5),hiX=Math.min(a.maxX,(rx<<5)+31),cellWidth=hiX-loX+1;
+                        long region=(long)cellWidth*height;
+                        if(count>=region){count-=region;continue;}
+                        z=loZ+(int)(count/cellWidth);x=loX+(int)(count%cellWidth);return;
+                    }
+                    throw new IOException("pregen count disagrees with region walk");
+                }
+                if(count==0){ended=true;return;}
+                throw new IOException("pregen count exceeds region walk");
+            }
+            for(long i=0;i<count;i++)if(take()==null)throw new IOException("pregen count disagrees with walk");
+        }
+        private ChunkPos row(){
+            if(z>a.maxZ){ended=true;return null;}
+            var p=new ChunkPos(x,z);if(++x>a.maxX){x=a.minX;z++;}return p;
+        }
+        private ChunkPos region(){
+            while(rz<=(a.maxZ>>5)){
+                int loX=Math.max(rx<<5,a.minX),hiX=Math.min((rx<<5)+31,a.maxX);
+                int loZ=Math.max(rz<<5,a.minZ),hiZ=Math.min((rz<<5)+31,a.maxZ);
+                x=Math.max(x,loX);z=Math.max(z,loZ);
+                if(z<=hiZ&&x<=hiX){var p=new ChunkPos(x,z);if(++x>hiX){x=loX;z++;}return p;}
+                if(++rx>(a.maxX>>5)){rx=a.minX>>5;rz++;}x=rx<<5;z=rz<<5;
+            }ended=true;return null;
+        }
+        private ChunkPos ring(){
+            if(ring>reach){ended=true;return null;}
+            if(ring==0){ring++;return new ChunkPos(a.cx,a.cz);}
+            int r=ring,side=along/(2*r),off=along%(2*r),dx,dz;
+            switch(side){
+                case 0->{dx=off-r;dz=-r;}case 1->{dx=r;dz=off-r;}
+                case 2->{dx=r-off;dz=r;}default->{dx=-r;dz=r-off;}
+            }
+            if(++along==8*r){ring++;along=0;}
+            return new ChunkPos(a.cx+dx,a.cz+dz);
+        }
+        private ChunkPos spiral(){
+            if(taken>=spiralPlaces){ended=true;return null;}
+            if(taken++==0){x=a.cx;z=a.cz;}
+            else{
+                switch(way){case 0->x++;case 1->z++;case 2->x--;default->z--;}
+                if(++legStep==leg){legStep=0;way=(way+1)%4;if(++legsAtLength==2){legsAtLength=0;leg++;}}
+            }return new ChunkPos(x,z);
         }
     }
     private static final class Task {
         final CompoundTag original;final String dimension;final TicketedStockLevel level;
-        final List<ChunkPos> walk;boolean paused;
-        int passed,next,active;long spent,last=Long.MIN_VALUE;
-        final LinkedHashMap<Integer,Boolean> held=new LinkedHashMap<>();
+        final Walk walk;final long total;boolean paused;
+        long passed,next,spent,last=Long.MIN_VALUE,lastLog=Long.MIN_VALUE;int active;
+        boolean givingWay;ChunkPos at;
+        record Mark(long now,long done){}
+        final ArrayDeque<Mark> marks=new ArrayDeque<>();
+        record Held(ChunkPos pos,boolean done){}
+        final LinkedHashMap<Long,Held> held=new LinkedHashMap<>();
         Task(CompoundTag row,Map<String,TicketedStockLevel> levels)throws IOException{
             original=row;dimension=text(row,"dimension");level=levels.get(dimension);
             if(level==null)throw new IOException("unknown pregen dimension");
-            walk=new Selection(text(row,"shape"),text(row,"pattern"),num(row,"center_x",0),num(row,"center_z",0),
-                    num(row,"radius",500),num(row,"radius_z",500)).walk();
-            passed=next=(int)Math.min(walk.size(),Math.max(0,integer(row,"passed",0)));
+            var area=new Selection(text(row,"shape"),text(row,"pattern"),num(row,"center_x",0),num(row,"center_z",0),
+                    num(row,"radius",500),num(row,"radius_z",500)).area();
+            total=area.count();walk=new Walk(area);
+            passed=next=Math.min(total,Math.max(0,integer(row,"passed",0)));
+            walk.skip(passed);
             spent=Math.max(0,integer(row,"spent",0));paused=integer(row,"paused",0)!=0;
         }
         CompoundTag row(){
@@ -95,24 +204,30 @@ final class StockPregenTasks {
         boolean step(long now,boolean giveWay)throws IOException{
             if(last!=Long.MIN_VALUE&&now>last)spent=Math.addExact(spent,now-last);
             last=paused?Long.MIN_VALUE:now;
-            int before=passed;
-            for(var entry:held.entrySet())if(!entry.getValue()&&level.fullResident(walk.get(entry.getKey()))){
+            long before=passed;
+            for(var entry:held.entrySet())if(!entry.getValue().done()&&level.fullResident(entry.getValue().pos())){
                 // FULL publication follows all physical body/light saves. These are non-journal
                 // immediate-sync stock levels; no descriptor may outrun their durable records.
-                if(!level.unholdPregen(walk.get(entry.getKey())))throw new IOException("lost PREGEN hold");
-                entry.setValue(true);active--;
+                if(!level.unholdPregen(entry.getValue().pos()))throw new IOException("lost PREGEN hold");
+                entry.setValue(new Held(entry.getValue().pos(),true));active--;
             }
-            while(Boolean.TRUE.equals(held.get(passed)))held.remove(passed++);
+            while(held.containsKey(passed)&&held.get(passed).done())held.remove(passed++);
+            givingWay=giveWay&&!paused;
             if(!paused&&!giveWay){
-                for(int starts=0;starts<STARTS&&active<MAX_HELD&&held.size()<WINDOW&&next<walk.size();starts++){
-                    if(!level.holdPregen(walk.get(next)))break;
-                    held.put(next++,false);active++;
+                for(int starts=0;starts<STARTS&&active<MAX_HELD&&held.size()<WINDOW&&next<total;starts++){
+                    ChunkPos at=walk.peek();if(at==null)throw new IOException("pregen count disagrees with walk");
+                    if(!level.holdPregen(at))break;
+                    walk.take();held.put(next++,new Held(at,false));active++;this.at=at;
                 }
+            }
+            if(marks.isEmpty()||now-marks.getLast().now()>=1000){
+                marks.addLast(new Mark(now,next-active));
+                while(marks.size()>1&&now-marks.getFirst().now()>10_000)marks.removeFirst();
             }
             return passed!=before;
         }
         void close()throws IOException{
-            for(var entry:held.entrySet())if(!entry.getValue()&&!level.unholdPregen(walk.get(entry.getKey())))
+            for(var entry:held.entrySet())if(!entry.getValue().done()&&!level.unholdPregen(entry.getValue().pos()))
                 throw new IOException("lost PREGEN hold during close");
             held.clear();active=0;
         }
@@ -128,11 +243,13 @@ final class StockPregenTasks {
     }
     void step(long now,boolean giveWay)throws IOException{
         boolean changed=false;for(var task:tasks)changed|=task.step(now,giveWay);
-        if(tasks.removeIf(task->task.passed==task.walk.size()))changed=true;
+        var finished=tasks.stream().filter(task->task.passed==task.total).toList();
+        if(!finished.isEmpty()){tasks.removeAll(finished);changed=true;}
         if(lastSave==Long.MIN_VALUE)lastSave=now;
         if(changed||!tasks.isEmpty()&&now-lastSave>=30_000){checkpoint();lastSave=now;}
-        if(!silent&&!tasks.isEmpty()&&(lastLog==Long.MIN_VALUE||now-lastLog>=logEvery)){
-            lastLog=now;for(var task:tasks)if(!task.paused)System.out.println(line(task));
+        for(var task:finished)System.out.println(doneLine(task));
+        if(!silent)for(var task:tasks)if(!task.paused&&(task.lastLog==Long.MIN_VALUE||now-task.lastLog>=logEvery)){
+            task.lastLog=now;System.out.println(line(task));
         }
     }
     /** Only the verified local holder calls this direct owner method. No
@@ -146,9 +263,9 @@ final class StockPregenTasks {
                 case "start"->{
                     exact(w,2);if(tasks.stream().anyMatch(t->t.dimension.equals(dimension)))yield List.of("Pregen is already running in "+dimension+": cancel it first");
                     var task=new Task(choiceRow(),levels);
-                    if(task.walk.isEmpty())yield List.of("The selection holds no chunks: a chunk's in it where its middle is");
+                    if(task.total==0)yield List.of("The selection holds no chunks: a chunk's in it where its middle is");
                     tasks.add(task);try{checkpoint();}catch(IOException|RuntimeException e){tasks.remove(task);throw e;}
-                    yield List.of("Pregenerating "+task.walk.size()+" chunks in "+dimension+": "+describe(choice));
+                    yield List.of("Pregenerating "+task.total+" chunks in "+dimension+": "+describe(choice));
                 }
                 case "pause","continue"->{
                     exact(w,2);boolean pause=action.equals("pause");var changed=tasks.stream().filter(t->t.paused!=pause).toList();
@@ -157,6 +274,7 @@ final class StockPregenTasks {
                     try{checkpoint();}catch(IOException|RuntimeException e){changed.forEach(t->t.paused=!pause);throw e;}
                     // The next step charges the elapsed part of the previous running turn.
 
+                    if(!pause)changed.forEach(t->t.marks.clear());
                     yield List.of((pause?"Paused pregen in ":"Carrying on with pregen in ")+names(changed));
                 }
                 case "cancel"->{
@@ -167,7 +285,7 @@ final class StockPregenTasks {
                     yield List.of("Cancelled pregen in "+names(removed));
                 }
                 case "progress"->{exact(w,2);yield tasks.isEmpty()?List.of("No pregen is running"):tasks.stream().map(StockPregenTasks::line).toList();}
-                case "selection"->{exact(w,2);yield List.of("Pregen selection: "+dimension+", "+describe(choice)+", "+choice.walk().size()+" chunks");}
+                case "selection"->{exact(w,2);yield List.of("Pregen selection: "+dimension+", "+describe(choice)+", "+choice.area().count()+" chunks");}
                 case "dimension","world"->{
                     exact(w,3);String dim=w[2].contains(":")?w[2]:"minecraft:"+w[2];
                     if(!levels.containsKey(dim))yield List.of("Unknown dimension "+dim);
@@ -211,7 +329,34 @@ final class StockPregenTasks {
     private static double radius(String word){double v=finite(word);if(v<0||v>29_999_984)throw new IllegalArgumentException("radius range");return v;}
     private static String blocks(double v){return v==Math.floor(v)&&Math.abs(v)<1e15?Long.toString((long)v):Double.toString(v);}
     private static String names(List<Task> tasks){return String.join(", ",tasks.stream().map(t->t.dimension).toList());}
-    private static String line(Task task){return "Pregen in "+task.dimension+": "+(task.next-task.active)+" of "+task.walk.size()+" chunks"+(task.paused?" (paused)":"");}
+    private static String duration(long seconds){
+        if(seconds<60)return seconds+" s";
+        if(seconds<3600)return seconds/60+" m "+twoDigits(seconds%60)+" s";
+        return seconds/3600+" h "+twoDigits(seconds/60%60)+" m";
+    }
+    private static String twoDigits(long n){return (n<10?"0":"")+n;}
+    private static String line(Task t){
+        long done=t.next-t.active;
+        double pct=t.total==0?100:(double)done*100/t.total;
+        var out=new StringBuilder("Pregen ").append(t.dimension).append(": ").append(done).append(" of ").append(t.total)
+                .append(" chunks (").append(String.format(Locale.ROOT,"%.2f",pct)).append("%)");
+        double rate=-1;
+        if(!t.paused&&t.marks.size()>1){
+            var first=t.marks.getFirst();var last=t.marks.getLast();
+            if(last.now()>first.now())rate=(double)(last.done()-first.done())*1000/(last.now()-first.now());
+        }
+        if(rate>=0)out.append(", ").append((long)Math.floor(rate+0.5)).append(" a second");
+        out.append(", ").append(duration(t.spent/1000)).append(" spent");
+        if(rate>0)out.append(", ").append(duration((long)Math.ceil((t.total-done)/rate))).append(" left");
+        if(t.at!=null)out.append(", at ").append(t.at.x()).append(", ").append(t.at.z());
+        if(t.givingWay)out.append(", giving way to players");
+        if(t.paused)out.append(", paused");
+        return out.toString();
+    }
+    private static String doneLine(Task t){
+        String out="Pregen "+t.dimension+" done: "+t.total+" chunks in "+duration(t.spent/1000);
+        return t.spent>0?out+", "+(long)Math.floor((double)t.total*1000/t.spent+0.5)+" a second":out;
+    }
     private static String describe(Selection s){
         String pattern=switch(s.pattern){case "region"->"region by region";case "concentric"->"in concentric rings";case "spiral"->"in a spiral";default->"row by row";};
         return "a "+s.shape+" around "+blocks(s.x)+", "+blocks(s.z)+", radius "+blocks(s.rx)+

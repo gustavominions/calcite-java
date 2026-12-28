@@ -158,6 +158,26 @@ public final class LivePlayWorld {
     boolean fluidSections(int x,int z,int minY,int maxY) { check(); return level.fluidSections(x,z,minY,maxY); }
     int light(BlockPos pos, boolean sky) { check(); return level.light(pos, sky); }
     boolean hasBlockTick(int kind, BlockPos pos) { check(); return simulation().hasBlockTick(kind, pos); }
+    java.util.Optional<List<Tick>> cloneBlockTickCut(BlockPos min,BlockPos max,int dx,int dy,int dz)throws IOException{
+        check();return simulation().cloneBlockTickCut(min,max,dx,dy,dz);
+    }
+    void cloneBlockTicks(List<Tick> ticks,int dx,int dy,int dz)throws IOException{
+        check();simulation().cloneBlockTicks(ticks,dx,dy,dz);
+    }
+    /** Native clone barrier/strict flags for preflighted inert states only.
+     * No general new flag or block-entity mutation admission. */
+    boolean clonePlainReplace(BlockPos pos,int expected,int state,int flags)throws IOException{
+        check();flush();
+        if(!StockWorldCommands.cloneInert(expected)||!StockWorldCommands.cloneInert(state)||
+                flags!=2&&flags!=3&&flags!=834||blockEntity(pos).isPresent())throw new IllegalArgumentException("clone plain owner");
+        var held=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        if(held.isEmpty()||this.state(pos).orElse(-1)!=expected||
+                !LiveChunkEditor.canReplace(held.orElseThrow(),position(pos),state))throw new IOException("clone lost held before-image");
+        if(expected==state)return false;
+        var edit=level.lighting().replace(position(pos),state).orElseThrow(()->new IOException("clone plain edit unavailable"));
+        finishReplacement(edit,expected,flags);
+        return true;
+    }
     boolean cloneSourceTicksAbsent(BlockPos min,BlockPos max)throws IOException {check();return simulation().cloneSourceTicksAbsent(min,max);}
     boolean willBlockTickThisTick(int kind,BlockPos pos){check();return simulation().willBlockTickThisTick(kind,pos);}
     /** Bind once after the dimension's simulation has been constructed. */

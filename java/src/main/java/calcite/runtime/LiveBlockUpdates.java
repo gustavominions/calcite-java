@@ -312,6 +312,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         neighbors.around(pos,id,pos,null,null);
         neighbors.around(Direction.DOWN.move(pos),id,pos,null,null);
     }
+    void cloneNeighborUpdate(BlockPos pos,int previous){neighbors.around(pos,blockKind(previous),pos,null,null);}
     void templateNeighborUpdate(BlockPos pos){neighbors.around(pos,blockKind(read(pos)),pos,null,null);}
     void pistonNotify(BlockPos pos) {
         neighbors.around(pos,blockKind(read(pos)),pos,null,null);
