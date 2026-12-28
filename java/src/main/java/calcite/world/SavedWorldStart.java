@@ -2166,25 +2166,38 @@ public final class SavedWorldStart implements AutoCloseable {
     // Existing native locally saved task descriptor only. Do not create it,
     // allow another path, or claim a journal recovery format not yet supported.
     private boolean stockPregenClaimed;
-    public synchronized Optional<StockPregenSave> stockPregenSave()throws IOException {
-        active();requireKnownSave();
-        if(lock.isShared()||editableContinuity||rescue!=null||coalesceOrdinaryRegionSync
-                ||managedRuntime!=null||declaredRegistryPresent||dataPacks.hasWorldChanges()
-                ||!dataPacks.enabled().equals(List.of("vanilla")))return Optional.empty();
+    private StartupSidecar<CompoundTag> startupPregenRead;
+    private boolean ordinaryStockPregenSource(){
+        return !lock.isShared()&&!editableContinuity&&rescue==null&&!coalesceOrdinaryRegionSync
+                &&(firstLevel==null||firstLevel.recovered==null)&&managedRuntime==null
+                &&!declaredRegistryPresent&&!dataPacks.hasWorldChanges()
+                &&dataPacks.enabled().equals(List.of("vanilla"));
+    }
+    private StartupSidecar<CompoundTag> captureStockPregen()throws IOException{
         Path path=directory("data/calcite",false).resolve("pregen.dat");
         var image=WorldTimeFiles.Image.capture(path);
         CompoundTag payload;
         if(image.bytes()==null)payload=new CompoundTag(Map.of("tasks",new ListTag(10,List.of())));
         else {
-        var named=WorldTimeFiles.document(image);
-        if(!(named.tag() instanceof CompoundTag root)
-                ||integer(root.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
-                ||!(root.children().get("data") instanceof CompoundTag existing))
-            throw new IOException("unsupported stock pregen descriptor");
-        payload=existing;
+            var named=WorldTimeFiles.document(image);
+            if(!(named.tag() instanceof CompoundTag root)
+                    ||integer(root.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
+                    ||!(root.children().get("data") instanceof CompoundTag existing))
+                throw new IOException("unsupported stock pregen descriptor");
+            payload=existing;
         }
+        image.verify();return new StartupSidecar<>(image,payload);
+    }
+    public synchronized Optional<StockPregenSave> stockPregenSave()throws IOException {
+        active();requireKnownSave();
+        if(!ordinaryStockPregenSource())return Optional.empty();
         if(stockPregenClaimed)throw new IOException("stock pregen descriptor already owned");
-        image.verify();stockPregenClaimed=true;return Optional.of(new StockPregenSave(image,payload));
+        // D2670 reads pregen_of while the first level saver runs. The
+        // descriptor is only an immutable before-image until that saver
+        // and the ordinary construction boundary have both settled.
+        var read=startupPregenRead==null?captureStockPregen():startupPregenRead;
+        read.image().verify();startupPregenRead=null;stockPregenClaimed=true;
+        return Optional.of(new StockPregenSave(read.image(),read.value()));
     }
     public final class StockPregenSave {
         private WorldTimeFiles.Image image;
@@ -3900,6 +3913,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 var sources=bindStartupClockSources(clocks);
                 for(var image:readImages.values())image.verify();
                 for(var ticket:startupTicketReads.values())ticket.image().verify();
+                if(startupPregenRead!=null)startupPregenRead.image().verify();
                 for(String relative:regionDirectories)ensureStockDirectory(relative);
                 // The real clock writer receives the first saver's exact
                 // current source, never a primary captured during publication.
@@ -3928,12 +3942,18 @@ public final class SavedWorldStart implements AutoCloseable {
         if(lock.isShared()||editableContinuity||managedRuntime!=null||voidFrontier!=null)
             throw new IOException("first-level read plan requires ordinary exclusive stock startup");
         // Publish the whole read plan only when every physical image and decoder succeeds.
+        // Native pregen_of precedes world_state_of. Its exact local file
+        // is independent of this level.dat publication; deferred rescue
+        // is excluded even before the live journal field is installed.
+        var pregen=ordinaryStockPregenSource()?captureStockPregen():null;
         var clocks=captureStartupClockRead();
         var schedule=captureStartupSchedule();
         var sequence=captureStartupSequence(true);
         var watches=captureStartupStopwatches();
         clocks.verify();schedule.image().verify();sequence.image().verify();sequence.generator().verify();watches.image().verify();
+        if(pregen!=null)pregen.image().verify();
         startupClockRead=clocks;startupScheduleRead=schedule;startupSequenceRead=sequence;startupStopwatchRead=watches;
+        startupPregenRead=pregen;
     }
     private StartupClockRead captureStartupClockRead()throws IOException{
         var storage=directory("data/minecraft",true);

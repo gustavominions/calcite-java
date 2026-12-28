@@ -33,7 +33,8 @@ final class LocalServerHolder {
         private final String nonce;
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
-        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean(),consoleUpdate=new AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicReference<String> consolePluginReload=new java.util.concurrent.atomic.AtomicReference<>();
+        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consoleUpdate=new AtomicBoolean();
         private final calcite.world.LocalReleaseHandoff.Offer localReleaseOffer;
         private boolean localUpdateRequested;
         private final java.util.concurrent.atomic.AtomicReference<String> consoleHangingMove=new java.util.concurrent.atomic.AtomicReference<>();
@@ -123,7 +124,7 @@ final class LocalServerHolder {
         }
         private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
                 java.util.function.Consumer<String> releaseChannel,boolean canHangingMove,boolean networkWake){
-            byte[] line=new byte[canHangingMove?160:64];
+            byte[] line=new byte[canHangingMove?160:canReload?96:64];
             int length=0;
             boolean over=false;
             try{
@@ -149,6 +150,13 @@ final class LocalServerHolder {
                                 if(!stopped.get()&&!consolePregen.offer(command))System.err.println("Local pregen command queue is full.");
                                 length=0;over=false;continue;
                             }
+                            if(command.equals("reload-plugin")||command.startsWith("reload-plugin ")){
+                                String id=command.equals("reload-plugin")?"":command.substring("reload-plugin ".length());
+                                if(canReload&&!stopped.get()&&(id.isEmpty()||id.matches("[a-z][a-z0-9_-]{0,63}"))){
+                                    if(!consolePluginReload.compareAndSet(null,id))System.err.println("A local plugin reload is already pending.");
+                                }else System.err.println("Local trusted Java plugin reload unavailable or invalid target.");
+                                length=0;over=false;continue;
+                            }
                             if(canHangingMove&&calcite.runtime.StockLocalHangingCommand.accepts(command)){
                                 if(!stopped.get()&&!consoleHangingMove.compareAndSet(null,command))
                                     System.err.println("One local hanging move is already pending.");
@@ -166,9 +174,6 @@ final class LocalServerHolder {
                             }else if(command.equals("checkpoint-world")){
                                 if(hangGuardEnabled&&!stopped.get())consoleCheckpoint.set(true);
                                 else System.err.println("Local guarded world checkpoint unavailable.");
-                            }else if(command.equals("reload-plugin")){
-                                if(canReload&&!stopped.get())consolePluginReload.set(true);
-                                else System.err.println("Local trusted standalone Java plugin reload unavailable.");
                             }else if(command.equals("refresh-registry")){
                                 if(canRefresh&&!stopped.get())consoleRegistryRefresh.set(true);
                                 else System.err.println("Local stock registry refresh is unavailable on this server.");
@@ -191,7 +196,7 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleUpdate.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);consolePregen.clear();
+            consoleRestart.set(false);consoleUpdate.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(null);consoleCheckpoint.set(false);consoleHangingMove.set(null);consolePregen.clear();
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
@@ -205,7 +210,7 @@ final class LocalServerHolder {
             }
         }
         /** Same-stock refresh is an explicit local console request, never a network command. */
-        boolean takePluginReload(){return !stopped.get()&&consolePluginReload.getAndSet(false);}
+        String takePluginReload(){return stopped.get()?null:consolePluginReload.getAndSet(null);}
         boolean takeRegistryRefresh(){return !stopped.get()&&consoleRegistryRefresh.getAndSet(false);}
         /** Queued only by exact opt-in local stdin; the game owner still
          * checks its active verified stock realm and physical source. */
@@ -257,7 +262,7 @@ final class LocalServerHolder {
         synchronized boolean requestLocalSleep(calcite.wire.PreparedCohortListener listener,
                 java.util.function.BooleanSupplier localWorkerPending)throws IOException{
             if(stopped.get()||restart.get()||closed.get()||consoleRestart.get()||consoleRegistryRefresh.get()
-                    ||consolePluginReload.get()||consoleUpdate.get()||consoleCheckpoint.get()||consoleHangingMove.get()!=null
+                    ||consolePluginReload.get()!=null||consoleUpdate.get()||consoleCheckpoint.get()||consoleHangingMove.get()!=null
                     ||!consolePregen.isEmpty()||consoleLinePending||localWorkerPending.getAsBoolean())return false;
             if(networkConsoleInput!=null){
                 try{if(networkConsoleInput.available()>0)return false;}

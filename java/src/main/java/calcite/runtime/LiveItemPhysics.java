@@ -42,6 +42,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         this.grazingEdits=grazingEdits;this.mobGriefing=Objects.requireNonNull(mobGriefing);
         this.mobDrops=Objects.requireNonNull(mobDrops);
     }
+    @Override public long itemSourceGameTime(){return level.itemSourceGameTime();}
     @Override public int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){
         return landingDamage(body,feet,moved,distance,safe,multiplier,java.util.function.DoubleUnaryOperator.identity());
     }
@@ -892,6 +893,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private void collectShell(Aabb area,int x0,int y0,int z0,int x1,int y1,int z1,ColliderBounds bounds,
                               boolean missingSolid,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit,
                               HeldCollisionReads reads){
+        if(collectFlatSweep(area,x0,y0,z0,x1,y1,z1,bounds,hit,reads))return;
         // The encompassing no-load owner spans clip, step and support.
         // No callback/edit or holder transfer runs in this geometry phase.
         for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
@@ -900,6 +902,44 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
                 collectColliders(reads,pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
             }
+    }
+    private long flatSweepRows;
+    long flatSweepRows(){return flatSweepRows;}
+    /** Native swept_box: a completed read-only FULL row snapshot, then
+     * ask_across in source order. Neutral stock whole rows cannot have any
+     * projecting/dynamic shape, nor require scalar block-entity lookups.
+     * Retain exactly the previous inner-shell contact order and shapes.
+     * This is deliberately bounded to the ordinary small body collector. */
+    private boolean collectFlatSweep(Aabb area,int x0,int y0,int z0,int x1,int y1,int z1,ColliderBounds b,
+                                     java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit,HeldCollisionReads reads){
+        if(reads==null||grazingEdits==null||b.y0<minY||b.y1>=maxY||b.y1<b.y0||
+                b.y1-b.y0>32||b.x1<b.x0||b.z1<b.z0||b.x1-b.x0>32||b.z1-b.z0>32)return false;
+        int[] states=new int[b.y1-b.y0+1];
+        java.util.Arrays.fill(states,-1);
+        try{
+            for(int cz=b.z0>>4;cz<=b.z1>>4;cz++)for(int cx=b.x0>>4;cx<=b.x1>>4;cx++){
+                var owner=level.editable(new ChunkPos(cx,cz));
+                if(owner.isEmpty())return false;
+                var column=owner.orElseThrow().world();
+                for(int row=0;row<states.length;row++){
+                    int state=column.stockUniformRow(b.y0+row);
+                    if(state<0||states[row]>=0&&states[row]!=state)return false;
+                    if(states[row]<0&&state!=0&&(!inertEscapeCube(state)||
+                            !shapes.byState(state).boxes().equals(java.util.List.of(NEUTRAL_FULL))))return false;
+                    states[row]=state;
+                }
+            }
+        }catch(IOException invalid){return false;}
+        // The geometric snapshot hasn't touched the native read cache.
+        // If a prior scalar query remembered an absent owner, decline.
+        if(!reads.rememberWholeSweep(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1))return false;
+        flatSweepRows+=states.length;
+        for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++){
+            int state=states[y-b.y0];if(state==0)continue;
+            var shape=shapes.byState(state);
+            for(int x=x0;x<=x1;x++)offerCollider(shape.move(x,y,z),new BlockPos(x,y,z),area,hit);
+        }
+        return true;
     }
     private void collectColliders(HeldCollisionReads reads,BlockPos pos,Aabb area,boolean aside,int edges,boolean missingSolid,
                                   java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){

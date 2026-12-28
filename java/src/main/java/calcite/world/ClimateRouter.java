@@ -116,7 +116,7 @@ public final class ClimateRouter {
     private final Tables data;
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
-    private final int[] fields;
+    private final int[] fields,gridSlotByNode;
     private final StockBulkRoot bulkFinal;
     private final StockAxisFields axisFields;
     private final long seed;
@@ -145,7 +145,12 @@ public final class ClimateRouter {
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         // A topological table, so even a spline dependency can only reach an earlier node.
-        for (int i=0;i<functions.length;i++) functions[i]=compile(list(data.nodes.get(i)));
+        gridSlotByNode=new int[functions.length];Arrays.fill(gridSlotByNode,-1);
+        for (int i=0;i<functions.length;i++){
+            var node=list(data.nodes.get(i));
+            if(node.getFirst().equals("grid"))gridSlotByNode[i]=gridSlots;
+            functions[i]=compile(node);
+        }
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
         axisFields=bulkFinal==null?null:new StockAxisFields(data.nodes);
     }
@@ -210,12 +215,39 @@ public final class ClimateRouter {
         return volume ? context.asVolume(fields[field],x,y,z) : context.call(fields[field],x,y,z);
     }
 
+    /** Native corner pack from the actual compiled stock input samplers.
+     * Only the already-supported root DAG participates; nested grids belong
+     * to their parent input's normal CPU evaluation. */
+    NativeTerrainCorners cpuCornerReference(int cx,int cz,int low,int height){
+        if(bulkFinal==null)throw new IllegalArgumentException("stock root has no supported corner plan");
+        var bindings=new ArrayList<NativeTerrainCorners.Binding>();
+        for(int node:bulkFinal.gridNodes()){
+            var raw=list(data.nodes.get(node));
+            if(!raw.getFirst().equals("grid")||integer(raw.get(2))!=integer(raw.get(4)))
+                throw new IllegalArgumentException("unsupported stock grid shape");
+            bindings.add(new NativeTerrainCorners.Binding(node,integer(raw.get(1)),gridSlotByNode[node],
+                    integer(raw.get(2)),integer(raw.get(3))));
+        }
+        var context=context();
+        return NativeTerrainCorners.capture(this,bindings,gridSlots,cx,cz,low,height,(source,x,y,z)->{
+            begin(context);return context.asVolume(source,x,y,z);
+        });
+    }
+
     void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out) {
+        terrainBulkVolume(context,field,box,out,null);
+    }
+    void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out,NativeTerrainCorners given) {
+        if(given!=null){
+            if(field!=6||bulkFinal==null||context.blendAccess!=null)
+                throw new IllegalArgumentException("stock given corners require unblended final density");
+            given.verify(this,box);
+        }
         if(context.router!=this) throw new IllegalArgumentException("sampler context belongs to another router");
         var previous=context.corners;
         var previousBox=context.bulk;
         var previousAxes=context.axes;
-        context.corners=context.blendAccess==null?new StockCornerGrid.Scope(box,gridSlots):null;
+        context.corners=context.blendAccess==null?new StockCornerGrid.Scope(box,gridSlots,given):null;
         try {
             if(field==6 && bulkFinal!=null && context.corners!=null) {
                 begin(context);

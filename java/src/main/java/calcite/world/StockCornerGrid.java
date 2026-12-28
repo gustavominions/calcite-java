@@ -7,10 +7,12 @@ final class StockCornerGrid {
     static final class Scope {
         private final TerrainNoise.Volume whole;
         private final StockCornerGrid[] slots;
+        private final NativeTerrainCorners given;
         private int remaining=LIMIT;
 
-        Scope(TerrainNoise.Volume whole,int slots) {
-            this.whole=whole;
+        Scope(TerrainNoise.Volume whole,int slots) {this(whole,slots,null);}
+        Scope(TerrainNoise.Volume whole,int slots,NativeTerrainCorners given) {
+            this.whole=whole;this.given=given;
             this.slots=new StockCornerGrid[slots];
         }
 
@@ -19,7 +21,14 @@ final class StockCornerGrid {
             if(grid==null) {
                 grid=create(whole,sx,sy,sz,remaining);
                 slots[slot]=grid==null?UNKEPT:grid;
-                if(grid!=null) remaining-=grid.values.length;
+                if(grid!=null) {
+                    remaining-=grid.values.length;
+                    if(given!=null){
+                        int nx=grid.values.length/(grid.ny*grid.nz);
+                        given.preload(slot,sx,sy,sz,grid.x,grid.y,grid.z,nx,grid.ny,grid.nz,grid.values);
+                        java.util.Arrays.fill(grid.present,-1L);
+                    }
+                }else if(given!=null)throw new IllegalArgumentException("stock given corners exceed CPU grid budget");
             }
             return grid==UNKEPT?null:grid;
         }

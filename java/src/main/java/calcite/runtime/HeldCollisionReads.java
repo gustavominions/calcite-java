@@ -81,11 +81,14 @@ final class HeldCollisionReads implements AutoCloseable {
         for(int i=0;i<size;i++)out.add(new Slot(ChunkPos.unpack(keys[i]),columns[i]!=null));
         return List.copyOf(out);
     }
-    /** Native ask_across for a complete already-proved FULL air box. Every
+    /** Native ask_across for a complete already-proved FULL swept box. Every
      * row's cursor omits its triple-edge corners. Repeated hits never move
      * a slot; only a genuine miss reads the existing held column. If a null
      * was remembered, leave the whole cut unchanged for scalar collision. */
     boolean rememberAirSweep(int x0,int y0,int z0,int x1,int y1,int z1){
+        return rememberWholeSweep(x0,y0,z0,x1,y1,z1);
+    }
+    boolean rememberWholeSweep(int x0,int y0,int z0,int x1,int y1,int z1){
         check();
         int cx0=x0>>4,cx1=x1>>4,cz0=z0>>4,cz1=z1>>4;
         if(cx0==cx1&&cz0==cz1){
@@ -109,9 +112,9 @@ final class HeldCollisionReads implements AutoCloseable {
                     boolean missed=false;
                     for(int cx=(x0+inset)>>4;cx<=(x1-inset)>>4;cx++)if(slotAt(cx,cz)<0){
                         missed=true;
-                        // The caller's completed air proof established every
+                        // The caller's completed swept proof established every
                         // admitted owner. No asynchronous demand is possible here.
-                        if(column(cx,cz)==null)throw new IllegalStateException("held air sweep lost its column");
+                        if(column(cx,cz)==null)throw new IllegalStateException("held sweep lost its column");
                     }
                     found=!onEdges&&!missed;
                 }

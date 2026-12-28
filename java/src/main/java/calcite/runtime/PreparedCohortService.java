@@ -818,7 +818,8 @@ public final class PreparedCohortService {
         synchronized void publishEmptyLocalPack(AfterTick actions){
             if(stopping||!registryRefresh.isEmpty()||!actions.allowsEmptyStockRegistryRefresh())return;
             // Same admission lock as first-time verified sessions. No registry
-            // transition exists in this path; a new session observes the new local offer.
+            // transition exists in this path; a fresh session sees the new
+            // local offer or existing trusted plugin incarnation.
             for(var slot:slots.values())if(!slot.finished&&!slot.closed)return;
             actions.prepareSameStockRegistryRefresh(List.of());
         }
@@ -2021,7 +2022,7 @@ public final class PreparedCohortService {
                             var offer=afterTick.localStockMenu(number,receipt);
                             if(offer.isPresent()&&!owner.openLocalStockMenu(receipt,offer.get(),()->afterTick.allowPlayer(owner.peerId())))offer.get().rejected();
                         }
-                    if(emptyLocalPack)gates.publishEmptyLocalPack(afterTick);
+                    if(emptyLocalPack||sameStockRefresh)gates.publishEmptyLocalPack(afterTick);
                     if(sameStockRefresh){
                         gates.settleRegistry();
                         if(!gates.registryPending()){

@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.Aabb;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
@@ -77,10 +78,24 @@ public final class StockFlatCollisionRowsTest {
                 if(got==null)throw new AssertionError("flat floor refused "+ask);
                 expected.add(got);
             }
+            // Real ordinary collision collector with a solid whole layer.
+            // The two-column cold proof emits the exact same ordered
+            // contact shapes and body results as the scalar mixed-row cut.
+            var collision=new Aabb(14.75,63.5,7.25,17.25,64.25,9.75);
+            long rows=physics.flatSweepRows();
+            var contacts=physics.blocks(collision).stream().map(c->List.of(c.block(),c.shape().boxes())).toList();
+            if(contacts.size()!=12||physics.flatSweepRows()<=rows)throw new AssertionError("whole non-air sweep not used "+contacts.size());
+            var motions=new ArrayList<LiveItemEntities.Move>();rows=physics.flatSweepRows();
+            for(var ask:asks)motions.add(physics.moveBody(feet,ask,width,width));
+            if(physics.flatSweepRows()<=rows)throw new AssertionError("whole sweep not used by ordinary body move");
             // Outside the physical sweep but within its chunks: exact row
             // cache must decline, old rectangle-wise proof still succeeds.
             west.setBlock(0,63,0,DIRT);east.setBlock(15,63,15,DIRT);
             eq(west.stockUniformRow(63),-1);eq(east.stockUniformRow(63),-1);
+            rows=physics.flatSweepRows();
+            eq(physics.blocks(collision).stream().map(c->List.of(c.block(),c.shape().boxes())).toList(),contacts);
+            eq(physics.flatSweepRows(),rows);
+            for(int i=0;i<asks.size();i++)eq(physics.moveBody(feet,asks.get(i),width,width),motions.get(i));
             for(int i=0;i<asks.size();i++)eq(physics.simpleDryFloorCarry(feet,width,width,asks.get(i),true),expected.get(i));
             west.setBlock(0,63,0,STONE);east.setBlock(15,63,15,STONE);
             eq(west.stockUniformRow(63),STONE);eq(east.stockUniformRow(63),STONE);
@@ -112,6 +127,6 @@ public final class StockFlatCollisionRowsTest {
             var custom=new WorldChunk(0,1,ChunkProperties.vanilla26_4_1().withAppendedStates(List.of(new ChunkProperties.CustomState(true,false,false,false,false))));
             eq(custom.stockUniformRow(0),-1);
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("native flat-layer proof: two physical cold FULL columns, exact cross-edge floor movements vs scalar, outside edits, inside changes, missing and custom refusal");
+        System.out.println("native flat-layer proof: two physical cold FULL columns, ordered 12 solid contacts and actual body moves vs scalar, cross-edge floor, outside edits, inside changes, missing and custom refusal");
     }
 }

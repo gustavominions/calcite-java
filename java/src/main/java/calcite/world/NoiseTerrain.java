@@ -128,6 +128,17 @@ public final class NoiseTerrain {
     }
 
     private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend) {
+        return fill(chunkX,chunkZ,level,adjustment,defaultSolid,blend,null);
+    }
+    /** Real unblended stock fill from the CPU-produced D2619 corner receipt.
+     * Optional reference lane, never the default or an advertised GPU engine. */
+    Chunk chunkWithCpuCorners(int chunkX,int chunkZ,Level level){
+        int low=Math.max(level.minY,settings.minY),high=Math.min(level.topExclusive(),settings.minY+settings.height);
+        var given=high>low?density.cpuCornerReference(chunkX,chunkZ,low,high-low):null;
+        return fill(chunkX,chunkZ,level,null,solid,null,given);
+    }
+    private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend,
+                       NativeTerrainCorners given) {
         int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
@@ -146,7 +157,7 @@ public final class NoiseTerrain {
             float[][] samples=new float[parts][];
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
-                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1));
+                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1),given);
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);

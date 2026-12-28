@@ -375,8 +375,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         }):null;
     }
     private void checkpointOrdinary(Map<ChunkPos,byte[]> images)throws IOException{
-        validateHopperImages(images);
-        if(campfireTotals!=null&&(!pendingCampfireDrops.isEmpty()||!campfireTotals.equals(campfireCounts(images))))throw new IOException("managed campfire recipe/body conservation differs");
+        validateManagedItemImages(images);
         var terrain=timedTerrain==null?Map.<ChunkPos,StockWorldRescue.TerrainImage>of():timedTerrain.images(residentTick);
         var compressed=new LinkedHashMap<ChunkPos,byte[]>();terrain.forEach((at,image)->compressed.put(at,image.deflate()));
         if(localChanged()){
@@ -454,14 +453,21 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         var value=ManagedHeatStation.canonicalStack(new CompoundTag(slotted),false);if(value==null)throw new IOException("managed hopper item stack not exact stock");
         return new HopperItemSource(uuid,pos,position,StockItemData.name(value.item()),value.count());
     }
-    public synchronized void prepareHopperRoster(Set<calcite.game.BlockPos> suction)throws IOException{
-        active();if(timedTerrain==null||residentSteps!=0||hopperItems!=null||campfireTotals!=null)throw new IOException("managed hopper requires exact initial resident cut");
+    /** Native SUCK_AABB and item body geometry. The ordinary owner uses
+     * the same predicate after resident movement and just before each row. */
+    public static boolean hopperReach(calcite.game.BlockPos pos,calcite.game.Vec3 item){
+        var body=new calcite.game.Aabb(item.x()-.125,item.y(),item.z()-.125,item.x()+.125,item.y()+.25,item.z()+.125);
+        return body.intersects(new calcite.game.Aabb(pos.x(),pos.y()+.6875,pos.z(),pos.x()+1.,pos.y()+2.,pos.z()+1.));
+    }
+    public synchronized void prepareHopperRoster(Set<calcite.game.BlockPos> hoppers,Set<calcite.game.BlockPos> suction)throws IOException{
+        active();if(timedTerrain==null||residentSteps!=0||hopperItems!=null||!hoppers.containsAll(suction))throw new IOException("managed hopper requires exact initial resident cut");
         var selected=new LinkedHashMap<calcite.game.BlockPos,HopperItemSource>();
         for(var at:allowed)for(var row:entityStore.read(at).entities()){
             var pos=hopperVector(row.children().get("Pos"));
-            var hopper=new calcite.game.BlockPos((int)Math.floor(pos.x()),(int)Math.floor(pos.y())-1,(int)Math.floor(pos.z()));
-            if(!suction.contains(hopper))throw new IOException("managed hopper cannot admit resident pickup or entity containers outside exact suction");
-            var source=hopperItem(row,hopper);
+            var reachable=hoppers.stream().filter(hopper->hopperReach(hopper,pos)).toList();
+            if(reachable.isEmpty()&&campfireTotals!=null&&plainCampfireItem(row)!=null)continue;
+            if(reachable.size()!=1||!suction.contains(reachable.getFirst()))throw new IOException("managed hopper cannot admit resident pickup or entity containers outside exact suction");
+            var hopper=reachable.getFirst();var source=hopperItem(row,hopper);
             if(((ShortTag)row.children().get("Age")).value()>=5900||selected.values().stream().anyMatch(other->
                     Math.abs(other.position().x()-source.position().x())<2&&Math.abs(other.position().y()-source.position().y())<2&&Math.abs(other.position().z()-source.position().z())<2)||
                     selected.putIfAbsent(hopper,source)!=null)throw new IOException("managed hopper suction needs isolated nonexpiring residents");
@@ -479,25 +485,50 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public synchronized void completedHopperSuction(HopperItemSource source,int moved,long time)throws IOException{
         active();if(time!=residentTick||!source.equals(pendingSuction)||pendingSuctionCount!=moved)throw new IOException("managed hopper item publication differs");
         timedTerrain.completedSuction(source.hopper(),source.item(),moved);
+        if(campfireTotals!=null){
+            int remaining=campfireTotals.getOrDefault(source.item(),0)-moved;
+            if(remaining<0)throw new IOException("managed joint item conservation underflow");
+            if(remaining==0)campfireTotals.remove(source.item());else campfireTotals.put(source.item(),remaining);
+        }
         hopperItems.put(source.hopper(),new HopperItemSource(source.uuid(),source.hopper(),source.position(),source.item(),source.count()-moved));
         pendingSuction=null;pendingSuctionCount=0;
     }
-    private void validateHopperImages(Map<ChunkPos,byte[]> images)throws IOException{
-        if(hopperItems==null)return;if(pendingSuction!=null)throw new IOException("managed suction not completed");
+    private Map<ChunkPos,byte[]> itemImages(Map<ChunkPos,byte[]> images)throws IOException{
         var physical=new LinkedHashMap<>(physicalRows(folder.resolve("entities"),center,allowed));
         for(var row:images.entrySet()){if(row.getValue()==null)physical.remove(row.getKey());else physical.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));}
-        var expected=new HashMap<UUID,HopperItemSource>();for(var source:hopperItems.values())if(source.count()>0)expected.put(source.uuid(),source);
-        for(var column:physical.entrySet()){
-            var decoded=calcite.wire.NbtCodec.readNamed(column.getValue(),calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
-            if(!(decoded instanceof CompoundTag root))throw new IOException("managed hopper entity image not compound");
-            var actual=EntityChunkData.readCurrent(column.getKey(),root);
-            if(actual.placement()!=EntityChunkData.Placement.RIGHT||!actual.diagnostics().isEmpty())throw new IOException("managed hopper entity image invalid");
-            for(var row:actual.entities()){
-                var proof=expected.remove(calcite.game.EntityUuids.read(row.children().get("UUID")));
-                if(proof==null||!proof.equals(hopperItem(row,proof.hopper())))throw new IOException("managed hopper physical item conservation differs");
+        return physical;
+    }
+    private List<CompoundTag> itemRows(ChunkPos at,byte[] image)throws IOException{
+        var decoded=calcite.wire.NbtCodec.readNamed(image,calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
+        if(!(decoded instanceof CompoundTag root))throw new IOException("managed item entity image not compound");
+        var actual=EntityChunkData.readCurrent(at,root);
+        if(actual.placement()!=EntityChunkData.Placement.RIGHT||!actual.diagnostics().isEmpty())throw new IOException("managed item entity image invalid");
+        return actual.entities();
+    }
+    /** One physical item-sidecar pass for the mixed native BE phase. Exact
+     * stationary suction UUIDs remain independent of the recipe output totals;
+     * the latter account for the very same item only once. */
+    private void validateManagedItemImages(Map<ChunkPos,byte[]> images)throws IOException{
+        if(hopperItems==null&&campfireTotals==null)return;
+        if(pendingSuction!=null||!pendingCampfireDrops.isEmpty())throw new IOException("managed item publication not completed");
+        var expected=new HashMap<UUID,HopperItemSource>();var selected=new HashSet<UUID>();
+        if(hopperItems!=null)for(var source:hopperItems.values()){
+            selected.add(source.uuid());if(source.count()>0)expected.put(source.uuid(),source);
+        }
+        var totals=new HashMap<String,Integer>();
+        for(var column:itemImages(images).entrySet())for(var row:itemRows(column.getKey(),column.getValue())){
+            var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+            if(hopperItems!=null){
+                var proof=expected.remove(uuid);
+                if(proof!=null){if(!proof.equals(hopperItem(row,proof.hopper())))throw new IOException("managed hopper physical item conservation differs");}
+                else if(campfireTotals==null||selected.contains(uuid)||plainCampfireItem(row)==null)throw new IOException("managed hopper physical item conservation differs");
+            }
+            if(campfireTotals!=null){
+                String item=plainCampfireItem(row);if(item!=null)totals.merge(item,((IntTag)((CompoundTag)row.children().get("Item")).children().get("count")).value(),Integer::sum);
             }
         }
         if(!expected.isEmpty())throw new IOException("managed hopper item image omitted surviving body");
+        if(campfireTotals!=null&&!campfireTotals.equals(totals))throw new IOException("managed campfire recipe/body conservation differs");
     }
     public synchronized void beginAdoptedHopper(calcite.game.BlockPos pos,Map<calcite.game.BlockPos,CompoundTag> rows,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row outside actual local turn");timedTerrain.beginHopper(pos,rows,terrain);
@@ -513,24 +544,16 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         var f=new LinkedHashMap<>(item.children());f.put("Slot",new ByteTag((byte)0));var stack=ManagedHeatStation.canonicalStack(new CompoundTag(f),false);
         if(stack==null)throw new IOException("managed campfire item stack not canonical");return StockItemData.name(stack.item());
     }
-    private Map<String,Integer> campfireCounts(Map<ChunkPos,byte[]> images)throws IOException{
-        var physical=new LinkedHashMap<>(physicalRows(folder.resolve("entities"),center,allowed));
-        for(var row:images.entrySet()){if(row.getValue()==null)physical.remove(row.getKey());else physical.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));}
+    private Map<String,Integer> campfireCounts()throws IOException{
         var totals=new HashMap<String,Integer>();
-        for(var entry:physical.entrySet()){
-            var raw=calcite.wire.NbtCodec.readNamed(entry.getValue(),calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
-            if(!(raw instanceof CompoundTag root))throw new IOException("managed campfire entity image not compound");
-            var data=EntityChunkData.readCurrent(entry.getKey(),root);
-            if(data.placement()!=EntityChunkData.Placement.RIGHT||!data.diagnostics().isEmpty())throw new IOException("managed campfire entity image invalid");
-            for(var row:data.entities()){
-                String item=plainCampfireItem(row);if(item!=null)totals.merge(item,((IntTag)((CompoundTag)row.children().get("Item")).children().get("count")).value(),Integer::sum);
-            }
+        for(var column:itemImages(Map.of()).entrySet())for(var row:itemRows(column.getKey(),column.getValue())){
+            String item=plainCampfireItem(row);if(item!=null)totals.merge(item,((IntTag)((CompoundTag)row.children().get("Item")).children().get("count")).value(),Integer::sum);
         }
         return totals;
     }
     public synchronized void prepareCampfireRoster()throws IOException{
-        active();if(!campfireMode()||residentSteps!=0||campfireTotals!=null||hopperItems!=null)throw new IOException("managed campfire requires exclusive item conservation owner");
-        campfireTotals=campfireCounts(Map.of());
+        active();if(!campfireMode()||residentSteps!=0||campfireTotals!=null||hopperItems!=null)throw new IOException("managed campfire requires initial item conservation cut before hopper selection");
+        campfireTotals=campfireCounts();
     }
     public synchronized void beginAdoptedCampfire(calcite.game.BlockPos pos,CompoundTag source,CompoundTag expected,Set<ChunkPos> terrain,List<String> outputs,List<CompoundTag> bodies,long time)throws IOException{
         active();if(!campfireMode()||time!=residentTick||campfireTotals==null||!pendingCampfireDrops.isEmpty()||outputs.size()!=bodies.size()||outputs.size()>4)

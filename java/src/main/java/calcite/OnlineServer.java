@@ -411,7 +411,7 @@ final class OnlineServer {
     }
 
     private static boolean localPluginReload(Options opts)throws IOException{
-        return opts.plugins.size()==1&&localRegistryBase(opts);
+        return !opts.plugins.isEmpty()&&localRegistryBase(opts);
     }
     private static boolean localRegistryRefresh(Options opts)throws IOException{
         return opts.plugins.isEmpty()&&localRegistryBase(opts);
@@ -524,6 +524,7 @@ final class OnlineServer {
                 boolean localMove=holder!=null&&localHangingMove(opts);
                 var observer = new PreparedCohortService.AfterTick() {
                     private boolean refreshRound,reloadRound,reloadProcessed,packRefreshRequested,packRefreshFinished;
+                    private String reloadId;
                     private calcite.wire.LocalPluginPack.Replacement preparedPack;
                     public boolean enablesSameStockRegistryRefresh(){return localRefresh||localReload;}
                     public void beforeTick(long tick){
@@ -539,11 +540,18 @@ final class OnlineServer {
                                 System.err.println("Local pack refresh refused: "+failed.getCause().getMessage());
                             }
                         }
-                        reloadRound=localReload&&holder.takePluginReload();reloadProcessed=false;
+                        reloadId=localReload?holder.takePluginReload():null;
+                        if(reloadId!=null){
+                            if(reloadId.isEmpty()&&opts.plugins.size()==1)reloadId=opts.plugins.keySet().iterator().next();
+                            if(!opts.plugins.containsKey(reloadId)){
+                                System.err.println("Local plugin reload requires an explicitly configured plugin ID.");reloadId=null;
+                            }
+                        }
+                        reloadRound=reloadId!=null;reloadProcessed=false;
                     }
                     public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound||reloadRound;}
                     public boolean requiresFullStockRegistryRoster(){return reloadRound||refreshRound&&replacement!=null;}
-                    public boolean allowsEmptyStockRegistryRefresh(){return refreshRound&&preparedPack!=null;}
+                    public boolean allowsEmptyStockRegistryRefresh(){return reloadRound||refreshRound&&preparedPack!=null;}
                     public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
                         if(!reloadRound){
                             if(replacement==null)return true;
@@ -553,8 +561,7 @@ final class OnlineServer {
                             finally{preparedPack=null;}
                         }
                         reloadProcessed=true;
-                        String id=opts.plugins.keySet().iterator().next();
-                        var reloaded=plugins.reloadTrustedLocal(id);
+                        var reloaded=plugins.reloadTrustedLocal(java.util.Objects.requireNonNull(reloadId));
                         reloaded.failure().ifPresent(reason->System.err.println("Local plugin reload: "+reason));
                         reloaded.replacement().ifPresent(version->System.out.println("Local plugin reloaded: "+version.id()+" "+version.version()));
                         return reloaded.changed();

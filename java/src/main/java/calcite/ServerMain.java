@@ -191,7 +191,7 @@ public final class ServerMain {
                 System.out.println("Optional --pidFile NEW_FILE: writes the stable local holder PID once, not the child PID.");
                 System.out.println("Explicit local project successor: --local-release-manifest FILE --local-release-jar JAR --local-release-sha256 PIN; local console update check / update local. No download or installation.");
                 System.out.println("Local loopback stock server: refresh-registry (same verified registry, existing loaded players).");
-                System.out.println("Local loopback with one trusted standalone Java SPI JAR: reload-plugin (same pinned registry and permission declarations).");
+                System.out.println("Local loopback with admitted trusted Java SPI JARs: reload-plugin [configured-id] (same pinned registry, permissions and active dependencies; no dependents).");
                 System.out.print(OnlineServer.HELP);
                 return 0;
             }

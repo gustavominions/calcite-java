@@ -75,6 +75,16 @@ public final class TerrainDensity {
         return volumeUnchecked(context,v,FINAL);
     }
 
+    NativeTerrainCorners cpuCornerReference(int chunkX,int chunkZ,int low,int height){
+        return graph.cpuCornerReference(chunkX,chunkZ,low,height);
+    }
+    float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v,NativeTerrainCorners given){
+        if(given==null)return densityForBaseTerrain(context,v);
+        float[] out=new float[v.size()];
+        graph.terrainBulkVolume(context,FINAL,v,out,given);
+        return out;
+    }
+
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         if(field==FINAL) {

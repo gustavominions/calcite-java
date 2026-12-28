@@ -219,7 +219,8 @@ public final class PluginHost implements AutoCloseable {
 
     public record LoadReport(List<PluginInfo> loaded, Map<String, String> rejected) {}
 
-    private PluginInfo load(Descriptor d) throws IOException {
+    private PluginInfo load(Descriptor d) throws IOException {return load(d,null);}
+    private PluginInfo load(Descriptor d,Integer originalOrder) throws IOException {
         if (!trusted.contains(d.id)) throw new IOException("Plugin ID is not trusted: " + d.id);
         if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
         if (!d.requires.stream().allMatch(this::isEnabled))
@@ -228,7 +229,7 @@ public final class PluginHost implements AutoCloseable {
         PluginDataStore data = Files.exists(dir, LinkOption.NOFOLLOW_LINKS)
                 ? new PluginDataStore(dir, true) : new PluginDataStore(dir);
         var loader = new URLClassLoader(new URL[]{d.jar.toUri().toURL()}, new ApiParent());
-        var plugin = new Loaded(d, loader, data, nextPlugin++);
+        var plugin = new Loaded(d, loader, data, originalOrder==null?nextPlugin++:originalOrder);
         boolean accepted = false;
         try {
             var providers = ServiceLoader.load(CalcitePlugin.class, loader).stream().toList();
@@ -240,6 +241,9 @@ public final class PluginHost implements AutoCloseable {
                     null, plugin.entry::onLoad);
             if (load.error != null) throw new IOException("Plugin load failed: " + d.id, load.error);
             plugins.put(d.id, plugin);plugin.admitted=true;
+            // Selective reload retains original insertion/callback order.
+            if(originalOrder!=null){var ordered=plugins.values().stream().sorted(Comparator.comparingInt(p->p.order)).toList();
+                plugins.clear();for(var loaded:ordered)plugins.put(loaded.descriptor.id,loaded);}
             accepted = true;
             return d.info(true);
         } catch (ServiceConfigurationError | LinkageError e) {
@@ -632,14 +636,16 @@ public final class PluginHost implements AutoCloseable {
     }
 
     public record LocalReload(boolean changed,Optional<PluginInfo> replacement,Optional<String> failure){}
-    /** One explicit local operator JAR, already loaded by this host, no dependency
-     * graph or new capabilities. Failed activation retires the old instance and
-     * leaves the plugin disabled; callers must still refresh their listeners. */
+    /** Explicit configured loaded leaf JAR, identical capabilities and existing
+     * dependencies. Other incarnations keep their original order and ownership.
+     * Failed activation retires only that leaf; callers still refresh peers. */
     public synchronized LocalReload reloadTrustedLocal(String id) {
         requireOpen();
         var old=plugins.get(id);
-        if(plugins.size()!=1||old==null||!old.enabled||!old.descriptor.requires.isEmpty())
-            return new LocalReload(false,Optional.empty(),Optional.of("one enabled standalone trusted Java plugin required"));
+        if(old==null||!old.enabled||!old.admitted||!trusted.contains(id))
+            return new LocalReload(false,Optional.empty(),Optional.of("an already enabled explicitly trusted Java plugin is required"));
+        if(!old.descriptor.requires.stream().allMatch(this::isEnabled)||plugins.values().stream().anyMatch(p->p!=old&&p.descriptor.requires.contains(id)))
+            return new LocalReload(false,Optional.empty(),Optional.of("selective local reload requires an enabled leaf with unchanged active dependencies"));
         Descriptor next;
         try{
             next=readDescriptor(old.descriptor.jar);
@@ -651,7 +657,7 @@ public final class PluginHost implements AutoCloseable {
         try{
             unload(id,false);
             expectedReloadPermissions=expected;
-            return new LocalReload(true,Optional.of(load(next)),Optional.empty());
+            return new LocalReload(true,Optional.of(load(next,old.order)),Optional.empty());
         }catch(IOException|RuntimeException failure){
             return new LocalReload(plugins.get(id)!=old,Optional.empty(),Optional.of(failure.toString()));
         }finally{expectedReloadPermissions=null;}

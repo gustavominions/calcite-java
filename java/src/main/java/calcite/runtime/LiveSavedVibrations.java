@@ -516,6 +516,32 @@ final class LiveSavedVibrations {
         return null;
     }
     private boolean arrowResponsible(Event e){return arrowSource(e)!=null;}
+    /** The native shrieker's responsible-source cut already includes owned
+     * thrown items and non-arrow projectiles. Resolve their actual live or
+     * retained identity against the same admitted online roster. This does
+     * not widen the existing paired-arrow sensor emission witness. */
+    private boolean isolatedOtherResponsible(Event event){
+        if(arrowItems==null||arrowOnline.isEmpty())return false;
+        var f=event.raw.children();UUID source=calcite.game.EntityUuids.read(f.get("source"));
+        UUID stored=calcite.game.EntityUuids.read(f.get("projectile_owner"));if(source==null)return false;
+        long now=world.gameTime();int matches=0;
+        // A physically resolved arrow with that UUID is never reinterpreted
+        // as another body, even when its supplied projectile owner differs.
+        for(var a:arrowItems.responsibleArrowSources(now,arrowOnline))if(source.equals(a.uuid()))return false;
+        for(var item:arrowItems.responsibleItemSources(now,arrowOnline))if(source.equals(item.uuid())){
+            if(stored!=null)return false;matches++;
+        }
+        for(var shot:arrowItems.responsibleSnowballSources(now,arrowOnline))if(source.equals(shot.uuid())){
+            if(stored!=null&&!stored.equals(shot.owner()))return false;matches++;
+        }
+        for(var shot:arrowItems.responsibleFireworkSources(now,arrowOnline))if(source.equals(shot.uuid())){
+            if(stored!=null&&!stored.equals(shot.owner()))return false;matches++;
+        }
+        for(var shot:arrowItems.responsibleSmallFireballSources(now,arrowOnline))if(source.equals(shot.uuid())){
+            if(stored!=null&&!stored.equals(shot.owner()))return false;matches++;
+        }
+        return matches==1;
+    }
     private void carriedParticles(BlockPos pos,Event event,int delay,boolean select){
         if(select)particle.send(event.from,pos,delay);
         if(!reloaded.contains(pos)){
@@ -628,7 +654,7 @@ final class LiveSavedVibrations {
         boolean select=event==null&&candidate!=null&&chosenBy(chosen,world.gameTime());
         if(select){event=candidate;delay=(int)candidate.distance;candidate=null;chosen=-1;}
         if(event==null)return true;
-        boolean responsible=arrowResponsible(event);
+        boolean responsible=arrowResponsible(event)||isolatedOtherResponsible(event)&&isolated(pos);
         // Native shriek_heard always completes the vibration/data change;
         // with a complete empty playing roster no responsible source can
         // be found in any dimension. No actual recipient or warning effect

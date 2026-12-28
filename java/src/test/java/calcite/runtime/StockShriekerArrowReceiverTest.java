@@ -51,18 +51,47 @@ public final class StockShriekerArrowReceiverTest {
     private static int block(ChunkNbtDocument doc)throws IOException{
         return SavedChunkFeed.decodeStock(doc,BOUNDS).world().block(POS.x(),POS.y(),POS.z());
     }
-    private static void run(String mode)throws Exception{
+    private static ListTag vec(Vec3 v){return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));}
+    private static CompoundTag sourceRow(String family,String mode)throws Exception{
+        if(family.equals("arrow"))return StockEmbeddedArrowSourceTest.row(1,P,new Vec3(4.5,6.25,8.5),1199,7);
+        var f=new LinkedHashMap<String,Tag>();
+        f.put("UUID",LiveItemEntities.uuidTag(ARROW));f.put("Pos",vec(new Vec3(3.5,6.5,8.5)));f.put("Motion",vec(new Vec3(1,0,0)));
+        f.put("NoGravity",new ByteTag((byte)1));
+        f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        switch(family){
+            case "item","pickup"->{f.put("id",new StringTag("minecraft:item"));
+                f.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(1))));
+                f.put("Motion",vec(new Vec3(0,0,0)));f.put("Age",new ShortTag((short)(family.equals("pickup")?0:5999)));
+                f.put("PickupDelay",new ShortTag((short)0));f.put("Health",new ShortTag((short)5));
+                if(!mode.equals("unowned"))f.put("Thrower",LiveItemEntities.uuidTag(P));
+                // ItemEntity.getOwner for vibration is Thrower, NOT pickup Owner.
+                if(!family.equals("pickup"))f.put("Owner",LiveItemEntities.uuidTag(Q));
+            }
+            case "snowball"->{f.put("id",new StringTag("minecraft:snowball"));f.put("Owner",LiveItemEntities.uuidTag(P));
+                f.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:snowball"),"count",new IntTag(1))));}
+            case "rocket"->{f.putAll(GoneRocketSourceTest.row(1,P,false,3,3).children());f.put("Pos",vec(new Vec3(3.5,6.5,8.5)));}
+            case "fireball"->{f.putAll(GoneSmallFireballSourceTest.row(1,P).children());f.put("Pos",vec(new Vec3(3.5,6.5,8.5)));}
+            default->throw new AssertionError(family);
+        }
+        return new CompoundTag(f);
+    }
+    private static List<?> sources(LiveItemEntities items,String family,long time,Set<UUID> online){
+        return switch(family){case "arrow"->items.responsibleArrowSources(time,online);case "item","pickup"->items.responsibleItemSources(time,online);
+            case "snowball"->items.responsibleSnowballSources(time,online);case "rocket"->items.responsibleFireworkSources(time,online);
+            case "fireball"->items.responsibleSmallFireballSources(time,online);default->throw new AssertionError(family);};
+    }
+    private static void run(String mode,String family)throws Exception{
         boolean good=mode.equals("good"),fail=mode.equals("failure"),late=mode.equals("late"),candidate=mode.equals("candidate"),
                 accepted=good||fail||late||candidate,summon=mode.equals("summoning");
         int arrival=late?100:candidate?3:2;
         CompoundTag e=event(mode.equals("wrongEvent")?"projectile_land":"sculk_sensor_tendrils_clicking",
-                mode.equals("unknown")?new UUID(9,1):ARROW,mode.equals("wrongOwner")?Q:candidate?P:null);
+                mode.equals("unknown")?new UUID(9,1):ARROW,mode.equals("wrongOwner")?Q:candidate&&!family.equals("item")&&!family.equals("pickup")?P:null);
         int initial=shrieker(summon,false);
         var original=candidate?new CompoundTag(Map.of("selector",new CompoundTag(Map.of("event",e,"tick",new LongTag(0))),"event_delay",new IntTag(0)))
                 :listener(e,good?2:1);
         var dir=Files.createTempDirectory("stock-shrieker-arrow");var disk=new Columns(dir.resolve("region"),initial,original);
         var itemDisk=new ItemEntityAnvil(dir.resolve("entities"));
-        itemDisk.initializeIfAbsent(CENTER,List.of(StockEmbeddedArrowSourceTest.row(1,P,new Vec3(4.5,6.25,8.5),1199,7)),0,()->{});
+        itemDisk.initializeIfAbsent(CENTER,List.of(sourceRow(family,mode)),0,()->{});
         var age=new AtomicLong();var order=new ArrayList<String>();var events=new LiveBlockPublications();
         var rng=new java.util.Random(0){@Override public long nextLong(){throw new AssertionError("native non-summoning no RNG");}
             @Override public float nextFloat(){throw new AssertionError("native non-summoning no RNG");}};
@@ -103,9 +132,18 @@ public final class StockShriekerArrowReceiverTest {
                     items.activate(CENTER);
                     v.arrowSources(items,mode.equals("offline")?Set.of():Set.of(P));
                     if(pass==0){
-                        // Arrow really expires and is removed from its physical NBT before reception.
-                        items.tick(List.of(CENTER),1,2);items.flush(1,()->{});eq(itemDisk.read(CENTER).entities(),List.of());
-                        eq(items.responsibleArrowSources(100,Set.of(P)).size(),1);eq(items.responsibleArrowSources(101,Set.of(P)),List.of());
+                        // Source expires/collides or is truly picked up, before reception and physical save.
+                        var live=sources(items,family,0,Set.of(P));eq(live.size(),mode.equals("unowned")?0:1);
+                        if(family.equals("pickup")){
+                            age.set(1);var inventory=new calcite.game.PlayerInventory<calcite.wire.ScalarItemStacks.Stack>();
+                            eq(items.pickup(Q,new calcite.game.Aabb(3,6,8,4,7,9),inventory,0),1);
+                        }else items.tick(List.of(CENTER),1,2);
+                        items.flush(1,()->{});eq(itemDisk.read(CENTER).entities(),List.of());
+                        eq(sources(items,family,100,Set.of(P)),live);eq(sources(items,family,101,Set.of(P)),List.of());
+                        eq(sources(items,family,100,Set.of(Q)),List.of());
+                        var cold=new LiveItemEntities(new LiveItemPhysics(level,MovementShapeCatalog.builtin(),0,32,null,true,true),
+                                new ItemEntityAnvil(dir.resolve("entities")),new AtomicInteger()::incrementAndGet,UUID::randomUUID);
+                        cold.activate(CENTER);eq(sources(cold,family,100,Set.of(P)),List.of());
                         if(good){age.set(1);sim.tickAt(true,1,0);receipt(world,initial,listener(e,1),3);eq(order,List.of("particle2"));}
                         if(candidate){
                             age.set(1);sim.tickAt(true,1,0);receipt(world,initial,listener(e,2),3);eq(order,List.of("particle3","particle3"));
@@ -149,8 +187,11 @@ public final class StockShriekerArrowReceiverTest {
         }finally{try(var fs=Files.walk(dir)){for(var f:fs.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
     public static void main(String[] args)throws Exception{
-        for(var mode:List.of("good","failure","late","candidate","offline","unknown","wrongOwner","wrongEvent","expired","summoning"))run(mode);
-        System.out.println("saved ordinary shrieker: retained arrow ages 1/99 and selector, frequency0 arrival, atomic state/listener/warning, flags2 then 3007 and +90, flags3 quiet cold stop, six refusals, storage retry exactly once");
+        for(var mode:List.of("good","failure","late","candidate","offline","unknown","wrongOwner","wrongEvent","expired","summoning"))run(mode,"arrow");
+        for(var mode:List.of("good","late","expired","offline","wrongOwner","unowned"))run(mode,"item");
+        run("good","pickup");
+        for(var family:List.of("snowball","rocket","fireball"))run("good",family);
+        System.out.println("saved ordinary shrieker: retained arrow, expired item, actual pickup, snowball, free rocket and small fireball; ages 1/99 and selector, physical isolated frequency0 arrival, exact roster/owner refusals, atomic state/listener/warning, flags2 then 3007 and +90, flags3 quiet cold stop, storage retry exactly once");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         private final Path dir;private final int initial;private final CompoundTag listener;

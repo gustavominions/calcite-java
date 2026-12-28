@@ -418,6 +418,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final int viewDistance,simulationDistance;
     private int privateManagedWalker=-1;
     private final LongSupplier gameTime;
+    long itemSourceGameTime(){check();return gameTime.getAsLong();}
     private StockPlayerWaves playerWaves;
     private java.util.function.Predicate<ChunkPos> residentRetirementPending=at->false;
     private boolean rankedRetirementBound;

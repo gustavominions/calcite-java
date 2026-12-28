@@ -140,6 +140,8 @@ public final class LiveItemEntities {
 
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
+        /** Current real level clock for an out-of-turn item retirement. */
+        default long itemSourceGameTime(){return Long.MIN_VALUE;}
         /** Entity section queries require the current published holder,
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean noSlimeReceivers(Vec3 at){return false;}
@@ -377,7 +379,7 @@ public final class LiveItemEntities {
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed;
-        boolean nativeReadCandidate,nativeLidCandidate;
+        boolean nativeReadCandidate,nativeLidCandidate,sourceRemembered;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         double pendingLidDy;
@@ -867,6 +869,31 @@ public final class LiveItemEntities {
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
+    record ResponsibleItemSource(int entity,UUID uuid,UUID thrower,UUID responsible){}
+    private record GoneItemSource(ResponsibleItemSource source,long time){}
+    private final Set<UUID> thrownItemIds=new LinkedHashSet<>();
+    private final List<GoneItemSource> goneItemSources=new ArrayList<>();
+    private static final long GONE_ITEM_SOURCE_TICKS=100;
+    private static ResponsibleItemSource responsibleItem(Item item){
+        return new ResponsibleItemSource(item.entity,item.uuid,item.data.thrower(),item.data.thrower());
+    }
+    /** Native non_mob_source_ids: live owned item insertion order, followed
+     * by previously removed sources. Only currently online throwers qualify. */
+    List<ResponsibleItemSource> responsibleItemSources(long time,Set<UUID> online){
+        check();Objects.requireNonNull(online);
+        if(online.isEmpty()||thrownItemIds.isEmpty()&&(goneItemSources.isEmpty()||time-goneItemSources.getLast().time()>=GONE_ITEM_SOURCE_TICKS))return List.of();
+        var out=new ArrayList<ResponsibleItemSource>();
+        for(UUID id:thrownItemIds){var item=items.get(id);if(item!=null&&!item.data.removed()&&online.contains(item.data.thrower()))out.add(responsibleItem(item));}
+        for(var gone:goneItemSources)if(time-gone.time()<GONE_ITEM_SOURCE_TICKS&&online.contains(gone.source().thrower()))out.add(gone.source());
+        return List.copyOf(out);
+    }
+    private void rememberItemSource(Item item,long time){
+        if(item.sourceRemembered||item.data.thrower()==null||time==Long.MIN_VALUE)return;
+        item.sourceRemembered=true;
+        if(!goneItemSources.isEmpty()&&goneItemSources.getLast().time()!=time)
+            goneItemSources.removeIf(g->time-g.time()>=GONE_ITEM_SOURCE_TICKS);
+        goneItemSources.add(new GoneItemSource(responsibleItem(item),time));
+    }
     private long itemAdmission,pushAdmission;
     private long nextPushAdmission(){return ++pushAdmission;}
     private static boolean sameNativeSection(Vec3 a,Vec3 b){
@@ -883,6 +910,7 @@ public final class LiveItemEntities {
         var old=items.put(item.uuid,item);
         if(old==null){item.admission=++itemAdmission;if(item.pushAdmission==0)item.pushAdmission=nextPushAdmission();}
         else {leave(old,old.column());item.admission=old.admission;item.pushAdmission=sameNativeSection(old.position,item.position)?old.pushAdmission:nextPushAdmission();}
+        if(item.data.thrower()!=null)thrownItemIds.add(item.uuid);else thrownItemIds.remove(item.uuid);
         enter(item,item.column());
     }
     private void enter(Item item,ChunkPos at){
@@ -893,8 +921,12 @@ public final class LiveItemEntities {
         group.remove(item.admission);
         if(group.isEmpty())itemColumns.remove(at);
     }
-    private void remove(Item item){
-        if(items.remove(item.uuid,item)){destroyedStockBody(item.uuid);leave(item,item.column());}
+    private void remove(Item item){remove(item,item.data.thrower()==null?Long.MIN_VALUE:world.itemSourceGameTime());}
+    private void remove(Item item,long time){
+        if(items.remove(item.uuid,item)){
+            rememberItemSource(item,time);thrownItemIds.remove(item.uuid);
+            destroyedStockBody(item.uuid);leave(item,item.column());
+        }
     }
     private Collection<Item> inColumn(ChunkPos pos){
         var group=itemColumns.get(pos);
@@ -3449,7 +3481,11 @@ public final class LiveItemEntities {
         var active=cut.active;
         var turn=turns.snapshot(items,relisted,Item::column,i->ResidentTurns.section(i.position.y()));
         for (var i : turn) {
-            if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
+            if(i.data.removed()||!active.contains(i.column()))continue;
+            if(!i.data.beginTick()){
+                if(i.data.removed())rememberItemSource(i,gameTime);
+                continue;
+            }
             var from=i.column(); var old=i.position;
             var nativeMotion=i.velocity;boolean nativeGround=i.ground;double nativeFall=i.fallDistance;
             boolean hadLid=i.pendingLidMove;
@@ -3526,15 +3562,16 @@ public final class LiveItemEntities {
             }
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();
-            if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
+            if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i,gameTime);
             if (!i.data.removed()) {
                 if(nativeReads!=NativeItemReads.NONE)world.finishNativeItemReads(i.position,nativeReads);
                 i.data.finishTick(()->{});
             }
             world.finishNativeHitGround();
+            if(i.data.removed())rememberItemSource(i,gameTime);
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
-            dirty.add(i.column()); remove(i);
+            dirty.add(i.column()); remove(i,gameTime);
         }
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate,gameTime);
@@ -3685,7 +3722,7 @@ public final class LiveItemEntities {
             if(other!=item&&!other.data.removed()&&near(pos,other.position,2,2))return false;
         return true;
     }
-    private void merge(Item item) {
+    private void merge(Item item,long gameTime) {
         var at=item.position;
         for (var other : inRectangle(at.x()-.75,at.z()-.75,at.x()+.75,at.z()+.75,true)) {
             if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
@@ -3703,6 +3740,11 @@ public final class LiveItemEntities {
                 (intoThis ? item : other).syncStack();
                 dirty.add(item.column());dirty.add(other.column());
                 if(intoThis?item.data.count()>before:item.data.count()<before)pendingTransfers=true;
+                // A native merge retires its consumed body here, not in
+                // the later Java map/index cleanup pass. Capture in actual
+                // retirement order, before the next resident turn.
+                if(item.data.removed())rememberItemSource(item,gameTime);
+                if(other.data.removed())rememberItemSource(other,gameTime);
             }
             if (item.data.removed()) return;
         }
@@ -3772,6 +3814,19 @@ public final class LiveItemEntities {
             item.data.setCount(source.count()-moved);dirty.add(item.column());pendingTransfers=true;consumed=true;
             if(source.count()==moved){item.data.discard();remove(item);}
         }
+    }
+    /** Actual native box candidates after the resident body phase. Mixed
+     * campfire spills never silently disappear into a stationary-only hopper
+     * receipt: an unproved moving/new candidate fences the whole local turn. */
+    void verifyManagedHopperReach(BlockPos pos,Optional<calcite.world.ManagedRuntimeLease.HopperItemSource> selected)throws IOException{
+        check();UUID expected=selected.map(calcite.world.ManagedRuntimeLease.HopperItemSource::uuid).orElse(null);
+        boolean found=false;
+        for(var item:inRectangle(pos.x()-.125,pos.z()-.125,pos.x()+1.125,pos.z()+1.125,false)){
+            if(item.data.removed()||!calcite.world.ManagedRuntimeLease.hopperReach(pos,item.position))continue;
+            if(found||!item.uuid.equals(expected))throw new IOException("managed hopper encountered an unproved actual item body");
+            found=true;
+        }
+        if(found!=(expected!=null))throw new IOException("managed hopper selected item absent from actual reach");
     }
     ManagedHopperItem prepareManagedHopperItem(calcite.world.ManagedRuntimeLease.HopperItemSource source)throws IOException{
         check();var item=items.get(source.uuid());if(item==null||item.data.removed()||!item.noGravity||!item.position.equals(source.position())||
@@ -3915,7 +3970,7 @@ public final class LiveItemEntities {
                 if(frame.mapStack()!=null)leaveFrameMap.accept(frame);
             }
             var group=itemColumns.remove(pos);
-            if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
+            if(group!=null)for(var item:group.values())if(items.remove(item.uuid,item))thrownItemIds.remove(item.uuid);
             orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);arrows.unload(pos);mobs.unload(pos);
         }
     }
