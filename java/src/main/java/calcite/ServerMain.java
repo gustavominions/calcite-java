@@ -189,6 +189,7 @@ public final class ServerMain {
                 System.out.println("Opt-in local process holder; normal play options follow. No automatic crash restart.");
                 System.out.println("Local console: stop or restart (same application after a clean save; existing stock local recording starts a new generation).");
                 System.out.println("Optional --pidFile NEW_FILE: writes the stable local holder PID once, not the child PID.");
+                System.out.println("Explicit local project successor: --local-release-manifest FILE --local-release-jar JAR --local-release-sha256 PIN; local console update check / update local. No download or installation.");
                 System.out.println("Local loopback stock server: refresh-registry (same verified registry, existing loaded players).");
                 System.out.println("Local loopback with one trusted standalone Java SPI JAR: reload-plugin (same pinned registry and permission declarations).");
                 System.out.print(OnlineServer.HELP);

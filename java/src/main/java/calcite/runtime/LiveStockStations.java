@@ -164,16 +164,15 @@ public final class LiveStockStations {
         blocks.analogChanged(pos);
         return true;
     }
-    private void campfireTick(BlockPos pos,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException {
-        if(!campfireState(pos))return;
-        var state=world.state(pos);
-        if(state.isEmpty())return;
-        boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()).contains("lit=true");
-        if(lit&&completeOrdinaryCampfire(pos,state.getAsInt(),entity,vibrations))return;
+    /** Shared native ordinary four-slot campfire timer/recipe result plan.
+     * Keep the existing special checked vibration completion path separate. */
+    record CampfirePlan(CompoundTag before,CompoundTag after,int state,List<Stack> outputs){}
+    private CampfirePlan campfirePlan(BlockPos pos,int state,CompoundTag entity)throws IOException{
+        boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state).contains("lit=true");
         var times=four(entity,"CookingTimes");
         var totals=four(entity,"CookingTotalTimes");
         var items=campfireItems(entity);
-        if(items==null)return;
+        if(items==null)return null;
         var output=new ArrayList<Stack>();
         boolean changed=false;
         for(int n=0;n<4;n++) {
@@ -188,12 +187,42 @@ public final class LiveStockStations {
                 times[n]=Math.min(Math.max(0,times[n]-2),Math.max(0,totals[n]));changed=true;
             }
         }
-        if(!changed)return;
-        Runnable commit=output.isEmpty()?()->{}:drops.reserve(pos,output);
-        if(commit==null)return;
-        world.blockEntityFields(pos,Map.of("Items",campfireItems(items),"CookingTimes",new IntArrayTag(times)));
+        var fields=new LinkedHashMap<>(entity.children());
+        if(changed){fields.put("Items",campfireItems(items));fields.put("CookingTimes",new IntArrayTag(times));}
+        return new CampfirePlan(entity,new CompoundTag(fields),state,List.copyOf(output));
+    }
+    private void commitCampfirePlan(BlockPos pos,CampfirePlan plan,Runnable commit)throws IOException{
+        if(plan.before().equals(plan.after()))return;
+        world.blockEntityFields(pos,Map.of("Items",plan.after().children().get("Items"),"CookingTimes",plan.after().children().get("CookingTimes")));
         commit.run();
-        if(!output.isEmpty()) { blocks.analogChanged(pos);publishCampfire(pos); }
+        if(!plan.outputs().isEmpty()){blocks.analogChanged(pos);publishCampfire(pos);}
+    }
+    CampfirePlan planManagedCampfire(BlockPos pos,CompoundTag row)throws IOException{
+        if(!campfireState(pos)||!world.uniqueBlockEntity(pos,row)||!calcite.world.ManagedCampfireRow.canonical(row))
+            throw new IOException("managed campfire row is not the actual stock owner");
+        int state=world.state(pos).orElseThrow();var slots=campfireItems(row);var totals=four(row,"CookingTotalTimes");
+        if(slots==null||!"false".equals(blocks.prop(state,"waterlogged")))throw new IOException("managed campfire requires dry stock geometry");
+        for(int i=0;i<4;i++)if(slots[i]!=null){
+            var recipe=recipes.cooking(Heat.CAMPFIRE,slots[i]);
+            if(recipe==null||recipe.result()==null||recipe.result().count()!=1||!recipe.result().patch().isEmpty()||recipe.time()!=totals[i])
+                throw new IOException("managed campfire recipe requires exact known plain result");
+        }
+        return java.util.Objects.requireNonNull(campfirePlan(pos,state,row));
+    }
+    void commitManagedCampfire(BlockPos pos,CampfirePlan plan,Runnable commit)throws IOException{
+        if(world.state(pos).orElse(-1)!=plan.state()||!world.uniqueBlockEntity(pos,plan.before()))
+            throw new IOException("managed campfire row changed after recipe plan");
+        commitCampfirePlan(pos,plan,commit);
+        if(!world.blockEntity(pos).filter(plan.after()::equals).isPresent())throw new IOException("managed campfire actual plan not published");
+    }
+    private void campfireTick(BlockPos pos,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException {
+        if(!campfireState(pos))return;
+        var state=world.state(pos);if(state.isEmpty())return;
+        boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()).contains("lit=true");
+        if(lit&&completeOrdinaryCampfire(pos,state.getAsInt(),entity,vibrations))return;
+        var plan=campfirePlan(pos,state.getAsInt(),entity);if(plan==null||plan.before().equals(plan.after()))return;
+        Runnable commit=plan.outputs().isEmpty()?()->{}:drops.reserve(pos,plan.outputs());
+        if(commit!=null)commitCampfirePlan(pos,plan,commit);
     }
     private static StockStationMenu.Kind kind(CompoundTag tag) {
         if(!(tag.children().get("id") instanceof StringTag id))return null;

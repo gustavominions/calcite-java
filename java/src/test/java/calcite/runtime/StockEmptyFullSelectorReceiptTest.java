@@ -27,7 +27,67 @@ public final class StockEmptyFullSelectorReceiptTest {
                 "Pos",vector(8.5,75,8.5),"Motion",vector(0,0,0),"Health",new FloatTag(20),"NoAI",new ByteTag((byte)1),
                 "NoGravity",new ByteTag((byte)1),"Tags",new ListTag(8,List.of(new StringTag("one")))));
     }
+    /** Actual exclusive OnlineWorldFactory, max-four native wave owner:
+     * a physical FULL drops and returns between entity owner turns. */
+    private static void rankedGone(Path assets)throws Exception{
+        var dir=Files.createTempDirectory("stock-ranked-full-gone");var root=dir.resolve("world");
+        String dim="minecraft:overworld";
+        try{
+            StockWorldInitializer.createFlat(root,assets,42);
+            List<CompoundTag> expected;
+            try(var save=SavedWorldStart.open(root)){
+                var registry=calcite.wire.PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var props=calcite.config.OrderedProperties.parse("parallel-regions=false\nchunk-workers=2\nplayer-chunk-loads=4");
+                var factory=calcite.LocatorStockWorldFixture.configuredFactory(assets,registry,new LiveBlockPublications(),new TickRate(),props);
+                try(var world=factory.open(save)){
+                    world.bindEntityIds(new StockEntityIds(),12345L);
+                    var level=world.level(dim);check(level.rankedFullWaves(),"actual max4 owner unavailable");
+                    var disk=save.stockEntityStorage(dim);
+                    var fields=new LinkedHashMap<>(item(C,500).children());
+                    fields.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+                    fields.put("Health",new ShortTag((short)5));fields.put("Age",new ShortTag((short)0));
+                    fields.put("PickupDelay",new ShortTag((short)10));fields.put("fall_distance",new DoubleTag(0));
+                    fields.put("Fire",new ShortTag((short)0));fields.put("Air",new ShortTag((short)300));
+                    fields.put("OnGround",new ByteTag((byte)0));fields.put("Invulnerable",new ByteTag((byte)0));fields.put("PortalCooldown",new IntTag(0));
+                    var row=new CompoundTag(fields);
+                    disk.initializeIfAbsent(C,List.of(row),0,()->{});
+                    check(level.holdPregen(C),"first ordinary FULL hold");
+                    StockLocalBlockCommandOwnerTest.load(level,C);level.settleBetweenTicks();
+                    var old=level.fullEntityReceipt(C);check(old!=null,"first real FULL not accessible");
+                    var owner=world.liveItems(dim).orElseThrow();owner.activate(C);
+                    var original=owner.views().stream().filter(v->v.uuid().equals(new UUID(1789,500))).findFirst().orElseThrow();
+                    var added=owner.drop(null,new Stack(StockItemData.id("minecraft:stone"),1,List.of()),new Vec3(10.5,75,8.5),new Vec3(0,0,0),10).orElseThrow();
+                    check(owner.pendingTransfers()&&disk.read(C).entities().size()==1,"real dirty old entity column not established");
+                    check(level.unholdPregen(C),"first FULL withdrawal");level.settleBetweenTicks();
+                    check(!level.fullResident(C)&&level.fullEntityReceipt(C)==null,"old FULL receipt still accessible");
+                    check(level.holdPregen(C),"return FULL hold");StockLocalBlockCommandOwnerTest.load(level,C);level.settleBetweenTicks();
+                    check(level.fullResident(C)&&level.playerWaveVisibility(C)==2&&level.fullEntityReceipt(C)==null,
+                            "new FULL exposed old entities before actual Gone retirement");
+                    // Existing actual cohort boundary, not a synthetic entity flush.
+                    world.flushItemTransfers(dim);
+                    var next=level.fullEntityReceipt(C);
+                    check(next!=null&&!next.equals(old)&&!owner.loadedColumns().contains(C)&&owner.views().isEmpty(),
+                            "Gone did not retire old entity-sidecar lifetime before new FULL");
+                    expected=disk.read(C).entities();check(expected.size()==2,"old dirty entity lost at retirement");
+                    owner.activate(C);var reentered=owner.views();
+                    check(reentered.size()==2&&reentered.stream().anyMatch(v->v.uuid().equals(original.uuid())&&v.entity()!=original.entity())&&
+                            reentered.stream().anyMatch(v->v.uuid().equals(added.uuid())&&v.entity()!=added.entity()),
+                            "new actual FULL reused old numeric entities or lost saved roots");
+                    world.flushItemTransfers(dim);
+                }
+            }
+            try(var save=SavedWorldStart.open(root)){
+                var settings=StockLocalBlockCommandOwnerTest.settings(root);
+                save.openStockChunkStorage(dim,settings,SavedChunkTicks.stockOwner(),FreshStockLighting::project);
+                eq(save.stockEntityStorage(dim).read(C).entities(),expected);
+            }
+            System.out.println("actual ordinary max4 Gone/re-FULL between turns: two dirty old item roots committed, old numeric identities retired and cold entity sidecar exact");
+        }finally{try(var paths=Files.walk(dir)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
     public static void main(String[] args)throws Exception{
+        var assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
+        if(assets!=null)rankedGone(Path.of(assets));
+        if(args.length==1&&args[0].equals("ranked-only"))return;
         var dir=Files.createTempDirectory("stock-empty-full-selectors");
         try{
             var disk=new ItemEntityAnvil(dir);

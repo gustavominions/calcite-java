@@ -1443,6 +1443,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{
                 var items=ticketWorld.liveItems(dimension).orElse(null);
                 if(items!=null&&play.hasActivePreparedPlay()){
+                    items.finishRankedFullRetirement();
                     var motion=entry.motion().snapshot();
                     publishOrbBody(items,motion);
                     followResidents(items,motion);
@@ -2643,6 +2644,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(ticketWorld==null||entry==null||residentMobTracker==null||!residentMobTracker.knows(entity))return Optional.empty();
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElse(null);
         if(items==null)return Optional.empty();
+        items.finishRankedFullRetirement();
         var target=items.mobTarget(entity).orElse(null);
         if(target==null)return Optional.empty();
         var p=entry.motion().snapshot();var body=p.profile().body();var feet=p.position();

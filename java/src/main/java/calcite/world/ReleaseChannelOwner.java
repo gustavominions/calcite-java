@@ -16,11 +16,16 @@ public final class ReleaseChannelOwner implements AutoCloseable {
     private static final String KEY="update-channel";
     private final Path file;
     private final String runningTag;
+    private final LocalReleaseHandoff.Offer localOffer;
+    private final Runnable requestLocalUpdate;
     private String setting;
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(16),r->{
         var t=new Thread(r,"local-release-channel");t.setDaemon(true);return t;
     });
-    public ReleaseChannelOwner(Path file){
+    public ReleaseChannelOwner(Path file){this(file,null,null);}
+    public ReleaseChannelOwner(Path file,LocalReleaseHandoff.Offer localOffer,Runnable requestLocalUpdate){
+        if((localOffer==null)!=(requestLocalUpdate==null))throw new IllegalArgumentException("incomplete local release owner");
+        this.localOffer=localOffer;this.requestLocalUpdate=requestLocalUpdate;
         this.file=file.toAbsolutePath().normalize();runningTag=WorldBuildRecord.runningIdentity().map(WorldBuildRecord.Identity::tag).orElse("");
         try{setting=ReleasePlan.setting(OrderedProperties.decode(snapshot(this.file).bytes).properties());}
         catch(IOException|IllegalArgumentException invalid){setting="auto";System.err.println("Local release channel settings unreadable; using auto.");}
@@ -45,12 +50,21 @@ public final class ReleaseChannelOwner implements AutoCloseable {
      * unpublished write or read-only response on the existing worker. */
     public boolean pending(){return outstanding.get()!=0;}
     public void submit(String command){
-        if(!Set.of("update channel","update channel release","update channel nightly").contains(command))return;
+        if(!Set.of("update channel","update channel release","update channel nightly","update check","update local").contains(command))return;
+        if((command.equals("update check")||command.equals("update local"))&&localOffer==null){System.err.println("No explicitly pinned local project successor; no update is run.");return;}
         outstanding.incrementAndGet();
         try{worker.execute(()->{try{follow(command);}finally{outstanding.decrementAndGet();}});}
         catch(RejectedExecutionException refused){outstanding.decrementAndGet();System.err.println("Local release channel request refused: worker busy or stopped.");}
     }
     private void follow(String command){
+        if(command.equals("update check")||command.equals("update local")){
+            try{
+                if(command.equals("update check"))System.out.println(localOffer.check(setting));
+                else if(localOffer.accepts(setting)){requestLocalUpdate.run();System.out.println("Pinned local successor approved by current channel; requesting clean stop and new process.");}
+                else System.err.println("Pinned local successor refused by current channel or forward-build guard; server remains running.");
+            }catch(IOException|RuntimeException refused){System.err.println("Local update refused: "+refused.getMessage());}
+            return;
+        }
         if(command.equals("update channel")){
             String channel=ReleasePlan.channel(setting,runningTag).name().toLowerCase(Locale.ROOT);
             System.out.println("Local release channel: "+channel+" (setting="+setting+"). No automatic download or installation.");return;

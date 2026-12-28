@@ -165,7 +165,7 @@ public final class ReleasePlan {
         return new Plan(selected,setting,status,same,upgrades,candidates);
     }
 
-    private static byte[] local(Path path)throws IOException {
+    static byte[] local(Path path)throws IOException {
         if(!Files.isRegularFile(path,NOFOLLOW_LINKS)||Files.size(path)>MAX_META_BYTES)
             throw new IOException("expected a bounded regular local file: "+path);
         try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){

@@ -419,6 +419,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     private int privateManagedWalker=-1;
     private final LongSupplier gameTime;
     private StockPlayerWaves playerWaves;
+    private java.util.function.Predicate<ChunkPos> residentRetirementPending=at->false;
+    private boolean rankedRetirementBound;
+    boolean rankedFullWaves(){check();return playerWaves!=null;}
+    void bindRankedRetirementGate(java.util.function.Predicate<ChunkPos> pending){
+        check();if(playerWaves==null||rankedRetirementBound)throw new IllegalStateException("ranked FULL retirement owner unavailable");
+        residentRetirementPending=Objects.requireNonNull(pending);rankedRetirementBound=true;
+    }
     private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new LinkedHashMap<>();
     private final Map<Long,Long> fullAt=new HashMap<>(),waitingSince=new HashMap<>();
     private record Listing(long complete,long order) implements Comparable<Listing> {
@@ -688,7 +695,8 @@ public final class TicketedStockLevel implements AutoCloseable {
      * an entity-ticking listing or permission to acquire another holder. */
     record FullEntityReceipt(ChunkPos position,ChunkDistanceManager.Demand demand,long publication){}
     FullEntityReceipt fullEntityReceipt(ChunkPos at){
-        check();long stamp=chunks.readyOrder(at);if(stamp==0)return null;
+        check();if(residentRetirementPending.test(at))return null;
+        long stamp=chunks.readyOrder(at);if(stamp==0)return null;
         var demand=graph.fullDemand(at.pack()).orElse(null);
         if(demand==null)return null;
         if(playerWaves!=null){stamp=playerWaves.published(at,demand,stamp);if(stamp==0)return null;}

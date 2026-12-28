@@ -258,6 +258,17 @@ final class OnlineServer {
         return recordingRestart(parsed)?Optional.of(parsed.recordReplay):Optional.empty();
     }
 
+    /** Explicit local same-program successor cannot be combined with any
+     * unported hot process, guest, recording, recovery or alternate owner. */
+    static boolean supervisedLocalReleaseAllowed(String[] args){
+        var o=options(args);
+        return o.createSeed==null&&o.createFlatSeed==null&&!o.createFromProperties&&o.recordReplay==null
+                &&o.chatKeys==null&&o.rescueJournal==null&&o.localPluginPack==null&&o.localIdleSeconds==0
+                &&o.holdFailedFunction==null&&!o.recoverFunctionCrashes&&o.localHangSeconds==0
+                &&o.plugins.isEmpty()&&o.wasm.isEmpty()&&o.nativePlugins.isEmpty()
+                &&!o.liveRegionActors&&Set.of("127.0.0.1","::1").contains(o.host)&&o.port!=0&&o.ticks==Long.MAX_VALUE;
+    }
+
     static int run(String[] args,LocalServerHolder.ChildControl holder) {
         if (args.length == 1 && args[0].equals("--help")) { System.out.print(HELP); return 0; }
         Options options;
@@ -286,7 +297,8 @@ final class OnlineServer {
         Runtime.getRuntime().addShutdownHook(shutdown);
         try (var releaseChannel=holder!=null&&options.recordReplay==null&&Set.of("127.0.0.1","::1").contains(options.host)
                     &&options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties
-                    ?new calcite.world.ReleaseChannelOwner(Path.of("calcite.properties")):null) {
+                    ?new calcite.world.ReleaseChannelOwner(Path.of("calcite.properties"),holder.localReleaseOffer(),
+                            holder.localReleaseOffer()==null?null:holder::requestLocalUpdate):null) {
             if(holder==null&&(options.nextPluginPack!=null||options.removePluginPack))
                 throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){

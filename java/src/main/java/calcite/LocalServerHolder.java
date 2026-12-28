@@ -33,7 +33,9 @@ final class LocalServerHolder {
         private final String nonce;
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
-        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean();
+        private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean(),consoleUpdate=new AtomicBoolean();
+        private final calcite.world.LocalReleaseHandoff.Offer localReleaseOffer;
+        private boolean localUpdateRequested;
         private final java.util.concurrent.atomic.AtomicReference<String> consoleHangingMove=new java.util.concurrent.atomic.AtomicReference<>();
         private final java.util.concurrent.ArrayBlockingQueue<String> consolePregen=new java.util.concurrent.ArrayBlockingQueue<>(16);
         private volatile boolean localSleep;
@@ -73,6 +75,7 @@ final class LocalServerHolder {
 
         private ChildControl(Path dir,String nonce,ProcessHandle parent)throws IOException {
             this.dir=dir;this.nonce=nonce;this.parent=parent;
+            localReleaseOffer=calcite.world.LocalReleaseHandoff.readOffer(dir,nonce).orElse(null);
             watch=dir.getFileSystem().newWatchService();
             try{
                 dir.register(watch,StandardWatchEventKinds.ENTRY_CREATE,StandardWatchEventKinds.ENTRY_MODIFY);
@@ -169,7 +172,7 @@ final class LocalServerHolder {
                             }else if(command.equals("refresh-registry")){
                                 if(canRefresh&&!stopped.get())consoleRegistryRefresh.set(true);
                                 else System.err.println("Local stock registry refresh is unavailable on this server.");
-                            }else if(releaseChannel!=null&&!stopped.get()&&Set.of("update channel","update channel release","update channel nightly").contains(command)){
+                            }else if(releaseChannel!=null&&!stopped.get()&&Set.of("update channel","update channel release","update channel nightly","update check","update local").contains(command)){
                                 releaseChannel.accept(command);
                             }else if(command.startsWith("update channel"))System.err.println("Local update channel expects release, nightly or no argument; no update is run.");
                             else if(!command.isEmpty())System.err.println(canReload?"Only stop, restart and reload-plugin are supported by the local holder console.":canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
@@ -188,14 +191,14 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);consolePregen.clear();
+            consoleRestart.set(false);consoleUpdate.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);consolePregen.clear();
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
                 if(!Files.exists(dir.resolve("stop"),LinkOption.NOFOLLOW_LINKS))writeMarker(dir.resolve("stop"),nonce);
             }catch(FileAlreadyExistsException raced){}
             catch(IOException failure){
-                try{Files.deleteIfExists(dir.resolve("restart"));}
+                try{Files.deleteIfExists(dir.resolve("restart"));Files.deleteIfExists(dir.resolve("release-update"));}
                 catch(IOException cleanup){failure.addSuppressed(cleanup);}
                 consoleStopFailure=failure;
                 System.err.println("Could not publish local console stop: "+failure.getMessage());
@@ -210,13 +213,23 @@ final class LocalServerHolder {
         String takePregen(){return stopped.get()?null:consolePregen.poll();}
         /** Called only by the actual owner at an accepted tick boundary. */
         boolean acceptConsole(){return acceptConsole(false);}
+        calcite.world.LocalReleaseHandoff.Offer localReleaseOffer(){return localReleaseOffer;}
+        void requestLocalUpdate(){
+            if(localReleaseOffer==null||stopped.get()||closed.get())throw new IllegalStateException("no active pinned holder release offer");
+            consoleUpdate.set(true);
+        }
         boolean acceptConsole(boolean registryPending){
-            if(registryPending&&consoleRestart.get()&&!restartWaitReported){
+            if(registryPending&&(consoleRestart.get()||consoleUpdate.get())&&!restartWaitReported){
                 restartWaitReported=true;
                 System.out.println("Local restart waiting for registry configuration.");
             }
-            if(!registryPending&&consoleRestart.getAndSet(false)&&requestRestart())
-                System.out.println("Local restart requested; stopping after saves.");
+            if(!registryPending&&!shouldStop()){
+                boolean ordinary=consoleRestart.getAndSet(false),update=consoleUpdate.getAndSet(false);
+                if(ordinary&&requestRestart())System.out.println("Local restart requested; stopping after saves.");
+                else if(update&&requestRestart()){
+                    localUpdateRequested=true;System.out.println("Local pinned successor requested; stopping after saves.");
+                }
+            }
             return shouldStop();
         }
         void verifyNetworkGate(java.net.Socket socket)throws IOException{
@@ -244,7 +257,7 @@ final class LocalServerHolder {
         synchronized boolean requestLocalSleep(calcite.wire.PreparedCohortListener listener,
                 java.util.function.BooleanSupplier localWorkerPending)throws IOException{
             if(stopped.get()||restart.get()||closed.get()||consoleRestart.get()||consoleRegistryRefresh.get()
-                    ||consolePluginReload.get()||consoleCheckpoint.get()||consoleHangingMove.get()!=null
+                    ||consolePluginReload.get()||consoleUpdate.get()||consoleCheckpoint.get()||consoleHangingMove.get()!=null
                     ||!consolePregen.isEmpty()||consoleLinePending||localWorkerPending.getAsBoolean())return false;
             if(networkConsoleInput!=null){
                 try{if(networkConsoleInput.available()>0)return false;}
@@ -274,7 +287,7 @@ final class LocalServerHolder {
                     // resumes immediately instead of losing the console request.
                     writeMarker(dir.resolve(consoleRestart.get()?"restart":"sleep"),nonce);
                 }
-                else if(!localSleep&&restart.get())writeMarker(dir.resolve("restart"),nonce);
+                else if(!localSleep&&restart.get())writeMarker(dir.resolve(localUpdateRequested?"release-update":"restart"),nonce);
             }
         }
         @Override public synchronized void close()throws IOException{
@@ -324,6 +337,10 @@ final class LocalServerHolder {
     private final String[] playArgs;
     private final Path recording;
     private final Path pidFile;
+    private record ReleaseInput(Path manifest,Path jar,String sha256){}
+    private final ReleaseInput releaseInput;
+    private Path successorJar;
+    private calcite.world.LocalReleaseHandoff releaseStaged;
     private final int hangSeconds;
     private final int networkSleepPort;
     private Active active;
@@ -334,11 +351,16 @@ final class LocalServerHolder {
     // The production entry fixes this to ServerMain.class.
     LocalServerHolder(Class<?> entry,String[] args){
         entryClass=Objects.requireNonNull(entry).getName();
-        Path requestedPidFile=null;
+        Path requestedPidFile=null;var releaseArgs=new HashMap<String,String>();
         if(entry==ServerMain.class){
             var childArgs=new ArrayList<String>();
             for(int i=0;i<args.length;i++){
                 String arg=args[i];
+                if(Set.of("--local-release-manifest","--local-release-jar","--local-release-sha256").contains(arg)){
+                    if(++i>=args.length||args[i].isBlank()||args[i].startsWith("--")||releaseArgs.putIfAbsent(arg,args[i])!=null)
+                        throw new IllegalArgumentException("missing or duplicate local release option "+arg);
+                    continue;
+                }
                 if(!arg.equals("--pidFile")&&!arg.startsWith("--pidFile=")){childArgs.add(arg);continue;}
                 if(requestedPidFile!=null)throw new IllegalArgumentException("duplicate --pidFile");
                 String value;
@@ -352,6 +374,11 @@ final class LocalServerHolder {
             args=OnlineServer.supervisedArgs(childArgs.toArray(String[]::new));
         }
         pidFile=requestedPidFile;
+        if(releaseArgs.isEmpty())releaseInput=null;
+        else{
+            if(releaseArgs.size()!=3||!OnlineServer.supervisedLocalReleaseAllowed(args))throw new IllegalArgumentException("local release requires explicit manifest/JAR/SHA-256 and existing ordinary supervised numeric loopback stock server");
+            releaseInput=new ReleaseInput(Path.of(releaseArgs.get("--local-release-manifest")),Path.of(releaseArgs.get("--local-release-jar")),releaseArgs.get("--local-release-sha256"));
+        }
         playArgs=args.clone();
         recording=entry==ServerMain.class?OnlineServer.supervisedRecording(playArgs).orElse(null):null;
         if(recording!=null&&pidFile!=null&&(pidFile.equals(recording.toAbsolutePath().normalize())
@@ -382,6 +409,8 @@ final class LocalServerHolder {
         Thread shutdown=Thread.ofPlatform().name("calcite-local-holder-shutdown").unstarted(this::stopAndWait);
         Runtime.getRuntime().addShutdownHook(shutdown);
         try(var gate=networkSleepPort==0?null:new LocalDeepSleepGate(networkSleepPort)){
+            var release=releaseInput==null?null:calcite.world.LocalReleaseHandoff.prepare(releaseInput.manifest,releaseInput.jar,releaseInput.sha256);
+            releaseStaged=release;
             // Native holder PID belongs to the process that actually remains
             // across generations. This explicit local output is never forwarded
             // to a child and never replaces an existing filesystem object.
@@ -393,7 +422,7 @@ final class LocalServerHolder {
                 synchronized(lock){
                     var permit=lifecycle.beginStart();
                     if(permit.isEmpty())return 0;
-                    try{now=start(permit.orElseThrow());}
+                    try{now=start(permit.orElseThrow(),release);}
                     catch(IOException|RuntimeException failure){
                         lifecycle.startFailed(permit.orElseThrow());
                         throw failure;
@@ -434,6 +463,13 @@ final class LocalServerHolder {
                                 }
                             }
                         }
+                        if(!stop&&!lifecycle.stopping()&&now.child().exitValue()==0&&Files.exists(now.directory.resolve("release-update"),LinkOption.NOFOLLOW_LINKS)){
+                            boolean valid=completion==LocalHolderLifecycle.Completion.NONE&&release!=null&&successorJar==null&&matches(now.directory.resolve("release-update"),now.nonce);
+                            if(valid){
+                                try{successorJar=release.verifyForLaunch();completion=LocalHolderLifecycle.Completion.RESTART;}
+                                catch(IOException refused){completion=LocalHolderLifecycle.Completion.INVALID;System.err.println("Local pinned successor refused after clean drain: "+refused.getMessage());}
+                            }else completion=LocalHolderLifecycle.Completion.INVALID;
+                        }
                         if(!stop&&now.child().exitValue()==0&&Files.exists(now.directory.resolve("sleep"),LinkOption.NOFOLLOW_LINKS)){
                             completion=completion==LocalHolderLifecycle.Completion.NONE&&matches(now.directory.resolve("sleep"),now.nonce)
                                     &&Arrays.asList(playArgs).contains("--local-idle-seconds")
@@ -471,6 +507,13 @@ final class LocalServerHolder {
             stopAndWait();System.err.println("Local holder failed: "+failure.getMessage());return 1;
         }finally{
             try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException shuttingDown){}
+            // Never remove the isolated classpath while a child still owns it
+            // (including a failed or timed-out graceful shutdown).
+            if(releaseStaged!=null){
+                boolean alive;synchronized(lock){alive=active!=null&&active.child().isAlive();}
+                if(!alive)try{releaseStaged.close();}catch(IOException cleanup){System.err.println("Local release staging cleanup failed: "+cleanup.getMessage());}
+                else System.err.println("Local verified release staging retained while child is still alive.");
+            }
         }
     }
 
@@ -517,18 +560,20 @@ final class LocalServerHolder {
         lifecycle.requestStop();return false;
     }
 
-    private Active start(LocalHolderLifecycle.Start permit)throws IOException{
+    private Active start(LocalHolderLifecycle.Start permit,calcite.world.LocalReleaseHandoff release)throws IOException{
         var dir=Files.createTempDirectory(PREFIX).toAbsolutePath().normalize();
         try{
             String nonce=UUID.randomUUID().toString();
             writeMarker(dir.resolve("owner"),nonce);
+            if(release!=null&&successorJar==null)release.writeOffer(dir,nonce);
+            if(successorJar!=null)successorJar=release.verifyForLaunch();
             var command=new ArrayList<String>();
             boolean windows=System.getProperty("os.name","").toLowerCase(Locale.ROOT).startsWith("windows");
             command.add(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString());
             // Retain the JVM configuration chosen by the operator. This invokes
             // the same local runtime/classpath, never a child-selected executable.
             command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
-            command.add("-cp");command.add(System.getProperty("java.class.path"));
+            command.add("-cp");command.add(successorJar==null?System.getProperty("java.class.path"):successorJar.toString());
             command.add(entryClass);command.add(HELD);
             command.add(Long.toString(ProcessHandle.current().pid()));
             command.add(dir.toString());command.add(nonce);
@@ -586,7 +631,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart","sleep","network-ready","network-ready-next","recovered-function",LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep","network-ready","network-ready-next","recovered-function","release-update",calcite.world.LocalReleaseHandoff.OFFER_FILE,calcite.world.LocalReleaseHandoff.MANIFEST_FILE,LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

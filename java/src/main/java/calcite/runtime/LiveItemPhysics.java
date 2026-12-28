@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.Aabb;
 import calcite.game.BlockPos;
+import calcite.game.BodyKinematics;
 import calcite.game.FlowingFluid.Direction;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.ShapeCollision;
@@ -588,6 +589,52 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return residentFluids==null?LiveItemEntities.World.super.residentLivingFall(box,feet,width,height,ask,moved,prior,land)
                 :ResidentFallContact.afterLiving(residentFluids,box,feet,width,height,ask,moved,prior,land);
     }
+    // Native inside_walk's inclusive enclosing span, before visiting any
+    // cell. The f32 width/2 and exact-bound guard belong to the body owner.
+    private static ColliderBounds nativeInsideBounds(Vec3 feet,float width,float height,Vec3 moved){
+        double half=width/2F,eps2=2*(double)1.0e-5F;
+        var end=new Vec3(feet.x()+moved.x(),feet.y()+moved.y(),feet.z()+moved.z());
+        double x0=Math.min(feet.x(),end.x())-half,y0=Math.min(feet.y(),end.y()),z0=Math.min(feet.z(),end.z())-half;
+        double x1=Math.max(feet.x(),end.x())+half,y1=Math.max(feet.y(),end.y())+height,z1=Math.max(feet.z(),end.z())+half;
+        boolean exact=x0>-16_000_000&&x1<16_000_000&&y0>-16_000_000&&y1<16_000_000&&z0>-16_000_000&&z1<16_000_000
+                &&width>=eps2&&height>=eps2;
+        double pad=exact?0:1e-3;
+        return new ColliderBounds(floor(x0-pad),floor(y0-pad),floor(z0-pad),floor(x1+pad),floor(y1+pad),floor(z1+pad));
+    }
+    // Source InsideFacts marks dry no-kind stock blocks without BLOCK_INSIDE
+    // callbacks plain. This conservative stock subset includes all established
+    // neutral support and air states. Unknown, custom, sticky and fluid cells
+    // retain the full inside walk, including its first nonplain contact.
+    private static final boolean[] NATIVE_PLAIN_STOCK=plainStockStates();
+    private static boolean[] plainStockStates(){
+        var reg=VanillaWorldRegistries.v26_4_1();var result=new boolean[reg.blockStates().size()];
+        for(int s=0;s<result.length;s++){
+            String key=reg.commandText(s);
+            result[s]=switch(key){case "minecraft:air","minecraft:cave_air","minecraft:void_air","minecraft:stone",
+                    "minecraft:dirt","minecraft:bedrock","minecraft:grass_block[snowy=false]"->true;default->false;};
+        }
+        return result;
+    }
+    private static boolean nativePlainCell(int state){return state>=0&&state<NATIVE_PLAIN_STOCK.length&&NATIVE_PLAIN_STOCK[state];}
+    private boolean nativePlainInside(ColliderBounds b){return nativeInsideSpan(b,false);}
+    private boolean nativeInsideSpan(ColliderBounds b,boolean airOnly){
+        if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
+                ||!grazingEdits.stablePassiveSupport()||b.y0<minY||b.y1>=maxY||b.y0>b.y1
+                ||b.x0>b.x1||b.z0>b.z1||(b.x0>>4)!=(b.x1>>4)||(b.z0>>4)!=(b.z1>>4))return false;
+        try{
+            var held=level.editable(new ChunkPos(b.x0>>4,b.z0>>4));if(held.isEmpty())return false;
+            var column=held.orElseThrow().world();
+            if(column.stockAirRows(b.y0,b.y1))return true;
+            // Native Level.read_plain is scoped to a FULL column; no other
+            // holder is requested or touched while establishing this proof.
+            for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++)
+                {int state=column.block(x&15,y,z&15);if(airOnly?!climbExitAir(state):!nativePlainCell(state))return false;}
+            return true;
+        }catch(IOException ex){return false;}
+    }
+    boolean nativePlainInside(Vec3 feet,float width,float height,Vec3 moved){
+        return nativePlainInside(nativeInsideBounds(feet,width,height,moved));
+    }
     @Override public LiveItemEntities.LivingFall residentLivingEffects(Aabb box,Vec3 feet,float width,float height,
                                                                        Vec3 ask,Vec3 moved,double prior,boolean land){
         if(residentFluids==null)return LiveItemEntities.World.super.residentLivingEffects(box,feet,width,height,ask,moved,prior,land);
@@ -595,7 +642,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // No fluid or sticky candidate lives in these certified empty rows.
         // Include arithmetic rounding from the source's rebuilt endpoint
         // boxes, including exact integer bounds in either axial direction.
-        var sweep=box.sweep(moved.x(),moved.y(),moved.z()).inflate(.001,.001,.001);
+        var raw=box.sweep(moved.x(),moved.y(),moved.z());
+        var enclosing=nativeInsideBounds(feet,width,height,moved);
+        var outcome=new ColliderBounds(Math.min(enclosing.x0,floor(raw.minX())),
+                Math.min(enclosing.y0,floor(raw.minY())),
+                Math.min(enclosing.z0,floor(raw.minZ())),
+                Math.max(enclosing.x1,floor(raw.maxX())),
+                Math.max(enclosing.y1,floor(raw.maxY())),
+                Math.max(enclosing.z1,floor(raw.maxZ())));
+        if(nativePlainInside(outcome))return new LiveItemEntities.LivingFall(
+                BodyKinematics.fall(prior,moved.y(),false,false,land),LiveItemEntities.ResidentStuck.NONE);
+        var sweep=raw.inflate(.001,.001,.001);
         var bounds=new ColliderBounds(floor(sweep.minX()),floor(sweep.minY()),floor(sweep.minZ()),
                 floor(sweep.maxX()),floor(sweep.maxY()),floor(sweep.maxZ()));
         if(heldAirRows(bounds))return new LiveItemEntities.LivingFall(ResidentFallContact.after(residentFluids,box,ask,moved,prior,land),
@@ -1354,7 +1411,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         // Mob.inside_walk gives dead bodies *no* living contacts. Its final
         // check_fall_dy nevertheless reads the effect block for an owned body.
-        if(alive)ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
+        if(alive){
+            var bounds=nativeInsideBounds(feet,width,height,actual);
+            if(nativePlainInside(bounds))plan.load(new BlockPos(bounds.x0,bounds.y0,bounds.z0));
+            else ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
+        }
         if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
         plan.load(effect);if(landed)eventNowReads(plan,end);return true;
     }
@@ -1519,9 +1580,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;
-        // Every covered column must prove FULL stock air; the helper is
-        // read-only even across a signed X/Z seam or four-column corner.
-        if(!heldAirRows(b))return null;
+        // A whole-row proof is not necessary on the ordinary native
+        // collision walk. A held one-column mixed row can prove the actual
+        // complete shell contains only air. The normal collider still owns
+        // the move and its read order (including wide-shape reach).
+        if(!heldAirRows(b)&&!nativeInsideSpan(b,true))return null;
         var moved=moveBody(feet,wanted,width,height);
         return !moved.onGround()&&moved.position().x()==feet.x()+wanted.x()
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()

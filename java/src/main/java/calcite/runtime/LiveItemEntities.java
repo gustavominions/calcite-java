@@ -452,6 +452,30 @@ public final class LiveItemEntities {
     private TicketedStockLevel emptySelectorLevel;
     private record EmptySelectorRead(TicketedStockLevel.FullEntityReceipt owner,boolean empty){}
     private final Map<ChunkPos,EmptySelectorRead> emptySelectorReads=new HashMap<>();
+    // Native CAL-193 Gone is not lost when the same position is FULL again
+    // before the next entity turn. Existing sidecar owner flushes first.
+    private final Set<ChunkPos> rankedFullExits=new LinkedHashSet<>();
+    @FunctionalInterface interface RetirementFlush{void flush()throws IOException;}
+    private RetirementFlush rankedRetirementFlush;
+    private boolean rankedRetirementActive;
+    void bindRankedFullRetirement(TicketedStockLevel level,RetirementFlush flush){
+        check();if(rankedRetirementFlush!=null||!level.rankedFullWaves())throw new IllegalStateException("ranked retirement already bound or unavailable");
+        rankedRetirementFlush=Objects.requireNonNull(flush);
+        level.bindRankedRetirementGate(rankedFullExits::contains);
+        level.onFullExit(at->{
+            check();if(columns.containsKey(at))rankedFullExits.add(at);
+            emptySelectorReads.remove(at);
+        });
+    }
+    void finishRankedFullRetirement()throws IOException{
+        check();if(rankedFullExits.isEmpty())return;
+        if(rankedRetirementActive)throw new IOException("ranked FULL retirement reentered");
+        rankedRetirementActive=true;
+        try{
+            rankedRetirementFlush.flush();
+            for(var at:List.copyOf(rankedFullExits))unload(at);
+        }finally{rankedRetirementActive=false;}
+    }
     void bindEmptySelectorFull(TicketedStockLevel level){
         check();if(emptySelectorLevel!=null)throw new IllegalStateException("empty FULL selector owner already bound");
         emptySelectorLevel=Objects.requireNonNull(level);
@@ -1111,6 +1135,7 @@ public final class LiveItemEntities {
     /** Load a held entity section. Unsupported records remain in the sidecar unchanged. */
     public void activate(ChunkPos pos) throws IOException {
         check();
+        if(rankedFullExits.contains(pos))finishRankedFullRetirement();
         if (columns.containsKey(pos)) return;
         // Any actual entity admission supersedes the read-only empty receipt,
         // including failed/partial admission and later materialization.
@@ -1515,6 +1540,7 @@ public final class LiveItemEntities {
             if(!saved.entities().equals(List.of(newborn.save())))throw new IOException("coupled live drop differs from durable body");
             used=true;admit(newborn);current.saved=saved;
         }
+        List<CompoundTag> managedSpillRows(){check();if(used||coupled!=null)throw new IllegalStateException("spill reservation retired");return staged.stream().map(Item::save).toList();}
         void commit(){
             check();
             if(used||coupled!=null||!columns.containsKey(column))throw new IllegalStateException("block drops lost their column");
@@ -1542,6 +1568,33 @@ public final class LiveItemEntities {
         return Optional.of(new BlockDrops(column,staged));
     }
 
+    /** Exact Containers.dropItemStack for the managed stock campfire's
+     * actual cooked stacks. Level stream draws position, split, triangle;
+     * native constructor takes its independent seed and its initial motion
+     * draws before the level-provided spilled motion overrides them. */
+    Optional<BlockDrops> prepareManagedCampfireSpills(BlockPos block,List<Stack> stacks,StockLevelRandom random)throws IOException{
+        check();var col=new ChunkPos(block.x()>>4,block.z()>>4);
+        if(!nativeSavedRootSource()||!world.available(col)||!columns.containsKey(col)||stacks.size()>4||items.size()+stacks.size()>64)
+            return Optional.empty();
+        var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
+        final double spread=.11485000171139836;
+        for(var stack:stacks){
+            if(stack.count()!=1||!stack.patch().isEmpty())return Optional.empty();
+            var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+            var position=new Vec3(block.x()+random.nextDouble()*.75+.125,block.y()+random.nextDouble()*.75,block.z()+random.nextDouble()*.75+.125);
+            random.nextInt(21); // native split range10..30, one food item
+            var motion=new Vec3(spread*(random.nextDouble()-random.nextDouble()),.2+spread*(random.nextDouble()-random.nextDouble()),spread*(random.nextDouble()-random.nextDouble()));
+            int id=ids.getAsInt();if(id<0)throw new IOException("invalid campfire spill entity ID");
+            var birth=ItemBodyRandom.made(savedRootSeed(id),true);
+            if(!reserved.add(birth.uuid())||!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate campfire spill body UUID");
+            var initial=new LinkedHashMap<String,Tag>();
+            initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));initial.put("Invulnerable",new ByteTag((byte)0));
+            initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+            var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(saved,5,0,0,null,null),position,motion,new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+            staged.add(item);
+        }
+        return Optional.of(new BlockDrops(col,staged));
+    }
     private Vec3 blockDropPosition(calcite.game.BlockPos block,java.util.random.RandomGenerator random){
         if(itemBodySeeds==null)return new Vec3(block.x()+.25+random.nextDouble()*.5,block.y()+.25+random.nextDouble()*.5,
                 block.z()+.25+random.nextDouble()*.5);
@@ -3847,6 +3900,7 @@ public final class LiveItemEntities {
         check();
         if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
         var removed=columns.remove(pos);
+        rankedFullExits.remove(pos);
         if (removed!=null) {
             keptLocalColumns.remove(pos);
             fixedMapColumns.remove(pos);

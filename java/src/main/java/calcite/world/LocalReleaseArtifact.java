@@ -13,7 +13,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class LocalReleaseArtifact {
     private static final long MAX_ARCHIVE_BYTES=134_217_728L;
     private static final java.util.regex.Pattern HASH=java.util.regex.Pattern.compile("[0-9A-Fa-f]{64}");
-    record Verified(String filename,String sha256,long bytes,String tag,String commit){}
+    record Verified(String filename,String sha256,long bytes,String tag,String base,String commit){}
     static String expected(String text,String filename){
         for(var rows=text.lines().iterator();rows.hasNext();){
             String line=rows.next().strip();if(line.length()<66)continue;String hash=line.substring(0,64);
@@ -44,12 +44,15 @@ final class LocalReleaseArtifact {
             if(stamps!=1||manifests!=1||programs!=1)throw new IOException("ambiguous or missing Java release identity");
             var meta=jar.getJarEntry("META-INF/MANIFEST.MF");if(meta.getSize()<0||meta.getSize()>8192)throw new IOException("local release manifest exceeds bound");
             byte[] manifest;try(var in=jar.getInputStream(meta)){manifest=in.readNBytes(8193);}
-            if(manifest.length>8192||!"calcite.ServerMain".equals(new Manifest(new ByteArrayInputStream(manifest)).getMainAttributes().getValue("Main-Class")))throw new IOException("wrong local release entrypoint");
+            if(manifest.length>8192)throw new IOException("local release manifest exceeds bound");
+            var attributes=new Manifest(new ByteArrayInputStream(manifest)).getMainAttributes();
+            if(!"calcite.ServerMain".equals(attributes.getValue("Main-Class"))||attributes.getValue("Class-Path")!=null)
+                throw new IOException("wrong local release entrypoint or external classpath");
             var stamp=jar.getJarEntry(stampName);if(stamp.getSize()<0||stamp.getSize()>256)throw new IOException("local release stamp exceeds bound");
             WorldBuildRecord.Identity identity;try(var in=jar.getInputStream(stamp)){identity=WorldBuildRecord.identity(in).orElseThrow(()->new IOException("invalid local release build stamp"));}
             if(!target.tag().equals(identity.tag())||!target.commit().equals(identity.commit()))throw new IOException("local Java release tag/commit does not match selected manifest");
             if(!same(before,Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS)))throw new IOException("local release changed while inspecting stamp");
-            return new Verified(name,actual,count,identity.tag(),identity.commit());
+            return new Verified(name,actual,count,identity.tag(),identity.base(),identity.commit());
         }
     }
 }

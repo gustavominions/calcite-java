@@ -110,6 +110,9 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             return null;
         }
     }
+    private static boolean matchingBlockEntity(VanillaWorldRegistries registry,int state,String id){
+        String name=registry.blockName(registry.blockType(state));return name.equals(id)||id.equals("minecraft:campfire")&&name.equals("minecraft:soul_campfire");
+    }
     private static ChunkNbtDocument full(byte[] bytes,ChunkPos center,SavedChunkFeed.Dimension bounds,SavedChunkTicks ticks,calcite.runtime.StockSpawnSettings emptyFarm,long seed,boolean adopted)throws IOException{
         var doc=ChunkNbtDocument.read(bytes);
         var fields=doc.tag().children();
@@ -143,12 +146,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                         !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z)||
                         x.value()>>4!=center.x()||z.value()>>4!=center.z()||y.value()<bounds.minY()||y.value()>=bounds.maxY()||
                         !seen.add(new calcite.game.BlockPos(x.value(),y.value(),z.value()))||
-                        !registry.blockName(registry.blockType(terrain.world().block(x.value()&15,y.value(),z.value()&15))).equals(kind.value()))
+                        !matchingBlockEntity(registry,terrain.world().block(x.value()&15,y.value(),z.value()&15),kind.value()))
                     throw new IOException("adopted managed terrain requires canonical supported block entities");
                 boolean comparator=kind.value().equals("minecraft:comparator")&&row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))&&
                         row.children().get("OutputSignal") instanceof IntTag signal&&signal.value()>=0&&signal.value()<=15;
                 boolean detector=kind.value().equals("minecraft:daylight_detector")&&row.children().keySet().equals(Set.of("id","x","y","z"));
-                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row)&&!ManagedHopperContainer.canonical(row)&&!ManagedJukeboxRow.canonical(row))throw new IOException("adopted managed terrain requires canonical supported stock sidecars only");
+                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row)&&!ManagedHopperContainer.canonical(row)&&!ManagedJukeboxRow.canonical(row)&&!ManagedCampfireRow.canonical(row))throw new IOException("adopted managed terrain requires canonical supported stock sidecars only");
             }
         }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
@@ -373,6 +376,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     private void checkpointOrdinary(Map<ChunkPos,byte[]> images)throws IOException{
         validateHopperImages(images);
+        if(campfireTotals!=null&&(!pendingCampfireDrops.isEmpty()||!campfireTotals.equals(campfireCounts(images))))throw new IOException("managed campfire recipe/body conservation differs");
         var terrain=timedTerrain==null?Map.<ChunkPos,StockWorldRescue.TerrainImage>of():timedTerrain.images(residentTick);
         var compressed=new LinkedHashMap<ChunkPos,byte[]>();terrain.forEach((at,image)->compressed.put(at,image.deflate()));
         if(localChanged()){
@@ -391,6 +395,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(timedTerrain!=null)timedTerrain.publish(residentTick);
     }
     public boolean adoptedOverworld(){return timedTerrain!=null;}
+    public boolean campfireMode(){return timedTerrain!=null&&timedTerrain.hasCampfires();}
     public long residentTerrainAge(){return timedTerrain==null?0:timedTerrain.age();}
     public synchronized void startResidentAge(long time)throws IOException{
         active();if(timedTerrain!=null){if(time<timedTerrain.age())throw new IOException("adopted resident age before physical source");residentTick=time;}
@@ -450,7 +455,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         return new HopperItemSource(uuid,pos,position,StockItemData.name(value.item()),value.count());
     }
     public synchronized void prepareHopperRoster(Set<calcite.game.BlockPos> suction)throws IOException{
-        active();if(timedTerrain==null||residentSteps!=0||hopperItems!=null)throw new IOException("managed hopper requires exact initial resident cut");
+        active();if(timedTerrain==null||residentSteps!=0||hopperItems!=null||campfireTotals!=null)throw new IOException("managed hopper requires exact initial resident cut");
         var selected=new LinkedHashMap<calcite.game.BlockPos,HopperItemSource>();
         for(var at:allowed)for(var row:entityStore.read(at).entities()){
             var pos=hopperVector(row.children().get("Pos"));
@@ -499,6 +504,51 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     public synchronized void completedAdoptedHopper(calcite.game.BlockPos pos,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row owner absent");timedTerrain.completedHopper(pos);
+    }
+    private Map<String,Integer> campfireTotals;
+    private List<String> pendingCampfireDrops=List.of();
+    private static String plainCampfireItem(CompoundTag row)throws IOException{
+        if(!new StringTag("minecraft:item").equals(row.children().get("id")))return null;
+        if(!(row.children().get("Item") instanceof CompoundTag item)||!item.children().keySet().equals(Set.of("id","count")))throw new IOException("managed campfire item conservation requires plain stock stack");
+        var f=new LinkedHashMap<>(item.children());f.put("Slot",new ByteTag((byte)0));var stack=ManagedHeatStation.canonicalStack(new CompoundTag(f),false);
+        if(stack==null)throw new IOException("managed campfire item stack not canonical");return StockItemData.name(stack.item());
+    }
+    private Map<String,Integer> campfireCounts(Map<ChunkPos,byte[]> images)throws IOException{
+        var physical=new LinkedHashMap<>(physicalRows(folder.resolve("entities"),center,allowed));
+        for(var row:images.entrySet()){if(row.getValue()==null)physical.remove(row.getKey());else physical.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));}
+        var totals=new HashMap<String,Integer>();
+        for(var entry:physical.entrySet()){
+            var raw=calcite.wire.NbtCodec.readNamed(entry.getValue(),calcite.wire.NbtCodec.DEFAULT_LIMITS).tag();
+            if(!(raw instanceof CompoundTag root))throw new IOException("managed campfire entity image not compound");
+            var data=EntityChunkData.readCurrent(entry.getKey(),root);
+            if(data.placement()!=EntityChunkData.Placement.RIGHT||!data.diagnostics().isEmpty())throw new IOException("managed campfire entity image invalid");
+            for(var row:data.entities()){
+                String item=plainCampfireItem(row);if(item!=null)totals.merge(item,((IntTag)((CompoundTag)row.children().get("Item")).children().get("count")).value(),Integer::sum);
+            }
+        }
+        return totals;
+    }
+    public synchronized void prepareCampfireRoster()throws IOException{
+        active();if(!campfireMode()||residentSteps!=0||campfireTotals!=null||hopperItems!=null)throw new IOException("managed campfire requires exclusive item conservation owner");
+        campfireTotals=campfireCounts(Map.of());
+    }
+    public synchronized void beginAdoptedCampfire(calcite.game.BlockPos pos,CompoundTag source,CompoundTag expected,Set<ChunkPos> terrain,List<String> outputs,List<CompoundTag> bodies,long time)throws IOException{
+        active();if(!campfireMode()||time!=residentTick||campfireTotals==null||!pendingCampfireDrops.isEmpty()||outputs.size()!=bodies.size()||outputs.size()>4)
+            throw new IOException("managed campfire row outside actual local turn");
+        var emitted=new ArrayList<String>();var uuids=new HashSet<UUID>();
+        for(var row:bodies){
+            String item=plainCampfireItem(row);var id=calcite.game.EntityUuids.read(row.children().get("UUID"));
+            if(item==null||id==null||!uuids.add(id)||!new IntTag(1).equals(((CompoundTag)row.children().get("Item")).children().get("count"))||
+                    !new ShortTag((short)0).equals(row.children().get("Age"))||!new ShortTag((short)0).equals(row.children().get("PickupDelay")))
+                throw new IOException("managed campfire output body differs");
+            emitted.add(item);
+        }
+        if(!emitted.equals(outputs))throw new IOException("managed campfire result and body reservation differ");
+        timedTerrain.beginCampfire(pos,source,expected,terrain);pendingCampfireDrops=List.copyOf(outputs);
+    }
+    public synchronized void completedAdoptedCampfire(calcite.game.BlockPos pos,long time)throws IOException{
+        active();if(!campfireMode()||time!=residentTick)throw new IOException("managed campfire owner absent");timedTerrain.completedCampfire(pos);
+        for(var item:pendingCampfireDrops)campfireTotals.merge(item,1,Integer::sum);pendingCampfireDrops=List.of();
     }
     public synchronized void beginAdoptedJukebox(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed jukebox outside actual local turn");timedTerrain.beginJukebox(pos,source,terrain);

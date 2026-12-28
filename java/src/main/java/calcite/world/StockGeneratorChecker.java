@@ -22,13 +22,49 @@ public final class StockGeneratorChecker {
     public record Run(int workers,boolean reversed){}
     public record Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
                        int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases,
-                       int sharedSquares,int sharedTerrainSquares){
-        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0,0,0,0,0,0);}
-        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0,0,0,0,0,0);}
+                       int sharedSquares,int sharedTerrainSquares,int peakOutstanding,int regionOpens){
+        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0,0,0,0,0,0,0,0);}
+        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0,0,0,0,0,0,0,0);}
         public Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
                     int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases){
             this(run,chunks,peakActive,sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,
-                    sharedAdaptedBases,verifiedStructureBases,0,0);
+                    sharedAdaptedBases,verifiedStructureBases,0,0,0,0);
+        }
+        public Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                    int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases,int sharedSquares,int sharedTerrainSquares){
+            this(run,chunks,peakActive,sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,
+                    sharedAdaptedBases,verifiedStructureBases,sharedSquares,sharedTerrainSquares,0,0);
+        }
+    }
+    /** Private scratch MCA owner. Only this thread writes, and the ordinary
+     * durable per-record barriers remain intact. Reuse at most eight
+     * descriptors within each native batch; close/fence before comparison. */
+    static final class ScratchRegions implements AutoCloseable {
+        private static final int LIMIT=8;
+        private final Path folder;
+        private final LinkedHashMap<ChunkPos,AnvilRegionFile> open=new LinkedHashMap<>(16,.75f,true);
+        int opens;
+        ScratchRegions(Path folder){this.folder=folder;}
+        void append(ChunkPos pos,ChunkNbtDocument doc)throws IOException{
+            if(!pos.equals(doc.position()))throw new IOException("unexpected scratch generation body "+pos);
+            var key=new ChunkPos(pos.regionX(),pos.regionZ());
+            var file=open.get(key);
+            if(file==null){
+                if(open.size()==LIMIT){
+                    var oldest=open.pollFirstEntry();oldest.getValue().close();
+                }
+                file=AnvilRegionFile.open(folder,key.x(),key.z(),true);
+                open.put(key,file);opens++;
+            }
+            if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
+            doc.writeTo(file,AnvilCompression.DEFLATE,0);
+        }
+        int held(){return open.size();}
+        @Override public void close()throws IOException{
+            IOException failure=null;
+            while(!open.isEmpty())try{open.pollFirstEntry().getValue().close();}
+            catch(IOException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
+            if(failure!=null)throw failure;
         }
     }
     public record Mismatch(ChunkPos chunk,Run baseline,Run compared,BlockPos at,
@@ -118,7 +154,7 @@ public final class StockGeneratorChecker {
         var working=new AtomicInteger();var peak=new AtomicInteger();
         var entities=new HashMap<ChunkPos,List<CompoundTag>>();
         var pois=new HashMap<ChunkPos,Map<Integer,PoiChunkData.Section>>();
-        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0,sharedStructureProofs=0,sharedAdaptedBases=0,verifiedStructureBases=0,sharedSquares=0,sharedTerrainSquares=0;
+        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0,sharedStructureProofs=0,sharedAdaptedBases=0,verifiedStructureBases=0,sharedSquares=0,sharedTerrainSquares=0,peakOutstanding=0,regionOpens=0;
         // Native requests batches of up to 1024. Only this thread owns the
         // private Anvil directories; workers hand completed immutable documents
         // back, so adjacent writes cannot race at a region header.
@@ -132,54 +168,60 @@ public final class StockGeneratorChecker {
                     // row jumps and positive stock
                     // structure/feature owners retain independent mutable cuts
                     // and may reuse only their proven immutable bases.
-                    int submitted=0;boolean pairJobs=active<=8&&end-at>=2*active;
+                    boolean pairJobs=active<=8&&end-at>=2*active;
                     boolean squareJobs=active<=4&&end-at>=4*active;
-                    for(int j=at;j<end;){
-                        OfflineGenerationScope.checkCanceled();
-                        var first=order.get(j++);
-                        var group=List.of(first);
-                        if(squareJobs&&j+3<=end&&FeatureDependencyPlan.compactSquare(order.subList(j-1,j+3))){
-                            group=List.copyOf(order.subList(j-1,j+3));j+=3;
-                        }else if(pairJobs&&j<end){
-                            var next=order.get(j);
-                            if(Math.abs((long)first.x()-next.x())+Math.abs((long)first.z()-next.z())==1){
-                                group=List.of(first,next);j++;
+                    // Native 1024-position batches, but only two groups per
+                    // active worker may be queued/running/completed and not
+                    // physically published. Slow saving cannot retain all
+                    // finished FULL documents in the completion queue.
+                    int j=at,inFlight=0,window=Math.min(end-at,2*active);
+                    try(var writer=new ScratchRegions(region)){
+                        while(j<end||inFlight!=0){
+                            while(j<end&&inFlight<window){
+                                OfflineGenerationScope.checkCanceled();
+                                var first=order.get(j++);
+                                var group=List.of(first);
+                                if(squareJobs&&j+3<=end&&FeatureDependencyPlan.compactSquare(order.subList(j-1,j+3))){
+                                    group=List.copyOf(order.subList(j-1,j+3));j+=3;
+                                }else if(pairJobs&&j<end){
+                                    var next=order.get(j);
+                                    if(Math.abs((long)first.x()-next.x())+Math.abs((long)first.z()-next.z())==1){
+                                        group=List.of(first,next);j++;
+                                    }
+                                }
+                                final var positions=group;
+                                work.submit(()->{
+                                    peak.accumulateAndGet(working.incrementAndGet(),Math::max);
+                                    try{
+                                        var owner=local.get();
+                                        if(owner==null){owner=factory.open();local.set(owner);}
+                                        return generateGroup(owner,positions);
+                                    }finally{working.decrementAndGet();}
+                                });
+                                peakOutstanding=Math.max(peakOutstanding,++inFlight);
+                            }
+                            var group=work.take().get();inFlight--;
+                            if(group.centers().size()==4){
+                                if(group.sharedFeatures())sharedSquares++;
+                                else if(group.sharedTerrainSteps()>0)sharedTerrainSquares++;
+                            }else if(group.sharedFeatures())sharedPairs++;
+                            else if(group.sharedTerrainSteps()>0)sharedTerrainPairs++;
+                            sharedGeneratedTerrain+=group.sharedTerrainSteps();
+                            sharedStructureProofs+=group.structureProofs();sharedAdaptedBases+=group.adaptedBases();
+                            verifiedStructureBases+=group.verifiedStructureBases();
+                            for(var result:group.centers()){
+                                OfflineGenerationScope.checkCanceled();
+                                var pos=result.pos();var full=result.full();
+                                writer.append(pos,full.document());
+                                if(!full.entities().isEmpty())entities.put(pos,full.entities());
+                                if(!full.pois().isEmpty())pois.put(pos,full.pois());
+                                made++;
+                                long now=System.nanoTime();
+                                if(now-last>=PROGRESS_NANOS){progress.accept("Checked generation: "+made+"/"+order.size()+" chunks saved");last=now;}
                             }
                         }
-                        final var positions=group;submitted++;
-                        work.submit(()->{
-                            peak.accumulateAndGet(working.incrementAndGet(),Math::max);
-                            try{
-                                var owner=local.get();
-                                if(owner==null){owner=factory.open();local.set(owner);}
-                                return generateGroup(owner,positions);
-                            }finally{working.decrementAndGet();}
-                        });
-                    }
-                    for(int j=0;j<submitted;j++){
-                        var group=work.take().get();
-                        if(group.centers().size()==4){
-                            if(group.sharedFeatures())sharedSquares++;
-                            else if(group.sharedTerrainSteps()>0)sharedTerrainSquares++;
-                        }else if(group.sharedFeatures())sharedPairs++;
-                        else if(group.sharedTerrainSteps()>0)sharedTerrainPairs++;
-                        sharedGeneratedTerrain+=group.sharedTerrainSteps();
-                        sharedStructureProofs+=group.structureProofs();sharedAdaptedBases+=group.adaptedBases();
-                        verifiedStructureBases+=group.verifiedStructureBases();
-                        for(var result:group.centers()){
-                            OfflineGenerationScope.checkCanceled();
-                            var pos=result.pos();var full=result.full();
-                            try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
-                                if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
-                                full.document().writeTo(file,AnvilCompression.DEFLATE,0);
-                            }
-                            if(!full.entities().isEmpty())entities.put(pos,full.entities());
-                            if(!full.pois().isEmpty())pois.put(pos,full.pois());
-                            made++;
-                            long now=System.nanoTime();
-                            if(now-last>=PROGRESS_NANOS){progress.accept("Checked generation: "+made+"/"+order.size()+" chunks saved");last=now;}
-                        }
-                    }
+                        regionOpens+=writer.opens;
+                    } // native batch flush/close before any next-batch publication
                 }
             }catch(InterruptedException interrupted){
                 pool.shutdownNow();Thread.currentThread().interrupt();throw new IOException("generator check interrupted",interrupted);
@@ -191,7 +233,7 @@ public final class StockGeneratorChecker {
         }
         OfflineGenerationScope.checkCanceled();
         if(made!=order.size())throw new IOException("generator check did not save every chunk");
-        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases,sharedSquares,sharedTerrainSquares),Map.copyOf(entities),Map.copyOf(pois));
+        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases,sharedSquares,sharedTerrainSquares,peakOutstanding,regionOpens),Map.copyOf(entities),Map.copyOf(pois));
     }
     private static GeneratedGroup generateGroup(StockWorldGeneration owner,List<ChunkPos> positions)throws IOException{
         var results=new ArrayList<Center>();
@@ -231,9 +273,9 @@ public final class StockGeneratorChecker {
                 for(int i=at;i<end;i++){
                     OfflineGenerationScope.checkCanceled();
                     var pos=ordered.get(i);
-                    var was=ChunkNbtDocument.readFrom(a,pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
-                    var is=ChunkNbtDocument.readFrom(b,pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
-                    var difference=GeneratorChunkDifference.difference(was,is);
+                    byte[] was=a.read(pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
+                    byte[] is=b.read(pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
+                    var difference=GeneratorChunkDifference.differenceSaved(pos,was,is);
                     if(difference.isPresent())return mismatch(pos,first,now,difference.orElseThrow());
                     if(!GeneratorChunkDifference.entities(first.entities().getOrDefault(pos,List.of()),now.entities().getOrDefault(pos,List.of())))
                         return mismatch(pos,first,now,GeneratorChunkDifference.Difference.parts(List.of("entities")));

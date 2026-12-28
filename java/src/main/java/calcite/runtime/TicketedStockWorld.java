@@ -1543,12 +1543,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private void tickAt(boolean normal)throws IOException {
+        if(items!=null)items.finishRankedFullRetirement();
         if(normal)border.tick();
         // Native scheduled callbacks consume the held cut before aging or
         // admitting tickets; newly available work is acknowledged afterwards.
         var turn=simulation.prepareBeforeTickets(normal,timeline.gameTime);
         simulation.drainScheduled(turn);
         simulation.advanceChunkPhase(turn,spec.workPerTick());
+        if(items!=null)items.finishRankedFullRetirement();
         simulation.runNaturalSpawn(turn,this::runNaturalTurn);
         simulation.runWeather(turn);
         simulation.runOwnerBodies(turn,this::runResidentTurn);
@@ -1647,6 +1649,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             items.bindNativeSavedConstructorReservations(constructors);
             // Existing ordinary exclusive vanilla nonrecording factory gate.
             items.bindEmptySelectorFull(level);
+            if(level.rankedFullWaves())items.bindRankedFullRetirement(level,this::flushItems);
         }
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
@@ -1695,13 +1698,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         // admitted player. Unknown/active resident families were refused by
         // the exact managed physical/journal owner before this binding.
         items.spawnRules(()->false,()->false);
-        if(lease.slimeMode()){
+        if(lease.slimeMode()||lease.campfireMode()){
             // Same current exclusive world's constructor seed owner used by
             // the ordinary server. It is separate from generation seeds.
             items.bindNativeSavedConstructorReservations(new StockConstructorReservations(save.stockConstructorSeeds(),System.currentTimeMillis()));
             // An exclusively private world has no sound recipients; the real
             // cube owner still advances its native body draws on every turn.
-            items.bindResidentIdleAmbient(sound->{});
+            if(lease.slimeMode())items.bindResidentIdleAmbient(sound->{});
         }
         privateManagedItems=lease;
     }
@@ -1730,7 +1733,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         items.publishArrowLands();
     }
     public void flushItemTransfers()throws IOException {
-        check();if(items!=null&&items.pendingTransfers())flushItems();
+        check();if(items!=null){
+            items.finishRankedFullRetirement();
+            if(items.pendingTransfers())flushItems();
+        }
     }
     /** Replace a fluid-displaceable block only after reserving its ordinary drops. */
     public boolean displaceFluid(calcite.game.BlockPos pos,int state,StockBlockLoot loot) {

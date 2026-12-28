@@ -20,7 +20,7 @@ import java.util.*;
 final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
-    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),DAYLIGHT=id("daylight_detector"),FURNACE=id("furnace"),BLAST=id("blast_furnace"),SMOKER=id("smoker"),BREW=id("brewing_stand"),HOPPER=id("hopper"),BARREL=id("barrel"),CHEST=id("chest"),JUKEBOX=id("jukebox"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
+    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),DAYLIGHT=id("daylight_detector"),FURNACE=id("furnace"),BLAST=id("blast_furnace"),SMOKER=id("smoker"),BREW=id("brewing_stand"),HOPPER=id("hopper"),BARREL=id("barrel"),CHEST=id("chest"),JUKEBOX=id("jukebox"),CAMPFIRE=id("campfire"),SOUL_CAMPFIRE=id("soul_campfire"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
     private final TicketedStockWorld owner;
     private final TicketedStockLevel level;
     private final ManagedRuntimeLease lease;
@@ -35,7 +35,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private Map<Key,Plan> batch=Map.of();
     private Plan active;
     private Map<BlockPos,Circuit> daylightRows=Map.of();
-    private Circuit activeDaylight,activeStation,activeHopperCircuit,activeJukebox;
+    private Circuit activeDaylight,activeStation,activeHopperCircuit,activeJukebox,activeCampfire;
+    private record CampfireRowPlan(Circuit circuit,LiveStockStations.CampfirePlan plan){}
+    private Map<BlockPos,CampfireRowPlan> campfireRows=Map.of();
+    private boolean campfireRosterProved;
     private Map<BlockPos,Circuit> jukeboxRows=Map.of();
     private LiveSavedJukeboxes jukeboxes;
     private final LiveBlockPublications jukeboxEffects=new LiveBlockPublications();
@@ -120,7 +123,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private static boolean heat(int kind){return kind==FURNACE||kind==BLAST||kind==SMOKER;}
     private static boolean station(int kind){return heat(kind)||kind==BREW;}
     private static boolean hopperStoreKind(int kind){return kind==HOPPER||kind==BARREL||kind==CHEST;}
-    private static boolean component(int kind){return scheduledKind(kind)||hopperStoreKind(kind)||station(kind)||kind==DAYLIGHT||kind==JUKEBOX||kind==WIRE||kind==LEVER||kind==POWER;}
+    private static boolean campfire(int kind){return kind==CAMPFIRE||kind==SOUL_CAMPFIRE;}
+    private static boolean component(int kind){return scheduledKind(kind)||campfire(kind)||hopperStoreKind(kind)||station(kind)||kind==DAYLIGHT||kind==JUKEBOX||kind==WIRE||kind==LEVER||kind==POWER;}
     private Circuit circuit(BlockPos start)throws IOException{
         var components=new LinkedHashMap<BlockPos,Integer>();var closure=new LinkedHashSet<BlockPos>();var fifo=new ArrayDeque<BlockPos>();fifo.add(start);components.put(start,live.blocks().blockKind(state(start)));
         while(!fifo.isEmpty()){
@@ -142,6 +146,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                         kind==CHEST&&!"single".equals(live.blocks().prop(s,"type")))throw unsupported();
             }
             if(station(kind)&&!ManagedHeatStation.canonicalStation(live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported)))throw unsupported();
+            if(campfire(kind)){
+                var row=live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported);
+                if(!ManagedCampfireRow.canonical(row)||!"false".equals(live.blocks().prop(s,"waterlogged")))throw unsupported();
+            }
             if(kind==JUKEBOX){
                 var row=live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported);
                 if(!ManagedJukeboxRow.canonical(row)||!"true".equals(live.blocks().prop(s,"has_record"))||!live.blocks().isAir(state(pos.offset(0,1,0))))throw unsupported();
@@ -309,9 +317,26 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     !Set.of(0f,1f/24f,2f/24f,3f/24f).contains(note.xDist()))throw unsupported();
         }
     }
+    private Map<BlockPos,CampfireRowPlan> planCampfires()throws IOException{
+        if(!lease.campfireMode())return Map.of();
+        var plans=new LinkedHashMap<BlockPos,CampfireRowPlan>();
+        for(var column:owner.simulation().tickingNow()){
+            var at=new calcite.world.ChunkPos(column.x(),column.z());var full=level.full(at).orElseThrow(ManagedScheduledBlocks::unsupported);
+            if(full.document()==null||!(full.document().tag().children().get("block_entities") instanceof ListTag rows))continue;
+            for(var raw:rows.elements())if(raw instanceof CompoundTag row&&new StringTag("minecraft:campfire").equals(row.children().get("id"))){
+                if(!ManagedCampfireRow.canonical(row))throw unsupported();
+                var pos=new BlockPos(((IntTag)row.children().get("x")).value(),((IntTag)row.children().get("y")).value(),((IntTag)row.children().get("z")).value());
+                if(!pos.chunk().equals(column)||plans.size()>=64)throw unsupported();
+                if(stationRecipes==null){stationRecipes=lease.stockStations();live.bindStations(stationRecipes);}
+                if(plans.putIfAbsent(pos,new CampfireRowPlan(circuit(pos),live.stations().planManagedCampfire(pos,row)))!=null)throw unsupported();
+            }
+        }
+        if(!plans.isEmpty()&&!campfireRosterProved){lease.prepareCampfireRoster();campfireRosterProved=true;}
+        return plans;
+    }
     void prepare(List<Due> due,long time)throws IOException{
-        if(!batch.isEmpty()||active!=null||blockPhase||fluidPhase||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty())throw new IOException("private scheduled batch still outstanding");
-        var jukeboxPlan=planJukeboxes();var daylightPlan=planDaylight(time);var stationPlan=planStations();var hopperPlan=planHoppers();
+        if(!batch.isEmpty()||active!=null||blockPhase||fluidPhase||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty())throw new IOException("private scheduled batch still outstanding");
+        var jukeboxPlan=planJukeboxes();var campfirePlan=planCampfires();var daylightPlan=planDaylight(time);var stationPlan=planStations();var hopperPlan=planHoppers();
         var planned=new LinkedHashMap<Key,Plan>();var occupied=new HashSet<BlockPos>();var basins=new HashMap<BlockPos,Basin>();var circuits=new HashMap<BlockPos,Circuit>();
         // Verify blocks before fluids, like the actual scheduler phases. The
         // complete footprints must not overlap across different owners.
@@ -338,7 +363,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             }
             if(!Objects.equals(board.components.get(pos),kind)||planned.put(new Key(false,kind,pos),new BlockPlan(current,board))!=null)throw unsupported();
         }
-        batch=planned;daylightRows=daylightPlan;stationRows=stationPlan;hopperRows=hopperPlan;jukeboxRows=jukeboxPlan;
+        batch=planned;daylightRows=daylightPlan;stationRows=stationPlan;hopperRows=hopperPlan;jukeboxRows=jukeboxPlan;campfireRows=campfirePlan;
     }
     private boolean replaceLiquid(BlockPos pos,int next){
         if(!(active instanceof FluidPlan plan)||plan.basin==null||!plan.basin.cells.contains(pos)||!liquid(next))throw new IllegalStateException("private fluid displacement outside exact chamber");
@@ -352,7 +377,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private void published(LiveChunkEditor.Edit edit){
         if(edit.block()==null)return;
         var at=calcite.world.BlockPos.unpack(edit.block().packedPosition());var pos=new BlockPos(at.x(),at.y(),at.z());int next=edit.block().stateId();
-        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight!=null?activeDaylight:activeStation!=null?activeStation:activeHopperCircuit!=null?activeHopperCircuit:activeJukebox;
+        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight!=null?activeDaylight:activeStation!=null?activeStation:activeHopperCircuit!=null?activeHopperCircuit:activeJukebox!=null?activeJukebox:activeCampfire;
         if(board!=null){
             Integer kind=board.components.get(pos);int before=live.world().previousState();
             if(kind==null||live.blocks().blockKind(before)!=kind||live.blocks().blockKind(next)!=kind)throw new IllegalStateException("private circuit changed foreign block identity");
@@ -393,7 +418,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     void verifySchedule(boolean fluid,Tick tick){
         long delay=tick.trigger()-owner.gameTime();
-        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight!=null?activeDaylight:activeStation!=null?activeStation:activeHopperCircuit!=null?activeHopperCircuit:activeJukebox;
+        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight!=null?activeDaylight:activeStation!=null?activeStation:activeHopperCircuit!=null?activeHopperCircuit:activeJukebox!=null?activeJukebox:activeCampfire;
         if(board!=null&&!fluid&&Objects.equals(board.components.get(tick.position()),tick.kind())){
             int kind=tick.kind(),priority=tick.priority();
             // Native checkRepeater/checkComparator, observer pulse, lamp
@@ -426,12 +451,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     @Override public void block(Owned owned){callback(false,owned);}
     @Override public void fluid(Owned owned){callback(true,owned);}
     void completedTurn()throws IOException{
-        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
+        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
         blockPhase=false;fluidPhase=false;
     }
     @Override public void blockEntities(Set<BlockPos.ChunkPos> columns)throws IOException{
-        if(daylightRows.isEmpty()&&stationRows.isEmpty()&&hopperRows.isEmpty()&&jukeboxRows.isEmpty())return;
-        if(active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||!batch.isEmpty())throw unsupported();
+        if(daylightRows.isEmpty()&&stationRows.isEmpty()&&hopperRows.isEmpty()&&jukeboxRows.isEmpty()&&campfireRows.isEmpty())return;
+        if(active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!batch.isEmpty())throw unsupported();
         var turn=daylightRows.isEmpty()?null:daylight.begin(owner.gameTime());if(!daylightRows.isEmpty()&&turn==null)throw unsupported();
         // The actual ordinary row traversal order shared by environmental
         // detectors and station inventories. Each row has its own before-image
@@ -440,9 +465,26 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             var at=new calcite.world.ChunkPos(column.x(),column.z());var full=level.full(at).orElse(null);
             if(full==null||full.document()==null||!(full.document().tag().children().get("block_entities") instanceof ListTag rows))continue;
             for(var raw:rows.elements())if(raw instanceof CompoundTag row&&row.children().get("id") instanceof StringTag kind){
-                boolean detector=turn!=null&&kind.value().equals("minecraft:daylight_detector"),station=ManagedHeatStation.stationKind(kind.value()),hopper=kind.value().equals("minecraft:hopper"),jukebox=kind.value().equals("minecraft:jukebox");
-                if(!detector&&!station&&!hopper&&!jukebox)continue;
+                boolean detector=turn!=null&&kind.value().equals("minecraft:daylight_detector"),station=ManagedHeatStation.stationKind(kind.value()),hopper=kind.value().equals("minecraft:hopper"),jukebox=kind.value().equals("minecraft:jukebox"),campfire=kind.value().equals("minecraft:campfire");
+                if(!detector&&!station&&!hopper&&!jukebox&&!campfire)continue;
                 var pos=new BlockPos(((IntTag)row.children().get("x")).value(),((IntTag)row.children().get("y")).value(),((IntTag)row.children().get("z")).value());
+                if(campfire){
+                    var prior=campfireRows.get(pos);var now=circuit(pos);
+                    var plan=live.stations().planManagedCampfire(pos,row);
+                    if(prior==null||!prior.circuit.components.equals(now.components)||!prior.circuit.terrain.equals(now.terrain)||!prior.plan.equals(plan))throw unsupported();
+                    LiveItemEntities.BlockDrops drops=null;
+                    if(!plan.outputs().isEmpty()){
+                        if(!hopperRows.isEmpty())throw unsupported();
+                        drops=owner.liveItems(lease.generator().dimension()).orElseThrow(ManagedScheduledBlocks::unsupported)
+                                .prepareManagedCampfireSpills(pos,plan.outputs(),levelRandom).orElseThrow(ManagedScheduledBlocks::unsupported);
+                    }
+                    var names=plan.outputs().stream().map(item->StockItemData.name(item.item())).toList();
+                    activeCampfire=now;try{
+                        lease.beginAdoptedCampfire(pos,row,plan.after(),now.terrain,names,drops==null?List.of():drops.managedSpillRows(),owner.gameTime());
+                        live.stations().commitManagedCampfire(pos,plan,drops==null?()->{}:drops::commit);
+                        lease.completedAdoptedCampfire(pos,owner.gameTime());campfireRows.remove(pos);
+                    }finally{activeCampfire=null;}continue;
+                }
                 if(jukebox){
                     var prior=jukeboxRows.get(pos);var now=circuit(pos);
                     if(prior==null||!prior.components.equals(now.components)||!prior.terrain.equals(now.terrain))throw unsupported();
@@ -486,7 +528,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 }
             }
         }
-        if(!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!jukeboxRows.isEmpty())throw unsupported();
+        if(!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!jukeboxRows.isEmpty()||!campfireRows.isEmpty())throw unsupported();
     }
     @Override public void beginTick()throws IOException{live.beginTick();}
     @Override public void beforeUnpack(BlockPos.ChunkPos at){

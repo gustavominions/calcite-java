@@ -23,6 +23,20 @@ final class GeneratorChunkDifference {
             throw new IllegalArgumentException("duplicate generated section "+layer.y());
         return result;
     }
+    /** Native render.compare first checks literal saved bytes. Keep the
+     * Java checker's stronger slot and duplicate-section validation even
+     * on that fast path; decode/validate identical bytes only once. */
+    static Optional<Difference> differenceSaved(ChunkPos pos,byte[] first,byte[] now)throws java.io.IOException{
+        var was=ChunkNbtDocument.read(first);
+        if(!was.position().equals(pos))throw new java.io.IOException("chunk position does not match its Anvil slot");
+        if(Arrays.equals(first,now)){
+            layers(was);
+            return Optional.empty();
+        }
+        var is=ChunkNbtDocument.read(now);
+        if(!is.position().equals(pos))throw new java.io.IOException("chunk position does not match its Anvil slot");
+        return difference(was,is);
+    }
     static Optional<Difference> difference(ChunkNbtDocument first,ChunkNbtDocument now){
         if(!first.position().equals(now.position()))throw new IllegalArgumentException("different comparison positions");
         var was=layers(first);var is=layers(now);
@@ -134,6 +148,7 @@ final class GeneratorChunkDifference {
         return List.copyOf(result);
     }
     static boolean entities(List<? extends Tag> first,List<? extends Tag> now){
+        if(first.isEmpty()&&now.isEmpty())return true;
         return same(ChunkSidecarNbt.mixedList(unnamed(first)),ChunkSidecarNbt.mixedList(unnamed(now)));
     }
 }
