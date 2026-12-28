@@ -32,7 +32,7 @@ final class LiveBlazeFireballs {
         final Legacy bodyRandom;
         Vec3 pos,velocity;
         float yaw,pitch;
-        boolean leftOwner,inWater,shot;
+        boolean leftOwner,inWater,shot,nativeFluidCandidate,privateSplashSeed;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
@@ -65,12 +65,17 @@ final class LiveBlazeFireballs {
     private final ArrayDeque<Shot> shots=new ArrayDeque<>();
     private long shotSerial;
     private java.util.function.IntToLongFunction bodySeeds;
+    private java.util.function.IntFunction<java.util.OptionalLong> savedSplashSeeds;
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("fireball body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
     }
+    void bindSavedSplashSeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
+        if(savedSplashSeeds!=null||bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("fireball saved splash source already in use");
+        savedSplashSeeds=Objects.requireNonNull(seeds);
+    }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null||ball.privateSplashSeed&&!ball.nativeFluidCandidate?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
     }
     private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
 
@@ -90,8 +95,18 @@ final class LiveBlazeFireballs {
                 ||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();
         if(id<0||balls.containsKey(uuid))throw new IOException("duplicate small fireball identity");
-        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body);
+        var body=madeBody(id);
+        boolean splash=power==.1&&new ShortTag((short)20).equals(f.get("Fire"))&&StockSavedProjectileFluid.common(root,Set.of("acceleration_power","Item"),true);
+        if(splash&&f.containsKey("Item")){
+            var item=f.get("Item");var charge=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:fire_charge"),1,List.of());
+            splash=item.equals(calcite.world.StockItemData.toSavedPlay(charge));
+        }
+        boolean selected=false;
+        if(body==null&&splash&&savedSplashSeeds!=null){var seed=savedSplashSeeds.apply(id);
+            if(seed.isPresent()){body=new Legacy(seed.getAsLong());selected=true;}}
+        if(body!=null)ResidentBodyRandom.uuid(body);
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power,body);
+        ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
@@ -157,7 +172,10 @@ final class LiveBlazeFireballs {
                 ball.pitch=pitch(turn(ball.pitch,xTo));
             }
             firstShot(ball);
-            ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;
+            var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,end,ball.velocity,.3125F,.3125F,.3125F*.85F,
+                    ball.inWater,ball.age==1,EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
+            if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();}
+            else{ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
             if(!ball.leftOwner){
                 var ownerBox=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
                 var reach=new calcite.game.Aabb(end.x()-.15625,end.y(),end.z()-.15625,end.x()+.15625,end.y()+.3125,end.z()+.15625)

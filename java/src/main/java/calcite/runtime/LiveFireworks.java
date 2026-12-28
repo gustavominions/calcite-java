@@ -50,6 +50,7 @@ final class LiveFireworks {
         int life, lifetime;
         double fallDistance,pendingLidDy;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot;
+        boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
         long pushAdmission,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         Integer attached;
@@ -86,6 +87,7 @@ final class LiveFireworks {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private java.util.function.IntToLongFunction bodySeeds;
+    private java.util.function.IntFunction<java.util.OptionalLong> savedSplashSeeds;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Rocket> rockets=new LinkedHashMap<>();
     private final ResidentTurns<Rocket> turns=new ResidentTurns<>();
@@ -120,8 +122,12 @@ final class LiveFireworks {
         if(bodySeeds!=null||!rockets.isEmpty())throw new IllegalStateException("rocket body seed source already in use");
         bodySeeds=java.util.Objects.requireNonNull(seeds);
     }
+    void bindSavedSplashSeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
+        if(savedSplashSeeds!=null||bodySeeds!=null||!rockets.isEmpty())throw new IllegalStateException("rocket saved splash source already in use");
+        savedSplashSeeds=java.util.Objects.requireNonNull(seeds);
+    }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var rocket=rockets.get(uuid);return rocket==null||rocket.bodyRandom==null?Optional.empty():Optional.of(rocket.bodyRandom.snapshot());
+        var rocket=rockets.get(uuid);return rocket==null||rocket.bodyRandom==null||rocket.privateSplashSeed&&!rocket.nativeFluidCandidate?Optional.empty():Optional.of(rocket.bodyRandom.snapshot());
     }
     private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
     boolean load(CompoundTag tag,ChunkPos column)throws IOException {
@@ -140,11 +146,20 @@ final class LiveFireworks {
         if(rotation==null)return false;
         int id=ids.getAsInt();
         if(id<0||rockets.containsKey(uuid))throw new IOException("duplicate or invalid firework entity");
-        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body); // loaded_rocket calls made, not rocket_made
+        var body=madeBody(id);
+        boolean splash=life.value()>0&&life.value()<time.value()&&stack.count()==1&&stack.patch().isEmpty()
+                &&StockSavedProjectileFluid.common(tag,Set.of("Life","LifeTime","FireworksItem","ShotAtAngle"),false)
+                &&StockSavedProjectileFluid.def(tag,"ShotAtAngle",new ByteTag((byte)0))
+                &&item.equals(StockItemData.toSavedPlay(stack));
+        boolean selected=false;
+        if(body==null&&splash&&savedSplashSeeds!=null){var seed=savedSplashSeeds.apply(id);
+            if(seed.isPresent()){body=new Legacy(seed.getAsLong());selected=true;}}
+        if(body!=null)ResidentBodyRandom.uuid(body); // loaded_rocket calls made, not rocket_made
         var rocket=new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value(),body);
         rocket.yaw=rotation.yaw();
         rocket.pitch=rotation.pitch();
         rocket.nativePushCandidate=ordinaryPushRoot(rocket);
+        rocket.nativeFluidCandidate=splash&&body!=null&&rocket.nativePushCandidate;rocket.privateSplashSeed=selected;
         admit(rocket);
         return true;
     }
@@ -254,6 +269,19 @@ final class LiveFireworks {
                 continue;
             }
             var v=r.velocity;
+            if(r.nativeFluidCandidate){
+                if(r.pushObserved||r.pendingLidMove)r.nativeFluidCandidate=false;
+                else{
+                    // Rocket.tick_end is at entry, unlike the snowball
+                    // or fireball endpoint. Its water current feeds this
+                    // very turn's 1.15/+0.04 acceleration.
+                    var fluid=world.nativeProjectileFluid(r.uuid,r.position,v,.25F,.25F,.2125F,r.inWater,r.firstFluidTick,
+                            EntityNumbers.byteOr(r.original.children().get("Silent"),0)!=0,r.bodyRandom);
+                    if(fluid==null)r.nativeFluidCandidate=false;
+                    else{r.inWater=fluid.wet();r.velocity=v=fluid.velocity();if(r.inWater)r.fallDistance=0;}
+                }
+            }
+            r.firstFluidTick=false;
             var next=new Vec3(v.x()*1.15,v.y()+.04,v.z()*1.15);
             // Bound collision scans for unusually long flight durations or edited saves.
             double speed=Math.hypot(Math.hypot(next.x(),next.z()),next.y());
@@ -272,9 +300,17 @@ final class LiveFireworks {
             // move, then restores its requested motion. The unavailable-owner
             // fallback above is not a physical landing.
             if(accepted)settleFall(r,r.position,next,move.position(),move.onGround(),true);
+            if(r.nativeFluidCandidate&&!world.finishNativeRocketTravel(r.position,next,move))r.nativeFluidCandidate=false;
             relocatePush(r,move.position());r.velocity=next;
             if(accepted)r.ground=move.onGround();
             else r.nativePushCandidate=false;
+            if(r.nativeFluidCandidate){
+                r.wetMovementDistance+=(float)(Math.sqrt(next.x()*next.x()+next.z()*next.z())*(double).6F);
+                // A later native rocket step/swim can draw on this same
+                // private body stream. Its unported emission is not a
+                // reason to reuse an RNG state beyond that boundary.
+                if(hit||!accepted||speed>16||r.wetMovementDistance>1F)r.nativeFluidCandidate=false;
+            }
             double across=Math.hypot(next.x(),next.z());
             r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));
             r.pitch=turn(r.pitch,(float)Math.toDegrees(Math.atan2(next.y(),across)));

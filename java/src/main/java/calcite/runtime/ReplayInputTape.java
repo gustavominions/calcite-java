@@ -78,7 +78,7 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     private final int torn;
     private final boolean recordedParallelRegions;
-    private final boolean recordedLocateAnswers,recordedManagedPasses;
+    private final boolean recordedLocateAnswers,recordedManagedPasses,recordedManagedMapPasses;
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
@@ -95,17 +95,22 @@ public final class ReplayInputTape implements AutoCloseable {
         playerFiles=read==null?List.of():read.playerFiles();
         torn=read==null?0:read.torn();
         recordedParallelRegions=read!=null&&read.parallelRegions();
-        boolean hasLocates=false,hasPasses=false;
+        boolean hasLocates=false,hasPasses=false,mapPassesOnly=true,mapReads=false;
+        byte[] mapReadKey=LocateSearchTape.key(LocateSearchTape.Stage.READS,0);
         if(read!=null)for(var record:read.records()){
             if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG||record.tag()==StockPlayReceipt.TAG||record.tag()==StockShutdownReceipt.TAG||record.tag()==StockNaturalReceipt.TAG)stockViewAudit=true;
-            if(record.tag()==LOCATED)hasLocates=true;
-            if(record.tag()==PASS||record.tag()==PASSED)hasPasses=true;
+            if(record.tag()==TICK)mapReads=false;
+            if(record.tag()==LOCATED){hasLocates=true;mapReads=record.startsWith(mapReadKey);}
+            if(record.tag()==PASS||record.tag()==PASSED){
+                hasPasses=true;
+                mapPassesOnly&=mapReads&&record.body().length==0;
+            }
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
             else if(record.tag()==LOGGED)lines.add(record);
             else inputs.add(record);
         }
-        recordedLocateAnswers=hasLocates;recordedManagedPasses=hasPasses;
+        recordedLocateAnswers=hasLocates;recordedManagedPasses=hasPasses;recordedManagedMapPasses=hasPasses&&mapPassesOnly;
     }
 
     public static ReplayInputTape live(){return new ReplayInputTape(Mode.LIVE,null,null);}
@@ -336,6 +341,7 @@ public final class ReplayInputTape implements AutoCloseable {
     }
 
     boolean recordedManagedPasses(){return recordedManagedPasses;}
+    boolean recordedManagedMapPasses(){return recordedManagedMapPasses;}
     /** Native empty-body PASS/PASSED, only for the explicit private managed owner.
      * No plugin terrain or raw recorded result enters the actual source step. */
     /** Check the expected actual terminal before exposing a stage or its POI

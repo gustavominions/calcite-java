@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.StringTag;
+import calcite.wire.NbtCodec.CompoundTag;
+import calcite.game.PlayerBlockUse.Face;
+import java.util.Map;
 import java.io.IOException;
 
 /** Finite built-in full-cube harvest families. Default source and resulting
@@ -17,29 +20,65 @@ public enum DeclaredStockHarvest {
     SANDSTONE(9,"minecraft:sandstone","minecraft:sandstone"),
     RED_SANDSTONE(10,"minecraft:red_sandstone","minecraft:red_sandstone"),
     COBBLESTONE(11,"minecraft:cobblestone","minecraft:cobblestone"),
-    COBBLED_DEEPSLATE(12,"minecraft:cobbled_deepslate","minecraft:cobbled_deepslate");
+    COBBLED_DEEPSLATE(12,"minecraft:cobbled_deepslate","minecraft:cobbled_deepslate"),
+    BASALT(13,"minecraft:basalt","minecraft:basalt",true);
     private final int code;
     private final String source,item;
-    DeclaredStockHarvest(int code,String source,String item){this.code=code;this.source=source;this.item=item;}
+    private final boolean axis;
+    DeclaredStockHarvest(int code,String source,String item){this(code,source,item,false);}
+    DeclaredStockHarvest(int code,String source,String item,boolean axis){this.code=code;this.source=source;this.item=item;this.axis=axis;}
     public int code(){return code;}
     public String source(){return source;}
     public String item(){return item;}
     public int sourceState(){return VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag(source));}
     public int placedState(){return VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag(item));}
-    /** Checked actual pinned shapes/properties, not a claim that any
-     * vanilla ID or orientable output can use a simple cube placement. */
+    public boolean oriented(){return axis;}
+    /** Calx world/placing.calx axis_name and RotatedPillarBlock:
+     * actual clicked face, not player yaw or the mined source rotation. */
+    private static String axisName(Face face){
+        return switch(java.util.Objects.requireNonNull(face)){
+            case UP,DOWN->"y";case NORTH,SOUTH->"z";case WEST,EAST->"x";
+        };
+    }
+    private static int axisState(String name,String axis){
+        return VanillaWorldRegistries.v26_4_1().blockStates().decode(new CompoundTag(Map.of(
+                "id",new StringTag(name),"properties",new CompoundTag(Map.of("axis",new StringTag(axis))))));
+    }
+    public int sourceState(Face face){return axis?axisState(source,axisName(face)):sourceState();}
+    public int placementState(Face face){return axis?axisState(item,axisName(face)):placedState();}
+    public boolean matchesSource(int state){
+        return axis?(state==axisState(source,"x")||state==axisState(source,"y")||state==axisState(source,"z")):state==sourceState();
+    }
+    /** Checked pinned shapes/properties of the exact ordinary family;
+     * orientation is permitted only for the native RotatedPillarBlock rule. */
     public void verifyPinnedFacts()throws IOException{
         var registry=VanillaWorldRegistries.v26_4_1();
         var shapes=calcite.game.MovementShapeCatalog.builtin();var facts=ChunkProperties.vanilla26_4_1();
-        if(!shapes.pinnedStock()||!registry.commandText(placedState()).equals(item))
-            throw new IOException("harvest output is not a direction-independent pinned stock state");
+        if(!shapes.pinnedStock())throw new IOException("harvest shapes not pinned");
         var full=java.util.List.of(new calcite.game.Aabb(0,0,0,1,1,1));
-        for(int state:new int[]{sourceState(),placedState()}){
-            if(!registry.defaultState(state)||facts.air(state)||facts.ticking(state)||facts.fluid(state)||facts.tickingFluid(state)
-                    ||BlockEntityStates.hasBlockEntity(state)||StockPoiStates.type(state)>=0||
-                    !shapes.byState(state).boxes().equals(full))
-                throw new IOException("harvest family is not a passive pinned full cube: "+source);
+        for(String name:new String[]{source,item}){
+            if(axis){
+                if(registry.blockPropertyStatus(name,"axis")!=1)throw new IOException("oriented stock harvest axis absent");
+                for(String direction:new String[]{"x","y","z"}){
+                    int state=axisState(name,direction);
+                    if(!registry.commandText(state).equals(name+"[axis="+direction+"]"))
+                        throw new IOException("oriented stock harvest has unexpected state properties");
+                    verifyPassive(state,facts,shapes,full);
+                }
+            }else{
+                int state=registry.blockStates().decode(new StringTag(name));
+                if(!registry.defaultState(state)||name.equals(item)&&!registry.commandText(state).equals(item))
+                    throw new IOException("harvest output is not a direction-independent default stock state");
+                verifyPassive(state,facts,shapes,full);
+            }
         }
+    }
+    private void verifyPassive(int state,ChunkProperties facts,calcite.game.MovementShapeCatalog shapes,
+            java.util.List<calcite.game.Aabb> full)throws IOException{
+        if(facts.air(state)||facts.ticking(state)||facts.fluid(state)||facts.tickingFluid(state)
+                ||BlockEntityStates.hasBlockEntity(state)||StockPoiStates.type(state)>=0||
+                !shapes.byState(state).boxes().equals(full))
+            throw new IOException("harvest family is not a passive pinned full cube: "+source);
     }
     public static DeclaredStockHarvest decode(int code)throws IOException{
         for(var family:values())if(family.code==code)return family;

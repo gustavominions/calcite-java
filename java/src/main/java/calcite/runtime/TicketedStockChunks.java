@@ -435,6 +435,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     boolean supportsRecordedManagedStarts()throws IOException{
         check();return stockReadyTape!=null&&stockReadyTape.stockLocateAudit()&&completionAudit!=null&&supportsStartsStage();
     }
+    boolean useRecordedMapManaged()throws IOException{
+        return supportsRecordedManagedStarts()&&(stockReadyTape.mode()==ReplayInputTape.Mode.RECORD||stockReadyTape.recordedManagedMapPasses());
+    }
+    boolean freshRecordedMapRead(ChunkPos at){check();return !startsWork.containsKey(at);}
     void beginRecordedManagedTurn()throws IOException{
         if(!supportsRecordedManagedStarts()||locateReadTurn)throw new IOException("unavailable private recorded managed owner");
         locateReadTurn=true;recordedManagedTurn=true;

@@ -496,6 +496,7 @@ final class LiveResidentMobs {
     void bindSavedAmbientSeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
         if(savedAmbientSeeds!=null||bodySeeds!=null||!mobs.isEmpty())throw new IllegalStateException("saved ambient source already in use");
         savedAmbientSeeds=Objects.requireNonNull(seeds);
+        fireballs.bindSavedSplashSeeds(seeds);
     }
     Optional<WorldgenRandom.Legacy.State> savedAmbientRandomState(UUID uuid){
         var mob=mobs.get(uuid);return mob==null||mob.savedAmbientRandom==null?Optional.empty():Optional.of(mob.savedAmbientRandom.snapshot());

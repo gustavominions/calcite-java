@@ -84,8 +84,23 @@ public final class StockLocateAuditTcpTest {
             Path plainPrivate=root.resolve("unopened-plain-private");
             try{StockAuditFixture.run(log,plainPrivate,registry,(w,tape)->{throw new AssertionError("opened unsupported plain audit");});
                 throw new AssertionError("plain private audit expanded");}
-            catch(java.io.IOException expected){if(!expected.getMessage().contains("locate replay requires"))throw expected;}
+            catch(java.io.IOException expected){if(!expected.getMessage().contains("managed pass replay requires"))throw expected;}
             if(Files.exists(plainPrivate))throw new AssertionError("plain private audit copied world");
+            // A managed marker outside the exact native READS cut is refused
+            // even by the explicit private runner, before materializing a world.
+            var displaced=new CalciteInputLog.Recording();boolean inserted=false;
+            for(var row:decoded.records()){
+                displaced.add(row);
+                if(!inserted&&row.tag()==ReplayInputTape.TICK){
+                    displaced.add(new CalciteInputLog.Record(ReplayInputTape.PASS,new byte[0]));inserted=true;
+                }
+            }
+            var bad=root.resolve("outside-map.input");Files.write(bad,displaced.take());
+            var badWorld=root.resolve("unopened-invalid-map");
+            try{StockAuditFixture.runLocate(bad,badWorld,registry,(w,tape)->{throw new AssertionError("wrong cut copied");});
+                throw new AssertionError("wrong managed cut accepted");}
+            catch(java.io.IOException expected){if(!expected.getMessage().contains("managed pass replay requires"))throw expected;}
+            if(Files.exists(badWorld))throw new AssertionError("invalid managed map materialized");
             var report=replay(root,assets,registry,log,false);
             long packets=decoded.records().stream().filter(r->r.tag()==ReplayInputTape.SENT).count();
             long logs=decoded.records().stream().filter(r->r.tag()==ReplayInputTape.LOGGED).count();

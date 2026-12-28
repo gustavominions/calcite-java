@@ -1,6 +1,7 @@
 package calcite.plugin;
 
 import calcite.game.BlockPos;
+import calcite.game.PlayerBlockUse.Face;
 import calcite.runtime.PlayerSaveFiles;
 import calcite.runtime.PlayerStatistics;
 import calcite.runtime.PlayerStatisticsFiles;
@@ -21,7 +22,16 @@ public final class DeclaredCobblePickupOwnerTest {
     public static void main(String[] args)throws Exception{
         String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(assets==null){calcite.test.StandaloneSkip.missing("stock play assets");return;}
-        if(args.length==1&&args[0].equals("catalog")){
+        if(args.length==1&&args[0].equals("basalt")){
+            var basalt=DeclaredStockHarvest.BASALT;var names=VanillaWorldRegistries.v26_4_1();
+            eq(names.commandText(basalt.placementState(Face.WEST)),"minecraft:basalt[axis=x]");
+            eq(basalt.placementState(Face.WEST),basalt.placementState(Face.EAST));
+            eq(names.commandText(basalt.placementState(Face.NORTH)),"minecraft:basalt[axis=z]");
+            eq(basalt.placementState(Face.NORTH),basalt.placementState(Face.SOUTH));
+            eq(names.commandText(basalt.placementState(Face.UP)),"minecraft:basalt[axis=y]");
+            eq(basalt.placementState(Face.UP),basalt.placementState(Face.DOWN));
+            for(var face:List.of(Face.WEST,Face.NORTH,Face.UP))run(Path.of(assets),false,true,basalt,true,face);
+        }else if(args.length==1&&args[0].equals("catalog")){
             for(var family:DeclaredStockHarvest.values())if(family.code()>=3)run(Path.of(assets),false,true,family,true);
         }else if(args.length==1&&args[0].startsWith("catalog-")){
             run(Path.of(assets),false,true,DeclaredStockHarvest.valueOf(args[0].substring(8).toUpperCase(java.util.Locale.ROOT)),true);
@@ -31,6 +41,11 @@ public final class DeclaredCobblePickupOwnerTest {
         else{run(Path.of(assets),false,false,DeclaredStockHarvest.STONE,false);run(Path.of(assets),true,false,DeclaredStockHarvest.STONE,false);}
     }
     private static void run(Path assets,boolean fault,boolean cycle,DeclaredStockHarvest family,boolean absent)throws Exception{
+        run(assets,fault,cycle,family,absent,Face.UP);
+    }
+    private static void run(Path assets,boolean fault,boolean cycle,DeclaredStockHarvest family,boolean absent,Face face)throws Exception{
+        Face sourceFace=switch(face){case WEST,EAST->Face.NORTH;case NORTH,SOUTH->Face.UP;case UP,DOWN->Face.WEST;};
+        int sourceState=family.sourceState(sourceFace);
         Path temp=Files.createTempDirectory("declared-cobble-pickup"),world=temp.resolve("world");
         try{
             StockWorldInitializer.createFlat(world,assets,42);
@@ -45,7 +60,7 @@ public final class DeclaredCobblePickupOwnerTest {
                 var doc=ChunkNbtDocument.read(raw(region,CENTER));
                 var section=doc.section(5).orElseThrow();var names=VanillaWorldRegistries.v26_4_1().blockStates();
                 var palette=section.palette(RuntimePalette.Kind.BLOCK_STATES,names).orElseThrow();
-                palette.set(4,0,3,family.sourceState());var sky=new NibbleLayer(15);sky.set(4,0,3,0);
+                palette.set(4,0,3,sourceState);var sky=new NibbleLayer(15);sky.set(4,0,3,0);
                 doc=doc.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,names,palette).withLight(true,sky));
                 var fields=new LinkedHashMap<>(doc.tag().children());
                 var old=(CompoundTag)fields.get("Heightmaps");var heights=new LinkedHashMap<String,Tag>();
@@ -96,7 +111,11 @@ public final class DeclaredCobblePickupOwnerTest {
                     long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
                     while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cobble FULLs missing");Thread.sleep(1);}
                     if(family==DeclaredStockHarvest.STONE)live.replaceOrdinary(target,stone);
-                    eq(live.typedState(target),family.sourceState());
+                    eq(live.typedState(target),sourceState);
+                    // Side face must correspond to an actually held stock
+                    // solid cell, not an invented hit for orientation.
+                    if(face==Face.WEST)live.replaceOrdinary(new BlockPos(6,80,3),stone);
+                    else if(face==Face.NORTH)live.replaceOrdinary(new BlockPos(5,80,4),stone);
                     if(fault)DeclaredCoupledIntentFixture.interruptLivePickupAfterEntity(startup.storage());
                     var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
                     var profile=new LoginPackets.Profile(player,"Alex",List.of());var sessionId=new UUID(1743,102);
@@ -107,6 +126,7 @@ public final class DeclaredCobblePickupOwnerTest {
                         var client=DeclaredPreviewClient.breakDirt(listener,profile,player,sessionId,new DeclaredPreviewClient.StoneCycleReceipt(){
                             public boolean placeRequested(){return cycle;}
                             public DeclaredStockHarvest harvest(){return family;}
+                            public Face placementFace(){return face;}
                             public int wornDamage(){return max.value();}
                             public boolean toolBroken(){return true;}
                             public boolean faultExpected(){return fault;}
@@ -130,7 +150,7 @@ public final class DeclaredCobblePickupOwnerTest {
                             public void placed(UUID uuid)throws Exception{
                                 check(cycle&&uuid.equals(newborn.get()),"foreign recovered cobble placement");
                                 var physical=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),CENTER,snapshot.facts().registry()).orElseThrow();
-                                eq(physical.world().block(5,80,3),stock.decode(new StringTag(family.item())));
+                                eq(physical.world().block(5,80,3),family.placementState(face));
                                 check(Files.notExists(intent)&&Arrays.equals(pickupPrimary.get(),Files.readAllBytes(backup)),"placement ACK before exact pickup backup/retirement");
                                 eq(stats.load(player,false).orElseThrow().value("minecraft:used",family.item()),1);
                                 verifyInventory(files,player,0,family);
@@ -172,10 +192,10 @@ public final class DeclaredCobblePickupOwnerTest {
                     long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
                     while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold cobble FULLs missing");Thread.sleep(1);}
                     eq(live.typedState(target),0);eq(live.typedState(new BlockPos(1,79,1)),base);
-                    if(cycle)eq(live.typedState(new BlockPos(5,80,3)),stock.decode(new StringTag(family.item())));
+                    if(cycle)eq(live.typedState(new BlockPos(5,80,3)),family.placementState(face));
                 }
             }
-            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact"+(absent?", existing MCA absent-slot/neighbor exact":""));
+            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact"+(absent?", existing MCA absent-slot/neighbor exact":"")+(family.oriented()?", "+sourceFace+" source → "+face+" face "+VanillaWorldRegistries.v26_4_1().commandText(family.placementState(face)):""));
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static void verifyInventory(PlayerSaveFiles files,UUID player,int cobble,DeclaredStockHarvest family)throws Exception{

@@ -109,6 +109,7 @@ public final class DeclaredPreviewClient {
     public interface StonePickupReceipt extends StoneMiningReceipt,DirtPickupReceipt {}
     public interface StoneCycleReceipt extends StonePickupReceipt {
         boolean placeRequested();
+        default calcite.game.PlayerBlockUse.Face placementFace(){return calcite.game.PlayerBlockUse.Face.UP;}
         void placed(UUID recovered)throws Exception;
     }
     public static CompletableFuture<Integer> breakDirt(PreparedCohortListener listener,LoginPackets.Profile profile,
@@ -293,10 +294,18 @@ public final class DeclaredPreviewClient {
                                         if(collection instanceof StoneCycleReceipt cycle&&cycle.placeRequested()){
                                             if(recoveredSlot<0)throw new AssertionError("native recovered cobble hotbar slot missing");
                                             client.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Carried((short)recoveredSlot)));
-                                            var clicked=new calcite.game.BlockPos(5,79,3);var target=clicked.offset(0,1,0);
-                                            client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,clicked.pack(),1,.5f,1,.5f,false,false,64)));
+                                            var face=cycle.placementFace();var target=new calcite.game.BlockPos(5,80,3);
+                                            var clicked=switch(face){
+                                                case UP->target.offset(0,-1,0);case DOWN->target.offset(0,1,0);
+                                                case WEST->target.offset(1,0,0);case EAST->target.offset(-1,0,0);
+                                                case NORTH->target.offset(0,0,1);case SOUTH->target.offset(0,0,-1);
+                                            };
+                                            float hitX=face==calcite.game.PlayerBlockUse.Face.WEST?0:face==calcite.game.PlayerBlockUse.Face.EAST?1:.5f;
+                                            float hitY=face==calcite.game.PlayerBlockUse.Face.DOWN?0:face==calcite.game.PlayerBlockUse.Face.UP?1:.5f;
+                                            float hitZ=face==calcite.game.PlayerBlockUse.Face.NORTH?0:face==calcite.game.PlayerBlockUse.Face.SOUTH?1:.5f;
+                                            client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,clicked.pack(),face.ordinal(),hitX,hitY,hitZ,false,false,64)));
                                             boolean empty=false,block=false,confirmed=false;
-                                            int cobble=family.placedState();
+                                            int cobble=family.placementState(face);
                                             for(int k=0;k<128&&!confirmed;k++){
                                                 var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
                                                 if(kind.equals("container_set_slot")){

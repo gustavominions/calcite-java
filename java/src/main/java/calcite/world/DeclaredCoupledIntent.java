@@ -31,33 +31,39 @@ final class DeclaredCoupledIntent {
         byte[] afterInline(){return ByteBuffer.allocate(after.length+5).putInt(after.length+1).put((byte)codec).put(after).array();}
     }
     record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats,boolean cobblePickup,boolean cobblePlacement,DeclaredStockHarvest family){
+            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats,boolean cobblePickup,boolean cobblePlacement,DeclaredStockHarvest family,calcite.game.PlayerBlockUse.Face placementFace){
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
-            this(epoch,player,target,targetState,terrain,null,null,null,false,false,false,null);
+            this(epoch,player,target,targetState,terrain,null,null,null,false,false,false,null,null);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false,false,false,null);}
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false,false,false,null,null);}
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false,false,false,null);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false,false,false,null,null);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,false,false,null);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,false,false,null,null);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,
                 boolean nativeToolStats,boolean cobblePickup){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,false,null);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,false,null,null);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,
                 boolean nativeToolStats,boolean cobblePickup,boolean cobblePlacement){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,cobblePlacement,null);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,cobblePlacement,null,null);
+        }
+        Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,
+                boolean nativeToolStats,boolean cobblePickup,boolean cobblePlacement,DeclaredStockHarvest family){
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,cobblePlacement,family,null);
         }
         Receipt{if((drop!=null||pickup!=null||cobblePlacement)!=(mined!=null)||drop!=null&&pickup!=null||pickup!=null&&!terrain.isEmpty()||
                 nativeToolStats&&drop==null||cobblePickup&&pickup==null||cobblePlacement&&(drop!=null||pickup!=null||terrain.isEmpty())||
-                family!=null&&((nativeToolStats?1:0)+(cobblePickup?1:0)+(cobblePlacement?1:0)!=1))
+                family!=null&&((nativeToolStats?1:0)+(cobblePickup?1:0)+(cobblePlacement?1:0)!=1)||
+                (placementFace!=null)!=(cobblePlacement&&family!=null&&family.oriented()))
                 throw new IllegalArgumentException("incomplete coupled families");epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
         @Override public byte[] epoch(){return epoch.clone();}
     }
@@ -85,7 +91,7 @@ final class DeclaredCoupledIntent {
         var raw=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(raw)){
             out.writeInt(receipt.family()!=null?FAMILY_MAGIC:receipt.cobblePlacement()?COBBLE_PLACE_MAGIC:receipt.cobblePickup()?COBBLE_PICKUP_MAGIC:receipt.nativeToolStats()?TOOL_MAGIC:receipt.pickup()!=null?PICKUP_MAGIC:receipt.drop()==null?MAGIC:BREAK_MAGIC);
-            if(receipt.family()!=null){out.writeByte(receipt.family().code());out.writeByte(receipt.nativeToolStats()?1:receipt.cobblePickup()?2:3);}
+            if(receipt.family()!=null){out.writeByte(receipt.family().code());out.writeByte(receipt.nativeToolStats()?1:receipt.cobblePickup()?2:receipt.placementFace()==null?3:4+receipt.placementFace().ordinal());}
             put(out,receipt.epoch(),512,false);
             var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
             put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
@@ -120,13 +126,20 @@ final class DeclaredCoupledIntent {
         var payload=Arrays.copyOf(raw,raw.length-32);
         if(!Arrays.equals(digest(payload),Arrays.copyOfRange(raw,raw.length-32,raw.length)))throw new IOException("coupled checksum differs");
         try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
-            int magic=in.readInt();DeclaredStockHarvest family=null;
+            int magic=in.readInt();DeclaredStockHarvest family=null;calcite.game.PlayerBlockUse.Face placementFace=null;
             if(magic==FAMILY_MAGIC){
                 family=DeclaredStockHarvest.decode(in.readUnsignedByte());
-                magic=switch(in.readUnsignedByte()){
-                    case 1->TOOL_MAGIC;case 2->COBBLE_PICKUP_MAGIC;case 3->COBBLE_PLACE_MAGIC;
-                    default->throw new IOException("unknown typed harvest operation");
-                };
+                int operation=in.readUnsignedByte();
+                if(operation>=4&&operation<=9){
+                    if(!family.oriented())throw new IOException("face variant on fixed stock family");
+                    placementFace=calcite.game.PlayerBlockUse.Face.values()[operation-4];magic=COBBLE_PLACE_MAGIC;
+                }else{
+                    magic=switch(operation){
+                        case 1->TOOL_MAGIC;case 2->COBBLE_PICKUP_MAGIC;case 3->COBBLE_PLACE_MAGIC;
+                        default->throw new IOException("unknown typed harvest operation");
+                    };
+                    if(magic==COBBLE_PLACE_MAGIC&&family.oriented())throw new IOException("oriented stock placement lacks clicked face");
+                }
             }
             if(magic!=MAGIC&&magic!=BREAK_MAGIC&&magic!=PICKUP_MAGIC&&magic!=TOOL_MAGIC&&magic!=COBBLE_PICKUP_MAGIC&&magic!=COBBLE_PLACE_MAGIC)throw new IOException("coupled receipt version differs");
             var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
@@ -154,7 +167,7 @@ final class DeclaredCoupledIntent {
             }
             if(magic==COBBLE_PLACE_MAGIC)mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
             if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
-            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC,magic==COBBLE_PICKUP_MAGIC,magic==COBBLE_PLACE_MAGIC,family);
+            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC,magic==COBBLE_PICKUP_MAGIC,magic==COBBLE_PLACE_MAGIC,family,placementFace);
         }
     }
     private static byte[] read(Path root)throws IOException{

@@ -97,19 +97,10 @@ final class LiveSnowballs {
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null||ball.privateSplashSeed&&!ball.nativeFluidCandidate?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
     }
-    private static final Set<String> SPLASH_FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","Item","HasBeenShot","LeftOwner",
-            "NoGravity","Silent","fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
     private static boolean canonicalSavedSplash(CompoundTag root,Stack stack)throws IOException{
-        var f=root.children();
-        if(!SPLASH_FIELDS.containsAll(f.keySet())||!new ByteTag((byte)1).equals(f.get("HasBeenShot"))||
-                !f.get("Item").equals(StockItemData.toSavedPlay(stack))||stack.count()!=1||!stack.patch().isEmpty()||
-                LiveItemEntities.strictSavedVector(f.get("Pos"))==null||LiveItemEntities.strictSavedVector(f.get("Motion"))==null)return false;
-        for(String flag:List.of("LeftOwner","NoGravity","Silent"))if(f.containsKey(flag)&&!new ByteTag((byte)1).equals(f.get(flag)))return false;
-        return savedDefault(f,"fall_distance",new DoubleTag(0))&&savedDefault(f,"Fire",new ShortTag((short)0))
-                &&savedDefault(f,"Air",new ShortTag((short)300))&&savedDefault(f,"OnGround",new ByteTag((byte)0))
-                &&savedDefault(f,"Invulnerable",new ByteTag((byte)0))&&savedDefault(f,"PortalCooldown",new IntTag(0));
+        return StockSavedProjectileFluid.common(root,Set.of("Item"),false)&&stack.count()==1&&stack.patch().isEmpty()
+                &&root.children().get("Item").equals(StockItemData.toSavedPlay(stack));
     }
-    private static boolean savedDefault(Map<String,Tag> fields,String key,Tag value){return !fields.containsKey(key)||value.equals(fields.get(key));}
     private Legacy madeBody(int id){
         return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));
     }
@@ -240,7 +231,7 @@ final class LiveSnowballs {
             // Native Thrown.go precedes tick_end; shoot starts at the
             // actual accepted endpoint, before the base fluid read.
             firstShot(ball);
-            var immersed=ball.nativeFluidCandidate?world.nativeSnowballFluid(ball.uuid,ball.pos,ball.velocity,ball.inWater,ball.age==1,
+            var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,ball.pos,ball.velocity,.25F,.25F,.2125F,ball.inWater,ball.age==1,
                     EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
             if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();}
             else{ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}

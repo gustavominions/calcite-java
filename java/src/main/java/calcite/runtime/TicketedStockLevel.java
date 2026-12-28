@@ -84,7 +84,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         private calcite.world.StockKnownLocate.MapReadSelection selected;
         private final List<MapReadReceipt> receipts=new ArrayList<>();
         private final PlayerChunkWorkQueue existing=new PlayerChunkWorkQueue(TicketedStockLevel.this);
-        private boolean waiting,finished,closed;
+        private boolean waiting,finished,closed,recordedMapTurn,readPassOpened;
         private ChunkDistanceManager.Demand readDemand;
         private PendingMapReads(java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> job){this.job=job;}
         private void active(){check();if(closed||finished||mapReadPhase!=this)throw new IllegalStateException("map read phase unavailable");}
@@ -111,7 +111,10 @@ public final class TicketedStockLevel implements AutoCloseable {
                     if(startsKnownForRead(at)){receipts.add(new MapReadReceipt(at,MapReadOutcome.ALREADY_KNOWN));return false;}
                     if(graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)
                         throw new IOException("stronger unresolved loading demand");
-                    requestStructureStarts(at);
+                    if(recordedMapTurn&&!chunks.freshRecordedMapRead(at))
+                        throw new IOException("recorded map read requires a fresh starts owner");
+                    boolean reached=requestStructureStarts(at);
+                    readPassOpened=recordedMapTurn&&!reached;
                     readDemand=graph.startsDemand(at.pack()).orElseThrow(()->new IOException("map read has no starts demand"));
                     waiting=true;return false;
                 }
@@ -120,6 +123,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                 if(graph.startsDemand(at.pack()).filter(readDemand::equals).isEmpty())
                     throw new IOException("map read ticket withdrawn");
                 if(graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER){
+                    if(recordedMapTurn&&readPassOpened)throw new IOException("recorded map read was promoted during managed pass");
                     if(!startsKnownForRead(at))throw new IOException("unresolved stronger map read");
                     receipts.add(new MapReadReceipt(at,MapReadOutcome.ALREADY_KNOWN));
                 }else{
@@ -128,7 +132,11 @@ public final class TicketedStockLevel implements AutoCloseable {
                         // Native managedBlock may accept existing admitted chunk futures
                         // while the ordered STARTS read waits for a true flight slot.
                         // The ordinary replay path is not this non-recorded cut.
-                        if(chunks.supportsManagedStarts()){
+                        if(recordedMapTurn||chunks.supportsManagedStarts()){
+                            if(recordedMapTurn){
+                                if(!readPassOpened)throw new IOException("recorded map pass missing");
+                                chunks.recordManagedPass(false);
+                            }
                             settleBetweenTicks();
                             if(graph.startsDemand(at.pack()).filter(readDemand::equals).isEmpty())
                                 throw new IOException("map read ticket withdrawn before managed pass");
@@ -139,9 +147,10 @@ public final class TicketedStockLevel implements AutoCloseable {
                         return false;
                     }
                     if(structureStarts(at).isEmpty())throw new IOException("map read has no accepted stage");
+                    if(recordedMapTurn&&readPassOpened)chunks.recordManagedPass(true);
                     receipts.add(new MapReadReceipt(at,MapReadOutcome.ACCEPTED_STAGE));
                 }
-                waiting=false;readDemand=null;return false;
+                waiting=false;readDemand=null;readPassOpened=false;return false;
             }catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("map selection interrupted",interrupted);}
             catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("map selection failed",failed.getCause());}
             catch(IOException|RuntimeException failure){close();throw failure;}
@@ -149,14 +158,24 @@ public final class TicketedStockLevel implements AutoCloseable {
         /** Drain actual native ordered reads inside this one private TCP cut.
          * The fixture does not interleave a normal world tick with a starts job. */
         boolean drainLocateAudit()throws IOException{
-            active();chunks.beginLocateReadTurn();
+            active();recordedMapTurn=chunks.useRecordedMapManaged();
+            if(recordedMapTurn)chunks.beginRecordedManagedTurn();
+            else chunks.beginLocateReadTurn();
             try{
                 for(int step=0;step<8192;step++){
                     if(poll())return true;
-                    if(waiting)chunks.awaitLocateStage(selected.reads().get(receipts.size()));
+                    if(waiting){
+                        if(recordedMapTurn){
+                            try{Thread.sleep(1);}
+                            catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("recorded map read interrupted",interrupted);}
+                        }else chunks.awaitLocateStage(selected.reads().get(receipts.size()));
+                    }
                 }
                 throw new IOException("private locate read cut budget");
-            }finally{chunks.endLocateReadTurn();}
+            }finally{
+                if(recordedMapTurn)chunks.endRecordedManagedTurn();else chunks.endLocateReadTurn();
+                recordedMapTurn=false;
+            }
         }
         @Override public void close(){
             check();if(closed)return;

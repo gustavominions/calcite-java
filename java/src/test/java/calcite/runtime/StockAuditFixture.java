@@ -9,9 +9,23 @@ public final class StockAuditFixture {
         var demand=level.fullDemand();return !demand.isEmpty()&&demand.stream().allMatch(level::available);
     }
     public static void checkLocateCuts(CalciteInputLog.Read decoded,java.util.List<calcite.world.ChunkPos> order)throws IOException{
-        int tick=0,ask=-1,answer=-1,reads=-1,count=0;
+        int tick=0,ask=-1,answer=-1,reads=-1,count=0,passes=0,ends=0;
+        var started=new java.util.ArrayList<calcite.world.ChunkPos>();
         for(var raw:decoded.records()){
             if(raw.tag()==ReplayInputTape.TICK)tick++;
+            if(raw.tag()==ReplayInputTape.PASS){
+                if(reads!=tick||raw.body().length!=0)throw new AssertionError("wrong map managed step cut");
+                passes++;
+            }
+            if(raw.tag()==ReplayInputTape.PASSED){
+                if(reads!=tick||raw.body().length!=0)throw new AssertionError("wrong map managed end cut");
+                ends++;
+            }
+            if(raw.tag()==StockCompletionReceipt.TAG){
+                var receipt=StockCompletionReceipt.decode(raw.body());
+                if(receipt.kind()==StockWorkReceipt.JobKind.STARTS&&receipt.state()==StockCompletionReceipt.State.ISSUED)
+                    started.add(receipt.position());
+            }
             if(raw.tag()!=ReplayInputTape.LOCATED)continue;
             var stage=switch(count++){
                 case 0->LocateSearchTape.Stage.ASKED;case 1->LocateSearchTape.Stage.ANSWERED;
@@ -29,6 +43,7 @@ public final class StockAuditFixture {
                         f.at().isPresent())throw new AssertionError("wrong actual ordered map reads");reads=tick;}
             }
         }
+        if(!started.equals(order)||passes<1||ends!=order.size())throw new AssertionError("wrong managed map jobs/steps "+started+" "+passes+"/"+ends);
         if(count!=3||ask<1||answer<ask||reads<=answer)throw new AssertionError("wrong actual locate ticks "+ask+"/"+answer+"/"+reads);
     }
     public static ReplayInputTape recordLocate(Path path)throws IOException{

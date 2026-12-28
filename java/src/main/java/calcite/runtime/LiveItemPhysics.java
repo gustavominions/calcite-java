@@ -94,17 +94,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         plan.append(fluids);
         if(level.acceptResidentReads(plan))bodyReceipts.addLast(new ProjectileShoot(owner,feet));
     }
-    /** Source-native snowball endpoint base fluid query on a canonical
+    /** Source-native ordinary projectile base fluid query on a canonical
      * seeded ownerless saved projectile. The same live fluid owner resolves
      * actual immersion and current; its real ordered reads are captured
      * before the splash dispatcher asks the surrounding FULL chunks. */
-    @Override public LiveItemEntities.NativeSnowballFluid nativeSnowballFluid(java.util.UUID source,Vec3 at,Vec3 velocity,boolean wasWet,
+    @Override public LiveItemEntities.NativeProjectileFluid nativeProjectileFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,
             boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random){
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
-        var body=box(at);var plan=residentReadPlan();
+        var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
         var reads=new OrdinaryProjectileFluidReads(delegate,plan);
-        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double).2125F,floor(at.z())));
+        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
         if(!reads.valid||fluid.lavaDepth()>0)return null;
         boolean wet=fluid.waterDepth()>0,splash=wet&&!wasWet&&!first;
         if(splash){
@@ -118,16 +118,30 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             float volume=Math.min(1F,(float)Math.sqrt(velocity.x()*velocity.x()*(double).2F+
                     velocity.y()*velocity.y()+velocity.z()*velocity.z()*(double).2F)*.2F);
             float pitch=1F+(random.nextFloat()-random.nextFloat())*.4F;
-            int count=(int)Math.ceil((double)(1F+.25F*20F));
+            int count=(int)Math.ceil((double)(1F+width*20F));
             for(int i=0;i<count*5;i++)random.nextDouble();
             if(!silent)projectileSplashSound.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
                     "minecraft:entity.generic.splash",calcite.wire.PlaySoundPackets.Source.NEUTRAL,volume,0),at,pitch));
-            bodyReceipts.addLast(new GroundLanding(source,at,-1,.25F,"minecraft:splash"));
+            bodyReceipts.addLast(new GroundLanding(source,at,-1,height,"minecraft:splash"));
         }
         // Body.update_fluids_pushed sums its actual water impulse after
-        // the splash; the next snowball own move consumes the observed wet flag.
+        // the splash; the projectile owner applies it in its source tick order.
         var pushed=wet?fluid.waterCurrent().push(.014,false,velocity):velocity;
-        return new LiveItemEntities.NativeSnowballFluid(wet,pushed);
+        return new LiveItemEntities.NativeProjectileFluid(wet,pushed);
+    }
+    /** Native rocket_move reads its effect/standing and speed after the
+     * entry base event. In the unimpeded one-column shell all these real
+     * source FULL reads share that one key (no repeated event scan). */
+    @Override public boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,LiveItemEntities.Move moved){
+        if(!headlessFrameAudienceFree()||moved.onGround()||!moved.position().equals(new Vec3(
+                from.x()+wanted.x(),from.y()+wanted.y(),from.z()+wanted.z())))return false;
+        var shell=box(from).sweep(wanted.x(),wanted.y(),wanted.z()).inflate(2.001,3.001,2.001);
+        if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
+                ||shell.minY()<minY||shell.maxY()>=maxY)return false;
+        var at=StockLanding.onBlock(level,moved.position(),null);
+        int state=level.block(at).orElse(-1);
+        if(state!=0&&state!=SOURCE_WATER&&!inertEscapeCube(state))return false;
+        var plan=residentReadPlan();plan.load(at);return level.acceptResidentReads(plan);
     }
     private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
     private final class OrdinaryProjectileFluidReads implements calcite.game.FluidCurrents.Blocks{

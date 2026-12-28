@@ -556,16 +556,16 @@ public final class StockPlayInventoryOwner {
     boolean replaceCommandCopy(int slot,PlayerInventory.PickedStack<Stack> copy,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499||personalGrid(slot)))return false;
-        if(slot==99&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
+        if(!commandItemSlot(slot))return false;
+        if(slot>=99&&slot<=103&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
         // Unlike the physical inventory, the active carried stack is not a menu slot.
         // The Java cursor has no live bundle selection sidecar yet.
         if(slot==499&&(!pluginSlotsReady()||copy.index()>=0))return false;
         var next=copy.stack();
-        if(!commandStackFits(slot,next))return false;
+        if(!lootSlotAdmitted(slot,next))return false;
         int index=copy.index();
         if(!commandPickFits(next,index))return false;
-        Stack prior=slot==99?inventory.menuSlot(45):null;
+        Stack prior=slot>=99&&slot<=103?inventory.slot(slot,selected):null;
         // setPickedStack replaces the selected stack epoch even for a byte-identical copy.
         if(slot==499)cursor=next;
         else inventory.setPickedStack(commandMenuSlot(slot),copy);
@@ -577,43 +577,58 @@ public final class StockPlayInventoryOwner {
         return index<0||next!=null&&items.effective(next,Component.BUNDLE_CONTENTS) instanceof ScalarItemStacks.BundleValue bundle
                 &&index<bundle.contents().size();
     }
-    private static void checkCommandRange(int[] slots){
-        if(slots.length==0||slots.length>PlayerInventory.SLOTS)throw new IllegalArgumentException("invalid physical slot range");
-        long seen=0;
-        for(int slot:slots){
-            if(slot<0||slot>=PlayerInventory.SLOTS||(seen&(1L<<slot))!=0)
-                throw new IllegalArgumentException("invalid physical slot range");
-            seen|=1L<<slot;
-        }
+    private static boolean commandItemSlot(int slot){
+        return slot>=0&&slot<PlayerInventory.SLOTS||slot>=98&&slot<=103||slot==499||personalGrid(slot);
     }
-    /** Native provider cuts are already copied and resolved in source order. Set each chosen
-     * physical destination in turn (including equal and empty writes), broadcast once per owner.
-     */
+    private static void checkCommandRange(int[] slots){
+        if(slots.length==0||slots.length>PlayerInventory.SLOTS)throw new IllegalArgumentException("invalid owned slot range");
+        var seen=new java.util.HashSet<Integer>();
+        for(int slot:slots)
+            if(!commandItemSlot(slot)||!seen.add(slot))
+                throw new IllegalArgumentException("invalid owned slot range");
+    }
+    private Stack commandItemAt(int slot){
+        return slot==499?cursor:personalGrid(slot)?inventory.menuSlot(commandMenuSlot(slot)):inventory.slot(slot,selected);
+    }
+    private static long commandEquipmentChange(int slot,boolean changed){
+        return changed&&slot>=99&&slot<=103?1L<<(slot==99?40:36+slot-100):0;
+    }
+    /** Native provider cuts are copied before the destination is changed. Grid writes
+     * notify twice per admitted slot; hand/equipment writes broadcast once per player. */
     int replaceCommandCopies(int[] slots,List<PlayerInventory.PickedStack<Stack>> copies,Consumer<byte[]> output)throws ProtocolException{
         check();checkCommandRange(slots);
         if(slots.length!=copies.size())throw new IllegalArgumentException("provider cut length");
         if(!pluginSlotsReady())return 0;
-        int changed=0;
+        int changed=0;long hidden=0;boolean broadcast=false;
         for(int n=0;n<slots.length;n++){
             var copy=copies.get(n);var next=copy.stack();int slot=slots[n];
-            if(!commandStackFits(slot,next)||!commandPickFits(next,copy.index()))continue;
-            inventory.setPickedStack(commandMenuSlot(slot),copy);
+            if(!lootSlotAdmitted(slot,next)||!commandPickFits(next,copy.index())||slot==499&&copy.index()>=0)continue;
+            var prior=commandItemAt(slot);
+            if(slot==499)cursor=next;
+            else inventory.setPickedStack(commandMenuSlot(slot),copy);
+            if(personalGrid(slot))ingress.commandGridChanged(output);else broadcast=true;
+            hidden|=commandEquipmentChange(slot,!sameMenuStack(prior,next));
             changed++;
         }
-        if(changed>0)broadcastCommandInventory(output);
+        if(broadcast)syncPluginInventory(hidden,output);
         return changed;
     }
     int modifyCommandSlots(int[] slots,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)throws ProtocolException{
         check();checkCommandRange(slots);
         if(!pluginSlotsReady())return 0;
-        int changed=0;
+        int changed=0;long hidden=0;boolean broadcast=false;
         for(int slot:slots){
-            var next=modifier.apply(inventory.slot(slot,selected));
-            if(!commandStackFits(slot,next))continue;
-            inventory.setSlot(slot,selected,next);
+            if(personalGrid(slot)&&!personalGridReady())continue;
+            var prior=commandItemAt(slot);var next=modifier.apply(prior);
+            if(!lootSlotAdmitted(slot,next))continue;
+            if(slot==499)cursor=next;
+            else if(personalGrid(slot))inventory.setMenuSlot(commandMenuSlot(slot),next);
+            else inventory.setSlot(slot,selected,next);
+            if(personalGrid(slot))ingress.commandGridChanged(output);else broadcast=true;
+            hidden|=commandEquipmentChange(slot,!sameMenuStack(prior,next));
             changed++;
         }
-        if(changed>0)broadcastCommandInventory(output);
+        if(broadcast)syncPluginInventory(hidden,output);
         return changed;
     }
     private boolean commandStackFits(int slot,Stack next){
@@ -638,11 +653,11 @@ public final class StockPlayInventoryOwner {
     boolean modifyCommandSlot(int slot,java.util.function.UnaryOperator<Stack> modifier,Consumer<byte[]> output)
             throws ProtocolException {
         check();
-        if(!(slot>=0&&slot<PlayerInventory.SLOTS||slot==98||slot==99||slot==499||personalGrid(slot)))return false;
-        if((slot==499||slot==99)&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
+        if(!commandItemSlot(slot))return false;
+        if((slot==499||slot>=99&&slot<=103)&&!pluginSlotsReady()||personalGrid(slot)&&!personalGridReady())return false;
         var prior=slot==499?cursor:personalGrid(slot)?inventory.menuSlot(commandMenuSlot(slot)):inventory.slot(slot,selected);
         var next=modifier.apply(prior);
-        if(!commandStackFits(slot,next))return false;
+        if(!lootSlotAdmitted(slot,next))return false;
         if(slot==499)cursor=next;
         else if(personalGrid(slot))inventory.setMenuSlot(commandMenuSlot(slot),next);
         else inventory.setSlot(slot,selected,next);
@@ -656,7 +671,7 @@ public final class StockPlayInventoryOwner {
         return !tableOpen()&&menu.commandGridReady();
     }
     private void syncCommandSlot(int slot,Stack prior,Stack next,Consumer<byte[]> output)throws ProtocolException{
-        if(slot==99)syncPluginInventory(!sameMenuStack(prior,next)?1L<<40:0L,output);
+        if(slot>=99&&slot<=103)syncPluginInventory(commandEquipmentChange(slot,!sameMenuStack(prior,next)),output);
         else if(personalGrid(slot))ingress.commandGridChanged(output);
         else broadcastCommandInventory(output);
     }

@@ -336,11 +336,12 @@ public final class StockLootRecipeCommands {
                 targetHooks=loadedItemBlock(world,source.dimension(),blockTarget);
             }else return Optional.empty();
             String slotName=in.take();
-            int[] destinations=blockTarget==null?physicalRange(slotName):null;
+            int[] destinations=blockTarget==null?playerItemRange(slotName):null;
             if(blockTarget==null&&destinations==null){
+                if(slotName.equals("armor.*"))return reply(true,true,"commands.generic.failed");
                 int slot=slotName.equals("player.cursor")||slotName.equals("horse.chest")?499:
                         slotName.matches("player\\.crafting\\.[0-3]")?copySlot(slotName):slot(slotName);
-                if(!(slot>=0&&slot<36||slot==98||slot==99||slot==499||slot>=500&&slot<504))
+                if(!(slot>=0&&slot<36||slot>=98&&slot<=103||slot==499||slot>=500&&slot<504))
                     return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
                 destinations=new int[]{slot};
             }
@@ -392,12 +393,8 @@ public final class StockLootRecipeCommands {
                             copies.add(new calcite.game.PlayerInventory.PickedStack<>(stack,-1));
                         }
                     }else{
-                        int[] from=physicalRange(sourceSlotName);
-                        if(from==null)from=switch(sourceSlotName){
-                            case "player.crafting.*"->new int[]{500,501,502,503};
-                            case "weapon.*"->new int[]{98,99};
-                            default->new int[]{copySlot(sourceSlotName)};
-                        };
+                        int[] from=playerItemRange(sourceSlotName);
+                        if(from==null)from=new int[]{copySlot(sourceSlotName)};
                         for(var player:sources)for(int slot:from){
                             var read=access.readCommandCopy(player.id(),slot);
                             if(read.isEmpty())return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
@@ -639,6 +636,13 @@ public final class StockLootRecipeCommands {
         int[] slots=new int[end-start];
         for(int i=0;i<slots.length;i++)slots[i]=start+i;
         return slots;
+    }
+    private static int[] playerItemRange(String name){
+        return switch(name){
+            case "weapon.*"->new int[]{98,99};
+            case "player.crafting.*"->new int[]{500,501,502,503};
+            default->physicalRange(name);
+        };
     }
     private static int copySlot(String name){
         if(name.equals("contents"))return 0;

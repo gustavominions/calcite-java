@@ -195,8 +195,35 @@ public final class StockItemRangeCommandTest {
         assert owner.sent.isEmpty()&&owner.writes==9&&two.inventory().bundlePick(36)==1;
         owner.reset();
         assert owner.run("item fill entity Steve hotbar.* with stone",1,true).isEmpty();
-        reply(owner.run("item fill entity Steve weapon.* with stone"),"commands.generic.failed",null);
-        assert owner.writes==0&&owner.sent.isEmpty()&&owner.rng.bounds.isEmpty();
+        reply(owner.run("item fill entity Steve weapon.* with stone"),KNOWN,2);
+        assert owner.writes==2&&owner.rng.bounds.isEmpty();
+        assert one.inventory().slot(98,0).equals(item("stone",1));
+        assert one.inventory().slot(99,0).equals(item("stone",1));
+    }
+    private static void equipmentAndGrid(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var one=owner.one();var inv=one.inventory();owner.seed();
+        reply(owner.run("item replace entity Steve armor.head with stone"),KNOWN,1);
+        assert inv.slot(103,0).equals(item("stone",1));
+        reply(owner.run("item replace entity Steve armor.feet with stone"),"commands.item.target.failed.known_item",null);
+        assert inv.slot(100,0)==null;
+        reply(owner.run("item replace entity Steve armor.feet with iron_boots"),"commands.item.target.failed.known_item",null);
+        assert inv.slot(100,0)==null;
+        one.withMode(()->AuthoritativeMovement.Mode.SPECTATOR);
+        reply(owner.run("item replace entity Steve armor.feet with iron_boots"),KNOWN,1);
+        assert inv.slot(100,0).equals(item("iron_boots",1));
+        reply(owner.run("item replace entity Steve weapon.offhand from entity Steve armor.feet"),REPLACED,1);
+        assert inv.slot(99,0).equals(item("iron_boots",1));
+        reply(owner.run("item modify entity Steve weapon.* {type:set_count,count:1}"),"commands.item.entity.modify.success.single",2);
+        reply(owner.run("item override entity Steve weapon.* with air"),KNOWN,2);
+        assert inv.slot(98,0)==null&&inv.slot(99,0)==null;
+        reply(owner.run("item fill entity Steve player.crafting.* with stone"),KNOWN,4);
+        for(int i=1;i<=4;i++)assert inv.menuSlot(i).equals(item("stone",1));
+        reply(owner.run("item replace entity Steve hotbar.* from entity Steve player.crafting.*"),REPLACED,4);
+        for(int i=0;i<4;i++)assert inv.slot(i,0).equals(item("stone",1));
+        reply(owner.run("item override entity Steve player.crafting.* with air"),KNOWN,4);
+        for(int i=1;i<=4;i++)assert inv.menuSlot(i)==null;
+        reply(owner.run("item fill entity Steve armor.* with stone"),"commands.generic.failed",null);
+        assert inv.slot(103,0).equals(item("stone",1));
     }
     private static CommandTreePacket.Node child(CommandTreePacket.Tree tree,CommandTreePacket.Node parent,String name){
         return parent.children().stream().map(tree.nodes()::get)
@@ -222,7 +249,7 @@ public final class StockItemRangeCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        withProviders(loot);sourcedProviders(loot);selectedBundles(loot);tree();
+        withProviders(loot);sourcedProviders(loot);selectedBundles(loot);equipmentAndGrid(loot);tree();
         System.out.println("native plain player ranges: provider once/cycle/fallback/empty and restart per player; full source cuts and RNG, selected bundles, actual one-pass inventory frames and fill/override tree");
     }
 }

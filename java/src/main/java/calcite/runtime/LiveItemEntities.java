@@ -132,7 +132,7 @@ public final class LiveItemEntities {
         ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
-    public record NativeSnowballFluid(boolean wet,Vec3 velocity){}
+    public record NativeProjectileFluid(boolean wet,Vec3 velocity){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
     public record DryInside(Move move,LivingFall contact){}
@@ -258,8 +258,9 @@ public final class LiveItemEntities {
             snowballBlockHit(hit);
         }
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
-        default NativeSnowballFluid nativeSnowballFluid(UUID source,Vec3 at,Vec3 velocity,boolean wasWet,boolean first,
+        default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
+        default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
@@ -945,6 +946,7 @@ public final class LiveItemEntities {
         constructorReservations=Objects.requireNonNull(reservations);
         arrows.bindStationarySeeds(this::takeSelectedConstructor);
         snowballs.bindSavedSplashSeeds(this::takeSelectedConstructor);
+        fireworks.bindSavedSplashSeeds(this::takeSelectedConstructor);
         orbs.bindSavedBodySeeds(this::takeSelectedConstructor,this::isolatedSavedOrbEscape);
         mobs.bindSavedAmbientSeeds(this::takeSelectedConstructor);
     }

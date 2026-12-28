@@ -135,17 +135,17 @@ public final class PlayMotionBinding {
         return encodeTeleport(teleport);
     }
 
-    /** The trusted stock ground owner already proved its held destination.
+    /** The trusted stock neutral-space owner already proved its held destination.
      * Native perform_teleport keeps all client Relative bits, then settles
      * the non-gliding server Y and on-ground state. */
-    public Teleport localRelativeGround(Vec3 wireDelta){
+    public Teleport localRelativeHeld(Vec3 wireDelta){
         var before=controller.snapshot();
         double toY=before.position().y()+wireDelta.y();
-        if(!before.loaded()||before.awaitingTeleport()||!before.physics().onGround()
-                ||before.knownMovement().y()!=0||before.profile().body().gliding()||before.floatingTicks()!=0
-                ||!Double.isFinite(toY)||toY<-20_000_000||toY>=20_000_000||toY!=Math.floor(toY)
+        if(!before.loaded()||before.awaitingTeleport()||before.profile().body().noPhysics()
+                ||!before.profile().body().alive()||before.profile().body().gliding()||before.floating()||before.floatingTicks()!=0
+                ||!Double.isFinite(toY)||toY<-20_000_000||toY>=20_000_000
                 ||!Double.isFinite(wireDelta.x())||!Double.isFinite(wireDelta.z()))
-            throw new IllegalStateException("local relative ground owner unavailable");
+            throw new IllegalStateException("local relative held owner unavailable");
         var correction=controller.teleportRelative(wireDelta,new Angles(0F,0F),511);
         var p=controller.snapshot().physics();var v=p.velocity();
         controller.updatePhysics(new AuthoritativeMovement.Physics(p.position(),new Vec3(v.x(),v.y()*0.0,v.z()),

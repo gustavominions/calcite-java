@@ -1005,7 +1005,7 @@ public final class BoundedPlayTranscript {
                 ||!s.ticketLevel.ownsLocalRelativeStart(s.ticketEntity,now))return false;
         var prepared=StockLocalRelativeMove.prepare(now,by,placed.center(),s.ticketLevel,s.view::sent,border,peers);
         if(prepared.isEmpty())return false;
-        var correction=s.motion.localRelativeGround(prepared.orElseThrow());
+        var correction=s.motion.localRelativeHeld(prepared.orElseThrow());
         e.latest=s.motion.snapshot();
         if(!chunk(e.latest).equals(placed.center()))s.localRelativeAwaitingTicket=true;
         s.updateTicketedLocation(e.latest);
