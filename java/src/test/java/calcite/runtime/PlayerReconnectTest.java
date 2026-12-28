@@ -345,7 +345,9 @@ public final class PlayerReconnectTest {
             }).toList();
             var center=ChunkPos.containing(pos.position().x(),pos.position().z());
             var level=new PlayPreChunkJoin(joining,tail.self(),tail.border(),tail.time(),tail.spawn(),tail.weather(),tail.ticking(),tail.steps(),
-                    new PlayWorldPackets.ChunkCenter(center.x(),center.z()),tail.postEffects(),tail.inventory());
+                    new PlayWorldPackets.ChunkCenter(center.x(),center.z()),orbReplay==OrbReplay.NOT_READY?List.of(
+                            new PlayPreChunkJoin.ActiveEffect(1,0,140,true,false,true),
+                            new PlayPreChunkJoin.ActiveEffect(7,2,60,false,true,true)):List.of(),tail.postEffects(),tail.inventory());
             int radius=PlayerChunkView.negotiatedRadius(retained.clientInformation().viewDistance(),2,0);
             return new PlayRegistryResume.State(original.prefix(),original.recipes(),original.permissions(),original.commands(),
                     original.bookSettings(),original.book(),level,new PlayRegistryResume.View(
@@ -764,7 +766,11 @@ public final class PlayerReconnectTest {
 
                 PlayJoinBootstrap.PlayerPosition reteleport=null;
                 for(var name:RESUME_ORDER){
-                    if(name.equals("post_effects")&&orbReplay==OrbReplay.NOT_READY)readOrbPair(a,expectedOrb,4);
+                    if(name.equals("post_effects")&&orbReplay==OrbReplay.NOT_READY){
+                        readOrbPair(a,expectedOrb,4);
+                        eq(PlayMobEffectPackets.readUpdate(a.read()),new PlayMobEffectPackets.Update(a.entity,1,0,140,5));
+                        eq(PlayMobEffectPackets.readUpdate(a.read()),new PlayMobEffectPackets.Update(a.entity,7,2,60,6));
+                    }
                     byte[] body=a.read();
                     eq(PacketRegistry.name(PLAY,CLIENTBOUND,new PacketReader(body).varInt()),name);
                     switch(name){

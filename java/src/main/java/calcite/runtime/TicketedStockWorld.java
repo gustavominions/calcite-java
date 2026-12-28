@@ -389,6 +389,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();return timeline.time(registry,dimension);
     }
     public TicketedStockSimulation simulation() { check(); return simulation; }
+    @Override public void publishRegionCut(RegionLayout.Snapshot layout){check();level.publishRegionCut(layout,0);}
     @Override public RegionScheduler.Placement regionPlacement() {
         check();return level.regionPlacement(0);
     }
@@ -1025,6 +1026,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();var result=dimensions.get(Objects.requireNonNull(dimension));
             if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);
             return result;
+        }
+        @Override public void publishRegionCut(RegionLayout.Snapshot layout){
+            check();int dimension=0;
+            for(var world:dimensions.values())world.level.publishRegionCut(layout,dimension++);
         }
         @Override public RegionScheduler.Placement regionPlacement(){
             check();

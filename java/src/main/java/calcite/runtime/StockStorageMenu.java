@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Objects;
 
 /** A live view of ordinary block inventory slots. Saved block entities remain authoritative. */
-final class StockStorageMenu {
+final class StockStorageMenu extends StockMenuContents {
     enum Kind {
         CHEST(27,2,"chest"), DOUBLE_CHEST(54,5,"chestDouble"), BARREL(27,2,"barrel"),
         HOPPER(5,16,"hopper"), DISPENSER(9,6,"dispenser"), DROPPER(9,6,"dropper"),

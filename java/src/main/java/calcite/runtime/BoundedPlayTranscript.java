@@ -173,6 +173,9 @@ public final class BoundedPlayTranscript {
         private boolean scoreboardJoinBound;
         Session withScoreboardJoin(List<byte[]> packets)throws IOException{
             if(scoreboardJoinBound)throw new IllegalStateException("scoreboard join already bound");
+            scoreboardJoin=checkedBoardSnapshot(packets);scoreboardJoinBound=true;return this;
+        }
+        static List<byte[]> checkedBoardSnapshot(List<byte[]> packets)throws IOException{
             var teams=new java.util.HashSet<String>();
             var objectives=new java.util.HashSet<String>();
             var slots=new java.util.HashSet<calcite.wire.PlayScoreboardPackets.DisplaySlot>();
@@ -206,7 +209,7 @@ public final class BoundedPlayTranscript {
                 }
                 bounded.add(raw.clone());
             }
-            scoreboardJoin=List.copyOf(bounded);scoreboardJoinBound=true;return this;
+            return List.copyOf(bounded);
         }
         private List<byte[]> takeScoreboardJoin(){
             var ready=scoreboardJoin;scoreboardJoin=List.of();return ready;
@@ -585,6 +588,16 @@ public final class BoundedPlayTranscript {
             statistics.markAllDirty();
         }
 
+        private void resetStockRegistry(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot position)throws ProtocolException{
+            if(ticketLevel==null||ticketLevel!=next.level()||!ticketPlaced||!ticketLevel.owns(saved)||!position.profile().body().alive())
+                throw new ProtocolException("registry resume must retain the placed level and player");
+            var source=ticketLevel.view(); // same holder graph; only this listener's send quota and seen set reset
+            try{
+                var replacement=new PlayerChunkView(source,next.rate(),next.bytesPerTick());
+                replacement.track(new PlayerChunkView.View(chunk(position),next.radius()),true);
+                saved.close();saved=source;view=replacement;radius=next.radius();readBudget=next.requestsPerTick();
+            }catch(RuntimeException failure){source.close();throw failure;}
+        }
         private void reenter(PlayRegistryResume.View next,AuthoritativeMovement.Snapshot snapshot,SavedDistanceOwner.Member arrived){
             reenter(next,snapshot,arrived,false);
         }
@@ -951,12 +964,21 @@ public final class BoundedPlayTranscript {
     }
 
     /** Request the verifier-bound, one-shot reload on the active owner; arbitrary clients cannot initiate it. */
+    boolean registryInFlight(){var e=lease.get();return e!=null&&!e.finished&&!e.eof&&!e.closing&&(e.reloadRequested||e.reconfiguring);}
     public boolean requestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||
                 e.session.localEdit!=null||e.session.preparedOrdinaryOrb!=null||e.reload==null||
                 e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
+        if(e.session.ticketLevel!=null){
+            var s=e.session;var snapshot=s.motion.snapshot();
+            if(!(e.reload.world() instanceof PlayRegistryResume.TicketedWorld)||!e.reload.machine().preservesSavedVanilla(e.authenticated)
+                    ||!s.ticketPlaced||s.ticketEntity!=e.reload.entityId()||!s.ticketLevel.owns(s.saved)
+                    ||s.stockOwner==null||!s.stockOwner.scalarClosedInventory()||!snapshot.loaded()||snapshot.awaitingTeleport()
+                    ||!snapshot.profile().body().alive()||snapshot.profile().posture().changingDimension()||snapshot.profile().posture().riding()
+                    ||snapshot.profile().posture().sleeping()||e.chatSetup!=null||s.optionsSetup!=null)return false;
+        }
         if(e.session.distance!=null&&e.session.inventory!=null)return false; // Fixed saved inventory has no replacement-view proof.
         if(e.session.distance!=null&&!e.session.distance.mayResume(e.authenticated,e.reload,e.session.motion.snapshot()))return false;
         e.reloadRequested=true;return true;
@@ -1166,7 +1188,7 @@ public final class BoundedPlayTranscript {
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 if(e.session.ordinaryHelp!=null&&(!e.session.ordinaryHelp.matches(e.authenticated)||e.reload!=null||e.chatSetup!=null))
                     throw new ProtocolException("ordinary help requires the same authenticated prepared exchange");
-                if(e.session.savedRecipes!=null&&(!e.session.savedRecipes.matches(e.authenticated)||e.reload!=null))
+                if(e.session.savedRecipes!=null&&(!e.session.savedRecipes.matches(e.authenticated)||e.reload!=null&&!(e.reload.world() instanceof PlayRegistryResume.TicketedWorld&&e.session.savedRecipes.ticketed())))
                     throw new ProtocolException("saved recipes require the same stable authenticated exchange");
                 e.latest=e.session.initial;
                 if(e.session.preparedOrdinaryOrb!=null){
@@ -1594,11 +1616,12 @@ public final class BoundedPlayTranscript {
             var retained=s.motion.snapshot();
             var state=Objects.requireNonNull(plan.world().snapshot(resumed,retained));
             var next=s.distance==null?state.view():s.distance.resumeView(e.authenticated,plan,state,retained);
-            byte[] inventory=s.inventory==null?null:s.inventory.cleanRegistryContent();
+            byte[] inventory=s.stockOwner!=null?s.stockOwner.contentPacket():s.inventory==null?null:s.inventory.cleanRegistryContent();
             byte[] teleport=s.motion.resynchronizeRegistry();
             e.latest=s.motion.snapshot();
             var output=plan.packets(resumed,state,e.latest,teleport,inventory);
-            s.reenter(next,e.latest,s.distance);
+            if(plan.world() instanceof PlayRegistryResume.TicketedWorld)s.resetStockRegistry(next,e.latest);
+            else s.reenter(next,e.latest,s.distance);
             var pairs=s.orb==null?List.<byte[]>of():s.orb.resume(e.latest,s.view);
             e.emit(output.withPairings(pairs));
             e.authenticated=resumed;e.chatVisibility=resumed.clientInformation().chatVisibility();

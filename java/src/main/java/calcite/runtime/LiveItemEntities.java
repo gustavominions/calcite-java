@@ -859,7 +859,13 @@ public final class LiveItemEntities {
             if(fireworks.load(row,pos))continue;
             if(snowballs.load(row,pos))continue;
             if(arrows.load(row,pos,snapshot.entities().size()==1))continue;
-            if(mobs.load(row,pos))continue;
+            boolean slimeCut=false;
+            if(row.children().get("id") instanceof StringTag kind&&StockSavedSlime.ID.equals(kind.value())
+                    &&snapshot.entities().size()==1&&nativeSavedRootSource()){
+                var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+                slimeCut=uuid!=null&&opaqueStockIdentityAvailable(uuid,pos);
+            }
+            if(mobs.load(row,pos,slimeCut))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) {
                 column.untouched.add(row);
@@ -2578,6 +2584,19 @@ public final class LiveItemEntities {
             }
         }
         return count;
+    }
+    boolean isolatedSavedSlime(Aabb body){
+        return simpleCarryResidents(body,SavedBodyMotion.REST)&&items.isEmpty()&&mobs.fireballViews().isEmpty()
+                &&orbs.views().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
+    }
+    void returnSavedSlime(ChunkPos at,CompoundTag row){
+        check();var column=Objects.requireNonNull(columns.get(at));
+        column.untouched.add(row);dirty.add(at);
+        var kept=KeptStockSpawnCount.read(at,row);
+        if(kept!=null){
+            var rows=new ArrayList<>(column.keptLocal);rows.add(kept);
+            column.keptLocal=List.copyOf(rows);keptLocalColumns.add(at);
+        }
     }
     private boolean isolatedSavedOrbEscape(calcite.game.ExperienceOrb orb){
         return !orb.onGround()&&simpleCarryResidents(orb.box(),new Vec3(0,0,0))&&items.isEmpty()

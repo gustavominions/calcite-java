@@ -412,6 +412,9 @@ public final class PreparedCohortService {
         default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
             return new PlacementDecision(event.state(),event.cancelled());
         }
+        /** Local ticketed host only. The returned one-use menu names this exact peer entry. */
+        default boolean offersLocalStockMenus(){return false;}
+        default Optional<LocalStockMenu> localStockMenu(long tick,Player player){return Optional.empty();}
         default boolean listensForInventoryClick(){return false;}
         default boolean inventoryClick(InventoryClick event)throws IOException{return event.cancelled();}
         default BreakDecision blockBreak(BlockBreak event)throws IOException {
@@ -423,6 +426,9 @@ public final class PreparedCohortService {
         default boolean allowBreedingSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         /** Trusted local Java only: an already admitted same-realm peer
          * may request one ordinary bounded relative displacement. */
+        /** Explicit local host experiment: same verified registry, one refresh at a time, no signed chat or custom pack. */
+        default boolean enablesSameStockRegistryRefresh(){return false;}
+        default boolean requestsSameStockRegistryRefresh(long tick,Player current){return false;}
         default boolean listensForStockRelativeMoves(){return false;}
         default Optional<calcite.game.Vec3> stockRelativeMove(long tick,Player player){return Optional.empty();}
         /** Opt-in for trusted local Java hosts only. The current verified peer
@@ -499,6 +505,8 @@ public final class PreparedCohortService {
         TicketedStockLevel level();
         /** Ticket-owner placement captured after the server's player turns. */
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
+        /** Fresh topology after a completed placement cut, for detached reads only. */
+        default void publishRegionCut(RegionLayout.Snapshot layout){}
         /** Current saved-world game time, or -1 when the owner has no clock publication. */
         default long gameTime() { return -1; }
         /** An actual level's game_time; an absent owner is distinct from any signed saved time. */
@@ -697,6 +705,25 @@ public final class PreparedCohortService {
         final LinkedHashMap<Long,Slot> slots=new LinkedHashMap<>();
         boolean stopping;
         long next;
+        private PreparedWorldPlay registryRefresh;
+        // The first bounded route refreshes the sole admitted peer. A connection accepted
+        // after this cut may finish LOGIN, but queues its initial CONFIG until the peer is done.
+        synchronized boolean refreshSole(PreparedWorldPlay owner,Player receipt){
+            if(stopping||registryRefresh!=null||slots.size()!=1||slots.values().iterator().next().owner!=owner)return false;
+            if(!owner.refreshStockRegistry(receipt))return false;
+            registryRefresh=owner;return true;
+        }
+        synchronized void settleRegistry(){
+            if(registryRefresh!=null&&!registryRefresh.refreshingStockRegistry()){registryRefresh=null;notifyAll();}
+        }
+        synchronized void awaitRegistry()throws IOException{
+            try{
+                while(registryRefresh!=null&&!stopping)wait();
+                if(stopping)throw new IOException("cohort stopped before registry admission");
+            }catch(InterruptedException interrupted){
+                Thread.currentThread().interrupt();throw new java.io.InterruptedIOException("registry admission interrupted");
+            }
+        }
         synchronized Slot add(PreparedCohortListener.Connection connection){
             if(stopping)return null;
             var slot=new Slot(++next,connection);
@@ -709,7 +736,7 @@ public final class PreparedCohortService {
         }
         synchronized List<Slot> snapshot(){return List.copyOf(slots.values());}
         synchronized void remove(Slot slot){slots.remove(slot.sequence);}
-        synchronized List<Slot> stop(){stopping=true;return snapshot();}
+        synchronized List<Slot> stop(){stopping=true;registryRefresh=null;notifyAll();return snapshot();}
         synchronized boolean stopping(){return stopping;}
     }
 
@@ -840,6 +867,8 @@ public final class PreparedCohortService {
             }
             var registries=world.registry(baseRegistries);
             var config=Objects.requireNonNull(afterTick.networkConfiguration(world.configuration(registries,policy.brand())));
+            boolean sameStockRefresh=afterTick.enablesSameStockRegistryRefresh()&&worldFactory!=null&&tape==null&&chat==null
+                    &&listener.boundAddress().getAddress().isLoopbackAddress()&&config.supportsSameStockReload()&&!world.dataPacks().hasWorldChanges();
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),
                     System::currentTimeMillis,tracking::knowsTab,message->{
                         var present=new ArrayList<Player>();
@@ -878,6 +907,7 @@ public final class PreparedCohortService {
                         try{
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
+                            if(sameStockRefresh)session.beforeVerifiedConfiguration(profile->gates.awaitRegistry());
                             session.observeConfigurationDebugTurns(configurationEvents::add);
                             if(afterTick.hasConfigurationChannels()||afterTick.hasPlayChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
                                 public List<String> channelNames()throws IOException{
@@ -908,6 +938,8 @@ public final class PreparedCohortService {
                                 if(worldFactory!=null)storageResult(ticketed);
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ids,packets);
+                                if(sameStockRefresh)owner.bindSameStockRegistry(config,()->afterTick.operatorLevel(owner.peerId()),
+                                        ()->afterTick.allowPlayer(owner.peerId()),policy.rate()::snapshot);
                                 owner.withSelectorEntryClock(selectorEntries::incrementAndGet);
                                 owner.withScoreboardJoin(afterTick::scoreboardJoinState);
                                 var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
@@ -1545,6 +1577,9 @@ public final class PreparedCohortService {
                         sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);
                     }
                 }
+                public void published(calcite.world.SavedWorldStart unused,RegionLayout.Snapshot layout){
+                    if(worldFactory!=null&&tape==null)ticketed.getNow(null).publishRegionCut(layout);
+                }
                 public RegionScheduler.Placement barrier(calcite.world.SavedWorldStart unused)throws IOException {
                     var live=new ArrayList<PreparedWorldPlay>();
                     var passiveScores=passiveBoard.get();
@@ -1676,6 +1711,19 @@ public final class PreparedCohortService {
                             var receipt=selectorPlayer(state.orElseThrow(),owner);
                             afterTick.stockRelativeMove(number,receipt).ifPresent(by->owner.localStockRelativeMove(receipt,by));
                         }
+                    if(worldFactory!=null&&tape==null&&afterTick.offersLocalStockMenus())
+                        for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){
+                            var state=owner.peerState();if(state.isEmpty())continue;
+                            var receipt=selectorPlayer(state.orElseThrow(),owner);
+                            var offer=afterTick.localStockMenu(number,receipt);
+                            if(offer.isPresent())owner.openLocalStockMenu(receipt,offer.get(),()->afterTick.allowPlayer(owner.peerId()));
+                        }
+                    if(sameStockRefresh)gates.settleRegistry();
+                    if(sameStockRefresh)for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){
+                        var state=owner.peerState();if(state.isEmpty())continue;
+                        var current=selectorPlayer(state.orElseThrow(),owner);
+                        if(afterTick.requestsSameStockRegistryRefresh(number,current)&&gates.refreshSole(owner,current))break;
+                    }
                     tracking.update(live);
                     if(worldFactory!=null) {
                         boolean enabled;

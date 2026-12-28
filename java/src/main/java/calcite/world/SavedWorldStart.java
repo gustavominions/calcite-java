@@ -1101,6 +1101,36 @@ public final class SavedWorldStart implements AutoCloseable {
                 realm.bounds());
     }
 
+    /** Internal cold preparation of an existing, explicitly named plugin realm. Never registers it,
+     * grants access, starts a worker, creates a directory or changes the session's saved settings. */
+    synchronized ManagedAnvilRealm prepareManagedRealm(String owner,String dimension,
+            CompoundTag request,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures structures)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+            throw new IOException("managed realm preparation requires an idle stock save");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))
+            throw new IOException("managed world collides with a published dimension");
+        String prefix=dimensionPath(dimension);
+        var folder=directory(prefix,true);
+        var metadata=ManagedAnvilRealm.verify(root,folder,request);
+        var type=text(metadata.children().get("dimension_type"));
+        var base=realms.stream().filter(r->r.name().equals(type)&&r.type().equals(type)).findFirst()
+                .orElseThrow(()->new IOException("no verified stock dimension type "+type));
+        var global=directory("data/minecraft",true);
+        var gen=readData(global.resolve("world_gen_settings.dat"),true,"world_gen_settings");
+        boolean generates=flag(gen.children().getOrDefault("generate_structures",gen.children().get("generate_features")),true);
+        var generator=ManagedAnvilRealm.generation(dimension,metadata,base.bounds(),generates,surfaces,carvers,facts,structures);
+        var borderPath=directory(prefix+"/data/minecraft",false).resolve("world_border.dat");
+        var border=readData(borderPath,false,"world_border");
+        var local=border.children().get("calcite:world_settings");
+        if(local!=null&&!(local instanceof CompoundTag))throw new IOException("invalid managed realm settings");
+        var settings=local==null?new CompoundTag(Map.of()):(CompoundTag)local;
+        return ManagedAnvilRealm.load(generator,base,settings,stockClockStart(),stockWeatherStart(),stockGameRules());
+    }
+
     /** Run once before any stock world, clock owner, or player is installed. */
     public synchronized void initializeStockSpawn(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             StockWorldGeneration.Structures structures,SavedChunkTicks ticks)throws IOException {

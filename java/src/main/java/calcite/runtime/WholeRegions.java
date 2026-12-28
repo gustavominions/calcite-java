@@ -13,6 +13,7 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         void global(C live,long now) throws IOException;
         void world(C live,long now) throws IOException;
         RegionScheduler.Placement barrier(C live) throws IOException;
+        default void published(C live,RegionLayout.Snapshot placement) {}
         default void finish(C live,long now) throws IOException {}
     }
 
@@ -143,6 +144,7 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         }
         if(playerCount!=players.size()||ticketCount!=tickets.size())
             throw new IllegalStateException("region placement was not fully assigned");
+        work.published(live,snapshot);
         view=new View(snapshot,players,tickets);
     }
     @Override public void finish(long now){unchecked(()->{runFinish(now);return null;});}

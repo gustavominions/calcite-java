@@ -52,6 +52,17 @@ public final class StockWorldInitializer {
 
     private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
                                VerifiedVanillaBundle bundle)throws IOException{
+        create(destination, assets, seed, flatWorld, bonusChest, bundle, settings(seed,flatWorld,bonusChest));
+    }
+
+    public static void createFromProperties(Path destination,Path assets,calcite.config.OrderedProperties properties,
+            boolean bonusChest,VerifiedVanillaBundle bundle)throws IOException{
+        var spec=StockCreationProperties.decode(properties,bonusChest,assets,bundle);
+        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings());
+    }
+
+    private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
+                               VerifiedVanillaBundle bundle,CompoundTag settings)throws IOException{
         Path target = destination.toAbsolutePath().normalize();
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
@@ -62,9 +73,8 @@ public final class StockWorldInitializer {
         var surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         var carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         Path facts = assets.resolve("features.gz");
-        CompoundTag settings = settings(seed, flatWorld, bonusChest);
         StockWorldGeneration.Structures structures = null;
-        if (!flatWorld) {
+        if (((ByteTag)settings.children().get("generate_structures")).value()!=0) {
             if(bundle==null)bundle=VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar"));
             structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"), bundle),
                     JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
@@ -222,11 +232,15 @@ public final class StockWorldInitializer {
     }
 
     static CompoundTag settings(long seed, boolean flatWorld, boolean bonusChest) {
+        return settings(seed,flatWorld,bonusChest,!flatWorld,null);
+    }
+
+    static CompoundTag settings(long seed,boolean flatWorld,boolean bonusChest,boolean structures,CompoundTag customFlat){
         var layers = new ArrayList<Tag>();
         layers.add(layer(1, "minecraft:bedrock"));
         layers.add(layer(2, "minecraft:dirt"));
         layers.add(layer(1, "minecraft:grass_block"));
-        var flat = compound(entry("type", name("minecraft:flat")), entry("settings", compound(
+        var flat = compound(entry("type", name("minecraft:flat")), entry("settings", customFlat!=null?customFlat:compound(
                 entry("layers", new ListTag(10, layers)), entry("biome", name("minecraft:plains")),
                 entry("features", OFF), entry("lakes", OFF))));
         var nether = noise("minecraft:nether", compound(entry("type", name("minecraft:multi_noise")),
@@ -234,7 +248,7 @@ public final class StockWorldInitializer {
         var end = noise("minecraft:end", compound(entry("type", name(END))));
         var normal = noise(OVERWORLD, compound(entry("type", name("minecraft:multi_noise")), entry("preset", name(OVERWORLD))));
         var dimensions = compound(entry(OVERWORLD, stem(OVERWORLD, flatWorld ? flat : normal)), entry(NETHER, stem(NETHER, nether)), entry(END, stem(END, end)));
-        return compound(entry("seed", new LongTag(seed)), entry("generate_structures", new ByteTag((byte)(flatWorld ? 0 : 1))),
+        return compound(entry("seed", new LongTag(seed)), entry("generate_structures", new ByteTag((byte)(structures ? 1 : 0))),
                 entry("bonus_chest", new ByteTag((byte)(bonusChest ? 1 : 0))), entry("dimensions", dimensions));
     }
 

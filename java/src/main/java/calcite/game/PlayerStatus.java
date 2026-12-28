@@ -219,6 +219,9 @@ public final class PlayerStatus {
         return 0F;
     }
 
+    /** Registry reentry creates a new Play listener, not a new player or a new XP balance. */
+    public void invalidateRegistryListener(){sentXp=-1;sentHealth=-1F;sentFood=-1;}
+
     /** Saturation magnitude changes are silent unless they cross zero or another value changes. */
     public Optional<Health> pollHealth(boolean force) {
         boolean zero = saturation == 0F;

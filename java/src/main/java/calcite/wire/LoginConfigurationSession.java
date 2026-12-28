@@ -101,6 +101,9 @@ public final class LoginConfigurationSession {
     private ConfigurationChannelObserver channelObserver;
     public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
     private ConfigurationStartObserver startObserver;
+    private ConfigurationStartObserver beforeConfiguration;
+    /** Direct service may hold a verified LOGIN acknowledgement while an existing listener is configuring. */
+    public void beforeVerifiedConfiguration(ConfigurationStartObserver wait){beforeConfiguration=Objects.requireNonNull(wait);}
     public void observeConfigurationStart(ConfigurationStartObserver observer){startObserver=Objects.requireNonNull(observer);}
     private ResourcePackObserver resourcePackObserver = reply -> {};
 
@@ -366,6 +369,8 @@ public final class LoginConfigurationSession {
         }
 
         private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
+        public boolean supportsSameStockReload(){return checkedVanilla!=null&&!biomeIdsBound&&!blockTagsBound&&damageIds==null
+                &&dimensionIds==null&&resourcePack==null&&conduct.isEmpty();}
         public boolean resourcePackRequired(){return resourcePackRequired;}
 
         private static List<byte[]> opening(String brand, List<String> features, byte[] packOffer,
@@ -580,6 +585,12 @@ public final class LoginConfigurationSession {
         public AuthenticatedPlayChat bindChat(List<PublicKey> trustedCertificateKeys) {
             return channel.bindChat(trustedCertificateKeys);
         }
+        /** Only an unprojected stock configuration may be replayed, unchanged, for this admission. */
+        public RegistryReconfiguration bindSameStockRegistry(Configuration original){
+            if(channel.secureChat||original!=channel.stockConfiguration||original==null||!original.supportsSameStockReload())
+                throw new IllegalStateException("not the admitted unmodified vanilla registry");
+            return channel.bindRegistryReload(original);
+        }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }
         public void sendShared(SharedPlayPackets bodies) throws IOException { channel.sendShared(bodies); }
@@ -664,6 +675,7 @@ public final class LoginConfigurationSession {
             }
         }
         private volatile RegistryPhase registryPhase;
+        private Configuration stockConfiguration;
         private ScopedPlayChannel(Channel channel,Result authenticated,boolean secureChat,boolean verifiedVanilla,boolean resourcePackRequired,PlayIds ids) {
             this.channel=channel;this.authenticated=authenticated;this.secureChat=secureChat;this.pinned=verifiedVanilla;
             registryPhase=ids==null?null:new RegistryPhase(null,ids,null);
@@ -740,6 +752,7 @@ public final class LoginConfigurationSession {
     }
 
     static final class PreparedScope implements AutoCloseable {
+        private Configuration admittedConfiguration;
         private final SpawnPreparation preparation;
         private PreparedSpawn spawn;
         private Thread worker;
@@ -808,6 +821,7 @@ public final class LoginConfigurationSession {
             for (byte[] packet : bodies) channel.send(packet);
             if (play!=null||stopReading!=null) {
                 var scoped = new ScopedPlayChannel(channel,result,secureChat,pinned,resourcePackRequired,ids);
+                scoped.stockConfiguration=admittedConfiguration;
                 try {
                     if (stopReading!=null) {
                         stopReading.beginPlay();
@@ -880,6 +894,8 @@ public final class LoginConfigurationSession {
         LoginPackets.readLoginAcknowledged(channel.receive());
         if (compressionThreshold != TcpFrameCodec.DISABLED) channel.compress(compressionThreshold);
         try (var prepared = new PreparedScope(preparation)) {
+            if(beforeConfiguration!=null)beforeConfiguration.started(profile);
+            prepared.admittedConfiguration=configuration;
             Result result = configure(channel, profile, prepared, address);
             prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,configuration.checkedVanilla!=null,
                     configuration.resourcePackRequired(),configuration.playIds());

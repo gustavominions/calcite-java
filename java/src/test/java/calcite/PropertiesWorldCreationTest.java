@@ -1,0 +1,111 @@
+package calcite;
+
+import calcite.test.StandaloneSkip;
+import calcite.world.SavedWorldStart;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.util.zip.GZIPInputStream;
+import java.io.File;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/** CAL-3119: exercise the real OnlineServer entry point before and after a
+ * refused socket bind. Creation is explicit and the fixture owns a fresh
+ * temporary world. No public listener or authentication bypass. */
+public final class PropertiesWorldCreationTest {
+    private static void check(boolean value,String detail){
+        if(!value)throw new AssertionError(detail);
+    }
+    private record Result(int status,String log){}
+    private static Result start(Path root,Path world,Path assets,int port,String label)throws Exception{
+        String executable=System.getProperty("os.name").startsWith("Windows")?"java.exe":"java";
+        String classpath=String.join(File.pathSeparator,Arrays.stream(System.getProperty("java.class.path")
+                .split(Pattern.quote(File.pathSeparator))).map(x->Path.of(x).toAbsolutePath().toString()).toList());
+        var args=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",executable).toString(),
+                "-XX:-UsePerfData","-Xmx650m","-XX:ActiveProcessorCount=2","-ea","-cp",classpath,
+                "calcite.ServerMain","--play","--world",world.toString(),"--assets",assets.toString(),
+                "--host","127.0.0.1","--port",Integer.toString(port),"--players","2","--ticks","5"));
+        args.add("--create-from-properties");
+        Path log=root.resolve(label+".log");
+        var child=new ProcessBuilder(args).directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            if(!child.waitFor(100,TimeUnit.SECONDS))throw new AssertionError(label+" did not stop: "+Files.readString(log));
+            return new Result(child.exitValue(),Files.readString(log));
+        } finally {
+            if(child.isAlive()){child.destroyForcibly();child.waitFor(10,TimeUnit.SECONDS);}
+        }
+    }
+
+    private static void properties(Path root,String seed,String material,boolean structures)throws Exception {
+        Files.writeString(root.resolve("server.properties"),"level-seed="+seed+"\nlevel-type=minecraft\\:flat\ngenerate-structures="+structures
+                +"\ngenerator-settings={\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1},{\"block\":\"minecraft:"+material
+                +"\",\"height\":2}],\"biome\":\"minecraft:desert\"}\n");
+    }
+    private static void blocks(Path w,String middle)throws Exception {
+        var at=new calcite.world.ChunkPos(0,0);
+        try(var region=calcite.world.AnvilRegionFile.openReadOnly(w.resolve("dimensions/minecraft/overworld/region"),0,0)){
+            var doc=calcite.world.ChunkNbtDocument.read(region.read(at).orElseThrow());
+            var states=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();
+            var block=doc.section(-4).orElseThrow().palette(calcite.world.RuntimePalette.Kind.BLOCK_STATES,states).orElseThrow();
+            for(int z=0;z<16;z++)for(int x=0;x<16;x++)for(int y=0;y<4;y++){
+                var name=y==0?"bedrock":y<3?middle:"air";
+                int value=states.decode(new calcite.wire.NbtCodec.StringTag("minecraft:"+name));
+                check(value==block.get(x,y,z),"unexpected physical block: "+x+","+y+","+z);
+            }
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        var supplied=System.getenv("CALCITE_TEST_FULL_ASSETS");
+        if(supplied==null){StandaloneSkip.missing("CALCITE_TEST_FULL_ASSETS");return;}
+        Path assets=Path.of(supplied).toAbsolutePath(),root=Files.createTempDirectory("properties-world");
+        Path world=root.resolve("world"),settings=world.resolve("data/minecraft/world_gen_settings.dat");
+        try(var occupied=new ServerSocket()){
+            occupied.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0));
+            int port=occupied.getLocalPort();
+            properties(root,"1234","gold_block",false);
+            var props=root.resolve("server.properties");
+            Files.writeString(props,Files.readString(props).replace("\"layers\":","\"structure_overrides\":[\"villages\"],\"layers\":"));
+            var first=start(root,world,assets,port,"first");
+            check(first.status()!=0&&first.log().contains("BindException"),first.log());
+            byte[] original=Files.readAllBytes(settings);
+            try(var packed=new GZIPInputStream(Files.newInputStream(settings))){
+                Tag value=NbtCodec.readNamed(packed.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
+                for(String key:List.of("data","dimensions","minecraft:overworld","generator","settings"))
+                    value=((CompoundTag)value).children().get(key);
+                var flat=((CompoundTag)value).children();
+                check(new StringTag("minecraft:villages").equals(flat.get("structure_overrides"))
+                        &&new StringTag("minecraft:desert").equals(flat.get("biome")),"noncanonical flat registry holders");
+            }
+            try(var saved=SavedWorldStart.open(world)){check(saved.commandSeed()==1234L,"wrong cold seed");}
+            blocks(world,"gold_block");
+            properties(root,"99","stone",false);
+            var retry=start(root,world,assets,0,"second");
+            check(retry.status()==0&&retry.log().contains("Stopped after 5 ticks"),retry.log());
+            check(Arrays.equals(original,Files.readAllBytes(settings)),"existing world settings changed");
+            blocks(world,"gold_block");
+            // The settings-only cut is the sole prior file a new creator can replace.
+            var target=root.resolve("partial");var marker=target.resolve("data/minecraft/world_gen_settings.dat");
+            Files.createDirectories(marker.getParent());Files.write(marker,original);
+            properties(root,"text-seed","stone",true);
+            var cut=start(root,target,assets,port,"cut");
+            check(cut.status()!=0&&cut.log().contains("BindException"),cut.log());
+            try(var saved=SavedWorldStart.openForStockStartup(target,null,null,0)){
+                check(saved.commandSeed()=="text-seed".hashCode(),"wrong properties-only replacement seed");
+            }
+            check(!Arrays.equals(Files.readAllBytes(marker),original),"unchanged replacement generator");
+            properties(root,"99","no_such_block",false);
+            var bad=root.resolve("bad");var refused=start(root,bad,assets,port,"refusal");
+            check(refused.status()!=0&&refused.log().contains("invalid flat generator-settings")&&!Files.exists(bad),refused.log());
+        }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
+        System.out.println("ok");
+    }
+}

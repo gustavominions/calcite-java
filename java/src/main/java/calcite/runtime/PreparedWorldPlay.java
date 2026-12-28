@@ -599,7 +599,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(vitals.health()<=0&&!deathSettled)finishDeath(false);
                         releaseDeathHold();
                         if(ticketWorld!=null&&entry!=null)ticketWorld.flushItemTransfers(currentDimension(entry.join().dimension()));
-                        stockInventory.drained(lease, source, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
+                        // Registry reentry changes connection settings, not the verifier receipt or player-save lease.
+                        var saveOwner=sameStockRegistry==null?source:finalized.get().result();
+                        stockInventory.drained(lease, saveOwner, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
                     }
                     else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
@@ -831,6 +833,59 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     @FunctionalInterface interface ScoreboardJoinSource {List<byte[]> snapshot()throws IOException;}
     private ScoreboardJoinSource scoreboardJoin;
+    private LoginConfigurationSession.Configuration sameStockRegistry;
+    private IntSupplier stockPermission;
+    private java.util.function.Supplier<TickRate.Snapshot> stockRate;
+    private BooleanSupplier registryPeerAllowed;
+    boolean refreshingStockRegistry(){return play.registryInFlight();}
+    void bindSameStockRegistry(LoginConfigurationSession.Configuration config,IntSupplier permission,BooleanSupplier allowed,java.util.function.Supplier<TickRate.Snapshot> rate){
+        if(peerUsed.get()||sameStockRegistry!=null||!config.supportsSameStockReload())throw new IllegalStateException("invalid stock registry binding");
+        sameStockRegistry=config;stockPermission=Objects.requireNonNull(permission);registryPeerAllowed=Objects.requireNonNull(allowed);stockRate=Objects.requireNonNull(rate);
+    }
+    boolean refreshStockRegistry(PreparedCohortService.Player receipt){
+        bindOwner();
+        if(sameStockRegistry==null||entry==null||ticketBootstrap==null||stockInventory==null||vitals==null||
+                changedPreviousMode!=null||!peerId().equals(receipt.id())||entry.join().entityId()!=receipt.entity()
+                ||!currentDimension(entry.join().dimension()).equals(entry.join().dimension())||!entry.motion().snapshot().equals(receipt.motion())
+                ||vitals.health()<=0||sleepingBed!=null||deathSettled||stockViewAudit!=null)return false;
+        return play.requestRegistryReload();
+    }
+    private PlayRegistryResume.TicketedWorld stockRegistryWorld(){
+        return new PlayRegistryResume.TicketedWorld(){
+            public List<calcite.wire.PlayAttributePackets.Attribute> attributes(){
+                return vitals.presentation(entry.motion().snapshot()).attributes();
+            }
+            public List<byte[]> scoreboard()throws IOException{return scoreboardJoin==null?List.of():scoreboardJoin.snapshot();}
+            public PlayRegistryResume.State snapshot(Result current,AuthoritativeMovement.Snapshot motion)throws IOException{
+                if(!registryPeerAllowed.getAsBoolean()||!current.profile().equals(admitted.profile())||!entry.motion().snapshot().equals(motion))
+                    throw new ProtocolException("different admitted registry player");
+                var boot=ticketBootstrap;var old=boot.prefix();var dim=entry.join().dimension();
+                var login=StockGameRuleCommands.currentLogin(old.login(),ticketWorld.stockGameRules());
+                var prefix=new PlayJoinPackets.Prefix(login,ticketWorld.difficulty(dim).orElse(old.difficulty()),pluginAbilityState,stockInventory.selected());
+                var tail=entry.tail();var center=calcite.world.ChunkPos.containing(motion.position().x(),motion.position().z());
+                var liveTime=ticketWorld.time(ticketRegistries,dim,world.time(ticketRegistries));
+                var ticking=stockRate.get();
+                var level=new PlayPreChunkJoin(List.of(),tabEntry(current.latencyMillis()).withHat((current.clientInformation().modelCustomisation()&64)!=0),
+                        world.border(dim),liveTime,world.worldSpawn(),ticketWorld.weatherLevels(dim).map(PreparedJoinPresentation::joiningWeather).orElse(tail.weather()),
+                        new PlayLevelInfoPackets.TickingState(ticking.rate(),ticking.frozen()),ticking.stepsRemaining(),new PlayWorldPackets.ChunkCenter(center.x(),center.z()),vitals.effects().initialEffects(),tail.postEffects(),tail.inventory());
+                clientAppearance=current.clientInformation();
+                var recipes=savedRecipeBook==null?new PreparedJoinPresentation.Recipes(boot.recipes(),boot.bookSettings(),boot.book()):savedRecipeBook.packets(boot.recipes());
+                if(itemTracker!=null)itemTracker.reset();if(fixedFrameTracker!=null)fixedFrameTracker.reset();if(orbTracker!=null)orbTracker.reset();
+                if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(arrowTracker!=null)arrowTracker.reset();
+                if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
+                int permission=stockPermission.getAsInt();
+                if(permission<0||permission>4)throw new ProtocolException("invalid current player permission");
+                var status=vitals.status();
+                var actor=new PreparedCohortService.Player(current.profile().id(),current.profile().name(),entry.join().entityId(),dim,
+                        motion,status.experience().level(),status.food(),status.saturation(),stockInventory.selected(),vitals.health(),cohortConnection);
+                var base=calcite.command.StockCommandTree.player(permission);
+                var commands=commandTree==null?base:commandTree.apply(actor,base);
+                status.invalidateRegistryListener();
+                return new PlayRegistryResume.State(prefix,recipes.update(),new PlayJoinBootstrap.EntityEvent(entry.join().entityId(),(byte)(24+permission)),commands,recipes.settings(),recipes.book(),level,
+                        PlayRegistryResume.View.ticketed(ticketLevel,VIEW_RADIUS));
+            }
+        };
+    }
     void withScoreboardJoin(ScoreboardJoinSource source){
         if(peerUsed.get()||scoreboardJoin!=null)throw new IllegalStateException("scoreboard join source already bound");
         scoreboardJoin=Objects.requireNonNull(source);
@@ -1078,7 +1133,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     @Override public boolean resourcePackRequired(){return peer.resourcePackRequired();}
                     @Override public LoginConfigurationSession.ModListReceiver modList(){return peer.modList();}
                 };
-                if(cohortChatAudience!=null) {
+                if(sameStockRegistry!=null) {
+                    var machine=peer.bindSameStockRegistry(sameStockRegistry);
+                    play.run(peer.finish().result(),channel,new PlayRegistryResume(machine,entry.join().entityId(),stockRegistryWorld()));
+                } else if(cohortChatAudience!=null) {
                     var chat=peer.bindChat(cohortChatKeys);
                     play.runWithSignedChat(peer.finish().result(),channel,chat,cohortChatAudience);
                 } else if (input == VerifiedInput.CLIENT_OPTIONS && dryWalking && peer.finish().result().forwardedAddress().isEmpty())
@@ -2929,6 +2987,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         ||receipt.dimension().equals("minecraft:the_end"))
                 ||receipt.selectorEntered()<=0||receipt.selectorEntered()!=selectorEntryOrder())return false;
         return play.localStockRelativeMove(by,world.liveBorder(receipt.dimension()).bounds(),clearOfPlayers);
+    }
+    boolean openLocalStockMenu(PreparedCohortService.Player receipt,LocalStockMenu view,
+            java.util.function.BooleanSupplier allowed)throws ProtocolException {
+        bindOwner();
+        if(entry==null||ticketWorld==null||stockInventory==null||!peerId().equals(receipt.id())
+                ||peerEntityId()!=receipt.entity()||receipt.selectorEntered()<=0
+                ||receipt.selectorEntered()!=selectorEntryOrder()||!currentDimension(entry.join().dimension()).equals(receipt.dimension()))return false;
+        var valid=(java.util.function.BooleanSupplier)()->allowed.getAsBoolean()&&entry!=null&&play.hasActivePreparedPlay()
+                &&selectorEntryOrder()==receipt.selectorEntered()&&currentDimension(entry.join().dimension()).equals(receipt.dimension())
+                &&entry.motion().snapshot().loaded()&&!entry.motion().snapshot().awaitingTeleport();
+        var packets=new ArrayList<byte[]>();
+        if(!stockInventory.openLocalMenu(view,receipt.id(),receipt.selectorEntered(),valid,packets::add))return false;
+        play.emitPreparedPeer(packets);return true;
     }
     boolean queueStockChunkResends(PreparedCohortService.Player receipt,List<calcite.world.ChunkPos> keys){
         bindOwner();

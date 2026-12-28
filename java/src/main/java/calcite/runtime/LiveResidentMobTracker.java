@@ -25,7 +25,7 @@ final class LiveResidentMobTracker {
     }
     List<byte[]> refresh(List<LiveResidentMobs.View> mobs,List<LiveResidentMobs.Death> deaths,
             Vec3 viewer,Predicate<ChunkPos> sent)throws IOException{
-        var reachable=mobs.stream().filter(m->LiveResidentMobs.type(m.type()).visible(m.position(),viewer,32)
+        var reachable=mobs.stream().filter(m->LiveResidentMobs.trackingType(m.type()).visible(m.position(),viewer,32)
                 &&sent.test(ChunkPos.containing(m.position().x(),m.position().z()))).toList();
         return update(reachable,deaths,viewer);
     }
@@ -142,7 +142,8 @@ final class LiveResidentMobTracker {
             if(mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
                     new PlayEntityMetadata.Flag(true)));
         }
-        fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+        if(mob.slimeSize()==0||!pairing||mob.health()!=1F)
+            fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
         if(pairing){
             if(!mob.effects().particles().isEmpty())fields.add(effectParticles(mob));
             if(mob.effects().ambient())fields.add(effectAmbience(mob));
@@ -152,10 +153,11 @@ final class LiveResidentMobTracker {
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(true)));
         if(mob.type().equals("minecraft:blaze"))
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Tiny((byte)(mob.charged()?1:0))));
-        if(!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){
+        if(mob.slimeSize()==0&&!mob.type().equals("minecraft:zombie")&&!mob.type().equals("minecraft:blaze")){
             fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
             fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Flag(mob.ageLocked())));
         }
+        if(mob.slimeSize()>1)fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.IntegerField(1,mob.slimeSize())));
         if(mob.type().equals("minecraft:sheep")){
             byte wool=(byte)(mob.color()|(mob.sheared()?16:0));
             fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.Tiny(wool)));

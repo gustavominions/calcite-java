@@ -648,8 +648,33 @@ public final class TicketedStockLevel implements AutoCloseable {
     void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
     boolean beginInhabitedCheckpoint(long time)throws IOException{check();return chunks.beginInhabitedCheckpoint(time);}
     boolean pollInhabitedCheckpoint()throws IOException{check();return chunks.pollInhabitedCheckpoint();}
-    SpawnCandidates spawnCandidates(){
+    private RegionalSpawnFootprint regionalNear;
+    void publishRegionCut(RegionLayout.Snapshot layout,int dimension){
         check();
+        if(!layout.playersApart(dimension)||Runtime.getRuntime().availableProcessors()<2)regionalNear=null;
+        else if(regionalNear==null)regionalNear=new RegionalSpawnFootprint(layout,dimension);
+        else regionalNear.relayout(layout,dimension);
+    }
+    SpawnCandidates spawnCandidates(){
+        return spawnCandidates(java.util.concurrent.ForkJoinPool.commonPool());
+    }
+    SpawnCandidates spawnCandidates(java.util.concurrent.Executor executor){
+        check();
+        if(regionalNear!=null){
+            var near=new ArrayList<RegionalSpawnFootprint.Near>();
+            players.forEach((id,p)->{if(p.holds())near.add(new RegionalSpawnFootprint.Near(id,p.location().x(),p.location().z()));});
+            var footprint=regionalNear.snapshot(near,executor);
+            if(footprint!=null){
+                // The native global tracker order and size are authoritative; a worker never
+                // touches the demand graph, FULL holders, shuffle stream or inhabited counters.
+                var tracked=graph.spawnCandidates();var ordered=new ArrayList<ChunkPos>();
+                for(long key:tracked){
+                    var at=ChunkPos.unpack(key);
+                    if(footprint.contains(at.x(),at.z())&&hasBlockBody(key)&&chunks.ready(at).isPresent())ordered.add(at);
+                }
+                return new SpawnCandidates(tracked.size(),ordered);
+            }
+        }
         return spawnCandidates(players.values().stream().filter(Player::holds).map(Player::location).toList());
     }
     // Like native Level.spawning_chunks, the near-player positions are a

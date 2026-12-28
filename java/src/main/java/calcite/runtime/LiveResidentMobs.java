@@ -49,7 +49,7 @@ final class LiveResidentMobs {
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
+                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
                 ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
                 List<PlayEquipmentPackets.Slot> beforeSunWear) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
@@ -162,6 +162,7 @@ final class LiveResidentMobs {
         int color;boolean sheared;
         final ResidentCombatAttributes.Absorption absorption;
         int mushroomType;
+        StockSavedSlime slime;
         int lastLightningBolt=-1;
         Tag mushroomStewEffects;
         final AnimalGrowth growth;
@@ -311,7 +312,7 @@ final class LiveResidentMobs {
             return currentColumn;
         }
         void endTurn(){if(impulse!=null)impulse.endTick();health=Math.min(health,(float)defense.maxHealth());if(absorption!=null)absorption.keep();}
-        boolean hostile(){return name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
+        boolean hostile(){return slime!=null||name.equals("minecraft:zombie")||name.equals("minecraft:blaze");}
         boolean noAi(){return (flags&1)!=0;}
         boolean protectsFromOrdinaryDamage(){return invulnerable||invulnerableTime>0;}
         boolean baby(){return zombieBaby||growth!=null&&growth.baby();}
@@ -341,6 +342,7 @@ final class LiveResidentMobs {
                 case "minecraft:sheep" -> young?.65625f:1.235f;
                 case "minecraft:zombie" -> zombieBaby?.775F:1.74F;
                 case "minecraft:blaze" -> 1.53F;
+                case StockSavedSlime.ID -> slime.eyes();
                 default -> throw new IllegalStateException("unknown resident");
             };
         }
@@ -366,7 +368,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(sunHeadChanged)writeHead(f,sunHeadSaved);
@@ -409,6 +411,7 @@ final class LiveResidentMobs {
                 else f.remove("stew_effects");
             }
             if(growth!=null)growth.saveFields(f);
+            if(slime!=null)slime.save(f);
             if(namedPersistent)f.put("PersistenceRequired",new ByteTag((byte)1));
             presentation.save(f);
             if(appearance!=null){
@@ -499,6 +502,9 @@ final class LiveResidentMobs {
         this.fireballs=new LiveBlazeFireballs(world,ids,uuids,dirty,this);
     }
     static Type type(String name){return TYPES.get(name);}
+    private static final Type SLIME_TRACKING=new Type(.52F,.52F,1,false,10);
+    // A held saved slime can be paired, but cannot be constructed by spawn/commands.
+    static Type trackingType(String name){return StockSavedSlime.ID.equals(name)?SLIME_TRACKING:type(name);}
     Spawn reserve(String name,Vec3 pos,float yaw,int color)throws IOException{
         return reserve(name,pos,yaw,color,false);
     }
@@ -747,18 +753,26 @@ final class LiveResidentMobs {
             dirty.add(mob.column());
         }
     }
-    boolean load(CompoundTag root,ChunkPos column)throws IOException{
+    boolean load(CompoundTag root,ChunkPos column)throws IOException{return load(root,column,false);}
+    boolean load(CompoundTag root,ChunkPos column,boolean singleSeededRoot)throws IOException{
         if(fireballs.load(root,column))return true;
         var f=root.children();
         if(!(f.get("id") instanceof StringTag name))return false;
         Type type=TYPES.get(name.value());
-        if(type==null)return false;
+        StockSavedSlime slime=null;
+        if(type==null){
+            if(!name.value().equals(StockSavedSlime.ID)||!singleSeededRoot||ambientSounds==null)return false;
+            slime=StockSavedSlime.read(f);
+            if(slime==null)return false;
+            type=slime.type();
+        }
         if(EntityNumbers.byteOr(f.get("IsBaby"),0)!=0
                 &&(name.value().equals("minecraft:blaze")||name.value().equals("minecraft:zombie")
                 &&(f.containsKey("Passengers")||f.containsKey("Vehicle"))))return false;
         var pos=LiveItemEntities.savedPosition(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
+        if(slime!=null&&!slime.held(world,pos,StockSavedSlime.flag(f,"OnGround")))return false;
         var value=SavedPlayerPosition.number(f.get("Health"));
         float health=value==null?type.health():value.floatValue();
         var shield=SavedPlayerPosition.number(f.get("AbsorptionAmount"));
@@ -769,7 +783,10 @@ final class LiveResidentMobs {
         int id=ids.getAsInt();if(id<0||mobs.containsKey(uuid)||byId.containsKey(id))throw new IOException("duplicate resident mob");
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
-        var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color,bodySeeds==null?null:ResidentBodyRandom.fromSeed(name.value(),bodySeeds.applyAsLong(id)));
+        ResidentBodyRandom birth=bodySeeds==null?null:ResidentBodyRandom.fromSeed(name.value(),bodySeeds.applyAsLong(id));
+        if(slime!=null&&birth==null)birth=ResidentBodyRandom.fromSeed(name.value(),savedAmbientSeeds.apply(id).orElseThrow());
+        var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color,birth);
+        mob.slime=slime;
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
@@ -1043,6 +1060,12 @@ final class LiveResidentMobs {
                 if(listed.contains(from)&&despawn(m,difficulty)){remove(m);dirty.add(from);}
                 continue;
             }
+            // If the known dry body becomes unsupported, hand its last authoritative record
+            // back to the held sidecar before any movement, sound or RNG mutation.
+            if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
+                    ||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.isolatedSavedSlime(m.box()))){
+                owner.returnSavedSlime(from,m.save());remove(m);continue;
+            }
             m.beforeSunWear=null;
             m.visualFireShown=m.presentation.visualFire();
             if(m.invulnerableTime>0)m.invulnerableTime--;
@@ -1127,7 +1150,7 @@ final class LiveResidentMobs {
             // later burn roll. Only the continuously witnessed seeded idle
             // body subset opts in; legacy and unsupported turns keep their
             // previous random streams.
-            tickIdleAmbient(m,owner,sunDue);
+            if(m.slime!=null)m.slime.ambient(m.aiRandom);else tickIdleAmbient(m,owner,sunDue);
             // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
@@ -1185,6 +1208,10 @@ final class LiveResidentMobs {
                     // No self move consumes the native one-use Body.stuck;
                     // a later air-only still turn must not erase it.
                     if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
+                }
+                if(m.slime!=null){
+                    var sound=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
+                    if(sound!=null)ambientSounds.accept(sound);
                 }
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
@@ -1825,7 +1852,7 @@ final class LiveResidentMobs {
     // projection. These properties come from immutable admission records.
     private static boolean knownCarryPeer(Mob mob){
         var f=mob.original.children();
-        return mob.wards==null&&!f.containsKey("attributes")&&!f.containsKey("active_effects")
+        return mob.slime==null&&mob.wards==null&&!f.containsKey("attributes")&&!f.containsKey("active_effects")
                 &&!f.containsKey("equipment")&&!f.containsKey("ArmorItems")&&!f.containsKey("HandItems")
                 &&!f.containsKey("Scale")&&!f.containsKey("scale")&&!f.containsKey("Pose")
                 &&!f.containsKey("Passengers")&&!f.containsKey("RootVehicle")&&!f.containsKey("Vehicle")
@@ -2334,7 +2361,7 @@ final class LiveResidentMobs {
     }
     private Strike planStrike(Target target,float amount,HitKind kind,float editedAmount,double editedPush){
         var m=mobs.get(target.uuid());
-        if(m==null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
+        if(m==null||m.slime!=null||m.id!=target.entity()||m.health<=0||m.health!=target.health()
                 ||m.protectsFromOrdinaryDamage()&&!kind.creative()
                 ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
                 ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)

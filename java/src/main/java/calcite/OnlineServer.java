@@ -62,7 +62,7 @@ import java.util.random.RandomGenerator;
 final class OnlineServer {
     static final String HELP = """
         java -jar calcite-java.jar --play --world DIR --assets DIR [--host HOST] [--port PORT]
-          [--create-seed SEED | --create-flat-seed SEED] [--bonus-chest] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
+          [--create-seed SEED | --create-flat-seed SEED | --create-from-properties] [--bonus-chest] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
           [--wasm-world-write ID]... [--native-world-write ID]...
           [--operator UUID=LEVEL]...
           [--record-replay NEW_FILE]
@@ -74,6 +74,7 @@ final class OnlineServer {
         stonecutter.tsv and recipe-book.tsv. The world must already exist unless
         a creation seed is given. --create-seed creates a normal world with structures.
         --create-flat-seed creates a classic flat world without structures. Both require a new path.
+        --create-from-properties uses the stock normal or flat server.properties generator only for a new world.
         --bonus-chest adds the initial bonus chest when creating a world.
         Online authentication requires access to the Mojang session service.
         An explicit local plugin pack is optional: its pinned lowercase SHA-1 and local ZIP must
@@ -97,7 +98,7 @@ final class OnlineServer {
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
         """;
 
-    private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean bonusChest, String host, int port, int players, long ticks,
+    private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
                            Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1) {}
@@ -122,7 +123,7 @@ final class OnlineServer {
             if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
                     &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
-            if(key.equals("--bonus-chest"))continue;
+            if(key.equals("--bonus-chest")||key.equals("--create-from-properties"))continue;
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -172,8 +173,8 @@ final class OnlineServer {
                 ||localPluginPack!=null&&(!localPluginPackSha1.matches("[a-f0-9]{40}")||port==0
                 ||!Set.of("127.0.0.1","::1").contains(host)||recordReplay!=null))
             throw new IllegalArgumentException("local plugin pack requires both ZIP and lowercase SHA-1, numeric loopback/fixed port and no recording");
-        if(createSeed!=null&&createFlatSeed!=null)throw new IllegalArgumentException("choose one world creation seed");
-        if(seen.contains("--bonus-chest")&&createSeed==null&&createFlatSeed==null)
+        if((createSeed!=null?1:0)+(createFlatSeed!=null?1:0)+(seen.contains("--create-from-properties")?1:0)>1)throw new IllegalArgumentException("choose one world creation seed");
+        if(seen.contains("--bonus-chest")&&createSeed==null&&createFlatSeed==null&&!seen.contains("--create-from-properties"))
             throw new IllegalArgumentException("bonus chest requires a world creation seed");
         if(rescueMiB<16||rescueMiB>256||seen.contains("--rescue-journal-max-mb")&&rescueJournal==null)
             throw new IllegalArgumentException("rescue size requires a journal and must be 16 through 256 MiB");
@@ -184,7 +185,7 @@ final class OnlineServer {
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
         if (!nativePlugins.keySet().containsAll(nativeWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching native plugin");
-        return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--bonus-chest"), host, port, players, ticks,
+        return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
                 Map.copyOf(operators),localPluginPack,localPluginPackSha1);
@@ -214,7 +215,7 @@ final class OnlineServer {
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
             if(holder!=null){
-                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&options.recordReplay==null);
+                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null);
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -280,7 +281,7 @@ final class OnlineServer {
     private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
                               LocalServerHolder.ChildControl holder,calcite.wire.LocalPluginPack localPack)
             throws IOException, InterruptedException {
-        if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
+        if (opts.createSeed == null && opts.createFlatSeed == null && !opts.createFromProperties && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
         var update = PinnedStockRecipeUpdate.compose(PinnedStockRecipeProperties.load(opts.assets.resolve("recipe-properties.tsv"), registry),
                 PinnedStockStonecutter.load(opts.assets.resolve("stonecutter.tsv")));
@@ -289,7 +290,12 @@ final class OnlineServer {
                 .map(calcite.wire.PlayerRecipeBook.Recipe::key).toList();
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
-        var properties=settings(Path.of("server.properties"));
+        var propertyFile=Path.of("server.properties");
+        boolean fromProperties=opts.createFromProperties
+                && Files.notExists(opts.world.resolve("level.dat"),java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(opts.world.resolve("level.dat_old"),java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        var properties=fromProperties ? calcite.config.OrderedProperties.decode(Files.readAllBytes(propertyFile)).properties()
+                : settings(propertyFile);
         if(localPack!=null)calcite.wire.ServerNetworkSettings.requireLocalPackCompatible(properties);
         var calciteProperties=settings(Path.of("calcite.properties"));
         calcite.config.GpuWorldgenSettings.load(calciteProperties).cpuFallbackNotice().ifPresent(System.err::println);
@@ -306,8 +312,9 @@ final class OnlineServer {
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());
-        if (opts.createSeed != null || opts.createFlatSeed != null) {
-            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest,bootBundle);
+        if (opts.createSeed != null || opts.createFlatSeed != null || fromProperties) {
+            if(fromProperties)calcite.world.StockWorldInitializer.createFromProperties(opts.world,opts.assets,properties,opts.bonusChest,bootBundle);
+            else if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest,bootBundle);
             else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed,opts.bonusChest);
             System.out.println("Created world: " + opts.world);
         }
@@ -702,7 +709,7 @@ final class OnlineServer {
                     @Override public boolean refreshReopenedLevel(){
                         // CAL-3152 ordinary existing stock cold start. Keep new,
                         // recorded, plugin and supervised restart routes unchanged.
-                        return opts.createSeed==null&&opts.createFlatSeed==null&&opts.recordReplay==null
+                        return opts.createSeed==null&&opts.createFlatSeed==null&&!opts.createFromProperties&&opts.recordReplay==null
                                 &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&holder==null;
                     }
                     @Override public PreparedCohortService.TicketedWorld open(calcite.world.SavedWorldStart save)throws IOException{
