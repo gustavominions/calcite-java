@@ -37,7 +37,7 @@ public final class StockPlayerTargetSuggestionsTest {
             check(command,command.length()-2,command.length(),NAMES,"Bot");
         var lookups=new AtomicInteger();
         for(String command:List.of("/give @s diamond","/execute facing entity bo",
-                "/execute positioned over world_surface run give bo","/loot spawn ~ ~ ~ loot bo","/item replace block 1 2 3 container.0 with bo",
+                "/loot spawn ~ ~ ~ loot bo","/item replace block 1 2 3 container.0 with bo",
                 "/recipe give @s bo","/msg bo"))
             if(StockPlayerTargetSuggestions.suggestions(new PlayCommandSuggestions.Request(95,command),2,
                     ()->{lookups.incrementAndGet();return NAMES;}).isPresent())throw new AssertionError("unsupported route: "+command);

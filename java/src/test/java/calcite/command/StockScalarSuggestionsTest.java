@@ -68,8 +68,7 @@ public final class StockScalarSuggestionsTest {
                 "/gamemode ","/execute anchored ","/time add 1","/weather clear 2"))
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),permission).isPresent())
                 throw new AssertionError("unexpected permission "+permission+" "+input);
-        for(String input:List.of("/execute facing entity @s ","/execute positioned over motion_blocking anchored e",
-                "/execute invalid anchored e","/execute run summon pig anchored e","/gamemode survival ",
+        for(String input:List.of("/execute facing entity @s ","/execute invalid anchored e","/execute run summon pig anchored e","/gamemode survival ",
                 "/time of nonexistent add 1","/time add 1s ","/say /time add 1","/trigger ","/recipe give @s ",
                 "/setblock ","/time add "+"x".repeat(32500)))
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2).isPresent())

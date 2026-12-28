@@ -35,6 +35,34 @@ public final class NativeResidentChunkReadsTest {
         check(cache.accept(plan,current),"native all-air logical read");cache.drain(current,drained::add);
         check(drained.equals(List.of(key(0))),"logical sweep did not preserve native four-slot order "+drained);
     }
+    private static void rainStatus()throws Exception{
+        var cache=new NativeResidentChunkReads();
+        java.util.function.LongUnaryOperator current=k->1L;
+        var all=new NativeResidentChunkReads.Plan(current);
+        for(int x=0;x<4;x++)all.peek(at(x));
+        check(cache.accept(all,current),"held native FULL seed");
+        var expected=new String[6];
+        try(var in=Objects.requireNonNull(NativeResidentChunkReadsTest.class.getResourceAsStream("stock-slime-rain-cache-source.tsv"))){
+            int n=0;for(var row:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList())
+                expected[n++]=row.substring(row.indexOf(' ',row.indexOf(' ')+1)+1);
+            check(n==6,"native rain fixture rows");
+        }
+        var probes=new java.util.concurrent.atomic.AtomicInteger();
+        for(int step=0;step<6;step++){
+            if(step>0&&step<5){
+                int x=step==4?1:0;
+                check(cache.acceptRain(key(x),true,()->{
+                    probes.incrementAndGet();var rain=new NativeResidentChunkReads.Plan(current);
+                    rain.load(at(x));rain.biome(at(x));return rain;
+                },current),"native rain receipt");
+            }
+            var slots=String.join(" ",cache.statusSlots().stream().map(r->r.key()+":"+(r.biome()?1:0)).toList());
+            check(slots.equals(expected[step]),"native FULL/BIOMES status order "+step+": "+slots);
+        }
+        check(probes.get()==3,"all cached native rain avoids climate queries");
+        var drained=new ArrayList<Long>();cache.drain(current,drained::add);
+        check(drained.equals(List.of(key(0),key(1))),"BIOMES does not load; evicted FULL miss retains exact order "+drained);
+    }
     private static void physical(boolean admitted,boolean alive,boolean noAi)throws Exception{
         var root=Files.createTempDirectory("resident-native-reads");
         try{
@@ -63,7 +91,7 @@ public final class NativeResidentChunkReadsTest {
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     public static void main(String[] args)throws Exception{
-        ordered();physical(true,true,true);physical(false,true,true);
+        ordered();rainStatus();physical(true,true,true);physical(false,true,true);
         physical(true,false,true);physical(true,false,false);
         System.out.println("native resident FULL ordered requests, stale refusal, dry fluid-peek/living-inside/dead fall cache on three actual resident turns; independent miss retains real UNKNOWN then expires");
     }

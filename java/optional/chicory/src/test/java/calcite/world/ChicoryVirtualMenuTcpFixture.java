@@ -38,14 +38,27 @@ public final class ChicoryVirtualMenuTcpFixture {
             var approved=ChicoryEndpoint.stockMenuModule(manifest,bytes);
             try{ChicoryEndpoint.module("menus",bytes).open();throw new AssertionError("default ABI linked new menu imports");}
             catch(IllegalArgumentException refused){check(refused.getMessage().contains("requires ABI 1.4"),"default import denial: "+refused);}
-            exercise(root,assets,tmp.resolve("plugin-data"),approved);
+            var priorErr=System.err;var logs=new java.io.ByteArrayOutputStream();
+            try(var capture=new java.io.PrintStream(logs,true,java.nio.charset.StandardCharsets.UTF_8)){
+                System.setErr(capture);try{exercise(root,assets,tmp.resolve("plugin-data"),approved);}finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
+            }
+            var logged=logs.toString(java.nio.charset.StandardCharsets.UTF_8);
+            check(logged.lines().filter(l->l.equals("plugin menus [2] menu-closed")).count()==2,"both guest final top assertions and close notifications");
             var inv=(ListTag)saves.load(A.id()).orElseThrow().data().children().get("Inventory");
             check(inv!=null&&inv.elements().size()==1,"one cold player slot after guest close");
             check(StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(stack(3)),"guest close carries three remaining items into physical player");
             var other=(ListTag)saves.load(B.id()).orElseThrow().data().children().get("Inventory");
-            check(other!=null&&other.elements().size()==1&&StockItemData.fromSavedPlay((CompoundTag)other.elements().getFirst()).stack().equals(stack(4)),"other peer retained exact four carried items; stale click after closure did not deposit");
+            check(other!=null&&other.elements().size()==1&&StockItemData.fromSavedPlay((CompoundTag)other.elements().getFirst()).stack().equals(stack(3)),"other peer retained exact three carried items; stale click after closure did not deposit");
+            var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));int dropped=0;
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)for(var row:disk.read(new ChunkPos(x,z)).entities()){
+                if(row.children().get("id") instanceof StringTag id&&id.value().equals("minecraft:item")&&row.children().get("Item") instanceof CompoundTag saved){
+                    var item=StockItemData.fromSavedPlay(saved).stack();if(item.item()==stone){dropped+=item.count();
+                        check(calcite.game.DroppedItem.read(row,saved).thrower().equals(B.id()),"physical top thrower remains exact guest's player");}
+                }
+            }
+            check(dropped==6,"guest top world items exact: seven A + fourteen B = nine final top + six cold player + six physical world: "+dropped);
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 4");
+        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 3, six physical guest-top drops, nine guest-asserted final top items = 21");
     }
     static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
@@ -79,7 +92,14 @@ public final class ChicoryVirtualMenuTcpFixture {
                 var second=new LocalStockMenuTcpTest.Screen();second.waitFor(d,()->second.slots!=null);
                 check(screen.slots.size()==45&&Objects.equals(screen.slots.get(0),stack(7))&&"vault".equals(screen.title),"actual guest initial slots A");
                 check(second.slots.size()==45&&Objects.equals(second.slots.get(0),stack(7))&&"vault".equals(second.title),"same call opened actual guest B");
-                second.click(d,second.state,0,1,0,3,0,4,0);
+                check(second.slots.get(2).equals(stack(5))&&second.slots.get(3).equals(stack(2)),"take-only full stack and locked stack");
+                second.click(d,second.state,3,1,4,7,0,0,0);check(second.slots.get(3).equals(stack(2)),"locked top cannot throw");
+                int staleThrow=second.state;
+                second.click(d,second.state,2,1,4,7,0,0,0);check(second.slots.get(2)==null,"ctrl-Q transfers all five from memory top");
+                second.click(d,staleThrow,2,1,4,7,0,0,0);check(second.slots.get(2)==null,"stale repeat cannot spawn another world item");
+                second.click(d,second.state,0,0,4,6,0,0,0); // one top item to physical world
+                second.click(d,second.state,0,1,0,3,0,3,0);
+                second.click(d,second.state,0,1,4,3,0,3,0); // nonempty cursor cannot throw from slot
                 int stale=second.state;
                 screen.click(c,screen.state,0,1,0,3,0,4,0);
                 int prior=screen.state;screen.waitFor(c,()->"edited vault".equals(screen.title)&&screen.state!=prior);

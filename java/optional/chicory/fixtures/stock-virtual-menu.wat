@@ -26,6 +26,8 @@
   (data (i32.const 128) "player") (data (i32.const 144) "phase") (data (i32.const 160) "inventory") (data (i32.const 176) "view")
   (data (i32.const 192) "menu-opened") (data (i32.const 208) "menu-closed")
   (data (i32.const 224) "Steve") (data (i32.const 240) "key")
+  (data (i32.const 256) "\0a\08\00\02id\00\0fminecraft:stone\03\00\05count\00\00\00\05\00")
+  (data (i32.const 304) "\0a\08\00\02id\00\0fminecraft:stone\03\00\05count\00\00\00\02\00")
   (func (export "calcite_v1_plugin_abi") (result i32) (i32.const 65561))
   (func $ok (param $status i32) local.get $status i32.const 0 i32.ne if unreachable end)
   (func (export "calcite_v1_on_load") (param $ctx i64) (result i32)
@@ -76,8 +78,10 @@
       i32.const 552 i64.load global.set $bhandle
       local.get $ctx global.get $bhandle i64.const 78 i32.const 560 call $track call $ok
       i32.const 560 i64.load global.set $bview
-      local.get $ctx global.get $bhandle i64.const 2 i64.const 1 call $masks call $ok
+      local.get $ctx global.get $bhandle i64.const 2 i64.const 5 call $masks call $ok
       local.get $ctx global.get $bhandle i32.const 0 i32.const 72 i32.const 36 call $set call $ok
+      local.get $ctx global.get $bhandle i32.const 2 i32.const 256 i32.const 36 call $set call $ok
+      local.get $ctx global.get $bhandle i32.const 3 i32.const 304 i32.const 36 call $set call $ok
       i32.const 1 global.set $opened
       local.get $ctx i32.const 1 call $cancel return
     end
@@ -114,5 +118,16 @@
     local.get $phase i32.const 2 i32.eq if
       i32.const 160 i32.const 9 local.get $end call $field call $long local.set $inv
       local.get $ctx local.get $inv call $size i32.const 9 i32.ne if unreachable end
+      ;; Final plugin-owned top is the post-transaction source, not the sent prediction.
+      local.get $ctx local.get $inv i32.const 0 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end
+      i32.const 612 i32.load8_u i32.const 3 i32.ne if unreachable end
+      i32.const 240 i32.const 3 local.get $end call $field call $long i64.const 78 i64.eq if
+        local.get $ctx local.get $inv i32.const 2 i32.const 600 i32.const 100 call $get i32.const 0 i32.ne if unreachable end
+        local.get $ctx local.get $inv i32.const 3 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end
+        i32.const 612 i32.load8_u i32.const 2 i32.ne if unreachable end
+      else
+        local.get $ctx local.get $inv i32.const 1 i32.const 600 i32.const 100 call $get i32.const 36 i32.ne if unreachable end
+        i32.const 612 i32.load8_u i32.const 1 i32.ne if unreachable end
+      end
       local.get $ctx i32.const 2 i32.const 208 i32.const 11 call $log return
     end unreachable))

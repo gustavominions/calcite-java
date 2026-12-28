@@ -16,23 +16,23 @@ import static calcite.runtime.StockSavedSlimeOwnerTest.*;
  * The entity admission order deliberately opposes the native section order. */
 public final class StockSlimeFlatReadOwnerTest {
     private static long bits(double d){return Double.doubleToRawLongBits(d);}
-    private static UUID uuid(int id){return new UUID(1816,900+id);}
-    private static Vec3 start(int id,long seed,int surface){
+    static UUID uuid(int id){return new UUID(1816,900+id);}
+    static Vec3 start(int id,long seed,int surface){
         double corner=seed==155?16:-16;
         return new Vec3(corner+((id==1||id==3)?.2:-.2),surface,corner+((id==1||id==2)?.2:-.2));
     }
-    private static Vec3 velocity(int id){
+    static Vec3 velocity(int id){
         return new Vec3((id==1||id==3)?-.32:.32,0,(id==1||id==2)?-.32:.32);
     }
     private static ChunkPos column(Vec3 at){return ChunkPos.containing(at.x(),at.z());}
-    private static StockWorldGeneration generator(long seed,int surface)throws Exception{
+    private static StockWorldGeneration generator(long seed,int surface,String biome)throws Exception{
         var dim="minecraft:overworld";
         var layers=new ListTag(10,List.of(new CompoundTag(Map.of("height",new IntTag(surface+63),"block",new StringTag("minecraft:air"))),
                 new CompoundTag(Map.of("height",new IntTag(1),"block",new StringTag("minecraft:stone")))));
         var settings=new CompoundTag(Map.of("seed",new LongTag(seed),"generate_structures",new ByteTag((byte)0),
                 "dimensions",new CompoundTag(Map.of(dim,new CompoundTag(Map.of("type",new StringTag(dim),"generator",
                         new CompoundTag(Map.of("type",new StringTag("minecraft:flat"),"settings",
-                                new CompoundTag(Map.of("layers",layers,"biome",new StringTag("minecraft:plains")))))))))));
+                                new CompoundTag(Map.of("layers",layers,"biome",new StringTag(biome)))))))))));
         return StockWorldGeneration.open(settings,dim,SurfaceAssets.open(Path.of(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))),
                 null,Path.of(System.getenv("CALCITE_TEST_FEATURE_FACTS")),null);
     }
@@ -44,8 +44,9 @@ public final class StockSlimeFlatReadOwnerTest {
         public boolean isTerminated(){return false;}
         public boolean awaitTermination(long timeout,java.util.concurrent.TimeUnit unit){return false;}
     }
-    private static TicketedStockLevel level(long seed,int surface)throws Exception{
-        var source=generator(seed,surface);var names=SavedChunkTicks.stockOwner();
+    private static TicketedStockLevel level(long seed,int surface)throws Exception{return level(seed,surface,"minecraft:plains");}
+    static TicketedStockLevel level(long seed,int surface,String biome)throws Exception{
+        var source=generator(seed,surface,biome);var names=SavedChunkTicks.stockOwner();
         var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         return new TicketedStockLevel(4,1,new TicketedStockChunks.Storage(){
             private final Map<ChunkPos,ChunkNbtDocument> docs=new HashMap<>();
@@ -175,7 +176,7 @@ public final class StockSlimeFlatReadOwnerTest {
             eq(transfers,expectedTransfers);if(reads<3)throw new AssertionError("only "+reads+" native cache turns");
             var at=initial.get(1);var chunk=level.editable(at).orElseThrow().world();
             chunk.setBlock(0,surface-1,0,0);eq(level.dryFlatAround(at),false);
-            chunk.setBlock(0,surface-1,0,stone);eq(level.dryFlatAround(at),true);
+            chunk.setBlock(0,surface-1,0,stone);eq(level.dryFlatAround(at),false); // native CF_LIVE survives restoration
             System.out.println("size "+size+" seed "+seed+": "+reads+" actual cache turns");
             return transfers;
         }

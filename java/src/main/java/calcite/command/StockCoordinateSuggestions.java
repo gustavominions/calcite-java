@@ -119,11 +119,11 @@ public final class StockCoordinateSuggestions {
         if(kind==null)return Optional.empty();
         int start=Math.min(cursor.start(),request.command().length());
         if(cursor.parent()==307) {
-            // Native sibling literal "as" is part of the projected stock execute
-            // tree. "over" isn't: it requires a heightmap owner not implemented here.
+            // Native sibling literals of the projected positioned modifier.
             String typed=request.command().substring(start);
             var matches=new ArrayList<>(complete(kind,typed));
-            if(!typed.equals("as")&&"as".startsWith(typed.toLowerCase(Locale.ROOT)))matches.add("as");
+            for(String literal:List.of("as","over"))
+                if(!typed.equals(literal)&&literal.startsWith(typed.toLowerCase(Locale.ROOT)))matches.add(literal);
             matches.sort(java.util.Comparator.comparing(x->x.toLowerCase(Locale.ROOT)));
             return response(request,start,List.copyOf(matches));
         }

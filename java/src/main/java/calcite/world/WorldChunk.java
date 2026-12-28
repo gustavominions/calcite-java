@@ -26,6 +26,10 @@ public final class WorldChunk {
     private long nonEmptyMask;
     private WorldChunk checkedFlatGround;
     private boolean checkedFlatMatch;
+    // A native Body.Flat/Saved receives CF_FLAT at body installation.
+    // Once materialized by an actual state edit CF_LIVE excludes it for
+    // the rest of this holder lifetime, even if another edit restores bytes.
+    private boolean flatHolderMaterialized;
     private final ChunkProperties properties;
     private final int initialBiome;
 
@@ -74,10 +78,14 @@ public final class WorldChunk {
 
     /** The immutable configured flat template, not a guessed local floor. */
     boolean matchesFlatBlocks(WorldChunk template){
+        if(flatHolderMaterialized)return false;
         if(checkedFlatGround==template)return checkedFlatMatch;
         boolean same=properties==template.properties&&minY==template.minY&&maxY==template.maxY;
+        for(Heightmap kind:LIVE)if(same&&!map(kind).sameWords(template.map(kind)))same=false;
         for(int i=0;same&&i<sections.length;i++){
-            if(sections[i].fluid!=0||template.sections[i].fluid!=0){same=false;break;}
+            if(sections[i].fluid!=0||template.sections[i].fluid!=0
+                    ||sections[i].ticking!=template.sections[i].ticking
+                    ||!sections[i].biomes.counts().equals(template.sections[i].biomes.counts())){same=false;break;}
             for(int y=0;y<16&&same;y++)same=stockUniformRow(minY+i*16+y)==template.stockUniformRow(minY+i*16+y);
         }
         checkedFlatGround=template;checkedFlatMatch=same;return same;
@@ -126,6 +134,7 @@ public final class WorldChunk {
         if(s.nonEmpty==0 && properties.air(state)) return -1;
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
+        flatHolderMaterialized=true;
         checkedFlatGround=null;
         s.forgetUniformRow(y&15);
         boolean wasEmpty=s.nonEmpty==0;
@@ -143,7 +152,10 @@ public final class WorldChunk {
     }
     public void setBiome(int x,int y,int z,int state) {
         int col=column(x,z);
-        checkedSectionFor(y).biomes.set((y&15)*256+col,state);
+        var palette=checkedSectionFor(y).biomes;
+        if(palette.getAndSet((y&15)*256+col,state)!=state){
+            flatHolderMaterialized=true;checkedFlatGround=null;
+        }
     }
 
     public int height(Heightmap kind,int x,int z) { return minY+map(kind).get(column(x,z)); }
@@ -269,6 +281,7 @@ public final class WorldChunk {
             if (height > maxY - minY) throw new IllegalArgumentException("heightmap entry outside dimension");
         }
         heights[index] = stored;
+        checkedFlatGround=null;
     }
 
     /** Replaces a section from an already parsed document, retaining its packet palette order. */

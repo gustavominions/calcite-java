@@ -719,6 +719,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(y0<minY||y1>=maxY)return null;
         return new ColliderBounds(x0,y0,z0,x1,y1,z1);
     }
+    private java.util.function.BooleanSupplier nativeRainActive=()->false;
+    private StockSpawnSettings nativeRainClimate;
+    private int nativeRainSea;
+    @Override public void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){
+        nativeRainActive=Objects.requireNonNull(raining);nativeRainClimate=Objects.requireNonNull(climate);nativeRainSea=sea;
+    }
+    @Override public boolean stockSlimeRainSupported(){return nativeRainClimate!=null;}
+    @Override public void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){
+        if(nativeRainClimate==null||!nativeRainActive.getAsBoolean()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
+        var block=readBlock(feet,0);var top=new BlockPos(block.x(),floor(feet.y()+(double)height),block.z());
+        if(block.y()<minY||top.y()>=maxY)return;
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        level.acceptNativeSlimeRain(column,fast,()->{
+            var rain=residentReadPlan();
+            if(!slimeRainsOn(block,rain))slimeRainsOn(top,rain);
+            return rain;
+        });
+    }
+    // Native rains_on: light is not a chunk-cache read; rain_top asks
+    // FULL first, then biome_at asks BIOMES even where precipitation is snow.
+    private boolean slimeRainsOn(BlockPos at,NativeResidentChunkReads.Plan rain){
+        if(level.light(at,true)<15)return false;
+        rain.load(at);
+        if(!level.skyExposed(at))return false;
+        rain.biome(at);
+        var biome=level.biome(at);
+        return biome.isPresent()&&nativeRainClimate.rains(biome.get(),at.x(),at.y(),at.z(),nativeRainSea);
+    }
     private NativeResidentChunkReads.Plan residentReadPlan(){
         return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)));
     }
@@ -880,14 +908,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
         plan.load(effect);return true;
     }
-    @Override public void acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
+    @Override public boolean acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
         var plan=baseResidentReads;
         var geometry=move==tracedResidentMove?tracedResidentReads:null;
         boolean captured=captureResidentReads||frozenResidentReads,alive=readAlive,grounded=readEntryGround,travel=readTravel;
         discardNativeResidentReads();
-        if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return;
+        if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return false;
         if(travel)plan.append(geometry);
-        if(fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual))level.acceptResidentReads(plan);
+        return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual)&&level.acceptResidentReads(plan);
     }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
         var bounds=simpleVerticalCover(feet,width,height,dy);

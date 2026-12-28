@@ -4,7 +4,7 @@ import calcite.game.BlockPos;
 import java.util.*;
 import java.util.function.LongUnaryOperator;
 
-/** Native FULL cache and wait queue for accepted stock resident moves only.
+/** Native FULL/BIOMES shared four-slot cache and wait queue for accepted stock resident moves only.
  * Worker/witness reads are not requests. Every queued key carries its current
  * already-published FULL generation, never a request to admit missing land. */
 final class NativeResidentChunkReads {
@@ -13,11 +13,12 @@ final class NativeResidentChunkReads {
     private static final int SLOTS=4;
     private static long pack(int x,int z){return (x&0xffffffffL)|((long)z<<32);}
     private final long[] keys=new long[SLOTS],stamps=new long[SLOTS];
+    private final boolean[] biomeSlots=new boolean[SLOTS];
     private int size;
     private final LinkedHashMap<Long,Long> pending=new LinkedHashMap<>();
 
     private sealed interface Step permits Read,Air,Inside {}
-    private record Read(long key,boolean load) implements Step {}
+    private record Read(long key,boolean load,boolean biome) implements Step {}
     private record Air(int x0,int y0,int z0,int x1,int y1,int z1) implements Step {}
     private record Inside(long x0,long z0,long x1,long z1,Plan fallback) implements Step {}
     /** Detached private geometry trace. Adjacent repeated reads have exactly
@@ -42,13 +43,14 @@ final class NativeResidentChunkReads {
             if(steps.size()==MAX_PLAN){refused=true;steps.clear();return;}
             steps.add(step);
         }
-        void peek(BlockPos pos){read(pos,false);}
-        void load(BlockPos pos){read(pos,true);}
-        private void read(BlockPos pos,boolean load){
+        void peek(BlockPos pos){read(pos,false,false); }
+        void load(BlockPos pos){read(pos,true,false); }
+        void biome(BlockPos pos){read(pos,false,true); }
+        private void read(BlockPos pos,boolean load,boolean biome){
             if(pos.x()<-30_000_000||pos.x()>=30_000_000||pos.z()<-30_000_000||pos.z()>=30_000_000){refused=true;return;}
             long key=pack(pos.x()>>4,pos.z()>>4);
-            if(!steps.isEmpty()&&steps.getLast() instanceof Read r&&r.key()==key&&r.load()==load)return;
-            if(qualify(key))add(new Read(key,load));
+            if(!steps.isEmpty()&&steps.getLast() instanceof Read r&&r.key()==key&&r.load()==load&&r.biome()==biome)return;
+            if(qualify(key))add(new Read(key,load,biome));
         }
         void air(int x0,int y0,int z0,int x1,int y1,int z1){
             for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
@@ -105,13 +107,22 @@ final class NativeResidentChunkReads {
         }
         return true;
     }
+    /** Native ask_rain at the body's accepted endpoint. A BIOMES read
+     * shares the same four entries as FULL and never loads a chunk. */
+    boolean acceptRain(long key,boolean fast,java.util.function.Supplier<Plan> source,LongUnaryOperator current){
+        if(current.applyAsLong(key)==0)return false;
+        clean(current);
+        if(fast&&slot(key,true)>=0&&slot(key,false)>=0)return true;
+        var plan=source.get();
+        return plan!=null&&accept(plan,current);
+    }
     private void clean(LongUnaryOperator current){
         // No slot from a retired holder generation survives a next receipt.
         for(int i=size-1;i>=0;i--)if(current.applyAsLong(keys[i])!=stamps[i])erase(i);
     }
     private void apply(Plan plan,Map<Long,Long> byKey){
         for(var s:plan.steps){
-            if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load());
+            if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load(),r.biome());
             else if(s instanceof Air a)air(a,byKey);
             else {
                 var in=(Inside)s;boolean all=true;
@@ -123,14 +134,16 @@ final class NativeResidentChunkReads {
     }
     private void erase(int i){
         int n=size-i-1;
-        if(n>0){System.arraycopy(keys,i+1,keys,i,n);System.arraycopy(stamps,i+1,stamps,i,n);}
+        if(n>0){System.arraycopy(keys,i+1,keys,i,n);System.arraycopy(stamps,i+1,stamps,i,n);System.arraycopy(biomeSlots,i+1,biomeSlots,i,n);}
         size--;
     }
-    private int slot(long key){for(int i=0;i<size;i++)if(keys[i]==key)return i;return -1;}
+    private int slot(long key){return slot(key,false);}
+    private int slot(long key,boolean biome){for(int i=0;i<size;i++)if(keys[i]==key&&biomeSlots[i]==biome)return i;return -1;}
     /** Native misses insert newest; hits never promote. Pending UNKNOWN rows
      * deduplicate by key and preserve first occurrence until the owner drains. */
-    private boolean read(long key,long stamp,boolean load){
-        int at=slot(key);
+    private boolean read(long key,long stamp,boolean load){return read(key,stamp,load,false);}
+    private boolean read(long key,long stamp,boolean load,boolean biome){
+        int at=slot(key,biome);
         if(at>=0&&stamps[at]==stamp)return false;
         if(at>=0)erase(at);
         if(load){
@@ -139,8 +152,8 @@ final class NativeResidentChunkReads {
             if(pending.size()<MAX_PENDING)pending.putIfAbsent(key,stamp);
         }
         int n=Math.min(size,SLOTS-1);
-        System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);
-        keys[0]=key;stamps[0]=stamp;size=Math.min(size+1,SLOTS);return true;
+        System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);System.arraycopy(biomeSlots,0,biomeSlots,1,n);
+        keys[0]=key;stamps[0]=stamp;biomeSlots[0]=biome;size=Math.min(size+1,SLOTS);return true;
     }
     private void air(Air a,Map<Long,Long> byKey){
         int cx0=a.x0>>4,cx1=a.x1>>4,cz0=a.z0>>4,cz1=a.z1>>4;
@@ -166,6 +179,8 @@ final class NativeResidentChunkReads {
         finally{pending.clear();}
     }
     List<Long> readSlots(){var out=new ArrayList<Long>(size);for(int i=0;i<size;i++)out.add(keys[i]);return List.copyOf(out);}
+    record Slot(long key,boolean biome){}
+    List<Slot> statusSlots(){var out=new ArrayList<Slot>(size);for(int i=0;i<size;i++)out.add(new Slot(keys[i],biomeSlots[i]));return List.copyOf(out);}
     void clearSlots(){size=0;}
     void discard(){clearSlots();pending.clear();}
 }

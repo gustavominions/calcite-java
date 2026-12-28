@@ -12,9 +12,31 @@ import java.time.Duration;
 import java.util.*;
 import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicBoolean;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.MinecraftProtocol;
+import calcite.world.AnvilCompression;
 
 /** Exercise the actual opt-in service startup and ordinary stock factory. */
 public final class OnlineFirstLevelStartupTest {
+    private record Changed(Path path,byte[] original){
+        void restore()throws IOException{if(original==null)Files.delete(path);else Files.write(path,original);}
+    }
+    /** A valid physical replacement with an opaque root marker is still a stale read receipt. */
+    private static Changed replaceIndependent(Path file)throws IOException{
+        byte[] old=Files.exists(file)?Files.readAllBytes(file):null;
+        var original=old==null?new Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                "data",new CompoundTag(Map.of())))):NbtCodec.readNamed(AnvilCompression.GZIP.decompress(old),NbtCodec.DEFAULT_LIMITS);
+        var fields=new LinkedHashMap<>(((CompoundTag)original.tag()).children());fields.put("changed_after_startup_read",new IntTag(77));
+        Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(original.name(),new CompoundTag(fields)))));
+        return new Changed(file,old);
+    }
+    @FunctionalInterface private interface Check{void run()throws IOException;}
+    private static void stale(Changed file,Check call)throws IOException{
+        try{call.run();throw new AssertionError("accepted stale startup read: "+file.path);}
+        catch(IOException expected){assert expected.getMessage().contains(file.path.getFileName().toString()):expected;}
+        finally{file.restore();}
+    }
     /** Hold the first real storage lane before publication. The exact
      * production factory read plan and scoreboard capture must finish while
      * the primary/backup/journal still have not changed; a mutation by that
@@ -41,6 +63,13 @@ public final class OnlineFirstLevelStartupTest {
                 var board=prepared.get(10,java.util.concurrent.TimeUnit.SECONDS);
                 assert Arrays.equals(before,Files.readAllBytes(savePath.resolve("level.dat")));
                 assert !Files.exists(logs.resolve("journal-1.bin"));
+                // Independent current metadata was actually decoded before release.
+                // Change only opaque named roots, not their logical state or seed.
+                var metadataFiles=savePath.resolve("data/minecraft");
+                var weather=replaceIndependent(metadataFiles.resolve("weather.dat"));
+                var schedule=replaceIndependent(metadataFiles.resolve("scheduled_events.dat"));
+                var sequence=replaceIndependent(metadataFiles.resolve("random_sequences.dat"));
+                var watches=replaceIndependent(metadataFiles.resolve("stopwatches.dat"));
                 var write=reader.submit(()->{
                     var current=board.data();
                     var data=new calcite.wire.NbtCodec.CompoundTag(Map.of("Objectives",
@@ -52,6 +81,15 @@ public final class OnlineFirstLevelStartupTest {
                 assert !write.isDone()&&!Files.exists(savePath.resolve("data/minecraft/scoreboard.dat"));
                 assert Arrays.equals(before,Files.readAllBytes(savePath.resolve("level.dat")));
                 release.countDown();write.get(10,java.util.concurrent.TimeUnit.SECONDS);
+                stale(weather,()->owner.prepareStockClockSave());
+                stale(schedule,()->owner.prepareStockFunctionSchedule());
+                stale(sequence,()->owner.prepareStockRandomSequences());
+                stale(watches,()->owner.prepareStockStopwatches());
+                // Restoring exact captured bytes admits the real ordinary owners.
+                assert owner.prepareStockClockSave().start().metadata().equals(owner.metadata());
+                assert owner.prepareStockFunctionSchedule().events()!=null;
+                assert owner.prepareStockRandomSequences().values()!=null;
+                assert owner.prepareStockStopwatches()!=null;
             }finally{release.countDown();}
             assert Arrays.equals(before,Files.readAllBytes(savePath.resolve("level.dat_old")));
             assert Files.isRegularFile(savePath.resolve("data/minecraft/scoreboard.dat"));
@@ -103,7 +141,7 @@ public final class OnlineFirstLevelStartupTest {
             }
             assert observed.get();
             try(var reopened=SavedWorldStart.open(world)){assert reopened.metadata().initialized();}
-            System.out.println("OnlineFirstLevelStartupTest: held first writer overlapped actual scoreboard and generator/catalog reads, mutation waited; real cohort first save, exact former level.dat and named journal");
+            System.out.println("OnlineFirstLevelStartupTest: held first writer overlapped actual scoreboard, generator/catalog and clock/weather/schedule/RNG/stopwatch reads; four stale image refusals, mutation waited; real cohort first save, exact former level.dat and named journal");
         }finally{try(var paths=Files.walk(scratch)){for(var path:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
     }
 }

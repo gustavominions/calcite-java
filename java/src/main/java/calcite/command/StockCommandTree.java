@@ -218,7 +218,7 @@ public final class StockCommandTree {
 
     private static final java.util.Set<Integer> EXECUTE_NODES=java.util.Set.of(
             51,52,53,54,55,89,90,91,92,108,109,110,111,112,124,125,126,127,161,162,163,164,180,181,182,183,184,
-            196,197,198,199,307,308,309,310,313,314,315,316,322,323,324,325,326,327);
+            196,197,198,199,307,308,309,310,311,312,313,314,315,316,322,323,324,325,326,327);
 
     /** Completion traversal follows only the modifiers projected by the stock owner. */
     static boolean supportedExecuteNode(int id) {return id==50||EXECUTE_NODES.contains(id);}
@@ -234,6 +234,7 @@ public final class StockCommandTree {
             case "entity" -> 12;
             case "entity_anchor" -> 13;
             case "float" -> 15;
+            case "heightmap" -> 21;
             case "hex_color" -> 22;
             case "int_range" -> 23;
             case "integer" -> 24;

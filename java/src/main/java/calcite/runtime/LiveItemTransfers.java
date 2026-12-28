@@ -37,7 +37,7 @@ public final class LiveItemTransfers {
         try{return entities.prepareMenuDrops(stacks,Objects.requireNonNull(toss.get()));}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
-    /** Player-only virtual menu drop, held until its exact draft commits in this owner turn. */
+    /** Virtual menu physical drop receipt: the current held column, player thrower and exact stack. */
     Optional<LiveItemEntities.PlayerMenuDrop> preparePlayerMenuDrop(Stack stack,StockPlayInventoryOwner source){
         check();if(stack==null)return Optional.empty();
         try{return entities.preparePlayerMenuDrop(player,stack,Objects.requireNonNull(toss.get()),source);}

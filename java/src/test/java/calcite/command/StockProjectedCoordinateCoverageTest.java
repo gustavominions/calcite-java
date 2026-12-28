@@ -59,7 +59,7 @@ public final class StockProjectedCoordinateCoverageTest {
             var prefix=p.prefix();
             for(var base:List.of(prefix,"/execute as @s run "+prefix.substring(1))){
                 for(int level=2;level<=4;level++){
-                    if(base.endsWith("positioned "))reply(base,base.length(),level,"as","~","~ ~","~ ~ ~");
+                    if(base.endsWith("positioned "))reply(base,base.length(),level,"as","over","~","~ ~","~ ~ ~");
                     else reply(base,base.length(),level,"~","~ ~","~ ~ ~");
                     reply(base+"~1",base.length(),level,"~1 ~","~1 ~ ~");
                     reply(base+"^",base.length(),level,"^ ^","^ ^ ^");
@@ -82,7 +82,6 @@ public final class StockProjectedCoordinateCoverageTest {
         for(var s:List.of("/loot give @s loot minecraft:stone ","/loot spawn 1 2","/loot insert 1 2",
                 "/loot give @s fish minecraft:gameplay/fishing 1 2",
                 "/loot give @s mine 1 2 3 minecraft:diamond_pickaxe","/execute facing 1 2 3 run loot give @s mine 1",
-                "/execute positioned over world_surface run loot give @s mine 1",
                 "/say loot give @s mine 1","/forceload add 1","/worldborder center 1"))no(s,2);
         System.out.println("32 actual projected coordinate nodes, all operator levels, direct and redirected, 576 exact wire range/choice responses; native loot-mine UTF16 and permission/unsupported controls");
     }

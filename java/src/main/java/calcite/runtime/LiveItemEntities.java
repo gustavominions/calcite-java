@@ -170,11 +170,14 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Only the actual admitted stock living turn opens and commits this
          * private read cut. Other movement/geometry calls own no requests. */
+        default void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){}
+        default boolean stockSlimeRainSupported(){return false;}
+        default void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){}
         default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean grounded,StockSlimeAi.Turn move){return false;}
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
         default void freezeNativeResidentReads(Move accepted){}
         default void discardNativeResidentReads(){}
-        default void acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){}
+        default boolean acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){return false;}
         /** Witness only a dry, collision-free ordinary vertical travel. */
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
         /** Collision-free stock-air sweep for an otherwise isolated dry adult body. */
@@ -1499,14 +1502,24 @@ public final class LiveItemEntities {
         activate(column);
         return Optional.of(new BlockDrops(column,List.of(createItem(null,saved,toss.position(),toss.velocity(),40))));
     }
-    /** One player-owned virtual-menu cursor/player slot transfer. Never takes a ticket or touches
-     * plugin-owned top storage. Hold the already resident column and exact item provenance before
-     * the draft commits; no entity becomes visible until that owner turn accepts the withdrawal. */
+    /** A physical drop receipt in an already held column. No item ID/body is consumed until
+     * the exact menu source is validated. A built-in memory top publishes before admission,
+     * without guest code or fallible external stores between those two owner-local writes. */
     final class PlayerMenuDrop {
-        private final ChunkPos key;private final Column column;private final Item item;private boolean used;
-        PlayerMenuDrop(ChunkPos key,Column column,Item item){this.key=key;this.column=column;this.item=item;}
-        boolean commit(){
-            check();if(used||columns.get(key)!=column||!world.available(key)||items.containsKey(item.uuid))return false;
+        private final ChunkPos key;private final Column column;private final Stack stack;private final UUID thrower;
+        private final CompoundTag saved;private final LiveItemTransfers.Toss toss;private final ExplorerOriginReceipt explorerOrigin;
+        private boolean used;
+        PlayerMenuDrop(ChunkPos key,Column column,Stack stack,UUID thrower,CompoundTag saved,LiveItemTransfers.Toss toss,ExplorerOriginReceipt explorerOrigin){
+            this.key=key;this.column=column;this.stack=stack;this.thrower=thrower;this.saved=saved;this.toss=toss;this.explorerOrigin=explorerOrigin;
+        }
+        boolean commit(){return commit(null);}
+        boolean commit(LocalStockMenu.PreparedTopDrop top){
+            check();if(used||columns.get(key)!=column||!world.available(key)||top!=null&&!top.current(stack))return false;
+            final Item item;
+            try{item=createItem(thrower,saved,toss.position(),toss.velocity(),40);}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+            if(items.containsKey(item.uuid))return false;
+            item.explorerOrigin=explorerOrigin;
+            if(top!=null)top.publish(); // native virtual_slots are current before menu_effects(Thrown)
             used=true;admit(item);dirty.add(key);pendingTransfers=true;return true;
         }
     }
@@ -1515,10 +1528,9 @@ public final class LiveItemEntities {
         check();Objects.requireNonNull(toss);var key=columnOf(toss.position());var column=columns.get(key);
         if(column==null||!world.available(key)||!finite(toss.position())||!finite(toss.velocity()))return Optional.empty();
         var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
-        var item=createItem(player,saved,toss.position(),toss.velocity(),40);
         var target=StockLockedMapDelivery.explorerTarget(stack);
-        if(source!=null&&target!=null&&source.savedExplorerTarget(target))item.explorerOrigin=new ExplorerOriginReceipt(target);
-        if(items.containsKey(item.uuid))return Optional.empty();return Optional.of(new PlayerMenuDrop(key,column,item));
+        var origin=source!=null&&target!=null&&source.savedExplorerTarget(target)?new ExplorerOriginReceipt(target):null;
+        return Optional.of(new PlayerMenuDrop(key,column,stack,player,saved,toss,origin));
     }
     /** Reserve every stack returned by a closing menu before changing its inventory. */
     Optional<BlockDrops> prepareMenuDrops(List<Stack> stacks,LiveItemTransfers.Toss toss)throws IOException {
@@ -1720,6 +1732,9 @@ public final class LiveItemEntities {
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
     void sunBurning(java.util.function.BooleanSupplier source){check();mobs.sunBurning(source);}
     void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
+    void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){
+        check();world.nativeSlimeRainFacts(raining,climate,sea);
+    }
     void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier random){check();mobs.sheepColors(colors,random);}
     void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}

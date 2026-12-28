@@ -185,7 +185,12 @@ public final class StockExecuteCommand {
                     String first=input.take();
                     args.add(first);
                     if(first.equals("as"))selector(input,args);
-                    else {
+                    else if(kind.equals("positioned")&&first.equals("over")){
+                        String height=input.take();
+                        if(!Set.of("world_surface","ocean_floor","motion_blocking","motion_blocking_no_leaves").contains(height))
+                            throw new IllegalArgumentException("heightmap");
+                        args.add(height);
+                    }else {
                         int count=kind.equals("positioned")?3:2;
                         for(int i=1;i<count;i++)args.add(input.take());
                         coordinates(args,kind.equals("positioned"));
@@ -397,6 +402,28 @@ public final class StockExecuteCommand {
                                 next.add(op.kind.equals("positioned")
                                         ?new Context(c.actor,c.dimension,p.motion().position(),c.facing,false)
                                         :new Context(c.actor,c.dimension,c.pos,p.motion().facing(),c.eyes));
+                        } else if(op.kind.equals("positioned")&&a.getFirst().equals("over")){
+                            // Native Over preserves the source's X/Z, anchor
+                            // and facing, and reads the heightmap at floor(X/Z).
+                            // Only the existing FULL holder is admitted; there
+                            // is no command-triggered ticket or generation.
+                            int x=floor(c.pos.x()),z=floor(c.pos.z());
+                            var kind=switch(a.get(1)){
+                                case "world_surface" -> calcite.world.WorldChunk.Heightmap.WORLD_SURFACE;
+                                case "ocean_floor" -> calcite.world.WorldChunk.Heightmap.OCEAN_FLOOR;
+                                case "motion_blocking" -> calcite.world.WorldChunk.Heightmap.MOTION_BLOCKING;
+                                case "motion_blocking_no_leaves" -> calcite.world.WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES;
+                                default -> throw new IllegalArgumentException("heightmap");
+                            };
+                            var level=world.level(c.dimension);
+                            var column=level==null?Optional.<calcite.world.SavedChunkFeed.LoadedChunk>empty():
+                                    level.editable(new calcite.world.ChunkPos(x>>4,z>>4));
+                            if(column.isEmpty()){
+                                if(!forked)packets.addAll(reply(true,true,"argument.pos.unloaded").orElseThrow());
+                                continue;
+                            }
+                            int y=column.orElseThrow().world().height(kind,x&15,z&15);
+                            next.add(new Context(c.actor,c.dimension,new Vec3(c.pos.x(),y,c.pos.z()),c.facing,c.eyes));
                         } else if(op.kind.equals("positioned"))
                             next.add(new Context(c.actor,c.dimension,position(a,c,false),c.facing,false));
                         else {

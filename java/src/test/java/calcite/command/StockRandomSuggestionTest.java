@@ -69,7 +69,7 @@ public final class StockRandomSuggestionTest {
                 check(!values.dirty()&&Arrays.equals(prior,NbtCodec.writeNetwork(values.packed()))&&Arrays.equals(disk,Files.readAllBytes(target)),"completion consumed or saved RNG state");
                 var reads=new AtomicInteger();
                 for(String cmd:List.of("/random value 1..2 foo ","/random reset foo invalid ",
-                        "/random reset * 5 true false ","/execute positioned over world_surface run random reset ","/give @s stone"))
+                        "/random reset * 5 true false ","/give @s stone"))
                     check(StockRandomSuggestions.suggestions(new PlayCommandSuggestions.Request(1,cmd),2,
                             ()->{reads.incrementAndGet();return NAMES;}).isEmpty(),"unsupported route "+cmd);
                 for(int level:new int[]{0,1,5})

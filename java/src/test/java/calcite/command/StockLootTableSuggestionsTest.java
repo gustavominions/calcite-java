@@ -37,7 +37,7 @@ public final class StockLootTableSuggestionsTest {
         check("/loot replace block 1 2 3 container.0 loot oak_st",43,49,NAMES,"minecraft:blocks/oak_stairs");
         for(String text:List.of("/loot give @s fish ","/loot give @s mine ","/loot spawn ~ ~ ~ loot ",
                 "/loot give @s loot {pools:","/loot give @s loot 'minecraft:",
-                "/execute positioned over world_surface run loot give @s loot ","/give @s diamond"))
+                "/give @s diamond"))
             if(StockLootTableSuggestions.suggestions(new PlayCommandSuggestions.Request(83,text),2,()->{lookups.incrementAndGet();return NAMES;}).isPresent())
                 throw new AssertionError("unsupported route "+text);
         for(int level:new int[]{0,1,5})if(StockLootTableSuggestions.suggestions(new PlayCommandSuggestions.Request(83,"/loot give @s loot "),level,

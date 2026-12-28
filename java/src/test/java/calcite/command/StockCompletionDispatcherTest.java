@@ -40,7 +40,7 @@ public final class StockCompletionDispatcherTest {
         row("/recipe give @s ",0,0);
         row("/loot give @s mine 1 2 3 main",4,25,"mainhand");
         row("/loot give @s mine 1 2 3 off",4,25,"offhand");
-        row("/execute positioned ",4,20,"as","~","~ ~","~ ~ ~");
+        row("/execute positioned ",4,20,"as","over","~","~ ~","~ ~ ~");
         row("/summon ",4,0);
         row("/op ",4,0);
         row("/dialog clear @s ",4,0);
@@ -60,7 +60,7 @@ public final class StockCompletionDispatcherTest {
         var q="/execute positioned ";
         var argument=new PlayCommandSuggestions.Response(1,20,0,List.of("~"),Map.of(0,"argument.entity.selector.self"));
         var mixed=StockCompletionDispatcher.mergeProjected(new PlayCommandSuggestions.Request(1,q),4,tree(4,true),r->Set.of(),argument);
-        if(!mixed.suggestions().equals(List.of("as","~"))||!mixed.tooltipKeys().equals(Map.of(1,"argument.entity.selector.self")))
+        if(!mixed.suggestions().equals(List.of("as","over","~"))||!mixed.tooltipKeys().equals(Map.of(2,"argument.entity.selector.self")))
             throw new AssertionError(mixed);
         System.out.println("global stock projected children: 24 source-state dispatch/cap/range/tooltip checks");
     }

@@ -38,6 +38,8 @@ public final class LocalStockMenu extends StockMenuContents {
     private volatile String title;
     private final java.util.function.BooleanSupplier ownerLive;
     private final Store store;
+    private final boolean memoryOwned;
+    private final Thread memoryThread;private Thread claimedOwner;
     private Lease retirement;
     private volatile List<Stack> image;
     private volatile boolean used,closed;
@@ -52,9 +54,20 @@ public final class LocalStockMenu extends StockMenuContents {
     }
     public LocalStockMenu(UUID player,long entry,String title,List<Stack> slots,long put,long take,Store store,
                          Observer observer,java.util.function.BooleanSupplier ownerLive)throws ProtocolException {
+        this(player,entry,title,slots,put,take,Objects.requireNonNull(store),observer,ownerLive,false);
+    }
+    /** Explicit trusted game owner: guest top data lives in this window's own memory, as in
+     * Calx. No user-supplied Store runs between an item transfer and its top publication. */
+    public static LocalStockMenu memoryOwned(UUID player,long entry,String title,List<Stack> slots,long put,long take,
+                                             Observer observer,HeldOwner ownerLive)throws ProtocolException {
+        if(!ownerLive.synchronous())throw new IllegalArgumentException("memory menu requires its synchronous owner");
+        return new LocalStockMenu(player,entry,title,slots,put,take,null,observer,ownerLive,true);
+    }
+    private LocalStockMenu(UUID player,long entry,String title,List<Stack> slots,long put,long take,Store store,
+                           Observer observer,java.util.function.BooleanSupplier ownerLive,boolean memoryOwned)throws ProtocolException {
         this.ownerLive=Objects.requireNonNull(ownerLive);
         this.observer=Objects.requireNonNull(observer);
-        this.player=Objects.requireNonNull(player);this.entry=entry;this.store=Objects.requireNonNull(store);
+        this.player=Objects.requireNonNull(player);this.entry=entry;this.store=store;this.memoryOwned=memoryOwned;this.memoryThread=memoryOwned?Thread.currentThread():null;
         if(entry<=0||title==null||title.length()>256)throw new IllegalArgumentException("invalid local menu receipt or title");
         this.title=title;
         var initial=copy(slots);int size=initial.size();
@@ -81,7 +94,7 @@ public final class LocalStockMenu extends StockMenuContents {
     }
     /** Generic row titles and complete slot replacements share the same view revision and commit. */
     public synchronized boolean edit(long expected,List<Stack> slots,String newTitle)throws ProtocolException{
-        if(!sameOwner()||expected!=revision||pending!=null||slots.size()!=size())return false;
+        if(!onMemoryOwner()||!sameOwner()||expected!=revision||pending!=null||slots.size()!=size())return false;
         if(newTitle!=null){
             if(size()==5||newTitle.length()>256)return false;
             PlayContainerPackets.writeOpenScreen(new PlayContainerPackets.OpenScreen(1,kind,
@@ -90,12 +103,12 @@ public final class LocalStockMenu extends StockMenuContents {
         var next=copy(slots);validate(next);pending=new Change(expected,next,newTitle,false);return true;
     }
     public synchronized boolean close(long expected){
-        if(!sameOwner()||expected!=revision||pending!=null)return false;
+        if(!onMemoryOwner()||!sameOwner()||expected!=revision||pending!=null)return false;
         pending=new Change(expected,List.of(),null,true);return true;
     }
-    public synchronized boolean canChange(long expected){return sameOwner()&&expected==revision&&pending==null;}
+    public synchronized boolean canChange(long expected){return onMemoryOwner()&&sameOwner()&&expected==revision&&pending==null;}
     /** Only the already admitted owner can withdraw its exact unapplied batch. */
-    public synchronized void cancelQueued(long expected){if(pending!=null&&pending.revision()==expected)pending=null;}
+    public synchronized void cancelQueued(long expected){if(onMemoryOwner()&&pending!=null&&pending.revision()==expected)pending=null;}
     boolean synchronous(){return ownerLive instanceof HeldOwner held&&held.synchronous();}
     synchronized Change takeChange(){
         var next=pending;pending=null;return next!=null&&sameOwner()&&next.revision()==revision?next:null;
@@ -119,21 +132,41 @@ public final class LocalStockMenu extends StockMenuContents {
 
     boolean interactive(){return (put|take)!=0;}
     synchronized boolean claim(UUID id,long incarnation,calcite.plugin.PluginHost.LocalMenuClose close) {
-        if(used||closed||!ownerLive.getAsBoolean()||!player.equals(id)||entry!=incarnation)return false;
+        if(!onMemoryOwner()||used||closed||!ownerLive.getAsBoolean()||!player.equals(id)||entry!=incarnation)return false;
         // No new guest authority: only the receipt of the already loaded SPI instance can
         // hold this real window until its own owner closes it before retiring that instance.
         if(interactive())try{
             if(ownerLive instanceof calcite.plugin.PluginHost.LocalOwnerReceipt receipt){var lease=receipt.holdMenu(this,close);retirement=lease::close;}
             else if(ownerLive instanceof HeldOwner receipt)retirement=receipt.hold(this,close::close);
         }catch(IOException refused){return false;}
-        used=true;return true;
+        claimedOwner=Thread.currentThread();used=true;return true;
     }
     boolean publish(List<Stack> replacement){
-        var next=copy(replacement);var before=image;
+        if(!onMemoryOwner())return false;var next=copy(replacement);var before=image;
         if(before.equals(next))return true;
-        try{if(!store.replace(before,next))return false;}
+        try{if(!memoryOwned&&!store.replace(before,next))return false;}
         catch(IOException refused){return false;}
         image=next;return true;
+    }
+    private boolean onMemoryOwner(){return !memoryOwned||memoryThread==Thread.currentThread();}
+    boolean canDropTop(){return memoryOwned&&onMemoryOwner()&&claimedOwner==Thread.currentThread()&&sameOwner();}
+    /** Pure, exact one-slot withdrawal receipt. Arbitrary local stores cannot acquire one. */
+    static final class PreparedTopDrop {
+        private final LocalStockMenu menu;private final List<Stack> before,after;private final long revision;private final Stack removed;
+        private PreparedTopDrop(LocalStockMenu menu,List<Stack> before,List<Stack> after,long revision,Stack removed){
+            this.menu=menu;this.before=before;this.after=after;this.revision=revision;this.removed=removed;
+        }
+        boolean current(Stack exact){return menu.canDropTop()&&menu.image==before&&menu.revision==revision&&menu.pending==null&&removed.equals(exact);}
+        // Only the same physical-item owner calls this after both receipts have passed. No store or guest callback.
+        void publish(){menu.image=after;}
+    }
+    PreparedTopDrop prepareTopDrop(int slot,Stack removed,List<Stack> replacement){
+        if(!canDropTop()||pending!=null||slot<0||slot>=size()||!takes(slot)||removed==null||removed.count()<=0)return null;
+        var before=image;if(replacement.size()!=before.size())return null;var here=before.get(slot);
+        if(here==null||here.item()!=removed.item()||!here.patch().equals(removed.patch())||removed.count()>here.count())return null;
+        int left=here.count()-removed.count();Stack remainder=left==0?null:new Stack(here.item(),left,here.patch());
+        for(int i=0;i<before.size();i++)if(!Objects.equals(replacement.get(i),i==slot?remainder:before.get(i)))return null;
+        return new PreparedTopDrop(this,before,copy(replacement),revision,removed);
     }
     int size(){return image.size();}
     Stack slot(int i){return image.get(i);}

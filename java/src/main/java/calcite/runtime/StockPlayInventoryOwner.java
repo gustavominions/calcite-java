@@ -1580,7 +1580,8 @@ public final class StockPlayInventoryOwner {
             if(!window.accepts(incoming.header())||spectatorMode()||!ready.getAsBoolean()){
                 window.withOutput(output,window.menu::cancelledClick);return;
             }
-            if(interceptClick(body,output))return;
+            if(interceptClick(body,output)){if(storage==window&&view.synchronous())settleLocalMenu(window,output);return;}
+            if(storage==window&&view.synchronous())settleLocalMenu(window,output);
             if(storage==window){window.localClick(incoming.header(),predictions,output);if(storage==window&&view.synchronous())settleLocalMenu(window,output);}
             return;
         }
@@ -1714,16 +1715,23 @@ public final class StockPlayInventoryOwner {
             menu=new InventoryMenu<>(this,contents instanceof LocalStockMenu?latestExternalState:0,id);
             binding=new PlayInventoryBinding<>(menu,new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
         }
-        // Only this owner can see a draft. No player callback runs between top acceptance
-        // and the physical writes. Only player-owned item drops may stage an external transfer;
-        // plugin-owned top throws still need a cross-store journal owner.
+        // Only this owner can see a draft. No physical item or toss is allocated before
+        // the exact source edit is validated. A top slot can be thrown only from the
+        // built-in memory owner, never an arbitrary SPI Store.
         Stack[] draft; Stack draftCursor;
-        LiveItemEntities.PlayerMenuDrop draftDrop;Stack droppedStack;
-        private boolean stagePlayerDrop(Stack stack){
-            if(draft==null||draftDrop!=null||stack==null)return false;
-            var transfer=transfers==null?null:transfers.get();if(transfer==null)return false;
-            draftDrop=transfer.preparePlayerMenuDrop(stack,StockPlayInventoryOwner.this).orElse(null);
-            if(draftDrop==null)return false;droppedStack=stack;return true;
+        Stack droppedStack;int droppedSlot;
+        private boolean stageDrop(Stack stack,int slot){
+            if(draft==null||droppedStack!=null||stack==null||!canThrow())return false;
+            if(slot>=0&&slot<start()&&!(contents instanceof LocalStockMenu top&&top.canDropTop()))return false;
+            droppedStack=stack;droppedSlot=slot;return true;
+        }
+        private boolean playerUntouched(Stack[] scratch,Stack carried){
+            if(!Objects.equals(cursor,carried))return false;
+            for(int i=start();i<scratch.length;i++){
+                var prior=i==menuSize()?inventory.menuSlot(45):inventory.menuSlot(9+i-start());
+                if(!Objects.equals(prior,scratch[i]))return false;
+            }
+            return true;
         }
         boolean accepts(PlayContainerPackets.Header h) {
             if(h.rawInput()!=h.input().ordinal()||h.container()!=id||h.state()!=menu.state()||h.slot()>=menuSize())return false;
@@ -1754,20 +1762,26 @@ public final class StockPlayInventoryOwner {
             // All admitted actions address only visible slots. Queue outgoing deltas until commit.
             var packets=new ArrayList<byte[]>();Stack carried;Stack oldOffhand=scratch[menuSize()];
             boolean ok=false;Stack committedDrop=null;
-            draft=scratch;draftCursor=cursor;draftDrop=null;droppedStack=null;
+            draft=scratch;draftCursor=cursor;droppedStack=null;droppedSlot=-1;
             try{
                 final var result=new InventoryMenu.Outcome[1];
                 withOutput(packets::add,()->result[0]=menu.click(h,predictions));
                 carried=draftCursor;
                 if(result[0]==InventoryMenu.Outcome.CLICKED && live()){
                     var nextTop=java.util.Arrays.asList(scratch).subList(0,start());
-                    if(draftDrop!=null){
-                        // No store callback or cross-store atomicity is needed for a player-only
-                        // withdrawal. Refuse if any top slot changed or its exact held column left.
-                        ok=top.snapshot().equals(nextTop)&&draftDrop.commit();if(ok)committedDrop=droppedStack;
+                    if(droppedStack!=null){
+                        boolean fromTop=droppedSlot>=0&&droppedSlot<start();
+                        var preparedTop=fromTop&&playerUntouched(scratch,carried)?top.prepareTopDrop(droppedSlot,droppedStack,nextTop):null;
+                        // Any refusal precedes a physical entity or consumption. A guest top does
+                        // not inherit an independent saved player-inventory map provenance receipt.
+                        if(fromTop?preparedTop!=null:top.snapshot().equals(nextTop)){
+                            var transfer=transfers==null?null:transfers.get();
+                            if(transfer!=null){var physical=transfer.preparePlayerMenuDrop(droppedStack,fromTop?null:StockPlayInventoryOwner.this);
+                                ok=physical.isPresent()&&physical.get().commit(preparedTop);if(ok)committedDrop=droppedStack;}
+                        }
                     }else ok=top.publish(nextTop);
                 }
-            }finally{draft=null;draftCursor=null;draftDrop=null;droppedStack=null;}
+            }finally{draft=null;draftCursor=null;droppedStack=null;droppedSlot=-1;}
             if(!ok){withOutput(send,menu::cancelledClick);return;}
             for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
             cursor=carried;if(committedDrop!=null)countDrop(committedDrop);
@@ -1834,10 +1848,10 @@ public final class StockPlayInventoryOwner {
             try{return StockItemData.hashVisiblePlay(s);}catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         }
         @Override public boolean fitsItemEntity(Stack s){return canThrow();}
-        @Override public boolean commitCursorThrow(Stack s){return draft!=null?stagePlayerDrop(s):throwCursor(s);}
+        @Override public boolean commitCursorThrow(Stack s){return draft!=null?stageDrop(s,-1):throwCursor(s);}
         @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){
             if(draft==null)return throwSlot(this,n,before,taken,rest);
-            if(n<start()||n>=menuSize()||!Objects.equals(slot(n),before)||!stagePlayerDrop(taken))return false;
+            if(n<0||n>=menuSize()||!mayPickup(n)||!Objects.equals(slot(n),before)||!stageDrop(taken,n))return false;
             removeForPickupAll(n,before,taken,rest);taken(n,taken);return true;
         }
         @Override public void cursorThrown(Stack s){if(draft==null)countDrop(s);}
@@ -1854,7 +1868,7 @@ public final class StockPlayInventoryOwner {
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h){
             if(contents instanceof LocalStockMenu&&h.input()==PlayContainerPackets.Input.THROW){
-                int slot=h.slot();if(slot>=start()&&slot<menuSize()&&carried()==null){
+                int slot=h.slot();if(slot>=0&&slot<menuSize()&&carried()==null){
                     var here=slot(slot);if(here!=null&&mayPickup(slot)&&fitsItemEntity(here)){
                         int n=h.button()==0?1:here.count();var taken=withCount(here,n);var remainder=here.count()==n?null:withCount(here,here.count()-n);
                         commitSlotThrow(slot,here,taken,remainder);

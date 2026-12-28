@@ -1289,6 +1289,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
                 };
                 world.items.residentRain(rains);
+                // Same live weather and pinned climate facts as resident
+                // rain. Never infer rain from a test hook or custom pack.
+                if(!save.dataPacks().hasWorldChanges())world.items.nativeSlimeRainFacts(
+                        ()->weather.levels(realm.name()).map(levels->levels.raining()).orElse(false),biomeWeather,realm.seaLevel());
                 world.items.sunBurning(()->{
                     long ticks=clockTicks.getAsLong();
                     var levels=weather.levels(realm.name()).orElse(null);

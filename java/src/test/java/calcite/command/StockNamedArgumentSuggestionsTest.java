@@ -85,7 +85,7 @@ public final class StockNamedArgumentSuggestionsTest {
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),permission,
                     deniedNames,deniedClocks).isPresent())throw new AssertionError("permission changed");
         for(String input:List.of("/say hi","/trigger ","/recipe give @s ","/execute facing entity @s ",
-                "/execute positioned over motion_blocking in e","/waypoint list ","/waypoint modify @s style "))
+                "/waypoint list ","/waypoint modify @s style "))
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2,
                     deniedNames,deniedClocks).isPresent())throw new AssertionError("unported route: "+input);
         // Other scalar arguments must not fetch the world/registry names either.

@@ -173,6 +173,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             if(startupReads.owner()!=save)throw new IOException("startup read plan belongs to another save");
             return;
         }
+        save.prepareStockStartupMetadataReads();
         var generators=save.prepareStockGenerations(surfaces,carvers,facts,structures);
         startupReads=new StartupReads(save,generators,calcite.pack.ServerFunctions.load(save.dataPacks()));
     }

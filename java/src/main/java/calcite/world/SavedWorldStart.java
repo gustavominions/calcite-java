@@ -3161,14 +3161,13 @@ public final class SavedWorldStart implements AutoCloseable {
         return prepareStockClockSave().weatherStart();
     }
 
-    private StockWeatherStart readStockWeather(WorldTimeFiles.StockSources sources)throws IOException {
-        var global=sources.weather();
+    private StockWeatherStart readStockWeather(WorldTimeFiles.Image global,Map<String,WorldTimeFiles.Image> borders)throws IOException {
         var shared=SavedWorldWeather.load(global.bytes()==null?null:readData(global.path(),true,"weather"));
         var overrides=new HashMap<String,PreparedOverworldEnvironment.Weather>();
         var weathered=new HashSet<String>();
         for(var realm:realms) {
             if(realm.bounds().hasSky()&&!realm.ceiling()&&!realm.name().equals(END))weathered.add(realm.name());
-            var image=sources.borders().get(realm.name());
+            var image=borders.get(realm.name());
             if(image.bytes()==null)continue;
             var border=readData(image.path(),true,"world_border");
             if(border.children().get("calcite:world_settings") instanceof CompoundTag settings
@@ -3185,17 +3184,44 @@ public final class SavedWorldStart implements AutoCloseable {
         return prepareStockClockSave().start();
     }
 
-    /** The caller retains this capability until its owner has stopped and drained cleanly. */
-    public synchronized StockClockSave prepareStockClockSave()throws IOException {
-        active();requireKnownSave();
-        if(lock.isShared()||editableContinuity||voidFrontier!=null)
-            throw new IOException("stock clock persistence requires an exclusive stock world owner");
-        if(stockClockSave!=null)return stockClockSave;
+    private record StartupClockRead(WorldTimeFiles.Image clocks,Map<String,WorldTimeFiles.Image> borders,
+            WorldTimeFiles.Image weather,WorldTimeFiles.Image rules,WorldClockBanks banks,StockWeatherStart weatherStart){
+        void verify()throws IOException{
+            clocks.verify();weather.verify();rules.verify();
+            for(var image:borders.values())image.verify();
+        }
+    }
+    private record StartupSidecar<T>(WorldTimeFiles.Image image,T value){}
+    private record StartupSequenceRead(WorldTimeFiles.Image image,WorldTimeFiles.Image generator,SavedRandomSequences value){}
+    private StartupClockRead startupClockRead;
+    private StartupSidecar<SavedScheduledFunctions> startupScheduleRead;
+    private StartupSequenceRead startupSequenceRead;
+    private StartupSidecar<SavedStopwatches> startupStopwatchRead;
+
+    /** D2670 independent saved-data decode while the accepted first writer is outstanding.
+     * Keep these objects private: no clock, RNG, schedule, or stopwatch write capability
+     * escapes the world owner until its level/journal barrier succeeds. */
+    public synchronized void prepareStockStartupMetadataReads()throws IOException{
+        active();
+        if(firstLevel==null||firstLevel.ready)return;
+        requireOrdinaryRegistry();requireKnownStartupRead();
+        if(startupClockRead!=null||stockClockSave!=null)return;
+        if(lock.isShared()||editableContinuity||managedRuntime!=null||voidFrontier!=null)
+            throw new IOException("first-level read plan requires ordinary exclusive stock startup");
+        // Publish the whole read plan only when every physical image and decoder succeeds.
+        var clocks=captureStartupClockRead();
+        var schedule=captureStartupSchedule();
+        var sequence=captureStartupSequence(true);
+        var watches=captureStartupStopwatches();
+        clocks.verify();schedule.image().verify();sequence.image().verify();sequence.generator().verify();watches.image().verify();
+        startupClockRead=clocks;startupScheduleRead=schedule;startupSequenceRead=sequence;startupStopwatchRead=watches;
+    }
+    private StartupClockRead captureStartupClockRead()throws IOException{
         var storage=directory("data/minecraft",true);
-        var global=WorldTimeFiles.Sources.capture(root,storage.resolve("world_clocks.dat"));
-        if(!level.equals(LevelDatFile.readCurrent(root))||!rawClocks.equals(readData(global.clocks().path(),false,"world_clocks")))
+        var clockImage=WorldTimeFiles.Image.capture(storage.resolve("world_clocks.dat"));
+        if(!rawClocks.equals(readData(clockImage.path(),false,"world_clocks")))
             throw new IOException("time save source changed since the world opened");
-        var shared=SavedWorldClocks.load(global.clocks().bytes()==null?Optional.empty():Optional.of(rawClocks));
+        var shared=SavedWorldClocks.load(clockImage.bytes()==null?Optional.empty():Optional.of(rawClocks));
         var borders=new HashMap<String,WorldTimeFiles.Image>();
         var overrides=new HashMap<String,SavedWorldClocks>();
         for(var realm:realms){
@@ -3217,11 +3243,28 @@ public final class SavedWorldStart implements AutoCloseable {
         var ruleImage=WorldTimeFiles.Image.capture(storage.resolve("game_rules.dat"));
         if(!rules.equals(readData(ruleImage.path(),false,"game_rules")))
             throw new IOException("game rules source changed since the world opened");
-        var sources=new WorldTimeFiles.StockSources(global,borders,weather,ruleImage);
-        var weatherStart=readStockWeather(sources);
+        var weatherStart=readStockWeather(weather,borders);
+        var read=new StartupClockRead(clockImage,Map.copyOf(borders),weather,ruleImage,new WorldClockBanks(shared,overrides),weatherStart);
+        return read;
+    }
+    /** The caller retains this capability until its owner has stopped and drained cleanly. */
+    public synchronized StockClockSave prepareStockClockSave()throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||voidFrontier!=null)
+            throw new IOException("stock clock persistence requires an exclusive stock world owner");
+        if(stockClockSave!=null)return stockClockSave;
+        var read=startupClockRead==null?captureStartupClockRead():startupClockRead;
+        // The first writer has retired: bind its physical new (or verified old)
+        // level and backup only now. Never capture a primary during the write.
+        var levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
+        if(levelImage.bytes()==null)throw new NoSuchFileException(levelImage.path().toString());
+        var global=new WorldTimeFiles.Sources(levelImage,WorldTimeFiles.Image.capture(root.resolve("level.dat_old")),read.clocks());
+        if(!level.equals(LevelDatFile.readCurrent(root)))throw new IOException("time save source changed since the world opened");
+        var sources=new WorldTimeFiles.StockSources(global,read.borders(),read.weather(),read.rules());
         sources.verify();
-        var start=new StockClockStart(level,new WorldClockBanks(shared,overrides),advanceTime);
-        stockClockSave=new StockClockSave(start,weatherStart,sources);
+        var start=new StockClockStart(level,read.banks(),advanceTime);
+        stockClockSave=new StockClockSave(start,read.weatherStart(),sources);
+        startupClockRead=null;
         return stockClockSave;
     }
 
@@ -3412,6 +3455,11 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Own the scheduled-function file for the lifetime of the live world. */
     public synchronized StockFunctionSchedule prepareStockFunctionSchedule()throws IOException {
         active();requireKnownSave();
+        var read=startupScheduleRead==null?captureStartupSchedule():startupScheduleRead;
+        if(startupScheduleRead!=null)read.image().verify();startupScheduleRead=null;
+        return new StockFunctionSchedule(read.image(),read.value());
+    }
+    private StartupSidecar<SavedScheduledFunctions> captureStartupSchedule()throws IOException{
         var path=directory("data/minecraft",true).resolve("scheduled_events.dat");
         var image=WorldTimeFiles.Image.capture(path);
         SavedScheduledFunctions events;
@@ -3422,7 +3470,7 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("invalid saved function schedule",invalid);
         }
         image.verify();
-        return new StockFunctionSchedule(image,events);
+        return new StartupSidecar<>(image,events);
     }
 
     public final class StockFunctionSchedule {
@@ -3456,13 +3504,19 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized StockRandomSequenceSave prepareStockRandomSequences()throws IOException {
         active();requireKnownSave();
         if(ordinaryRandomSequenceOwner!=null)throw new IOException("ordinary random sequence saver already owns this world");
+        var read=startupSequenceRead==null?captureStartupSequence(false):startupSequenceRead;
+        if(startupSequenceRead!=null){read.image().verify();read.generator().verify();}startupSequenceRead=null;
+        return new StockRandomSequenceSave(read.image(),read.value());
+    }
+    private StartupSequenceRead captureStartupSequence(boolean early)throws IOException{
         var path=directory("data/minecraft",true).resolve("random_sequences.dat");
         var image=WorldTimeFiles.Image.capture(path);
+        var generator=early?WorldTimeFiles.Image.capture(directory("data/minecraft",true).resolve("world_gen_settings.dat")):null;
         try {
             var values=SavedRandomSequences.load(commandSeed(),image.bytes()==null?Optional.empty():
                     Optional.of(readData(path,true,"random_sequences")));
-            image.verify();
-            return new StockRandomSequenceSave(image,values);
+            image.verify();if(generator!=null)generator.verify();
+            return new StartupSequenceRead(image,generator,values);
         } catch(IllegalArgumentException invalid) {
             throw new IOException("invalid saved random sequences",invalid);
         }
@@ -3586,13 +3640,18 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized StockStopwatchSave prepareStockStopwatches()throws IOException{
         active();requireKnownSave();
         if(lock.isShared())throw new IOException("stopwatches require an exclusive saved world");
+        var read=startupStopwatchRead==null?captureStartupStopwatches():startupStopwatchRead;
+        if(startupStopwatchRead!=null)read.image().verify();startupStopwatchRead=null;
+        return new StockStopwatchSave(read.image(),read.value());
+    }
+    private StartupSidecar<SavedStopwatches> captureStartupStopwatches()throws IOException{
         var path=directory("data/minecraft",true).resolve("stopwatches.dat");
         var image=WorldTimeFiles.Image.capture(path);
         try{
             var watches=SavedStopwatches.load(image.bytes()==null?Optional.empty():
                     Optional.of(readData(path,true,"stopwatches")));
             image.verify();
-            return new StockStopwatchSave(image,watches);
+            return new StartupSidecar<>(image,watches);
         }catch(IllegalArgumentException invalid){throw new IOException("unsupported saved stopwatches",invalid);}
     }
 

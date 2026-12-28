@@ -33,12 +33,10 @@ final class CalciteV1VirtualMenus {
     record Notice(String plugin,PreparedCohortService.Player player,long view,long key,int size,boolean interactive,LocalStockMenu.Event event,long snapshot){}
     private final class View implements LocalStockMenu.HeldOwner {
         final String plugin;final PreparedCohortService.Player p;final long view,key;final int size;final boolean interactive;
-        List<Stack> image;LocalStockMenu menu;LocalStockMenu.Close retirement;boolean offered,opened;final boolean failed;
+        LocalStockMenu menu;LocalStockMenu.Close retirement;boolean offered,opened;final boolean failed;
         View(String plugin,Draft d)throws IOException{
-            this.plugin=plugin;p=d.player;failed=d.failed;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;image=copy(d.slots);
-            menu=new LocalStockMenu(p.id(),p.selectorEntered(),d.title,image,d.put,d.take,(prior,next)->{
-                if(!getAsBoolean()||!image.equals(prior))return false;image=copy(next);return true;
-            },event->{
+            this.plugin=plugin;p=d.player;failed=d.failed;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;
+            menu=LocalStockMenu.memoryOwned(p.id(),p.selectorEntered(),d.title,d.slots,d.put,d.take,event->{
                 if(event.phase()==LocalStockMenu.Phase.OPENED)opened=true;
                 if(event.phase()==LocalStockMenu.Phase.CLOSED||event.phase()==LocalStockMenu.Phase.REJECTED)active.remove(p.id(),this);
                 notify.accept(new Notice(plugin,p,view,key,size,interactive,event,handle()));
@@ -68,7 +66,6 @@ final class CalciteV1VirtualMenus {
     }
     void disable(String plugin){check();enabled.remove(plugin);}
     Stage stage(String plugin,CalciteV1PlayerView playerView,CalciteV1AdmissionView admission){check();return new Stage(plugin,playerView,admission);}
-    private static List<Stack> copy(List<Stack> slots){return Collections.unmodifiableList(new ArrayList<>(slots));}
     private static final class Draft {
         PreparedCohortService.Player player;long handle,view,key,put,take,revision;String title;
         List<Stack> slots;View editing;boolean closing,failed;

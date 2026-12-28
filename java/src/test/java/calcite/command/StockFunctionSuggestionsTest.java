@@ -47,7 +47,7 @@ public final class StockFunctionSuggestionsTest {
         }
         var reads=new AtomicInteger();
         for(String text:List.of("/execute if function ","/execute unless function ","/debug function ",
-                "/execute positioned over world_surface run function ","/function fixture:alpha ",
+                "/function fixture:alpha ",
                 "/function fixture:alpha with storage fi","/schedule function fixture:alpha 2t",
                 "/schedule clear #fi","/function #foo#bar","/function fi/xt:bar","/function foo:bar:baz"))
             if(StockFunctionSuggestions.suggestions(new PlayCommandSuggestions.Request(81,text),2,

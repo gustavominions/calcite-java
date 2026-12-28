@@ -1084,7 +1084,7 @@ final class LiveResidentMobs {
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
                     ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
-                    ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
+                    ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
             m.beforeSunWear=null;
@@ -2082,9 +2082,11 @@ final class LiveResidentMobs {
                 &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty())
             fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.ground,turn);
         if(nativeReads){
+            boolean accepted=fast;
             if(fast)world.discardNativeResidentReads();
-            else world.acceptNativeResidentReads(turn.bodyMove(),m.pos,m.slime.width(),m.slime.width(),turn.wanted(),
+            else accepted=world.acceptNativeResidentReads(turn.bodyMove(),m.pos,m.slime.width(),m.slime.width(),turn.wanted(),
                     new Vec3(turn.at().x()-m.pos.x(),turn.at().y()-m.pos.y(),turn.at().z()-m.pos.z()));
+            if(accepted&&m.fireTicks<=0)world.acceptNativeSlimeRain(turn.at(),m.slime.width(),fast);
         }
         if(turn.jump()!=null)ambientSounds.accept(turn.jump());
         if(!dying)m.noAction++;

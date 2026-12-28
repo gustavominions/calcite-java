@@ -95,6 +95,10 @@ public final class StockScalarSuggestions {
                 if(!tail.equals(List.of(1402)))return Optional.empty();
                 candidates=MODES;match=Match.PART;
             }
+            case 311 -> { // execute positioned over: native HeightmapType.names
+                if(!tail.isEmpty())return Optional.empty();
+                candidates=List.of("world_surface","ocean_floor","motion_blocking","motion_blocking_no_leaves");match=Match.PART;
+            }
             case 324 -> { // execute anchored (not unsupported execute facing entity)
                 if(!tail.isEmpty())return Optional.empty();
                 candidates=ANCHORS;match=Match.PART;

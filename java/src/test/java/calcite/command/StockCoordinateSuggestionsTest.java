@@ -77,12 +77,12 @@ public final class StockCoordinateSuggestionsTest {
         reply("/particle minecraft:flame 1 2 3 ^",32,"^ ^","^ ^ ^");
         reply("/particle minecraft:flame 1 2 3 -0.5 0",32,"-0.5 0 ~");
         reply("/execute at @s run particle minecraft:flame 1 2 3 ",50,"~","~ ~","~ ~ ~");
-        reply("/execute positioned ",20,"as","~","~ ~","~ ~ ~");
+        reply("/execute positioned ",20,"as","over","~","~ ~","~ ~ ~");
         reply("/execute positioned a",20,"as");
         reply("/execute positioned AS",20,"as");
         reply("/execute positioned as",0);
-        reply("/execute positioned o",0);
-        reply("/execute as @s positioned ",26,"as","~","~ ~","~ ~ ~");
+        reply("/execute positioned o",20,"over");
+        reply("/execute as @s positioned ",26,"as","over","~","~ ~","~ ~ ~");
         reply("/execute as @s run execute positioned a",38,"as");
         for(int level:new int[]{0,1,5})if(StockCoordinateSuggestions.suggestions(
                 new PlayCommandSuggestions.Request(1,"/setblock "),level).isPresent())

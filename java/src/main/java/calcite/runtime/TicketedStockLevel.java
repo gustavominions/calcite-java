@@ -43,6 +43,11 @@ public final class TicketedStockLevel implements AutoCloseable {
         return accepted;
     }
     List<Long> residentReadSlots(){check();return residentReads.readSlots();}
+    List<NativeResidentChunkReads.Slot> residentReadStatusSlots(){check();return residentReads.statusSlots();}
+    boolean acceptNativeSlimeRain(ChunkPos at,boolean fast,java.util.function.Supplier<NativeResidentChunkReads.Plan> source){
+        check();return residentReadWhole&&!closing&&chunks.permitsOrdinaryResidentReads()
+                &&residentReads.acceptRain(at.pack(),fast,source,key->chunks.readyOrder(ChunkPos.unpack(key)));
+    }
     private void takeResidentReads(){
         if(!residentReadWhole||!chunks.permitsOrdinaryResidentReads()){residentReads.discard();return;}
         residentReads.drain(key->chunks.readyOrder(ChunkPos.unpack(key)),key->{

@@ -38,8 +38,7 @@ public final class StockCommandStorageSuggestionsTest {
         var reads=new AtomicInteger();
         for(String text:List.of("/data get entity @s ","/data get block 1 2 3 ","/data modify entity @s v set from storage fi",
                 "/data modify storage fixture:alpha v merge string storage oth","/data modify storage fixture:alpha v compute storage fi",
-                "/execute store result entity @s ","/function fixture:macro with entity fi","/execute positioned over world_surface run data get storage fi",
-                "/data get storage #fi","/data get storage fixture/a:x","/data get storage fixture:alpha v"))
+                "/execute store result entity @s ","/function fixture:macro with entity fi","/data get storage #fi","/data get storage fixture/a:x","/data get storage fixture:alpha v"))
             if(StockCommandStorageSuggestions.suggestions(new PlayCommandSuggestions.Request(63,text),2,()->{
                 reads.incrementAndGet();return NAMES;}).isPresent())throw new AssertionError("unsupported route "+text);
         for(int level:new int[]{0,1,5})if(StockCommandStorageSuggestions.suggestions(new PlayCommandSuggestions.Request(63,"/data get storage fi"),level,
