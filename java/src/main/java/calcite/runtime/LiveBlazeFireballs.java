@@ -208,7 +208,7 @@ final class LiveBlazeFireballs {
             if(!accessible.contains(ball.column()))continue;
             var p=ball.pos;
             if(area!=null&&!area.matches(p,new calcite.game.Aabb(p.x()-.15625,p.y(),p.z()-.15625,p.x()+.15625,p.y()+.3125,p.z()+.15625)))continue;
-            int match=tests.match(ball.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+            int match=tests.match(ball.selectorTags,ball.uuid);if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
     }

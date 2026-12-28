@@ -287,7 +287,7 @@ final class LiveSnowballs {
             if(!accessible.contains(body.column()))continue;
             var p=body.pos;
             if(area!=null&&!area.matches(p,new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125)))continue;
-            int match=tests.match(body.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+            int match=tests.match(body.selectorTags,body.uuid);if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
     }

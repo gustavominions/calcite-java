@@ -192,7 +192,7 @@ final class LiveEmbeddedArrows {
             var p=body.pos;
             var box=new calcite.game.Aabb(p.x()-.25,p.y(),p.z()-.25,p.x()+.25,p.y()+.5,p.z()+.25);
             if(area!=null&&!area.matches(p,box))continue;
-            int match=tests.match(StockSelectorTags.read(body.original));if(match<0)return java.util.OptionalLong.empty();count+=match;
+            int match=tests.match(StockSelectorTags.read(body.original),body.uuid);if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
     }

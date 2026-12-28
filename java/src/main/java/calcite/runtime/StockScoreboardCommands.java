@@ -174,6 +174,25 @@ public final class StockScoreboardCommands {
         int value=value(tag);
         return with(tag,"Score",value==0?null:new IntTag(value));
     }
+    synchronized java.util.function.Predicate<UUID> residentSelectorFilter(StockResidentScoreFilter filter){
+        if(filter.team()!=null&&teams==null)throw new IllegalArgumentException("unowned scoreboard team");
+        return uuid->selectorScoreMatches(uuid.toString(),filter);
+    }
+    synchronized java.util.function.Predicate<PreparedCohortService.Player> playerSelectorFilter(StockResidentScoreFilter filter){
+        if(filter.team()!=null&&teams==null)throw new IllegalArgumentException("unowned scoreboard team");
+        return player->selectorScoreMatches(player.name(),filter);
+    }
+    private synchronized boolean selectorScoreMatches(String holder,StockResidentScoreFilter filter){
+        if(filter.team()!=null){
+            var member=teams.membership(holder);String name=member==null?"":member.name();
+            if(name.equals(filter.team())==filter.inverted())return false;
+        }
+        for(var row:filter.scores().entrySet()){
+            var score=scores.get(new ScoreKey(holder,row.getKey()));
+            if(score==null||!objectives.containsKey(row.getKey())||!row.getValue().matches(value(score)))return false;
+        }
+        return true;
+    }
     /** Detached scoreboard data for owner-thread chat presentation. */
     public synchronized CompoundTag chatData(){return new CompoundTag(new LinkedHashMap<>(other));}
     private static CompoundTag with(CompoundTag tag,String key,Tag value) {

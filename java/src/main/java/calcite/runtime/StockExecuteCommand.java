@@ -225,13 +225,17 @@ public final class StockExecuteCommand {
                     if(type.equals("entity")){
                         String target=input.take();
                         if(plainResidentCount(target).isPresent()){
+                            StockPlayerSelectors.validate(target);args.add(target);
+                        }else{
+                            var condition=playerCondition(target);
                             StockPlayerSelectors.validate(target);
+                            playerSelector(condition.base,new ArrayList<>());
                             args.add(target);
-                            if(!input.more()){
-                                ops.add(new Op(kind,List.copyOf(args)));
-                                return new Plan(List.copyOf(ops),null,null);
-                            }
-                        }else playerSelector(target,args);
+                        }
+                        if(!input.more()){
+                            ops.add(new Op(kind,List.copyOf(args)));
+                            return new Plan(List.copyOf(ops),null,null);
+                        }
                     }
                     else if(type.equals("block")) {
                         for(int i=0;i<3;i++)args.add(input.take());
@@ -285,7 +289,7 @@ public final class StockExecuteCommand {
     // cases are narrowly read-only. Not an executor/position/slot target,
     // and not a generic entity selector. No distance, NBT or predicates.
     private static final Set<String> RESIDENT_SPATIAL=Set.of("x","y","z","dx","dy","dz","distance");
-    private record PlainResidentCount(String family,int limit,List<String> tags,Map<String,String> spatial){}
+    private record PlainResidentCount(String family,int limit,List<String> tags,Map<String,String> spatial,StockResidentScoreFilter scoreFilter){}
     private static Optional<PlainResidentCount> plainResidentCount(String token){
         if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
         String family=null;
@@ -293,8 +297,15 @@ public final class StockExecuteCommand {
         int limit=Integer.MAX_VALUE;
         var tags=new ArrayList<String>();
         var spatial=new LinkedHashMap<String,String>();
-        for(var part:token.substring(3,token.length()-1).split(",",-1)){
-            var field=part.split("=",-1);
+        String team=null;boolean inverted=false,scored=false;Map<String,StockResidentScoreFilter.Range> scores=Map.of();
+        var parts=new ArrayList<String>();int depth=0,start=3;
+        for(int i=3;i<token.length()-1;i++){
+            char c=token.charAt(i);if(c=='{')depth++;else if(c=='}')depth--;else if(c==','&&depth==0){parts.add(token.substring(start,i));start=i+1;}
+            if(depth<0||depth>1)return Optional.empty();
+        }
+        if(depth!=0)return Optional.empty();parts.add(token.substring(start,token.length()-1));
+        for(var part:parts){
+            var field=part.split("=",2);
             if(field.length!=2)return Optional.empty();
             String key=field[0].trim(),value=field[1].trim();
             if(key.equals("type")&&family==null){
@@ -316,12 +327,53 @@ public final class StockExecuteCommand {
                 // orderings cannot change count/limit; random is still unowned.
                 sorted=true;
             }else if(key.equals("tag")&&value.matches("!?[a-zA-Z0-9_.+-]*"))tags.add(value);
+            else if(key.equals("team")&&team==null){
+                inverted=value.startsWith("!");team=inverted?value.substring(1):value;
+                if(!team.matches("[a-zA-Z0-9_.+-]*"))return Optional.empty();
+            }else if(key.equals("scores")&&!scored){scores=StockResidentScoreFilter.parseScores(value);scored=true;}
             else if(RESIDENT_SPATIAL.contains(key)&&spatial.putIfAbsent(key,value)==null){}
             else return Optional.empty();
         }
         if(family==null)return Optional.empty();
         if(!spatial.isEmpty())StockResidentSelectorArea.resolve(spatial,new Vec3(0,0,0));
-        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags),Map.copyOf(spatial)));
+        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags),Map.copyOf(spatial),new StockResidentScoreFilter(team,inverted,scores)));
+    }
+    private static final StockResidentScoreFilter NO_SCORE_FILTER=new StockResidentScoreFilter(null,false,Map.of());
+    private record PlayerCondition(String base,StockResidentScoreFilter filter){}
+    private static PlayerCondition playerCondition(String token){
+        if(!token.startsWith("@")||token.length()<4||token.charAt(2)!='['||!token.endsWith("]"))
+            return new PlayerCondition(token,NO_SCORE_FILTER);
+        // Preserve quoted ordinary options. Remove only the two read-only
+        // scoreboard predicates, after the complete native grammar validates.
+        var parts=new ArrayList<String>();int depth=0,start=3;char quote=0;boolean escaped=false;
+        for(int i=3;i<token.length()-1;i++){
+            char c=token.charAt(i);
+            if(quote!=0){if(escaped)escaped=false;else if(c=='\\')escaped=true;else if(c==quote)quote=0;}
+            else if(c=='\''||c=='"')quote=c;
+            else if(c=='{')depth++;
+            else if(c=='}')depth--;
+            else if(c==','&&depth==0){parts.add(token.substring(start,i));start=i+1;}
+        }
+        parts.add(token.substring(start,token.length()-1));
+        var base=new ArrayList<String>();String team=null;boolean inverted=false,scored=false;
+        Map<String,StockResidentScoreFilter.Range> scores=Map.of();
+        for(var part:parts){
+            var pair=part.split("=",2);
+            if(pair.length!=2){base.add(part);continue;}
+            String key=pair[0].trim(),value=pair[1].trim();
+            if(key.equals("team")&&team==null){
+                inverted=value.startsWith("!");team=inverted?value.substring(1):value;
+                if(!team.matches("[a-zA-Z0-9_.+-]*"))throw new IllegalArgumentException("team");
+            }else if(key.equals("scores")&&!scored){scores=StockResidentScoreFilter.parseScores(value);scored=true;}
+            else if(key.equals("team")||key.equals("scores"))throw new IllegalArgumentException("duplicate scoreboard predicate");
+            else base.add(part);
+        }
+        if(team==null&&!scored)return new PlayerCondition(token,NO_SCORE_FILTER);
+        // Random selector order consumes an unported native RNG stream.
+        if(token.charAt(1)=='r'||base.stream().anyMatch(part->part.trim().matches("sort\\s*=\\s*random")))
+            throw new IllegalArgumentException("random scoreboard selector");
+        String stripped=base.isEmpty()?token.substring(0,2):token.substring(0,3)+String.join(",",base)+"]";
+        return new PlayerCondition(stripped,new StockResidentScoreFilter(team,inverted,scores));
     }
     private static void playerSelector(String token,List<String> args){
         StockPlayerSelectors.validate(token);
@@ -531,7 +583,10 @@ public final class StockExecuteCommand {
                                 if(world==null)throw new IllegalArgumentException();
                                 var query=resident.orElseThrow();
                                 var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,c.pos);
-                                var countAll=query.family.startsWith("#")?
+                                var scoreFilter=query.scoreFilter;
+                                if(scoreFilter.active()&&scoreboard==null)throw new IllegalArgumentException("unowned selector scoreboard");
+                                var countAll=scoreFilter.active()?world.selectorScoredResident(
+                                        query.family.startsWith("#")?query.family:"minecraft:"+query.family,c.dimension,query.tags,area,scoreboard.residentSelectorFilter(scoreFilter)):query.family.startsWith("#")?
                                         world.selectorProjectileTag(query.family.substring(1),c.dimension,query.tags,area):query.spatial.isEmpty()?
                                         world.selectorStockCount("minecraft:"+query.family,query.tags):
                                         world.selectorResidentArea(c.dimension,"minecraft:"+query.family,query.tags,
@@ -549,7 +604,25 @@ public final class StockExecuteCommand {
                                     packets.addAll(result.orElseThrow());
                                     continue;
                                 }
-                            }else pass=!select(a.get(1),c,players,budget).isEmpty();
+                            }else{
+                                var condition=playerCondition(a.get(1));
+                                List<PreparedCohortService.Player> selected;
+                                if(condition.filter.active()){
+                                    if(scoreboard==null)throw new IllegalArgumentException("unowned player scoreboard");
+                                    try{selected=budget.selectors(players).selectWhere(condition.base,c.source(),c.actor,scoreboard.playerSelectorFilter(condition.filter));}
+                                    catch(StockPlayerSelectors.UnsupportedOption unsupported){throw new UnsupportedSelector();}
+                                }else selected=select(condition.base,c,players,budget);
+                                int count=selected.size();pass=count>0;
+                                if(terminal){
+                                    if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                    boolean positive=op.kind.equals("if");
+                                    var result=positive?(pass?reply(feedback,false,"commands.execute.conditional.pass_count",number(count)):
+                                            reply(true,true,"commands.execute.conditional.fail")):
+                                            (pass?reply(true,true,"commands.execute.conditional.fail_count",number(count)):
+                                                    reply(feedback,false,"commands.execute.conditional.pass"));
+                                    packets.addAll(result.orElseThrow());continue;
+                                }
+                            }
                         }
                         else {
                             var pos=position(a.subList(1,4),c,true);

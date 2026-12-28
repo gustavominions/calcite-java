@@ -24,11 +24,17 @@ final class StockSelectorTags {
     static final class Tests {
         private final String[] names;
         private final boolean[] inverted;
-        Tests(List<String> values){
+        private final java.util.function.Predicate<UUID> scoreboard;
+        Tests(List<String> values){this(values,null);}
+        Tests(List<String> values,java.util.function.Predicate<UUID> scoreboard){
+            this.scoreboard=scoreboard;
             names=new String[values.size()];inverted=new boolean[names.length];
             for(int i=0;i<names.length;i++){
                 String t=values.get(i);inverted[i]=t.startsWith("!");names[i]=inverted[i]?t.substring(1):t;
             }
+        }
+        int match(StockSelectorTags body,UUID uuid){
+            int result=match(body);return result==1&&scoreboard!=null&&!scoreboard.test(uuid)?0:result;
         }
         int match(StockSelectorTags body){
             if(names.length==0)return 1;

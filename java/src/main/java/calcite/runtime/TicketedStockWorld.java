@@ -1350,8 +1350,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(!spec.dimension().equals(dimension)||items==null)return java.util.OptionalLong.empty();
         return items.selectorResidentArea(family,publishedFullEntityCut(level),tags,area);
     }
-    private java.util.OptionalLong selectorProjectileTypes(java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){
-        check();return items==null?java.util.OptionalLong.empty():items.selectorProjectileTypes(families,publishedFullEntityCut(level),tags,area);
+    private java.util.OptionalLong selectorScoredResident(String family,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard){
+        check();return items==null?java.util.OptionalLong.empty():items.selectorScoredResident(family,publishedFullEntityCut(level),tags,area,scoreboard);
+    }
+    private java.util.OptionalLong selectorProjectileTypes(java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){return selectorProjectileTypes(families,tags,area,null);}
+    private java.util.OptionalLong selectorProjectileTypes(java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard){
+        check();return items==null?java.util.OptionalLong.empty():items.selectorProjectileTypes(families,publishedFullEntityCut(level),tags,area,scoreboard);
     }
     /** Published FULL holders in the current demand cut. Read only:
      * not a generation, storage drain, or resident admission. */
@@ -1833,15 +1837,28 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();var realm=dimensions.get(dimension);
             return realm==null?java.util.OptionalLong.empty():realm.selectorResidentArea(dimension,family,tags,area);
         }
-        public java.util.OptionalLong selectorProjectileTypes(String dimension,java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){
-            check();
-            if(area!=null){
-                var realm=dimensions.get(dimension);
-                return realm==null?java.util.OptionalLong.empty():realm.selectorProjectileTypes(families,tags,area);
+        public java.util.OptionalLong selectorScoredResident(String dimension,String family,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard){
+            check();if(area!=null){
+                var realm=dimensions.get(dimension);return realm==null?java.util.OptionalLong.empty():realm.selectorScoredResident(family,tags,area,scoreboard);
             }
             long count=0;
             for(var realm:dimensions.values()){
-                var n=realm.selectorProjectileTypes(families,tags,null);
+                var n=realm.selectorScoredResident(family,tags,null,scoreboard);if(n.isEmpty())return n;count=Math.addExact(count,n.getAsLong());
+            }
+            return java.util.OptionalLong.of(count);
+        }
+        public java.util.OptionalLong selectorProjectileTypes(String dimension,java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area){
+            return selectorProjectileTypes(dimension,families,tags,area,null);
+        }
+        public java.util.OptionalLong selectorProjectileTypes(String dimension,java.util.Set<String> families,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<java.util.UUID> scoreboard){
+            check();
+            if(area!=null){
+                var realm=dimensions.get(dimension);
+                return realm==null?java.util.OptionalLong.empty():realm.selectorProjectileTypes(families,tags,area,scoreboard);
+            }
+            long count=0;
+            for(var realm:dimensions.values()){
+                var n=realm.selectorProjectileTypes(families,tags,null,scoreboard);
                 if(n.isEmpty())return n;
                 count=Math.addExact(count,n.getAsLong());
             }

@@ -122,9 +122,15 @@ public final class StockPlayerSelectors {
             var realm=local.get(dimension);
             return realm==null?List.of():realm.candidates(area);
         }
+        /** Read-only owner filter, applied before arbitrary early exit or
+         * stable distance selection. The already admitted roster remains unchanged. */
+        public List<Player> selectWhere(String text,Player source,Player executor,java.util.function.Predicate<Player> filter){
+            if(Thread.currentThread()!=owner)throw new IllegalStateException("player selector cut owner");
+            return StockPlayerSelectors.select(text,source,input,executor,this,java.util.Objects.requireNonNull(filter));
+        }
         public List<Player> select(String text,Player source,Player executor){
             if(Thread.currentThread()!=owner)throw new IllegalStateException("player selector cut owner");
-            return StockPlayerSelectors.select(text,source,input,executor,this);
+            return StockPlayerSelectors.select(text,source,input,executor,this,null);
         }
     }
 
@@ -191,15 +197,15 @@ public final class StockPlayerSelectors {
     }
     /** Resolve @s against the executing entity while distance uses the command position. */
     public static List<Player> select(String text,Player source,List<Player> players,Player executor) {
-        return select(text,source,players,executor,null);
+        return select(text,source,players,executor,null,null);
     }
-    private static List<Player> select(String text,Player source,List<Player> players,Player executor,Cut cut) {
+    private static List<Player> select(String text,Player source,List<Player> players,Player executor,Cut cut,java.util.function.Predicate<Player> filter) {
         if(!text.startsWith("@")) {
             String name=new CommandReader(text,0).quotedOrWord();
             UUID uuid=null;
             try{uuid=UUID.fromString(name);}catch(IllegalArgumentException ignored){}
             UUID id=uuid;
-            return players.stream().filter(p->p.name().equalsIgnoreCase(name)||p.id().equals(id)).limit(1).toList();
+            return players.stream().filter(p->p.name().equalsIgnoreCase(name)||p.id().equals(id)).filter(p->filter==null||filter.test(p)).limit(1).toList();
         }
         char kind=text.charAt(1);
         var options=cut==null?options(text):cut.optionsFor(text);
@@ -259,7 +265,7 @@ public final class StockPlayerSelectors {
                 };
                 if(o.inverted?test:!test){matches=false;break;}
             }
-            if(!matches)continue;
+            if(!matches||filter!=null&&!filter.test(p))continue;
             if(box!=null&&!box.intersects(p.motion().box()))continue;
             double dist=sortedDistance||distanceRange!=null?squaredDistance(p,x,y,z):0;
             if(distanceRange!=null){

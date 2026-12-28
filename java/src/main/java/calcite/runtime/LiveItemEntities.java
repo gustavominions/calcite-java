@@ -1666,10 +1666,18 @@ public final class LiveItemEntities {
             return java.util.OptionalLong.empty();
         return selectorProvedArea(family,accessible,tags,area);
     }
+    java.util.OptionalLong selectorScoredResident(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
+        check();
+        if(!stockSelectorFamily(family)||!completeSelectorCut(accessible,family.substring("minecraft:".length())))return java.util.OptionalLong.empty();
+        return selectorProvedArea(family,accessible,tags,area,scoreboard);
+    }
     private java.util.OptionalLong selectorProvedArea(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
-        if(LiveResidentMobs.type(family)!=null)return area==null?mobs.selectorLivingCount(family,accessible,tags):
-                mobs.selectorLivingArea(family,accessible,tags,area);
-        var predicate=new StockSelectorTags.Tests(tags);
+        return selectorProvedArea(family,accessible,tags,area,null);
+    }
+    private java.util.OptionalLong selectorProvedArea(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
+        if(LiveResidentMobs.type(family)!=null)return area==null?mobs.selectorLivingCount(family,accessible,tags,scoreboard):
+                mobs.selectorLivingArea(family,accessible,tags,area,scoreboard);
+        var predicate=new StockSelectorTags.Tests(tags,scoreboard);
         switch(family){
             case "minecraft:experience_orb":return orbs.selectorCount(accessible,predicate,area);
             case "minecraft:snowball":return snowballs.selectorCount(accessible,predicate,area);
@@ -1701,9 +1709,12 @@ public final class LiveItemEntities {
     }
     private static int selectorMatch(Item item,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
         if(item.data.removed()||area!=null&&!area.matches(item.position,box(item.position)))return 0;
-        return tests.match(item.selectorTags);
+        return tests.match(item.selectorTags,item.uuid);
     }
     java.util.OptionalLong selectorProjectileTypes(Set<String> families,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
+        return selectorProjectileTypes(families,accessible,tags,area,null);
+    }
+    java.util.OptionalLong selectorProjectileTypes(Set<String> families,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
         check();
         if(!StockProjectileTypeTags.projectileMembers(families))return java.util.OptionalLong.empty();
         var unqualified=families.stream().map(id->id.substring("minecraft:".length())).collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -1712,7 +1723,7 @@ public final class LiveItemEntities {
         if(!completeSelectorCut(accessible,null,unqualified))return java.util.OptionalLong.empty();
         long count=0;
         for(var family:families)if(stockSelectorFamily(family)){
-            var n=selectorProvedArea(family,accessible,tags,area);
+            var n=selectorProvedArea(family,accessible,tags,area,scoreboard);
             if(n.isEmpty())return n;
             count=Math.addExact(count,n.getAsLong());
         }

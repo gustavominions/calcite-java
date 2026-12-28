@@ -351,7 +351,7 @@ final class LiveExperienceOrbs {
         var bounds=area==null?null:area.box();
         for(var r:bounds==null?orbs.values():candidates(bounds)){
             if(r.orb.removed()||!accessible.contains(r.column())||area!=null&&!area.matches(r.orb.position(),r.orb.box()))continue;
-            int match=tests.match(r.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+            int match=tests.match(r.selectorTags,r.orb.uuid());if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
     }

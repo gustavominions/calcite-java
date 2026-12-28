@@ -2758,6 +2758,9 @@ final class LiveResidentMobs {
      * The stock resident has no tag mutation path, so its saved tags are
      * the authoritative immutable body membership, including the 1024 cap. */
     java.util.OptionalLong selectorLivingCount(String family,Set<ChunkPos> accessible,List<String> tests){
+        return selectorLivingCount(family,accessible,tests,null);
+    }
+    java.util.OptionalLong selectorLivingCount(String family,Set<ChunkPos> accessible,List<String> tests,java.util.function.Predicate<UUID> scoreboard){
         if(type(family)==null)return java.util.OptionalLong.empty();
         if(accessible.isEmpty())return java.util.OptionalLong.of(0);
         var species=kinSections.get(family);
@@ -2776,13 +2779,13 @@ final class LiveResidentMobs {
         if(species!=null&&species.rows.length<=mobs.size()){
             for(var row:species.rows)if(row!=null)
                 for(int i=0;i<row.size();i++){
-                    int result=selectorLiving(row.get(i),accessible,tags,inverted);
+                    int result=selectorLiving(row.get(i),accessible,tags,inverted,scoreboard);
                     if(result<0)return java.util.OptionalLong.empty();
                     count+=result;
                 }
         }else{
             for(var m:mobs.values())if(m.name.equals(family)){
-                int result=selectorLiving(m,accessible,tags,inverted);
+                int result=selectorLiving(m,accessible,tags,inverted,scoreboard);
                 if(result<0)return java.util.OptionalLong.empty();
                 count+=result;
             }
@@ -2792,6 +2795,9 @@ final class LiveResidentMobs {
     /** Bounded native section scan in signed X, unsigned Z/Y and insertion order.
      * The actual body AABB, health, local FULL and tags are still authoritative. */
     java.util.OptionalLong selectorLivingArea(String family,Set<ChunkPos> accessible,List<String> tests,StockResidentSelectorArea area){
+        return selectorLivingArea(family,accessible,tests,area,null);
+    }
+    java.util.OptionalLong selectorLivingArea(String family,Set<ChunkPos> accessible,List<String> tests,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
         if(type(family)==null)return java.util.OptionalLong.empty();
         if(accessible.isEmpty())return java.util.OptionalLong.of(0);
         var tags=new String[tests.size()];var inverted=new boolean[tags.length];
@@ -2811,7 +2817,7 @@ final class LiveResidentMobs {
                         for(int y=ya;y<=yb;y++){
                             var row=index.get(kinKey(x,y,z));if(row==null)continue;
                             for(var m:row)if(m.name.equals(family)&&area.matches(m.pos,m.box())){
-                                int match=selectorLiving(m,accessible,tags,inverted);if(match<0)return java.util.OptionalLong.empty();count+=match;
+                                int match=selectorLiving(m,accessible,tags,inverted,scoreboard);if(match<0)return java.util.OptionalLong.empty();count+=match;
                             }
                         }
                     }
@@ -2820,23 +2826,23 @@ final class LiveResidentMobs {
             }
         }
         for(var m:mobs.values())if(m.name.equals(family)&&area.matches(m.pos,m.box())){
-            int match=selectorLiving(m,accessible,tags,inverted);if(match<0)return java.util.OptionalLong.empty();count+=match;
+            int match=selectorLiving(m,accessible,tags,inverted,scoreboard);if(match<0)return java.util.OptionalLong.empty();count+=match;
         }
         return java.util.OptionalLong.of(count);
     }
 
     // Native passed_over applies the type/tag prefilter in place. No
     // entity projection or transient tag set is produced per query.
-    private static int selectorLiving(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted){
+    private static int selectorLiving(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted,java.util.function.Predicate<UUID> scoreboard){
         if(m.health<=0||!accessible.contains(m.column()))return 0;
-        if(tests.length==0)return 1;
+        if(tests.length==0)return scoreboard==null||scoreboard.test(m.uuid)?1:0;
         var tags=m.selectorTags();
         if(tags==null)return -1; // Preserve uncertainty, not false/zero.
         for(int i=0;i<tests.length;i++){
             String test=tests[i];
             if((test.isEmpty()?tags.isEmpty():tags.contains(test))==inverted[i])return 0;
         }
-        return 1;
+        return scoreboard==null||scoreboard.test(m.uuid)?1:0;
     }
 
     void pluginStates(java.util.function.Predicate<Vec3> inside,java.util.List<LiveItemEntities.EntityState> out){
