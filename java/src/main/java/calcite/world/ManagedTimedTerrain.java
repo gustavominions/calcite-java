@@ -1,13 +1,15 @@
 package calcite.world;
 
 import calcite.game.ScheduledBlockTicks.Saved;
+import calcite.game.ScheduledBlockTicks.Tick;
+import calcite.world.ManagedRuntimeLease.Due;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 
 /** Existing physical current FULL cut with no new generation. Future queues
- * age during real resident turns, and exact admitted native scheduled block
+ * age during real resident turns, and exact admitted native scheduled block/fluid
  * callbacks may edit the held terrain. All changes are staged with the actual
  * pending queues for the compound checkpoint; unsupported work never runs. */
 final class ManagedTimedTerrain {
@@ -18,7 +20,8 @@ final class ManagedTimedTerrain {
     private final Map<ChunkPos,byte[]> original;
     private final Map<ChunkPos,SavedChunkTicks.Queues> queues=new LinkedHashMap<>(),pending=new LinkedHashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> edited=new LinkedHashMap<>();
-    private Saved activeBlock;
+    private Due activeDue;
+    private final Set<Due> remaining=new HashSet<>();
     private final Map<ChunkPos,Long> unpacked=new HashMap<>();
     private final Map<ChunkPos,Integer> earliest=new HashMap<>();
     private final Map<ChunkPos,StockWorldRescue.TerrainImage> staged=new LinkedHashMap<>();
@@ -48,50 +51,60 @@ final class ManagedTimedTerrain {
         if(!allowed.contains(at)||gameTime<age)throw new IOException("adopted queue unpack outside exact owner");
         unpacked.putIfAbsent(at,gameTime);
     }
-    List<Saved> beforeTurn(long time)throws IOException{
-        if(published||activeBlock!=null||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
-        var due=new ArrayList<Saved>();
+    List<Due> beforeTurn(long time)throws IOException{
+        if(published||activeDue!=null||!remaining.isEmpty()||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
+        return due(time);
+    }
+    private List<Due> due(long time)throws IOException{
+        var due=new ArrayList<Due>();
         for(var entry:earliest.entrySet()){
             long elapsed=time-unpacked.getOrDefault(entry.getKey(),time);
             if(elapsed<entry.getValue())continue;
             var rows=pending.get(entry.getKey());
-            for(var row:rows.fluids())if(row.delay()<=elapsed)throw new IOException("adopted resident turn would execute unsupported due block/fluid work");
-            for(var row:rows.blocks())if(row.delay()<=elapsed){
-                if(row.delay()!=elapsed||due.size()>=64)throw new IOException("adopted due block batch exceeds exact private owner");
-                due.add(row);
+            for(boolean fluid:List.of(false,true))for(var row:fluid?rows.fluids():rows.blocks())if(row.delay()<=elapsed){
+                if(row.delay()!=elapsed||due.size()>=256)throw new IOException("adopted due batch exceeds exact private owner");
+                due.add(new Due(fluid,row));
             }
         }
         return List.copyOf(due);
     }
-    void beginBlock(Saved row,long time)throws IOException{
-        if(activeBlock!=null)throw new IOException("managed scheduled block already active");
-        var at=new ChunkPos(row.position().x()>>4,row.position().z()>>4);
-        if(!pending.get(at).blocks().contains(row)||time-unpacked.get(at)!=row.delay())throw new IOException("managed due block no longer exact");
-        activeBlock=row;
-    }
-    void completedBlock(Saved row,calcite.game.BlockPos added,int kind,long time)throws IOException{
-        if(!row.equals(activeBlock))throw new IOException("foreign managed block result");
-        var at=new ChunkPos(row.position().x()>>4,row.position().z()>>4);
-        var old=pending.get(at);var blocks=new ArrayList<>(old.blocks());
-        if(!blocks.remove(row))throw new IOException("managed block queue receipt missing");
-        pending.put(at,new SavedChunkTicks.Queues(blocks,old.fluids()));refreshEarliest(at);
-        if(added!=null){
-            var receiver=new ChunkPos(added.x()>>4,added.z()>>4);var existing=pending.get(receiver);
-            if(existing==null||!unpacked.containsKey(receiver))throw new IOException("managed scheduled receiver not unpacked");
-            if(existing.blocks().stream().noneMatch(t->t.position().equals(added)&&t.kind()==kind)){
-                var next=new ArrayList<>(existing.blocks());next.add(new Saved(kind,added,Math.toIntExact(time-unpacked.get(receiver)+4),0));
-                pending.put(receiver,new SavedChunkTicks.Queues(next,existing.fluids()));refreshEarliest(receiver);
-            }
+    /** Native collectReady removes the entire selected phase before executing
+     * its first callback. A neighboring callback can reschedule a later row
+     * from that batch; it cannot be treated as a duplicate of the removed row. */
+    void beginPhase(boolean fluid,long time)throws IOException{
+        if(activeDue!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase still active");
+        for(var current:due(time))if(current.fluid()==fluid){
+            var row=current.row();var at=new ChunkPos(row.position().x()>>4,row.position().z()>>4);
+            var old=pending.get(at);var next=new ArrayList<>(fluid?old.fluids():old.blocks());
+            if(!next.remove(row)||!remaining.add(current))throw new IOException("missing managed collected queue row");
+            pending.put(at,fluid?new SavedChunkTicks.Queues(old.blocks(),next):new SavedChunkTicks.Queues(next,old.fluids()));refreshEarliest(at);
         }
-        activeBlock=null;
+        if(remaining.isEmpty())throw new IOException("managed scheduled phase has no exact due work");
+    }
+    void beginCallback(Due due)throws IOException{
+        if(activeDue!=null||!remaining.contains(due))throw new IOException("managed scheduled callback outside collected phase");
+        activeDue=due;
+    }
+    void scheduled(boolean fluid,Tick tick,long time)throws IOException{
+        if(activeDue==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
+        var at=new ChunkPos(tick.position().x()>>4,tick.position().z()>>4);var old=pending.get(at);
+        if(old==null||!unpacked.containsKey(at))throw new IOException("managed scheduled receiver not unpacked");
+        var next=new ArrayList<>(fluid?old.fluids():old.blocks());
+        if(next.stream().anyMatch(row->row.position().equals(tick.position())&&row.kind()==tick.kind()))throw new IOException("managed native scheduler accepted a duplicate row");
+        next.add(new Saved(tick.kind(),tick.position(),Math.toIntExact(tick.trigger()-unpacked.get(at)),tick.priority()));
+        pending.put(at,fluid?new SavedChunkTicks.Queues(old.blocks(),next):new SavedChunkTicks.Queues(next,old.fluids()));refreshEarliest(at);
+    }
+    void completedCallback(Due due)throws IOException{
+        if(!due.equals(activeDue)||!remaining.remove(due))throw new IOException("foreign managed scheduled result");
+        activeDue=null;
     }
     private void refreshEarliest(ChunkPos at){
         int first=Integer.MAX_VALUE;for(var row:all(pending.get(at)))first=Math.min(first,row.delay());
         if(first==Integer.MAX_VALUE)earliest.remove(at);else earliest.put(at,first);
     }
     void edit(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(activeBlock==null||published||!allowed.contains(at)||Math.abs(at.x()-(activeBlock.position().x()>>4))>1||Math.abs(at.z()-(activeBlock.position().z()>>4))>1)
-            throw new IOException("managed mutable terrain outside actual admitted block callback");
+        if(activeDue==null||published||!allowed.contains(at)||Math.abs(at.x()-(activeDue.row().position().x()>>4))>1||Math.abs(at.z()-(activeDue.row().position().z()>>4))>1)
+            throw new IOException("managed mutable terrain outside actual admitted callback");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position()))throw new IOException("managed scheduled terrain before-image differs");
         var prior=new LinkedHashMap<>(before.tag().children());var next=new LinkedHashMap<>(after.tag().children());
@@ -126,6 +139,7 @@ final class ManagedTimedTerrain {
     }
     Map<ChunkPos,StockWorldRescue.TerrainImage> images(long time)throws IOException{
         if(published)return Map.of();
+        if(activeDue!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase not completely drained");
         for(var at:allowed)if(!staged.containsKey(at)){
             var exact=reduced(at,time);if(!exact.equals(queues.get(at)))throw new IOException("missing actual adopted scheduled queue checkpoint");
             if(edited.containsKey(at))stage(at,exact,time);

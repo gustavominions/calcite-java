@@ -996,10 +996,20 @@ final class OnlineServer {
                             System.out.println("sync-chunk-writes=false: journaled inline ordinary terrain and stationary stock item region passes use one final sync; other writes remain synchronous");
                         scoreboard.set(StockScoreboardCommands.open(save));
                         factory.prepareStartupReads(save);
-                        dataCommands.bind(save);
+                        // Merely binding the existing command-storage writer waits for level.dat.
+                        // On the exact pending ordinary boot cut defer it until activation: no
+                        // command is routed before the resulting world has opened.
+                        boolean deferCommands=factory.canPrepareBootBeforeFirst(save);
+                        if(!deferCommands)dataCommands.bind(save);
                         commandFeedback.set(save.commandFeedback());
                         commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));
-                        return factory.open(save);
+                        var opened=factory.open(save);
+                        if(deferCommands)try{dataCommands.bind(save);}
+                        catch(IOException|RuntimeException failure){
+                            try{opened.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+                            throw failure;
+                        }
+                        return opened;
                     }
                 };
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,

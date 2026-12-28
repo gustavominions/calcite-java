@@ -70,6 +70,20 @@ public final class LiveItemTransfers {
         menu.taken(slot,taken);
         return true;
     }
+    /** Pinned native made_drop(thrown=false) arithmetic for a guest death cursor.
+     * The caller provides the dead player's eye origin and existing gameplay RNG. */
+    static Toss guestDeathCursor(Vec3 eye,float yaw,float pitch,java.util.random.RandomGenerator random){
+        float rad=0.017453292f;
+        float sx=calcite.game.AuthoritativeMovement.tableSin(pitch*rad),cx=calcite.game.AuthoritativeMovement.tableCos(pitch*rad);
+        float sy=calcite.game.AuthoritativeMovement.tableSin(yaw*rad),cy=calcite.game.AuthoritativeMovement.tableCos(yaw*rad);
+        float dir=random.nextFloat()*6.2831855f,spread=.02f*random.nextFloat();
+        float a=random.nextFloat(),b=random.nextFloat();
+        return new Toss(new Vec3(eye.x(),eye.y()-(double).3f,eye.z()),
+                new Vec3((double)(-sy*cx*.3f)+StrictMath.cos(dir)*spread,
+                        -sx*.3f+.1f+(a-b)*.1f,
+                        (double)(cy*cx*.3f)+StrictMath.sin(dir)*spread));
+    }
+
     /** Vanilla-style forward toss, with the player's eye-height origin supplied by the caller. */
     public static Toss forward(Vec3 origin,float yaw,float pitch,java.util.random.RandomGenerator random){
         double y=Math.toRadians(yaw),p=Math.toRadians(pitch);

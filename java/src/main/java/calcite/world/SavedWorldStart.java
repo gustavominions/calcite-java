@@ -1396,10 +1396,18 @@ public final class SavedWorldStart implements AutoCloseable {
      * Only an explicitly selected current source digest may create a hold. */
     public synchronized calcite.pack.ServerFunctions prepareFunctionHolds(calcite.pack.ServerFunctions catalog,
             String selected,boolean replay)throws IOException{
-        active();requireKnownSave();
+        active();
+        boolean constructing=constructingStockBoot();
+        if(constructing){
+            requireBootConstructionRead();
+            if(selected!=null||replay)throw new IOException("function hold mutation is unavailable during stock construction");
+        }else requireKnownSave();
         if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty())
             throw new IOException("function holds need the exclusive cold save owner");
-        return StockFunctionHolds.open(root,catalog,selected,replay);
+        if(!constructing)return StockFunctionHolds.open(root,catalog,selected,replay);
+        var image=WorldTimeFiles.Image.capture(root.resolve(StockFunctionHolds.NAME));
+        var loaded=StockFunctionHolds.open(root,catalog,null,false);
+        image.verify();bootConstruction.remember(image);return loaded;
     }
 
     /** Invoked only after the actual stock owner and all storage workers drained without error.
@@ -2171,25 +2179,38 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Open an exclusive-lease storage adapter for an explicitly matched stock generator. */
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
-        active();requireKnownSave();
+        active();boolean constructing=constructingStockBoot();
+        if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(managedProviderQueue!=null||lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened.contains(dimension))
             throw new IOException("stock chunk storage requires an exclusive unshared generation owner");
         var realm=realms.stream().filter(r->r.name().equals(dimension)).findFirst()
                 .orElseThrow(()->new IOException("unknown generation dimension"));
         var settings=directory("data/minecraft",true).resolve("world_gen_settings.dat");
-        if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings differ");
+        if(constructing&&bootConstruction.generationSettings!=null){
+            if(!bootConstruction.generationSettings.equals(expectedSettings))throw new IOException("stock construction generation settings differ");
+        }else{
+            var constructionImage=constructing?WorldTimeFiles.Image.capture(settings):null;
+            if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings differ");
+            if(constructionImage!=null){
+                constructionImage.verify();bootConstruction.remember(constructionImage);
+                bootConstruction.generationSettings=expectedSettings;
+            }
+        }
         var emptySpawn=emptySpawnStep(expectedSettings,dimension);
         var stem=compound(compound(expectedSettings.children().get("dimensions")).children().get(dimension));
         var generatorSettings=compound(stem.children().get("generator")).children();
         boolean noiseGenerator=identifier(text(generatorSettings.get("type"))).equals("minecraft:noise");
-        boolean namedEnd=rescue!=null&&END.equals(dimension)&&END.equals(realm.type())&&noiseGenerator
+        boolean namedEnd=(rescue!=null||constructing&&firstLevel.recovered!=null)&&END.equals(dimension)&&END.equals(realm.type())&&noiseGenerator
                 &&new StringTag("minecraft:end").equals(generatorSettings.get("settings"));
         // A terrain-stage save can carry empty starts/references with structures enabled.
         // Only the stock owner may prove the no-influence case before decoration.
         boolean savedNoise=noiseGenerator;
         boolean savedStructures=flag(expectedSettings.children().getOrDefault("generate_structures",expectedSettings.children().get("generate_features")),true);
         var folder=dimensionPath(dimension);
-        var region=ensureStockDirectory(folder+"/region");
+        Path region;
+        if(constructing){
+            region=directory(folder+"/region",false);bootConstruction.regionDirectories.add(folder+"/region");
+        }else region=ensureStockDirectory(folder+"/region");
         var entities=directory(folder+"/entities",false);
         var poi=directory(folder+"/poi",false);
         var pendingPois=pendingStockPois.computeIfAbsent(dimension,unused->new LinkedHashMap<>());
@@ -3599,6 +3620,70 @@ public final class SavedWorldStart implements AutoCloseable {
     private StartupSidecar<SavedScheduledFunctions> startupScheduleRead;
     private StartupSequenceRead startupSequenceRead;
     private StartupSidecar<SavedStopwatches> startupStopwatchRead;
+    private volatile StockBootConstruction bootConstruction;
+    private volatile boolean bootConstructionFailed;
+    /** Explicit factory-owner-only construction phase. Ordinary mutations,
+     * admission, workers and save publication remain behind requireKnownSave. */
+    public synchronized boolean canBeginStockBootConstruction(){
+        active();
+        return firstLevel!=null&&!firstLevel.ready&&firstLevel.task!=null&&startupClockRead!=null
+                &&startupScheduleRead!=null&&startupSequenceRead!=null&&startupStopwatchRead!=null&&bootConstruction==null
+                &&stockClockSave==null&&stockStorageOpened.isEmpty()&&!lock.isShared()&&!editableContinuity&&managedRuntime==null
+                &&!dataPacks.hasWorldChanges()&&dataPacks.enabled().equals(List.of("vanilla"));
+    }
+    public synchronized StockBootConstruction beginStockBootConstruction(boolean allowed)throws IOException{
+        if(!allowed||!canBeginStockBootConstruction())return null;
+        requireOrdinaryRegistry();requireKnownStartupRead();
+        bootConstruction=new StockBootConstruction();return bootConstruction;
+    }
+    private boolean constructingStockBoot(){return bootConstruction!=null&&bootConstruction.owner==Thread.currentThread();}
+    private void requireBootConstructionRead()throws IOException{
+        if(!constructingStockBoot())throw new IOException("stock construction is not owned by this thread");
+        active();requireOrdinaryRegistry();
+        if(firstLevel.task.isDone())awaitStockFirstLevel();
+        requireHealthySave();
+        if(!level.initialized())throw new IOException("stock construction requires initialized metadata");
+    }
+    public final class StockBootConstruction implements AutoCloseable{
+        private final Thread owner=Thread.currentThread();
+        private final Map<Path,WorldTimeFiles.Image> readImages=new LinkedHashMap<>();
+        private CompoundTag generationSettings;
+        private final Set<String> regionDirectories=new LinkedHashSet<>();
+        private StartupClockRead clocks;
+        private boolean completed;
+        private StockBootConstruction(){}
+        private void remember(WorldTimeFiles.Image image)throws IOException{
+            var previous=readImages.putIfAbsent(image.path(),image);
+            if(previous!=null&&!Arrays.equals(previous.bytes(),image.bytes()))
+                throw new IOException("stock construction source changed: "+image.path());
+        }
+        /** Bind actual post-save level/backup and all read proofs before any
+         * ordinary owner can launch work or enter gameplay. */
+        public void finish()throws IOException{
+            synchronized(SavedWorldStart.this){
+                requireBootConstructionRead();
+                awaitStockFirstLevel();requireHealthySave();
+                if(clocks==null||stockClockSave==null||stockClockSave.sources!=null)
+                    throw new IOException("missing deferred stock clock owner");
+                var sources=bindStartupClockSources(clocks);
+                for(var image:readImages.values())image.verify();
+                for(var ticket:startupTicketReads.values())ticket.image().verify();
+                for(String relative:regionDirectories)ensureStockDirectory(relative);
+                // The real clock writer receives the first saver's exact
+                // current source, never a primary captured during publication.
+                stockClockSave.start=new StockClockStart(level,clocks.banks(),advanceTime);
+                stockClockSave.sources=sources;
+                startupClockRead=null;completed=true;bootConstruction=null;
+            }
+        }
+        @Override public void close(){
+            synchronized(SavedWorldStart.this){
+                if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign stock construction close");
+                if(completed)return;
+                if(bootConstruction==this){bootConstructionFailed=true;bootConstruction=null;}
+            }
+        }
+    }
 
     /** D2670 independent saved-data decode while the accepted first writer is outstanding.
      * Keep these objects private: no clock, RNG, schedule, or stopwatch write capability
@@ -3651,11 +3736,25 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     /** The caller retains this capability until its owner has stopped and drained cleanly. */
     public synchronized StockClockSave prepareStockClockSave()throws IOException {
-        active();requireKnownSave();
+        active();
+        boolean constructing=constructingStockBoot();
+        if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(lock.isShared()||editableContinuity||voidFrontier!=null)
             throw new IOException("stock clock persistence requires an exclusive stock world owner");
         if(stockClockSave!=null)return stockClockSave;
         var read=startupClockRead==null?captureStartupClockRead():startupClockRead;
+        if(constructing){
+            read.verify();bootConstruction.clocks=read;
+            stockClockSave=new StockClockSave(new StockClockStart(level,read.banks(),advanceTime),read.weatherStart(),null);
+            return stockClockSave;
+        }
+        var sources=bindStartupClockSources(read);
+        var start=new StockClockStart(level,read.banks(),advanceTime);
+        stockClockSave=new StockClockSave(start,read.weatherStart(),sources);
+        startupClockRead=null;
+        return stockClockSave;
+    }
+    private WorldTimeFiles.StockSources bindStartupClockSources(StartupClockRead read)throws IOException{
         // The first writer has retired: bind its physical new (or verified old)
         // level and backup only now. Never capture a primary during the write.
         var levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
@@ -3663,16 +3762,12 @@ public final class SavedWorldStart implements AutoCloseable {
         var global=new WorldTimeFiles.Sources(levelImage,WorldTimeFiles.Image.capture(root.resolve("level.dat_old")),read.clocks());
         if(!level.equals(LevelDatFile.readCurrent(root)))throw new IOException("time save source changed since the world opened");
         var sources=new WorldTimeFiles.StockSources(global,read.borders(),read.weather(),read.rules());
-        sources.verify();
-        var start=new StockClockStart(level,read.banks(),advanceTime);
-        stockClockSave=new StockClockSave(start,read.weatherStart(),sources);
-        startupClockRead=null;
-        return stockClockSave;
+        sources.verify();return sources;
     }
 
     /** Publication of the stock owner's metadata snapshots and one final drained snapshot. */
     public final class StockClockSave {
-        private final StockClockStart start;
+        private StockClockStart start;
         private final Set<String> authorizedClocks=new HashSet<>();
         public void authorizeClockOverride(String dimension)throws IOException {
             synchronized(SavedWorldStart.this){
@@ -3856,9 +3951,11 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Own the scheduled-function file for the lifetime of the live world. */
     public synchronized StockFunctionSchedule prepareStockFunctionSchedule()throws IOException {
-        active();requireKnownSave();
+        active();boolean constructing=constructingStockBoot();
+        if(constructing)requireBootConstructionRead();else requireKnownSave();
         var read=startupScheduleRead==null?captureStartupSchedule():startupScheduleRead;
         if(startupScheduleRead!=null)read.image().verify();startupScheduleRead=null;
+        if(constructing)bootConstruction.remember(read.image());
         return new StockFunctionSchedule(read.image(),read.value());
     }
     private StartupSidecar<SavedScheduledFunctions> captureStartupSchedule()throws IOException{
@@ -3904,10 +4001,12 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Own the stock unkeyed random-sequence data alongside the other saved world data. */
     public synchronized StockRandomSequenceSave prepareStockRandomSequences()throws IOException {
-        active();requireKnownSave();
+        active();boolean constructing=constructingStockBoot();
+        if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(ordinaryRandomSequenceOwner!=null)throw new IOException("ordinary random sequence saver already owns this world");
         var read=startupSequenceRead==null?captureStartupSequence(false):startupSequenceRead;
         if(startupSequenceRead!=null){read.image().verify();read.generator().verify();}startupSequenceRead=null;
+        if(constructing){bootConstruction.remember(read.image());bootConstruction.remember(read.generator());}
         return new StockRandomSequenceSave(read.image(),read.value());
     }
     private StartupSequenceRead captureStartupSequence(boolean early)throws IOException{
@@ -4040,10 +4139,12 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Native CAL-170's ordinary level saved-data owner. */
     public synchronized StockStopwatchSave prepareStockStopwatches()throws IOException{
-        active();requireKnownSave();
+        active();boolean constructing=constructingStockBoot();
+        if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(lock.isShared())throw new IOException("stopwatches require an exclusive saved world");
         var read=startupStopwatchRead==null?captureStartupStopwatches():startupStopwatchRead;
         if(startupStopwatchRead!=null)read.image().verify();startupStopwatchRead=null;
+        if(constructing)bootConstruction.remember(read.image());
         return new StockStopwatchSave(read.image(),read.value());
     }
     private StartupSidecar<SavedStopwatches> captureStartupStopwatches()throws IOException{
@@ -6044,6 +6145,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
     }
     private void requireUnfencedSave()throws IOException{
+        if(bootConstruction!=null||bootConstructionFailed)throw new IOException("stock startup construction is not activated");
         awaitStockFirstLevel();requireHealthySave();
     }
     private void requireHealthySave()throws IOException{
@@ -6129,6 +6231,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
         if(managedRuntime!=null)throw new IOException("private managed runtime must drain and close before saved world lease");
+        if(bootConstruction!=null)throw new IOException("stock startup construction must retire before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();

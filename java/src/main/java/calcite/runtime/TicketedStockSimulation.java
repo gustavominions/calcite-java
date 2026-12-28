@@ -90,8 +90,14 @@ public final class TicketedStockSimulation implements AutoCloseable {
         // legacy injection contract for arbitrary RandomGenerator test owners.
         blockRandom=levelRandom instanceof StockLevelRandom stock?stock.initialBlockRandom():levelRandom.nextInt();
     }
-    public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
-    public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
+    public boolean scheduleBlock(Tick tick){check();return schedule(false,blocks,tick);}
+    public boolean scheduleFluid(Tick tick){check();return schedule(true,fluids,tick);}
+    private boolean schedule(boolean fluid,ScheduledBlockTicks queue,Tick tick){
+        if(!(hooks instanceof ManagedScheduledBlocks managed))return queue.schedule(tick);
+        managed.verifySchedule(fluid,tick);
+        boolean duplicate=queue.has(tick.kind(),tick.position()),loaded=queue.schedule(tick);
+        managed.acceptSchedule(fluid,tick,loaded,duplicate);return loaded;
+    }
     boolean hasBlockTick(int kind,calcite.game.BlockPos pos){check();return blocks.has(kind,pos);}
     private record RunningBlock(int kind,calcite.game.BlockPos pos){}
     private List<ScheduledBlockTicks.Owned> runningBlocks=List.of();

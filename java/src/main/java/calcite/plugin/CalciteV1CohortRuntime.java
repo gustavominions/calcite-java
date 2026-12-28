@@ -557,7 +557,11 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if(host==null)return;var p=notice.player();var live=online.get(p.id());
         long subject=notice.event().playerPresent()&&sameSession(p,live)&&p.selectorEntered()==live.selectorEntered()&&p.dimension().equals(live.dimension())?handle(p.id()):0;
         if(subject==0&&notice.event().phase()==calcite.runtime.LocalStockMenu.Phase.CLICK)return;
-        host.virtualMenuNotice(notice,CalciteV1AdmissionView.Region.forOwner(0,world(p.dimension())),view(Set.of()),subject,tick);
+        // Native virtual_menu_gone has no player loan. Excluding this exact stale
+        // participant from the callback directory also prevents re-resolving them by name/UUID.
+        var directory=subject==0&&notice.event().phase()==calcite.runtime.LocalStockMenu.Phase.CLOSED?
+                view(Set.of(),null,online.values().stream().filter(other->!sameSession(p,other)).toList()):view(Set.of());
+        host.virtualMenuNotice(notice,CalciteV1AdmissionView.Region.forOwner(0,world(p.dimension())),directory,subject,tick);
     }
 
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {

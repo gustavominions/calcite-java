@@ -120,7 +120,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     static final class Timeline {
         final LiveExperienceOrbs.Roster orbRoster=new LiveExperienceOrbs.Roster();
-        final SavedWorldStart.StockClockStart start;
+        SavedWorldStart.StockClockStart start;
         calcite.world.StockGameRules rules;
         volatile long gameTime;
         WorldClockBanks clocks;
@@ -1511,6 +1511,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.level.bindPregenRoster(this::emptyPregenRoster);
         }
 
+        /** Actual constructed stock owners, projected without running a turn.
+         * Only the factory's pre-activation observation uses these immutable values. */
+        public record BootProjection(long time,List<String> dimensions,int hookedWorlds){}
+        public BootProjection bootProjection(){
+            check();return new BootProjection(timeline.gameTime,List.copyOf(dimensions.keySet()),
+                    (int)dimensions.values().stream().filter(w->w.hooks instanceof LiveSimulationHooks).count());
+        }
+        public void finishBootProjection(){
+            check();var now=timeline.clockSave.start();
+            if(timeline.clocks!=now.clocks()||timeline.gameTime!=now.metadata().time()
+                    ||!timeline.start.metadata().difficulty().equals(now.metadata().difficulty()))
+                throw new IllegalStateException("stock boot projection changed before activation");
+            timeline.start=now;
+        }
+
         /** No player or guest-facing world accessor. The caller already holds
          * the verified private save/journal lease; only its fixed PREGEN demand
          * enters the real ticket and worker owner. */
@@ -1627,7 +1642,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             String name=lease.generator().dimension();
             if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
                 throw new IOException("managed runtime requires private unoccupied dimension");
-            var spec=new Spec(lease.generator(),lease.ticks(),owner->lease.adoptedOverworld()?new ManagedScheduledBlocks(owner,lease):headlessHooks(lease,owner),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
+            var privateRandom=lease.adoptedOverworld()?new StockLevelRandom(System.nanoTime()):null;
+            var localRules=lease.adoptedOverworld()?save.stockGameRules():null;
+            var spec=new Spec(lease.generator(),lease.ticks(),owner->lease.adoptedOverworld()?new ManagedScheduledBlocks(owner,lease,privateRandom,localRules):headlessHooks(lease,owner),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
             TicketedStockWorld child=null;
             try{
                 var privateTimeline=lease.residentMode()?new Timeline(save.stockClockStart()):timeline;
@@ -1641,7 +1658,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     lease.startResidentAge(privateTimeline.gameTime);
                 }
                 child=new TicketedStockWorld(save,spec,privateTimeline,true,lease);
-                if(lease.adoptedOverworld())child.simulation.bindRandomTicks(()->0,new StockLevelRandom(System.nanoTime()));
+                if(lease.adoptedOverworld())child.simulation.bindRandomTicks(()->0,privateRandom);
                 if(lease.residentMode()){
                     child.bindPrivateManagedItems(save,lease);
                     for(var center:lease.residentCenters())if(!child.level.holdPrivateManagedResident(center))

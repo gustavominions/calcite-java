@@ -800,6 +800,8 @@ public final class StockPlayInventoryOwner {
     final class DeathPlan {
         private final PlayerInventory.Saved<Stack> before;
         private final List<Stack> cursorAndGrid, drops;
+        private final Stack cursorBefore, guestCursor;
+        private final int selectedBefore;
         private final List<PlayerInventory.Slotted<Stack>> retained;
         private final boolean keep;
         private final Table oldTable;
@@ -808,8 +810,13 @@ public final class StockPlayInventoryOwner {
         private boolean committed,progressCompleted;
         DeathPlan(boolean keep)throws ProtocolException {
             this.keep=keep;before=inventory.snapshot(selected);oldTable=table;oldStorage=storage;oldStation=station;
+            cursorBefore=cursor;selectedBefore=selected;
+            // Native remove_container drops an interactive virtual cursor even where
+            // keep_inventory retained the player's physical inventory. It is not a guest top
+            // stack or part of the ordinary around-body inventory death loot.
+            guestCursor=oldStorage!=null&&oldStorage.guestBundles()&&scalarRespawnStack(cursor)?cursor:null;
             var transientStock=new ArrayList<Stack>();
-            if(cursor!=null)transientStock.add(cursor);
+            if(cursor!=null&&guestCursor==null)transientStock.add(cursor);
             if(table==null){for(int i=1;i<=4;i++)if(inventory.menuSlot(i)!=null)transientStock.add(inventory.menuSlot(i));}
             else {for(int i=1;i<=9;i++)if(table.grid[i]!=null)transientStock.add(table.grid[i]);}
             if(station!=null)station.addVirtualInputs(transientStock);
@@ -829,16 +836,29 @@ public final class StockPlayInventoryOwner {
             retained=copy.snapshot(selected).items();drops=List.copyOf(out);
         }
         List<Stack> drops(){return drops;}
-        void commit(Consumer<byte[]> send){
-            check();if(committed||table!=oldTable||storage!=oldStorage||station!=oldStation||!before.equals(inventory.snapshot(selected)))
+        Stack guestCursor(){return guestCursor;}
+        void validate(){
+            check();if(committed||table!=oldTable||storage!=oldStorage||station!=oldStation
+                    ||selectedBefore!=selected||!Objects.equals(cursorBefore,cursor)||!before.equals(inventory.snapshot(selected)))
                 throw new IllegalStateException("death inventory changed");
-            committed=true;
+        }
+        void commit(Consumer<byte[]> send){
+            validate();committed=true;
             for(int n=0;n<PlayerInventory.SLOTS;n++)inventory.setSlot(n,selected,null);
             for(var slot:retained)inventory.setSlot(slot.slot(),selected,slot.stack());
             if(!keep)for(var slot:PlayerInventory.Equipment.values())inventory.setWorn(slot,null);
             for(int n=0;n<=4;n++)inventory.setMenuSlot(n,null);
             if(table!=null){send.accept(PlayContainerPackets.writeClientboundClose(table.id));table=null;}
-            if(storage!=null){storage.contents.closed(spectatorMode());send.accept(PlayContainerPackets.writeClientboundClose(storage.id));storage=null;}
+            if(storage!=null){
+                var closing=storage;
+                if(closing.guestBundles()){
+                    // The known dead view is no longer an active inventory before the
+                    // CLOSED-gone guest callback. Its immutable plugin top is the snapshot.
+                    storage=null;cursor=null;
+                    closing.contents.closed(spectatorMode());
+                    send.accept(PlayContainerPackets.writeClientboundClose(closing.id));
+                }else{closing.contents.closed(spectatorMode());send.accept(PlayContainerPackets.writeClientboundClose(closing.id));storage=null;}
+            }
             if(station!=null){send.accept(PlayContainerPackets.writeClientboundClose(station.id));station=null;}
             cursor=null;send.accept(contentPacket());
         }
@@ -869,6 +889,15 @@ public final class StockPlayInventoryOwner {
     }
     boolean scalarClosedInventory(){
         check();if(table!=null||storage!=null||station!=null||cursor!=null)return false;
+        return scalarPhysicalInventory();
+    }
+    /** Current-rule death is also provable for an exact stock guest-memory menu;
+     * opaque local stores and selected/rich stacks retain the older conservative route. */
+    boolean scalarGuestDeathInventory(){
+        check();return table==null&&station==null&&storage!=null&&storage.guestBundles()
+                &&scalarRespawnStack(cursor)&&scalarPhysicalInventory();
+    }
+    private boolean scalarPhysicalInventory(){
         for(int i=0;i<=4;i++)if(inventory.menuSlot(i)!=null)return false;
         for(int i=0;i<PlayerInventory.SLOTS;i++)if(!scalarRespawnStack(inventory.slot(i,selected)))return false;
         for(var slot:PlayerInventory.Equipment.values())if(!scalarRespawnStack(inventory.worn(slot)))return false;

@@ -1906,16 +1906,26 @@ public final class PreparedWorldPlay implements AutoCloseable {
         String dimension=currentDimension(entry.join().dimension());
         var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("missing death item owner"));
         var liveKeep=ticketWorld.stockKeepInventory();
-        boolean scalarLive=liveKeep.isPresent()&&stockInventory.scalarClosedInventory();
+        boolean scalarLive=liveKeep.isPresent()&&(stockInventory.scalarClosedInventory()||stockInventory.scalarGuestDeathInventory());
         boolean keep=scalarLive?liveKeep.orElseThrow():prepared.keepInventory();
         var plan=stockInventory.prepareDeath(keep);
         var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),gameplayRandom())
                 .orElseThrow(()->new IOException("death items cannot be reserved"));
+        LiveItemEntities.BlockDrops guestCursor=null;
+        if(plan.guestCursor()!=null){
+            var p=motion.position();var body=motion.profile().body();
+            var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
+            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+            guestCursor=items.prepareMenuDrops(List.of(plan.guestCursor()),toss)
+                    .orElseThrow(()->new IOException("guest death cursor cannot be reserved"));
+        }
         var experience=items.prepareExperience(motion.position(),vitals.deathExperience(keep));
         TicketedStockLevel.SpawnHold hold=prepareSpawn?reserveDeathSpawn():null;
         try{
+            plan.validate();
             drops.commit();
             experience.run();
+            if(guestCursor!=null)guestCursor.commit();
             plan.commit(packet->play.emitPreparedPeer(List.of(packet)));
             deathDimension=dimension;deathPosition=motion.position();
             vitals.died(dimension,deathPosition,keep);

@@ -163,6 +163,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private record StartupReads(SavedWorldStart owner,Map<String,StockWorldGeneration> generators,
             calcite.pack.ServerFunctions functions) {}
     private StartupReads startupReads;
+    private java.util.function.Consumer<TicketedStockWorld.MultiDimension.BootProjection> bootObserver;
+    boolean canPrepareBootBeforeFirst(SavedWorldStart save){
+        return replaySeeds==null&&selectedFunctionHold==null&&save.canBeginStockBootConstruction();
+    }
+    void observeBootConstruction(java.util.function.Consumer<TicketedStockWorld.MultiDimension.BootProjection> observer){
+        if(bootObserver!=null||runtimeSeedsIssued)throw new IllegalStateException("boot observer already bound");
+        bootObserver=Objects.requireNonNull(observer);
+    }
     /** Native D2670: actually perform dependency-independent decode and generator
      * selection while the accepted first level writer may still be on disk.
      * The later clock/storage owner must pass the ordinary first-save fence;
@@ -189,12 +197,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         prepareStartupReads(save);
         var reads=java.util.Objects.requireNonNull(startupReads,"initialized stock startup read plan");
         startupReads=null;
+        try(var boot=save.beginStockBootConstruction(replaySeeds==null&&selectedFunctionHold==null)){
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();
         var functions = save.prepareFunctionHolds(reads.functions(),selectedFunctionHold,replaySeeds!=null);
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
-        final boolean deferredSequences=metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
+        final boolean ordinaryRetry=boot==null&&metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
         var stopwatchSave=save.prepareStockStopwatches();
         var selectedLoot=save.dataPacks().hasWorldChanges()
                 ?blockLoot.withSelectedStorageBlockLoot(save.dataPacks(),save.commandStorageReader(),save.scoreReader()):blockLoot;
@@ -277,6 +286,17 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        final boolean deferredSequences;
+        try{
+            if(boot!=null){
+                if(bootObserver!=null)bootObserver.accept(world.bootProjection());
+                boot.finish();world.finishBootProjection();
+            }
+            deferredSequences=boot==null?ordinaryRetry:metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
+        }catch(IOException|RuntimeException|Error failure){
+            try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+            throw failure;
+        }
         var generationCpuRoom=calcite.runtime.GenerationCpuRoom.linux(reserveGenerationCpu&&replaySeeds==null
                 &&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges());
         try{
@@ -731,6 +751,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 functionRecoveryDrained=true;
             }
         };
+        }
     }
 
     private int ticksBlockId(String name) {

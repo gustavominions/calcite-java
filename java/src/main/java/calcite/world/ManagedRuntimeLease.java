@@ -374,15 +374,22 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public synchronized void startResidentAge(long time)throws IOException{
         active();if(timedTerrain!=null){if(time<timedTerrain.age())throw new IOException("adopted resident age before physical source");residentTick=time;}
     }
-    public synchronized List<calcite.game.ScheduledBlockTicks.Saved> beforeResidentTurn(long time)throws IOException{
+    public record Due(boolean fluid,calcite.game.ScheduledBlockTicks.Saved row){}
+    public synchronized List<Due> beforeResidentTurn(long time)throws IOException{
         active();if(timedTerrain==null)return List.of();
         if(time!=residentTick+1||residentSteps>=100)throw new IOException("adopted resident time outside bounded drain");return timedTerrain.beforeTurn(time);
     }
-    public synchronized void beginAdoptedBlock(calcite.game.ScheduledBlockTicks.Saved row,long time)throws IOException{
-        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed block turn owner absent");timedTerrain.beginBlock(row,time);
+    public synchronized void beginAdoptedPhase(boolean fluid,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled phase owner absent");timedTerrain.beginPhase(fluid,time);
     }
-    public synchronized void completedAdoptedBlock(calcite.game.ScheduledBlockTicks.Saved row,calcite.game.BlockPos receiver,int kind,long time)throws IOException{
-        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed block turn owner absent");timedTerrain.completedBlock(row,receiver,kind,time);
+    public synchronized void beginAdoptedCallback(Due due,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.beginCallback(due);
+    }
+    public synchronized void acceptedAdoptedSchedule(boolean fluid,calcite.game.ScheduledBlockTicks.Tick tick,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.scheduled(fluid,tick,time);
+    }
+    public synchronized void completedAdoptedCallback(Due due,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.completedCallback(due);
     }
     public synchronized void adoptedUnpack(calcite.game.BlockPos.ChunkPos pos,long time)throws IOException{
         active();if(timedTerrain==null)throw new IOException("adopted terrain owner absent");timedTerrain.unpacked(new ChunkPos(pos.x(),pos.z()),time);
