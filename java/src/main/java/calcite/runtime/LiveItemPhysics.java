@@ -130,7 +130,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         boolean pairedBounce=bodyReceipts.peekLast() instanceof ItemBounce bounce
                 &&bounce.source().equals(source)&&bounce.feet().equals(feet)
                 &&state>=0&&registry.commandText(state).equals("minecraft:slime_block");
-        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&!pairedBounce)return;
+        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&state!=HONEY&&!pairedBounce)return;
         var plan=residentReadPlan();
         plan.load(effect);
         if(support!=null)plan.load(support);

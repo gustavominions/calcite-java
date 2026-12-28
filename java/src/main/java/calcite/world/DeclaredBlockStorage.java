@@ -119,7 +119,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         var registry=snapshot.facts().registry();var stock=VanillaWorldRegistries.v26_4_1().blockStates();
         int item=stock.decode(new StringTag(consumed));boolean breaking=receipt.drop()!=null;
         int target=breaking?0:item,source=breaking?item:0;var at=receipt.target();
-        if(breaking&&!consumed.equals("minecraft:dirt"))throw new IOException("unsupported coupled break");
+        if(breaking&&!consumed.equals("minecraft:dirt")&&!consumed.equals("minecraft:stone"))throw new IOException("unsupported coupled break");
         var bounds=new SavedChunkFeed.Dimension(-64,24,true);
         if(target!=receipt.targetState()||at.y()<bounds.minY()||at.y()>=bounds.maxY()||
                 Math.abs((long)at.x())>=29_999_984||Math.abs((long)at.z())>=29_999_984)
@@ -274,6 +274,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         }
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMined(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMined(player);
+        }
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMinedStone(UUID player)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMinedStone(player);
         }
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedDirt(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedDirt(player);
@@ -538,10 +541,10 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
             if(drop==null)validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(player,world.metadata().gameType()));
             else{
-                readers.validateCoupledDirtBreak(player,world.metadata().gameType());
-                validateCoupledTerrain(receipt,snapshot,"minecraft:dirt");
-                ItemEntityAnvil.validateCoupledDrop(drop,pos,"minecraft:dirt");
-                calcite.runtime.PlayerStatisticsFiles.validateCoupledMined(player.player(),mined);
+                String block=readers.validateCoupledHarvest(player,world.metadata().gameType());
+                validateCoupledTerrain(receipt,snapshot,block);
+                ItemEntityAnvil.validateCoupledDrop(drop,pos,block.equals("minecraft:stone")?"minecraft:cobblestone":"minecraft:dirt");
+                calcite.runtime.PlayerStatisticsFiles.validateCoupledHarvest(player.player(),mined,block);
                 var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));
                 if(entities.coupledPhase(drop)!=ItemEntityAnvil.DropPhase.BEFORE||
                         new calcite.runtime.PlayerStatisticsFiles(root).coupledMinedPhase(player.player(),mined)!=calcite.runtime.PlayerStatisticsFiles.MinedPhase.BEFORE)

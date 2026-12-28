@@ -178,10 +178,10 @@ final class DeclaredCoupledIntent {
                 ItemEntityAnvil.validateCoupledPickup(receipt.pickup());
                 PlayerStatisticsFiles.validateCoupledPickedDirt(receipt.player().player(),receipt.mined());
             }else{
-            readers.validateCoupledDirtBreak(receipt.player(),defaultMode);
-            DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,"minecraft:dirt");
-            ItemEntityAnvil.validateCoupledDrop(receipt.drop(),receipt.target(),"minecraft:dirt");
-            PlayerStatisticsFiles.validateCoupledMined(receipt.player().player(),receipt.mined());
+            String block=readers.validateCoupledHarvest(receipt.player(),defaultMode);
+            DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,block);
+            ItemEntityAnvil.validateCoupledDrop(receipt.drop(),receipt.target(),block.equals("minecraft:stone")?"minecraft:cobblestone":"minecraft:dirt");
+            PlayerStatisticsFiles.validateCoupledHarvest(receipt.player().player(),receipt.mined(),block);
             }
             var entityFolder=region.getParent().resolve("entities");
             if(!Files.isDirectory(entityFolder,NOFOLLOW_LINKS))throw new IOException("coupled entity folder missing");

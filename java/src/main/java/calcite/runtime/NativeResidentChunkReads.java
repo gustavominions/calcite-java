@@ -85,6 +85,11 @@ final class NativeResidentChunkReads {
         }
 
     }
+    /** One actual FULL(false) peek, with no detached plan allocation or load ticket. */
+    void peekHeld(long key,LongUnaryOperator current){
+        long stamp=current.applyAsLong(key);if(stamp==0)return;
+        clean(current);read(key,stamp,false);
+    }
     boolean accept(Plan plan,LongUnaryOperator current){
         var byKey=plan.qualify(current);
         if(byKey==null)return false;

@@ -352,6 +352,58 @@ public final class PlayerSaveFiles {
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("coupled bare-hand break player differs from native exhaustion");
     }
+    /** Only plain single vanilla wooden pickaxes, with enough remaining
+     * durability to avoid a tool-break statistic/animation family. */
+    static boolean coupledWoodPickaxe(calcite.wire.ScalarItemStacks.Stack held){
+        if(held==null||held.count()!=1||!calcite.world.StockItemData.name(held.item()).equals("minecraft:wooden_pickaxe"))return false;
+        var items=calcite.wire.ScalarItemStacks.builtin();var damage=calcite.wire.ScalarItemStacks.Component.DAMAGE;
+        if(held.patch().size()>1||held.patch().stream().anyMatch(change->change.component()!=damage||
+                !(change.value() instanceof calcite.wire.ScalarItemStacks.NumberValue)))return false;
+        var max=items.effective(held,calcite.wire.ScalarItemStacks.Component.MAX_DAMAGE);
+        var old=items.effective(held,damage);
+        int used=old instanceof calcite.wire.ScalarItemStacks.NumberValue value?value.value():0;
+        return max instanceof calcite.wire.ScalarItemStacks.NumberValue limit&&used>=0&&used<limit.value()-1;
+    }
+    private CompoundTag coupledStoneBreak(CompoundTag old,int defaultMode)throws IOException{
+        var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
+        var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));
+        int selected=slot==null?0:slot.intValue();
+        if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
+            throw new IOException("coupled stone break requires current Survival");
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);var held=inventory.held();
+        if(!coupledWoodPickaxe(held))throw new IOException("coupled stone break requires a plain nonbreaking wooden pickaxe");
+        inventory.wearMiningTool(held,1,true);
+        var items=calcite.wire.ScalarItemStacks.builtin();var damage=calcite.wire.ScalarItemStacks.Component.DAMAGE;
+        var original=items.effective(held,damage);int used=original instanceof calcite.wire.ScalarItemStacks.NumberValue value?value.value():0;
+        var worn=inventory.held();
+        if(worn==null||worn.item()!=held.item()||worn.count()!=1||
+                !(items.effective(worn,damage) instanceof calcite.wire.ScalarItemStacks.NumberValue value)||value.value()!=used+1)
+            throw new IOException("coupled wooden pickaxe did not wear exactly once");
+        var next=stockInventory.write(old,inventory.inventory(),selected);
+        var status=calcite.game.PlayerStatus.read(old,20F);float before=status.exhaustion();
+        if(!Float.isFinite(before)||before<0||before>=40F)throw new IOException("coupled stone break exhaustion outside supported cut");
+        status.exhaust(.005F);var fields=new java.util.LinkedHashMap<>(next.children());
+        fields.put("foodExhaustionLevel",new FloatTag(status.exhaustion()));return new CompoundTag(fields);
+    }
+    public synchronized CoupledImages prepareCoupledStoneBreak(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
+        return prepareCoupledImages(source,coupledStoneBreak(old,defaultMode));
+    }
+    /** Same sealed v3 break format; infer only the previously supported
+     * empty-hand dirt or exact ordinary wooden-pickaxe stone family. */
+    public synchronized String validateCoupledHarvest(CoupledImages images,int defaultMode)throws IOException{
+        var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
+        var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
+        requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
+        var slot=SavedPlayerPosition.number(before.children().get("SelectedItemSlot"));int selected=slot==null?0:slot.intValue();
+        if(selected<0||selected>8)throw new IOException("coupled harvest selected slot invalid");
+        var held=new StockPlayInventoryOwner(before,selected,()->true).held();
+        if(held==null){validateCoupledDirtBreak(images,defaultMode);return "minecraft:dirt";}
+        var expected=coupledStoneBreak(before,defaultMode);
+        if(!old.name().equals(next.name())||!expected.equals(after)||
+                !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
+            throw new IOException("coupled stone break player differs from exact tool wear/exhaustion");
+        return "minecraft:stone";
+    }
     private CompoundTag coupledDirtPickup(CompoundTag old,int defaultMode)throws IOException{
         var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
         var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));

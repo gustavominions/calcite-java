@@ -620,9 +620,23 @@ public final class PreparedWorldPlay implements AutoCloseable {
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
             @Override public void closing(Result source,BoundedPlayTranscript.CloseInfo close,long selector,boolean ticketHeld)throws IOException{
-                if(stockInventory==null||entry==null||ticketWorld==null||vitals.health()<=0||!ticketHeld
-                        ||!close.snapshot().loaded()||close.snapshot().awaitingTeleport()||!close.snapshot().profile().body().alive()
+                if(stockInventory==null||entry==null||ticketWorld==null||!ticketHeld
+                        ||close.snapshot().awaitingTeleport()
                         ||!entry.motion().snapshot().equals(close.snapshot()))return;
+                var pending=stockInventory.pendingGuestDeath();
+                boolean ordinaryDeparture=close.failure().isEmpty()&&(close.reason()==BoundedPlayTranscript.CloseReason.PEER_EOF
+                        ||close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN);
+                if(pending!=null&&(pending.mustDropBeforeDetach()||ordinaryDeparture)){
+                    // Native removes the dead body's cursor on departure even
+                    // when its retained inventory could accept it. Only the
+                    // actual held body can make this physical item. A known
+                    // preflight refusal may still return a fitting cursor;
+                    // an attempted publication or full bag must never do so.
+                    finishGuestDeathMenu(pending,close.snapshot(),true,false,!pending.mustDropBeforeDetach());return;
+                }
+                if(vitals.health()<=0||!close.snapshot().loaded()||!close.snapshot().profile().body().alive()||close.failure().isPresent()
+                        ||close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF
+                        &&close.reason()!=BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)return;
                 var saveOwner=sameStockRegistry==null?source:finalized.get().result();
                 if(!lease.canCoupleGuestDeparture(admitted))return;
                 var leave=stockInventory.prepareGuestLeave(peerId(),selector,close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN);if(leave==null)return;
@@ -1987,21 +2001,26 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private void finishGuestDeathMenu()throws IOException {
         var pending=stockInventory.pendingGuestDeath();
         if(pending==null)return;
+        finishGuestDeathMenu(pending,entry.motion().snapshot(),play.preparedEntityInLevel(),true,false);
+    }
+    private void finishGuestDeathMenu(StockPlayInventoryOwner.GuestDeath pending,AuthoritativeMovement.Snapshot motion,
+                                      boolean held,boolean notify,boolean allowReturn)throws IOException {
         pending.validate();
-        var motion=entry.motion().snapshot();String dimension=currentDimension(entry.join().dimension());
-        if(!deathSettled||vitals.health()>0||motion.profile().body().alive()||!play.preparedEntityInLevel()
+        String dimension=currentDimension(entry.join().dimension());
+        if(!deathSettled||vitals.health()>0||motion.profile().body().alive()||!held
                 ||!Objects.equals(dimension,deathDimension))
             throw new IOException("guest death cursor lost its exact held body");
         if(pending.stack()!=null){
-            var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("missing guest death item owner"));
+            var items=ticketWorld.liveItems(dimension).orElse(null);
+            if(items==null){if(allowReturn)return;throw new IOException("missing guest death item owner");}
             var p=motion.position();var body=motion.profile().body();
             var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
             var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
-            var drop=items.prepareMenuDrops(List.of(pending.stack()),toss)
-                    .orElseThrow(()->new IOException("guest death cursor cannot be reserved at removal"));
-            pending.validate();drop.commit();
+            var drop=items.prepareMenuDrops(List.of(pending.stack()),toss);
+            if(drop.isEmpty()){if(allowReturn)return;throw new IOException("guest death cursor cannot be reserved at removal");}
+            pending.validate();drop.orElseThrow().commit();
         }
-        pending.finish(packet->play.emitPreparedPeer(List.of(packet)),true);
+        pending.finish(packet->play.emitPreparedPeer(List.of(packet)),notify);
         ticketWorld.flushItemTransfers(dimension);
         deathCheckpointReady=true;
     }

@@ -803,7 +803,7 @@ public final class StockPlayInventoryOwner {
         private final PlayerInventory.Saved<Stack> before;
         private final List<Stack> cursorAndGrid, drops;
         private final Stack cursorBefore, guestCursor;
-        private final boolean delayGuest;
+        private final boolean delayGuest,fullGuestCursor;
         private final int selectedBefore;
         private final List<PlayerInventory.Slotted<Stack>> retained;
         private final boolean keep;
@@ -837,11 +837,11 @@ public final class StockPlayInventoryOwner {
                 out.addAll(before.equipment().values());out.addAll(transientStock);
             }
             retained=copy.snapshot(selected).items();drops=List.copyOf(out);
-            // A dead-menu timeout can be deferred only when an interrupted, clean
-            // departure can retain the exact cursor in the player's ordinary save.
-            // No world drop from an already detached ticket or full unknown store.
-            boolean guest=oldStorage!=null&&oldStorage.guestBundles()&&scalarRespawnStack(cursor);
-            delayGuest=guest&&(guestCursor==null||StockCursorReturn.plan(copy,selected,guestCursor).isPresent());
+            // The exact scalar guest cursor waits for remove_dead even with a full
+            // keep-inventory bag. The existing held-body departure cut settles a
+            // nonreturnable cursor before releasing the entity ticket.
+            delayGuest=oldStorage!=null&&oldStorage.guestBundles()&&scalarRespawnStack(cursor);
+            fullGuestCursor=delayGuest&&guestCursor!=null&&StockCursorReturn.plan(copy,selected,guestCursor).isEmpty();
         }
         List<Stack> drops(){return drops;}
         Stack guestCursor(){return delayGuest?null:guestCursor;}
@@ -863,7 +863,7 @@ public final class StockPlayInventoryOwner {
                     // The physical inventory's death already committed. Move only the
                     // exact guest cursor into the dead-body receipt; don't close the
                     // tracked view or publish a cursor packet before remove_dead.
-                    guestDeath=new GuestDeath(closing,guestCursor);
+                    guestDeath=new GuestDeath(closing,guestCursor,fullGuestCursor);
                     cursor=null;return;
                 }
                 if(closing.guestBundles()){
@@ -945,8 +945,10 @@ public final class StockPlayInventoryOwner {
     final class GuestDeath {
         private final Storage window;private final Stack stack;
         private boolean retired;
-        GuestDeath(Storage window,Stack stack){this.window=window;this.stack=stack;}
+        private final boolean fullCursor;
+        GuestDeath(Storage window,Stack stack,boolean fullCursor){this.window=window;this.stack=stack;this.fullCursor=fullCursor;}
         Stack stack(){return stack;}
+        boolean mustDropBeforeDetach(){return fullCursor;}
         void validate(){
             check();if(guestDeath!=this||cursor!=null||table!=null||station!=null
                     ||(!retired&&storage!=window)||(retired&&storage!=null))
@@ -975,6 +977,7 @@ public final class StockPlayInventoryOwner {
         }
     }
     GuestDeath pendingGuestDeath(){check();return guestDeath;}
+    boolean fullGuestDeathPending(){check();return guestDeath!=null&&guestDeath.mustDropBeforeDetach();}
     boolean returnPendingGuestDeath()throws ProtocolException{
         check();return guestDeath==null||guestDeath.returnForDeparture();
     }

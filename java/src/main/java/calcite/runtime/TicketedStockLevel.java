@@ -33,6 +33,11 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean acceptResidentReads(NativeResidentChunkReads.Plan plan){
         check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()&&residentReads.accept(plan,key->chunks.readyOrder(ChunkPos.unpack(key)));
     }
+    /** Native Network.difficulty_at FULL(false) receipt in the existing whole-level held lane. */
+    void peekDifficultyFull(ChunkPos at){
+        check();if(!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads())
+            residentReads.peekHeld(at.pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
+    }
     boolean dryFlatAround(ChunkPos at){check();return residentReadWhole&&!closing&&chunks.dryFlatAround(at);}
     private long nativeFlatSlimeReceipts;
     long nativeFlatSlimeReceipts(){check();return nativeFlatSlimeReceipts;}
@@ -375,6 +380,8 @@ public final class TicketedStockLevel implements AutoCloseable {
     private record Player(ChunkPos position,boolean holds,Vec3 location) {}
     private final Map<Integer,Player> players=new HashMap<>();
     private final int simulationDistance;
+    private final LongSupplier gameTime;
+    private StockPlayerWaves playerWaves;
     private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new LinkedHashMap<>();
     private final Map<Long,Long> fullAt=new HashMap<>(),waitingSince=new HashMap<>();
     private record Listing(long complete,long order) implements Comparable<Listing> {
@@ -433,6 +440,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             SavedChunkTicks ticks,LongSupplier gameTime,SavedChunkFeed.Dimension bounds){
         if(view<1||view>8||simulation<1||simulation>8)throw new IllegalArgumentException("unsupported ticket range");
         simulationDistance=simulation;
+        this.gameTime=Objects.requireNonNull(gameTime);
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
                 edit->lightPublished.accept(edit));
@@ -645,8 +653,26 @@ public final class TicketedStockLevel implements AutoCloseable {
     FullEntityReceipt fullEntityReceipt(ChunkPos at){
         check();long stamp=chunks.readyOrder(at);if(stamp==0)return null;
         var demand=graph.fullDemand(at.pack()).orElse(null);
-        return demand==null?null:new FullEntityReceipt(at,demand,stamp);
+        if(demand==null)return null;
+        if(playerWaves!=null){stamp=playerWaves.published(at,demand,stamp);if(stamp==0)return null;}
+        return new FullEntityReceipt(at,demand,stamp);
     }
+    /** The ranked entity-accessible cut is separate from physically complete FULL futures. */
+    boolean entityAccessibleFull(ChunkPos at){return playerWaves==null?fullResident(at):fullEntityReceipt(at)!=null;}
+    private List<StockPlayerWaves.Candidate> waveCandidates(){
+        var result=new ArrayList<StockPlayerWaves.Candidate>();
+        for(var at:fullDemand()){
+            long key=at.pack();
+            var d=graph.fullDemand(key).orElseThrow();
+            result.add(new StockPlayerWaves.Candidate(at,d,graph.loadingLevel(key),graph.queuedPlayerLevel(key),chunks.readyOrder(at)));
+        }
+        return result;
+    }
+    private void publishWaveFull(){
+        if(playerWaves!=null)playerWaves.publish(waveCandidates(),gameTime.getAsLong());
+    }
+    // A package-private diagnostic of the actual assigned rank for physical owner tests.
+    long playerWaveRank(ChunkPos at){check();return playerWaves==null?0:playerWaves.rank(at);}
     java.util.List<ChunkPos> borderDemand(){
         check();return chunks.readsBorder()?graph.activeChunks().stream()
                 .filter(k->graph.loadingLevel(k)==ChunkDistanceManager.LIGHT_BORDER).map(ChunkPos::unpack).toList():List.of();
@@ -1110,6 +1136,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(playerLoadsBound||nextHold!=-1||!players.isEmpty()||maximum<1||maximum>1024)
             throw new IllegalStateException("stock player load budget requires pre-admission owner");
         graph.maxExecuting(maximum);playerLoadsBound=true;
+        if(maximum==4){
+            graph.holdReleases(true);
+            playerWaves=new StockPlayerWaves();
+        }
     }
     /** Bind before any generation jobs are issued. Ordinary owner only. */
     public void bindGenerationCpuRoom(GenerationCpuRoom room){check();chunks.bindGenerationCpuRoom(room);}
@@ -1121,6 +1151,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(!dirty) {
             chunks.reapWithdrawals();
             if(blockBodiesDirty)settleBlockBodies();
+            publishWaveFull();
             return;
         }
         for(int round=0;round<10_000;round++){
@@ -1129,6 +1160,13 @@ public final class TicketedStockLevel implements AutoCloseable {
             while(graph.dispatch()){changed=true;if(++dispatch>100_000)throw new IllegalStateException("ticket dispatch budget");}
             if(graph.main())changed=true;
             if(!changed){
+                // Native wave_done ranks the FULL demands under this wave's tickets before
+                // the held entity-ready releases give the dispatcher the next wave.
+                if(playerWaves!=null&&graph.releasesHeld()){
+                    playerWaves.rankWave(waveCandidates());
+                    graph.flushHeldReleases();
+                    continue;
+                }
                 graph.dropUnloaded();while(graph.unload()){}
                 graph.promote();chunks.reap();settleBlockBodies();
                 fullAt.keySet().removeIf(key -> {
@@ -1138,7 +1176,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                 });
                 awaitingEntityList.entrySet().stream().sorted(Map.Entry.comparingByValue())
                         .map(Map.Entry::getKey).forEach(key->entityList.put(key,++bodyClock));
-                awaitingEntityList.clear();dirty=false;return;
+                awaitingEntityList.clear();publishWaveFull();dirty=false;return;
             }
         }
         throw new IllegalStateException("ticket graph did not settle");

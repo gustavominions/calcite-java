@@ -46,7 +46,7 @@ public final class StockHitGroundEventOwnerTest {
         return new CompoundTag(f);
     }
     private static final class Store implements TicketedStockChunks.Storage{
-        final Path dir;Store(Path dir)throws IOException{this.dir=Files.createDirectories(dir);}
+        final Path dir;final boolean honey;Store(Path dir,boolean honey)throws IOException{this.dir=Files.createDirectories(dir);this.honey=honey;}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var region=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(region,p);}
             catch(NoSuchFileException e){return Optional.empty();}
@@ -61,7 +61,7 @@ public final class StockHitGroundEventOwnerTest {
                 var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
                 if(p.equals(COL)){
                     var lid=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
-                    lid.set(8,0,8,state("farmland","moisture","7"));
+                    lid.set(8,0,8,honey?REG.blockStates().decode(new StringTag("minecraft:honey_block")):state("farmland","moisture","7"));
                     lid.set(11,1,8,sensor("inactive",0));
                     doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(lid.kind(),REG.blockStates(),lid));
                     f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
@@ -90,13 +90,13 @@ public final class StockHitGroundEventOwnerTest {
     private static List<Long> slots(TicketedStockLevel level){return level.residentReadSlots();}
     private static List<Long> nativeSlots(String row){return Arrays.stream(row.split(" ")).skip(1).map(x->Long.parseLong(x.split(":")[0])).toList();}
     private static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(LID).orElseThrow().children().get("listener");}
-    private static void run(String kind)throws Exception{
+    private static void run(String kind,boolean honey)throws Exception{
         var root=Files.createTempDirectory("stock-hit-ground-event-"+kind);
-        var age=new AtomicLong();var draws=new AtomicInteger();var posts=new AtomicInteger();var particles=new AtomicInteger();
+        var sounds=new AtomicInteger();var age=new AtomicLong();var draws=new AtomicInteger();var posts=new AtomicInteger();var particles=new AtomicInteger();
         var ref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];
         try{
             var disk=new ItemEntityAnvil(root.resolve("entities"));disk.initializeIfAbsent(COL,List.of(body(kind)),0,()->{});
-            var store=new Store(root.resolve("region"));
+            var store=new Store(root.resolve("region"),honey);
             try(var level=new TicketedStockLevel(2,1,store,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
                 var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
                     new TicketedStockSimulation.Hooks(){
@@ -125,10 +125,11 @@ public final class StockHitGroundEventOwnerTest {
                 }
                 List<Long> asked=nativeSlots(nativeRows.get(0)),friction=nativeSlots(nativeRows.get(1));
                 eq(nativeSlots(nativeRows.get(2)),friction);
-                Runnable draw=()->{draws.incrementAndGet();eq(slots(level),asked);eq(listener(play),EMPTY);};
+                Runnable draw=()->{if(honey)throw new AssertionError("honey must not draw soil");draws.incrementAndGet();eq(slots(level),asked);eq(listener(play),EMPTY);};
                 physics.farmlandDraw(draw);physics.mobFarmlandDraw(fell->{draw.run();return false;});
+                physics.honeySound(feet->{if(!honey)throw new AssertionError("unexpected honey sound");eq(feet,LANDED);eq(listener(play),EMPTY);sounds.incrementAndGet();});
                 physics.nativeGroundPosts(event->{
-                    posts.incrementAndGet();eq(event.source(),ID);eq(event.feet(),LANDED);eq(listener(play),EMPTY);
+                    eq(sounds.get(),honey?1:0);posts.incrementAndGet();eq(event.source(),ID);eq(event.feet(),LANDED);eq(listener(play),EMPTY);
                     var before=slots(level);eq(before,kind.equals("cow")?asked:friction);
                     vibrations.postBodyGround(event);eq(slots(level),before); // no second native dispatcher read
                 });
@@ -137,8 +138,9 @@ public final class StockHitGroundEventOwnerTest {
                 sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)eq(level.blocksTicking(new ChunkPos(x,z)),true);
                 level.clearResidentReadSlots();
-                entities.tick(List.of(COL),1,2);eq(draws.get(),1);eq(posts.get(),1);
+                entities.tick(List.of(COL),1,2);eq(draws.get(),honey?0:1);eq(sounds.get(),honey?1:0);eq(posts.get(),1);
                 entities.flush(1,()->{});
+                eq(((DoubleTag)disk.read(COL).entities().getFirst().children().get("fall_distance")).value(),0.0);
                 var c=(CompoundTag)listener(play).children().get("selector");var event=(CompoundTag)c.children().get("event");
                 eq(event.children().get("game_event"),new StringTag("minecraft:hit_ground"));
                 eq(event.children().get("source"),LiveItemEntities.uuidTag(ID));
@@ -158,7 +160,8 @@ public final class StockHitGroundEventOwnerTest {
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     public static void main(String[] args)throws Exception{
-        for(String kind:List.of("item","experience_orb","cow"))run(kind);
-        System.out.println("three physical source-bearing HIT_GROUND events: native cache before draw, later exactly-once sensor candidate after friction without cache replay, exact saved origin and physical frequency2 arrival");
+        for(String kind:List.of("item","experience_orb","cow"))run(kind,false);
+        for(String kind:List.of("item","experience_orb"))run(kind,true);
+        System.out.println("five physical source-bearing HIT_GROUND events (farmland and honey): native cache before draw, later exactly-once sensor candidate after friction without cache replay, exact saved origin and physical frequency2 arrival");
     }
 }

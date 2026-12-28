@@ -402,6 +402,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw new IOException("coupled dirt break requires the empty selected hand");
                 return world.players.prepareCoupledDirtBreak(before,data,world.level.gameType());
             }
+            public PlayerSaveFiles.CoupledImages stageSurvivalStoneBreak()throws IOException{
+                verify();presentation(false);
+                return world.players.prepareCoupledStoneBreak(before,data,world.level.gameType());
+            }
             public PlayerSaveFiles.CoupledImages stageSurvivalDirtPickup()throws IOException{
                 verify();presentation(false);
                 return world.players.prepareCoupledDirtPickup(before,data,world.level.gameType());

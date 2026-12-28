@@ -97,6 +97,7 @@ public final class DeclaredPreviewClient {
         void beforeMiningTime()throws Exception;
         void durable(UUID newborn)throws Exception;
     }
+    public interface StoneMiningReceipt extends DirtBreakReceipt { int wornDamage(); }
     public interface DirtPickupReceipt extends DirtBreakReceipt {
         boolean faultExpected();
         void collected(UUID newborn)throws Exception;
@@ -176,7 +177,7 @@ public final class DeclaredPreviewClient {
                                     if(!acknowledgements.equals(Set.of(41,42,43,44))||!eastPlaced||!eastBroken||!centerPlaced)
                                         throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
                                 }else if(digging!=null){
-                                    boolean pickup=digging instanceof DirtPickupReceipt;
+                                    boolean pickup=digging instanceof DirtPickupReceipt,stoneMining=digging instanceof StoneMiningReceipt;
                                     var custom=pickup?new calcite.game.BlockPos(1,79,1):new calcite.game.BlockPos(15,79,2);
                                     var dirt=pickup?new calcite.game.BlockPos(4,80,3):new calcite.game.BlockPos(16,80,2);
                                     client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,custom.pack(),1,61)));
@@ -195,9 +196,9 @@ public final class DeclaredPreviewClient {
                                     // A burst of packet tick ends cannot accelerate the actual owner clock.
                                     for(int k=0;k<20;k++)client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                     Thread.sleep(120);digging.beforeMiningTime();
-                                    Thread.sleep(800);
+                                    Thread.sleep(stoneMining?1500:800);
                                     client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                    boolean delta=false,metadata=false,acknowledged=false;UUID newborn=null;int entity=-1;
+                                    boolean delta=false,metadata=false,acknowledged=false,worn=!stoneMining;UUID newborn=null;int entity=-1;
                                     for(int k=0;k<256&&!acknowledged;k++){
                                         var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
                                         if(kind.equals("block_update")){
@@ -212,16 +213,23 @@ public final class DeclaredPreviewClient {
                                             if(r.varInt()==entity){
                                                 if(r.u8()!=8||r.varInt()!=7)throw new AssertionError("wrong loose item metadata");
                                                 var stack=ScalarItemStacks.builtin().stockMapCodec().read(r);
-                                                if(stack==null||stack.item()!=StockItemData.id("minecraft:dirt")||stack.count()!=1||r.u8()!=255)
+                                                if(stack==null||stack.item()!=StockItemData.id(stoneMining?"minecraft:cobblestone":"minecraft:dirt")||stack.count()!=1||r.u8()!=255)
                                                     throw new AssertionError("wrong actual dirt drop stack");
                                                 metadata=true;
                                             }
+                                        }else if(kind.equals("container_set_slot")&&digging instanceof StoneMiningReceipt mining){
+                                            var slot=PlayContainerPackets.readSlot(response,ScalarItemStacks.builtin().stockMapCodec());
+                                            if(slot.container()!=0||slot.slot()!=39||slot.stack()==null||
+                                                    slot.stack().item()!=StockItemData.id("minecraft:wooden_pickaxe")||slot.stack().count()!=1||
+                                                    !new ScalarItemStacks.NumberValue(mining.wornDamage()).equals(ScalarItemStacks.builtin().effective(slot.stack(),ScalarItemStacks.Component.DAMAGE)))
+                                                throw new AssertionError("native mining tool wear packet differs");
+                                            worn=true;
                                         }else if(kind.equals("block_changed_ack")){
                                             var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
-                                            if(ack.sequence()==63){if(newborn==null)throw new AssertionError("STOP ACK before item pairing");digging.durable(newborn);acknowledged=true;}
+                                            if(ack.sequence()==63){if(newborn==null||!worn)throw new AssertionError("STOP ACK before item/tool pairing");digging.durable(newborn);acknowledged=true;}
                                         }
                                     }
-                                    if(!delta||!metadata||!acknowledged)throw new AssertionError("actual durable dirt break missing packet");
+                                    if(!delta||!metadata||!worn||!acknowledged)throw new AssertionError("actual durable ordinary mining missing packet");
                                     if(digging instanceof DirtPickupReceipt collection){
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(3.5,80,2.5,45f,10f,1)));
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));

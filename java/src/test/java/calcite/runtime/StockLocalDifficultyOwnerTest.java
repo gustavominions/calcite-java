@@ -54,7 +54,15 @@ public final class StockLocalDifficultyOwnerTest {
                 assert owner.commandClock(dim,"minecraft:overworld",false).orElseThrow().totalTicks()==96000;
                 var base=LocalDifficulty.Base.HARD;var rng=new StockLevelRandom(1103);
                 owner.simulation(dim).bindRandomTicks(()->0,rng);var before=rng.snapshot();
+                level.clearResidentReadSlots();
+                var east=new BlockPos(24,64,8);var b=new ChunkPos(1,0);
+                var demand=Set.copyOf(level.fullDemand());
                 assert owner.localDifficulty(dim,pos).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
+                assert level.residentReadSlots().equals(List.of(a.pack()));
+                assert owner.localDifficulty(dim,east).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
+                assert level.residentReadSlots().equals(List.of(b.pack(),a.pack()));
+                assert owner.localDifficulty(dim,pos).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
+                assert level.residentReadSlots().equals(List.of(b.pack(),a.pack())); // native hit does not promote
                 assert owner.localDifficulty(dim,missing).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
                 var cut=level.inhabitCut(new TicketedStockLevel.SpawnCandidates(289,List.of(a)));cut.accept(a);cut.finish();
                 assert level.inhabitedTime(a).orElseThrow()==1;
@@ -64,6 +72,8 @@ public final class StockLocalDifficultyOwnerTest {
                 assert owner.localDifficulty(dim,pos).orElseThrow().equals(LocalDifficulty.at(base,1512000,1,1));
                 assert owner.localDifficulty(dim,missing).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
                 assert rng.snapshot().equals(before);
+                assert level.residentReadSlots().equals(List.of(b.pack(),a.pack())); // absent remains outside held lane
+                level.settleBetweenTicks();assert Set.copyOf(level.fullDemand()).equals(demand);
                 owner.checkpointChunks();
             }
             try(var f=AnvilRegionFile.openReadOnly(root.resolve("dimensions/minecraft/overworld/region"),0,0)){

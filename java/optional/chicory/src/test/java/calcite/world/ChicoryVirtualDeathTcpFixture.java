@@ -21,7 +21,8 @@ public final class ChicoryVirtualDeathTcpFixture {
     public static void main(String[] args)throws Exception{
         boolean earlyEof=Arrays.asList(args).contains("--early-eof");
         boolean earlyRespawn=Arrays.asList(args).contains("--early-respawn");
-        boolean early=earlyEof||earlyRespawn;
+        boolean full=Arrays.asList(args).contains("--full");
+        boolean early=earlyEof||earlyRespawn||full;
         String a=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(a==null)throw new IllegalStateException("stock play assets required");
         Path assets=Path.of(a),tmp=Files.createTempDirectory("chicory-stock-menu");
         try{
@@ -44,20 +45,28 @@ public final class ChicoryVirtualDeathTcpFixture {
             for(var p:List.of(A,B)){
                 var held=StockItemData.toSavedPlay(item(p==A?stone:dirt,8));
                 var fields=new HashMap<>(held.children());fields.put("Slot",new ByteTag((byte)8));
+                var inventory=new ArrayList<Tag>();inventory.add(new CompoundTag(fields));
+                if(full&&p==B){
+                    inventory.clear();
+                    for(int slot=0;slot<36;slot++){
+                        var stock=new HashMap<>(StockItemData.toSavedPlay(item(stone,64)).children());
+                        stock.put("Slot",new ByteTag((byte)slot));inventory.add(new CompoundTag(stock));
+                    }
+                }
                 var data=new CompoundTag(Map.of("playerGameType",new IntTag(0),"Health",new FloatTag(1),
                         "foodLevel",new IntTag(15),"foodSaturationLevel",new FloatTag(0),
-                        "Inventory",new ListTag(10,List.of(new CompoundTag(fields)))));
+                        "Inventory",new ListTag(10,inventory)));
                 saves.save(p.id(),PlayerSaveFiles.withPose(data,OVER,
                         new SavedPlayerPosition.Position(p==A?1.5:8.5,64,1.5),new SavedPlayerPosition.Rotation(0,0)));
             }
-            var bytes=HexFormat.of().parseHex(Files.readString(Path.of("fixtures/stock-virtual-death.hex")).replaceAll("\\s",""));
+            var bytes=HexFormat.of().parseHex(Files.readString(Path.of(full?"fixtures/stock-virtual-death-full.hex":"fixtures/stock-virtual-death.hex")).replaceAll("\\s",""));
             var manifest=new CalciteV1LoaderPreview.Descriptor("menus",1,25,List.of(779L),List.of("events","virtual","world_write"));
             var approved=ChicoryEndpoint.stockMenuModule(manifest,bytes);
             try{ChicoryEndpoint.module("menus",bytes).open();throw new AssertionError("default ABI linked new menu imports");}
             catch(IllegalArgumentException refused){check(refused.getMessage().contains("requires ABI 1.4"),"default import denial: "+refused);}
             var priorErr=System.err;var logs=new java.io.ByteArrayOutputStream();
             try(var capture=new java.io.PrintStream(logs,true,java.nio.charset.StandardCharsets.UTF_8)){
-                System.setErr(capture);try{exercise(root,assets,tmp.resolve("plugin-data"),approved,earlyEof,earlyRespawn);}finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
+                System.setErr(capture);try{exercise(root,assets,tmp.resolve("plugin-data"),approved,earlyEof,earlyRespawn,full);}finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
             }
             var logged=logs.toString(java.nio.charset.StandardCharsets.UTF_8);
             for(String gone:early?List.of("dirt-gone"):List.of("stone-gone","dirt-gone"))check(
@@ -70,9 +79,12 @@ public final class ChicoryVirtualDeathTcpFixture {
                 check(dead.children().get("Health").equals(new FloatTag(0)),"actual Alex death");
                 check(!(dead.children().get("Inventory") instanceof ListTag own)||own.elements().isEmpty(),"ordinary inventory and cursor both dropped without keep");
             }
-            check(kept.children().get("Inventory") instanceof ListTag inv&&inv.elements().size()==1&&
-                    StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(item(dirt,earlyEof?7:4)),
-                    "exact retained stock on "+(earlyEof?"conservative early EOF":"native timed removal"));
+            if(full){
+                check(kept.children().get("Inventory") instanceof ListTag bag&&bag.elements().size()==36
+                        &&bag.elements().stream().allMatch(n->StockItemData.fromSavedPlay((CompoundTag)n).stack().equals(item(stone,64))),"all 2304 cold inventory stone retained");
+            }else check(kept.children().get("Inventory") instanceof ListTag inv&&inv.elements().size()==1&&
+                    StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(item(dirt,4)),
+                    "exact retained stock on "+(earlyEof?"native held-body early EOF":"native timed removal"));
             var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));int stones=0,dirts=0;
             for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)for(var row:disk.read(new ChunkPos(x,z)).entities()){
                 if(row.children().get("id") instanceof StringTag id&&id.value().equals("minecraft:item")&&row.children().get("Item") instanceof CompoundTag saved){
@@ -81,17 +93,19 @@ public final class ChicoryVirtualDeathTcpFixture {
                     if(item.item()==stone)stones+=item.count();else if(item.item()==dirt)dirts+=item.count();else throw new AssertionError("unexpected physical death item "+item);
                 }
             }
-            check(stones==(early?0:7)&&dirts==(earlyEof?0:3),"physical death counts stone="+stones+" dirt="+dirts);
+            check(stones==(early?0:7)&&dirts==3,"physical death counts stone="+stones+" dirt="+dirts);
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println(earlyEof?
-                "ok: actual clean EOF during pending dead guest menu, physical dirt zero and seven cold dirt + one guest display item conserved":
+        System.out.println(full?
+                "ok: real full 36-slot keep-inventory guest death, 2304 cold stone and one guest top dirt + three physical dirt; "+(earlyEof?"exact held-body before early detach":"native 20-tick removal"):
+                earlyEof?
+                "ok: actual clean EOF during pending dead guest menu: three physical unthrown dirt, four cold dirt and one guest display item conserved":
                 earlyRespawn?"ok: accepted early respawn retires the exact pending dead guest view once, three physical dirt + four cold dirt + one guest top":
                 "ok: actual encrypted stock guest menus, both 20-tick death removals exactly observed; 7 physical stone, 3 physical dirt, 4 retained dirt, 2 guest top items = 16");
     }
     static final int dirt=StockItemData.id("minecraft:dirt");
     static Stack item(int id,int count){return count==0?null:new Stack(id,count,List.of());}
-    static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved,boolean earlyEof,boolean earlyRespawn)throws Exception{
-        boolean early=earlyEof||earlyRespawn;
+    static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved,boolean earlyEof,boolean earlyRespawn,boolean full)throws Exception{
+        boolean early=earlyEof||earlyRespawn||full;
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var rate=new TickRate();rate.setRate(early?20:40);var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
@@ -119,7 +133,7 @@ public final class ChicoryVirtualDeathTcpFixture {
                     var first=alex?deadA:deadB;var done=alex?doneA:doneB;int actual=alex?stones:dirts;
                     first.compareAndSet(-1,n);
                     long age=n-first.get();
-                    if(earlyEof){check(dirts==0,"early EOF must not publish a physical menu item");}
+                    if(earlyEof){check(dirts==0,"early EOF must not publish a physical menu item while the exact dead player is still active");}
                     else if(earlyRespawn){check(dirts==0||dirts==3,"early respawn may admit the cursor only once");}
                     else if(age<19)check(actual==(alex?4:0),"cursor dropped early at death tick "+(age+1)+": "+actual);
                     else {check(actual==(alex?7:3),"cursor absent at death tick "+(age+1)+": "+actual);done.compareAndSet(-1,n);}
@@ -149,7 +163,17 @@ public final class ChicoryVirtualDeathTcpFixture {
                 var c=connect(socket,addr,A);var d=connect(other,addr,B);
                 SavedWorldTcpAdmissionTest.until(ready::get);
                 if(early){
-                    var second=openAndCarry(d,dirt);strike.set(2);
+                    LocalStockMenuTcpTest.Screen second;
+                    if(full){
+                        d.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
+                        second=new LocalStockMenuTcpTest.Screen();second.waitFor(d,()->second.slots!=null);
+                        check(second.slots.get(0).equals(item(dirt,4))&&second.slots.subList(9,45).stream().allMatch(v->v.equals(item(stone,64))),"actual full bag + guest top");
+                        var h=new PlayContainerPackets.Header(second.id,second.state,(short)0,(byte)0,0);
+                        d.send(PlayContainerPackets.writeClick(h,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
+                        second.waitFor(d,()->second.slots.get(0)==null&&Objects.equals(second.cursor,item(dirt,4)));
+                        click(d,second,0,item(stone,64),item(dirt,1),item(dirt,3));
+                    }else second=openAndCarry(d,dirt);
+                    strike.set(2);
                     for(int i=0;i<4096;i++){
                         var p=d.read();String kind=name(p);
                         check(!kind.equals("container_close"),"death view must still be tracked before tick20");
@@ -162,6 +186,10 @@ public final class ChicoryVirtualDeathTcpFixture {
                         long first=deadB.get()>=0?deadB.get():strikeB.get();
                         check(departedB.get()-first<19,"EOF arrived before native death removal: "+(departedB.get()-first));
                         socket.shutdownOutput();stop.set(true);while(c.next()!=null){}
+                    }else if(full&&!earlyRespawn){
+                        SavedWorldTcpAdmissionTest.until(()->doneB.get()>=0&&deadB.get()>=0);
+                        check(doneB.get()-deadB.get()==19,"full bag native tick20 removal");
+                        socket.shutdownOutput();other.shutdownOutput();stop.set(true);while(c.next()!=null){}while(d.next()!=null){}
                     }else{
                         strike.set(3);SavedWorldTcpAdmissionTest.until(borderRestored::get);
                         d.send(PlayRespawnPackets.writeClientCommand(PlayRespawnPackets.ClientCommand.PERFORM_RESPAWN));

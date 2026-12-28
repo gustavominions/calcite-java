@@ -486,6 +486,9 @@ public final class ChunkDistanceManager {
         return true;
     }
     public void holdReleases(boolean hold) { holdReleases = hold; }
+    public boolean releasesHeld(){return !heldReleases.isEmpty();}
+    /** The actual throttler queue level, not the settled player distance estimate. */
+    public int queuedPlayerLevel(long chunk){return queueLevel(chunk);}
     public void flushHeldReleases() {
         for (long key:heldReleases) dispatcher.schedule(JobKind.RELEASE,key,0,false,false);
         heldReleases.clear();
