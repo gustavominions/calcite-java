@@ -982,7 +982,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 : ticketLevel.view();
         BoundedPlayTranscript.Session session = null;
         try {
-            var view = new PlayerChunkView(chunks, PlayerChunkView.Rate.vanilla(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+            var view = new PlayerChunkView(chunks, ticketLevel==null?PlayerChunkView.Rate.vanilla():ticketLevel.chunkSendRate(), PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             var anchor = stagedRegeneration != null ? stagedRegeneration.anchor()
                     : editable == null ? prepared.realmAnchor(source, joined) : editable.activate(joined);
             var binding = editable == null ? new PlayMotionBinding(motion, () -> AuthoritativeMovement.Rules.DEFAULT, () -> true, dryWalking)

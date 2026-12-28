@@ -103,6 +103,28 @@ public final class PlayerStatisticsFiles {
                 !java.util.Arrays.equals(mined.after(),nextBlockStatistic(player,mined.before(),"minecraft:mined",block)))
             throw new IOException("coupled mined statistic is not exact supported ordinary harvest");
     }
+    private static byte[] nextWoodPickaxeMine(UUID player,byte[] before,boolean broken)throws IOException{
+        String json=new String(before,StandardCharsets.UTF_8);checkedSnapshot(player,json);
+        var loaded=PlayerStatistics.decode(json,player+".json",false).stats();
+        // Calx apply_wear -> apply_mining -> playerDestroy.
+        if(broken){
+            if(loaded.value("minecraft:broken","minecraft:wooden_pickaxe")==Integer.MAX_VALUE)
+                throw new IOException("coupled tool broken statistic saturated");
+            loaded.award("minecraft:broken","minecraft:wooden_pickaxe",1);
+        }
+        if(loaded.value("minecraft:used","minecraft:wooden_pickaxe")==Integer.MAX_VALUE||
+                loaded.value("minecraft:mined","minecraft:stone")==Integer.MAX_VALUE)throw new IOException("coupled tool statistics saturated");
+        loaded.award("minecraft:used","minecraft:wooden_pickaxe",1);
+        loaded.award("minecraft:mined","minecraft:stone",1);
+        return checkedSnapshot(player,loaded.saveJson()).bytes();
+    }
+    public synchronized CoupledMined prepareCoupledWoodPickaxeMine(UUID player,boolean broken)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextWoodPickaxeMine(player,before,broken));
+    }
+    public static void validateCoupledWoodPickaxeMine(UUID player,CoupledMined stats,boolean broken)throws IOException{
+        if(!java.util.Arrays.equals(stats.after(),nextWoodPickaxeMine(player,stats.before(),broken)))
+            throw new IOException("coupled wooden pickaxe native statistics differ");
+    }
     public enum MinedPhase { BEFORE, AFTER }
     public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{
         byte[] actual=currentMinedBytes(player);

@@ -132,7 +132,7 @@ public final class StockExecuteCommand {
             });
             // The game-loop function source has no player entity or relative position.
             // Only position-independent stopwatch/storage and deterministic selected lens conditions may run here.
-            if(residentSpatial(plan)||hasResidentOp(plan)||source!=null&&world!=null&&hasStore(plan)){
+            if(residentSpatial(plan)||hasResidentOp(plan)||hasBlockData(plan)||source!=null&&world!=null&&hasStore(plan)){
                 if(source==null||world==null)return Optional.empty();
                 return typedExecute(plan,permission,feedback,source,players,world,access,storage,scoreboard);
             }
@@ -153,12 +153,14 @@ public final class StockExecuteCommand {
     }
     // One typed terminal and callback path for a real entity source.  A
     // resident never becomes a fabricated Player or reaches the dispatcher.
-    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,WorldWrite,Condition {}
+    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,BlockGet,BlockMutation,WorldWrite,Condition {}
     private record ResidentData(String path,Double scale) implements TypedTerminal{}
     private record ResidentGet(String objective) implements TypedTerminal{}
     private record ResidentAdd(String holder,String objective,int amount) implements TypedTerminal{}
     private record FixedGet(String command) implements TypedTerminal{}
     private record StorageGet(String command) implements TypedTerminal{}
+    private record BlockGet(StockDataCommands.BlockGet query) implements TypedTerminal{}
+    private record BlockMutation(StockDataCommands.BlockMutation query) implements TypedTerminal{}
     private record WorldWrite(String command) implements TypedTerminal{}
     private record Condition(Op op) implements TypedTerminal{}
     private record Outcome(boolean success,int result,List<byte[]> packets){}
@@ -180,6 +182,11 @@ public final class StockExecuteCommand {
         return plan.ops.stream().anyMatch(op->op.kind.equals("resident_store")||op.args.size()>0&&op.args.getFirst().equals("score"))
                 ||plan.nested!=null&&hasResidentOp(plan.nested);
     }
+    private static boolean hasBlockData(Plan plan){
+        return plan.command!=null&&(plan.command.startsWith("data get block ")||plan.command.startsWith("data modify block ")||plan.command.startsWith("data remove block "))||
+                plan.ops.stream().anyMatch(op->!op.args.isEmpty()&&op.args.getFirst().equals("data_block"))||
+                plan.nested!=null&&hasBlockData(plan.nested);
+    }
     private static TypedTerminal typedTerminal(Plan plan,int permission,PreparedCohortService.CommandAccess access,
                                                 StockDataCommands storage,StockScoreboardCommands board)throws IOException{
         if(plan.nested!=null)return typedTerminal(plan.nested,permission,access,storage,board);
@@ -190,6 +197,10 @@ public final class StockExecuteCommand {
         String command=plan.command;
         if(StockWorldCommands.positional(command)&&StockCommandInput.valid(command,permission))return new WorldWrite(command);
         if(storage!=null&&StockDataCommands.canGet(command,permission))return new StorageGet(command);
+        var block=StockDataCommands.parseBlockGet(command,permission);
+        if(block.isPresent())return new BlockGet(block.orElseThrow());
+        var mutation=StockDataCommands.parseBlockMutation(command,permission);
+        if(mutation.isPresent())return new BlockMutation(mutation.orElseThrow());
         var input=new Words(command);
         String type=input.take();
         if(type.equals("data")&&input.take().equals("get")&&input.take().equals("entity")&&input.take().equals("@s")){
@@ -313,6 +324,14 @@ public final class StockExecuteCommand {
             else if(terminal instanceof StorageGet get){
                 var r=storage.getOutcome(get.command,permission,feedback).orElseThrow(IllegalArgumentException::new);
                 out=new Outcome(r.success(),r.result(),r.packets());
+            }else if(terminal instanceof BlockGet get){
+                var result=StockDataCommands.blockGet(get.query,c.pose(),world,feedback);
+                if(result.isEmpty())continue;
+                var r=result.orElseThrow();out=new Outcome(r.success(),r.result(),r.packets());
+            }else if(terminal instanceof BlockMutation mutation){
+                var result=StockDataCommands.blockMutation(mutation.query,c.pose(),world,feedback);
+                if(result.isEmpty())continue;
+                var r=result.orElseThrow();out=new Outcome(r.success(),r.result(),r.packets());
             }else if(terminal instanceof ResidentData data){
                 var r=StockDataCommands.residentGet(c.resident,board.residentActorDisplay(c.resident),data.path,data.scale,feedback);
                 out=new Outcome(r.success(),r.result(),r.packets());
@@ -350,14 +369,18 @@ public final class StockExecuteCommand {
         else if(a.getFirst().equals("entity")){
             if(resident&&!a.get(1).equals("@s")&&plainResidentCount(a.get(1)).isEmpty())throw new IllegalArgumentException();
         }
-        else if(!a.getFirst().equals("block"))throw new IllegalArgumentException();
+        else if(!a.getFirst().equals("block")&&!a.getFirst().equals("data_block"))throw new IllegalArgumentException();
     }
     private static Outcome typedCondition(Op op,TypedSource c,PreparedCohortService.TicketedWorld world,
             StockDataCommands storage,StockScoreboardCommands board,PreparedCohortService.CommandAccess access,
             StockPlayerSelectors.Cut selector,boolean feedback)throws IOException{
         var a=op.args;boolean expected=op.kind.equals("if"),pass;int count=-1;
         if(op.storage!=null){count=storage.countMatching(op.storage);pass=count>0;}
-        else if(op.stopwatch!=null){
+        else if(!a.isEmpty()&&a.getFirst().equals("data_block")){
+            var r=StockDataCommands.blockCount(String.join(" ",a.subList(1,4)),a.get(4),c.pose(),world,expected,feedback)
+                    .orElseThrow(IllegalArgumentException::new);
+            return new Outcome(r.success(),r.result(),r.packets());
+        }else if(op.stopwatch!=null){
             var elapsed=world.stopwatches().orElseThrow(IllegalArgumentException::new).elapsedMillis(op.stopwatch.id);
             if(elapsed.isEmpty())return new Outcome(false,0,reply(true,true,"commands.stopwatch.does_not_exist",text(op.stopwatch.id)).orElseThrow());
             pass=op.stopwatch.range.matches(StockStopwatchCommand.seconds(elapsed.getAsLong()));
@@ -572,10 +595,16 @@ public final class StockExecuteCommand {
                         if(!input.more())return new Plan(List.copyOf(ops),null,null);
                         continue;
                     } else if(type.equals("data")){
-                        // Native execute condition counts NBT paths. Admit
-                        // only the existing command-storage accessor, never
-                        // entity/block (or a new read authority).
-                        if(!input.take().equals("storage"))throw new IllegalArgumentException();
+                        String target=input.take();
+                        if(target.equals("block")){
+                            args.clear();args.add("data_block");
+                            for(int i=0;i<3;i++)args.add(input.take());
+                            coordinates(args.subList(1,4),true);String path=input.take();StockStoragePath.countQuery(path);args.add(path);
+                            ops.add(new Op(kind,List.copyOf(args)));
+                            if(!input.more())return new Plan(List.copyOf(ops),null,null);
+                            continue;
+                        }
+                        if(!target.equals("storage"))throw new IllegalArgumentException();
                         var query=StockDataCommands.storageQuery(input.take(),input.take());
                         ops.add(new Op(kind,List.copyOf(args),query));
                         if(!input.more())return new Plan(List.copyOf(ops),null,null);

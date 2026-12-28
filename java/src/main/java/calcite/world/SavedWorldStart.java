@@ -1703,7 +1703,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final PlayerSaveFiles.CheckpointSource before;
         private final PlayerSaveFiles.PreparedCheckpoint unchanged;
         private final CompoundTag data;
-        private boolean released;
+        private boolean released,committed;
         private ManagedPlayerSource(ManagedRuntimeLease realm,UUID player,SavedPlayerPosition pose,
                 PlayerSaveFiles.CheckpointSource before,PlayerSaveFiles.PreparedCheckpoint unchanged,CompoundTag data){
             this.realm=realm;this.player=player;this.pose=pose;this.before=before;this.unchanged=unchanged;this.data=data;
@@ -1711,7 +1711,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public UUID player(){return player;}
         public SavedPlayerPosition pose(){return pose;}
         public void verify()throws IOException{synchronized(SavedWorldStart.this){
-            active();if(released||managedPlayerSource!=this||managedRuntime!=realm||!playerSessions.isEmpty())throw new IOException("managed player source retired or foreign");
+            active();if(released||committed||managedPlayerSource!=this||managedRuntime!=realm||!playerSessions.isEmpty())throw new IOException("managed player source retired or foreign");
             realm.verifyQuery();players.verifyCheckpoint(before);
         }}
         public byte[] unchangedCheckpointCandidate()throws IOException{verify();return unchanged.bytes();}
@@ -1721,6 +1721,22 @@ public final class SavedWorldStart implements AutoCloseable {
             if(selected<0||selected>8)throw new IOException("managed local saved slot invalid");
             var inventory=players.stockInventory().restore(data);var slots=new ArrayList<calcite.wire.ScalarItemStacks.Stack>(46);
             for(int i=0;i<46;i++)slots.add(inventory.menuSlot(i));return new StockPresentation(selected,new calcite.wire.PlayContainerPackets.ContentUpdate<>(0,0,slots,null));
+        }
+        /** Actual clean departing spectator's opaque receipt may change only
+         * the saved position and angles, retaining original game mode, stock,
+         * effects and every other existing player field. */
+        public void commitVerifiedDeparture(calcite.runtime.TicketedStockWorld.MultiDimension.ManagedHeadless.LocalContext.LocalPose.Departure departure)throws IOException{
+            verify();var finalPose=Objects.requireNonNull(departure).take(this);
+            if(!finalPose.dimension().orElse("").equals(realm.generator().dimension()))throw new IOException("managed departure realm differs");
+            var next=PlayerSaveFiles.withPose(data,realm.generator().dimension(),finalPose.position().orElseThrow(),finalPose.rotation().orElseThrow());
+            var prepared=PlayerSaveFiles.prepareCheckpoint(before,next);var writer=new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC());boolean[] begun={false};
+            try{
+                var published=writer.publishCheckpoint(prepared,()->{verify();departure.verifyForPublish(this);begun[0]=true;});
+                writer.verifyCheckpoint(published);committed=true;
+            }catch(IOException|RuntimeException failure){
+                if(begun[0]){synchronized(playerSessions){failedPlayerSessions.add(player);}realm.fence();var fence=new SaveWriteUncertain(SaveWriteUncertain.Part.PLAYER,failure);uncertainSave=fence;throw fence;}
+                if(failure instanceof IOException io)throw io;throw new IOException("managed local departure checkpoint refused",failure);
+            }
         }
         @Override public void close(){synchronized(SavedWorldStart.this){
             if(released)return;if(managedPlayerSource!=this)throw new IllegalStateException("managed player source no longer owned");released=true;managedPlayerSource=null;

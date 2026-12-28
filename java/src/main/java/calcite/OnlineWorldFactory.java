@@ -62,7 +62,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private calcite.runtime.ReplayInputTape replaySeeds;
     private boolean runtimeSeedsIssued;
     private boolean reserveGenerationCpu;
+    private calcite.runtime.PlayerChunkView.Rate stockChunkRate=calcite.config.StockChunkSendSettings.load(new calcite.config.OrderedProperties());
     private calcite.config.StockSchedulingSettings scheduling=calcite.config.StockSchedulingSettings.here(new calcite.config.OrderedProperties(),false);
+
+    void stockChunkRate(calcite.runtime.PlayerChunkView.Rate rate){
+        if(runtimeSeedsIssued)throw new IllegalStateException("stock chunk sender after world open");
+        stockChunkRate=Objects.requireNonNull(rate);
+    }
 
     void stockScheduling(calcite.config.StockSchedulingSettings settings){
         if(runtimeSeedsIssued)throw new IllegalStateException("stock scheduling after world open");
@@ -296,7 +302,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
         final boolean deferredSequences;
         try{
-            if(ordinaryScheduling)for(var spec:specs)world.level(spec.dimension()).bindPlayerLoads(scheduling.playerLoads());
+            if(ordinaryScheduling)for(var spec:specs){
+                var level=world.level(spec.dimension());
+                level.bindPlayerLoads(scheduling.playerLoads());
+                level.bindChunkSendRate(stockChunkRate);
+            }
             if(boot!=null){
                 if(bootObserver!=null)bootObserver.accept(world.bootProjection());
                 boot.finish();world.finishBootProjection();

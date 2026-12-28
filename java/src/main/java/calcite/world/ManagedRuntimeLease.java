@@ -452,8 +452,8 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         private PoseCut(ManagedRuntimeLease owner,Map<ChunkPos,String> digests,Map<ChunkPos,Optional<String>> entityDigests,long age){this.owner=owner;this.digests=Map.copyOf(digests);this.entityDigests=Map.copyOf(entityDigests);this.age=age;}
     }
     public synchronized PoseCut capturePoseCut(Map<ChunkPos,ChunkNbtDocument> held)throws IOException{
-        active();if(timedTerrain==null||residentSteps!=0||held.size()!=25||!allowed.containsAll(held.keySet()))
-            throw new IOException("managed pose requires an unchanged held native radius-one FULL cut");
+        active();if(timedTerrain==null||residentSteps!=0||!held.keySet().equals(allowed))
+            throw new IOException("managed pose requires the unchanged exact resident view union");
         var physical=physicalRows(region,center,allowed);var digests=new LinkedHashMap<ChunkPos,String>();var entities=new LinkedHashMap<ChunkPos,Optional<String>>();
         for(var row:held.entrySet()){
             byte[] bytes=physical.get(row.getKey());if(bytes==null||!row.getKey().equals(row.getValue().position())||!Arrays.equals(bytes,row.getValue().bytes()))

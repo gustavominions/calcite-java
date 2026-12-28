@@ -430,6 +430,7 @@ final class OnlineServer {
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
         var scheduling=calcite.config.StockSchedulingSettings.here(calciteProperties,opts.liveRegionActors);
         factory.stockScheduling(scheduling);
+        factory.stockChunkRate(calcite.config.StockChunkSendSettings.load(calciteProperties));
         System.out.println("Parallel regional reads requested: "+(scheduling.parallelRegions()?"on":"off")+" (ordinary stock worlds; single-owner world mutations)");
         factory.holdFailedFunction(opts.holdFailedFunction);
         factory.recoverFunctionFaults(opts.recoverFunctionCrashes);
@@ -922,6 +923,8 @@ final class OnlineServer {
                         var scores=java.util.Objects.requireNonNull(scoreboard.get()).execute(command,permission,
                                 commandFeedback.get(),player,players,access);
                         if(scores.isPresent())return scores;
+                        var blockData=StockDataCommands.executeBlock(command,permission,commandFeedback.get(),player,world);
+                        if(blockData.isPresent())return blockData;
                         var data=dataCommands.execute(command,permission,commandFeedback.get(),player,players);
                         if(data.isPresent())return data;
                         var difficulty=world.difficulty(player.dimension()).orElseThrow(()->new IOException("difficulty unavailable"));

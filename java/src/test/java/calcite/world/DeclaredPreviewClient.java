@@ -97,7 +97,10 @@ public final class DeclaredPreviewClient {
         void beforeMiningTime()throws Exception;
         void durable(UUID newborn)throws Exception;
     }
-    public interface StoneMiningReceipt extends DirtBreakReceipt { int wornDamage(); }
+    public interface StoneMiningReceipt extends DirtBreakReceipt {
+        int wornDamage();
+        default boolean toolBroken(){return false;}
+    }
     public interface DirtPickupReceipt extends DirtBreakReceipt {
         boolean faultExpected();
         void collected(UUID newborn)throws Exception;
@@ -198,7 +201,9 @@ public final class DeclaredPreviewClient {
                                     Thread.sleep(120);digging.beforeMiningTime();
                                     Thread.sleep(stoneMining?1500:800);
                                     client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                    boolean delta=false,metadata=false,acknowledged=false,worn=!stoneMining;UUID newborn=null;int entity=-1;
+                                    boolean delta=false,metadata=false,acknowledged=false,worn=!stoneMining;
+                                    boolean expectBreak=stoneMining&&((StoneMiningReceipt)digging).toolBroken(),breakEvent=!expectBreak;
+                                    UUID newborn=null;int entity=-1;
                                     for(int k=0;k<256&&!acknowledged;k++){
                                         var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
                                         if(kind.equals("block_update")){
@@ -219,17 +224,23 @@ public final class DeclaredPreviewClient {
                                             }
                                         }else if(kind.equals("container_set_slot")&&digging instanceof StoneMiningReceipt mining){
                                             var slot=PlayContainerPackets.readSlot(response,ScalarItemStacks.builtin().stockMapCodec());
-                                            if(slot.container()!=0||slot.slot()!=39||slot.stack()==null||
+                                            if(slot.container()!=0||slot.slot()!=39||(expectBreak?slot.stack()!=null:slot.stack()==null||
                                                     slot.stack().item()!=StockItemData.id("minecraft:wooden_pickaxe")||slot.stack().count()!=1||
-                                                    !new ScalarItemStacks.NumberValue(mining.wornDamage()).equals(ScalarItemStacks.builtin().effective(slot.stack(),ScalarItemStacks.Component.DAMAGE)))
-                                                throw new AssertionError("native mining tool wear packet differs");
+                                                    !new ScalarItemStacks.NumberValue(mining.wornDamage()).equals(ScalarItemStacks.builtin().effective(slot.stack(),ScalarItemStacks.Component.DAMAGE))))
+                                                throw new AssertionError("native mining tool wear/empty packet differs");
                                             worn=true;
+                                        }else if(kind.equals("entity_event")&&stoneMining){
+                                            var event=PlayJoinBootstrap.readEntityEvent(response);
+                                            if(event.event()==47){
+                                                if(!expectBreak||breakEvent||event.entityId()!=1)throw new AssertionError("unexpected tool break event");
+                                                breakEvent=true;
+                                            }
                                         }else if(kind.equals("block_changed_ack")){
                                             var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
-                                            if(ack.sequence()==63){if(newborn==null||!worn)throw new AssertionError("STOP ACK before item/tool pairing");digging.durable(newborn);acknowledged=true;}
+                                            if(ack.sequence()==63){if(newborn==null||!worn||!breakEvent)throw new AssertionError("STOP ACK before item/tool pairing");digging.durable(newborn);acknowledged=true;}
                                         }
                                     }
-                                    if(!delta||!metadata||!worn||!acknowledged)throw new AssertionError("actual durable ordinary mining missing packet");
+                                    if(!delta||!metadata||!worn||!breakEvent||!acknowledged)throw new AssertionError("actual durable ordinary mining missing packet");
                                     if(digging instanceof DirtPickupReceipt collection){
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(3.5,80,2.5,45f,10f,1)));
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));

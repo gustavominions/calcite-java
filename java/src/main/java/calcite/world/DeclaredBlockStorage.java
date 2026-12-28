@@ -275,8 +275,8 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMined(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMined(player);
         }
-        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMinedStone(UUID player)throws IOException{
-            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMinedStone(player);
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMinedStone(UUID player,boolean broken)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledWoodPickaxeMine(player,broken);
         }
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedDirt(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedDirt(player);
@@ -537,14 +537,16 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             if(!target)throw new IOException("coupled intent lacks actual stock target delta");
             checkOwner();calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data")).verifyUnpublishedCoupled(player);
             var pos=new BlockPos(edit.pos.x(),edit.pos.y(),edit.pos.z());
-            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows,drop,mined);
             var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
-            if(drop==null)validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(player,world.metadata().gameType()));
+            String block=drop==null?readers.validateCoupledConsumption(player,world.metadata().gameType()):readers.validateCoupledHarvest(player,world.metadata().gameType());
+            boolean tool=drop!=null&&block.equals("minecraft:stone");
+            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows,drop,mined,null,tool);
+            if(drop==null)validateCoupledTerrain(receipt,snapshot,block);
             else{
-                String block=readers.validateCoupledHarvest(player,world.metadata().gameType());
                 validateCoupledTerrain(receipt,snapshot,block);
                 ItemEntityAnvil.validateCoupledDrop(drop,pos,block.equals("minecraft:stone")?"minecraft:cobblestone":"minecraft:dirt");
-                calcite.runtime.PlayerStatisticsFiles.validateCoupledHarvest(player.player(),mined,block);
+                if(tool)calcite.runtime.PlayerStatisticsFiles.validateCoupledWoodPickaxeMine(player.player(),mined,readers.coupledHarvestBreaksTool(player));
+                else calcite.runtime.PlayerStatisticsFiles.validateCoupledHarvest(player.player(),mined,block);
                 var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));
                 if(entities.coupledPhase(drop)!=ItemEntityAnvil.DropPhase.BEFORE||
                         new calcite.runtime.PlayerStatisticsFiles(root).coupledMinedPhase(player.player(),mined)!=calcite.runtime.PlayerStatisticsFiles.MinedPhase.BEFORE)

@@ -1128,6 +1128,15 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(playerLeft!=null)playerLeft.accept(entity);
         }
     }
+    private PlayerChunkView.Rate chunkSendRate=PlayerChunkView.Rate.vanilla();
+    private boolean chunkSendRateBound;
+    public void bindChunkSendRate(PlayerChunkView.Rate rate){
+        check();
+        if(chunkSendRateBound||!players.isEmpty()||nextHold!=-1)
+            throw new IllegalStateException("stock chunk sender requires pre-admission owner");
+        chunkSendRate=Objects.requireNonNull(rate);chunkSendRateBound=true;
+    }
+    PlayerChunkView.Rate chunkSendRate(){check();return chunkSendRate;}
     private boolean playerLoadsBound;
     /** Configure the ordinary stock player's native loading-ticket throttler before admission.
      * A ticket slot is released at entity readiness, not when a worker returns a body. */

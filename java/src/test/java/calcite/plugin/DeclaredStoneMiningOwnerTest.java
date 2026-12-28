@@ -21,7 +21,10 @@ public final class DeclaredStoneMiningOwnerTest {
     public static void main(String[] args)throws Exception{
         String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(assets==null){calcite.test.StandaloneSkip.missing("stock play assets");return;}
-        Path bundle=Path.of(assets),temp=Files.createTempDirectory("declared-stone-mining-owner"),world=temp.resolve("world");
+        run(Path.of(assets),false);run(Path.of(assets),true);
+    }
+    private static void run(Path bundle,boolean consumed)throws Exception{
+        Path temp=Files.createTempDirectory("declared-stone-mining-owner"),world=temp.resolve("world");
         try{
             StockWorldInitializer.createFlat(world,bundle,42);
             var region=Files.createDirectories(world.resolve("dimensions/minecraft/overworld/region"));
@@ -32,8 +35,11 @@ public final class DeclaredStoneMiningOwnerTest {
                 file.write(NEIGHBOR,NbtCodec.writeNamed(new Named("",EntityChunkData.writeCurrent(NEIGHBOR,List.of()))),AnvilCompression.DEFLATE,5);
             }
             UUID player=new UUID(1743,99);long hi=player.getMostSignificantBits(),lo=player.getLeastSignificantBits();
-            var stack=new ScalarItemStacks.Stack(StockItemData.id("minecraft:wooden_pickaxe"),1,List.of(
-                    new ScalarItemStacks.Change(ScalarItemStacks.Component.DAMAGE,new ScalarItemStacks.NumberValue(12))));
+            var plain=new ScalarItemStacks.Stack(StockItemData.id("minecraft:wooden_pickaxe"),1,List.of());
+            var limit=(ScalarItemStacks.NumberValue)ScalarItemStacks.builtin().effective(plain,ScalarItemStacks.Component.MAX_DAMAGE);
+            int originalDamage=consumed?limit.value()-1:12;
+            var stack=new ScalarItemStacks.Stack(plain.item(),1,List.of(
+                    new ScalarItemStacks.Change(ScalarItemStacks.Component.DAMAGE,new ScalarItemStacks.NumberValue(originalDamage))));
             var tool=new LinkedHashMap<>(StockItemData.toSavedPlay(stack).children());tool.put("Slot",new ByteTag((byte)3));
             var data=PlayerSaveFiles.withPose(new CompoundTag(Map.of(
                     "UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}),
@@ -44,7 +50,9 @@ public final class DeclaredStoneMiningOwnerTest {
             Path primary=world.resolve("players/data/"+player+".dat"),backup=world.resolve("players/data/"+player+".dat_old");
             byte[] before=Files.readAllBytes(primary);
             var stats=new PlayerStatisticsFiles(world);var initial=new PlayerStatistics(false);
-            initial.award("minecraft:mined","minecraft:stone",9);stats.save(player,initial);
+            initial.award("minecraft:mined","minecraft:stone",9);
+            initial.award("minecraft:used","minecraft:wooden_pickaxe",6);
+            initial.award("minecraft:broken","minecraft:wooden_pickaxe",2);stats.save(player,initial);
             var stock=VanillaWorldRegistries.v26_4_1().blockStates();int stone=stock.decode(new StringTag("minecraft:stone")),base=stock.size();
             var target=new BlockPos(16,80,2);var custom=new BlockPos(15,79,2);
             var wornPrimary=new java.util.concurrent.atomic.AtomicReference<byte[]>();
@@ -68,7 +76,8 @@ public final class DeclaredStoneMiningOwnerTest {
                     try(var source=startup.capturePoseSource(player,live);
                             var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
                         var client=DeclaredPreviewClient.breakDirt(listener,profile,player,sessionId,new DeclaredPreviewClient.StoneMiningReceipt(){
-                            public int wornDamage(){return 13;}
+                            public int wornDamage(){return originalDamage+1;}
+                            public boolean toolBroken(){return consumed;}
                             public void beforeMiningTime()throws Exception{
                                 check(Arrays.equals(before,Files.readAllBytes(primary))&&new ItemEntityAnvil(entityFolder).read(NEIGHBOR).entities().isEmpty(),
                                         "client advanced stone mining clock");
@@ -80,9 +89,13 @@ public final class DeclaredStoneMiningOwnerTest {
                                 eq(loot.children().get("id"),new StringTag("minecraft:cobblestone"));
                                 var loaded=files.load(player).orElseThrow().data();
                                 var worn=files.stockInventory().restore(loaded).menuSlot(39);
-                                eq(ScalarItemStacks.builtin().effective(worn,ScalarItemStacks.Component.DAMAGE),new ScalarItemStacks.NumberValue(13));
+                                if(consumed)eq(worn,null);
+                                else eq(ScalarItemStacks.builtin().effective(worn,ScalarItemStacks.Component.DAMAGE),new ScalarItemStacks.NumberValue(originalDamage+1));
                                 eq(loaded.children().get("foodExhaustionLevel"),new FloatTag(.005F));
-                                eq(stats.load(player,false).orElseThrow().value("minecraft:mined","minecraft:stone"),10);
+                                var finalStats=stats.load(player,false).orElseThrow();
+                                eq(finalStats.value("minecraft:mined","minecraft:stone"),10);
+                                eq(finalStats.value("minecraft:used","minecraft:wooden_pickaxe"),7);
+                                eq(finalStats.value("minecraft:broken","minecraft:wooden_pickaxe"),consumed?3:2);
                                 var physical=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),NEIGHBOR,snapshot.facts().registry()).orElseThrow();
                                 eq(physical.world().block(0,80,2),0);
                                 check(Arrays.equals(before,Files.readAllBytes(backup))&&Files.notExists(world.resolve("calcite-java-declared-survival-intent.bin")),
@@ -103,10 +116,14 @@ public final class DeclaredStoneMiningOwnerTest {
                     eq(live.typedState(target),0);eq(live.typedState(custom),base);
                     check(Arrays.equals(wornPrimary.get(),Files.readAllBytes(backup))&&Arrays.equals(bodyBytes.get(),raw(entityFolder,NEIGHBOR)),
                             "stone cold save did not retain exact wear/drop");
-                    eq(stats.load(player,false).orElseThrow().value("minecraft:mined","minecraft:stone"),10);
+                    var finalStats=stats.load(player,false).orElseThrow();
+                    eq(finalStats.value("minecraft:mined","minecraft:stone"),10);
+                    eq(finalStats.value("minecraft:used","minecraft:wooden_pickaxe"),7);
+                    eq(finalStats.value("minecraft:broken","minecraft:wooden_pickaxe"),consumed?3:2);
                 }
             }
-            System.out.println("actual verified wooden pickaxe stone harvest, damage12→13, one cobblestone UUID, mined9→10, four-family ACK and cold exact");
+            System.out.println("actual verified wooden pickaxe stone harvest, "+(consumed?"last-use retirement/event47/empty slot":"damage12→13")
+                    +", one cobblestone UUID, used6→7, mined9→10, broken2→"+(consumed?3:2)+", four-family ACK and cold exact");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

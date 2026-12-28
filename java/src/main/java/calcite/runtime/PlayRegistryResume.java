@@ -32,7 +32,7 @@ public record PlayRegistryResume(RegistryReconfiguration machine, int entityId, 
             this(Objects.requireNonNull(chunks),rate,radius,slots,requests,bytes,null);
         }
         static View ticketed(TicketedStockLevel level,int radius){
-            return new View(null,PlayerChunkView.Rate.vanilla(),radius,1,1,PlayerChunkView.DEFAULT_BYTES_PER_TICK,Objects.requireNonNull(level));
+            return new View(null,Objects.requireNonNull(level).chunkSendRate(),radius,1,1,PlayerChunkView.DEFAULT_BYTES_PER_TICK,level);
         }
         public View {
             if((chunks==null)==(level==null))throw new IllegalArgumentException("exactly one chunk owner required");

@@ -1,6 +1,9 @@
 package calcite.runtime;
 
 import calcite.command.StockPlayerSelectors;
+import calcite.game.BlockPos;
+import calcite.world.LiveChunkEditor;
+import calcite.world.BlockEntityStates;
 import calcite.world.CommandSnbtPrefix;
 import calcite.world.SavedWorldStart;
 import calcite.wire.NbtCodec.*;
@@ -190,6 +193,140 @@ public final class StockDataCommands {
             return outcome(true,value,feedback,"commands.data.entity.query",name,pretty(data));
         }catch(StockStoragePath.Failure failed){return new DataOutcome(false,0,failureReply(failed).orElseThrow());}
     }
+    // Native actual loaded block-data accessor, only for the already-owned
+    // stock single chest/barrel scalar inventory row. No arbitrary block NBT.
+    record BlockGet(String coords,String path,Double scale){}
+    private enum BlockStatus {READY,UNLOADED,INVALID,UNOWNED}
+    private record BlockCut(BlockStatus status,BlockPos pos,int state,LiveSimulationHooks hooks,CompoundTag row,CompoundTag view){}
+    static Optional<BlockGet> parseBlockGet(String command,int permission)throws IOException{
+        if(permission<2||permission>4||!command.startsWith("data get block ")||!StockCommandInput.valid(command,permission))return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();in.take();in.take();
+            String coords=coords(in);String path=in.more()?in.take():null;Double scale=in.more()?Double.valueOf(in.take()):null;
+            if(in.more()||scale!=null&&!Double.isFinite(scale))return Optional.empty();
+            if(path!=null)StockStoragePath.countQuery(path);
+            return Optional.of(new BlockGet(coords,path,scale));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    private static String coords(StockCommandInput in){return String.join(" ",in.take(),in.take(),in.take());}
+    private static BlockCut blockRead(String coords,StockCommandPose pose,PreparedCohortService.TicketedWorld world)throws IOException{
+        var in=new StockCommandInput(coords);BlockPos pos=in.position(pose);
+        if(in.more())throw new IllegalArgumentException("block data coordinates");
+        var hooks=world.liveHooks(pose.dimension());
+        if(hooks.isEmpty())return new BlockCut(BlockStatus.UNLOADED,pos,-1,null,null,null);
+        var live=hooks.orElseThrow().world();live.flush();
+        var state=live.state(pos);
+        if(state.isEmpty())return new BlockCut(BlockStatus.UNLOADED,pos,-1,null,null,null);
+        int id=state.getAsInt();var row=live.blockEntity(pos);
+        if(row.isEmpty())return new BlockCut(BlockEntityStates.hasBlockEntity(id)?BlockStatus.UNOWNED:BlockStatus.INVALID,pos,id,null,null,null);
+        var data=row.orElseThrow();
+        var items=LiveChunkEditor.cloneContainerItems(id,new calcite.world.BlockPos(pos.x(),pos.y(),pos.z()),data);
+        if(items.isEmpty()||!live.uniqueBlockEntity(pos,data))return new BlockCut(BlockStatus.UNOWNED,pos,id,null,null,null);
+        // Native block_data_order: saveAdditional, then saveMetadata; empty
+        // resolved Items is a canonical empty list, never a pending loot roll.
+        var fields=new LinkedHashMap<String,Tag>();fields.put("Items",items.orElseThrow());
+        for(String key:List.of("id","x","y","z"))fields.put(key,data.children().get(key));
+        return new BlockCut(BlockStatus.READY,pos,id,hooks.orElseThrow(),data,new CompoundTag(fields));
+    }
+    private static Optional<DataOutcome> blockFailure(BlockCut cut)throws IOException{
+        return switch(cut.status){
+            case UNLOADED -> Optional.of(outcome(false,0,true,"argument.pos.unloaded"));
+            case INVALID -> Optional.of(outcome(false,0,true,"commands.data.block.invalid"));
+            case UNOWNED -> Optional.empty();
+            case READY -> throw new IllegalArgumentException();
+        };
+    }
+    static Optional<DataOutcome> blockGet(BlockGet q,StockCommandPose pose,PreparedCohortService.TicketedWorld world,boolean feedback)throws IOException{
+        var cut=blockRead(q.coords,pose,world);
+        if(cut.status!=BlockStatus.READY)return blockFailure(cut);
+        var pos=cut.pos;Tag data=cut.view;
+        try{
+            if(q.path!=null){
+                var found=StockStoragePath.singleRequired(data,q.path);
+                if(found.count()!=1)return Optional.of(outcome(false,0,true,"commands.data.get.multiple"));
+                data=found.value();
+            }
+            if(q.scale!=null){
+                Double n=numberValue(data);
+                if(n==null)return Optional.of(outcome(false,0,true,"commands.data.get.invalid",text(q.path)));
+                int value=(int)Math.floor(n*q.scale);
+                return Optional.of(outcome(true,value,feedback,"commands.data.block.get",text(q.path),number(pos.x()),number(pos.y()),number(pos.z()),text(fixedScale(q.scale)),number(value)));
+            }
+            int value=q.path==null?1:switch(data){
+                case StringTag string -> string.value().length();
+                case ListTag list -> list.elements().size();
+                case CompoundTag compound -> compound.children().size();
+                case ByteArrayTag a -> a.length();
+                case IntArrayTag a -> a.length();
+                case LongArrayTag a -> a.length();
+                default -> (int)Math.floor(numberValue(data)==null?0:numberValue(data));
+            };
+            return Optional.of(outcome(true,value,feedback,"commands.data.block.query",number(pos.x()),number(pos.y()),number(pos.z()),pretty(data)));
+        }catch(StockStoragePath.Failure failed){return Optional.of(new DataOutcome(false,0,failureReply(failed).orElseThrow()));}
+    }
+    static Optional<DataOutcome> blockCount(String coords,String path,StockCommandPose pose,PreparedCohortService.TicketedWorld world,
+                                             boolean expected,boolean feedback)throws IOException{
+        var query=StockStoragePath.countQuery(path);
+        var cut=blockRead(coords,pose,world);
+        if(cut.status!=BlockStatus.READY)return blockFailure(cut);
+        int count=query.count(cut.view);boolean success=(count>0)==expected;
+        if(expected)return Optional.of(success?outcome(true,count,feedback,"commands.execute.conditional.pass_count",number(count)):
+                outcome(false,0,true,"commands.execute.conditional.fail"));
+        return Optional.of(success?outcome(true,1,feedback,"commands.execute.conditional.pass"):
+                outcome(false,0,true,"commands.execute.conditional.fail_count",number(count)));
+    }
+    record BlockMutation(String target,String source){}
+    static Optional<BlockMutation> parseBlockMutation(String command,int permission)throws IOException{
+        if(permission<2||permission>4||!command.startsWith("data modify block ")&&!command.startsWith("data remove block ")||
+                !StockCommandInput.valid(command,permission))return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();String mode=in.take();in.take();
+            String target=coords(in);if(!in.take().equals("Items"))return Optional.empty();
+            String from=null;
+            if(mode.equals("modify")){
+                if(!in.take().equals("set")||!in.take().equals("from")||!in.take().equals("block"))return Optional.empty();
+                from=coords(in);if(!in.take().equals("Items"))return Optional.empty();
+            }
+            if(in.more())return Optional.empty();
+            return Optional.of(new BlockMutation(target,from));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    static Optional<DataOutcome> blockMutation(BlockMutation query,StockCommandPose pose,PreparedCohortService.TicketedWorld world,boolean feedback)throws IOException{
+        ListTag items;
+        if(query.source!=null){
+            // Native resolves source before reading/changing target.
+            var source=blockRead(query.source,pose,world);
+            if(source.status!=BlockStatus.READY)return blockFailure(source);
+            items=(ListTag)source.view.children().get("Items");
+        }else items=new ListTag(0,List.of());
+        var cut=blockRead(query.target,pose,world);
+        if(cut.status!=BlockStatus.READY)return blockFailure(cut);
+        var live=cut.hooks.world();
+        if(!live.cloneContainerOwned(cut.pos,cut.state,cut.row))return Optional.empty();
+        if(query.source!=null&&StockStoragePath.logicalEquals(items,cut.view.children().get("Items")))
+            return Optional.of(outcome(false,0,true,"commands.data.merge.failed"));
+        // The only writable tag is the canonical scalar Items source or
+        // the native empty-list reset. Identity and all other keys stay.
+        live.blockEntityField(cut.pos,"Items",items);
+        cut.hooks.blocks().stockContainerDataChanged(cut.pos);
+        return Optional.of(outcome(true,1,feedback,"commands.data.block.modified",number(cut.pos.x()),number(cut.pos.y()),number(cut.pos.z())));
+    }
+    /** Exact ordinary stock data command: reads, plus Items set from another
+     * already-owned block or reset by remove. No arbitrary input NBT, custom
+     * field changes, generic edit authority or new permission. */
+    public static Optional<List<byte[]>> executeBlock(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,PreparedCohortService.TicketedWorld world)throws IOException{
+        if(permission<2||permission>4||source==null||world==null||!command.startsWith("data "))return Optional.empty();
+        var pose=StockCommandPose.player(source);
+        try{
+            var get=parseBlockGet(command,permission);
+            if(get.isPresent())return blockGet(get.orElseThrow(),pose,world,feedback).map(DataOutcome::packets);
+            var mutation=parseBlockMutation(command,permission);
+            if(mutation.isEmpty())return Optional.empty();
+            return blockMutation(mutation.orElseThrow(),pose,world,feedback).map(DataOutcome::packets);
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+
     private static DataOutcome outcome(boolean success,int value,boolean feedback,String key,TranslatableText.Argument... args)throws IOException{
         return new DataOutcome(success,value,reply(feedback,!success,key,args).orElseThrow());
     }
