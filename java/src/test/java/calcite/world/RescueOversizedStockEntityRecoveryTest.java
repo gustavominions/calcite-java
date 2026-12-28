@@ -29,13 +29,20 @@ public final class RescueOversizedStockEntityRecoveryTest {
                            Map<Integer,byte[]> originalRegions,byte[] neighbor,byte[] terrain){}
     private static String key(ChunkPos at){return ENTITIES+"/c."+at.x()+"."+at.z()+".chunk";}
     public static void main(String[] args)throws Exception{
-        if(args.length==3){child(Path.of(args[0]),Path.of(args[1]),args[2]);return;}
+        if(args.length==3){
+            if(args[2].startsWith("mixed-"))mixedChild(Path.of(args[0]),Path.of(args[1]),args[2]);
+            else child(Path.of(args[0]),Path.of(args[1]),args[2]);
+            return;
+        }
         Path root=Files.createTempDirectory("stock-oversized-entity");
         try{
-            var source=fixture(root.resolve("source"));direct(copy(source,root.resolve("direct")));
+            var source=fixture(root.resolve("source"));
+            if(args.length==1&&args[0].equals("mixed")){mixed(source,root);return;}
+            direct(copy(source,root.resolve("direct")));
             matched(copy(source,root.resolve("matched")));
             for(String cut:List.of("marked","first-region","all-regions","moved","resurfaced"))resumed(copy(source,root.resolve(cut)),cut);
             for(String kind:CONTROLS)refused(copy(source,root.resolve(kind)),kind);
+            mixed(source,root);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("RescueOversizedStockEntityRecoveryTest: actual ItemEntityAnvil journal/physical ordinary stock items, 2 newest oversized + 1 readable, exact entity independent fallback, 5 killed JVMs, "+CONTROLS.size()+" integrity controls");
     }
@@ -171,6 +178,157 @@ public final class RescueOversizedStockEntityRecoveryTest {
     private static Map<ChunkPos,byte[]> originals(Fixture f){
         var out=new LinkedHashMap<ChunkPos,byte[]>();for(var row:f.slots.entrySet())out.put(row.getKey(),row.getValue().before);return out;
     }
+    private static final String TERRAIN="dimensions/minecraft/overworld/region";
+    private static String terrainKey(ChunkPos at){return TERRAIN+"/c."+at.x()+"."+at.z()+".chunk";}
+    private static byte[] terrain(ChunkPos at,Long time,int value)throws IOException{
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));fields.put("xPos",new IntTag(at.x()));
+        fields.put("zPos",new IntTag(at.z()));if(time!=null)fields.put("LastUpdate",new LongTag(time));
+        fields.put("fixture",new IntTag(value));
+        return NbtCodec.writeNamed(new Named("",new CompoundTag(fields)));
+    }
+    private record Mixed(Fixture owner,byte[] journal,byte[] originalRegion,Map<ChunkPos,byte[]> result,
+                         Map<ChunkPos,String> originalDigests,List<StockRescueReplay.LargeTerrain> notices,byte[] neighbor){}
+    private static Mixed mix(Fixture f)throws IOException{
+        var folder=f.world.resolve(TERRAIN);
+        var positions=java.util.stream.IntStream.range(12,19).mapToObj(x->new ChunkPos(x,0)).toList();
+        var prior=new ArrayList<RescueJournalFrames.Record>();var newer=new ArrayList<RescueJournalFrames.Record>();
+        var expected=new LinkedHashMap<ChunkPos,byte[]>();var digests=new LinkedHashMap<ChunkPos,String>();
+        var notices=new ArrayList<>(notices());byte[] neighbor;
+        try(var mca=AnvilRegionFile.open(folder,0,0,true)){
+            neighbor=mca.readJournalRecord(new ChunkPos(0,0)).orElseThrow();
+            for(int i=0;i<positions.size();i++){
+                var at=positions.get(i);
+                // Newer, tie, older, missing slot, untimed, damaged, ordinary latest.
+                if(i==5)mca.writePreflightCompressed(at,new byte[]{0x7f,0x6f,0x01},AnvilCompression.DEFLATE,112);
+                else if(i!=3)mca.write(at,terrain(at,i==4?null:i==0||i==6?70L:i==1?20L:10L,9),AnvilCompression.DEFLATE,112);
+                byte[] before=mca.readJournalRecord(at).orElse(null);
+                var fallback=raw(terrain(at,20L,2));var key=terrainKey(at);
+                prior.add(new RescueJournalFrames.Record(1,40,key,fallback));
+                if(i<6){
+                    newer.add(new RescueJournalFrames.Record(1,50,key,large(terrain(at,50L,3))));
+                    notices.add(new StockRescueReplay.LargeTerrain(key,i!=0));
+                }
+                expected.put(at,i==0?before:fallback);
+                digests.put(at,RescueJournalPlan.mixedOversizedTerrainDigest(mca.timestamp(at),before));
+            }
+        }
+        byte[] originalRegion=Files.readAllBytes(folder.resolve("r.0.0.mca"));
+        var parsed=RescueJournalFrames.read(f.journal);long seq=parsed.batches().getLast().sequence();
+        try(var channel=FileChannel.open(f.log,StandardOpenOption.WRITE,StandardOpenOption.APPEND)){
+            for(var frame:List.of(RescueJournalWriter.frame(seq+1,40,prior),RescueJournalWriter.frame(seq+2,50,newer))){
+                var bytes=ByteBuffer.wrap(frame);while(bytes.hasRemaining())channel.write(bytes);
+            }
+            channel.force(true);
+        }
+        byte[] journal=Files.readAllBytes(f.log);
+        check(Arrays.equals(f.journal,Arrays.copyOf(journal,f.journal.length)),"mixed source changed prior actual entity journal");
+        notices.sort(Comparator.comparing(StockRescueReplay.LargeTerrain::key));
+        return new Mixed(f,journal,originalRegion,Map.copyOf(expected),Map.copyOf(digests),List.copyOf(notices),neighbor);
+    }
+    private static void mixed(Fixture source,Path root)throws Exception{
+        for(String cut:List.of("direct","mixed-marked","mixed-before-terrain","mixed-all-regions")){
+            var f=mix(copy(source,root.resolve("mixed-"+cut)));
+            var world=f.owner.world;var logs=f.owner.logs;
+            var p=OfflineWorldRecovery.preview(world,logs,"world");
+            var observed=new LinkedHashMap<String,String>();
+            for(var row:f.owner.slots.entrySet())observed.put(key(row.getKey()),SavedWorldWritePlan.digest(row.getValue().before));
+            for(var row:f.originalDigests.entrySet())observed.put(terrainKey(row.getKey()),row.getValue());
+            check(p.files()==0&&p.records()==9&&p.oversized().equals(f.notices)&&p.oversizedEntityOriginals().equals(observed),"mixed native source selection differs "+p);
+            if(cut.equals("direct")){
+                var dest=world.resolveSibling("private");
+                var report=OfflineWorldRecovery.recover(world,logs,dest,"world",150);
+                check(report.files()==0&&report.records()==9,"private mixed replacement count differs");
+                mixedVerify(f,dest);
+                check(Arrays.equals(f.originalRegion,Files.readAllBytes(world.resolve(TERRAIN).resolve("r.0.0.mca"))),"private mixed source changed");
+            }else{
+                var jvm=Path.of(System.getProperty("java.home"),"bin","java").toString();
+                var child=new ProcessBuilder(jvm,"-Xmx400m","-XX:ActiveProcessorCount=2","-ea","-cp",System.getProperty("java.class.path"),
+                        RescueOversizedStockEntityRecoveryTest.class.getName(),world.toString(),logs.toString(),cut).inheritIO().start();
+                check(child.waitFor(60,java.util.concurrent.TimeUnit.SECONDS)&&child.exitValue()==90,"physical mixed cut absent "+cut);
+                if(cut.equals("mixed-before-terrain"))
+                    check(Arrays.equals(f.originalRegion,Files.readAllBytes(world.resolve(TERRAIN).resolve("r.0.0.mca")))&&
+                        Arrays.equals(f.owner.slots.get(A).after,slot(f.owner.folder,A)),"entity publication did not precede held terrain region");
+            }
+            var capture=new ByteArrayOutputStream();var old=System.err;
+            try(var stream=new PrintStream(capture,true)){
+                System.setErr(stream);
+                try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){}
+            }finally{System.setErr(old);}
+            mixedVerify(f,world);
+            for(var notice:f.notices)check(capture.toString().contains(notice.notice()),"mixed recovery notice absent "+notice);
+            Path archive;try(var paths=Files.list(logs)){archive=paths.filter(x->x.getFileName().toString().startsWith("applied-")).findFirst().orElseThrow();}
+            check(Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(LOG))),"mixed complete journal was discarded");
+            check(Arrays.equals(f.originalRegion,Files.readAllBytes(archive.resolve("replaced").resolve(TERRAIN).resolve("r.0.0.mca"))),"mixed original MCA changed");
+            String witness=Files.readString(archive.resolve("oversized-entities.bin"));
+            check(witness.contains("mixed-terrain-slots-sha256="),"independent mixed terrain witness missing");
+            for(var row:f.originalDigests.entrySet())check(witness.contains("mixed-terrain="+row.getValue()+" "+terrainKey(row.getKey())+"\n"),"mixed untouched original witness lost");
+        }
+        for(String kind:List.of("changed-current-header","changed-during-before-image","changed-kept-header")){
+            var f=mix(copy(source,root.resolve("mixed-"+kind)));
+            var world=f.owner.world;var logs=f.owner.logs;
+            var p=OfflineWorldRecovery.preview(world,logs,"world");
+            Path active;
+            try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+                active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,f.journal));
+                if(kind.equals("changed-during-before-image")){
+                    try {
+                        StockRescueReplay.applyOwnedOversizedEntityReport(world,held,"world",Map.of(LOG,f.journal),150,target->{
+                            keep(world,active,target);
+                            changeMixedTime(world.resolve(TERRAIN).resolve("r.0.0.mca"),333);
+                        },p.oversizedEntityOriginals());
+                        throw new AssertionError("stale mixed header passed physical before-image callback");
+                    }catch(IOException expected){}
+                    for(var row:f.owner.slots.entrySet())check(Arrays.equals(row.getValue().before,slot(f.owner.folder,row.getKey())),"mixed stale callback published entity");
+                }else if(kind.equals("changed-kept-header")){
+                    StockRescueReplay.applyOwnedOversizedEntityReport(world,held,"world",Map.of(LOG,f.journal),150,
+                            target->keep(world,active,target),p.oversizedEntityOriginals());
+                    changeMixedTime(active.resolve("replaced").resolve(TERRAIN).resolve("r.0.0.mca"),333);
+                }else changeMixedTime(world.resolve(TERRAIN).resolve("r.0.0.mca"),333);
+            }
+            var before=Files.readAllBytes(world.resolve(TERRAIN).resolve("r.0.0.mca"));
+            try{try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){};
+                throw new AssertionError("corrupted mixed header/witness retired its journal "+kind);}
+            catch(IOException expected){}
+            check(Arrays.equals(f.journal,Files.readAllBytes(logs.resolve(LOG)))&&Files.exists(active),"mixed corrupted attempt discarded source");
+            check(Arrays.equals(before,Files.readAllBytes(world.resolve(TERRAIN).resolve("r.0.0.mca"))),"mixed refusal rewrote current MCA");
+        }
+        System.out.println("mixed CAL-3208: 3 actual entity slots + 7 physical terrain slots; 9 replaced, retained newer raw/header, 3 halted JVM cuts and 3 stale-header controls");
+    }
+    private static void changeMixedTime(Path region,int time)throws IOException{
+        try(var c=FileChannel.open(region,StandardOpenOption.WRITE)){
+            var data=ByteBuffer.allocate(4).putInt(time);data.flip();
+            long offset=4096+12*4L;
+            while(data.hasRemaining())offset+=c.write(data,offset);
+            c.force(true);
+        }
+    }
+    private static void mixedChild(Path world,Path logs,String cut)throws Exception{
+        var preview=OfflineWorldRecovery.preview(world,logs,"world");byte[] journal=Files.readAllBytes(logs.resolve(LOG));
+        try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+            var active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,journal));
+            if(cut.equals("mixed-marked"))Runtime.getRuntime().halt(90);
+            var report=StockRescueReplay.applyOwnedOversizedEntityReport(world,held,"world",Map.of(LOG,journal),150,target->{
+                if(cut.equals("mixed-before-terrain")&&target.equals(world.resolve(TERRAIN).resolve("r.0.0.mca")))Runtime.getRuntime().halt(90);
+                keep(world,active,target);
+            },preview.oversizedEntityOriginals());
+            check(report.applied().records()==9,"mixed child write count");
+            Runtime.getRuntime().halt(90);
+        }
+    }
+    private static void mixedVerify(Mixed f,Path dest)throws IOException{
+        var reader=new ItemEntityAnvil(dest.resolve(ENTITIES));
+        for(var row:f.owner.slots.entrySet()){
+            var at=row.getKey();var s=row.getValue();
+            check(Arrays.equals(s.after,slot(dest.resolve(ENTITIES),at))&&reader.read(at).entities().equals(List.of(s.latest)),"mixed actual item sidecar changed");
+        }
+        check(Arrays.equals(f.owner.neighbor,slot(dest.resolve(ENTITIES),OTHER))&&Arrays.equals(f.owner.level,Files.readAllBytes(dest.resolve("level.dat"))),"mixed neighbor or level changed");
+        try(var mca=AnvilRegionFile.openReadOnly(dest.resolve(TERRAIN),0,0)){
+            for(var row:f.result.entrySet())check(Arrays.equals(row.getValue(),mca.readJournalRecord(row.getKey()).orElse(null)),"mixed terrain result differs "+row.getKey());
+            check(mca.timestamp(new ChunkPos(12,0))==112&&Arrays.equals(f.neighbor,mca.readJournalRecord(new ChunkPos(0,0)).orElseThrow()),"retained newer or unaffected terrain header/body changed");
+        }
+    }
+
     private static void direct(Fixture f)throws Exception{
         preview(f);var copy=f.world.resolveSibling("private");
         var report=OfflineWorldRecovery.recover(f.world,f.logs,copy,"world",150);

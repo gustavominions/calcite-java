@@ -107,6 +107,9 @@ public final class ManagedRealmSnapshot {
         if(!entries.equals(inventory(source)))throw new IOException("managed realm changed during manifest");
         return manifest(dimension,rows);
     }
+    static byte[] journaledManifest(byte[] plain){
+        return new String(plain,StandardCharsets.US_ASCII).replaceFirst("snapshot v2\n","snapshot v2 journaled\n").getBytes(StandardCharsets.US_ASCII);
+    }
     private static byte[] manifest(String dimension,Map<String,String> rows){
         var out=new StringBuilder("calcite java managed realm snapshot v2\nworld=").append(dimension).append('\n');
         for(var row:rows.entrySet())out.append(row.getValue()).append('\t').append(row.getKey()).append('\n');
@@ -170,8 +173,7 @@ public final class ManagedRealmSnapshot {
             var rows=new TreeMap<>(hashes);
             for(var row:baseline.entrySet())if(row.getValue().directory)rows.put(row.getKey(),"-");
             byte[] image=manifest(dimension,rows);
-            if(journal!=null)image=new String(image,StandardCharsets.US_ASCII)
-                    .replaceFirst("snapshot v2\n","snapshot v2 journaled\n").getBytes(StandardCharsets.US_ASCII);
+            if(journal!=null)image=journaledManifest(image);
             Files.write(manifest,image,StandardOpenOption.CREATE_NEW,NOFOLLOW_LINKS);
             try(var channel=java.nio.channels.FileChannel.open(manifest,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){channel.force(true);}
             for(var entry:baseline.entrySet().stream().filter(e->e.getValue().directory).sorted(Map.Entry.<String,Entry>comparingByKey().reversed()).toList())

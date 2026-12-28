@@ -228,6 +228,15 @@ public final class ManagedRealmPartialChunks {
         private SnapshotJournal(Path root,Path journal,JournalBinding binding,JournalState source){
             this.root=root;this.journal=journal;this.binding=binding;this.source=source;
         }
+        Path stageReceipt(){return root.resolve(".calcite-java-managed-stages").resolve(digest(binding.name.getBytes(StandardCharsets.US_ASCII))+".txt");}
+        Path fullReceipt(){return stageReceipt().resolveSibling(stageReceipt().getFileName()+".full");}
+        Map<String,byte[]> logs(){return Map.copyOf(source.logs);}
+        boolean fullSnapshot(Path folder)throws IOException{
+            emptySidecars(folder);
+            var rows=snapshotRows(folder.resolve("region"),binding.center,source);
+            if(rows.size()!=9)throw new IOException("snapshot missing exact managed stage rows");
+            return source.fullHash!=null&&source.fullHash.equals(rows.get(binding.center));
+        }
         void verify()throws IOException{
             var current=captureJournal(root,journal,binding);
             if(!Objects.equals(source.receipt,current.receipt)||!Objects.equals(source.fullHash,current.fullHash)
@@ -264,11 +273,15 @@ public final class ManagedRealmPartialChunks {
     }
     static SnapshotJournal flushForSnapshot(Path root,Path folder,String name,CompoundTag descriptor,Path rawJournal,
             ChunkPos center,java.nio.channels.FileLock lease)throws IOException{
+        return flushForLifecycle(root,folder,name,descriptor,rawJournal,center,lease,false);
+    }
+    static SnapshotJournal flushForLifecycle(Path root,Path folder,String name,CompoundTag descriptor,Path rawJournal,
+            ChunkPos center,java.nio.channels.FileLock lease,boolean allowEmpty)throws IOException{
         var journal=rawJournal.toAbsolutePath().normalize();
         if(!Files.isDirectory(journal,NOFOLLOW_LINKS))throw new IOException("managed snapshot journal must already exist");
         var binding=new JournalBinding(name,descriptor,center,true);
         var source=captureJournal(root,journal,binding);
-        if(source.receipt==null||source.logs.isEmpty())
+        if(source.receipt==null||!allowEmpty&&source.logs.isEmpty())
             throw new IOException("managed snapshot requires its exact named journal and stage receipt");
         var cut=new SnapshotJournal(root,journal,binding,source);
         var before=snapshotRows(folder.resolve("region"),center,source);
@@ -277,6 +290,11 @@ public final class ManagedRealmPartialChunks {
             level=AnvilCompression.readBounded(input,AnvilCompression.MAX_COMPRESSED_BYTES);
         }
         String levelName=root.getFileName().toString();
+        if(source.logs.isEmpty()){
+            if(before.size()!=9||source.fullHash!=null&&!source.fullHash.equals(before.get(center)))
+                throw new IOException("managed lifecycle empty journal requires exact durable rows");
+            cut.verify();return cut;
+        }
         var plan=RescueJournalPlan.plan(levelName,level,source.logs);
         if(plan.markedPast()||plan.tornBytes()!=0||!plan.files().isEmpty()||!plan.oversizedTerrain().isEmpty()
                 ||plan.regions().size()>1)throw new IOException("managed snapshot requires ordinary exact terrain journal");

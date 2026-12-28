@@ -274,6 +274,7 @@ final class LocalServerHolder {
     // The production entry fixes this to ServerMain.class.
     LocalServerHolder(Class<?> entry,String[] args){
         entryClass=Objects.requireNonNull(entry).getName();
+        if(entry==ServerMain.class)args=OnlineServer.supervisedArgs(args);
         playArgs=args.clone();
         int requested=0;
         for(int i=0;i<args.length;i++)if(args[i].equals("--local-hang-seconds")){

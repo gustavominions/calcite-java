@@ -57,6 +57,7 @@ public final class ManagedProviderRealm {
         public String target(){return target;}
         public Path directory(){return directory;}
         public boolean writesAllowed(){return active&&writing&&Thread.currentThread()==owner;}
+        public boolean recoveryProfile(){return recovering;}
         public void requireWrite(CalciteV1StorageSession.Write write)throws IOException{
             requireCurrent();if(!writesAllowed()||pending==null)throw new IOException("provider mutation requires current synced journal");
             pending.require(write);

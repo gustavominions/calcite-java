@@ -55,8 +55,35 @@ public final class LocalNetworkSleepSupervisorTest {
             call.get(8,TimeUnit.SECONDS);
         }
     }
+    private static void propertySettings(){
+        var base=new String[]{"--world","fixture-world","--assets","fixture-assets"};
+        var empty=calcite.config.OrderedProperties.parse("");
+        java.util.function.BiFunction<String,String[],String[]> parse=(raw,argv)->OnlineServer.deepSleepArgs(argv,
+                calcite.config.OrderedProperties.parse(raw),empty,true);
+        check(Arrays.equals(parse.apply("",base),base),"native default off");
+        for(var entry:Map.of("deep-sleep=TrUe",60,"deep-sleep=true\ndeep-sleep-after-seconds=-99",1,
+                "deep-sleep=true\ndeep-sleep-after-seconds=+7",7,"deep-sleep=true\ndeep-sleep-after-seconds=invalid",60).entrySet()){
+            var actual=parse.apply(entry.getKey(),base);
+            check(actual.length==base.length+3&&actual[base.length].equals("--local-idle-seconds")
+                    &&actual[base.length+1].equals(entry.getValue().toString())&&actual[base.length+2].equals("--local-network-sleep"),"native seconds setting");
+        }
+        for(var key:List.of("crash-guard=false","crash-keep-players=false","record-inputs=true","velocity-forwarding=true"))
+            check(Arrays.equals(parse.apply("deep-sleep=true\n"+key,base),base),"native incompatible gate "+key);
+        var enabled=calcite.config.OrderedProperties.parse("deep-sleep=true");
+        for(var key:List.of("enable-rcon","enable-query","management-server-enabled"))
+            check(Arrays.equals(OnlineServer.deepSleepArgs(base,enabled,calcite.config.OrderedProperties.parse(key+"=true"),true),base),"native listener gate "+key);
+        check(Arrays.equals(OnlineServer.deepSleepArgs(base,enabled,empty,false),base),"unsupported platform remains awake");
+        for(var pair:List.of(new String[]{"--host","0.0.0.0"},new String[]{"--host","::1"},new String[]{"--port","0"},
+                new String[]{"--trusted-plugin","x=fixture.jar"},new String[]{"--chat-keys","fixture-chat"},new String[]{"--record-replay","fixture-record"},
+                new String[]{"--create-seed","1"},new String[]{"--local-idle-seconds","2"})){
+            var argv=Arrays.copyOf(base,base.length+2);System.arraycopy(pair,0,argv,base.length,2);
+            check(Arrays.equals(parse.apply("deep-sleep=true",argv),argv),"preserved explicit/local gate "+pair[0]);
+        }
+    }
     public static void main(String[] args)throws Exception{
         wrongChildProof();
+        boolean properties=args.length==1&&args[0].equals("properties");
+        if(properties)propertySettings();
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS"))).toAbsolutePath();
         Path tmp=Files.createTempDirectory("local-network-sleep"),world=tmp.resolve("world"),log=tmp.resolve("server.log");Process holder=null;
         try{
@@ -68,7 +95,9 @@ public final class LocalNetworkSleepSupervisorTest {
             String cp=Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator)))
                     .map(s->Path.of(s).toAbsolutePath().toString()).reduce((a,b)->a+File.pathSeparator+b).orElseThrow();
             Collections.addAll(cmd,"-cp",cp,"calcite.ServerMain","--play-supervised","--world",world.toString(),"--assets",assets.toString(),
-                    "--host","127.0.0.1","--port",Integer.toString(port),"--local-idle-seconds","2","--local-network-sleep");
+                    "--host","127.0.0.1","--port",Integer.toString(port));
+            if(properties)Files.writeString(tmp.resolve("calcite.properties"),"deep-sleep=TrUe\ndeep-sleep-after-seconds=2\n");
+            else Collections.addAll(cmd,"--local-idle-seconds","2","--local-network-sleep");
             holder=new ProcessBuilder(cmd).directory(tmp.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
             Process proc=holder;
             await(proc,log,()->proc.children().findFirst().isPresent());

@@ -45,6 +45,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,6 +86,7 @@ final class OnlineServer {
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts.
         --local-network-sleep: explicit IPv4 loopback gate retains port, answers status and wakes on a modern login handshake.
+        calcite.properties deep-sleep=true enables the same supported supervised stock loopback gate; deep-sleep-after-seconds defaults to 60.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
         --local-hang-seconds N: supervised loopback heartbeat guard; local checkpoint-world gets a bounded 150s disk grace, never force-kills.
@@ -304,6 +307,38 @@ final class OnlineServer {
         return new calcite.config.OrderedProperties();
     }
 
+    private static boolean settingFlag(calcite.config.OrderedProperties properties,String key,boolean fallback){
+        var value=properties.get(key);return value==null?fallback:Boolean.parseBoolean(value);
+    }
+    /** Native D2663 configuration is an operator's opt-in, never an
+     * implicit new listener or permission. Resolve once in the existing holder. */
+    static String[] supervisedArgs(String[] args){
+        var config=settings(Path.of("calcite.properties"));
+        if(!settingFlag(config,"deep-sleep",false)||Arrays.asList(args).contains("--local-idle-seconds")
+                ||Arrays.asList(args).contains("--local-network-sleep"))return args;
+        String os=System.getProperty("os.name","").toLowerCase(Locale.ROOT);
+        return deepSleepArgs(args,config,settings(Path.of("server.properties")),os.contains("linux")||os.contains("mac")||os.contains("darwin"));
+    }
+    static String[] deepSleepArgs(String[] args,calcite.config.OrderedProperties config,
+            calcite.config.OrderedProperties server,boolean platform){
+        if(!settingFlag(config,"deep-sleep",false)||Arrays.asList(args).contains("--local-idle-seconds")
+                ||Arrays.asList(args).contains("--local-network-sleep"))return args;
+        if(!platform||!settingFlag(config,"crash-guard",true)||!settingFlag(config,"crash-keep-players",true)
+                ||settingFlag(config,"record-inputs",false)||settingFlag(config,"velocity-forwarding",false)
+                ||settingFlag(server,"enable-rcon",false)||settingFlag(server,"enable-query",false)
+                ||settingFlag(server,"management-server-enabled",false)){
+            System.err.println("deep-sleep unavailable: local gate prerequisites not met; server remains awake.");return args;
+        }
+        int after=60;var raw=config.get("deep-sleep-after-seconds");
+        if(raw!=null)try{after=Integer.parseInt(raw);}catch(NumberFormatException ignored){}
+        var candidate=Arrays.copyOf(args,args.length+3);candidate[args.length]="--local-idle-seconds";
+        candidate[args.length+1]=Integer.toString(Math.max(1,after));candidate[args.length+2]="--local-network-sleep";
+        try{options(candidate);return candidate;} // same actual stock/local CLI gates, no new authority
+        catch(IllegalArgumentException unsupported){
+            System.err.println("deep-sleep unavailable: requires an existing supervised stock IPv4 loopback server; server remains awake.");return args;
+        }
+    }
+
     static int pendingConnections(String value) {
         if(value!=null)try{return Math.max(0,Integer.parseInt(value));}catch(NumberFormatException ignored){}
         return 32;
@@ -363,6 +398,8 @@ final class OnlineServer {
                 : settings(propertyFile);
         if(localPack!=null)calcite.wire.ServerNetworkSettings.requireLocalPackCompatible(properties);
         var calciteProperties=settings(Path.of("calcite.properties"));
+        if(holder==null&&settingFlag(calciteProperties,"deep-sleep",false))
+            System.err.println("deep-sleep unavailable: requires --play-supervised; server remains awake.");
         calcite.config.GpuWorldgenSettings.load(calciteProperties).cpuFallbackNotice().ifPresent(System.err::println);
         int perAddress=pendingConnections(calciteProperties.get("pending-connections-per-address"));
         String rawLogIps=properties.get("log-ips");

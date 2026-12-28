@@ -72,3 +72,27 @@ Still pending in CAL-2498: structure start/reference collection, `--structures`
 box overlays and `--structure` selection, `--only`/`--without` registry/tag
 filters across all views, and connecting the detached generator command to the
 3D scene. No parity or performance claim is made for these pending surfaces.
+
+## Native parallel picture bands
+
+The actual saved and detached generator scene owner now runs the native
+eight-row partition, admitting up to 64 bands before the next group. Each
+worker reads the immutable loaded scene and writes disjoint rows of the
+same private, unpublished image; structure depth/color/mark scratch is
+primitive, band-local and bounded by the heap and processor count. The
+original sample order, floating-point operations and integer rounding are
+unchanged. All workers join before publication or a canceled render releases
+its private terrain; no shared server executor or global cache is used.
+
+`SceneBandRenderTest` creates four physical Anvil chunks with mixed
+transparent/partial blocks and actual
+saved whole/piece structure boxes. Its 103×521 images span 66 bands,
+including the next group and a one-row final band. All 107,326 plain and
+structure pixels equal the sealed pre-band serial output at worker widths
+1, 2 and 4, as do PNG bytes for each width and the production default. The
+actual band owner uses four simultaneous workers, admits each row once,
+waits across the native group boundary, and joins both workers on owner
+cancellation. Existing camera/ray and structure scene fixtures remain
+green. This is exact Java output preservation of the native parallel
+partition, not a native executable timing comparison or custom plugin
+generator implementation.

@@ -350,17 +350,21 @@ final class RescueJournalPlan {
         }
         if(!entityOversizedSeen.isEmpty()){
             var fallback=new HashSet<>(entityOversizedSeen);fallback.removeAll(entityOmittedSeen);
-            if(latest.size()+entityOmittedSeen.size()>64||!entityOversizedSeen.equals(oversized.keySet())
-                    ||!latest.keySet().containsAll(fallback)||!java.util.Collections.disjoint(latest.keySet(),entityOmittedSeen)
-                    ||latest.values().stream().anyMatch(row->row.target.kind!=Kind.ENTITIES||!ordinaryOversizedEntityFolder(row.target.folder)
-                            ||row.payload.length==0||row.payload.length>255L*AnvilRegionFile.SECTOR_BYTES))
-                throw new IOException("native oversized entity fallback requires one ordinary complete existing inline entity-only saver");
+            var terrainFallback=new HashSet<>(oversized.keySet());terrainFallback.removeAll(entityOversizedSeen);
+            boolean mixed=!terrainFallback.isEmpty();
+            if(latest.size()+entityOmittedSeen.size()>64||!oversized.keySet().containsAll(entityOversizedSeen)
+                    ||!latest.keySet().containsAll(fallback)||!latest.keySet().containsAll(terrainFallback)
+                    ||!java.util.Collections.disjoint(latest.keySet(),entityOmittedSeen)
+                    ||latest.values().stream().anyMatch(row->row.payload.length==0||row.payload.length>255L*AnvilRegionFile.SECTOR_BYTES
+                            ||(!(row.target.kind==Kind.ENTITIES&&ordinaryOversizedEntityFolder(row.target.folder))
+                            &&!(mixed&&row.target.kind==Kind.TERRAIN&&ordinaryTimedOversizedFolder(row.target.folder)))))
+                throw new IOException("native oversized entity fallback requires one ordinary complete existing inline spatial saver");
             var entityIds=new HashSet<Tag>();
             var entityRegions=new HashSet<String>();
             for(var row:latest.values()){
                 var at=row.target.position;
                 entityRegions.add(row.target.folder+"/r."+at.regionX()+"."+at.regionZ()+".mca");
-                if(!entityIds.add(oversizedEntityIdentity(at,row.payload()).children().get("UUID")))
+                if(row.target.kind==Kind.ENTITIES&&!entityIds.add(oversizedEntityIdentity(at,row.payload()).children().get("UUID")))
                     throw new IOException("native oversized entity fallback contains duplicate stock entity UUID");
             }
             for(String key:entityOmittedSeen){
@@ -471,6 +475,19 @@ final class RescueJournalPlan {
      * physical witness, not a native LastUpdate/time selection. */
     static String omittedEntityDigest(int timestamp,byte[] raw){
         return omittedOnlyTerrainDigest(timestamp,raw);
+    }
+
+    static boolean mixedOversizedTerrainKey(String key){
+        int last=key.lastIndexOf('/');
+        return last>0&&ordinaryTimedOversizedFolder(key.substring(0,last));
+    }
+
+    static String mixedOversizedTerrainDigest(int timestamp,byte[] raw){
+        if(raw!=null)return omittedOnlyTerrainDigest(timestamp,raw);
+        // A genuinely unallocated slot still has a physical raw time field;
+        // absence must not be confused with a present zero-length payload.
+        return SavedWorldWritePlan.digest(java.nio.ByteBuffer.allocate(9)
+                .putInt(0x4d495353).putInt(timestamp).put((byte)0).array());
     }
 
     static boolean ordinaryOversizedEntityFolder(String folder){

@@ -17,19 +17,19 @@ public final class ManagedRealmRollback {
     enum Phase { PREPARED, PREVIOUS_MOVED, REPLACEMENT_MOVED }
     @FunctionalInterface interface Cut {void reached(Phase phase)throws IOException;}
     private static final int MAX_MANIFEST=16<<20;
-    private static String uuid(String id)throws IOException{
+    static String uuid(String id)throws IOException{
         try{if(!UUID.fromString(id).toString().equals(id))throw new IllegalArgumentException();return id;}
         catch(IllegalArgumentException e){throw new IOException("expected exact lowercase snapshot UUID",e);}
     }
-    private static String key(String name){return SavedWorldWritePlan.digest(name.getBytes(StandardCharsets.US_ASCII));}
-    private static Path work(Path root){return root.resolve(".calcite-java-world-rollbacks");}
-    private static Path pending(Path root,String name){return work(root).resolve("pending-"+key(name));}
+    static String key(String name){return SavedWorldWritePlan.digest(name.getBytes(StandardCharsets.US_ASCII));}
+    static Path work(Path root){return root.resolve(".calcite-java-world-rollbacks");}
+    static Path pending(Path root,String name){return work(root).resolve("pending-"+key(name));}
     static void requireNoPending(Path root,String name)throws IOException{
         if(Files.exists(work(root),NOFOLLOW_LINKS)&&!Files.isDirectory(work(root),NOFOLLOW_LINKS))
             throw new IOException("rollback storage is not a real directory");
         ManagedRealmSnapshot.absent(pending(root,name));
     }
-    private static void noManagedJournal(Path root,String name)throws IOException{
+    static void noManagedJournal(Path root,String name)throws IOException{
         // A level-34 intent may refer to an external journal that cannot be
         // safely retired by this unjournaled operation. Even a nonjournaled
         // stage receipt cannot be made stale by a world directory replacement.
@@ -40,10 +40,10 @@ public final class ManagedRealmRollback {
             ManagedRealmSnapshot.absent(receipts.resolve(key(name)+".txt.full"));
         }
     }
-    private static void directory(Path dir)throws IOException{
+    static void directory(Path dir)throws IOException{
         if(!Files.isDirectory(dir,NOFOLLOW_LINKS))throw new IOException("expected real rollback directory: "+dir.getFileName());
     }
-    private static byte[] read(Path path)throws IOException{
+    static byte[] read(Path path)throws IOException{
         if(!Files.isRegularFile(path,NOFOLLOW_LINKS)||Files.size(path)>MAX_MANIFEST)
             throw new IOException("invalid rollback manifest");
         try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
@@ -52,25 +52,25 @@ public final class ManagedRealmRollback {
             return image;
         }
     }
-    private static void durable(Path path,byte[] bytes)throws IOException{
+    static void durable(Path path,byte[] bytes)throws IOException{
         if(bytes.length>MAX_MANIFEST)throw new IOException("rollback manifest too large");
         Files.write(path,bytes,StandardOpenOption.CREATE_NEW,NOFOLLOW_LINKS);
         try(var ch=FileChannel.open(path,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){ch.force(true);}
     }
-    private static byte[] exact(Path root,Path world,String name,CompoundTag request)throws IOException{
+    static byte[] exact(Path root,Path world,String name,CompoundTag request)throws IOException{
         directory(world);return ManagedRealmSnapshot.exactManifest(root,world,name,request);
     }
-    private static void equal(byte[] expected,byte[] actual,String what)throws IOException{
+    static void equal(byte[] expected,byte[] actual,String what)throws IOException{
         if(!Arrays.equals(expected,actual))throw new IOException(what+" differs from exact manifest");
     }
-    private static void move(Path from,Path to)throws IOException{
+    static void move(Path from,Path to)throws IOException{
         ManagedRealmSnapshot.absent(to);
         Files.move(from,to,StandardCopyOption.ATOMIC_MOVE);
         RescueFilesystem.syncDirectory(from.getParent());
         if(!from.getParent().equals(to.getParent()))RescueFilesystem.syncDirectory(to.getParent());
     }
     private static void cut(Cut witness,Phase phase)throws IOException{if(witness!=null)witness.reached(phase);}
-    private static Path snapshot(Path root,String id)throws IOException{
+    static Path snapshot(Path root,String id)throws IOException{
         var base=root.resolve(".calcite-java-world-snapshots");
         directory(base);var snap=base.resolve("snapshot-"+uuid(id));directory(snap);
         try(var names=Files.list(snap)){

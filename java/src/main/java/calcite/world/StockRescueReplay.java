@@ -55,7 +55,7 @@ final class StockRescueReplay implements AutoCloseable {
     }
     private record BeforeSlot(byte[] record,boolean missingExternal) {}
     private record ChunkTarget(ChunkPos position, byte[] beforeDigest, byte[] record, AnvilCompression codec,
-                               boolean missingExternal, boolean repointExternal, boolean changed) {}
+                               boolean missingExternal, boolean repointExternal, boolean changed,int beforeTimestamp) {}
     private static byte[] slotDigest(byte[] bytes) {
         if (bytes == null) return null;
         try {
@@ -352,7 +352,9 @@ final class StockRescueReplay implements AutoCloseable {
                         throw new IOException("native oversized entity sidecar changed: "+edit.position());
                     byte[] raw=region.readJournalRecord(edit.position()).orElse(null);
                     boolean exact=written.contains(key)?Arrays.equals(edit.record(),raw):Arrays.equals(edit.beforeDigest(),slotDigest(raw));
-                    if(!exact)throw new IOException("native oversized entity pending/published body changed: "+edit.position());
+                    if(!exact||(!written.contains(key)||!edit.changed())&&
+                            key.folder().getFileName().toString().equals("region")&&region.timestamp(edit.position())!=edit.beforeTimestamp())
+                        throw new IOException("native mixed oversized pending/published body or retained header changed: "+edit.position());
                 }
             }
         }
@@ -750,7 +752,22 @@ final class StockRescueReplay implements AutoCloseable {
                             }
                             if(keep){record=before.record();retained.add(journalKey);}
                         }
-                        if(plan.unmarkedOversizedEntity()){
+                        if(plan.unmarkedOversizedEntity()&&!batch.entities()){
+                            String journalKey=RescueJournalPlan.terrainKey(batch.folder(),edit.position());
+                            if(region==null||before.missingExternal()||region.isExternal(edit.position())
+                                    ||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null)
+                                throw new IOException("native mixed oversized terrain requires existing ordinary inline MCA: "+journalKey);
+                            String current=RescueJournalPlan.mixedOversizedTerrainDigest(region.timestamp(edit.position()),before.record());
+                            String original=entitySelection==null?current:entitySelection.get(journalKey);
+                            if(original==null||!original.equals(current)&&!Arrays.equals(record,before.record()))
+                                throw new IOException("native mixed oversized terrain current slot differs from original and intended: "+journalKey);
+                            entityOriginals.put(journalKey,original);
+                            if(edit.newestOversized()){
+                                boolean keep=newerSavedTerrain(edit.position(),before.record(),record);
+                                oversized.put(journalKey,!keep);
+                                if(keep)record=before.record();
+                            }
+                        }else if(plan.unmarkedOversizedEntity()){
                             String journalKey=RescueJournalPlan.terrainKey(batch.folder(),edit.position());
                             if(region==null||before.missingExternal()||before.record()==null||region.isExternal(edit.position())
                                     ||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null)
@@ -784,7 +801,7 @@ final class StockRescueReplay implements AutoCloseable {
                         // The staged slot is read again before any replacement in its region.
                         boolean changed = before.missingExternal() || !Arrays.equals(before.record(),record);
                         chunks.add(new ChunkTarget(edit.position(), slotDigest(before.record()), record, codec,
-                                before.missingExternal(),repoint,changed));
+                                before.missingExternal(),repoint,changed,region==null?0:region.timestamp(edit.position())));
                     }
                 }
                 regions.put(key, new RegionPlan(missing, chunks));
@@ -893,7 +910,7 @@ final class StockRescueReplay implements AutoCloseable {
         }
     }
 
-    private static boolean newerSavedTerrain(ChunkPos position,byte[] saved,byte[] fallback)throws IOException {
+    static boolean newerSavedTerrain(ChunkPos position,byte[] saved,byte[] fallback)throws IOException {
         if(saved==null||fallback==null)return false;
         Long recorded=terrainSaveTime(position,fallback);
         if(recorded==null)throw new IOException("oversized fallback lacks validated terrain time at "+position);
@@ -1110,8 +1127,9 @@ final class StockRescueReplay implements AutoCloseable {
                     if(!region.diagnostics().isEmpty())throw new IOException("native oversized entity header changed before rename");
                     for(var edit:plan.chunks())
                         if(region.isExternal(edit.position())||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null
-                                ||!Arrays.equals(edit.beforeDigest(),slotDigest(region.readJournalRecord(edit.position()).orElse(null))))
-                            throw new IOException("native oversized entity slot changed before rename: "+edit.position());
+                                ||!Arrays.equals(edit.beforeDigest(),slotDigest(region.readJournalRecord(edit.position()).orElse(null)))
+                                ||key.folder().getFileName().toString().equals("region")&&region.timestamp(edit.position())!=edit.beforeTimestamp())
+                            throw new IOException("native mixed oversized slot changed before rename: "+edit.position());
                 }
             }
             if(!omitted.isEmpty()){

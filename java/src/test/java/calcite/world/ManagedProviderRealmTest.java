@@ -27,12 +27,13 @@ public final class ManagedProviderRealmTest {
         }
     }
     public static final class Reader implements LocalStorageProvider.Reader {
-        final Path directory;final boolean writing;boolean open;long sequence;
+        final Path directory;final boolean writing;final Thread owner=Thread.currentThread();boolean open;long sequence;
         final Map<Path,byte[]> pending=new LinkedHashMap<>();
         Reader(Path directory,boolean writing){this.directory=directory;this.writing=writing;}
         static void verify(boolean yes,String why)throws IOException{if(!yes)throw new IOException(why);}
         static void trace(String line)throws IOException{Files.writeString(Path.of(System.getProperty("calcite.test.provider.trace")),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
         public byte[] invoke(byte[] input)throws IOException{
+                verify(Thread.currentThread()==owner,"provider callback left its physical worker");
                 var request=ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN);
                 verify(request.getInt()==1,"native provider wire v1");int op=request.getInt();byte[] answer;
                 if(op==0){
@@ -72,6 +73,18 @@ public final class ManagedProviderRealmTest {
                         case 5->{
                             verify(request.getLong()==sequence,"provider flush sequence");
                             if(writing){trace("flush "+sequence);
+                                long slow=Long.getLong("calcite.test.provider.slowFlush",0L);
+                                if(slow>0)try{Thread.sleep(slow);}catch(InterruptedException budget){
+                                    trace("flush interrupted");
+                                    if(!Boolean.getBoolean("calcite.test.provider.ignoreOnce"))throw new InterruptedIOException("fixture slow disk interrupted");
+                                    try{Thread.sleep(150);}catch(InterruptedException second){throw new InterruptedIOException("fixture cleanup interrupted");}
+                                }
+                                long spin=Long.getLong("calcite.test.provider.cpuFlush",0L);
+                                if(spin>0){var bean=java.lang.management.ManagementFactory.getThreadMXBean();long start=bean.getCurrentThreadCpuTime();
+                                    while(bean.getCurrentThreadCpuTime()-start<spin*1_000_000L){
+                                        if(Thread.interrupted()){trace("cpu interrupted");throw new InterruptedIOException("fixture spinning provider interrupted");}
+                                    }
+                                }
                                 for(var entry:pending.entrySet()){
                                     Path tmp=Files.createTempFile(directory,".provider-row-",".tmp");
                                     try(var channel=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){
@@ -92,11 +105,20 @@ public final class ManagedProviderRealmTest {
                 }
                 return answer;
         }
-        @Override public void close()throws IOException{trace("release");}
+        @Override public void close()throws IOException{verify(Thread.currentThread()==owner,"provider release left its physical worker");trace("release");}
     }
     static void check(boolean yes,String why){if(!yes)throw new AssertionError(why);}
     interface Attempt{void run()throws Exception;}
     static void refused(Attempt action)throws Exception{try{action.run();}catch(IOException expected){return;}throw new AssertionError("unexpected provider admission");}
+    static void budgetRefused(Attempt action,String reason)throws Exception{
+        try{action.run();}catch(IOException expected){check(expected.getMessage().contains(reason),"wrong provider budget reason: "+expected);return;}
+        throw new AssertionError("expected provider budget fault");
+    }
+    static ManagedProviderRealm.Edit nextPoi(SavedWorldStart save,Path journal,PluginHost host,int marker)throws IOException{
+        var key=new Key(Kind.POI,POS);var row=save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(key)).rows().getFirst();
+        return new ManagedProviderRealm.Edit(key,row.revision(),Optional.of(new CalciteV1StorageSections.Value(
+                ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"marker",new IntTag(marker)))))));
+    }
     static CompoundTag descriptor(String target){return new CompoundTag(Map.of("dimension_type",new StringTag("minecraft:overworld"),
             "generator",new StringTag("minecraft:normal"),"seed",new LongTag(7),"storage",new StringTag(target)));}
     static Path jar(Path root)throws IOException{
@@ -190,11 +212,39 @@ public final class ManagedProviderRealmTest {
                     check(save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,noops).unchanged()==3&&Files.notExists(journalFile),"unchanged batch not journaled");
                 }
                 check(Files.readAllLines(trace).stream().filter(l->l.startsWith("write ")).count()==4,"only one refused row reissued");
+                // Actual provider worker I/O wait survives the old 2s wall bound while its CPU
+                // remains short. A busy loop still faults at 500ms measured CPU, leaving journal.
+                host.unload("local",false);host.loadTrusted(jar);
+                try(var save=SavedWorldStart.open(root)){
+                    var edit=nextPoi(save,journal,host,101);System.setProperty("calcite.test.provider.slowFlush","2200");long began=System.nanoTime();
+                    check(save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(edit)).accepted()==1,"ordinary slow physical sync must pass");
+                    check(System.nanoTime()-began>=2_100_000_000L&&Files.notExists(journalFile),"slow disk survived raw ordinary wall floor");
+                    System.clearProperty("calcite.test.provider.slowFlush");edit=nextPoi(save,journal,host,102);
+                    System.setProperty("calcite.test.provider.cpuFlush","700");var cpuEdit=edit;
+                    budgetRefused(()->save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(cpuEdit)),"provider CPU budget exceeded");
+                    System.clearProperty("calcite.test.provider.cpuFlush");check(Files.exists(journalFile),"CPU fault keeps named durable journal");
+                    System.setProperty("calcite.test.provider.slowFlush","2200");
+                    check(save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host).accepted()==1,"cold recovery has native longer budget despite prior fault");
+                    System.clearProperty("calcite.test.provider.slowFlush");edit=nextPoi(save,journal,host,103);var shortEdit=edit;
+                    System.setProperty("calcite.test.provider.slowFlush","2600");System.setProperty("calcite.test.provider.ignoreOnce","true");began=System.nanoTime();
+                    budgetRefused(()->save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(shortEdit)),"provider wall budget exceeded");
+                    check(System.nanoTime()-began>=2_100_000_000L&&Files.exists(journalFile),"fault-window 2s guard waits out ignored interruption and keeps journal");
+                    System.clearProperty("calcite.test.provider.slowFlush");System.clearProperty("calcite.test.provider.ignoreOnce");
+                    var recovered=save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host);
+                    check(recovered.accepted()==0&&recovered.alreadyDurable()==1,"late physical flush was not replayed or released prematurely");
+                }
+                host.unload("local",false);host.loadTrusted(jar);
+                try(var save=SavedWorldStart.open(root)){
+                    var edit=nextPoi(save,journal,host,104);System.setProperty("calcite.test.provider.slowFlush","10500");long began=System.nanoTime();
+                    budgetRefused(()->save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(edit)),"provider wall budget exceeded");
+                    check(System.nanoTime()-began>=9_800_000_000L&&Files.exists(journalFile),"healthy ordinary 10s wall backstop");
+                    System.clearProperty("calcite.test.provider.slowFlush");check(save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host).accepted()==1,"ordinary timeout recovery");
+                }
                 host.unload("local",false);
                 try(var save=SavedWorldStart.open(root)){refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));}
             }
             var lines=Files.readAllLines(trace);check(Files.readString(pin).equals(pinText)&&lines.stream().filter(l->l.startsWith("open ")).count()==lines.stream().filter(l->l.equals("release")).count(),"pin and released all provider owners");
-            System.out.println("managed provider: actual 3 physical record families, one native shared journal frame/3 writes, one flush/2 accept, exact foreign/torn refusal, one retry/2 skipped, cold tombstone, no-op and durable retirement");
+            System.out.println("managed provider: real physical 3-family batch/recovery; 2.2s healthy sync, 500ms CPU cutoff, 2s recent-fault wall and late durable verification, 30s/120s recovery profile, actual 10s wall cutoff; no early lease release");
         }finally{try(var files=Files.walk(temp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

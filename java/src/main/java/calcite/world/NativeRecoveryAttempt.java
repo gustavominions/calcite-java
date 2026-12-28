@@ -275,8 +275,12 @@ final class NativeRecoveryAttempt {
         var text=new StringBuilder("calcite-rescue-oversized-entities\nformat=1\nattempt-sha256=").append(marker).append('\n');
         var edited=new java.util.TreeMap<>(originals);var observed=new java.util.TreeMap<String,String>();
         for(String key:omitted)if(edited.containsKey(key))observed.put(key,edited.remove(key));
+        var terrain=new java.util.TreeMap<String,String>();
+        for(String key:new java.util.ArrayList<>(edited.keySet()))
+            if(RescueJournalPlan.mixedOversizedTerrainKey(key))terrain.put(key,edited.remove(key));
         appendTimedFamily(text,edited,"entity-slots","entity");
         appendTimedFamily(text,observed,"readonly-entity-slots","readonly-entity");
+        appendTimedFamily(text,terrain,"mixed-terrain-slots","mixed-terrain");
         return text.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -285,10 +289,13 @@ final class NativeRecoveryAttempt {
         String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith(prefix)||!text.endsWith("\n"))throw new IOException("native oversized entity witness does not bind its attempt");
         var edited=new HashSet<>(keys);edited.removeAll(omitted);
+        var terrain=new HashSet<String>();for(String key:edited)if(RescueJournalPlan.mixedOversizedTerrainKey(key))terrain.add(key);
+        edited.removeAll(terrain);
         var prior=verifyTimedFamily(text.substring(prefix.length()),edited,"entity-slots","entity");
         var observed=verifyTimedFamily(prior.remaining(),omitted,"readonly-entity-slots","readonly-entity");
-        var rows=new LinkedHashMap<>(prior.rows());rows.putAll(observed.rows());
-        if(!observed.remaining().isEmpty()||!rows.keySet().equals(keys)||!Arrays.equals(raw,entityWitness(marker,rows,omitted)))
+        var mixed=verifyTimedFamily(observed.remaining(),terrain,"mixed-terrain-slots","mixed-terrain");
+        var rows=new LinkedHashMap<>(prior.rows());rows.putAll(observed.rows());rows.putAll(mixed.rows());
+        if(!mixed.remaining().isEmpty()||!rows.keySet().equals(keys)||!Arrays.equals(raw,entityWitness(marker,rows,omitted)))
             throw new IOException("native oversized entity witness set differs");
         return Map.copyOf(rows);
     }
@@ -434,6 +441,23 @@ final class NativeRecoveryAttempt {
                     throw new IOException("native oversized entity before-image header differs");
                 for(var edit:entry.getValue()){
                     var at=edit.position();String slot=RescueJournalPlan.terrainKey(key.folder(),at),original=originals.get(slot);
+                    if(RescueJournalPlan.mixedOversizedTerrainKey(slot)){
+                        if(region.isExternal(at)||prior!=null&&prior.isExternal(at)||
+                                timedImage(world,key.folder()+"/"+at.externalFilename(),true)!=null||
+                                timedImage(replaced,key.folder()+"/"+at.externalFilename(),true)!=null)
+                            throw new IOException("native mixed oversized terrain external slot: "+slot);
+                        byte[] now=region.readJournalRecord(at).orElse(null);
+                        String currentDigest=RescueJournalPlan.mixedOversizedTerrainDigest(region.timestamp(at),now);
+                        byte[] initial=prior==null?now:prior.readJournalRecord(at).orElse(null);
+                        int initialTime=prior==null?region.timestamp(at):prior.timestamp(at);
+                        boolean retained=edit.newestOversized()&&StockRescueReplay.newerSavedTerrain(at,initial,edit.payload());
+                        if(original==null||!original.equals(RescueJournalPlan.mixedOversizedTerrainDigest(initialTime,initial))
+                                ||retained&&!original.equals(currentDigest)
+                                ||!retained&&!original.equals(currentDigest)&&(prior==null||!Arrays.equals(now,edit.payload()))
+                                ||completed&&!retained&&!Arrays.equals(now,edit.payload()))
+                            throw new IOException("native mixed oversized terrain current/kept body/header differs: "+slot);
+                        continue;
+                    }
                     byte[] now=oversizedEntityRaw(region,at);
                     if(original==null||prior!=null&&!original.equals(SavedWorldWritePlan.digest(oversizedEntityRaw(prior,at)))
                             ||!original.equals(SavedWorldWritePlan.digest(now))&&(prior==null||!Arrays.equals(now,edit.payload()))

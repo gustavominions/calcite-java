@@ -334,7 +334,15 @@ public final class SavedMapRenderer {
             }
             if(unreadable)return SliceTile.UNREADABLE;
             if(disk==null)return SliceTile.MISSING;
-            try{
+            return readSliceTile(disk,pos,dimension,filter,scene,structures);
+        }
+        public void close()throws IOException{if(disk!=null){disk.close();disk=null;}}
+    }
+    /** The reader uses an immutable location header and positional FileChannel
+     * reads only. All palette/datafix state in a tile is local to this job. */
+    private static SliceTile readSliceTile(SavedMapRegionReader disk,ChunkPos pos,String dimension,
+                                           RenderBlockFilter filter,boolean scene,boolean structures){
+        try{
                 var loaded=disk.read(pos);
                 if(loaded.isEmpty())return SliceTile.MISSING;
                 var doc=loaded.orElseThrow();
@@ -348,19 +356,36 @@ public final class SavedMapRenderer {
                 if(!finished(doc,version))return structures?new SliceTile(null,0,0,index,true):SliceTile.MISSING;
                 var cell=cells(doc,scene,filter);
                 return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0,index,false);
-            }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
+        }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
+    }
+    /** Precompute the exact native rounded line once per picture. */
+    private record SliceLine(Line line,long steps,long width,int scale){
+        SliceLine(Line line,int scale){this(line,Math.max(line.blocks()-1,1),(line.blocks()-1)/scale+1,scale);}
+        Column at(long pixel){
+            long i=pixel*scale;
+            return new Column((int)(line.x1+Math.floorDiv(2*((long)line.x2-line.x1)*i+steps,2*steps)),
+                    (int)(line.z1+Math.floorDiv(2*((long)line.z2-line.z1)*i+steps,2*steps)));
         }
-        public void close()throws IOException{if(disk!=null){disk.close();disk=null;}}
+    }
+    private record StripRun(ChunkPos chunk,int from,int to){}
+    private static final class LineRuns {
+        private final SliceLine line;
+        private int from;
+        LineRuns(SliceLine line){this.line=line;}
+        boolean remains(){return from<line.width;}
+        StripRun next(){
+            var chunk=line.at(from).chunk();int to=from+1;
+            while(to<line.width&&line.at(to).chunk().equals(chunk))to++;
+            var run=new StripRun(chunk,from,to);from=to;return run;
+        }
     }
     @FunctionalInterface private interface SliceRun {boolean visit(long from,long to,SliceTile tile);}
     private static void sliceRuns(Path folder,String dimension,List<Region> regions,Line line,int scale,RenderBlockFilter filter,SliceRun run)throws IOException {
-        long width=(line.blocks()-1)/scale+1;
+        var runs=new LineRuns(new SliceLine(line,scale));
         try(var reader=new SliceReader(folder,dimension,regions,filter)){
-            for(long from=0;from<width;){
-                var chunk=line.at(from*scale).chunk();long to=from+1;
-                while(to<width&&line.at(to*scale).chunk().equals(chunk))to++;
-                if(!run.visit(from,to,reader.read(chunk)))return;
-                from=to;
+            while(runs.remains()){
+                var next=runs.next();
+                if(!run.visit(next.from,next.to,reader.read(next.chunk)))return;
             }
         }
     }
@@ -379,6 +404,15 @@ public final class SavedMapRenderer {
         return drawSlice(folder,dimension,view,line,heights,scale,null);
     }
     public static SliceDrawn drawSlice(Path folder,String dimension,View view,Line line,HeightRange heights,int scale,RenderBlockFilter filter)throws IOException {
+        // A bounded decode lane holds at most one tile per worker in addition
+        // to the requested image; a small JVM remains serial.
+        int workers=(int)Math.max(1,Math.min(4,Math.min(Runtime.getRuntime().availableProcessors(),
+                Runtime.getRuntime().maxMemory()/(96L<<20))));
+        return drawSlice(folder,dimension,view,line,heights,scale,filter,workers);
+    }
+    static SliceDrawn drawSlice(Path folder,String dimension,View view,Line line,HeightRange heights,int scale,
+                                RenderBlockFilter filter,int workers)throws IOException {
+        if(workers<1||workers>4)throw new IllegalArgumentException("slice workers must be 1..4");
         Objects.requireNonNull(line);Objects.requireNonNull(view);
         if(view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
         if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");
@@ -397,34 +431,82 @@ public final class SavedMapRenderer {
         var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);
         int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData(),counts=new int[3];
         HeightRange[] first=new HeightRange[1];
-        sliceRuns(folder,dimension,regions,line,scale,filter,(from,to,tile)->{
-            counts[1]+=tile.unreadable;counts[2]+=tile.newer;
-            if(tile.cells==null)return true;
-            var actual=tile.cells.heights();
-            if(first[0]==null)first[0]=actual;
-            if(!cut.heights.meets(actual))return true;
-            try{
-                for(int px=(int)from;px<(int)to;px++){
-                    var col=line.at((long)px*scale);int x=col.x&15,z=col.z&15;
-                    for(int up=0;up<h;up++){
-                        int y=(int)((long)cut.heights.low+(long)up*scale);
-                        var look=tile.cells.at(x,y,z);Integer color;
-                        if(view==View.BIOMES){
-                            color=tile.cells.biome(x,y,z);
-                            if(color!=null&&look.kind==0)color=SavedMapColors.between(color,0xffffff,60,100);
-                        }else color=look.kind==0?null:look.rgb;
-                        if(color!=null)pixels[(h-1-up)*w+px]=0xff000000|color;
+        var sampled=new SliceLine(line,scale);var runs=new LineRuns(sampled);
+        var present=new HashSet<ChunkPos>();for(var region:regions)present.add(new ChunkPos(region.x,region.z));
+        try(var pool=workers>1?java.util.concurrent.Executors.newFixedThreadPool(workers):null){
+            StripRun pending=runs.remains()?runs.next():null;
+            while(pending!=null){
+                var region=new ChunkPos(pending.chunk.regionX(),pending.chunk.regionZ());
+                var group=new ArrayList<StripRun>();group.add(pending);pending=null;
+                while(runs.remains()){
+                    var next=runs.next();
+                    if(next.chunk.regionX()!=region.x()||next.chunk.regionZ()!=region.z()){pending=next;break;}
+                    group.add(next);
+                }
+                if(!present.contains(region))continue;
+                SavedMapRegionReader opened;
+                try{opened=SavedMapRegionReader.open(folder,region.x(),region.z());}
+                catch(java.nio.file.NoSuchFileException vanished){continue;}
+                catch(IOException|RuntimeException invalid){counts[1]+=group.size();continue;}
+                try(var disk=opened){
+                    // Native draw's per-region strip work is independent;
+                    // no worker writes another strip or the counters/height.
+                    if(pool==null||group.size()<2){
+                        for(var request:group)noteStrip(drawStrip(disk,dimension,view,cut,sampled,filter,
+                                request,pixels,w,h),counts,first);
+                    }else{
+                        var futures=new ArrayList<java.util.concurrent.Future<StripResult>>(group.size());
+                        for(var request:group)futures.add(pool.submit(()->drawStrip(disk,dimension,view,cut,sampled,filter,
+                                request,pixels,w,h)));
+                        // All tasks drain before the file closes; even an
+                        // interrupted caller does not interrupt shared file IO.
+                        boolean interrupted=false;Throwable failure=null;
+                        for(var receipt:futures)for(;;)try{
+                            noteStrip(receipt.get(),counts,first);break;
+                        }catch(InterruptedException stopped){interrupted=true;}
+                        catch(java.util.concurrent.ExecutionException failed){if(failure==null)failure=failed.getCause();break;}
+                        if(interrupted){Thread.currentThread().interrupt();throw new java.io.InterruptedIOException("slice drawing interrupted");}
+                        if(failure instanceof Error fatal)throw fatal;
+                        if(failure!=null)throw new IOException("slice strip failed",failure);
                     }
                 }
-                counts[0]++;
-            }catch(RuntimeException invalid){
-                // A malformed strip leaves no partial image (native panic isolation).
-                for(int row=0;row<h;row++)Arrays.fill(pixels,row*w+(int)from,row*w+(int)to,0);
-                counts[1]++;
             }
-            return true;
-        });
+        }
         return new SliceDrawn(image,cut,counts[0],counts[1],counts[2],Optional.ofNullable(first[0]));
+    }
+
+    private record StripResult(int drawn,int unreadable,int newer,HeightRange heights){}
+    private static void noteStrip(StripResult result,int[] counts,HeightRange[] first){
+        counts[0]+=result.drawn;counts[1]+=result.unreadable;counts[2]+=result.newer;
+        if(first[0]==null&&result.heights!=null)first[0]=result.heights;
+    }
+    private static StripResult drawStrip(SavedMapRegionReader disk,String dimension,View view,Cut cut,SliceLine line,
+                                         RenderBlockFilter filter,StripRun request,int[] pixels,int w,int h){
+        var tile=readSliceTile(disk,request.chunk,dimension,filter,false,false);
+        if(tile.cells==null)return new StripResult(0,tile.unreadable,tile.newer,null);
+        var actual=tile.cells.heights();
+        if(!cut.heights.meets(actual))return new StripResult(0,0,0,actual);
+        try{
+            // Each strip is exclusively owned, so no shared color array
+            // allocation or per-pixel synchronization is required.
+            for(int px=request.from;px<request.to;px++){
+                var col=line.at(px);int x=col.x&15,z=col.z&15;
+                for(int up=0;up<h;up++){
+                    int y=(int)((long)cut.heights.low+(long)up*line.scale);
+                    var look=tile.cells.at(x,y,z);Integer color;
+                    if(view==View.BIOMES){
+                        color=tile.cells.biome(x,y,z);
+                        if(color!=null&&look.kind==0)color=SavedMapColors.between(color,0xffffff,60,100);
+                    }else color=look.kind==0?null:look.rgb;
+                    if(color!=null)pixels[(h-1-up)*w+px]=0xff000000|color;
+                }
+            }
+            return new StripResult(1,0,0,actual);
+        }catch(RuntimeException invalid){
+            // Isolated failure clears exactly this strip, never another job.
+            for(int row=0;row<h;row++)Arrays.fill(pixels,row*w+request.from,row*w+request.to,0);
+            return new StripResult(0,1,0,actual);
+        }
     }
 
     /** Shared read-only Anvil/history loader for the distinct 3D palette. */

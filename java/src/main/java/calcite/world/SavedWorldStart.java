@@ -1205,6 +1205,40 @@ public final class SavedWorldStart implements AutoCloseable {
                 realm.bounds());
     }
 
+    /** Native managed Anvil stage_new -> descriptor -> publish, only under
+     * the exact exclusive cold stock save. The admitted generator is constructed
+     * before any new directory appears; no dynamic guest capability is installed. */
+    public synchronized ManagedRealmCreation.Result createManagedRealm(String owner,String dimension,
+            CompoundTag request,Path assets)throws IOException{
+        return createManagedRealm(owner,dimension,request,assets,null);
+    }
+    synchronized ManagedRealmCreation.Result createManagedRealm(String owner,String dimension,
+            CompoundTag request,Path assets,ManagedRealmCreation.Cut cut)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||stockClockSave!=null||rescue!=null||firstLevel!=null||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+            throw new IOException("managed creation requires an idle exclusive stock world");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        ManagedRealmRollback.requireNoPending(root,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))throw new IOException("managed world collides with a published dimension");
+        ManagedRealmCreation.validateDescriptor(request);
+        String type=text(request.children().get("dimension_type"));
+        var base=realms.stream().filter(r->r.name().equals(type)&&r.type().equals(type)).findFirst()
+                .orElseThrow(()->new IOException("no verified stock dimension type "+type));
+        var gen=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
+        boolean generates=flag(gen.children().getOrDefault("generate_structures",gen.children().get("generate_features")),true);
+        StockWorldGeneration.Structures structures=null;
+        if(generates){
+            var bundle=VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar"));
+            structures=new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
+                    JigsawPools.openStock(bundle),StockStructureTemplates.open(bundle));
+        }
+        var generation=ManagedAnvilRealm.generation(dimension,request,base.bounds(),generates,
+                SurfaceAssets.open(assets.resolve("surface.json.gz")),CarverAssets.open(assets.resolve("carvers.json.gz")),
+                assets.resolve("features.gz"),structures);
+        return ManagedRealmCreation.publish(root,dimension,request,generation,lock,cut);
+    }
+
     /** Internal cold preparation of an existing, explicitly named plugin realm. Never registers it,
      * grants access, starts a worker, creates a directory or changes the session's saved settings. */
     synchronized ManagedAnvilRealm prepareManagedRealm(String owner,String dimension,
@@ -1306,6 +1340,28 @@ public final class SavedWorldStart implements AutoCloseable {
         var parent=directory(prefix.substring(0,prefix.lastIndexOf('/')),true);
         var folder=parent.resolve(prefix.substring(prefix.lastIndexOf('/')+1));
         return ManagedRealmRollback.run(root,folder,dimension,request,snapshot,resume,lock,witness);
+    }
+
+    public synchronized ManagedRealmLifecycle.Result managedRealmLifecycle(String owner,String dimension,
+            CompoundTag request,String snapshot,boolean delete,boolean resume,ChunkPos center,Path journal)throws IOException{
+        return managedRealmLifecycle(owner,dimension,request,snapshot,delete,resume,center,journal,null);
+    }
+    synchronized ManagedRealmLifecycle.Result managedRealmLifecycle(String owner,String dimension,
+            CompoundTag request,String snapshot,boolean delete,boolean resume,ChunkPos center,Path journal,
+            ManagedRealmLifecycle.Cut cut)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||stockClockSave!=null||rescue!=null||firstLevel!=null)
+            throw new IOException("managed lifecycle requires an idle exclusive cold save");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))throw new IOException("managed world collides with published dimension");
+        if(journal!=null&&(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
+                ||!new StringTag("minecraft:end").equals(request.children().get("generator"))))
+            throw new IOException("journaled lifecycle requires exact managed End owner");
+        String prefix=dimensionPath(dimension);
+        var parent=directory(prefix.substring(0,prefix.lastIndexOf('/')),true);
+        return ManagedRealmLifecycle.run(root,parent.resolve(prefix.substring(prefix.lastIndexOf('/')+1)),dimension,
+                request,snapshot,delete,resume,center,journal,lock,cut);
     }
 
     /** Run once before any stock world, clock owner, or player is installed. */

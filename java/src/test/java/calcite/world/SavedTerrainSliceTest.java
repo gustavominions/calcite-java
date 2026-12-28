@@ -99,10 +99,44 @@ public final class SavedTerrainSliceTest {
         var first=SavedMapRenderer.drawSlice(folder,View.BLOCKS,new Line(56,8,32,8),null,1);
         check(first.cut().heights().equals(new HeightRange(48,79))&&first.chunks()==1,"automatic height skips missing sample");
     }
+    private static void sameWorkers(Path folder,Line line,HeightRange range,int scale,View view,RenderBlockFilter filter)throws Exception{
+        var serial=SavedMapRenderer.drawSlice(folder,"minecraft:overworld",view,line,range,scale,filter,1);
+        var parallel=SavedMapRenderer.drawSlice(folder,"minecraft:overworld",view,line,range,scale,filter,4);
+        check(serial.cut().equals(parallel.cut())&&serial.chunks()==parallel.chunks()&&serial.newer()==parallel.newer()
+                &&serial.unreadable()==parallel.unreadable()&&serial.firstSavedHeights().equals(parallel.firstSavedHeights()),"parallel strip owner counters and first height");
+        int w=serial.image().getWidth(),h=serial.image().getHeight();
+        check(Arrays.equals(serial.image().getRGB(0,0,w,h,null,0,w),parallel.image().getRGB(0,0,w,h,null,0,w)),"parallel raw pixels");
+        var a=new java.io.ByteArrayOutputStream();var b=new java.io.ByteArrayOutputStream();
+        ImageIO.write(serial.image(),"png",a);ImageIO.write(parallel.image(),"png",b);
+        check(Arrays.equals(a.toByteArray(),b.toByteArray()),"parallel encoded PNG");
+        pixels+=w*h;
+    }
+    private static void parallelRegions(Path folder)throws Exception{
+        // A line traverses three MCA files, with variable saved height,
+        // missing and malformed runs, newer data and a historical chunk.
+        int version=ChunkNbtDocument.DATA_VERSION_26_4_1;
+        for(int x=-8;x<=34;x++){
+            var pos=new ChunkPos(x,0);
+            if(x==3||x==17||x==32)continue;
+            if(x==4)save(folder,malformed(pos));
+            else if(x==6)save(folder,doc(pos,List.of(layer(4,all("stone"),all("plains"))),"minecraft:full",version+1));
+            else if(x==8)save(folder,historical(pos,true));
+            else if(x==34)save(folder,doc(pos,List.of(layer(3,all("sand"),all("plains")),layer(4,all("water"),all("plains"))),"minecraft:full",version));
+            else save(folder,hills(pos));
+        }
+        for(var line:List.of(new Line(-128,5,559,5),new Line(559,5,-128,5))){
+            for(var view:List.of(View.BLOCKS,View.BIOMES)){
+                sameWorkers(folder,line,null,1,view,null);
+                sameWorkers(folder,line,new HeightRange(41,87),3,view,null);
+                sameWorkers(folder,line,new HeightRange(61,90),1,view,RenderBlockFilter.parse("grass_block,sand,water",null,null));
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         lineCases();Path root=Files.createTempDirectory("terrain-slices");Path world=root.resolve("world"),folder=world.resolve("region");
         try{
             nativeSlices(folder);mixed(folder);
+            var other=root.resolve("parallel");parallelRegions(other);
             var before=capture(world);
             Path png=root.resolve("slice.png");
             check(ServerMain.run(new String[]{"--render",world.toString(),"--slice","-32,-32,31,31","--out",png.toString()})==0,"native slice CLI");

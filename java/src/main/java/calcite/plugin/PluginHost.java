@@ -476,6 +476,19 @@ public final class PluginHost implements AutoCloseable {
     }
     @FunctionalInterface public interface ManagedStorageAction<T>{T read(ManagedStorageRead view)throws IOException;}
     @FunctionalInterface public interface ManagedStorageWriteAction<T>{T write(ManagedStorageWrite view)throws IOException;}
+    private synchronized LocalProviderCallLane.Limit localProviderLimit(Loaded admitted,boolean recovering){
+        if(recovering)return LocalProviderCallLane.Limit.recovery();
+        long now=clock.getAsLong();
+        while(!admitted.faults.isEmpty()&&now-admitted.faults.peekFirst()>faultWindow)admitted.faults.removeFirst();
+        return LocalProviderCallLane.Limit.ordinary(!admitted.faults.isEmpty());
+    }
+    private synchronized void localProviderFault(Loaded admitted,IOException failure){
+        if(plugins.get(admitted.descriptor.id)!=admitted||!admitted.enabled)return;
+        String measurement=failure instanceof LocalProviderCallLane.Fault fault?
+                " (wall="+fault.wall()+"ns, cpu="+(fault.cpu()<0?"unavailable":fault.cpu()+"ns")+")":"";
+        emit("plugin "+admitted.descriptor.id+" storage fault: "+failure.getMessage()+measurement);
+        if(!(failure instanceof LocalProviderCallLane.Fault fault)||fault.chargeable())recordFault(admitted);
+    }
     private long nextLocalStorageHandle;
     public <T> T readManagedStorage(calcite.world.ManagedProviderRealm.Binding binding,ManagedStorageAction<T> action)throws IOException{
         Objects.requireNonNull(action);return managedStorage(binding,false,action::read);
@@ -497,27 +510,29 @@ public final class PluginHost implements AutoCloseable {
             admitted.localStorageInUse=true;
         }
         try{
-            var claim=provider.localStorageClaim(binding.target()).orElseThrow(()->new IOException("pinned target is not claimed"));
-            if(!binding.target().equals(claim.target())||binding.format()!=claim.format())throw new IOException("pinned storage format or target changed");
             binding.requireCurrent();
             var releaseFailure=new java.util.concurrent.atomic.AtomicReference<IOException>();
             var offer=new CalciteV1StorageSession.Offer(binding.provider(),binding.target(),binding.format(),handle,
                     0,1L,admitted.localStorageAccount,()->{
                 try{
-                    var reader=Objects.requireNonNull(writing?provider.openLocalStorageWriter(binding.directory(),claim):provider.openLocalStorageReader(binding.directory(),claim));
+                    var lane=LocalProviderCallLane.open(()->{
+                        var claim=provider.localStorageClaim(binding.target()).orElseThrow(()->new IOException("pinned target is not claimed"));
+                        if(!binding.target().equals(claim.target())||binding.format()!=claim.format())throw new IOException("pinned storage format or target changed");
+                        return writing?provider.openLocalStorageWriter(binding.directory(),claim):provider.openLocalStorageReader(binding.directory(),claim);
+                    },()->localProviderLimit(admitted,binding.recoveryProfile()));
                     return new CalciteV1StorageSession.Worker(){
                         public CalciteV1StorageSession.Outcome call(CalciteV1Core core,CalciteV1.ContextToken token,int kind,long target,int length){
                             try{
                                 byte[] input=new byte[length];
                                 if(core.dispatch(6,token,input,0,length)!=length)throw new IOException("cannot lend provider request");
-                                byte[] reply=Objects.requireNonNull(reader.invoke(input));
+                                byte[] reply=lane.invoke(input);
                                 if(core.dispatch(7,token,reply,0,reply.length)!=CalciteV1.OK)throw new IOException("provider reply refused");
                                 return CalciteV1StorageSession.Outcome.finished(0);
-                            }catch(IOException failure){return CalciteV1StorageSession.Outcome.faulted(failure.getMessage());}
+                            }catch(IOException failure){localProviderFault(admitted,failure);return CalciteV1StorageSession.Outcome.faulted(failure.getMessage());}
                         }
-                        public void release(){try{reader.close();}catch(IOException failure){releaseFailure.compareAndSet(null,failure);}}
+                        public void release(){try{lane.close();}catch(IOException failure){if(failure instanceof LocalProviderCallLane.Fault fault&&fault.timed())localProviderFault(admitted,failure);releaseFailure.compareAndSet(null,failure);}}
                     };
-                }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                }catch(IOException failure){if(failure instanceof LocalProviderCallLane.Fault fault&&fault.timed())localProviderFault(admitted,failure);throw new java.io.UncheckedIOException(failure);}
             });
             var session=CalciteV1StorageSession.select(List.of(offer),binding.target(),binding.format());
             var problem=session.open(binding.world(),binding.dimension(),handle);

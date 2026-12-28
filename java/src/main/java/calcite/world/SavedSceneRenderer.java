@@ -116,21 +116,30 @@ public final class SavedSceneRenderer {
         }
         public BufferedImage draw(Lens lens,int width,int height){
             size(width,height);
-            if(!structures.isEmpty())return SceneStrokes.draw(this,lens,width,height,structures);
+            return draw(lens,width,height,SceneBands.workers(width,height,!structures.isEmpty()));
+        }
+        BufferedImage draw(Lens lens,int width,int height,int workers){
+            size(width,height);
+            if(!structures.isEmpty())return SceneStrokes.draw(this,lens,width,height,structures,workers);
             var image=new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB);
             int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
             int across=width*2,down=height*2;
-            for(int y=0;y<height;y++)for(int x=0;x<width;x++){
-                int r=0,g=0,b=0,a=0;
-                for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
-                    double up=1-((double)(2*y+dy)+.5)/down*2;
-                    double right=((double)(2*x+dx)+.5)/across*2-1;
-                    int color=look(lens.ray(right,up)).color;
-                    r+=(color>>16)&255;g+=(color>>8)&255;b+=color&255;a+=color>>>24;
+            SceneBands.run(height,workers,(first,rows)->{
+                for(int y=first;y<first+rows;y++){
+                    SceneBands.check();
+                    for(int x=0;x<width;x++){
+                        int r=0,g=0,b=0,a=0;
+                        for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
+                            double up=1-((double)(2*y+dy)+.5)/down*2;
+                            double right=((double)(2*x+dx)+.5)/across*2-1;
+                            int color=look(lens.ray(right,up)).color;
+                            r+=(color>>16)&255;g+=(color>>8)&255;b+=color&255;a+=color>>>24;
+                        }
+                        if(a!=0)pixels[y*width+x]=((a+2)/4<<24)|(Math.min(255,(r*255+a/2)/a)<<16)
+                                |(Math.min(255,(g*255+a/2)/a)<<8)|Math.min(255,(b*255+a/2)/a);
+                    }
                 }
-                if(a!=0)pixels[y*width+x]=((a+2)/4<<24)|(Math.min(255,(r*255+a/2)/a)<<16)
-                        |(Math.min(255,(g*255+a/2)/a)<<8)|Math.min(255,(b*255+a/2)/a);
-            }
+            });
             return image;
         }
         /** Same half-open scene box and layer/block stepping order as native render.scene.look. */
