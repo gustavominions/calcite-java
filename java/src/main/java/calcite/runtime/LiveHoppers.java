@@ -12,6 +12,9 @@ final class LiveHoppers {
     private final LivePlayWorld world;
     private final LiveBlockUpdates blocks;
     private final Map<BlockPos,Long> readyAt=new HashMap<>();
+    private final Map<BlockPos,Long> managedTicked=new HashMap<>();
+    private boolean managedRows;
+    void bindManagedRows(){if(managedRows||!readyAt.isEmpty())throw new IllegalStateException("hopper owner already admitted");managedRows=true;}
     LiveHoppers(LivePlayWorld world,LiveBlockUpdates blocks) { this.world=world;this.blocks=blocks; }
     private record Store(BlockPos pos,String kind,CompoundTag[] slots) {}
     private static int number(Tag tag,int fallback) {
@@ -67,7 +70,7 @@ final class LiveHoppers {
             default -> true;
         };
     }
-    private boolean transfer(Store from,Store into,Direction fromSide,Direction intoSide) throws IOException {
+    private boolean transfer(Store from,Store into,Direction fromSide,Direction intoSide,boolean managed) throws IOException {
         if(from==null||into==null||from.pos.equals(into.pos))return false;
         boolean empty=Arrays.stream(into.slots).allMatch(Objects::isNull);
         for(int i=0;i<from.slots.length;i++) {
@@ -78,11 +81,19 @@ final class LiveHoppers {
                 if(prior!=null&&(!same(prior,item)||count(prior)>=limit))continue;
                 into.slots[j]=stack(item,prior==null?1:count(prior)+1,j);
                 from.slots[i]=count(item)<=1?null:stack(item,count(item)-1,i);
-                save(into);save(from);
+                if(managed){save(from);save(into);}else{save(into);save(from);}
                 blocks.analogChanged(into.pos);blocks.analogChanged(from.pos);
                 if(empty&&into.kind.equals("hopper")) {
-                    readyAt.put(into.pos,world.gameTime()+8);
-                    world.blockEntityField(into.pos,"TransferCooldown",new IntTag(8));
+                    if(managed){
+                        var priorCooldown=world.blockEntity(into.pos).orElseThrow(()->new IOException("managed hopper receiver disappeared"));
+                        if(number(priorCooldown.children().get("TransferCooldown"),0)<=8){
+                            int skip=from.kind.equals("hopper")&&managedTicked.getOrDefault(into.pos,0L)>=managedTicked.getOrDefault(from.pos,0L)?1:0;
+                            world.blockEntityField(into.pos,"TransferCooldown",new IntTag(8-skip));
+                        }
+                    }else{
+                        readyAt.put(into.pos,world.gameTime()+8);
+                        world.blockEntityField(into.pos,"TransferCooldown",new IntTag(8));
+                    }
                 }
                 return true;
             }
@@ -99,6 +110,7 @@ final class LiveHoppers {
         else world.blockEntityField(store.pos,"Items",new ListTag(list.isEmpty()?0:10,list));
     }
     void resume(CompoundTag entity) {
+        if(managedRows)return;
         var f=entity.children();
         if(!new StringTag("minecraft:hopper").equals(f.get("id")) || !(f.get("x") instanceof IntTag x)
                 || !(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return;
@@ -110,18 +122,39 @@ final class LiveHoppers {
         }
     }
     void enabled(BlockPos p,int state) {
-        if("true".equals(blocks.prop(state,"enabled")))world.scheduleBlock(blocks.blockKind(state),p,1,0);
+        if(!managedRows&&"true".equals(blocks.prop(state,"enabled")))world.scheduleBlock(blocks.blockKind(state),p,1,0);
     }
     void unload(BlockPos.ChunkPos chunk) { readyAt.keySet().removeIf(p->p.chunk().equals(chunk)); }
+    /** Native ordinary block-entity row timing. The private caller proves
+     * exact physical stores and absence of entity holders/suction; no synthetic
+     * scheduled wake or global random draws. The transfer loop above is shared. */
+    void tickManaged(BlockPos p,int state,Set<BlockPos> stores)throws IOException{
+        var source=world.blockEntity(p).orElseThrow(()->new IOException("managed hopper source disappeared"));
+        if(!managedRows||!calcite.world.ManagedHopperContainer.canonical(source)||!stores.contains(p)||!path(state).equals("hopper"))throw new IOException("managed hopper source differs");
+        managedTicked.put(p,world.gameTime());
+        int delay=((IntTag)source.children().get("TransferCooldown")).value();
+        if(delay>1){world.blockEntityField(p,"TransferCooldown",new IntTag(delay-1));return;}
+        if(delay!=0)world.blockEntityField(p,"TransferCooldown",new IntTag(0));
+        if(!"true".equals(blocks.prop(state,"enabled")))return;
+        var facing=blocks.facing(state);if(facing==null||facing==Direction.UP)throw new IOException("managed hopper facing unavailable");
+        var self=store(p);if(self==null)throw new IOException("managed hopper store absent");
+        var output=facing.move(p);var input=Direction.UP.move(p);
+        var target=stores.contains(output)?store(output):null;var from=stores.contains(input)?store(input):null;
+        if(stores.contains(output)&&target==null||stores.contains(input)&&from==null)throw new IOException("managed hopper neighbor store disappeared");
+        boolean pushed=transfer(self,target,Direction.DOWN,facing.opposite(),true);
+        boolean pulled=transfer(from,self,Direction.DOWN,Direction.UP,true);
+        if(pushed||pulled)world.blockEntityField(p,"TransferCooldown",new IntTag(8));
+    }
     void tick(BlockPos p,int state) {
+        if(managedRows)throw new IllegalStateException("managed hopper has native block-entity ticks, not scheduled wakes");
         if(!"true".equals(blocks.prop(state,"enabled")))return;
         long now=world.gameTime(),ready=readyAt.getOrDefault(p,now);
         if(ready>now) {world.scheduleBlock(blocks.blockKind(state),p,(int)Math.min(Integer.MAX_VALUE,ready-now),0);return;}
         var facing=blocks.facing(state);if(facing==null)return;
         try {
             var self=store(p);if(self==null)return;
-            boolean pushed=transfer(self,store(facing.move(p)),Direction.DOWN,facing.opposite());
-            boolean pulled=transfer(store(Direction.UP.move(p)),self,Direction.DOWN,Direction.UP);
+            boolean pushed=transfer(self,store(facing.move(p)),Direction.DOWN,facing.opposite(),false);
+            boolean pulled=transfer(store(Direction.UP.move(p)),self,Direction.DOWN,Direction.UP,false);
             boolean changed=pushed||pulled;
             readyAt.put(p,now+(changed?8:1));
             world.blockEntityField(p,"TransferCooldown",new IntTag(changed?8:0));

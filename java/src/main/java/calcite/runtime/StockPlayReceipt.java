@@ -11,7 +11,7 @@ import java.util.Arrays;
 /** Owner-side placement and Play opening, independent of the wire thread's final options. */
 public record StockPlayReceipt(long connection,UUID player,Kind kind,byte[] fields) {
     public static final int TAG=252;
-    public enum Kind { BEGIN,POLL,POLLED,COMMIT,OPEN }
+    public enum Kind { BEGIN,POLL,POLLED,COMMIT,OPEN,TRANSIENT }
     public StockPlayReceipt {
         if(connection<0)throw new IllegalArgumentException("negative connection");
         Objects.requireNonNull(player);Objects.requireNonNull(kind);fields=fields.clone();
@@ -28,6 +28,7 @@ public record StockPlayReceipt(long connection,UUID player,Kind kind,byte[] fiel
         var f=new PacketReader(receipt.fields);
         switch(receipt.kind()){
             case BEGIN,POLL,OPEN -> f.finish();
+            case TRANSIENT -> {if(f.count(1_100_000)==0)throw new ProtocolException("empty transient Play output");f.bytes(32);if(f.u8()>1)throw new ProtocolException("invalid transient acceptance");f.finish();}
             case POLLED -> {int state=f.u8();if(state>=PlayerPlacement.State.values().length)throw new ProtocolException("invalid placement state");f.finish();}
             case COMMIT -> {
                 var source=ReplayAdmission.decode(f.byteArray(1_048_576));
@@ -44,6 +45,20 @@ public record StockPlayReceipt(long connection,UUID player,Kind kind,byte[] fiel
         return new PacketWriter().byteArray(ReplayAdmission.encode(source),1_048_576).varInt(joined.entityId()).string(joined.dimension(),256)
                 .f64(joined.position().x()).f64(joined.position().y()).f64(joined.position().z())
                 .f32(joined.rotation().yaw()).f32(joined.rotation().pitch()).toByteArray();
+    }
+    static byte[] transientFields(byte[] body,boolean accepted){
+        if(body.length==0||body.length>1_100_000)throw new IllegalArgumentException("invalid transient Play body");
+        try{
+            byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(body);
+            return new PacketWriter().varInt(body.length).raw(digest).bool(accepted).toByteArray();
+        }catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    boolean transientAccepted(byte[] actual)throws ProtocolException{
+        if(kind!=Kind.TRANSIENT)throw new ProtocolException("not a transient receipt");
+        boolean accepted=fields[fields.length-1]!=0;
+        if(!Arrays.equals(fields,transientFields(actual,accepted)))
+            throw new ProtocolException("different actual transient Play body");
+        return accepted;
     }
     Result admission()throws ProtocolException{
         if(kind!=Kind.COMMIT)throw new ProtocolException("not a placement commit");

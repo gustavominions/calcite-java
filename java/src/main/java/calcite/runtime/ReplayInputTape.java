@@ -82,7 +82,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
-    private boolean closed,startupListWritten,playAdmissionWritten;
+    private boolean closed,startupListWritten,playAdmissionWritten,recordedTransient;
     private final java.util.Map<String,Long> levelSeeds=new java.util.LinkedHashMap<>();
     private int consumedLevelSeeds;
     private String replayMotd="Calcite Java";
@@ -209,6 +209,19 @@ public final class ReplayInputTape implements AutoCloseable {
             throw new ProtocolException("different stock placement/Play cut at tick "+ticks+": "+actual.kind());
         inputs.remove();
     }
+    boolean recordedTransient(){return recordedTransient;}
+    boolean stockTransient(long connection,java.util.UUID player,byte[] body,boolean accepted)throws IOException{
+        owner();if(!stockViewAudit)throw new IllegalStateException("stock transient owner not bound");
+        if(mode==Mode.RECORD){
+            stockPlay(new StockPlayReceipt(connection,player,StockPlayReceipt.Kind.TRANSIENT,StockPlayReceipt.transientFields(body,accepted)));
+            return accepted;
+        }
+        var receipt=peekStockPlay(connection,player,StockPlayReceipt.Kind.TRANSIENT)
+                .orElseThrow(()->new ProtocolException("missing actual transient Play receipt at tick "+ticks));
+        boolean decision=receipt.transientAccepted(body);
+        stockPlay(receipt);
+        return decision;
+    }
     byte[] stockNatural(StockNaturalReceipt actual)throws IOException{
         owner();if(!stockViewAudit)throw new IllegalStateException("stock natural audit not bound");
         if(mode==Mode.RECORD){add(StockNaturalReceipt.TAG,actual.encode());return actual.value();}
@@ -223,6 +236,8 @@ public final class ReplayInputTape implements AutoCloseable {
         var read=CalciteInputLog.decode(Files.readAllBytes(path));
         var seeds=readLevelSeeds(read);
         var tape=new ReplayInputTape(Mode.REPLAY,null,read);
+        for(var record:read.records())if(record.tag()==StockPlayReceipt.TAG&&
+                StockPlayReceipt.decode(record.body()).kind()==StockPlayReceipt.Kind.TRANSIENT)tape.recordedTransient=true;
         tape.levelSeeds.putAll(seeds);
         if(!tape.inputs.isEmpty()&&tape.inputs.peek().tag()==JAVA_SERVER_LIST){
             var fields=new PacketReader(tape.inputs.remove().body());

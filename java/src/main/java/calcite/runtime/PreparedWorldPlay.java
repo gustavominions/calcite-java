@@ -1895,7 +1895,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     void sendTransientPeer(byte[] body){
         bindOwner();
-        play.swingViewer().ifPresent(viewer->viewer.offer(body));
+        var viewer=play.swingViewer();
+        if(stockViewAudit==null||stockViewAudit.mode()==ReplayInputTape.Mode.REPLAY&&!stockViewAudit.recordedTransient()){
+            viewer.ifPresent(v->v.offer(body));return;
+        }
+        try{
+            if(stockViewAudit.mode()==ReplayInputTape.Mode.RECORD){
+                boolean accepted=viewer.map(v->v.offer(body)).orElse(false);
+                stockViewAudit.stockTransient(stockViewConnection,admitted.profile().id(),body,accepted);
+            }else if(stockViewAudit.stockTransient(stockViewConnection,admitted.profile().id(),body,false)&&
+                    !viewer.map(v->v.offer(body)).orElse(false)){
+                throw new ProtocolException("recorded transient recipient is no longer active");
+            }
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     void withCohortSound(java.util.function.BiConsumer<PeerState,byte[]> sound){

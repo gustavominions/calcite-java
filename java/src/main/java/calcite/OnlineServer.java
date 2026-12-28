@@ -67,7 +67,7 @@ final class OnlineServer {
           [--create-seed SEED | --create-flat-seed SEED | --create-from-properties] [--bonus-chest] [--players COUNT] [--ticks COUNT] [--trusted-plugin ID=JAR]... [--wasm-plugin ID=FILE]... [--native-plugin ID=FILE]...
           [--wasm-world-write ID]... [--native-world-write ID]...
           [--operator UUID=LEVEL]...
-          [--record-replay NEW_FILE]
+          [--record-replay NEW_FILE] (local supervised stock restart uses NEW_FILE.generation-N)
           [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
           [--chat-keys PEM_FILE]
           [--local-plugin-pack ZIP --local-plugin-pack-sha1 SHA1]
@@ -243,6 +243,21 @@ final class OnlineServer {
 
     static int run(String[] args) {return run(args,null);}
 
+    /** D2655: a recording cannot carry connections over to another process.
+     * Only the existing explicitly held local stock owner may stop, close its
+     * tape/world and record another immutable generation with the same options. */
+    private static boolean recordingRestart(Options options){
+        return options.recordReplay!=null&&options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties
+                &&Set.of("127.0.0.1","::1").contains(options.host)&&options.port!=0
+                &&options.plugins.isEmpty()&&options.wasm.isEmpty()&&options.nativePlugins.isEmpty()
+                &&options.chatKeys==null&&options.rescueJournal==null;
+    }
+    static Optional<Path> supervisedRecording(String[] args){
+        if(!Arrays.asList(args).contains("--record-replay"))return Optional.empty();
+        var parsed=options(args);
+        return recordingRestart(parsed)?Optional.of(parsed.recordReplay):Optional.empty();
+    }
+
     static int run(String[] args,LocalServerHolder.ChildControl holder) {
         if (args.length == 1 && args[0].equals("--help")) { System.out.print(HELP); return 0; }
         Options options;
@@ -276,7 +291,7 @@ final class OnlineServer {
                 throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){
                 if(options.localHangSeconds>0)holder.enableHangGuard();
-                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
+                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&(options.recordReplay==null||recordingRestart(options)),
                         localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options),
                         releaseChannel==null?null:releaseChannel::submit,localHangingMove(options));
                 if(holder.shouldStop())return 0;
@@ -865,7 +880,7 @@ final class OnlineServer {
                                 player,players,access::changeModes);
                         if(mode.isPresent())return mode;
                         var loot=calcite.runtime.StockLootRecipeCommands.execute(command,permission,commandFeedback.get(),
-                                player,players,world,access);
+                                player,players,world,access,scoreboard.get(),opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&tape==null);
                         if(loot.isPresent())return loot;
                         var waypoint=calcite.runtime.StockWaypointCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access);

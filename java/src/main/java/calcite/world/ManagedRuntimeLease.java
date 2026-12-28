@@ -148,7 +148,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 boolean comparator=kind.value().equals("minecraft:comparator")&&row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))&&
                         row.children().get("OutputSignal") instanceof IntTag signal&&signal.value()>=0&&signal.value()<=15;
                 boolean detector=kind.value().equals("minecraft:daylight_detector")&&row.children().keySet().equals(Set.of("id","x","y","z"));
-                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row))throw new IOException("adopted managed terrain requires canonical comparator/daylight/stock station sidecars only");
+                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row)&&!ManagedHopperContainer.canonical(row))throw new IOException("adopted managed terrain requires canonical supported stock sidecars only");
             }
         }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
@@ -421,6 +421,18 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             stockStations=calcite.runtime.StockStationRecipes.load(environmentBundle,registry);
         }
         return stockStations;
+    }
+    /** The bounded hopper owner has no entity-store or loose item suction
+     * route. Verify its entire real resident cut is initially empty. */
+    public synchronized void requireEmptyHopperRoster()throws IOException{
+        active();if(timedTerrain==null||residentSteps!=0)throw new IOException("managed hopper requires exact initial empty resident cut");
+        for(var at:allowed)if(!entityStore.read(at).entities().isEmpty())throw new IOException("managed hopper cannot admit resident pickup or entity containers");
+    }
+    public synchronized void beginAdoptedHopper(calcite.game.BlockPos pos,Map<calcite.game.BlockPos,CompoundTag> rows,Set<ChunkPos> terrain,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row outside actual local turn");timedTerrain.beginHopper(pos,rows,terrain);
+    }
+    public synchronized void completedAdoptedHopper(calcite.game.BlockPos pos,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row owner absent");timedTerrain.completedHopper(pos);
     }
     public synchronized void beginAdoptedStation(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed station row outside actual local turn");

@@ -116,6 +116,25 @@ public final class ReplayDriver {
                                         }
                                         return true;
                                     });
+                                    if(audit&&input.recordedTransient()){
+                                        // Same stock owner recipient order and tracking gate as live.
+                                        peer.withCohortTrackingOutput((source,body,transientPacket)->{
+                                            for(var viewer:peers.values())if(viewer!=peer&&
+                                                    tracking.paired(viewer.listedEntity().orElse(-1),source.entity())&&viewer.seesPeer(source)){
+                                                if(transientPacket)viewer.sendTransientPeer(body);
+                                                else viewer.sendPeer(List.of(body));
+                                            }
+                                        });
+                                        peer.withCohortSound((source,body)->{
+                                            for(var viewer:peers.values())if(viewer!=peer){
+                                                var listener=viewer.peerState().orElse(null);
+                                                if(listener==null||!source.dimension().equals(listener.dimension()))continue;
+                                                var at=source.motion().position();var ear=listener.motion().position();
+                                                double dx=at.x()-ear.x(),dy=at.y()-ear.y(),dz=at.z()-ear.z();
+                                                if(dx*dx+dy*dy+dz*dz<16*16)viewer.sendTransientPeer(body);
+                                            }
+                                        });
+                                    }
                                     peer.withCohortCommandTree((player,stock)->{
                                         int permission=env.operatorLevel(player.id());
                                         return calcite.command.StockCommandTree.withTickControls(

@@ -773,12 +773,12 @@ public final class BoundedPlayTranscript {
         private final WeakReference<Exchange> lease;
         private final Thread owner;
         private SwingViewer(Exchange exchange,Thread owner){this.lease=new WeakReference<>(exchange);this.owner=owner;}
-        void offer(byte[] body){
-            if(Thread.currentThread()!=owner)return;
+        boolean offer(byte[] body){
+            if(Thread.currentThread()!=owner)return false;
             var exchange=lease.get();
-            if(exchange==null||!exchange.canTrack())return;
+            if(exchange==null||!exchange.canTrack())return false;
             // A saturated recipient drops only this transient packet.
-            try{exchange.emit(List.of(body));}catch(IOException saturated){/* transient output only */}
+            try{exchange.emit(List.of(body));return true;}catch(IOException saturated){return false;}
         }
     }
     private static final class Exchange {

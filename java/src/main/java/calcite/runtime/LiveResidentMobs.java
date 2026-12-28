@@ -197,6 +197,7 @@ final class LiveResidentMobs {
         // Native Living movement emission is transient; never restart a clock after an unproved move.
         float moveEmissionDistance,nextEmissionStep=1F;
         boolean movementEmissionLost;
+        boolean nativeShallowWater;float shallowWaterDistance;
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
         boolean pendingLidMove;
@@ -1371,11 +1372,26 @@ final class LiveResidentMobs {
                         residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
                 vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
             }else vy=v.y()-(m.noGravity?0:.08);
-            var fluid=world.fluid(m.pos);
-            if(fluid!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
+            LiveItemEntities.NativeLivingWater wetCarry=null;
+            // This continuous shallow lane starts where the actual loaded
+            // body's first native base tick is already wet (no splash).
+            // A deeper/unsupported/nonzero-input turn permanently retires
+            // it: the general FloatGoal and living splash RNG owner remains
+            // outside this receipt.
+            if((m.age==0||m.nativeShallowWater)&&!m.noAi()&&!pursuing&&!eating&&m.dx==0&&m.dz==0
+                    &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0
+                    &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                    &&simpleVerticalBody(m,owner,from)&&EntityNumbers.intOr(m.original.children().get("Air"),300)==300){
+                wetCarry=world.nativeShallowWaterTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),v,m.noGravity,
+                        m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+                if(wetCarry!=null)m.shallowWaterDistance=wetCarry.movedDistance();
+            }
+            m.nativeShallowWater=wetCarry!=null;
+            var fluid=wetCarry!=null?LiveItemEntities.Fluid.WATER:world.fluid(m.pos);
+            if(wetCarry==null&&fluid!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
-            var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
+            var ask=wetCarry!=null?wetCarry.wanted():new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             // Native ai_start_as clamps existing motion, and a zero-input
             // move_relative adds positive zero on each axis. Movement runs
             // before default gravity and air drag. The horizontal carry
@@ -1460,7 +1476,7 @@ final class LiveResidentMobs {
             if(unstuck)ask=m.stuck.scale(ask);
             m.stuck=LiveItemEntities.ResidentStuck.NONE;
             if(!nativeDryCarry)world.discardNativeResidentReads();
-            var moved=nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
+            var moved=wetCarry!=null?wetCarry.move():nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
@@ -1503,7 +1519,8 @@ final class LiveResidentMobs {
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
-            if(nativeDryCarry){
+            if(wetCarry!=null)m.velocity=wetCarry.velocity();
+            else if(nativeDryCarry){
                 // Native Body.restitute stops carried Y on a neutral floor.
                 // Otherwise carry the unclipped snap (or unstuck_move's reset).
                 // Living.travel_in_air adds gravity *after* that restitution,

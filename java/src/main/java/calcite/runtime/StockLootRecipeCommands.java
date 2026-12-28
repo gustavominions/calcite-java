@@ -36,6 +36,12 @@ public final class StockLootRecipeCommands {
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
             PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access)throws IOException {
+        return execute(command,permission,feedback,source,players,world,access,null,false);
+    }
+    public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,
+            StockScoreboardCommands board,boolean looseStock)throws IOException {
         if(permission<2||permission>4)return Optional.empty();
         if(command.startsWith("recipe give ")||command.startsWith("recipe take ")) {
             StockRecipeArguments.Parsed parsed;
@@ -53,7 +59,7 @@ public final class StockLootRecipeCommands {
                     number(count),targets.size()==1?text(targets.getFirst().name()):number(targets.size()));
         }
         if(command.equals("clear")||command.startsWith("clear "))return clear(command,feedback,source,players,world,access);
-        if(command.startsWith("item "))return item(command,feedback,source,players,world,access);
+        if(command.startsWith("item "))return item(command,feedback,source,players,world,access,board,looseStock);
         if(!command.startsWith("loot "))return Optional.empty();
         var playerLoot=parsePlayerLoot(command,permission);
         if(playerLoot.isPresent())return Optional.of(playerLoot(playerLoot.orElseThrow(),source,players,world,access,feedback).packets());
@@ -318,7 +324,7 @@ public final class StockLootRecipeCommands {
 
     private static Optional<List<byte[]>> item(String command,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.TicketedWorld world,
-            PreparedCohortService.CommandAccess access)throws IOException {
+            PreparedCohortService.CommandAccess access,StockScoreboardCommands board,boolean looseStock)throws IOException {
         var in=new StockCommandInput(command);
         try{
             in.take();
@@ -327,17 +333,25 @@ public final class StockLootRecipeCommands {
             boolean modify=operation.equals("modify");
             String targetKind=in.take();
             List<PreparedCohortService.Player> targets=List.of();
+            List<StockResidentPick> looseTargets=null;
             BlockPos blockTarget=null;LiveSimulationHooks targetHooks=null;
             if(targetKind.equals("entity")){
-                targets=select(in.take(),source,players);
-                if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                String selector=in.take();
+                if(looseStock&&StockExecuteCommand.looseItemSelector(selector)){
+                    looseTargets=StockExecuteCommand.looseItemPicks(selector,source,world,board).orElseThrow(IllegalArgumentException::new);
+                    if(looseTargets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                }else{
+                    targets=select(selector,source,players);
+                    if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                }
             }else if(targetKind.equals("block")){
                 blockTarget=in.position(source);
                 targetHooks=loadedItemBlock(world,source.dimension(),blockTarget);
             }else return Optional.empty();
             String slotName=in.take();
-            int[] destinations=blockTarget==null?playerItemRange(slotName):null;
-            if(blockTarget==null&&destinations==null){
+            int[] destinations=blockTarget==null&&looseTargets==null?playerItemRange(slotName):null;
+            if(looseTargets!=null&&!looseContents(slotName))return reply(true,true,"commands.item.target.no_such_slot",text(slotName));
+            if(blockTarget==null&&looseTargets==null&&destinations==null){
                 if(slotName.equals("armor.*"))return reply(true,true,"commands.generic.failed");
                 int slot=slotName.equals("player.cursor")||slotName.equals("horse.chest")?499:
                         slotName.matches("player\\.crafting\\.[0-3]")?copySlot(slotName):slot(slotName);
@@ -359,10 +373,17 @@ public final class StockLootRecipeCommands {
                 if(method.equals("from")){
                     String sourceKind=in.take();
                     List<PreparedCohortService.Player> sources=List.of();
+                    List<StockResidentPick> looseSources=null;
                     BlockPos blockSource=null;LiveSimulationHooks sourceHooks=null;
                     if(sourceKind.equals("entity")){
-                        sources=select(in.take(),source,players);
-                        if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                        String selector=in.take();
+                        if(looseStock&&StockExecuteCommand.looseItemSelector(selector)){
+                            looseSources=StockExecuteCommand.looseItemPicks(selector,source,world,board).orElseThrow(IllegalArgumentException::new);
+                            if(looseSources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                        }else{
+                            sources=select(selector,source,players);
+                            if(sources.isEmpty())return reply(true,true,"argument.entity.notfound.entity");
+                        }
                     }else if(sourceKind.equals("block")){
                         blockSource=in.position(source);
                         sourceHooks=loadedItemBlock(world,source.dimension(),blockSource);
@@ -392,6 +413,9 @@ public final class StockLootRecipeCommands {
                                 return reply(true,true,"commands.generic.failed");
                             copies.add(new calcite.game.PlayerInventory.PickedStack<>(stack,-1));
                         }
+                    }else if(looseSources!=null){
+                        if(!looseContents(sourceSlotName))return reply(true,true,"commands.item.source.no_such_slot",text(sourceSlotName));
+                        for(var pick:looseSources)copies.add(looseOwner(world,pick).readCommandItem(pick).orElseThrow(IllegalArgumentException::new));
                     }else{
                         int[] from=playerItemRange(sourceSlotName);
                         if(from==null)from=new int[]{copySlot(sourceSlotName)};
@@ -459,6 +483,35 @@ public final class StockLootRecipeCommands {
                 return reply(feedback,false,"commands.item.block."+(modify?"modify":"replace")+".success"+(known!=null?".known_item":""),
                         args.toArray(TranslatableText.Argument[]::new));
             }
+            if(looseTargets!=null){
+                var changed=new ArrayList<StockResidentPick>();
+                // Resolve actual held rows and existing presentation before touching.
+                for(var pick:looseTargets){
+                    var live=looseOwner(world,pick);
+                    var actor=live.commandItemActor(pick).orElseThrow(IllegalArgumentException::new);
+                    if(board!=null)board.residentActorDisplay(actor);
+                }
+                for(var pick:looseTargets){
+                    var live=looseOwner(world,pick);
+                    var copy=modify?new calcite.game.PlayerInventory.PickedStack<>(modifier.apply(
+                            live.readCommandItem(pick).orElseThrow(IllegalArgumentException::new).stack()),-1):provider.getFirst();
+                    // Native feedback uses the item's post-write name. Refuse
+                    // an unavailable dynamic name before publishing this row.
+                    if(feedback&&live.commandItemActor(pick,copy.stack()).isEmpty())continue;
+                    if(live.replaceCommandItem(pick,copy))changed.add(pick);
+                }
+                if(changed.isEmpty())return itemFailed(known);
+                if(!feedback)return Optional.of(List.of());
+                String key="commands.item.entity."+(modify?"modify":"replace")+".success."+(changed.size()==1?"single":"multiple");
+                var args=new ArrayList<TranslatableText.Argument>();
+                args.add(number(changed.size()));
+                if(changed.size()==1){
+                    var pick=changed.getFirst();var actor=looseOwner(world,pick).commandItemActor(pick).orElseThrow(IllegalArgumentException::new);
+                    args.add(new TranslatableText.Text(board==null?actor.bareDisplay():board.residentActorDisplay(actor)));
+                }
+                if(known!=null){key+=".known_item";args.add(new TranslatableText.Text(shown));}
+                return reply(true,false,key,args.toArray(TranslatableText.Argument[]::new));
+            }
             var changed=new ArrayList<PreparedCohortService.Player>();
             int total=0;
             if(destinations.length==1){
@@ -506,6 +559,13 @@ public final class StockLootRecipeCommands {
         }
     }
 
+    private static boolean looseContents(String name){
+        var range=physicalRange(name);if(range!=null)return java.util.Arrays.stream(range).anyMatch(n->n==0);
+        try{return copySlot(name)==0;}catch(IllegalArgumentException invalid){return false;}
+    }
+    private static LiveItemEntities looseOwner(PreparedCohortService.TicketedWorld world,StockResidentPick pick)throws IOException{
+        return world.liveItems(pick.dimension()).orElseThrow(IllegalArgumentException::new);
+    }
     private static Optional<List<byte[]>> itemFailed(Stack known)throws IOException {
         return known==null?reply(true,true,"commands.item.target.failed"):
                 reply(true,true,"commands.item.target.failed.known_item",

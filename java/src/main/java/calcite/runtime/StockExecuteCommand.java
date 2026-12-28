@@ -448,7 +448,11 @@ public final class StockExecuteCommand {
     }
     private static Optional<List<StockResidentPick>> orderedResidentPicks(PlainResidentCount query,String dimension,Vec3 origin,
             PreparedCohortService.TicketedWorld world,StockScoreboardCommands scoreboard)throws IOException{
-        if(world==null||LiveResidentMobs.type("minecraft:"+query.family)==null)return Optional.empty();
+        return orderedResidentPicks(query,dimension,origin,world,scoreboard,false);
+    }
+    private static Optional<List<StockResidentPick>> orderedResidentPicks(PlainResidentCount query,String dimension,Vec3 origin,
+            PreparedCohortService.TicketedWorld world,StockScoreboardCommands scoreboard,boolean loose)throws IOException{
+        if(world==null||(!loose&&LiveResidentMobs.type("minecraft:"+query.family)==null))return Optional.empty();
         var area=query.spatial.isEmpty()?null:StockResidentSelectorArea.resolve(query.spatial,origin);
         if(query.scoreFilter.active()&&scoreboard==null)return Optional.empty();
         var filter=query.scoreFilter.active()?scoreboard.residentSelectorFilter(query.scoreFilter):null;
@@ -464,6 +468,15 @@ public final class StockExecuteCommand {
         }
         int n=Math.min(query.limit,rows.size());if(n>MAX_BRANCHES)throw new Limit();
         return Optional.of(List.copyOf(rows.subList(0,n)));
+    }
+    static boolean looseItemSelector(String token){
+        return plainResidentCount(token).map(q->q.family.equals("item")).orElse(false);
+    }
+    static Optional<List<StockResidentPick>> looseItemPicks(String token,PreparedCohortService.Player source,
+            PreparedCohortService.TicketedWorld world,StockScoreboardCommands board)throws IOException{
+        var query=plainResidentCount(token);
+        return query.isPresent()&&query.orElseThrow().family.equals("item")?
+                orderedResidentPicks(query.orElseThrow(),source.dimension(),source.motion().position(),world,board,true):Optional.empty();
     }
     private static boolean residentSpatial(Plan plan){
         return plan.ops.stream().anyMatch(op->op.kind.startsWith("resident_"))||plan.nested!=null&&residentSpatial(plan.nested);

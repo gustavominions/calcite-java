@@ -133,6 +133,7 @@ public final class LiveItemEntities {
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
     public record NativeProjectileFluid(boolean wet,Vec3 velocity){}
+    public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
     public record DryInside(Move move,LivingFall contact){}
@@ -261,6 +262,8 @@ public final class LiveItemEntities {
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
+        default NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
+                boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
@@ -1768,9 +1771,67 @@ public final class LiveItemEntities {
     Optional<List<StockResidentPick>> selectorLivingPicks(String dimension,String family,Set<ChunkPos> accessible,List<String> tags,
             StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
         check();
-        if(LiveResidentMobs.type(family)==null||!nativeSavedRootSource()||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
+        if((!family.equals("minecraft:item")&&LiveResidentMobs.type(family)==null)||!nativeSavedRootSource()||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
             return Optional.empty();
-        return mobs.selectorLivingPicks(dimension,family,accessible,tags,area,scoreboard);
+        if(!family.equals("minecraft:item"))return mobs.selectorLivingPicks(dimension,family,accessible,tags,area,scoreboard);
+        var predicate=new StockSelectorTags.Tests(tags,scoreboard);
+        var sections=new java.util.TreeMap<Long,List<Item>>();
+        boolean boxed=area!=null&&area.box()!=null;
+        for(var item:items.values())if(accessible.contains(item.column())){
+            int match=selectorMatch(item,predicate,area);if(match<0)return Optional.empty();if(match==0)continue;
+            var pos=item.position;long x=((int)Math.floor(pos.x()))>>4,z=((int)Math.floor(pos.z()))>>4,y=ResidentTurns.section(pos.y());
+            long key=(x&0x3fffffL)<<42|(z&0x3fffffL)<<20|(y&0xfffffL);
+            sections.computeIfAbsent(key,ignored->new ArrayList<>()).add(item);
+        }
+        if(!boxed&&sections.size()>1)return Optional.empty();
+        var out=new ArrayList<StockResidentPick>();
+        for(var group:sections.values()){
+            var ordered=new ArrayList<>(group);ordered.sort(java.util.Comparator.comparingLong(i->i.pushAdmission));
+            if(!boxed&&!ordered.equals(group))return Optional.empty();
+            for(var i:ordered)out.add(new StockResidentPick(dimension,i.entity,i.uuid,i.position,i.rotation.yaw(),0,0.2125F));
+        }
+        return Optional.of(List.copyOf(out));
+    }
+    private Item commandItem(StockResidentPick pick){
+        var i=items.get(pick.uuid());
+        return i!=null&&i.entity==pick.entity()&&!i.data.removed()&&i.position.equals(pick.position())&&world.available(i.column())?i:null;
+    }
+    Optional<calcite.game.PlayerInventory.PickedStack<Stack>> readCommandItem(StockResidentPick pick){
+        check();var i=commandItem(pick);return i==null?Optional.empty():Optional.of(new calcite.game.PlayerInventory.PickedStack<>(view(i).stack(),-1));
+    }
+    Optional<StockResidentActor> commandItemActor(StockResidentPick pick){
+        check();var i=commandItem(pick);return i==null?Optional.empty():commandItemActor(pick,view(i).stack());
+    }
+    Optional<StockResidentActor> commandItemActor(StockResidentPick pick,Stack stack){
+        check();var i=commandItem(pick);if(i==null)return Optional.empty();
+        var custom=i.original.children().get("CustomName");
+        if(custom!=null&&!(custom instanceof StringTag))return Optional.empty();
+        Tag name=custom;
+        if(name==null){
+            if(stack==null)name=new StringTag("");
+            else {
+                String id=StockItemData.name(stack.item());
+                // These native Item.getName variants have dynamic component-specific
+                // localization not owned by the ordinary scalar name projection.
+                if(java.util.Set.of("minecraft:potion","minecraft:splash_potion","minecraft:lingering_potion",
+                        "minecraft:tipped_arrow","minecraft:player_head","minecraft:compass","minecraft:shield").contains(id))
+                    return Optional.empty();
+                if(ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.ITEM_NAME) instanceof ScalarItemStacks.ItemName n)
+                    name=n.translated()?new calcite.wire.TranslatableText(n.text()).toNbt():new StringTag(n.text());
+                else return Optional.empty();
+            }
+        }
+        return Optional.of(new StockResidentActor(pick,"minecraft:item",name,null));
+    }
+    boolean replaceCommandItem(StockResidentPick pick,calcite.game.PlayerInventory.PickedStack<Stack> copy)throws IOException{
+        check();var i=commandItem(pick);if(i==null||copy.index()>=0)return false;
+        var stack=copy.stack();CompoundTag next=null;
+        if(stack!=null){
+            try{next=StockItemData.toSavedPlay(stack);if(next==null)return false;}
+            catch(ProtocolException|IllegalArgumentException invalid){return false;}
+        }
+        i.data.replaceStack(next);i.syncStack();i.explorerOrigin=null;
+        dirty.add(i.column());pendingTransfers=true;return true;
     }
     java.util.OptionalLong selectorScoredResident(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area,java.util.function.Predicate<UUID> scoreboard){
         check();
@@ -2614,6 +2675,7 @@ public final class LiveItemEntities {
         return new View(i.entity,i.uuid,i.position,i.velocity,i.rotation.yaw(),i.ground,stack,tracked,i.stackRevision,i.noGravity,i.honeyLandings);
     }
     private static Stack decodeResidentStack(CompoundTag tag) {
+        if(tag.children().isEmpty())return null;
         var decoded=StockItemData.fromSavedPlay(tag);
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
             throw new IllegalStateException("invalid resident item stack");
@@ -3592,7 +3654,7 @@ public final class LiveItemEntities {
         Objects.requireNonNull(dispatch);
         int total=0;
         for (var item : inRectangle(contact.minX()-.125,contact.minZ()-.125,contact.maxX()+.125,contact.maxZ()+.125,true)) {
-            if (!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
+            if (item.data.isEmpty()||!item.data.canPlayerPickUp(player) || !contact.intersects(box(item.position))) continue;
             Stack stack=view(item).stack();
             int remaining=insertPickup(inventory,selected,stack);
             total+=stack.count()-remaining;

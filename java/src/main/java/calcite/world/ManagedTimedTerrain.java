@@ -21,7 +21,9 @@ final class ManagedTimedTerrain {
     private final Map<ChunkPos,SavedChunkTicks.Queues> queues=new LinkedHashMap<>(),pending=new LinkedHashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> edited=new LinkedHashMap<>();
     private Due activeDue;
-    private calcite.game.BlockPos activeDaylight,activeStation;
+    private calcite.game.BlockPos activeDaylight,activeStation,activeHopper;
+    private Map<calcite.game.BlockPos,CompoundTag> hopperRows=Map.of();
+    private Map<String,Integer> hopperBefore=Map.of();
     private CompoundTag currentStation;
     private Set<ChunkPos> activeTerrain=Set.of();
     private final Set<Due> remaining=new HashSet<>();
@@ -55,7 +57,7 @@ final class ManagedTimedTerrain {
         unpacked.putIfAbsent(at,gameTime);
     }
     List<Due> beforeTurn(long time)throws IOException{
-        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.isEmpty()||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
+        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty()||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
         return due(time);
     }
     private List<Due> due(long time)throws IOException{
@@ -75,7 +77,7 @@ final class ManagedTimedTerrain {
      * its first callback. A neighboring callback can reschedule a later row
      * from that batch; it cannot be treated as a duplicate of the removed row. */
     void beginPhase(boolean fluid,long time)throws IOException{
-        if(activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase still active");
+        if(activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase still active");
         for(var current:due(time))if(current.fluid()==fluid){
             var row=current.row();var at=new ChunkPos(row.position().x()>>4,row.position().z()>>4);
             var old=pending.get(at);var next=new ArrayList<>(fluid?old.fluids():old.blocks());
@@ -89,11 +91,11 @@ final class ManagedTimedTerrain {
             throw new IOException("managed scheduled footprint outside owned FULL/unpacked terrain");
     }
     void beginCallback(Due due,Set<ChunkPos> terrain)throws IOException{
-        if(activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.contains(due)||!allowed.containsAll(terrain))throw new IOException("managed scheduled callback outside collected phase");
+        if(activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.contains(due)||!allowed.containsAll(terrain))throw new IOException("managed scheduled callback outside collected phase");
         activeDue=due;activeTerrain=Set.copyOf(terrain);
     }
     void scheduled(boolean fluid,Tick tick,long time)throws IOException{
-        if(activeDue==null&&activeDaylight==null&&activeStation==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
+        if(activeDue==null&&activeDaylight==null&&activeStation==null&&activeHopper==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
         var at=new ChunkPos(tick.position().x()>>4,tick.position().z()>>4);var old=pending.get(at);
         if(old==null||!unpacked.containsKey(at))throw new IOException("managed scheduled receiver not unpacked");
         var next=new ArrayList<>(fluid?old.fluids():old.blocks());
@@ -108,7 +110,7 @@ final class ManagedTimedTerrain {
     /** Distinct native block-entity row phase, never a synthesized tick. */
     void beginDaylight(calcite.game.BlockPos pos,Set<ChunkPos> terrain)throws IOException{
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
-        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||!terrain.contains(at)||!unpacked.containsKey(at))
+        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||!terrain.contains(at)||!unpacked.containsKey(at))
             throw new IOException("managed daylight outside exact block-entity row owner");
         var doc=edited.get(at);if(doc==null)doc=ChunkNbtDocument.read(original.get(at));
         if(!(doc.tag().children().get("block_entities") instanceof ListTag rows)||rows.elements().stream().noneMatch(raw->raw instanceof CompoundTag row&&
@@ -122,7 +124,7 @@ final class ManagedTimedTerrain {
     }
     void beginStation(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain)throws IOException{
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
-        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||!terrain.contains(at)||!unpacked.containsKey(at)||!ManagedHeatStation.canonicalStation(source))
+        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||!terrain.contains(at)||!unpacked.containsKey(at)||!ManagedHeatStation.canonicalStation(source))
             throw new IOException("managed station outside exact block-entity row owner");
         var doc=edited.get(at);if(doc==null)doc=ChunkNbtDocument.read(original.get(at));
         if(!(doc.tag().children().get("block_entities") instanceof ListTag rows)||rows.elements().stream().filter(source::equals).count()!=1||
@@ -145,19 +147,76 @@ final class ManagedTimedTerrain {
         }
         if(changed!=1)return false;currentStation=replacement;return true;
     }
+    void beginHopper(calcite.game.BlockPos pos,Map<calcite.game.BlockPos,CompoundTag> rows,Set<ChunkPos> terrain)throws IOException{
+        if(published||activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||
+                rows.isEmpty()||rows.size()>3||!rows.containsKey(pos)||!new StringTag("minecraft:hopper").equals(rows.get(pos).children().get("id")))
+            throw new IOException("managed hopper outside exact ordinary store owners");
+        for(var entry:rows.entrySet()){
+            var p=entry.getKey();var row=entry.getValue();var at=new ChunkPos(p.x()>>4,p.z()>>4);
+            if(!terrain.contains(at)||!unpacked.containsKey(at)||!ManagedHopperContainer.canonical(row)||
+                    !row.children().get("x").equals(new IntTag(p.x()))||!row.children().get("y").equals(new IntTag(p.y()))||!row.children().get("z").equals(new IntTag(p.z())))
+                throw new IOException("managed hopper store not owned");
+            var doc=edited.get(at);if(doc==null)doc=ChunkNbtDocument.read(original.get(at));
+            if(!(doc.tag().children().get("block_entities") instanceof ListTag saved)||saved.elements().stream().filter(row::equals).count()!=1)
+                throw new IOException("managed hopper store before-image differs");
+        }
+        activeHopper=pos;activeTerrain=Set.copyOf(terrain);hopperRows=new LinkedHashMap<>(rows);hopperBefore=hopperTotals(rows);
+    }
+    void completedHopper(calcite.game.BlockPos pos)throws IOException{
+        if(!pos.equals(activeHopper))throw new IOException("foreign managed hopper row result");
+        if(!hopperBefore.equals(hopperTotals(hopperRows)))throw new IOException("managed hopper pair did not conserve its exact items");
+        activeHopper=null;activeTerrain=Set.of();hopperRows=Map.of();hopperBefore=Map.of();
+    }
+    private static Map<String,Integer> hopperTotals(Map<calcite.game.BlockPos,CompoundTag> rows){
+        var counts=new HashMap<String,Integer>();
+        for(var row:rows.values())for(var raw:((ListTag)row.children().get("Items")).elements()){
+            var item=(CompoundTag)raw;counts.merge(((StringTag)item.children().get("id")).value(),((IntTag)item.children().get("count")).value(),Integer::sum);
+        }
+        return Map.copyOf(counts);
+    }
+    private static boolean oneItem(Tag before,Tag after){
+        var a=new HashMap<Byte,CompoundTag>();var b=new HashMap<Byte,CompoundTag>();
+        for(var raw:((ListTag)before).elements()){var row=(CompoundTag)raw;a.put(((ByteTag)row.children().get("Slot")).value(),row);}
+        for(var raw:((ListTag)after).elements()){var row=(CompoundTag)raw;b.put(((ByteTag)row.children().get("Slot")).value(),row);}
+        var slots=new HashSet<Byte>(a.keySet());slots.addAll(b.keySet());int changes=0;
+        for(var slot:slots){
+            var old=a.get(slot);var next=b.get(slot);if(Objects.equals(old,next))continue;
+            if(++changes!=1||old!=null&&next!=null&&!old.children().get("id").equals(next.children().get("id")))return false;
+            int from=old==null?0:((IntTag)old.children().get("count")).value(),to=next==null?0:((IntTag)next.children().get("count")).value();
+            if(Math.abs(from-to)!=1)return false;
+        }
+        return changes==1;
+    }
+    private boolean hopperOutput(Tag before,Tag after){
+        if(activeHopper==null||!(before instanceof ListTag old)||!(after instanceof ListTag next)||old.elementType()!=10||next.elementType()!=10||old.elements().size()!=next.elements().size())return false;
+        calcite.game.BlockPos changed=null;CompoundTag replacement=null;
+        for(int i=0;i<old.elements().size();i++){
+            var a=old.elements().get(i);var b=next.elements().get(i);if(a.equals(b))continue;
+            if(changed!=null||!(a instanceof CompoundTag source)||!(b instanceof CompoundTag row)||!ManagedHopperContainer.canonical(row))return false;
+            var pos=new calcite.game.BlockPos(((IntTag)row.children().get("x")).value(),((IntTag)row.children().get("y")).value(),((IntTag)row.children().get("z")).value());
+            if(!source.equals(hopperRows.get(pos))||!source.children().get("id").equals(row.children().get("id")))return false;
+            var original=source.children().get("Items");var items=row.children().get("Items");
+            boolean inventory=!original.equals(items),cooldown=!Objects.equals(source.children().get("TransferCooldown"),row.children().get("TransferCooldown"));
+            if(inventory==cooldown||inventory&&!oneItem(original,items))return false;
+            changed=pos;replacement=row;
+        }
+        if(changed==null)return false;hopperRows.put(changed,replacement);return true;
+    }
     private void refreshEarliest(ChunkPos at){
         int first=Integer.MAX_VALUE;for(var row:all(pending.get(at)))first=Math.min(first,row.delay());
         if(first==Integer.MAX_VALUE)earliest.remove(at);else earliest.put(at,first);
     }
     void edit(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(activeDue==null&&activeDaylight==null&&activeStation==null||published||!activeTerrain.contains(at))
+        if(activeDue==null&&activeDaylight==null&&activeStation==null&&activeHopper==null||published||!activeTerrain.contains(at))
             throw new IOException("managed mutable terrain outside actual admitted callback");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position()))throw new IOException("managed scheduled terrain before-image differs");
         var prior=new LinkedHashMap<>(before.tag().children());var next=new LinkedHashMap<>(after.tag().children());
+        if(activeHopper!=null&&(!Objects.equals(prior.get("sections"),next.get("sections"))||!Objects.equals(prior.get("Heightmaps"),next.get("Heightmaps"))||
+                Objects.equals(prior.get("block_entities"),next.get("block_entities"))))throw new IOException("managed hopper cannot change terrain outside actual inventory/cooldown row");
         for(String key:List.of("sections","Heightmaps","LastUpdate")){prior.remove(key);next.remove(key);}
         if(!Objects.equals(prior.get("block_entities"),next.get("block_entities"))){
-            if(!comparatorOutput(prior.get("block_entities"),next.get("block_entities"))&&!stationOutput(prior.get("block_entities"),next.get("block_entities")))throw new IOException("private scheduled sidecar change outside active comparator output");
+            if(!comparatorOutput(prior.get("block_entities"),next.get("block_entities"))&&!stationOutput(prior.get("block_entities"),next.get("block_entities"))&&!hopperOutput(prior.get("block_entities"),next.get("block_entities")))throw new IOException("private scheduled sidecar change outside active comparator output");
             prior.remove("block_entities");next.remove("block_entities");
         }
         if(!prior.equals(next))throw new IOException("managed scheduled callback changed unrelated saved terrain facts");
@@ -167,7 +226,7 @@ final class ManagedTimedTerrain {
      * FULL footprint before any resident callback. This separate internal
      * receipt cannot change palettes, sidecars, heightmaps or pending work. */
     void reconcileLighting(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(published||!allowed.contains(at)||(activeDue!=null||activeDaylight!=null||activeStation!=null)&&!activeTerrain.contains(at))throw new IOException("managed lighting outside exact held terrain");
+        if(published||!allowed.contains(at)||(activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null)&&!activeTerrain.contains(at))throw new IOException("managed lighting outside exact held terrain");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position())||!before.rootName().equals(after.rootName()))
             throw new IOException("managed lighting before-image differs");
@@ -231,7 +290,7 @@ final class ManagedTimedTerrain {
     }
     Map<ChunkPos,StockWorldRescue.TerrainImage> images(long time)throws IOException{
         if(published)return Map.of();
-        if(activeDue!=null||activeDaylight!=null||activeStation!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase not completely drained");
+        if(activeDue!=null||activeDaylight!=null||activeStation!=null||activeHopper!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase not completely drained");
         for(var at:allowed)if(!staged.containsKey(at)){
             var exact=reduced(at,time);if(!exact.equals(queues.get(at)))throw new IOException("missing actual adopted scheduled queue checkpoint");
             if(edited.containsKey(at))stage(at,exact,time);

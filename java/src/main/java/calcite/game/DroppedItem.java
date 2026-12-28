@@ -75,6 +75,12 @@ public final class DroppedItem {
                 || id.value().equals("minecraft:air");
     }
 
+    /** Native item entity contents SlotAccess.set. Empty retires on the next body turn. */
+    public void replaceStack(CompoundTag next) {
+        stack = next == null ? new CompoundTag(Map.of()) : next;
+        stackChanged = true;
+    }
+
     public void discard() { removed = true; }
 
     /** Starts a scheduled item tick. False means there is no stack to move. */

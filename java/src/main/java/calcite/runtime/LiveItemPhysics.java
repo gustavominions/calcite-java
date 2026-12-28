@@ -103,7 +103,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
         var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
-        var reads=new OrdinaryProjectileFluidReads(delegate,plan);
+        var reads=new OrdinaryStockFluidReads(delegate,plan);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
         if(!reads.valid||fluid.lavaDepth()>0)return null;
         boolean wet=fluid.waterDepth()>0,splash=wet&&!wasWet&&!first;
@@ -144,9 +144,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var plan=residentReadPlan();plan.load(at);return level.acceptResidentReads(plan);
     }
     private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
-    private final class OrdinaryProjectileFluidReads implements calcite.game.FluidCurrents.Blocks{
+    private final class OrdinaryStockFluidReads implements calcite.game.FluidCurrents.Blocks{
         final LiveFluidCurrents delegate;final NativeResidentChunkReads.Plan plan;boolean valid=true;
-        OrdinaryProjectileFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this.delegate=delegate;this.plan=plan;}
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this.delegate=delegate;this.plan=plan;}
         public int state(BlockPos pos){
             var state=level.block(pos);
             if(state.isEmpty()){valid=false;return 0;}
@@ -169,6 +169,64 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         public boolean ice(int state){return delegate.ice(state);}
         public boolean sturdy(int state,BlockPos pos,calcite.game.FlowingFluid.Direction face){return delegate.sturdy(state,pos,face);}
     }
+    /** Living.travel_in_water, the already owned four adult neutral
+     * bodies' zero-input case: the real current precedes ai_start_as and
+     * the native shallow FloatGoal guard. No eyes submerged, climb,
+     * step/swim emission, collision or future re-entry is guessed. */
+    @Override public LiveItemEntities.NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,
+            Vec3 velocity,boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){
+        if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
+                ||!LiveItemEntities.boundedDryCarry(velocity)||!Float.isFinite(movedDistance)||movedDistance<0||movedDistance>1)return null;
+        var body=new Aabb(feet.x()-width/2F,feet.y(),feet.z()-width/2F,feet.x()+width/2F,feet.y()+height,feet.z()+width/2F);
+        // Almost every newly loaded farm body is dry. Reject a dry actual
+        // section cut before allocating any native fluid receipt; this is
+        // a proof-only test, not a cache access or a center-fluid heuristic.
+        boolean any=false;
+        for(int z=(floor(body.minZ())-1)>>4;z<=(floor(body.maxZ())+1)>>4&&!any;z++)
+            for(int x=(floor(body.minX())-1)>>4;x<=(floor(body.maxX())+1)>>4&&!any;x++)
+                any=delegate.hasFluidSections(x,z,floor(body.minY()),floor(body.maxY()));
+        if(!any)return null;
+        var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan);
+        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(feet.x()),feet.y()+(double)eyes,floor(feet.z())));
+        if(!reads.valid||!(fluid.waterDepth()>0)||fluid.waterDepth()>.4||fluid.lavaDepth()>0||fluid.waterEyes()||fluid.lavaEyes())return null;
+        var pushed=fluid.waterCurrent().push(.014,false,velocity);
+        var wanted=new Vec3(cutLivingTiny(pushed.x())+0.0,cutLivingTiny(pushed.y())+0.0,cutLivingTiny(pushed.z())+0.0);
+        if(!LiveItemEntities.boundedDryCarry(wanted)||!isolated.test(wanted))return null;
+        var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
+        var shell=LiveItemEntities.dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
+        // All source base/geometry/standing/speed/inside reads share one
+        // held FULL key. This is a positive terrain proof, not a center-cell
+        // fluid guess. Ordinary source water and air, neutral floor below
+        // both feet only, no special projecting geometry or swept contact.
+        if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
+                ||shell.minY()<minY||shell.maxY()>=maxY)return null;
+        double bottom=Math.min(feet.y(),end.y());
+        int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
+        try(var terrain=new HeldCollisionReads(level)){
+            for(int y=floor(shell.minY());y<=floor(shell.maxY());y++){
+                int uniform=terrain.uniformPlane(x0,z0,x1,z1,y);
+                if(uniform>=0){
+                    if(!shallowWaterCell(uniform,y,bottom))return null;
+                }else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++){
+                    if(!shallowWaterCell(terrain.state(new BlockPos(x,y,z)).orElse(-1),y,bottom))return null;
+                }
+            }
+        }
+        float distance=movedDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+        if(distance>1F)return null; // Living.emit may then swim and draw body RNG.
+        var move=moveBody(feet,wanted,width,height);
+        if(move.onGround()||!move.position().equals(end)||!move.velocity().equals(wanted))return null;
+        // Source Body.collide_move/emit/slow_by_block and inside_walk read
+        // ordinary feet/standing and the effect block in this same owner.
+        plan.load(StockLanding.onBlock(level,end,null));
+        if(!level.acceptResidentReads(plan))return null;
+        double y=wanted.y()*(double).8F,gravity=noGravity?0:.08;
+        if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
+        var carried=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);
+        return new LiveItemEntities.NativeLivingWater(move,wanted,carried,distance);
+    }
+    private boolean shallowWaterCell(int state,int y,double bottom){return state==0||state==SOURCE_WATER||inertEscapeCube(state)&&y+1.0<=bottom;}
+    private static double cutLivingTiny(double n){return Math.abs(n)<.003?0:n;}
     /** This is a genuine small-item restitution result, not a guessed
      * bounce from a positive later velocity. Native Body.emit_moved
      * asks BOUNCE before slow_by_block and before its own fall effects. */

@@ -287,6 +287,7 @@ final class LocalServerHolder {
     private final Object lock=new Object();
     private final String entryClass;
     private final String[] playArgs;
+    private final Path recording;
     private final int hangSeconds;
     private final int networkSleepPort;
     private Active active;
@@ -299,6 +300,7 @@ final class LocalServerHolder {
         entryClass=Objects.requireNonNull(entry).getName();
         if(entry==ServerMain.class)args=OnlineServer.supervisedArgs(args);
         playArgs=args.clone();
+        recording=entry==ServerMain.class?OnlineServer.supervisedRecording(playArgs).orElse(null):null;
         int requested=0;
         for(int i=0;i<args.length;i++)if(args[i].equals("--local-hang-seconds")){
             if(i+1>=args.length||requested>0)throw new IllegalArgumentException("invalid local hang guard option");
@@ -477,7 +479,24 @@ final class LocalServerHolder {
             command.add(entryClass);command.add(HELD);
             command.add(Long.toString(ProcessHandle.current().pid()));
             command.add(dir.toString());command.add(nonce);
-            for(String arg:playArgs)if(!recoveredFunctionOnce||!arg.equals("--recover-function-crashes"))command.add(arg);
+            Path nextRecording=null;
+            if(recording!=null){
+                nextRecording=permit.generation()==1?recording:
+                        recording.resolveSibling(recording.getFileName()+".generation-"+permit.generation());
+                // Reject an occupied or dangling destination before spawning.
+                // The real child independently uses CREATE_NEW for both files/dirs.
+                Path snapshot=calcite.runtime.ReplayWorldSnapshot.beside(nextRecording);
+                if(!Files.notExists(nextRecording,LinkOption.NOFOLLOW_LINKS)||!Files.notExists(snapshot,LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("recording generation destination already exists or is inaccessible: "+nextRecording);
+            }
+            for(int i=0;i<playArgs.length;i++){
+                String arg=playArgs[i];
+                if(recoveredFunctionOnce&&arg.equals("--recover-function-crashes"))continue;
+                command.add(arg);
+                if(nextRecording!=null&&arg.equals("--record-replay")){
+                    command.add(nextRecording.toString());i++;
+                }
+            }
             Process child=new ProcessBuilder(command).inheritIO().start();
             return new Active(lifecycle.started(permit,child),dir,nonce);
         }catch(IOException|RuntimeException failure){

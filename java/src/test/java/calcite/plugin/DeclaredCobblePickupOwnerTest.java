@@ -31,6 +31,21 @@ public final class DeclaredCobblePickupOwnerTest {
             eq(names.commandText(basalt.placementState(Face.UP)),"minecraft:basalt[axis=y]");
             eq(basalt.placementState(Face.UP),basalt.placementState(Face.DOWN));
             for(var face:List.of(Face.WEST,Face.NORTH,Face.UP))run(Path.of(assets),false,true,basalt,true,face);
+        }else if(args.length==1&&args[0].equals("pillars")){
+            var faces=List.of(Face.WEST,Face.NORTH,Face.UP);
+            var names=VanillaWorldRegistries.v26_4_1();
+            int index=0;
+            for(var family:DeclaredStockHarvest.values())if(family.orientedSource()){
+                family.verifyPinnedFacts();
+                for(var face:Face.values()){
+                    String axis=switch(face){case UP,DOWN->"y";case WEST,EAST->"x";case NORTH,SOUTH->"z";};
+                    eq(names.commandText(family.sourceState(face)),family.source()+"[axis="+axis+"]");
+                    check(family.matchesSource(family.sourceState(face)),"source pillar axis refused");
+                    eq(names.commandText(family.placementState(face)),family.item()+(family.oriented()?"[axis="+axis+"]":""));
+                }
+                // Basalt already has the full six-face integration witness above.
+                if(family!=DeclaredStockHarvest.BASALT)run(Path.of(assets),false,true,family,true,faces.get(index++%faces.size()));
+            }
         }else if(args.length==1&&args[0].equals("catalog")){
             for(var family:DeclaredStockHarvest.values())if(family.code()>=3)run(Path.of(assets),false,true,family,true);
         }else if(args.length==1&&args[0].startsWith("catalog-")){
@@ -195,7 +210,7 @@ public final class DeclaredCobblePickupOwnerTest {
                     if(cycle)eq(live.typedState(new BlockPos(5,80,3)),family.placementState(face));
                 }
             }
-            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact"+(absent?", existing MCA absent-slot/neighbor exact":"")+(family.oriented()?", "+sourceFace+" source → "+face+" face "+VanillaWorldRegistries.v26_4_1().commandText(family.placementState(face)):""));
+            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact"+(absent?", existing MCA absent-slot/neighbor exact":"")+(family.orientedSource()?", "+sourceFace+" source → "+face+" face "+VanillaWorldRegistries.v26_4_1().commandText(family.placementState(face)):""));
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static void verifyInventory(PlayerSaveFiles files,UUID player,int cobble,DeclaredStockHarvest family)throws Exception{
