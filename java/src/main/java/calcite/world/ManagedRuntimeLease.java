@@ -26,6 +26,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private final ManagedTimedTerrain timedTerrain;
     private final Path environmentBundle;
     private EnvironmentOracle stockEnvironment;
+    private calcite.runtime.StockStationRecipes stockStations;
     private final ChunkPos center;
     private final Set<ChunkPos> allowed,centers;
     private final ManagedOrdinaryLedger ordinaryLedger;
@@ -147,7 +148,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 boolean comparator=kind.value().equals("minecraft:comparator")&&row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))&&
                         row.children().get("OutputSignal") instanceof IntTag signal&&signal.value()>=0&&signal.value()<=15;
                 boolean detector=kind.value().equals("minecraft:daylight_detector")&&row.children().keySet().equals(Set.of("id","x","y","z"));
-                if(!comparator&&!detector)throw new IOException("adopted managed terrain requires canonical comparator/daylight sidecars only");
+                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row))throw new IOException("adopted managed terrain requires canonical comparator/daylight/stock station sidecars only");
             }
         }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
@@ -411,6 +412,22 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         active();if(timedTerrain==null||environmentBundle==null)throw new IOException("managed stock environment owner absent");
         if(stockEnvironment==null)stockEnvironment=EnvironmentOracle.open(environmentBundle,false);
         return stockEnvironment;
+    }
+    public synchronized calcite.runtime.StockStationRecipes stockStations()throws IOException{
+        active();if(timedTerrain==null||environmentBundle==null)throw new IOException("managed stock station assets unavailable");
+        if(stockStations==null){
+            var registry=calcite.wire.PinnedVanillaRegistrySnapshot.load(environmentBundle.resolveSibling("registry-wire-779.bin"));
+            if(!registry.pristineVerifiedExport())throw new IOException("managed station requires pristine stock registry");
+            stockStations=calcite.runtime.StockStationRecipes.load(environmentBundle,registry);
+        }
+        return stockStations;
+    }
+    public synchronized void beginAdoptedStation(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed station row outside actual local turn");
+        timedTerrain.beginStation(pos,source,terrain);
+    }
+    public synchronized void completedAdoptedStation(calcite.game.BlockPos pos,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed station row owner absent");timedTerrain.completedStation(pos);
     }
     public synchronized void beginAdoptedDaylight(calcite.game.BlockPos pos,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick||time%20!=0||localClocks==null)throw new IOException("managed daylight row outside local clock turn");

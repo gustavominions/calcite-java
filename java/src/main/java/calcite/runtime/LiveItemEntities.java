@@ -1483,13 +1483,14 @@ public final class LiveItemEntities {
         private boolean used;
         private ItemEntityAnvil.CoupledDrop coupled;
         BlockDrops(ChunkPos column,List<Item> staged){this.column=column;this.staged=List.copyOf(staged);}
-        ItemEntityAnvil.CoupledDrop prepareCoupledInline(int timestamp)throws IOException{
+        ItemEntityAnvil.CoupledDrop prepareCoupledInline(int timestamp)throws IOException{return prepareCoupledInline(timestamp,false);}
+        ItemEntityAnvil.CoupledDrop prepareCoupledInline(int timestamp,boolean allowAbsent)throws IOException{
             check();
             var current=columns.get(column);
             if(used||coupled!=null||current==null||staged.size()!=1||!current.saved.entities().isEmpty()
                     ||!world.available(column)||!dirty.isEmpty()||pendingTransfers||items.containsKey(staged.getFirst().uuid))
                 throw new IOException("coupled block drop requires exact held empty ordinary entity owner");
-            return coupled=storage.prepareCoupledDrop(current.saved,staged.getFirst().save(),timestamp);
+            return coupled=storage.prepareCoupledDrop(current.saved,staged.getFirst().save(),timestamp,allowAbsent);
         }
         /** Same actual reserved native body; adopt only the exact durable
          * sidecar receipt, never run another constructor or dirty write. */

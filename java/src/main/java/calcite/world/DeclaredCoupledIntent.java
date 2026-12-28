@@ -101,7 +101,7 @@ final class DeclaredCoupledIntent {
             }
             if(receipt.drop()!=null){
                 var d=receipt.drop();out.writeInt(d.at().x());out.writeInt(d.at().z());out.writeInt(d.beforeStamp());out.writeInt(d.afterStamp());
-                put(out,d.before(),MAX_CHUNK,false);put(out,d.after(),MAX_CHUNK,false);
+                put(out,d.before(),MAX_CHUNK,receipt.family()!=null);put(out,d.after(),MAX_CHUNK,false);
                 put(out,receipt.mined().before(),1<<20,false);put(out,receipt.mined().after(),1<<20,false);
             }else if(receipt.pickup()!=null){
                 var d=receipt.pickup();out.writeInt(d.at().x());out.writeInt(d.at().z());out.writeInt(d.beforeStamp());out.writeInt(d.afterStamp());
@@ -144,7 +144,7 @@ final class DeclaredCoupledIntent {
             ItemEntityAnvil.CoupledDrop drop=null;PlayerStatisticsFiles.CoupledMined mined=null;ItemEntityAnvil.CoupledPickup pickup=null;
             if(magic==BREAK_MAGIC||magic==TOOL_MAGIC){
                 var at=new ChunkPos(in.readInt(),in.readInt());
-                drop=new ItemEntityAnvil.CoupledDrop(at,in.readInt(),in.readInt(),get(in,MAX_CHUNK,false),get(in,MAX_CHUNK,false));
+                drop=new ItemEntityAnvil.CoupledDrop(at,in.readInt(),in.readInt(),get(in,MAX_CHUNK,family!=null),get(in,MAX_CHUNK,false));
                 mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
             }else if(magic==PICKUP_MAGIC||magic==COBBLE_PICKUP_MAGIC){
                 var at=new ChunkPos(in.readInt(),in.readInt());

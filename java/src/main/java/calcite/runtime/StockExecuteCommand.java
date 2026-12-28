@@ -153,7 +153,7 @@ public final class StockExecuteCommand {
     }
     // One typed terminal and callback path for a real entity source.  A
     // resident never becomes a fabricated Player or reaches the dispatcher.
-    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,BlockGet,BlockMutation,BlockLoot,WorldWrite,Condition {}
+    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,BlockGet,BlockMutation,BlockLoot,PlayerLoot,WorldWrite,Condition {}
     private record ResidentData(String path,Double scale) implements TypedTerminal{}
     private record ResidentGet(String objective) implements TypedTerminal{}
     private record ResidentAdd(String holder,String objective,int amount) implements TypedTerminal{}
@@ -162,6 +162,7 @@ public final class StockExecuteCommand {
     private record BlockGet(StockDataCommands.BlockGet query) implements TypedTerminal{}
     private record BlockMutation(StockDataCommands.BlockMutation query) implements TypedTerminal{}
     private record BlockLoot(StockLootRecipeCommands.BlockLootPlan query) implements TypedTerminal{}
+    private record PlayerLoot(StockLootRecipeCommands.PlayerLootPlan query) implements TypedTerminal{}
     private record WorldWrite(String command) implements TypedTerminal{}
     private record Condition(Op op) implements TypedTerminal{}
     private record Outcome(boolean success,int result,List<byte[]> packets){}
@@ -202,6 +203,8 @@ public final class StockExecuteCommand {
         if(block.isPresent())return new BlockGet(block.orElseThrow());
         var loot=StockLootRecipeCommands.parseBlockLoot(command,permission);
         if(loot.isPresent())return new BlockLoot(loot.orElseThrow());
+        var playerLoot=StockLootRecipeCommands.parsePlayerLoot(command,permission);
+        if(playerLoot.isPresent()&&access!=null)return new PlayerLoot(playerLoot.orElseThrow());
         var mutation=StockDataCommands.parseBlockMutation(command,permission);
         if(mutation.isPresent())return new BlockMutation(mutation.orElseThrow());
         var input=new Words(command);
@@ -243,7 +246,7 @@ public final class StockExecuteCommand {
             if(op.kind.equals("if")||op.kind.equals("unless"))validateTypedCondition(op,resident,storage,board,access);
         }
         if(terminal instanceof Condition test)validateTypedCondition(test.op,resident,storage,board,access);
-        if((terminal instanceof ResidentData||terminal instanceof ResidentGet||terminal instanceof ResidentAdd)&&!resident)throw new IllegalArgumentException();
+        if((terminal instanceof ResidentData||terminal instanceof ResidentGet||terminal instanceof ResidentAdd)&&!resident||terminal instanceof PlayerLoot&&resident)throw new IllegalArgumentException();
         var initial=new TypedSource(source,null,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0,List.of());
         List<TypedSource> contexts=List.of(initial);boolean forked=false;
         var selector=new StockPlayerSelectors.Cut(players);
@@ -337,6 +340,9 @@ public final class StockExecuteCommand {
                 var r=result.orElseThrow();out=new Outcome(r.success(),r.result(),r.packets());
             }else if(terminal instanceof BlockLoot loot){
                 var r=StockLootRecipeCommands.blockLoot(loot.query,c.pose(),world,feedback);
+                out=new Outcome(r.success(),r.result(),r.packets());
+            }else if(terminal instanceof PlayerLoot loot){
+                var r=StockLootRecipeCommands.playerLoot(loot.query,c.playerSource(),players,world,access,feedback);
                 out=new Outcome(r.success(),r.result(),r.packets());
             }else if(terminal instanceof ResidentData data){
                 var r=StockDataCommands.residentGet(c.resident,board.residentActorDisplay(c.resident),data.path,data.scale,feedback);

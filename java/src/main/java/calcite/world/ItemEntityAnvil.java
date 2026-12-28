@@ -115,18 +115,24 @@ public final class ItemEntityAnvil {
      * owner. No new region, foreign root, external stream or entity removal. */
     public record CoupledDrop(ChunkPos at,int beforeStamp,int afterStamp,byte[] before,byte[] after){
         public CoupledDrop{
-            Objects.requireNonNull(at);before=before.clone();after=after.clone();
+            Objects.requireNonNull(at);before=before==null?null:before.clone();after=after.clone();
         }
-        @Override public byte[] before(){return before.clone();}
+        @Override public byte[] before(){return before==null?null:before.clone();}
         @Override public byte[] after(){return after.clone();}
     }
     public synchronized CoupledDrop prepareCoupledDrop(Snapshot prior,CompoundTag drop,int timestamp)throws IOException{
+        return prepareCoupledDrop(prior,drop,timestamp,false);
+    }
+    public synchronized CoupledDrop prepareCoupledDrop(Snapshot prior,CompoundTag drop,int timestamp,boolean allowAbsent)throws IOException{
         var at=prior.position();
-        if(prior.digest().isEmpty()||!prior.entities().isEmpty())throw new IOException("coupled drop requires an owned empty inline slot");
+        if(!coupledOnly||!prior.entities().isEmpty()||prior.digest().isEmpty()&&!allowAbsent)
+            throw new IOException("coupled drop requires an owned empty inline or explicitly absent slot");
         try(var file=AnvilRegionFile.openExistingDurable(directory,at.regionX(),at.regionZ())){
             if(!Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("coupled drop refuses external entity sidecar");
-            byte[] old=file.readInlineRecord(at).orElseThrow(()->new IOException("coupled empty entity slot missing"));
+            byte[] old=file.readInlineRecord(at).orElse(null);
+            if((old==null)!=prior.digest().isEmpty()||old==null&&!allowAbsent)
+                throw new IOException("coupled entity inline/absent receipt changed");
             if(!read(at).equals(prior))throw new IOException("coupled entity snapshot changed");
             var fields=new LinkedHashMap<String,Tag>(prior.root().children());
             fields.put("Entities",new ListTag(10,List.of(drop)));
@@ -149,7 +155,8 @@ public final class ItemEntityAnvil {
      * changed prior root fields or alternate entity type/owner. */
     static void validateCoupledDrop(CoupledDrop drop,BlockPos source,String expectedItem)throws IOException{
         if(!drop.at().equals(new ChunkPos(source.x()>>4,source.z()>>4)))throw new IOException("coupled drop not in source column");
-        var old=inlineDropSnapshot(drop.at(),drop.before());var next=inlineDropSnapshot(drop.at(),dropAfterInline(drop));
+        var old=drop.before()==null?absent(drop.at()):inlineDropSnapshot(drop.at(),drop.before());
+        var next=inlineDropSnapshot(drop.at(),dropAfterInline(drop));
         if(!old.entities().isEmpty()||next.entities().size()!=1)throw new IOException("coupled drop is not one exact ordinary append");
         var entity=next.entities().getFirst();var fields=entity.children();
         var priorRoot=new LinkedHashMap<>(old.root().children());priorRoot.put("Entities",new ListTag(10,List.of(entity)));
@@ -184,7 +191,7 @@ public final class ItemEntityAnvil {
     }
     enum DropPhase { BEFORE, AFTER }
     private static DropPhase coupledPhase(AnvilRegionFile file,CoupledDrop drop)throws IOException{
-        byte[] actual=file.readInlineRecord(drop.at()).orElseThrow(()->new IOException("coupled entity slot missing"));
+        byte[] actual=file.readInlineRecord(drop.at()).orElse(null);
         int stamp=file.timestamp(drop.at());
         if(stamp==drop.afterStamp()&&Arrays.equals(actual,dropAfterInline(drop)))return DropPhase.AFTER;
         if(stamp==drop.beforeStamp()&&Arrays.equals(actual,drop.before()))return DropPhase.BEFORE;

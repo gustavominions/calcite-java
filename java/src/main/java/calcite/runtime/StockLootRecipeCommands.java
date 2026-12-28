@@ -23,10 +23,15 @@ import static calcite.runtime.StockCommandFeedback.*;
 public final class StockLootRecipeCommands {
     private StockLootRecipeCommands() {}
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
-    private record Target(String kind,List<PreparedCohortService.Player> players,BlockPos block,Vec3 point,int slot,Integer count) {}
+    private record Target(String kind,List<PreparedCohortService.Player> players,BlockPos block,Vec3 point,int slot,Integer count,String selector){
+        Target(String kind,List<PreparedCohortService.Player> players,BlockPos block,Vec3 point,int slot,Integer count){
+            this(kind,players,block,point,slot,count,null);
+        }
+    }
     private record Drops(List<Stack> stacks,String table) {}
     record LootOutcome(boolean success,int result,List<byte[]> packets){}
     record BlockLootPlan(String kind,String coords,int slot,Integer count,String table){}
+    record PlayerLootPlan(String kind,String selector,int slot,Integer count,String table){}
 
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -50,31 +55,21 @@ public final class StockLootRecipeCommands {
         if(command.equals("clear")||command.startsWith("clear "))return clear(command,feedback,source,players,world,access);
         if(command.startsWith("item "))return item(command,feedback,source,players,world,access);
         if(!command.startsWith("loot "))return Optional.empty();
+        var playerLoot=parsePlayerLoot(command,permission);
+        if(playerLoot.isPresent())return Optional.of(playerLoot(playerLoot.orElseThrow(),source,players,world,access,feedback).packets());
         var in=new StockCommandInput(command);
         try {
             in.take();
             Target target=target(in,source,players);
-            if((target.kind.equals("give")||target.kind.equals("entity"))&&target.players.isEmpty())
-                return reply(true,true,target.kind.equals("give")?"argument.entity.notfound.player":"argument.entity.notfound.entity");
             Drops drops=source(in,source,players,world,access);
             if(drops==null||in.more())return reply(true,true,"command.unknown.argument");
+            if(target.selector!=null)target=new Target(target.kind,select(target.selector,source,players),target.block,target.point,target.slot,target.count);
             if(target.kind.equals("insert")||target.kind.equals("block"))
                 return Optional.of(blockLootTarget(target,source.dimension(),drops,world,feedback).packets());
+            if(target.kind.equals("give")||target.kind.equals("entity"))
+                return Optional.of(playerLootTarget(target,drops,access,feedback).packets());
             int hits=0,last=-1;
-            var ids=target.players.stream().map(PreparedCohortService.Player::id).toList();
             switch(target.kind) {
-                case "give" -> {
-                    for(int i=0;i<drops.stacks.size();i++) {
-                        int n=access.insertLoot(ids,drops.stacks.get(i));
-                        if(n>0)last=i;
-                        hits+=n;
-                    }
-                }
-                case "entity" -> {
-                    int count=target.count==null?drops.stacks.size():target.count;
-                    hits=access.replaceLoot(ids,target.slot,count,drops.stacks);
-                    if(hits==1&&!drops.stacks.isEmpty())last=0;
-                }
                 case "spawn" -> {
                     var items=world.liveItems(source.dimension());
                     if(items.isEmpty())return reply(true,true,"commands.generic.failed");
@@ -103,6 +98,72 @@ public final class StockLootRecipeCommands {
         } catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid) {
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    static Optional<PlayerLootPlan> parsePlayerLoot(String command,int permission){
+        if(permission<2||permission>4||!command.startsWith("loot give ")&&!command.startsWith("loot replace entity "))return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();String kind=in.take();
+            if(kind.equals("replace")){if(!in.take().equals("entity"))return Optional.empty();kind="entity";}
+            String selector=in.take();if(!StockRecipeArguments.validSelector(selector))return Optional.empty();
+            int slot=0;Integer count=null;
+            if(kind.equals("entity")){
+                slot=lootEntitySlot(in.take());
+                if(in.more()&&in.peek().matches("[0-9]+"))count=Integer.valueOf(in.take());
+                if(count!=null&&count<1)return Optional.empty();
+            }
+            if(!in.take().equals("loot"))return Optional.empty();
+            String table=in.take();if(in.more())return Optional.empty();
+            return Optional.of(new PlayerLootPlan(kind,selector,slot,count,table));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    private static int lootEntitySlot(String slotName){
+        if(slotName.matches("enderchest\\.[0-9]+")){
+            int n=Integer.parseInt(slotName.substring("enderchest.".length()));if(n>=0&&n<27)return 200+n;
+            throw new IllegalArgumentException("ender slot");
+        }
+        return copySlot(slotName);
+    }
+    static LootOutcome playerLoot(PlayerLootPlan plan,PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,boolean feedback)throws IOException{
+        try{
+            if(source==null||access==null)return lootFailure("commands.generic.failed");
+            var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("stock loot unavailable"));
+            var random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("stock level random unavailable"));
+            var drops=new Drops(loot.commandDrops(plan.table,random),null);
+            // Native realizes the source drop cut before target resolution.
+            var target=new Target(plan.kind,select(plan.selector,source,players),null,null,plan.slot,plan.count);
+            return playerLootTarget(target,drops,access,feedback);
+        }catch(StockPlayerSelectors.UnsupportedOption invalid){return new LootOutcome(false,0,unsupported(invalid.getMessage()).orElseThrow());}
+        catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid){return lootFailure("commands.generic.failed");}
+    }
+    private static LootOutcome playerLootTarget(Target target,Drops drops,PreparedCohortService.CommandAccess access,boolean feedback)throws IOException{
+        if(target.players.isEmpty())return lootFailure(target.kind.equals("give")?"argument.entity.notfound.player":"argument.entity.notfound.entity");
+        if(access==null)return lootFailure("commands.generic.failed");
+        var ids=target.players.stream().map(PreparedCohortService.Player::id).toList();
+        int hits=0,last=-1;
+        if(target.kind.equals("give")){
+            for(int i=0;i<drops.stacks.size();i++){
+                int n=access.insertLoot(ids,drops.stacks.get(i));if(n>0)last=i;hits+=n;
+            }
+        }else{
+            int count=target.count==null?drops.stacks.size():target.count;
+            var receipt=access.replaceLootReceipt(ids,target.slot,count,drops.stacks);
+            hits=receipt.hits();last=receipt.lastDrop();
+        }
+        return lootSuccess(drops,hits,last,feedback);
+    }
+    private static LootOutcome lootSuccess(Drops drops,int hits,int last,boolean feedback)throws IOException{
+        String suffix=drops.table==null?"":"_with_table";
+        if(hits==1&&last>=0&&last<=drops.stacks.size()){
+            Stack stack=last<drops.stacks.size()?drops.stacks.get(last):new Stack(0,1,List.of());
+            var args=new ArrayList<TranslatableText.Argument>();
+            args.add(number(last<drops.stacks.size()?stack.count():0));args.add(new TranslatableText.Text(shownStack(stack)));
+            if(drops.table!=null)args.add(text(drops.table));
+            return new LootOutcome(true,hits,reply(feedback,false,"commands.drop.success.single"+suffix,args.toArray(TranslatableText.Argument[]::new)).orElseThrow());
+        }
+        return new LootOutcome(true,hits,(drops.table==null?reply(feedback,false,"commands.drop.success.multiple",number(hits)):
+                reply(feedback,false,"commands.drop.success.multiple_with_table",number(hits),text(drops.table))).orElseThrow());
     }
 
     /** Typed table source for the exact block destinations. The named/inline
@@ -205,16 +266,7 @@ public final class StockLootRecipeCommands {
                     if(storage.acceptsLoot((int)at,put)&&commandBlockWrite(storage,(int)at,put)){hits++;last=i;}
                 }
             }
-            String suffix=drops.table==null?"":"_with_table";
-            if(hits==1){
-                Stack stack=last<drops.stacks.size()?drops.stacks.get(last):new Stack(0,1,List.of());
-                var args=new ArrayList<TranslatableText.Argument>();
-                args.add(number(last<drops.stacks.size()?stack.count():0));args.add(new TranslatableText.Text(shownStack(stack)));
-                if(drops.table!=null)args.add(text(drops.table));
-                return new LootOutcome(true,hits,reply(feedback,false,"commands.drop.success.single"+suffix,args.toArray(TranslatableText.Argument[]::new)).orElseThrow());
-            }
-            return new LootOutcome(true,hits,(drops.table==null?reply(feedback,false,"commands.drop.success.multiple",number(hits)):
-                    reply(feedback,false,"commands.drop.success.multiple_with_table",number(hits),text(drops.table))).orElseThrow());
+            return lootSuccess(drops,hits,last,feedback);
         }catch(BlockItemFailure invalid){return lootFailure(invalid.key,invalid.args);}
     }
 
@@ -633,20 +685,23 @@ public final class StockLootRecipeCommands {
             List<PreparedCohortService.Player> players) {
         String kind=in.take();
         return switch(kind) {
-            case "give" -> new Target(kind,select(in.take(),source,players),null,null,0,null);
+            case "give" -> {
+                String selector=in.take();if(!StockRecipeArguments.validSelector(selector))throw new IllegalArgumentException("selector");
+                yield new Target(kind,List.of(),null,null,0,null,selector);
+            }
             case "spawn" -> new Target(kind,List.of(),null,point(in,source),0,null);
             case "insert" -> new Target(kind,List.of(),in.position(source),null,0,null);
             case "replace" -> {
                 String type=in.take();
-                List<PreparedCohortService.Player> selected=List.of();
+                String selector=null;
                 BlockPos pos=null;
-                if(type.equals("entity"))selected=select(in.take(),source,players);
+                if(type.equals("entity")){selector=in.take();if(!StockRecipeArguments.validSelector(selector))throw new IllegalArgumentException("selector");}
                 else if(type.equals("block"))pos=in.position(source);
                 else throw new IllegalArgumentException("loot target");
-                int slot=slot(in.take());
+                int slot=type.equals("entity")?lootEntitySlot(in.take()):slot(in.take());
                 Integer count=in.more()&&in.peek().matches("[0-9]+")?Integer.valueOf(in.take()):null;
                 if(count!=null&&count<1)throw new IllegalArgumentException("slot count");
-                yield new Target(type,selected,pos,null,slot,count);
+                yield new Target(type,List.of(),pos,null,slot,count,selector);
             }
             default -> throw new IllegalArgumentException("loot target");
         };

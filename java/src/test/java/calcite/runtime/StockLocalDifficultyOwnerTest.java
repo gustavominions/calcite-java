@@ -47,8 +47,18 @@ public final class StockLocalDifficultyOwnerTest {
                 owner.bindItems(save,new java.util.concurrent.atomic.AtomicInteger()::incrementAndGet);
                 owner.spawnSettings(settings);owner.spawnSky(save,env,new StockWeatherCycle(save.stockWeatherStart(),Map.of(dim,new Random(123))),settings);
                 var level=owner.level(dim);level.restoreTickets(List.of(new TicketSavedData.Restored(a,new Ticket(Type.FORCED,31))));
+                // An actual demanded but not yet admitted FULL is a remembered no-load none.
+                // The same cache survives until clearCache, including after physical admission.
+                level.clearResidentReadSlots();owner.localDifficulty(dim,pos).orElseThrow();
+                assert level.residentReadSlots().equals(List.of(a.pack()));
                 for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)StockLocalBlockCommandOwnerTest.load(level,new ChunkPos(x,z));
                 level.promoteWaitingBodies();level.settleBetweenTicks();
+                owner.localDifficulty(dim,pos).orElseThrow();
+                assert level.residentReadSlots().equals(List.of(a.pack()));
+                var follow=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+                follow.load(pos);assert level.acceptResidentReads(follow);
+                assert level.residentReadSlots().equals(List.of(a.pack(),a.pack())); // native newer full, older none
+                level.settleBetweenTicks();
                 owner.changeClock("minecraft:overworld",false,1512000);owner.pluginClock(dim).orElseThrow().set(96000);
                 assert owner.commandClock(dim,"minecraft:overworld",true).orElseThrow().totalTicks()==1512000;
                 assert owner.commandClock(dim,"minecraft:overworld",false).orElseThrow().totalTicks()==96000;
@@ -72,7 +82,7 @@ public final class StockLocalDifficultyOwnerTest {
                 assert owner.localDifficulty(dim,pos).orElseThrow().equals(LocalDifficulty.at(base,1512000,1,1));
                 assert owner.localDifficulty(dim,missing).orElseThrow().equals(LocalDifficulty.at(base,1512000,0,0));
                 assert rng.snapshot().equals(before);
-                assert level.residentReadSlots().equals(List.of(b.pack(),a.pack())); // absent remains outside held lane
+                assert level.residentReadSlots().equals(List.of(new ChunkPos(100,100).pack(),b.pack(),a.pack())); // remembered none does not load
                 level.settleBetweenTicks();assert Set.copyOf(level.fullDemand()).equals(demand);
                 owner.checkpointChunks();
             }

@@ -270,13 +270,32 @@ public final class BoundedPlayTranscript {
             return !sharedChunkBarrier()||(ticketPlaced&&motion.snapshot().profile().body().alive());
         }
 
+        // A same-level local cross-column relative teleport has no ticket
+        // move until the existing client ACK is accepted as movement.
+        private boolean localRelativeAwaitingTicket;
+        void acceptLocalRelativeTicket(PlayMovementPackets.Inbound packet,PlayMotionBinding.Reply reply){
+            if(!localRelativeAwaitingTicket||!(packet instanceof PlayMovementPackets.TeleportAccepted))return;
+            var result=reply.result();var snapshot=reply.snapshot();
+            if(result!=null&&result.outcome()==AuthoritativeMovement.Outcome.ACCEPTED
+                    &&result.correction()==null&&!snapshot.awaitingTeleport()&&ticketPlaced){
+                ticketLevel.moved(ticketEntity,snapshot);localRelativeAwaitingTicket=false;
+            }
+        }
+        void updateTicketedLocation(AuthoritativeMovement.Snapshot snapshot){
+            if(!ticketPlaced)return;
+            if(localRelativeAwaitingTicket&&snapshot.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR){
+                ticketLevel.localRelativeAwaiting(ticketEntity,snapshot);return;
+            }
+            localRelativeAwaitingTicket=false;ticketLevel.moved(ticketEntity,snapshot);
+        }
+
         void retireTicketedDeathView() {
             if(!ticketPlaced)return;
             var body=motion.snapshot().profile();
             if(body.body().alive()||!body.posture().waitingForRespawn())
                 throw new IllegalStateException("ticket view retirement requires a dead player");
             view.retire();
-            ticketPlaced=false;
+            ticketPlaced=false;localRelativeAwaitingTicket=false;
             ticketLevel.leave(ticketEntity);
         }
 
@@ -288,7 +307,7 @@ public final class BoundedPlayTranscript {
                 target.enter(ticketEntity,snapshot);
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
-            ticketLevel=target;ticketPlaced=true;
+            ticketLevel=target;ticketPlaced=true;localRelativeAwaitingTicket=false;
             // Level transfer and respawn both call this owner arrival. Death
             // retirement, movement and acknowledgement do not create entries.
             stampSelectorEntry();
@@ -971,8 +990,8 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.view.sent(chunk);
     }
 
-    /** Commit the same already placed stock peer before its ordinary
-     * tracker publication, without changing its realm/view ticket demand. */
+    /** Same already placed peer and existing sent FULL support. Cross-column
+     * tickets move only on its accepted ordinary client acknowledgement. */
     boolean localStockRelativeMove(calcite.game.Vec3 by,calcite.game.BlockRaycast.Border border,
                                    java.util.function.Predicate<calcite.game.Aabb> peers){
         var e=activePreparedPlay();
@@ -982,13 +1001,14 @@ public final class BoundedPlayTranscript {
                 ||s.stockOwner.tableOpen()||s.liveDigging==null||!s.liveDigging.idleForLocalRelativeMove()
                 ||s.itemUse==null||!s.itemUse.idleForLocalRelativeMove())return false;
         var now=s.motion.snapshot();var placed=s.view.layout().orElse(null);
-        if(placed==null||!s.view.sent(placed.center()))return false;
-        var prepared=StockLocalRelativeMove.prepare(now,by,placed.center(),s.ticketLevel,border,peers);
+        if(placed==null||!s.view.sent(placed.center())||s.localRelativeAwaitingTicket
+                ||!s.ticketLevel.ownsLocalRelativeStart(s.ticketEntity,now))return false;
+        var prepared=StockLocalRelativeMove.prepare(now,by,placed.center(),s.ticketLevel,s.view::sent,border,peers);
         if(prepared.isEmpty())return false;
         var correction=s.motion.localRelativeGround(prepared.orElseThrow());
         e.latest=s.motion.snapshot();
-        // Existing same-column player location update; no graph edge moves.
-        s.ticketLevel.moved(s.ticketEntity,e.latest);
+        if(!chunk(e.latest).equals(placed.center()))s.localRelativeAwaitingTicket=true;
+        s.updateTicketedLocation(e.latest);
         try{e.emit(List.of(PlayMotionBinding.encodeTeleport(correction)));return true;}
         catch(IOException failed){e.stopInput(failed);return false;}
     }
@@ -1673,6 +1693,7 @@ public final class BoundedPlayTranscript {
                     var motionPacket=PlayMovementPackets.read(packet);
                     var reply=s.motion.receive(motionPacket);
                     apply(e,reply,outputs);
+                    if(s.sharedChunkBarrier())s.acceptLocalRelativeTicket(motionPacket,reply);
                     if(s.sharedChunkBarrier()&&e.canTrack())
                         for(var body:s.trackAcceptedStockMovement(motionPacket,reply))outputs.add(body);
                 }
@@ -1737,7 +1758,7 @@ public final class BoundedPlayTranscript {
             if(s.localEdit!=null)s.localEdit.applyStaged(outputs::add,s.view::sent);
             if(s.gliding!=null)s.gliding.tick(s.motion,s.ticketLevel,outputs::add);
             var end=s.motion.endOwnerTick(true);apply(e,end,outputs);
-            if(s.ticketPlaced)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
+            s.updateTicketedLocation(end.snapshot());
             if(s.inventory!=null) {
                 if(s.stockOwner!=null)s.stockOwner.tickCreative();
                 if(s.stockOwner!=null&&s.stockOwner.tableOpen()){

@@ -206,7 +206,14 @@ public final class DeclaredPreviewClient {
                                     // A burst of packet tick ends cannot accelerate the actual owner clock.
                                     for(int k=0;k<20;k++)client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                     Thread.sleep(120);digging.beforeMiningTime();
-                                    Thread.sleep(family==DeclaredStockHarvest.DEEPSLATE?2600:stoneMining?1500:800);
+                                    long wait=800;
+                                    if(stoneMining){
+                                        var facts=calcite.game.Mining.Blocks.builtin();
+                                        float hard=facts.hardness(VanillaWorldRegistries.v26_4_1().blockType(family.sourceState()));
+                                        // Plain wooden pickaxe speed 2, native grounded divisor 30.
+                                        wait=Math.max(900,(long)Math.ceil(hard*15F)*50+300);
+                                    }
+                                    Thread.sleep(wait);
                                     client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                     boolean delta=false,metadata=false,acknowledged=false,worn=!stoneMining;
                                     boolean expectBreak=stoneMining&&((StoneMiningReceipt)digging).toolBroken(),breakEvent=!expectBreak;

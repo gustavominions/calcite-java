@@ -199,6 +199,9 @@ public final class PreparedCohortService {
     }
     public record BreakDecision(boolean cancelled,boolean clearDrops) {}
     /** Short-lived owner-thread access for authorized stock command handlers. */
+    /** Actual accepted player loot slots and the last native drop index
+     * (drops.size() denotes an accepted empty replacement). */
+    public record LootPlacement(int hits,int lastDrop){}
     @FunctionalInterface public interface CommandAccess {
         boolean give(List<UUID> players,calcite.wire.ScalarItemStacks.Stack item,int count)throws IOException;
         default void deliverSigned(calcite.wire.AuthenticatedPlayChat.MessageAccepted message,UUID recipient,
@@ -235,6 +238,10 @@ public final class PreparedCohortService {
                 throws IOException {return 0;}
         default int insertLoot(List<UUID> players,calcite.wire.ScalarItemStacks.Stack stack)throws IOException {return 0;}
         default int replaceLoot(List<UUID> players,int slot,int count,List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {return 0;}
+        default LootPlacement replaceLootReceipt(List<UUID> players,int slot,int count,List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException{
+            int hits=replaceLoot(players,slot,count,drops);
+            return new LootPlacement(hits,hits==1&&count==1?0:-1);
+        }
         default void broadcast(List<byte[]> packets)throws IOException {throw new IllegalStateException("no packet owner");}
         /** Non-overlay system messages honor each recipient's current chat visibility. */
         default void broadcastSystem(List<byte[]> packets)throws IOException {broadcast(packets);}
@@ -1508,13 +1515,20 @@ public final class PreparedCohortService {
                                         }
                                         @Override public int replaceLoot(List<UUID> targets,int slot,int count,
                                                 List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {
+                                            return replaceLootReceipt(targets,slot,count,drops).hits();
+                                        }
+                                        @Override public LootPlacement replaceLootReceipt(List<UUID> targets,int slot,int count,
+                                                List<calcite.wire.ScalarItemStacks.Stack> drops)throws IOException {
                                             check();
-                                            int changed=0;
+                                            int changed=0,last=-1;
                                             for(var id:new java.util.LinkedHashSet<>(targets)) {
                                                 var target=owners.get(id);
-                                                if(target!=null)changed+=target.replaceCommandLoot(slot,count,drops);
+                                                if(target==null)continue;
+                                                var receipt=target.replaceCommandLootReceipt(slot,count,drops);
+                                                changed+=receipt.hits();
+                                                if(receipt.hits()>0)last=receipt.lastDrop();
                                             }
-                                            return changed;
+                                            return new LootPlacement(changed,last);
                                         }
                                         @Override public void publishClockChanges()throws IOException {
                                             check();
@@ -1988,8 +2002,8 @@ public final class PreparedCohortService {
                                 new calcite.wire.PlayLevelInfoPackets.TickingState(rate.rate(),rate.frozen())));
                         sendGroup(live,state);
                     }
-                    // Same actual stock peer, in its already-sent held
-                    // column. The move has no new ticket or recording route.
+                    // Same actual stock peer and already sent held FULL body.
+                    // No forced ticket, demand, foreign realm or recording route.
                     if(worldFactory!=null&&tape==null&&afterTick.listensForStockRelativeMoves())
                         for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){
                             var state=owner.peerState();if(state.isEmpty())continue;

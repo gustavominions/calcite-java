@@ -31,7 +31,15 @@ public final class NativeResidentChunkReadsTest {
         check(!cache.accept(plan,current),"stale geometry receipt admitted");
         plan=new NativeResidentChunkReads.Plan(current);plan.load(at(8));plan.load(at(99));
         check(!cache.accept(plan,current),"missing owner admitted");drained.clear();cache.drain(current,drained::add);check(drained.isEmpty(),"partial refused ticket");
-        cache.clearSlots();plan=new NativeResidentChunkReads.Plan(current);plan.air(0,5,0,79,9,15);plan.load(at(4));plan.load(at(0));
+        cache.clearSlots();cache.peekFull(key(99),current);cache.peekFull(key(99),current);
+        check(cache.readSlots().equals(List.of(key(99))),"absent no-load cache hit");
+        drained.clear();cache.drain(current,drained::add);check(drained.isEmpty(),"absent no-load issued ticket");
+        stamps.put(key(99),1L);cache.peekFull(key(99),current);
+        check(cache.readSlots().equals(List.of(key(99))),"no-load none survives admission until clear");
+        plan=new NativeResidentChunkReads.Plan(current);plan.load(at(99));check(cache.accept(plan,current),"new held load receipt");
+        check(cache.readSlots().equals(List.of(key(99),key(99))),"native load miss inserts newer duplicate");
+        drained.clear();cache.drain(current,drained::add);check(drained.equals(List.of(key(99))),"new held load miss must request UNKNOWN");
+        cache.clearSlots();drained.clear();plan=new NativeResidentChunkReads.Plan(current);plan.air(0,5,0,79,9,15);plan.load(at(4));plan.load(at(0));
         check(cache.accept(plan,current),"native all-air logical read");cache.drain(current,drained::add);
         check(drained.equals(List.of(key(0))),"logical sweep did not preserve native four-slot order "+drained);
     }

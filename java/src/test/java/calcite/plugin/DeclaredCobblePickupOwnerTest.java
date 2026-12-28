@@ -21,11 +21,16 @@ public final class DeclaredCobblePickupOwnerTest {
     public static void main(String[] args)throws Exception{
         String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(assets==null){calcite.test.StandaloneSkip.missing("stock play assets");return;}
-        if(args.length==1&&args[0].equals("deepslate"))run(Path.of(assets),false,true,DeclaredStockHarvest.DEEPSLATE);
-        else if(args.length==1&&args[0].equals("cycle"))run(Path.of(assets),false,true,DeclaredStockHarvest.STONE);
-        else{run(Path.of(assets),false,false,DeclaredStockHarvest.STONE);run(Path.of(assets),true,false,DeclaredStockHarvest.STONE);}
+        if(args.length==1&&args[0].equals("catalog")){
+            for(var family:DeclaredStockHarvest.values())if(family.code()>=3)run(Path.of(assets),false,true,family,true);
+        }else if(args.length==1&&args[0].startsWith("catalog-")){
+            run(Path.of(assets),false,true,DeclaredStockHarvest.valueOf(args[0].substring(8).toUpperCase(java.util.Locale.ROOT)),true);
+        }else if(args.length==1&&args[0].equals("absent-fault"))run(Path.of(assets),true,false,DeclaredStockHarvest.STONE,true);
+        else if(args.length==1&&args[0].equals("deepslate"))run(Path.of(assets),false,true,DeclaredStockHarvest.DEEPSLATE,false);
+        else if(args.length==1&&args[0].equals("cycle"))run(Path.of(assets),false,true,DeclaredStockHarvest.STONE,false);
+        else{run(Path.of(assets),false,false,DeclaredStockHarvest.STONE,false);run(Path.of(assets),true,false,DeclaredStockHarvest.STONE,false);}
     }
-    private static void run(Path assets,boolean fault,boolean cycle,DeclaredStockHarvest family)throws Exception{
+    private static void run(Path assets,boolean fault,boolean cycle,DeclaredStockHarvest family,boolean absent)throws Exception{
         Path temp=Files.createTempDirectory("declared-cobble-pickup"),world=temp.resolve("world");
         try{
             StockWorldInitializer.createFlat(world,assets,42);
@@ -33,9 +38,9 @@ public final class DeclaredCobblePickupOwnerTest {
             var entityFolder=Files.createDirectories(region.getParent().resolve("entities"));
             var columns=new ArrayList<ChunkPos>();
             for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){var at=new ChunkPos(x,z);columns.add(at);seed(region,at);}
-            if(family==DeclaredStockHarvest.DEEPSLATE){
+            if(family!=DeclaredStockHarvest.STONE){
                 // Independent stock FULL fixture before any declared marker:
-                // one default deepslate full cube, retained exact heightmaps
+                // one default stock full cube, retained exact heightmaps
                 // and a dark opaque cell in the otherwise sky-lit section.
                 var doc=ChunkNbtDocument.read(raw(region,CENTER));
                 var section=doc.section(5).orElseThrow();var names=VanillaWorldRegistries.v26_4_1().blockStates();
@@ -52,8 +57,11 @@ public final class DeclaredCobblePickupOwnerTest {
                 try(var file=AnvilRegionFile.open(region,0,0,true)){doc.writeTo(file,AnvilCompression.DEFLATE,9);file.force();}
             }
             try(var file=AnvilRegionFile.open(entityFolder,0,0,true)){
-                file.write(CENTER,NbtCodec.writeNamed(new Named("",EntityChunkData.writeCurrent(CENTER,List.of()))),AnvilCompression.DEFLATE,7);
+                var slot=absent?NEIGHBOR:CENTER;
+                file.write(slot,NbtCodec.writeNamed(new Named("",EntityChunkData.writeCurrent(slot,List.of()))),AnvilCompression.DEFLATE,7);
             }
+            byte[] neighbor=absent?raw(entityFolder,NEIGHBOR):null;
+            if(absent)check(new ItemEntityAnvil(entityFolder).read(CENTER).digest().isEmpty(),"catalog source not a real absent slot");
             UUID player=new UUID(1743,101);long hi=player.getMostSignificantBits(),lo=player.getLeastSignificantBits();
             var plain=new ScalarItemStacks.Stack(StockItemData.id("minecraft:wooden_pickaxe"),1,List.of());
             var max=(ScalarItemStacks.NumberValue)ScalarItemStacks.builtin().effective(plain,ScalarItemStacks.Component.MAX_DAMAGE);
@@ -150,6 +158,10 @@ public final class DeclaredCobblePickupOwnerTest {
                     check(Arrays.equals(pickupPrimary.get(),Files.readAllBytes(primary)),"cobblestone recovery repeated inventory");
                 }else check(Arrays.equals(cycle?placedPrimary.get():pickupPrimary.get(),Files.readAllBytes(backup)),"clean departure lost cobble checkpoint");
                 check(Files.notExists(intent)&&new ItemEntityAnvil(entityFolder).read(CENTER).digest().isEmpty(),"cold cobble item revived");
+                if(absent)try(var file=AnvilRegionFile.openReadOnly(entityFolder,0,0)){
+                    check(Arrays.equals(neighbor,file.read(NEIGHBOR).orElseThrow())&&file.timestamp(NEIGHBOR)==7,
+                            "typed absent slot publication touched neighbor");
+                }
                 verifyInventory(files,player,cycle?0:1,family);var finalStats=stats.load(player,false).orElseThrow();
                 eq(finalStats.value("minecraft:picked_up",family.item()),9);eq(finalStats.value("minecraft:picked_up","minecraft:dirt"),0);
                 eq(finalStats.value("minecraft:mined",family.source()),10);eq(finalStats.value("minecraft:broken","minecraft:wooden_pickaxe"),3);
@@ -163,7 +175,7 @@ public final class DeclaredCobblePickupOwnerTest {
                     if(cycle)eq(live.typedState(new BlockPos(5,80,3)),stock.decode(new StringTag(family.item())));
                 }
             }
-            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact");
+            System.out.println("native last-use "+family.source()+"→same "+family.item()+" UUID→pickup"+(cycle?"→selected recovered slot→one durable placement":"")+": "+(fault?"entity/player cuts and cold recovery":"physical families before native packets")+"; count"+(cycle?0:1)+", native stats exact"+(absent?", existing MCA absent-slot/neighbor exact":""));
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static void verifyInventory(PlayerSaveFiles files,UUID player,int cobble,DeclaredStockHarvest family)throws Exception{

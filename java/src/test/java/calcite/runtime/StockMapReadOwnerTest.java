@@ -18,6 +18,7 @@ public final class StockMapReadOwnerTest {
     private static final ChunkPos A=new ChunkPos(0,0),B=new ChunkPos(-15,-17),
             KNOWN=new ChunkPos(-5,12),C=new ChunkPos(-21,47),OTHER=new ChunkPos(13,-18);
     private static final List<ChunkPos> ORDER=List.of(A,B,C);
+    private static final ChunkPos P1=new ChunkPos(200,200),P2=new ChunkPos(205,205),P3=new ChunkPos(210,210);
     // Native structure starts, seed42 fixed Nether, oracle 0a957126.
     private static final Map<ChunkPos,String> HASH=Map.of(
             A,"b1017cc971a5b82ba29d92ce07774f6366414ea09067f497f5904b4d44b545e4",
@@ -46,9 +47,21 @@ public final class StockMapReadOwnerTest {
                     if(at.equals(KNOWN)){var f=new LinkedHashMap<>(doc.tag().children());f.put("status",new StringTag("minecraft:structure_references"));doc=doc.withTag(new CompoundTag(f));}
                     write(region,doc);
                 }
+                for(var center:List.of(P1,P2,P3))for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){
+                    var at=new ChunkPos(center.x()+x,center.z()+z);
+                    var doc=ChunkNbtDocument.createFull(at,0);
+                    var fields=new LinkedHashMap<>(doc.tag().children());fields.put("isLightOn",new ByteTag((byte)1));
+                    write(region,doc.withTag(new CompoundTag(fields)));
+                }
+                byte[] saved1=raw(region,P1).orElseThrow(),saved2=raw(region,P2).orElseThrow();
                 var a=raw(region,A).orElseThrow();var b=raw(region,B).orElseThrow();var k=raw(region,KNOWN).orElseThrow();
                 try(var scans=Executors.newSingleThreadExecutor();var chunks=Executors.newSingleThreadExecutor();
                     var level=new TicketedStockLevel(1,1,storage,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
+                    var gateFull=new CountDownLatch(1);chunks.submit(()->{gateFull.await(10,TimeUnit.SECONDS);return null;});
+                    if(!level.holdPregen(P1)||!level.holdPregen(P2)||!level.holdPregen(P3))throw new AssertionError("real existing holders");
+                    level.settleBetweenTicks();
+                    if(!level.startWork(P1,true)||!level.startWork(P2,true)||level.inFlight()!=level.flightLimit())
+                        throw new AssertionError("map phase not under actual flight pressure");
                     try(var phase=level.submitMapReads(TARGET,FROM,scans).orElseThrow()){
                         if(level.submitMapReads(TARGET,FROM,scans).isPresent())throw new AssertionError("second map phase admitted");
                         await(()->{phase.poll();return phase.selection().isPresent();});
@@ -58,7 +71,17 @@ public final class StockMapReadOwnerTest {
                             throw new AssertionError("source ring order changed "+selection);
                         if(level.loadingLevel(A)!=44||level.loadingLevel(B)<=44||level.loadingLevel(C)<=44)
                             throw new AssertionError("look map read bypassed sequential owner");
+                        try{
+                            if(phase.poll()||!phase.receipts().isEmpty()||level.hasWork(P3)||level.available(P1)||level.available(P2))
+                                throw new AssertionError("map managed pass bypassed pending actual flight work");
+                        }finally{gateFull.countDown();}
+                        // Both real worker futures must be consumed by the map owner,
+                        // without any ordinary advance/tick admitting a new center.
                         await(()->{phase.poll();return phase.receipts().size()==1;});
+                        if(!level.available(P1)&&!level.available(P2)||level.hasWork(P3)||level.available(P3))
+                            throw new AssertionError("map read did not retire actual existing flight work");
+                        if(!Arrays.equals(saved1,raw(region,P1).orElseThrow())||!Arrays.equals(saved2,raw(region,P2).orElseThrow()))
+                            throw new AssertionError("map managed pass changed saved FULL docs");
                         hash(A,level.structureStarts(A).orElseThrow());
                         // Another actual owner admission learns B before its turn. Even
                         // after ordinary ticket expiry/park, starts_known must skip it.
@@ -78,7 +101,7 @@ public final class StockMapReadOwnerTest {
                             throw new AssertionError("map read generated FULL or parked before withdrawal");
                         for(int i=0;i<2;i++)level.ageTickets(true);
                         hash(C,ChunkNbtDocument.read(raw(region,C).orElseThrow()));
-                    }
+                    }finally{gateFull.countDown();}
                     // A worker result from an earlier holder/cache epoch is refused.
                     var gate=new CountDownLatch(1);scans.submit(()->{gate.await();return null;});
                     try(var stale=level.submitMapReads(TARGET,FROM,scans).orElseThrow()){

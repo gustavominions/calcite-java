@@ -85,10 +85,11 @@ final class NativeResidentChunkReads {
         }
 
     }
-    /** One actual FULL(false) peek, with no detached plan allocation or load ticket. */
-    void peekHeld(long key,LongUnaryOperator current){
-        long stamp=current.applyAsLong(key);if(stamp==0)return;
-        clean(current);read(key,stamp,false);
+    /** Native peek_chunk FULL(false), including a remembered absent result.
+     * Zero is a no-load miss, never a holder receipt or a queued request. */
+    void peekFull(long key,LongUnaryOperator current){
+        clean(current);
+        read(key,current.applyAsLong(key),false);
     }
     boolean accept(Plan plan,LongUnaryOperator current){
         var byKey=plan.qualify(current);
@@ -101,7 +102,7 @@ final class NativeResidentChunkReads {
         var near=about.qualify(current);
         if(near==null)return false;
         clean(current);
-        if(near.size()==1||near.keySet().stream().allMatch(key->slot(key)>=0)){
+        if(near.size()==1||near.keySet().stream().allMatch(this::heldFull)){
             apply(about,near);
         }else {
             // The native top/rise guard constrains only the new cold
@@ -117,13 +118,13 @@ final class NativeResidentChunkReads {
     boolean acceptRain(long key,boolean fast,java.util.function.Supplier<Plan> source,LongUnaryOperator current){
         if(current.applyAsLong(key)==0)return false;
         clean(current);
-        if(fast&&slot(key,true)>=0&&slot(key,false)>=0)return true;
+        if(fast&&slot(key,true)>=0&&heldFull(key))return true;
         var plan=source.get();
         return plan!=null&&accept(plan,current);
     }
     private void clean(LongUnaryOperator current){
         // No slot from a retired holder generation survives a next receipt.
-        for(int i=size-1;i>=0;i--)if(current.applyAsLong(keys[i])!=stamps[i])erase(i);
+        for(int i=size-1;i>=0;i--)if(stamps[i]!=0&&current.applyAsLong(keys[i])!=stamps[i])erase(i);
     }
     private void apply(Plan plan,Map<Long,Long> byKey){
         for(var s:plan.steps){
@@ -131,7 +132,7 @@ final class NativeResidentChunkReads {
             else if(s instanceof Air a)air(a,byKey);
             else {
                 var in=(Inside)s;boolean all=true;
-                for(long z=in.z0;z<=in.z1;z++)for(long x=in.x0;x<=in.x1;x++)all&=slot(pack((int)x,(int)z))>=0;
+                for(long z=in.z0;z<=in.z1;z++)for(long x=in.x0;x<=in.x1;x++)all&=heldFull(pack((int)x,(int)z));
                 if(in.x0==in.x1&&in.z0==in.z1){long k=pack((int)in.x0,(int)in.z0);read(k,byKey.get(k),true);}
                 else if(!all)apply(in.fallback,byKey);
             }
@@ -143,14 +144,17 @@ final class NativeResidentChunkReads {
         size--;
     }
     private int slot(long key){return slot(key,false);}
+    private boolean heldFull(long key){int i=slot(key);return i>=0&&stamps[i]!=0;}
     private int slot(long key,boolean biome){for(int i=0;i<size;i++)if(keys[i]==key&&biomeSlots[i]==biome)return i;return -1;}
     /** Native misses insert newest; hits never promote. Pending UNKNOWN rows
      * deduplicate by key and preserve first occurrence until the owner drains. */
     private boolean read(long key,long stamp,boolean load){return read(key,stamp,load,false);}
     private boolean read(long key,long stamp,boolean load,boolean biome){
         int at=slot(key,biome);
-        if(at>=0&&stamps[at]==stamp)return false;
-        if(at>=0)erase(at);
+        if(at>=0&&(stamps[at]==stamp||stamps[at]==0&&!load))return false;
+        // A remembered-none FULL(false) is still a native load=true miss.
+        // storeInCache inserts a newer slot, without removing the older none.
+        if(at>=0&&stamps[at]!=0)erase(at);
         if(load){
             Long previous=pending.get(key);
             if(previous!=null&&previous!=stamp)pending.remove(key);
@@ -164,7 +168,7 @@ final class NativeResidentChunkReads {
         int cx0=a.x0>>4,cx1=a.x1>>4,cz0=a.z0>>4,cz1=a.z1>>4;
         if(cx0==cx1&&cz0==cz1){long key=pack(cx0,cz0);read(key,byKey.get(key),false);return;}
         boolean allHeld=true;
-        for(int z=cz0;z<=cz1;z++)for(int x=cx0;x<=cx1;x++)allHeld&=slot(pack(x,z))>=0;
+        for(int z=cz0;z<=cz1;z++)for(int x=cx0;x<=cx1;x++)allHeld&=heldFull(pack(x,z));
         if(allHeld)return;
         for(int cz=cz0;cz<=cz1;cz++){
             boolean found=false;

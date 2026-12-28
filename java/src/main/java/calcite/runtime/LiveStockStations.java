@@ -388,6 +388,23 @@ public final class LiveStockStations {
             world.replace(pos,next,menu.kind().furnace()?3:2);
         }
     }
+    /** Existing actual ordinary station row evaluation, shared by the
+     * bounded private managed station owner; its preflight proves no drop path. */
+    private void tickStation(BlockPos pos,boolean strict)throws IOException{
+        var live=menu(pos);
+        if(live.isEmpty()){if(strict)throw new IOException("managed stock station owner disappeared");return;}
+        var menu=live.orElseThrow();
+        var remainders=menu.tick(StockStationMenu.stockFuel(menu.kind()));
+        Runnable commit=remainders.isEmpty()?()->{}:strict?null:drops.reserve(pos,remainders);
+        if(commit==null){restore(active.get(pos),active.get(pos).saved);if(strict)throw new IOException("private station cannot publish drops");return;}
+        if(save(pos)){commit.run();visual(pos,menu);}
+        else if(strict)throw new IOException("managed station row lost saved source");
+    }
+    void tickManagedStation(BlockPos pos,CompoundTag row)throws IOException{
+        if(!calcite.world.ManagedHeatStation.canonicalStation(row)||!world.uniqueBlockEntity(pos,row)||kind(row)==null||!kind(row).furnace()&&kind(row)!=StockStationMenu.Kind.BREWING_STAND)
+            throw new IOException("managed station row is not the actual stock owner");
+        tickStation(pos,true);
+    }
     void tick(Set<BlockPos.ChunkPos> columns) throws IOException {tick(columns,null,null);}
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight) throws IOException {tick(columns,daylight,null);}
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts) throws IOException {
@@ -424,13 +441,7 @@ public final class LiveStockStations {
                         ||!(fields.get("z") instanceof IntTag z))continue;
                 var pos=new BlockPos(x.value(),y.value(),z.value());
                 if(campfire(entity)) { campfireTick(pos,entity,vibrations);continue; }
-                var live=menu(pos);
-                if(live.isEmpty())continue;
-                var menu=live.orElseThrow();
-                var remainders=menu.tick(StockStationMenu.stockFuel(menu.kind()));
-                Runnable commit=remainders.isEmpty()?()->{}:drops.reserve(pos,remainders);
-                if(commit==null) { restore(active.get(pos),active.get(pos).saved);continue; }
-                if(save(pos)) { commit.run();visual(pos,menu); }
+                tickStation(pos,false);
             }
         }
         // Entries are reloaded from the column when it begins ticking again. Preserve open

@@ -343,6 +343,102 @@ public final class StockPlayInventoryOwner {
         while(remaining>0){int moved=Math.min(remaining,max);overflow.add(new Stack(item.item(),moved,item.patch()));remaining-=moved;}
         return new GivePlan(before,after,offhand,offhandAfter,overflow);
     }
+    /** Vanilla Inventory.add used by /loot give, not the /give overflow
+     * drop plan. Damaged stacks take a whole free slot; a creative player
+     * accepts discarded remainder. Native patch equality, not effective
+     * defaults, controls stacking. */
+    Optional<GivePlan> prepareLootInsert(Stack stack)throws IOException{
+        check();
+        if(stack==null||stack.count()<1||!pluginSlotsReady()||StockItemData.encodingError(stack)!=null||StockItemData.toSavedPlay(stack)==null)
+            return Optional.empty();
+        var before=new Stack[PlayerInventory.SLOTS];
+        for(int n=0;n<before.length;n++)before[n]=inventory.slot(n,selected);
+        var after=before.clone();var offhand=inventory.worn(PlayerInventory.Equipment.OFFHAND);var offhandAfter=offhand;
+        int left=stack.count();
+        if(lootDamaged(stack)){
+            for(int n=0;n<after.length;n++)if(after[n]==null){after[n]=stack;left=0;break;}
+        }else{
+            // Native room_for: selected, then offhand, then physical slots.
+            // Each accepted merge fills all available room before finding
+            // the next matching stack or first free physical slot.
+            if(lootRoom(after[selected],stack)){
+                int moved=Math.min(left,lootMaximum(after[selected])-after[selected].count());
+                var old=after[selected];after[selected]=new Stack(old.item(),old.count()+moved,old.patch());left-=moved;
+            }
+            if(left>0&&lootRoom(offhandAfter,stack)){
+                int moved=Math.min(left,lootMaximum(offhandAfter)-offhandAfter.count());
+                offhandAfter=new Stack(offhandAfter.item(),offhandAfter.count()+moved,offhandAfter.patch());left-=moved;
+            }
+            for(int n=0;n<after.length&&left>0;n++)if(lootRoom(after[n],stack)){
+                var old=after[n];int moved=Math.min(left,lootMaximum(old)-old.count());
+                after[n]=new Stack(old.item(),old.count()+moved,old.patch());left-=moved;
+            }
+            for(int n=0;n<after.length&&left>0;n++)if(after[n]==null){
+                int moved=Math.min(left,lootMaximum(stack));
+                after[n]=new Stack(stack.item(),moved,stack.patch());left-=moved;
+            }
+        }
+        var overflow=left>0&&!creativeMode()?List.of(new Stack(stack.item(),left,stack.patch())):List.<Stack>of();
+        return Optional.of(new GivePlan(before,after,offhand,offhandAfter,overflow));
+    }
+    boolean insertLootStack(Stack stack,Consumer<byte[]> output)throws IOException{
+        var prepared=prepareLootInsert(stack);if(prepared.isEmpty())return false;
+        var plan=prepared.orElseThrow();boolean offhandChanged=!sameMenuStack(plan.offhandBefore,plan.offhandAfter);
+        plan.commit();syncPluginInventory(offhandChanged?1L<<40:0L,output);
+        return plan.overflow().isEmpty();
+    }
+    private int lootMaximum(Stack stack){return Math.min(99,items.effective(stack,Component.MAX_STACK_SIZE) instanceof NumberValue n?n.value():1);}
+    private boolean lootDamaged(Stack stack){
+        return items.effective(stack,Component.MAX_DAMAGE) instanceof NumberValue max&&max.value()>0&&
+                items.effective(stack,Component.DAMAGE) instanceof NumberValue damage&&damage.value()>0&&
+                items.effective(stack,Component.UNBREAKABLE)==null;
+    }
+    private boolean lootRoom(Stack here,Stack stack)throws IOException{
+        return here!=null&&lootMaximum(here)>1&&!lootDamaged(here)&&here.count()<lootMaximum(here)&&
+                StockLootRecipeCommands.sameLootComponents(here,stack);
+    }
+    /** Native loot entityReplace on the already owned player slots. Keep the
+     * actual accepted drop index (including cleared trailing slots), then
+     * publish once per player. Unsupported ender/body/saddle/active-grid
+     * owners are never synthesized. */
+    PreparedCohortService.LootPlacement replaceLootSlots(int start,int count,List<Stack> drops,Consumer<byte[]> output)throws IOException{
+        check();if(count<0||!pluginSlotsReady())return new PreparedCohortService.LootPlacement(0,-1);
+        int hits=0,last=-1;long changed=0;
+        for(int i=0;i<count;i++){
+            int id=start+i;
+            if(i>=drops.size()&&(id<0||id>600))break;
+            Stack next=i<drops.size()?drops.get(i):null;
+            if(!lootSlotAdmitted(id,next))continue;
+            Stack prior=id==499?cursor:personalGrid(id)?inventory.menuSlot(commandMenuSlot(id)):inventory.slot(id,selected);
+            if(id==499)cursor=next;
+            else if(personalGrid(id)){inventory.setMenuSlot(commandMenuSlot(id),next);ingress.commandGridChanged(output);}
+            else inventory.setSlot(id,selected,next);
+            if(id>=99&&id<=103&&!sameMenuStack(prior,next))changed|=1L<<(id==99?40:36+id-100);
+            hits++;last=Math.min(i,drops.size());
+        }
+        if(hits>0)syncPluginInventory(changed,output);
+        return new PreparedCohortService.LootPlacement(hits,last);
+    }
+    private boolean lootSlotAdmitted(int id,Stack next){
+        if(!(id>=0&&id<PlayerInventory.SLOTS||id>=98&&id<=103||id==499||personalGrid(id)))return false;
+        if(personalGrid(id)&&!personalGridReady()||!commandStackFits(id,next))return false;
+        if(next==null||id<100||id>103)return true;
+        var desired=switch(id){
+            case 100->calcite.wire.StockItemEquipmentData.Slot.FEET;
+            case 101->calcite.wire.StockItemEquipmentData.Slot.LEGS;
+            case 102->calcite.wire.StockItemEquipmentData.Slot.CHEST;
+            default->calcite.wire.StockItemEquipmentData.Slot.HEAD;
+        };
+        var component=items.effective(next,Component.EQUIPPABLE);
+        var equip=component instanceof calcite.wire.StockItemEquipmentData.Equippable e?e:null;
+        if(id!=103&&(equip==null||equip.slot()!=desired))return false;
+        // Preserve the existing no-synthetic-equip-sound fence. Native
+        // onEquipItem makes no sound for spectator/identical or mismatched
+        // head items. Empty removal is already owned.
+        return equip==null||equip.slot()!=desired||equip.equipSound()==null||spectatorMode()||
+                sameMenuComponents(inventory.slot(id,selected),next);
+    }
+
     private boolean giveMerge(Stack stack,Stack item,int max) {
         return stack!=null&&stack.count()<max&&sameItemAndComponents(stack,item);
     }

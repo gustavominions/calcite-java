@@ -2510,32 +2510,22 @@ public final class PreparedWorldPlay implements AutoCloseable {
     boolean insertCommandLoot(Stack stack)throws IOException {
         bindOwner();
         if(stockInventory==null)return false;
-        var plan=stockInventory.prepareGive(stack,stack.count());
-        plan.commit();
         var packets=new ArrayList<byte[]>();
-        stockInventory.broadcastCommandInventory(packets::add);
+        boolean accepted=stockInventory.insertLootStack(stack,packets::add);
         if(!packets.isEmpty())sendPeer(packets);
-        return plan.overflow().isEmpty();
+        return accepted;
     }
 
     int replaceCommandLoot(int start,int count,List<Stack> drops)throws IOException {
+        return replaceCommandLootReceipt(start,count,drops).hits();
+    }
+    PreparedCohortService.LootPlacement replaceCommandLootReceipt(int start,int count,List<Stack> drops)throws IOException {
         bindOwner();
-        if(stockInventory==null)return 0;
-        var inventory=stockInventory.inventory();
-        int changed=0;
-        for(int i=0;i<count;i++) {
-            int slot=start+i;
-            if(!(slot>=0&&slot<36||slot>=98&&slot<=103))continue;
-            Stack next=i<drops.size()?drops.get(i):null;
-            inventory.setSlot(slot,stockInventory.selected(),next);
-            changed++;
-        }
-        if(changed>0) {
-            var packets=new ArrayList<byte[]>();
-            stockInventory.broadcastCommandInventory(packets::add);
-            if(!packets.isEmpty())sendPeer(packets);
-        }
-        return changed;
+        if(stockInventory==null)return new PreparedCohortService.LootPlacement(0,-1);
+        var packets=new ArrayList<byte[]>();
+        var receipt=stockInventory.replaceLootSlots(start,count,drops,packets::add);
+        if(!packets.isEmpty())sendPeer(packets);
+        return receipt;
     }
 
     Optional<List<Stack>> commandItems(int[] slots) {

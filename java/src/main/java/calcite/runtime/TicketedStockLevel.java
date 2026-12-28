@@ -36,7 +36,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** Native Network.difficulty_at FULL(false) receipt in the existing whole-level held lane. */
     void peekDifficultyFull(ChunkPos at){
         check();if(!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads())
-            residentReads.peekHeld(at.pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
+            residentReads.peekFull(at.pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
     }
     boolean dryFlatAround(ChunkPos at){check();return residentReadWhole&&!closing&&chunks.dryFlatAround(at);}
     private long nativeFlatSlimeReceipts;
@@ -83,6 +83,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         private final java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> job;
         private calcite.world.StockKnownLocate.MapReadSelection selected;
         private final List<MapReadReceipt> receipts=new ArrayList<>();
+        private final PlayerChunkWorkQueue existing=new PlayerChunkWorkQueue(TicketedStockLevel.this);
         private boolean waiting,finished,closed;
         private ChunkDistanceManager.Demand readDemand;
         private PendingMapReads(java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> job){this.job=job;}
@@ -124,6 +125,17 @@ public final class TicketedStockLevel implements AutoCloseable {
                 }else{
                     if(!pollStructureStarts(at)){
                         if(chunks.startsDeclined(at))throw new IOException("map read stage refused");
+                        // Native managedBlock may accept existing admitted chunk futures
+                        // while the ordered STARTS read waits for a true flight slot.
+                        // The ordinary replay path is not this non-recorded cut.
+                        if(chunks.supportsManagedStarts()){
+                            settleBetweenTicks();
+                            if(graph.startsDemand(at.pack()).filter(readDemand::equals).isEmpty())
+                                throw new IOException("map read ticket withdrawn before managed pass");
+                            pollExistingManaged(existing);
+                            if(graph.startsDemand(at.pack()).filter(readDemand::equals).isEmpty())
+                                throw new IOException("map read ticket withdrawn during managed pass");
+                        }
                         return false;
                     }
                     if(structureStarts(at).isEmpty())throw new IOException("map read has no accepted stage");
@@ -947,6 +959,16 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** Bounded target-level chunk-source pump, not a normal simulation tick or
      * full native managedBlock implementation. No recorded view/Play tape can
      * enter this explicit private prerequisite yet. */
+    private void pollExistingManaged(PlayerChunkWorkQueue existing)throws IOException{
+        var failures=new ArrayList<IOException>();
+        existing.pollManaged((at,failure)->failures.add(failure));
+        if(!failures.isEmpty()){
+            var failure=failures.getFirst();
+            for(int n=1;n<failures.size();n++)failure.addSuppressed(failures.get(n));
+            throw failure;
+        }
+        settleBetweenTicks();
+    }
     final class ManagedStartsRead implements AutoCloseable{
         private final ChunkPos target;
         private final ChunkDistanceManager.Demand demand;
@@ -973,13 +995,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                 if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
                 if(recorded)chunks.recordManagedPass(false);
                 settleBetweenTicks();current();
-                var failures=new ArrayList<IOException>();
-                existing.pollManaged((at,failure)->failures.add(failure));
-                if(!failures.isEmpty()){
-                    var failure=failures.getFirst();for(int n=1;n<failures.size();n++)failure.addSuppressed(failures.get(n));
-                    throw failure;
-                }
-                settleBetweenTicks();current();
+                pollExistingManaged(existing);current();
                 if(chunks.advanceStartsStage(target))return finishReached();
                 if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
                 return false;
@@ -1100,6 +1116,18 @@ public final class TicketedStockLevel implements AutoCloseable {
         boolean holds=player.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR;
         if(entity<0||players.putIfAbsent(entity,new Player(at,holds,player.position()))!=null)throw new IllegalStateException("duplicate ticket player");
         if(holds){graph.addPlayer(at.pack(),entity);dirty=true;}
+    }
+    /** Exact existing player ticket owner. A local relative cross-column
+     * teleport moves the live entity now but native ChunkMap.move waits
+     * for its accepted position acknowledgement. No extra ticket/demand. */
+    boolean ownsLocalRelativeStart(int entity,AuthoritativeMovement.Snapshot player){
+        check();var old=players.get(entity);
+        return old!=null&&old.holds()&&old.position().equals(position(player))&&old.location().equals(player.position());
+    }
+    void localRelativeAwaiting(int entity,AuthoritativeMovement.Snapshot player){
+        check();var old=players.get(entity);
+        if(old==null||!old.holds())throw new IllegalStateException("relative ticket owner was withdrawn");
+        if(!old.location().equals(player.position()))players.put(entity,new Player(old.position(),old.holds(),player.position()));
     }
     void moved(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);var old=players.get(entity);

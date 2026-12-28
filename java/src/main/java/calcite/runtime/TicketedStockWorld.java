@@ -802,6 +802,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     throw new IOException("declared creative site/area/held stack not eligible");
                 binding=new calcite.game.PlayBlockUseBinding<>(new calcite.game.PlayerBlockUse<>(this));
                 if(breaking){
+                    if(family!=null)family.verifyPinnedFacts();
                     itemDifficulty=PlayJoinPackets.Difficulty.valueOf(storage.previewInfo(snapshot).metadata().difficulty().name().toUpperCase(java.util.Locale.ROOT)).ordinal();
                     breakLoot=StockBlockLoot.load(breakJar,snapshot);
                     var bounds=storage.bounds();var ids=RegionCounters.IdBlock.alone(1);
@@ -958,7 +959,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         ||drops.getFirst().count()!=1||!drops.getFirst().patch().isEmpty())
                     throw new IOException("declared ordinary mining loot not supported");
                 var reserved=breakItems.prepareBlockDrops(target,drops,breakRandom).orElseThrow(()->new IOException("declared dirt drop not reserved"));
-                var drop=reserved.prepareCoupledInline((int)java.time.Instant.now().getEpochSecond());
+                var drop=reserved.prepareCoupledInline((int)java.time.Instant.now().getEpochSecond(),family!=null);
                 var center=chunk(target);var before=DeclaredTerrain.this.held(center);
                 try(var mutation=toolMining?storage.beginStockHarvest(before,target,family):storage.beginOrdinaryEdit(before,target,0)){
                     try{

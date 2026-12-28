@@ -227,7 +227,11 @@ public final class StockInlineLootCommandTest {
             }
             assert owner.execute("loot give Tester loot "+NATIVE,1,true).isEmpty();
             translation(owner.execute("loot give Nobody loot "+NATIVE,2,true).orElseThrow(),"argument.entity.notfound.player");
-            assert owner.inserts.isEmpty()&&owner.sent.isEmpty()&&warnings.messages.isEmpty();
+            // Native loot_command rolls the table before resolving its
+            // syntactically valid but nonexistent destination selector.
+            // Warnings are real, yet no inventory receipt is sent.
+            assert owner.inserts.isEmpty()&&owner.sent.isEmpty()&&warnings.messages.equals(List.of(expected,expected));
+            warnings.messages.clear();
             assert owner.execute("loot give Other loot "+NATIVE,2,false).orElseThrow().isEmpty();
             assert owner.users.get(owner.other.id()).held().equals(stack("bone",2));
             assert owner.sent.stream().allMatch(s->s.player().equals(owner.other.id()));
