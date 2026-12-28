@@ -17,7 +17,12 @@ final class CommandSelectors {
 
     record Selected(int most,boolean entities,boolean current) {}
 
+    enum Hint { NAME_OR_SELECTOR, NAME, SELECTOR, OPEN_OPTIONS, KEY, NEXT_OR_CLOSE, NOTHING, SORT, MODES, TYPES }
+    record SelectorHint(Hint hint,int at,int start,java.util.List<String> keys,
+                        boolean modesPositive,boolean modesNegative,boolean typesPositive,boolean typesNegative,
+                        Set<String> usedTags) {}
     private static final class State {
+        Hint hint=Hint.NAME_OR_SELECTOR;
         int most;
         boolean entities,current;
         final Set<String> used=new HashSet<>();
@@ -74,6 +79,38 @@ final class CommandSelectors {
         return new Selected(s.most,s.entities,s.current);
     }
 
+    /** Native selector_hint shares the real syntax reader; it never resolves an entity. */
+    static SelectorHint suggestionHint(CommandReader r,Set<String> types,boolean allowed) {
+        int start=r.at;
+        var s=new State();
+        try {
+            if(r.peek()=='@') {
+                if(!allowed)throw r.error("argument.entity.selector.not_allowed");
+                r.at++;
+                s.hint=Hint.SELECTOR;
+                if(!r.more())throw r.error("argument.entity.selector.missing");
+                switch(r.peek()) {
+                    case 'a','p','r','e','n' -> {}
+                    case 's' -> s.current=true;
+                    default -> throw r.error("argument.entity.selector.unknown");
+                }
+                r.at++;
+                s.hint=Hint.OPEN_OPTIONS;
+                if(r.peek()=='[') {r.at++;readOptions(r,s,types);}
+            } else {
+                if(r.more())s.hint=Hint.NAME;
+                String name=r.quotedOrWord();
+                try{UUID.fromString(name);}catch(IllegalArgumentException invalid){
+                    if(name.isEmpty()||name.length()>16)r.at=start;
+                }
+            }
+        }catch(CommandReader.Syntax|CommandParser.UnsupportedArgument ignored) {}
+        var keys=OPTIONS.stream().filter(s::usable).sorted().toList();
+        return new SelectorHint(s.hint,r.at,start,keys,
+                !s.single.contains("gamemode")&&!s.multiple.contains("gamemode"),!s.single.contains("gamemode"),
+                !s.single.contains("type")&&!s.multiple.contains("type"),!s.single.contains("type"),Set.copyOf(s.typeTags));
+    }
+
     static void check(CommandReader r,Set<String> entityTypes,boolean allowed,boolean single,boolean players) {
         var selected=parse(r,entityTypes,allowed);
         if (single && selected.most>1) {
@@ -101,6 +138,7 @@ final class CommandSelectors {
     }
 
     private static void readOptions(CommandReader r,State s,Set<String> types) {
+        s.hint=Hint.KEY;
         skipSpace(r);
         while (r.more() && r.peek()!=']') {
             skipSpace(r);
@@ -121,19 +159,23 @@ final class CommandSelectors {
             }
             r.at++;
             skipSpace(r);
+            s.hint=Hint.NOTHING;
             readValue(r,s,types,key);
             if (SINGLE_USE.contains(key)) s.used.add(key);
             skipSpace(r);
+            s.hint=Hint.NEXT_OR_CLOSE;
             if (r.more()) {
                 if (r.peek()!=',') {
                     if (r.peek()!=']') throw r.error(PREFIX+"unterminated");
                     break;
                 }
                 r.at++;
+                s.hint=Hint.KEY;
             }
         }
         if (!r.more()) throw r.error(PREFIX+"unterminated");
         r.at++;
+        s.hint=Hint.NOTHING;
     }
 
     private static void readValue(CommandReader r,State s,Set<String> types,String key) {
@@ -151,6 +193,7 @@ final class CommandSelectors {
             }
             case "sort" -> {
                 String order=r.word();
+                s.hint=Hint.SORT;
                 if (!Set.of("nearest","furthest","random","arbitrary").contains(order)) {
                     r.at=start;
                     throw r.error(PREFIX+"sort.irreversible",order);
@@ -173,6 +216,7 @@ final class CommandSelectors {
                 if (map(r,true,false)) s.entities=false;
             }
             case "name","team","gamemode" -> {
+                if(key.equals("gamemode"))s.hint=Hint.MODES;
                 boolean inv=marked(r,'!');
                 String value;
                 if (key.equals("gamemode")) {
@@ -190,6 +234,7 @@ final class CommandSelectors {
                 s.mark(key,inv);
             }
             case "type" -> {
+                s.hint=Hint.TYPES;
                 boolean inv=marked(r,'!');
                 if (marked(r,'#')) {
                     String id=r.identifier();

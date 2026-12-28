@@ -20,6 +20,11 @@ public final class CalciteV1EventMapping {
             new CalciteV1Catalog.Field("destroyed","list:block_pos",false,false)));
     private static final CalciteV1WasmImportContract.Event MENU_SOURCE=CalciteV1WasmImportContract.publishedEvents().get(61);
     private static final CalciteV1Catalog.Event MENU=new CalciteV1Catalog.Event(61,MENU_SOURCE.name(),MENU_SOURCE.scopesMask(),MENU_SOURCE.cancellable(),MENU_SOURCE.sinceMinor(),MENU_SOURCE.fields());
+    private static CalciteV1Catalog.Event fromPublished(int id){
+        var e=CalciteV1WasmImportContract.publishedEvents().get(id);
+        return new CalciteV1Catalog.Event(id,e.name(),e.scopesMask(),e.cancellable(),e.sinceMinor(),e.fields());
+    }
+    private static final CalciteV1Catalog.Event WORLD_STATE=fromPublished(80),RULE_CHANGE=fromPublished(81);
     private static final Map<String, CalciteV1Catalog.Event> BY_NAME = index();
 
     private CalciteV1EventMapping() {}
@@ -31,6 +36,7 @@ public final class CalciteV1EventMapping {
                 throw new IllegalStateException("duplicate built-in event name: " + event.name());
         }
         names.put(PISTON_RECEIPT.name(),PISTON_RECEIPT);names.put(MENU.name(),MENU);
+        names.put(WORLD_STATE.name(),WORLD_STATE);names.put(RULE_CHANGE.name(),RULE_CHANGE);
         return Map.copyOf(names);
     }
 
@@ -39,7 +45,7 @@ public final class CalciteV1EventMapping {
     }
 
     public static Optional<CalciteV1Catalog.Event> byId(int id) {
-        return Optional.ofNullable(id==PISTON_COMMITTED?PISTON_RECEIPT:id==61?MENU:CalciteV1Catalog.event(id));
+        return Optional.ofNullable(id==PISTON_COMMITTED?PISTON_RECEIPT:id==61?MENU:id==80?WORLD_STATE:id==81?RULE_CHANGE:CalciteV1Catalog.event(id));
     }
 
     /** The catalog may allow a single event in several scopes. */

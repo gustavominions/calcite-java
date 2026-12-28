@@ -5,7 +5,7 @@ import calcite.wire.PlayCommandSuggestions;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Native Hint.Name only, not the unsupported mixed or selector-tooltip hints. */
+/** Native plain Hint.Name regression cases. */
 public final class StockPlayerTargetSuggestionsTest {
     private static final List<String> NAMES=List.of("Bot","Mate","Mine_Craft");
     private static void check(String command,int start,int end,List<String> names,String... choices)throws Exception{
@@ -36,10 +36,9 @@ public final class StockPlayerTargetSuggestionsTest {
                 "/execute as \"あ\" run give bo"))
             check(command,command.length()-2,command.length(),NAMES,"Bot");
         var lookups=new AtomicInteger();
-        for(String command:List.of("/gamemode creative ","/gamemode creative @","/gamemode creative @e","/gamemode creative @a",
-                "/give @p","/give @s diamond","/gamemode survival \"M","/execute if entity bo","/execute facing entity bo",
+        for(String command:List.of("/give @s diamond","/execute facing entity bo",
                 "/execute positioned over world_surface run give bo","/loot spawn ~ ~ ~ loot bo","/item replace block 1 2 3 container.0 with bo",
-                "/recipe give @s bo","/msg bo","/team join team bo"))
+                "/recipe give @s bo","/msg bo"))
             if(StockPlayerTargetSuggestions.suggestions(new PlayCommandSuggestions.Request(95,command),2,
                     ()->{lookups.incrementAndGet();return NAMES;}).isPresent())throw new AssertionError("unsupported route: "+command);
         for(int level:new int[]{0,1,5})if(StockPlayerTargetSuggestions.suggestions(new PlayCommandSuggestions.Request(95,"/gamemode creative m"),level,

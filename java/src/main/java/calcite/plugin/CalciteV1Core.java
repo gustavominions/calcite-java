@@ -287,6 +287,8 @@ public final class CalciteV1Core implements AutoCloseable {
     private CalciteV1Providers.Stage providerStage;
     private ClockRandom clockRandom;
     private long storageHandle;
+    private boolean stockWorldStateProfile;
+    void bindStockWorldStateProfile(){stockWorldStateProfile=true;}
     private CalciteV1HostServices hostServices;
     private final Map<Long, byte[]> projectedFood = new HashMap<>();
     private final Map<Long, Integer> projectedModes = new HashMap<>();
@@ -592,6 +594,13 @@ public final class CalciteV1Core implements AutoCloseable {
 
     private int dispatchChecked(int id,CalciteV1.ContextToken token,byte[] memory,long[] args){
         int status;
+        if(CalciteV1WasmImportContract.stockWorldStateExtension(id)){
+            if(!stockWorldStateProfile)return CalciteV1.UNSUPPORTED;
+            var f=CalciteV1WasmImportContract.stockWorldStateImport(id);
+            if((f.scopesMask()&CalciteV1.scopeBit(token.scope()))==0)return CalciteV1.WRONG_SCOPE;
+            if((invocation.features()&(1L<<f.featureBit()))==0)return CalciteV1.UNSUPPORTED;
+            return worldStateRead(id,memory,args);
+        }
         if(CalciteV1WasmImportContract.stockMenuExtension(id)){
             if(virtualMenus==null)return CalciteV1.UNSUPPORTED;
             var f=CalciteV1WasmImportContract.stockMenuImport(id);
@@ -732,6 +741,26 @@ public final class CalciteV1Core implements AutoCloseable {
         };
     }
 
+    private int worldStateRead(int id,byte[] memory,long[] args){
+        int arity=id==422?3:5;
+        if(memory==null||args==null||args.length!=arity)return BAD_ARGUMENT;
+        if(!new CalciteV1.Handle(args[0]).isKind(CalciteV1WorldView.WORLD_KIND))return BAD_HANDLE;
+        var world=new CalciteV1HostServices.Argument("handle:world",args[0],new byte[0]);
+        List<CalciteV1HostServices.Argument> request;
+        if(id==422)request=List.of(world);
+        else{
+            if(!fits(memory,args[1],args[2]))return BAD_ARGUMENT;
+            String rule;
+            try{rule=decodeUtf8(memory,args[1],args[2]);}catch(CharacterCodingException invalid){return BAD_UTF8;}
+            request=List.of(world,new CalciteV1HostServices.Argument("str",0,utf8(rule)));
+        }
+        if(!fits(memory,args[arity-2],args[arity-1]))return BAD_ARGUMENT;
+        if(invocation.token().inLoad()||hostServices==null)return CalciteV1.WRONG_PHASE;
+        var result=hostServices.invoke(id,request);
+        if(result.status()<0)return result.status();
+        if(id==422&&result.bytes().length!=48)return -19;
+        return give(memory,args[arity-2],args[arity-1],result.bytes());
+    }
     private int worldBlocksRead(int id, byte[] memory, long[] args) {
         if (!new CalciteV1.Handle(args[0]).isKind(CalciteV1WorldView.WORLD_KIND)) return BAD_HANDLE;
         CalciteV1WorldBlocks.Read read;
@@ -1026,6 +1055,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (!CalciteV1EventRegistration.validEvent(event) || priority < 0 || priority > 3) return BAD_ARGUMENT;
         if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
         long features = invocation.features();
+        if((event==80||event==81)&&!stockWorldStateProfile)return BAD_ARGUMENT;
         if(event==61){if(virtualMenus==null)return BAD_ARGUMENT;if((features&32)==0)return CalciteV1.UNSUPPORTED;
             if((invocation.granted()&64)==0)return CalciteV1.MISSING_CAPABILITY;}
         if (registration == null) {

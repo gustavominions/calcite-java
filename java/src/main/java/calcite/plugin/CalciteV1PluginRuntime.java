@@ -29,6 +29,9 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
         default boolean stockMenuProfile(){return false;}
         default String stockMenuOwnerId(){return null;}
         default long stockMenuRequestedGrants(){return 0;}
+        default boolean stockWorldStateProfile(){return false;}
+        default String stockWorldStateOwnerId(){return null;}
+        default long stockWorldStateRequestedGrants(){return 0;}
         /** Bind the native host table when applicable. Wasm backends can use the default. */
         default boolean bind() throws Exception { return true; }
         /** Trusted host backend requests diagnostic CPU samples, never a guest grant or budget change. */
@@ -170,6 +173,36 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
             if (!accepted && module != null) closeModule(id, module);
         }
     }
+
+    /** Explicit local operator metadata; never taken from a guest invocation. */
+    record TrustedBlockRequest(String name,byte[] definition,Optional<byte[]> states){
+        TrustedBlockRequest{Objects.requireNonNull(name);definition=definition.clone();states=states.map(byte[]::clone);}
+        @Override public byte[] definition(){return definition.clone();}
+        @Override public Optional<byte[]> states(){return states.map(byte[]::clone);}
+    }
+    /** Use the active registry owner and the ALREADY admitted module's
+     * actual manifest and grant. This prepares a frozen descriptor generation
+     * for the eventual storage/remapping owner, not a live custom registry. */
+    CalciteV1Registry.BlockSnapshot stageTrustedBlockDescriptors(String id,List<TrustedBlockRequest> requests,
+            boolean reload,boolean append)throws IOException{
+        idle();var p=plugins.get(id);
+        long capability=1L<<CalciteV1Catalog.CAPABILITIES.get("registries");
+        if(p==null||!p.enabled||(p.granted&capability)==0)throw new IOException("no admitted trusted registry owner: "+id);
+        try(var stage=registries.beginTrustedBlocks(p.candidate.descriptor(),p.candidate.manifest(),target,policy,p.granted,reload,append)){
+            for(var request:List.copyOf(requests)){
+                var entry=stage.registerBlockDescriptor(request.name(),request.definition());
+                if(entry.status()!=CalciteV1.OK)throw new IOException("block descriptor refused: "+request.name()+" ("+entry.status()+")");
+                if(request.states().isPresent()){
+                    var states=stage.numberBlockDescriptor(entry.handle(),request.states().orElseThrow());
+                    if(states.status()!=CalciteV1.OK)throw new IOException("block state descriptor refused: "+request.name()+" ("+states.status()+")");
+                }
+            }
+            stage.finish(true);
+            return registries.stagedBlockSnapshot();
+        }catch(IllegalArgumentException|IllegalStateException refused){throw new IOException("trusted block descriptor transaction refused: "+id,refused);}
+    }
+    void freezeTrustedBlockDescriptors(){idle();registries.freezeBlockDescriptors();}
+    CalciteV1Registry.BlockSnapshot trustedBlockSnapshot(){idle();return registries.stagedBlockSnapshot();}
 
     /** Order candidates by their declared dependencies and isolate each failed load. */
     public LoadReport loadAll(List<Candidate> candidates) {

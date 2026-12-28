@@ -51,6 +51,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final calcite.runtime.StockBlockLoot blockLoot;
     private final calcite.runtime.StockSpawnSettings spawnSettings;
     private final calcite.world.EnvironmentOracle spawnEnvironment;
+    private final PinnedVanillaRegistrySnapshot stockWorldStateRegistry;
     private final boolean stockPaintingGeometryMatchesWire;
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
@@ -98,6 +99,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                        java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage,
                        java.util.function.ToLongFunction<String> levelSeeds,VerifiedVanillaBundle bundle)throws IOException {
         this.levelSeeds=java.util.Objects.requireNonNull(levelSeeds);
+        stockWorldStateRegistry=wireRegistry;
         this.publish=publish;
         this.publications=java.util.Objects.requireNonNull(publications);
         this.runsNormally=java.util.Objects.requireNonNull(runsNormally);
@@ -295,7 +297,19 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             throw failure;
         }
         return new PreparedCohortService.TicketedWorld() {
-            private calcite.runtime.StockStateNotices stateNotices;
+            private calcite.runtime.StockStateNotices stateNotices,guestStateNotices;
+            private boolean noticesWanted(){return stateNotices!=null||guestStateNotices!=null;}
+            @Override public void guestStockStateNotices(boolean enabled){
+                if(!stockSelectorOwner||!enabled)guestStateNotices=null;
+                else if(guestStateNotices==null)guestStateNotices=new calcite.runtime.StockStateNotices();
+            }
+            @Override public List<calcite.plugin.PluginEvent> drainGuestStockStateNotices(){
+                return guestStateNotices==null?List.of():guestStateNotices.drain();
+            }
+            @Override public int stockWorldStateTypeId(String dimensionType){
+                return stockSelectorOwner&&stockWorldStateRegistry.verifiedExport()?
+                    stockWorldStateRegistry.networkId("minecraft:dimension_type",dimensionType).orElse(-1):-1;
+            }
             @Override public void stockStateNotices(boolean enabled){
                 if(!stockSelectorOwner||!enabled)stateNotices=null;
                 else if(stateNotices==null)stateNotices=new calcite.runtime.StockStateNotices();
@@ -304,7 +318,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return stateNotices==null?List.of():stateNotices.drain();
             }
             private Map<String,calcite.runtime.StockStateNotices.Row> noticeRows(){
-                if(stateNotices==null)return Map.of();
+                if(!noticesWanted())return Map.of();
                 var rows=new java.util.LinkedHashMap<String,calcite.runtime.StockStateNotices.Row>();
                 var banks=weather.snapshot();
                 for(var realm:save.realms()){
@@ -320,7 +334,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return rows;
             }
             private void noteRows(Map<String,calcite.runtime.StockStateNotices.Row> before,int cause,int mask){
-                if(stateNotices!=null)stateNotices.changed(before,noticeRows(),cause,mask);
+                if(!noticesWanted())return;
+                var after=noticeRows();
+                if(stateNotices!=null)stateNotices.changed(before,after,cause,mask);
+                if(guestStateNotices!=null)guestStateNotices.changed(before,after,cause,mask);
             }
             @Override public Optional<calcite.plugin.StockWorldState> readStockWorldState(String dimension){
                 if(!stockSelectorOwner||dimension==null)return Optional.empty();
@@ -350,7 +367,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public Optional<String> readStockWorldGameRule(String dimension,String rule){
                 var row=readStockWorldState(dimension).orElse(null);
                 if(row==null||rule==null)return Optional.empty();
-                String name=rule.startsWith("minecraft:")?rule.substring(10):rule;
+                String name=rule.startsWith("minecraft:")?rule.substring(10):rule.startsWith(":")?rule.substring(1):rule;
                 if(!rules.known(name))return Optional.empty();
                 if(name.equals("pvp"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.PVP)));
                 if(name.equals("spawn_mobs"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.SPAWNING)));
@@ -409,10 +426,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public calcite.world.StockGameRules stockGameRules(){return rules;}
             public boolean setGameRule(String name,int value){
                 var before=noticeRows();
-                String previous=stateNotices==null?null:rules.shown(name);
+                String previous=!noticesWanted()?null:rules.shown(name);
                 boolean changed=world.setGameRule(name,value);
-                if(changed&&stateNotices!=null){
-                    stateNotices.rule(name,previous,rules.shown(name),0);
+                if(changed&&noticesWanted()){
+                    if(stateNotices!=null)stateNotices.rule(name,previous,rules.shown(name),0);
+                    if(guestStateNotices!=null)guestStateNotices.rule(name,previous,rules.shown(name),0);
                     noteRows(before,0,0x38);
                 }
                 return changed;

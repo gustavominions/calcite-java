@@ -81,7 +81,7 @@ public final class StockScoreHolderSuggestionsTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->playing.get().size()==2);
                 check(hasScoreboard(a.tree)&&!hasScoreboard(b.tree),"actual scoreboard permission tree");
                 // Native plain Hint.Name through the same authenticated peer
-                // roster gate. Mixed selector/tooltip hints remain absent.
+                // roster gate, with native mixed selector/tooltip hints.
                 String targetInput="/gamemode creative B";
                 var selected=expect(a,101,targetInput,List.of("Bob"));
                 check(selected.start()==19&&selected.length()==1,"exact native target range");
@@ -92,9 +92,14 @@ public final class StockScoreHolderSuggestionsTcpTest {
                 expect(a,106,"/item modify entity B",List.of("Bob"));
                 expect(a,107,"/execute as B",List.of("Bob"));
                 expect(b,108,"/gamemode creative A",List.of());
-                expect(a,109,"/gamemode creative @e",List.of());
-                expect(a,110,"/gamemode creative ",List.of());
-                check(targetPulls.get()==7,"only seven existing authorized target roster lookups");
+                expect(a,109,"/gamemode creative @e",List.of("["));
+                var mixed=expect(a,110,"/gamemode creative ",List.of("@a","@e","@n","@p","@r","@s","Alice","Bob"));
+                check(mixed.tooltipKeys().get(0).equals("argument.entity.selector.allPlayers")&&mixed.tooltipKeys().size()==6,"six selector tooltip keys");
+                var option=expect(a,112,"/gamemode creative @a[ga",List.of("gamemode="));
+                check(option.tooltipKeys().equals(Map.of(0,"argument.entity.options.gamemode.description")),"option tooltip");
+                expect(a,113,"/gamemode creative @a[gamemode=!c",List.of("!creative"));
+                expect(b,114,"/gamemode creative @",List.of());
+                check(targetPulls.get()==8,"roster only for name and mixed hints");
                 String completed=targetInput.substring(1,selected.start())+selected.suggestions().getFirst()
                         +targetInput.substring(selected.start()+selected.length());
                 modeCommand(a,completed);
@@ -106,25 +111,25 @@ public final class StockScoreHolderSuggestionsTcpTest {
                 expect(a,1,"/scoreboard players set B",List.of("Bob"));
                 expect(a,2,"/scoreboard players get Al",List.of("Alice"));
                 expect(b,3,"/scoreboard players set A",List.of());
-                check(pulls.get()==2,"only operator requests materialize roster");
+                check(pulls.get()==0,"holder names route directly through entity provider");
                 command(a,"scoreboard objectives add Live trigger");
                 expect(a,4,"/scoreboard players enable @a ",List.of("Live"));
                 expect(a,5,"/scoreboard players enable @s ",List.of("Live"));
-                check(pulls.get()==3,"only @a materializes roster");
+                check(pulls.get()==1,"only @a materializes roster");
                 command(a,"scoreboard players enable ALICE Live");
                 expect(a,6,"/scoreboard players enable @s ",List.of());
                 expect(a,7,"/scoreboard players enable @a ",List.of("Live"));
                 expect(a,8,"/scoreboard players enable * ",List.of());
                 expect(b,9,"/scoreboard players enable @a ",List.of());
-                check(pulls.get()==4,"actual holder-specific readonly provider");
+                check(pulls.get()==2,"actual holder-specific readonly provider");
                 // Bob retires: fresh roster changes should be visible
                 // without a second connection or synthetic roster cache.
                 bSocket.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->playing.get().size()==1);
                 expect(a,111,"/gamemode creative B",List.of());
-                check(targetPulls.get()==8,"retired target no longer suggested");
+                check(targetPulls.get()==11,"retired target no longer suggested");
                 expect(a,10,"/scoreboard players set B",List.of());
                 expect(a,11,"/scoreboard players enable @a ",List.of());
-                check(pulls.get()==6,"live retirement refresh");
+                check(pulls.get()==3,"live retirement refresh");
                 aSocket.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->playing.get().isEmpty());
             }finally{
                 stop.set(true);var result=drive.get(20,TimeUnit.SECONDS);
@@ -156,10 +161,14 @@ public final class StockScoreHolderSuggestionsTcpTest {
             var p=peer.client.read();check(!name(p).equals("system_chat"),"suggestion emitted command feedback");
             if(!name(p).equals("command_suggestions"))continue;
             var r=new PacketReader(p);r.varInt();check(r.varInt()==id,"request id");int start=r.varInt(),length=r.varInt(),n=r.varInt();
-            var actual=new ArrayList<String>();for(int j=0;j<n;j++){actual.add(r.string(32767));check(!r.bool(),"unexpected tooltip");}r.finish();
+            var actual=new ArrayList<String>();var tips=new HashMap<Integer,String>();
+            for(int j=0;j<n;j++){actual.add(r.string(32767));if(r.bool()){
+                var tag=(CompoundTag)NbtCodec.readNetwork(r,NbtCodec.DEFAULT_LIMITS);
+                check(tag.children().size()==1,"bare translation only");tips.put(j,((StringTag)tag.children().get("translate")).value());
+            }}r.finish();
             check(actual.equals(choices),"actual TCP suggestion "+input+" "+actual);
             if(!choices.isEmpty())check(start>=0&&start+length==input.length(),"valid UTF16 range");
-            return new PlayCommandSuggestions.Response(id,start,length,actual);
+            return new PlayCommandSuggestions.Response(id,start,length,actual,tips);
         }
         throw new AssertionError("missing TCP suggestion "+input);
     }

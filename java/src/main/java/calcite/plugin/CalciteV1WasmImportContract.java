@@ -130,6 +130,16 @@ public final class CalciteV1WasmImportContract {
     }
     public static Entry stockMenuImport(int id){return stockMenuExtension(id)?PUBLISHED.get(id):byId(id).orElseThrow();}
 
+    /** Explicit bounded stock world-state profile, independent of menu and default ABI. */
+    public static boolean stockWorldStateExtension(int id){return id==422||id==423;}
+    public static Entry requireStockWorldStateImport(CalciteV1WasmImports.Import request){
+        if(request.kind()==CalciteV1WasmImports.Kind.FUNCTION&&MODULE.equals(request.module())){
+            var f=NAMES.get(request.name());if(f!=null&&stockWorldStateExtension(f.id()))return f;
+        }
+        return requireHostImport(request);
+    }
+    public static Entry stockWorldStateImport(int id){return stockWorldStateExtension(id)?PUBLISHED.get(id):byId(id).orElseThrow();}
+
     private static Map<String, Entry> index() {
         var table = new HashMap<String, Entry>();
         for (var entry : PUBLISHED)

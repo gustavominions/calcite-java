@@ -238,6 +238,14 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         finally { busy = false; }
     }
 
+    boolean listensStockStateNotices(){
+        idle();return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(80L,0)!=0||p.plan().eventMasks().getOrDefault(81L,0)!=0);
+    }
+    void stockStateNotice(int event,Map<String,NbtCodec.Tag> fields,long tick){
+        idle();if(event!=80&&event!=81||!started||tick<now)throw new IllegalArgumentException("invalid stock state event");
+        byte[] bytes=frame(fields);
+        busy=true;try{now=tick;dispatch(event,bytes,tick);}finally{busy=false;}
+    }
     private List<Delivery> dispatch(int event, byte[] frame, long tick) {
         var plans = plugins.values().stream().map(Loaded::plan).toList();
         var active = CalciteV1EventRegistration.activeBuiltIns(plans, Set.copyOf(plugins.keySet()));

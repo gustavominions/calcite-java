@@ -122,6 +122,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private State state = State.NEW;
     private CalciteV1ConnectionPosts connectionPosts;
     private CalciteV1GuestMailbox guestMail;
+    private boolean stockWorldStateProfile;
+    void bindStockWorldStateProfile(){require(State.NEW);stockWorldStateProfile=true;}
     private CalciteV1VirtualMenus virtualMenus;
     void bindVirtualMenus(CalciteV1VirtualMenus owner){require(State.NEW);virtualMenus=Objects.requireNonNull(owner);virtualMenus.enable(plugin);}
     void bindGuestMail(CalciteV1GuestMailbox mail){require(State.NEW);guestMail=Objects.requireNonNull(mail);}
@@ -235,7 +237,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     /** Only the cohort's committed, read-only global-event route enters here, not generic calls/tasks. */
     Result readOnlyGlobalEvent(long target, byte[] input, long tick) {
         require(State.LOADED);
-        var info = CalciteV1Catalog.event((int)target);
+        var info = CalciteV1EventMapping.byId((int)target).orElse(null);
         if (input.length > MAX_INPUT || info == null || !CalciteV1EventMapping.acceptsScope(info, CalciteV1.Scope.GLOBAL)
                 || info.cancellable() || info.fields().stream().anyMatch(CalciteV1Catalog.Field::mutable))
             throw new IllegalArgumentException("not a read-only global event");
@@ -820,6 +822,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                     region==null?null:region.players(),region==null?null:region.admission()));
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
+            if(stockWorldStateProfile)core.bindStockWorldStateProfile();
             if (commands != null) core.bindCommands(commands);
             if (blocks != null) {
                 core.bindWorldBlocks(blocks);

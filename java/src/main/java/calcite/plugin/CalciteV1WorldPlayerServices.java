@@ -30,20 +30,21 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
             CalciteV1WorldView worlds, CalciteV1PlayerView directory, CalciteV1AdmissionView admission, boolean worldAuthority) {
         var playerLoan = players == null ? null : players.begin(plugin, invocation, worlds, directory, admission);
         boolean global = worldAuthority && invocation.token().scope() == CalciteV1.Scope.GLOBAL.code() && !invocation.token().inLoad();
-        return new Loan(global ? worlds : null, playerLoan);
+        boolean read= !invocation.token().inLoad()&&(invocation.token().scope()==CalciteV1.Scope.GLOBAL.code()||invocation.token().scope()==CalciteV1.Scope.REGION.code());
+        return new Loan(global ? worlds : null,read?worlds:null,playerLoan);
     }
 
     private record Change(String dimension, PreparedWorldBorder owner, int id, double a, double b, int ticks) {}
 
     private final class Loan implements CalciteV1HostServices.Loan {
         private final Thread owner = Thread.currentThread();
-        private final CalciteV1WorldView worlds;
+        private final CalciteV1WorldView worlds,readWorlds;
         private final CalciteV1HostServices.Loan playerLoan;
         private final List<Change> changes = new ArrayList<>();
         private boolean closed, finished;
 
-        Loan(CalciteV1WorldView worlds, CalciteV1HostServices.Loan playerLoan) {
-            this.worlds = worlds;
+        Loan(CalciteV1WorldView worlds,CalciteV1WorldView readWorlds, CalciteV1HostServices.Loan playerLoan) {
+            this.worlds = worlds;this.readWorlds=readWorlds;
             this.playerLoan = playerLoan;
         }
         private void check() {
@@ -53,6 +54,7 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
 
         @Override public Reply invoke(int id, List<Argument> args) {
             check();
+            if(id==422||id==423)return readState(id,args);
             if (id < 190 || id > 196)
                 return playerLoan == null ? Reply.status(CalciteV1.UNSUPPORTED) : playerLoan.invoke(id, args);
             if (worlds == null || !worlds.directoryAvailable()) return Reply.status(CalciteV1.WRONG_PHASE);
@@ -94,6 +96,42 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                 return Reply.status(0);
             } catch (IllegalArgumentException retired) { return Reply.status(-3); }
             catch (IOException unavailable) { return Reply.status(CalciteV1.UNSUPPORTED); }
+        }
+
+        private Reply readState(int id,List<Argument> args){
+            if(readWorlds==null)return Reply.status(CalciteV1.WRONG_PHASE);
+            var handle=new CalciteV1.Handle(args.getFirst().bits());
+            if(!handle.isKind(CalciteV1WorldView.WORLD_KIND))return Reply.status(-2);
+            var name=readWorlds.name(handle);
+            if(name.status()!=0)return Reply.status(name.status());
+            var row=world.readStockWorldState(name.name()).orElse(null);
+            if(row==null)return Reply.status(CalciteV1.WRONG_PHASE);
+            // Native WorldChange.project_state applies staged changes in order,
+            // leaving the sampled moon and other independent facts unchanged.
+            long time=row.time();int flags=row.flags(),difficulty=row.difficulty();
+            for(var c:changes)if(c.dimension().equals(name.name()))switch(c.id()){
+                case 193 -> flags=c.a()!=0?flags|StockWorldState.PVP:flags&~StockWorldState.PVP;
+                case 194 -> flags=c.a()!=0?flags|StockWorldState.SPAWNING:flags&~StockWorldState.SPAWNING;
+                case 195 -> difficulty=row.has(StockWorldState.HARDCORE)?3:(int)c.a();
+                case 196 -> time=(int)c.a();
+                default -> {}
+            }
+            if(id==423){
+                String rule=new String(args.get(1).bytes(),java.nio.charset.StandardCharsets.UTF_8);
+                String bare=rule.startsWith("minecraft:")?rule.substring(10):rule.startsWith(":")?rule.substring(1):rule;
+                String value=switch(bare){
+                    case "pvp" -> Boolean.toString((flags&StockWorldState.PVP)!=0);
+                    case "spawn_mobs" -> Boolean.toString((flags&StockWorldState.SPAWNING)!=0);
+                    default -> world.readStockWorldGameRule(name.name(),rule).orElse(null);
+                };
+                return value==null?Reply.status(-9):Reply.value(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            int type=world.stockWorldStateTypeId(row.dimensionType());
+            if(type<0)return Reply.status(CalciteV1.UNSUPPORTED);
+            long registry=CalciteV1.Handle.make(6,type,7).raw();
+            return Reply.value(ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN).putLong(time)
+                .putLong(row.dayLength()==0?0:Math.floorDiv(time,row.dayLength())).putLong(registry)
+                .putInt(row.dayLength()).putInt(row.moonPhase()).putInt(difficulty).putInt(flags).putLong(0).array());
         }
 
         @Override public void finish(boolean success) {

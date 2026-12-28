@@ -110,6 +110,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         }
         // Start the bound host when the owner becomes ready, before the first tick is advanced.
         init(0);
+        world.guestStockStateNotices(host.listensStockStateNotices());
         if(host.listensForEntityHeal()||host.listensForEntityDamage()&&(hasDamageType()||mobAttackKind>=0))for(String dimension:List.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end")){
             calcite.runtime.LiveItemEntities items;
             try{items=world.liveItems(dimension).orElse(null);}
@@ -503,6 +504,29 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if (joined) presence(p, false);
         }
         if(host.hasRegionalMessages())host.regionalMessages(view(Set.of()),tick);
+        if(openedWorld!=null){
+            for(var notice:openedWorld.drainGuestStockStateNotices()){
+                var f=notice.fields();
+                var row=new LinkedHashMap<String,calcite.wire.NbtCodec.Tag>();
+                row.put("cause",new calcite.wire.NbtCodec.IntTag(java.nio.ByteBuffer.wrap(f.get("cause")).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()));
+                int event;
+                if(notice.name().equals("world_state_change")){
+                    var name=new String(f.get("world"),java.nio.charset.StandardCharsets.UTF_8);
+                    Long worldHandle=worlds.get(name);if(worldHandle==null)continue;
+                    row.put("world",new calcite.wire.NbtCodec.LongTag(worldHandle));
+                    row.put("what",new calcite.wire.NbtCodec.IntTag(java.nio.ByteBuffer.wrap(f.get("what")).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()));
+                    for(String key:List.of("before","after"))
+                        row.put(key,new calcite.wire.NbtCodec.LongTag(java.nio.ByteBuffer.wrap(f.get(key)).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong()));
+                    event=80;
+                }else if(notice.name().equals("game_rule_change")){
+                    for(String key:List.of("rule","before","after"))
+                        row.put(key,new calcite.wire.NbtCodec.StringTag(new String(f.get(key),java.nio.charset.StandardCharsets.UTF_8)));
+                    event=81;
+                }else continue;
+                host.stockStateNotice(event,row,tick);
+            }
+            openedWorld.guestStockStateNotices(host.listensStockStateNotices());
+        }
         host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         return next.continuePlaying(tick, players);
     }

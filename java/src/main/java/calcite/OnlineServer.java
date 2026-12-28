@@ -721,7 +721,8 @@ final class OnlineServer {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
                         var playerTarget=calcite.command.StockPlayerTargetSuggestions.suggestions(request,operatorLevel(player.id()),
-                                ()->calcite.command.StockPlayerTargetSuggestions.rosterNames(roster.get()));
+                                ()->calcite.command.StockPlayerTargetSuggestions.rosterNames(roster.get()),
+                                ()->calcite.command.StockPlayerTargetSuggestions.entityTypeTags(registry));
                         if(playerTarget.isPresent())return playerTarget.orElseThrow();
                         var storageKey=calcite.command.StockCommandStorageSuggestions.suggestions(request,operatorLevel(player.id()),dataCommands::completionKeys);
                         if(storageKey.isPresent())return storageKey.orElseThrow();

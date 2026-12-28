@@ -535,6 +535,9 @@ public final class PreparedCohortService {
         /** Internal trusted Java SPI notification owner. No guest bindings are granted. */
         default void stockStateNotices(boolean enabled) {}
         default Optional<calcite.plugin.StockWorldState> readStockWorldState(String dimension){return Optional.empty();}
+        default int stockWorldStateTypeId(String dimensionType){return -1;}
+        default void guestStockStateNotices(boolean enabled){}
+        default List<calcite.plugin.PluginEvent> drainGuestStockStateNotices(){return List.of();}
         default Optional<String> readStockWorldGameRule(String dimension,String rule){return Optional.empty();}
         @FunctionalInterface interface PluginWorldStateMutation {void apply() throws IOException;}
         /** Only existing committed world-service setters use this owner cut. */

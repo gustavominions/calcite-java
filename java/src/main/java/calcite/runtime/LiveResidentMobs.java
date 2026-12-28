@@ -2046,11 +2046,25 @@ final class LiveResidentMobs {
         int limit=world.stockSlimeCramming();
         if(mobs.size()>4||limit<0||limit>0&&mobs.size()>limit)return false;
         var col=mob.column();int section=ResidentTurns.section(mob.pos.y());
-        if(!world.stockSlimeContactListed(col))return false;
+        if(!heldSlimeGroupAt(mob,col,section))return false;
         for(var peer:mobs.values())if(peer.slime==null||peer.slime.ai==null||peer.invulnerable
-                ||!teams.ordinary(peer.uuid)||!col.equals(peer.column())||ResidentTurns.section(peer.pos.y())!=section
-                ||!peer.slime.held(world,peer.pos,peer.ground))return false;
+                ||!teams.ordinary(peer.uuid)||!peer.slime.held(world,peer.pos,peer.ground))return false;
         return true;
+    }
+    private boolean heldSlimeGroupAt(Mob moved,ChunkPos at,int section){
+        int lowX=at.x(),highX=at.x(),lowZ=at.z(),highZ=at.z();
+        if(!world.stockSlimeContactListed(at))return false;
+        for(var peer:mobs.values())if(peer!=moved){
+            var col=peer.column();
+            if(col.regionX()!=at.regionX()||col.regionZ()!=at.regionZ()
+                    ||ResidentTurns.section(peer.pos.y())!=section||!world.stockSlimeContactListed(col))return false;
+            lowX=Math.min(lowX,col.x());highX=Math.max(highX,col.x());
+            lowZ=Math.min(lowZ,col.z());highZ=Math.max(highZ,col.z());
+        }
+        // Native player contact has another owner. Its same-section scope is
+        // unchanged; do not broaden it to an ordered multi-column search.
+        if((lowX!=highX||lowZ!=highZ)&&(!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()))return false;
+        return highX-lowX<=1&&highZ-lowZ<=1;
     }
     private boolean tickActiveSlime(Mob m,LiveItemEntities owner,boolean dying){
         var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
@@ -2073,30 +2087,42 @@ final class LiveResidentMobs {
      * the destination's held, listed, same-region owner is not exact. */
     private boolean slimeDestination(Mob mob,Vec3 to,LiveItemEntities owner){
         var from=mob.column();var at=ChunkPos.containing(to.x(),to.z());
-        if(from.equals(at))return true;
-        if(mobs.size()!=1||from.regionX()!=at.regionX()||from.regionZ()!=at.regionZ()
+        var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
+        if(from.equals(at))return mobs.size()==1||owner.simpleCarryResidents(mob.box(),delta);
+        if(from.regionX()!=at.regionX()||from.regionZ()!=at.regionZ()
+                ||mobs.size()>1&&!heldSlimeGroupAt(mob,at,ResidentTurns.section(to.y()))
                 ||Math.abs(from.x()-at.x())>1||Math.abs(from.z()-at.z())>1
                 ||!world.stockSlimeContactListed(from)||!world.stockSlimeContactListed(at)
                 ||!owner.noSlimeReceivers(to)||!world.noSlimeReceivers(to))return false;
-        var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
         return owner.simpleCarryResidents(mob.box(),delta);
     }
     private void pushActiveSlime(Mob mob){
         if(mobs.size()<=1||mob.health<=0)return;
-        // Source push_entities_from enumerates the actual intersecting
-        // section rows. This cut keeps a single section and its insertion
-        // order, with no team, climbable, passenger or cramming effect.
-        for(var other:mobs.values()){
-            if(other==mob||other.health<=0||!mob.box().intersects(other.box()))continue;
-            double x=mob.pos.x()-other.pos.x(),z=mob.pos.z()-other.pos.z();
-            double d=Math.max(Math.abs(x),Math.abs(z));
-            if(d<(double).01F)continue;
-            d=Math.sqrt(d);x/=d;z/=d;
-            double pow=Math.min(1,1/d);
-            x=x*pow*(double).05F;z=z*pow*(double).05F;
-            other.velocity=new Vec3(other.velocity.x()-x,other.velocity.y()+0.0,other.velocity.z()-z);
-            mob.velocity=new Vec3(mob.velocity.x()+x,mob.velocity.y()+0.0,mob.velocity.z()+z);
-            dirty.add(other.column());
+        // Native found_over visits signed X, nonnegative then negative Z,
+        // and section-insertion order. Relocation updates carrySections at
+        // the actual movement turn; global resident admission order is not
+        // that spatial order once a body moves through a chunk seam.
+        var box=mob.box();
+        int x0=kinSection(box.minX()-2),x1=kinSection(box.maxX()+2);
+        int z0=kinSection(box.minZ()-2),z1=kinSection(box.maxZ()+2);
+        int y=kinSection(mob.pos.y()); // the witnessed group uses one Y section
+        for(int x=x0;x<=x1;x++)for(int zpass=0;zpass<2;zpass++){
+            int za=zpass==0?Math.max(0,z0):z0,zb=zpass==0?z1:Math.min(-1,z1);
+            for(int z=za;z<=zb;z++){
+                var row=carrySections.get(kinKey(x,y,z));if(row==null)continue;
+                for(var other:row){
+                    if(other==mob||other.health<=0||!box.intersects(other.box()))continue;
+                    double dx=mob.pos.x()-other.pos.x(),dz=mob.pos.z()-other.pos.z();
+                    double d=Math.max(Math.abs(dx),Math.abs(dz));
+                    if(d<(double).01F)continue;
+                    d=Math.sqrt(d);dx/=d;dz/=d;
+                    double pow=Math.min(1,1/d);
+                    dx=dx*pow*(double).05F;dz=dz*pow*(double).05F;
+                    other.velocity=new Vec3(other.velocity.x()-dx,other.velocity.y()+0.0,other.velocity.z()-dz);
+                    mob.velocity=new Vec3(mob.velocity.x()+dx,mob.velocity.y()+0.0,mob.velocity.z()+dz);
+                    dirty.add(other.column());
+                }
+            }
         }
     }
     private boolean isolatedSlimePursuit(Mob mob,Vec3 to){

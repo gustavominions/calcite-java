@@ -31,6 +31,9 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
                 throw new IOException("incompatible or unbound plugin: " + id);
             if(module.stockMenuProfile()&&(!id.equals(module.stockMenuOwnerId())||(granted&65)!=65||features!=33||(granted&~module.stockMenuRequestedGrants())!=0))
                 throw new IOException("stock menu profile requires explicit existing virtual/events grants and features");
+            if(module.stockWorldStateProfile()&&(!id.equals(module.stockWorldStateOwnerId())||(granted&1)!=1||features!=1||
+                    (granted&~module.stockWorldStateRequestedGrants())!=0))
+                throw new IOException("stock world-state profile requires explicit events grant and core feature");
             var backend = module;
             var faults = new ArrayDeque<Long>();
             var hooks = new CalciteV1EndpointSession.Hooks(
@@ -54,6 +57,7 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
                     }));
             var endpoint=new CalciteV1EndpointSession(id,granted,features,registration,hooks,services);
             endpoint.bindMeasuredCpu(backend.measureCallThreadCpu());
+            if(backend.stockWorldStateProfile())endpoint.bindStockWorldStateProfile();
             return new CalciteV1ModuleSession(module,endpoint,faults);
         } catch (Exception | LinkageError failure) {
             if (module != null) {

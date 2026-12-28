@@ -1,11 +1,11 @@
 """Build native active split, immobile travel and pair-push kernel from source.
 Usage: python saved_slime_active_split_trace.py /path/to/upstream /path/to/calx /tmp/empty-work
 The probe stores no represented entity or terrain outside the stated level plane.
-Pass --pursuit for the isolated player-goal control/travel case."""
+Pass --group-seams for ordered active groups across held flat chunk corners."""
 import pathlib, sys, subprocess
 src=pathlib.Path(sys.argv[1]).resolve()/'src'
 work=pathlib.Path(sys.argv[3]).resolve()
-pursuit='--pursuit' in sys.argv[4:]
+group_seams='--group-seams' in sys.argv[4:]
 work.mkdir(parents=True,exist_ok=True)
 (work/'src').mkdir(exist_ok=True)
 for module in ['math','java','random']:
@@ -150,6 +150,61 @@ pub fn main(){
         }
     }
     println("n {size} {base} {pushes}")
+  }
+ }
+}
+"""
+if group_seams:
+    c=c[:c.index('pub fn main(){')]
+    # Native found_over: signed X, nonnegative then negative Z, section
+    # arrival order. The group has one height section and no other entities.
+    c=c.replace('    previous: bool=false\n','    previous: bool=false\n    arrival: i32=0\n')
+    c+="""
+fn col(d:f64)->i32 { return i32.saturate(d.floor()) >> 4 }
+pub fn main(){
+ for size in [2,4] {
+  for base in [155i64,901i64] {
+    let corner=if base==155i64 { 16.0 } else { -16.0 }
+    var actors=List<Actor>()
+    for id in 1..=4 {
+        let sx=if id==1 or id==3 { 1.0 } else { -1.0 }
+        let sz=if id==1 or id==2 { 1.0 } else { -1.0 }
+        let x=corner+sx*0.2;let z=corner+sz*0.2
+        var r=LegacyRandom.new(mix_stafford13(base^i64(id)))
+        _=insecure_uuid(mut r)
+        let born=r.next_float()*360.0f32
+        actors.push(Actor {id:id,l:Living {body:Body {random:r,x:x,z:z,xo:x,zo:z,vx:-sx*0.32,vz:-sz*0.32}},moves:Moves {cube_y_rot:180.0f32*born/3.1415927f32},previous:true,arrival:id})
+    }
+    let w=f64(0.52f32*f32.nearest(size))
+    var arrivals=4
+    var pushes=0
+    var transfers=0
+    for t in 1..=16 {
+        for i in 0..actors.len(){
+            let ox=col(actors[i].l.body.x);let oz=col(actors[i].l.body.z)
+            step(mut actors[i],t,size)
+            if ox!=col(actors[i].l.body.x) or oz!=col(actors[i].l.body.z) {
+                arrivals+=1;actors[i].arrival=arrivals;transfers+=1
+            }
+            var candidates=List<usize>()
+            for j in 0..actors.len(){
+                if i!=j and overlaps(actors[i],actors[j],w) {candidates.push(j)}
+            }
+            candidates.sort_by_key(|j| (col(actors[j].l.body.x),col(actors[j].l.body.z)<0,col(actors[j].l.body.z),actors[j].arrival))
+            for j in candidates {
+                if let (x,z)=push_between(actors[j].l.body.x,actors[j].l.body.z,actors[i].l.body.x,actors[i].l.body.z){
+                    pushes+=1
+                    actors[j].l.body.vx-=x;actors[j].l.body.vz-=z
+                    actors[i].l.body.vx+=x;actors[i].l.body.vz+=z
+                }
+            }
+        }
+        for a in actors {
+            let l=a.l.copy()
+            println("t {size} {base} {t} {a.id} {l.body.x.to_bits()} {l.body.y.to_bits()} {l.body.z.to_bits()} {l.body.vx.to_bits()} {l.body.vy.to_bits()} {l.body.vz.to_bits()} {l.body.y_rot.to_bits()} {l.body.on_ground} {l.body.fall.to_bits()} {l.body.random.raw_seed()}")
+        }
+    }
+    println("n {size} {base} {pushes} {transfers}")
   }
  }
 }
