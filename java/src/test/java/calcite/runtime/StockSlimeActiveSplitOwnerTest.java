@@ -45,14 +45,16 @@ public final class StockSlimeActiveSplitOwnerTest {
         return new Snapshot(new Physics(at,zero,true,false,false,false,null,false),new Angles(0,0),
                 Profile.SURVIVAL,at,at,zero,0,0,0,false,0,true,false);
     }
-    private static LiveItemEntities boot(LiveItemPhysics physics,ItemEntityAnvil disk,long base,AtomicInteger ids,List<ResidentIdleAmbient.Sound> sounds)throws Exception{
+    private static LiveItemEntities boot(LiveItemPhysics physics,ItemEntityAnvil disk,long base,AtomicInteger ids,List<ResidentIdleAmbient.Sound> sounds,
+                                         StockBlockLoot loot,StockLevelRandom levelRandom)throws Exception{
         var owner=new LiveItemEntities(physics,disk,ids::incrementAndGet,UUID::randomUUID);
         owner.bindNativeSavedConstructorReservations(new StockConstructorReservations(new RegionCounters.Seeds(base,0),0));
         owner.bindResidentIdleAmbient(sounds::add);
+        if(loot!=null)owner.bindStockSlimeDeathLoot(loot,()->levelRandom.nextInt(40));
         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)owner.activate(new ChunkPos(x,z));
         return owner;
     }
-    private static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry,SavedWorldStart save,StockScoreboardCommands board)throws Exception{
+    static void exercise(Path root,int size,long base,List<String[]> rows,PinnedVanillaRegistrySnapshot registry,SavedWorldStart save,StockScoreboardCommands board,StockBlockLoot loot,StockLevelRandom levelRandom)throws Exception{
         var input=new LinkedHashMap<>(row(size,true,false).children());
         input.remove("Invulnerable");input.remove("NoAI");input.put("Motion",vec(SavedBodyMotion.REST));
         input.put("wasOnGround",new ByteTag((byte)1));
@@ -77,22 +79,37 @@ public final class StockSlimeActiveSplitOwnerTest {
                 public void sound(BlockPos p,String key){throw new AssertionError();}
                 public void blockChanged(BlockPos p){throw new AssertionError();}
             },new Random(0),1,2,false,true,true);
-            var drops=new java.util.concurrent.atomic.AtomicBoolean(false);
+            var drops=new java.util.concurrent.atomic.AtomicBoolean(loot!=null);
             var physics=new LiveItemPhysics(level,shapes,-64,320,play,()->true,drops::get);
             physics.residentFluids(new LiveFluidCurrents(play,liquids));
-            var ids=new AtomicInteger();var owner=boot(physics,disk,base,ids,sounds);
+            var ids=new AtomicInteger();var owner=boot(physics,disk,base,ids,sounds,loot,levelRandom);
             var teamPackets=new ArrayList<byte[]>();
             if(board!=null){owner.bindResidentTeams(save.stockScoreboard());owner.bindStockMobTeamConversions(board,teamPackets::addAll);}
             eq(owner.mobViews().size(),1);
             var tracker=new LiveResidentMobTracker(registry);
             tracker.refresh(owner,POS,10,c->true);eq(tracker.knows(1),true);
             owner.followSnowballs(PEER,111,player(),-1,-1,ResidentHostileSight.PLAIN,null,"ally");
-            drops.set(true);
-            eq(owner.prepareMobStrike(owner.mobTarget(1).orElseThrow(),size*size,player().position(),PEER),null);
-            drops.set(false);
+            if(loot==null){
+                drops.set(true);
+                eq(owner.prepareMobStrike(owner.mobTarget(1).orElseThrow(),size*size,player().position(),PEER),null);
+                drops.set(false);
+            }
             var attack=owner.prepareMobStrike(owner.mobTarget(1).orElseThrow(),size*size,player().position(),PEER);
             if(attack==null)throw new AssertionError("native stock no-drop strike refused");
             attack.run();
+            int rewards=0;
+            if(loot!=null){
+                var levelRow=rows.stream().filter(r->r[0].equals("r")).findFirst().orElseThrow();
+                eq(levelRandom.snapshot().seed(),Long.parseLong(levelRow[4]));
+                eq(owner.views().size(),0);eq(owner.orbViews().size(),2);rewards=2;
+                for(var r:rows.stream().filter(r->r[0].equals("o")).toList()){
+                    int id=Integer.parseInt(r[3]);var orb=owner.orbViews().stream().filter(v->v.entity()==id).findFirst().orElseThrow();
+                    eq(orb.uuid(),new UUID(Long.parseLong(r[5]),Long.parseLong(r[6])));
+                    eq(orb.value(),Integer.parseInt(r[4]));eq(Float.floatToRawIntBits(orb.yaw()),Integer.parseUnsignedInt(r[7]));
+                    eq(bits(orb.velocity().x()),Long.parseUnsignedLong(r[8]));eq(bits(orb.velocity().y()),Long.parseUnsignedLong(r[9]));
+                    eq(bits(orb.velocity().z()),Long.parseUnsignedLong(r[10]));eq(owner.bodyRandomState(orb.uuid()).orElseThrow().seed(),Long.parseLong(r[11]));
+                }
+            }
             eq(owner.mobViews().getFirst().health(),0F);
             eq(owner.mobTarget(1).isEmpty(),true);
             var hurt=tracker.refresh(owner,POS,10,c->true);
@@ -101,25 +118,25 @@ public final class StockSlimeActiveSplitOwnerTest {
             eq(Float.floatToRawIntBits(sounds.getFirst().pitch()),Integer.parseUnsignedInt(corpse.getFirst()[13]));
             for(int t=1;t<20;t++){
                 owner.tick(List.of(C),t,2);owner.flush(t,()->{});
-                eq(owner.mobViews().size(),1);eq(ids.get(),1);
+                eq(owner.mobViews().size(),1);eq(ids.get(),1+rewards);
                 String[] r=corpse.get(t-1);var v=owner.mobViews().getFirst();
                 var actual=new double[]{v.position().x(),v.position().y(),v.position().z(),v.velocity().x(),v.velocity().y(),v.velocity().z()};
                 for(int k=0;k<actual.length;k++)eq(bits(actual[k]),Long.parseUnsignedLong(r[4+k]));
                 eq(v.ground(),Boolean.valueOf(r[10]));
                 eq(owner.bodyRandomState(ID).orElseThrow().seed(),Long.parseLong(r[12]));
-                var dying=new ItemEntityAnvil(root).read(C).entities().getFirst().children();
+                var dying=new ItemEntityAnvil(root).read(C).entities().stream().filter(row->ID.equals(EntityUuids.read(row.children().get("UUID")))).findFirst().orElseThrow().children();
                 eq(dying.get("DeathTime"),new ShortTag((short)t));eq(dying.get("Health"),new FloatTag(0));
                 eq(bits(((DoubleTag)dying.get("fall_distance")).value()),Long.parseUnsignedLong(r[11]));
             }
             owner.tick(List.of(C),20,2);owner.flush(20,()->{});
             eq(owner.mobDeaths(),List.of(new LiveResidentMobs.Death(1,ID)));
-            eq(owner.mobViews().size(),count);eq(ids.get(),count+1);
+            eq(owner.mobViews().size(),count);eq(ids.get(),count+1+rewards);
             var packets=tracker.refresh(owner,POS,10,c->true);
             eq(Arrays.equals(packets.getFirst(),event(1,60)),true);
             eq(PlayEntityPackets.read(packets.getLast()),new PlayEntityPackets.Remove(List.of(1)));
             eq(tracker.knows(1),false);
-            for(int i=2;i<=count+1;i++)eq(tracker.knows(i),true);
-            var saved=new ItemEntityAnvil(root).read(C).entities();
+            for(int i=2+rewards;i<=count+1+rewards;i++)eq(tracker.knows(i),true);
+            var saved=new ItemEntityAnvil(root).read(C).entities().stream().filter(row->new StringTag(StockSavedSlime.ID).equals(row.children().get("id"))).toList();
             eq(saved.size(),count);
             if(board!=null)checkConvertedTeam(save,board,owner,teamPackets);
             for(int n=0;n<count;n++){
@@ -134,7 +151,7 @@ public final class StockSlimeActiveSplitOwnerTest {
                 eq(tag.get("PersistenceRequired"),new ByteTag((byte)1));eq(tag.get("wasOnGround"),new ByteTag((byte)0));
             }
             if(size==4){
-                var probe=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>());
+                var probe=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>(),loot,levelRandom);
                 if(board!=null){probe.bindResidentTeams(save.stockScoreboard());probe.bindStockMobTeamConversions(board,ignored->{});}
                 groupTouch(probe,registry);
             }
@@ -155,7 +172,7 @@ public final class StockSlimeActiveSplitOwnerTest {
                 }
             }
             var before=new ItemEntityAnvil(root).read(C).entities();
-            var cold=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>());
+            var cold=boot(physics,new ItemEntityAnvil(root),base,new AtomicInteger(),new ArrayList<>(),loot,levelRandom);
             if(board!=null){cold.bindResidentTeams(save.stockScoreboard());cold.bindStockMobTeamConversions(board,ignored->{});}
             eq(cold.mobViews().size(),count);
             for(int n=0;n<count;n++)eq(cold.mobViews().get(n).position(),owner.mobViews().get(n).position());
@@ -206,7 +223,7 @@ public final class StockSlimeActiveSplitOwnerTest {
             var all=reader.lines().map(l->l.split(" ")).toList();
             for(int size:List.of(2,4))for(long base:List.of(155L,901L,1098L)){
                 var chosen=all.stream().filter(l->Integer.parseInt(l[1])==size&&Long.parseLong(l[2])==base).toList();
-                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry,null,null);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
+                try{exercise(root.resolve(size+"-"+base),size,base,chosen,registry,null,null,null,null);}catch(Throwable t){throw new AssertionError("size="+size+" base="+base,t);}
             }
             var worldDir=Files.createDirectory(root.resolve("world"));
             calcite.world.SavedWorldStartTest.setUp(worldDir);
@@ -215,7 +232,7 @@ public final class StockSlimeActiveSplitOwnerTest {
                 setupBoard(save);
                 var board=StockScoreboardCommands.open(save);
                 var chosen=all.stream().filter(l->Integer.parseInt(l[1])==4&&Long.parseLong(l[2])==155L).toList();
-                exercise(root.resolve("team-4-155"),4,155,chosen,registry,save,board);
+                exercise(root.resolve("team-4-155"),4,155,chosen,registry,save,board,null,null);
                 beforeClose=save.stockScoreboard().data();
             }
             try(var reopened=SavedWorldStart.open(worldDir)){eq(reopened.stockScoreboard().data(),beforeClose);}

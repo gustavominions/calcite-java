@@ -174,6 +174,49 @@ final class LiveExperienceOrbs {
         }
         return false;
     }
+    private static Aabb awardArea(Vec3 p){return new Aabb(p.x()-.5,p.y()-.5,p.z()-.5,p.x()+.5,p.y()+.5,p.z()+.5);}
+    boolean stockSlimeAwardAvailable(Vec3 position,int amount){
+        var area=awardArea(position);var values=ExperienceOrb.split(amount);
+        var matching=new java.util.HashSet<Long>();
+        for(var holder:candidates(area)){
+            var orb=holder.orb;
+            if(orb.removed()||!orb.box().intersects(area)||!values.contains(orb.value()))continue;
+            // Native first match is section order. In this cut a given
+            // denomination and merge bucket has at most one old candidate.
+            // For the repeated size-2 denomination, start with no old
+            // candidate; the new first orb is the sole possible merge.
+            if(java.util.Collections.frequency(values,orb.value())>1)return false;
+            long key=((long)orb.value()<<32)|Integer.toUnsignedLong(Math.floorMod(orb.id(),40));
+            if(!matching.add(key))return false;
+        }
+        return true;
+    }
+    void stockSlimeAward(Vec3 position,int value,int pick,java.util.function.IntToLongFunction seed,
+                        java.util.function.Predicate<UUID> identity)throws IOException{
+        var area=awardArea(position);
+        Resident chosen=null;
+        for(var holder:candidates(area)){
+            var orb=holder.orb;
+            if(!orb.box().intersects(area)||!orb.canMerge(pick,value))continue;
+            if(chosen!=null)throw new IOException("ambiguous stock slime experience merge");
+            chosen=holder;
+        }
+        if(chosen!=null){
+            if(!chosen.orb.mergeAward(pick,value))throw new IOException("stock slime experience merge changed");
+            dirty.add(chosen.column());return;
+        }
+        int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock slime experience ID");
+        var orb=ExperienceOrb.seeded(id,seed.applyAsLong(id),position,value);
+        if(!identity.test(orb.uuid()))throw new IOException("duplicate stock slime experience UUID");
+        var initial=new LinkedHashMap<String,Tag>();
+        initial.put("id",new StringTag("minecraft:experience_orb"));initial.put("UUID",LiveItemEntities.uuidTag(orb.uuid()));
+        initial.put("Rotation",new ResidentRotation(orb.spin(),0).save());
+        initial.put("Air",new ShortTag((short)300));initial.put("Fire",new ShortTag((short)-1));
+        initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+        var born=new Resident(orb,new CompoundTag(initial),0);
+        born.savedEscapeSeed=bodySeeds==null;
+        admit(born);dirty.add(born.column());
+    }
     /** Stage all denominations before changing the player's inventory or life state. */
     Runnable prepareAward(Vec3 position,int amount)throws IOException {
         var at=ChunkPos.containing(position.x(),position.z());

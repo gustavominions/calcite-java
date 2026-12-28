@@ -36,11 +36,15 @@ final class PlayerChunkWorkQueue {
         var candidates=new ArrayList<Candidate>();
         int order=0;
         for(var at:demand){
-            if(level.hasWork(at)){
+            boolean held=level.hasWork(at);
+            if(held){
                 attempt(StockWorkReceipt.Stage.POLL_FULL,at,unavailable,full,audit);
-            }else if(budget>0){
-                candidates.add(new Candidate(at,level.playerDistance(at),level.loadingLevel(at),order));
             }
+            // A missing-halo PREGEN owner is still FULL work, so it must
+            // compete for a bounded launch slot after its completion poll.
+            // The old poll-only path could never reissue that worker.
+            if(budget>0&&(!held||level.duePregenHaloRetry(at)))
+                candidates.add(new Candidate(at,level.playerDistance(at),level.loadingLevel(at),order));
             order++;
         }
         int limit=level.flightLimit(),inFlight=level.inFlight();

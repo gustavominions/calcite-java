@@ -712,6 +712,52 @@ public final class LiveItemEntities {
         var held=columns.get(col);return held!=null&&held.saved.entities().stream()
                 .noneMatch(row->uuid.equals(calcite.game.EntityUuids.read(row.children().get("UUID"))));
     }
+    private StockBlockLoot slimeDeathLoot;
+    private java.util.function.IntSupplier slimeOrbPick;
+    void bindStockSlimeDeathLoot(StockBlockLoot loot,java.util.function.IntSupplier pick){
+        check();if(slimeDeathLoot!=null||!columns.isEmpty())throw new IllegalStateException("slime death loot owner already used");
+        if(!loot.stockSlimeDeathReady())return;
+        slimeDeathLoot=Objects.requireNonNull(loot);slimeOrbPick=Objects.requireNonNull(pick);
+        mobs.bindStockSlimeDeathLoot();
+    }
+    boolean stockSlimeDeathReady(){return slimeDeathLoot!=null&&slimeOrbPick!=null&&nativeSavedRootSource();}
+    boolean stockSlimeRewardAvailable(Vec3 at,int size){
+        if(!stockSlimeDeathReady()||!columns.containsKey(columnOf(at))||!world.available(columnOf(at))
+                ||size<1||size>4||!orbs.stockSlimeAwardAvailable(at,size))return false;
+        // The parent is already held, but the orb's smaller spawn box
+        // needs proof against unstuckIfPossible's constructor query too.
+        return world.simpleDryAir(at,.5,.5,SavedBodyMotion.REST)!=null
+                ||world.simpleDryFloor(at,.5,.5,SavedBodyMotion.REST,false)!=null;
+    }
+    private void stockSlimeDeathReward(Vec3 at,int size)throws IOException{
+        if(!stockSlimeRewardAvailable(at,size))throw new IOException("stock slime loot cut changed");
+        int count=slimeDeathLoot.stockSlimeDeathCount(size);
+        var values=calcite.game.ExperienceOrb.split(size);
+        var picks=new int[values.size()];
+        // Native death queues item drops, then takes every level pick;
+        // actual entity construction follows when those queued drops emit.
+        for(int i=0;i<picks.length;i++){
+            picks[i]=slimeOrbPick.getAsInt();
+            if(picks[i]<0||picks[i]>=40)throw new IOException("invalid stock experience draw");
+        }
+        var col=columnOf(at);
+        if(count>0){
+            var stack=StockItemData.toSavedPlay(new Stack(StockItemData.id("minecraft:slime_ball"),count,List.of()));
+            if(stack==null)throw new IOException("stock slime_ball stack codec unavailable");
+            int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock slime drop ID");
+            var birth=ItemBodyRandom.made(savedRootSeed(id),true);
+            if(!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate stock slime drop UUID");
+            var initial=new LinkedHashMap<String,Tag>();
+            initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+            initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
+            initial.put("fall_distance",new DoubleTag(0));
+            var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(stack,5,0,10,null,null),
+                    at,birth.motion(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+            item.savedEscapeSeed=itemBodySeeds==null;admit(item);dirty.add(col);
+        }
+        for(int i=0;i<picks.length;i++)orbs.stockSlimeAward(at,values.get(i),picks[i],this::savedRootSeed,uuid->slimeBirthIdentity(uuid,col));
+        pendingTransfers=true;
+    }
     private boolean nativeSavedRootSource(){return itemBodySeeds!=null||constructorReservations!=null&&constructorReservations.precise();}
     private long savedRootSeed(int id){return itemBodySeeds!=null?itemBodySeeds.applyAsLong(id):takeSelectedConstructor(id).orElseThrow();}
     private boolean keptArmorStandRoots;
@@ -971,10 +1017,15 @@ public final class LiveItemEntities {
         }
     }
     private boolean savedSlimeGroup(List<CompoundTag> rows,ChunkPos col){
-        if(world.mobDrops()||rows.size()<2||rows.size()>4)return false;
+        if(rows.size()<2||world.mobDrops()&&!stockSlimeDeathReady())return false;
+        if(rows.size()>16)return false; // bounded saved group and its ordinary drops
+        int slimeCount=0;
         var boxes=new ArrayList<Aabb>();var ids=new HashSet<UUID>();Boolean active=null;int section=0;
         for(var row:rows){
             var f=row.children();
+            if(stockSlimeDeathReady()&&f.get("id") instanceof StringTag kind
+                    &&(kind.value().equals("minecraft:item")||kind.value().equals("minecraft:experience_orb")))continue;
+            if(++slimeCount>4)return false;
             var slime=StockSavedSlime.read(f);var id=calcite.game.EntityUuids.read(f.get("UUID"));
             if(!(f.get("id") instanceof StringTag kind)||!StockSavedSlime.ID.equals(kind.value())||slime==null
                     ||StockSavedSlime.flag(f,"Invulnerable")||id==null||!ids.add(id))return false;
@@ -987,7 +1038,7 @@ public final class LiveItemEntities {
             if(!slime.active)for(var other:boxes)if(box.intersects(other))return false;
             boxes.add(box);
         }
-        return true;
+        return slimeCount>0;
     }
     record FrameColumn(ChunkPos pos,List<FixedFramePresentation.View> views){}
     List<FrameColumn> fixedFrameColumns(Vec3 viewer,double range,
@@ -1744,7 +1795,19 @@ public final class LiveItemEntities {
     private Runnable prepareStrike(LiveResidentMobs.Strike strike,Vec3 source,UUID attacker,boolean player,java.util.function.Supplier<Stack> mainHand)throws IOException{
         if(strike==null)return null;
         var target=strike.target();
-        if(target.type().equals(StockSavedSlime.ID)&&(!player||world.mobDrops()||!exactSlimeBirthSource()))return null;
+        if(target.type().equals(StockSavedSlime.ID)){
+            if(!player||!exactSlimeBirthSource()||!mobs.slimeStrikeWitness(target,source,attacker,this))return null;
+            return ()->{
+                check();if(!mobs.slimeStrikeWitness(target,source,attacker,this))return;
+                int size=mobs.slimeSize(target.uuid());
+                float health=mobs.damage(strike,source);mobs.hurtBy(target.uuid(),attacker,true);
+                if(health<=0&&world.mobDrops()){
+                    try{stockSlimeDeathReward(target.position(),size);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                }
+                pendingTransfers=true;
+            };
+        }
         boolean eligible=strike.dealt()>=target.health()&&(!target.baby()||target.type().equals("minecraft:zombie"));
         // Prepare a successful reservation before the caller consumes its attack, as before.
         boolean requested=eligible&&world.mobDrops();
@@ -2690,8 +2753,7 @@ public final class LiveItemEntities {
         return true;
     }
     boolean isolatedSavedSlime(Aabb body){
-        return simpleCarryResidents(body,SavedBodyMotion.REST)&&items.isEmpty()&&mobs.fireballViews().isEmpty()
-                &&orbs.views().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
+        return simpleCarryResidents(body,SavedBodyMotion.REST)&&(slimeDeathLoot!=null||items.isEmpty()&&orbs.views().isEmpty())&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
     }
     void returnSavedSlime(ChunkPos at,CompoundTag row){
         check();var column=Objects.requireNonNull(columns.get(at));

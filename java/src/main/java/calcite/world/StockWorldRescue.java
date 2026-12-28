@@ -19,12 +19,14 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class StockWorldRescue implements AutoCloseable {
     private final Path world;
     private final String level;
+    private final Path journalDirectory;
     private final RescueJournalRotation rotation;
     private volatile long tick;
     private long generation; // serial journal owner; advances only on an accepted large metadata base
 
-    private StockWorldRescue(Path world, String level, RescueJournalRotation rotation) {
+    private StockWorldRescue(Path world, Path journalDirectory,String level, RescueJournalRotation rotation) {
         this.world = world;
+        this.journalDirectory=journalDirectory;
         this.level = level;
         this.rotation = rotation;
     }
@@ -123,7 +125,7 @@ final class StockWorldRescue implements AutoCloseable {
                 }
             };
             var rotation = RescueJournalRotation.open(directory, "journal", maxBytes, headers);
-            return new StockWorldRescue(world,level,rotation);
+            return new StockWorldRescue(world,directory,level,rotation);
         }
     }
 
@@ -213,6 +215,30 @@ final class StockWorldRescue implements AutoCloseable {
     record TerrainImage(ChunkPos position,NbtCodec.CompoundTag root,byte[] deflate){
         TerrainImage {deflate=deflate.clone();}
         @Override public byte[] deflate(){return deflate.clone();}
+    }
+
+    String managedJournalIdentity(){return SavedWorldWritePlan.digest(journalDirectory.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+
+    /** A same-region managed Anvil cut, forced as one durable journal batch before
+     * any physical publication. No provider call, arbitrary path, or silent dedup. */
+    synchronized void managedTerrainBatch(Path region,List<TerrainImage> images,long savedTick)throws IOException{
+        if(!region.startsWith(world)||!region.getFileName().toString().equals("region")||
+                !world.relativize(region).startsWith("dimensions")||images.size()!=1&&images.size()!=9)
+            throw new IOException("invalid managed terrain journal batch");
+        var records=new ArrayList<RescueJournalRotation.Entry>();
+        var seen=new java.util.HashSet<ChunkPos>();
+        for(var image:images){
+            if(!seen.add(image.position))throw new IOException("duplicate managed terrain journal row");
+            var status=image.root.children().get("status");
+            if(!new NbtCodec.StringTag(images.size()==1?"minecraft:full":"minecraft:initialize_light").equals(status))
+                throw new IOException("unexpected managed terrain journal stage");
+            long at=RescueJournalPlan.terrainTime(image.position,image.root.children());
+            var key=spatial(world.relativize(region).toString().replace('\\','/'),image.position);
+            var payload=compressed(image.deflate);
+            RescueJournalPlan.validateCheckpointRecord(1,key,payload);
+            records.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,at,key,payload),generation,true));
+        }
+        if(!rotation.append(savedTick,records))throw new IOException("managed terrain journal durable receipt missing");
     }
 
     synchronized long captureTerrainGeneration(){return generation;}

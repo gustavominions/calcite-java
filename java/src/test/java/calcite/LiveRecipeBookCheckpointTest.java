@@ -62,6 +62,8 @@ public final class LiveRecipeBookCheckpointTest {
         var stop=new AtomicBoolean();var ready=new AtomicBoolean();var checkpoint=new AtomicBoolean();
         var live=new AtomicReference<PreparedCohortService.TicketedWorld>();var peers=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var tick=new AtomicLong();var granted=new AtomicInteger(-1);
+        var busyGrants=new AtomicInteger();var completedCuts=new AtomicInteger();
+        var staleCut=new AtomicReference<PreparedCohortService.LocalCheckpoint>();
         var rate=new TickRate();var out=new LiveBlockPublications();
         var factory=new OnlineWorldFactory(assets,registry,out,(dim,edit)->{},rate::runs,true);
         var policy=new PreparedCohortService.Policy("fixture",SERVER,COMPRESSION,true,rate,()->17L,2,3000,Duration.ofSeconds(8));
@@ -76,8 +78,19 @@ public final class LiveRecipeBookCheckpointTest {
                     ready.set(true);
                 }
                 public boolean continuePlaying(long number,List<PreparedCohortService.Player> current){
+                    return !stop.get();
+                }
+                public boolean wantsLocalCheckpointCut(){return true;}
+                public boolean continuePlaying(long number,List<PreparedCohortService.Player> current,boolean pending,
+                        PreparedCohortService.LocalCheckpoint cut)throws IOException{
                     peers.set(current);tick.set(number);
-                    if(checkpoint.getAndSet(false))live.get().bringAutosaveForward(1);
+                    if(checkpoint.getAndSet(false)){
+                        var old=staleCut.getAndSet(cut);
+                        if(old!=null)assert !old.save(()->{throw new AssertionError("stale busy grant");});
+                        assert cut.save(()->busyGrants.incrementAndGet());
+                        assert !cut.save(()->{throw new AssertionError("duplicate busy grant");});
+                        completedCuts.incrementAndGet();
+                    }
                     return !stop.get();
                 }
                 public int operatorLevel(UUID id){return 4;}
@@ -133,6 +146,7 @@ public final class LiveRecipeBookCheckpointTest {
                 }
             }finally{stop.set(true);}
             var done=service.get(30,TimeUnit.SECONDS);
+            assert busyGrants.get()==2&&completedCuts.get()==2;
             for(var id:List.of(A,B))assert done.exits().stream().anyMatch(e->e.player().equals(Optional.of(id))&&e.saved()&&e.failure().isEmpty());
         }
     }

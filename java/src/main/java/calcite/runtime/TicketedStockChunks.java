@@ -1009,6 +1009,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     public int buffered(){check();return work.size();}
 
+    /** A retained PREGEN FULL can need a new detached halo read after its
+     * ordinary completion poll. Admit it through the same bounded work queue,
+     * never unconditionally from a poll or a retired generation. */
+    boolean duePregenHaloRetry(ChunkPos at){
+        check();var current=work.get(at);
+        return !stopping&&current!=null&&current.demand!=null&&current.full!=null&&current.failure==null
+                &&current.readyOrder==0&&current.permitted.get()&&!current.haloPreparing&&current.haloRetryWait==0
+                &&(current.haloNeedsRead||!current.missingHalo.isEmpty())
+                &&tickets.fullDemand(at.pack()).filter(current.demand::equals).isPresent()
+                &&localPregen(at)&&lighting.isAwaitingLight(at);
+    }
+
     boolean hasWork(ChunkPos position){
         check();var current=work.get(position);
         return current!=null&&current.demand!=null;

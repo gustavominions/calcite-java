@@ -8,16 +8,16 @@ import java.security.MessageDigest;
 import java.util.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Cold, physically owned managed Anvil INITIALIZE_LIGHT cut and exact
- * retained-body FULL completion. Native #1769 also transports these through
- * provider journals; this local Anvil route exposes no provider/guest grant. */
+/** Cold, physically owned managed Anvil INITIALIZE_LIGHT cut and exact retained-body FULL completion.
+ * Journal mode gives the nine generated rows and later FULL body to the actual stock rescue
+ * writer first. Native external-provider acknowledgements and guest/world registration are absent. */
 public final class ManagedRealmPartialChunks {
     private ManagedRealmPartialChunks(){}
-    public record Result(ChunkPos center,int columns,long bytes,boolean finished){}
-    private static String digest(byte[] b){
-        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));}
-        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    public record Result(ChunkPos center,int columns,long bytes,boolean finished,boolean journalAppended){
+        public Result(ChunkPos center,int columns,long bytes,boolean finished){this(center,columns,bytes,finished,false);}
     }
+    @FunctionalInterface interface JournalCut {void appended(boolean full)throws IOException;}
+    private static String digest(byte[] b){return SavedWorldWritePlan.digest(b);}
     private static String digest(Path path)throws IOException{
         if(!Files.isRegularFile(path,NOFOLLOW_LINKS)||Files.size(path)>64L*1024*1024)
             throw new IOException("managed chunk file is not a bounded real file");
@@ -44,9 +44,7 @@ public final class ManagedRealmPartialChunks {
         }
         return List.copyOf(rows);
     }
-    private static void emptySidecars(Path folder)throws IOException{
-        empty(folder.resolve("entities"));empty(folder.resolve("poi"));
-    }
+    private static void emptySidecars(Path folder)throws IOException{empty(folder.resolve("entities"));empty(folder.resolve("poi"));}
     private static Path receiptRoot(Path root,boolean finish)throws IOException{
         Path dir=root.resolve(".calcite-java-managed-stages");
         if(finish){if(!Files.isDirectory(dir,NOFOLLOW_LINKS))throw new IOException("managed stage receipt directory missing");return dir;}
@@ -54,115 +52,260 @@ public final class ManagedRealmPartialChunks {
         catch(FileAlreadyExistsException e){if(!Files.isDirectory(dir,NOFOLLOW_LINKS))throw new IOException("invalid stage receipt directory",e);}
         return dir;
     }
-    private record Receipt(String descriptor,long time,ChunkPos center,String region,List<String> rows){
+    private record Receipt(String descriptor,long time,ChunkPos center,String region,List<String> rows,String journal){
         byte[] bytes(){
-            return ("calcite java managed stage v1\n"+descriptor+"\n"+time+"\n"+center.x()+" "+center.z()+"\n"+region+"\n"+
-                    String.join("\n",rows)+"\n").getBytes(StandardCharsets.US_ASCII);
+            return ("calcite java managed stage v2\n"+descriptor+"\n"+time+"\n"+center.x()+" "+center.z()+"\n"+region+"\n"+
+                    journal+"\n"+String.join("\n",rows)+"\n").getBytes(StandardCharsets.US_ASCII);
+        }
+    }
+    private static byte[] small(Path file)throws IOException{
+        if(!Files.isRegularFile(file,NOFOLLOW_LINKS)||Files.size(file)>2048)throw new IOException("missing or invalid managed stage receipt");
+        try(var in=Files.newInputStream(file,NOFOLLOW_LINKS)){
+            var bytes=in.readNBytes(2049);if(bytes.length>2048)throw new IOException("managed stage receipt grew");return bytes;
         }
     }
     private static Receipt read(Path file)throws IOException{
-        if(!Files.isRegularFile(file,NOFOLLOW_LINKS)||Files.size(file)>2048)throw new IOException("missing or invalid managed stage receipt");
-        byte[] bytes;
-        try(var in=Files.newInputStream(file,NOFOLLOW_LINKS)){bytes=in.readNBytes(2049);}
-        var words=new String(bytes,StandardCharsets.US_ASCII).split("\n",-1);
-        if(words.length!=15||!words[0].equals("calcite java managed stage v1")||!words[14].isEmpty()||
-                !words[1].matches("[0-9a-f]{64}")||!words[4].matches("[0-9a-f]{64}"))throw new IOException("invalid managed stage receipt");
+        var words=new String(small(file),StandardCharsets.US_ASCII).split("\n",-1);
+        boolean legacy=words.length==15&&words[0].equals("calcite java managed stage v1");
+        if(!legacy&&(words.length!=16||!words[0].equals("calcite java managed stage v2")))throw new IOException("invalid managed stage receipt");
+        int start=legacy?5:6;String journal=legacy?"none":words[5];
+        if(!words[start+9].isEmpty()||!words[1].matches("[0-9a-f]{64}")||!words[4].matches("[0-9a-f]{64}")
+                ||!journal.equals("none")&&!journal.matches("[0-9a-f]{64}"))throw new IOException("invalid managed stage receipt");
         try{
             String[] coordinates=words[3].split(" ",-1);if(coordinates.length!=2)throw new IOException("invalid managed stage center");
-            var rows=List.of(Arrays.copyOfRange(words,5,14));
+            var rows=List.of(Arrays.copyOfRange(words,start,start+9));
             if(rows.stream().anyMatch(s->!s.matches("[0-9a-f]{64}")))throw new IOException("invalid managed stage rows");
-            return new Receipt(words[1],Long.parseLong(words[2]),new ChunkPos(Integer.parseInt(coordinates[0]),Integer.parseInt(coordinates[1])),words[4],rows);
+            return new Receipt(words[1],Long.parseLong(words[2]),new ChunkPos(Integer.parseInt(coordinates[0]),Integer.parseInt(coordinates[1])),words[4],rows,journal);
         }catch(NumberFormatException e){throw new IOException("invalid managed stage receipt",e);}
     }
     private static void force(Path file)throws IOException{
         try(var channel=java.nio.channels.FileChannel.open(file,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){channel.force(true);}
     }
+    private static void writeReceipt(Path path,byte[] image)throws IOException{
+        Path tmp=Files.createTempFile(path.getParent(),".intent-",".tmp");
+        try{
+            Files.write(tmp,image,StandardOpenOption.WRITE,NOFOLLOW_LINKS);force(tmp);
+            if(Files.exists(path,NOFOLLOW_LINKS))throw new IOException("managed stage receipt already exists");
+            Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE);RescueFilesystem.syncDirectory(path.getParent());
+        }finally{Files.deleteIfExists(tmp);}
+    }
+    private record Reopened(Map<ChunkPos,FreshStockDecoration.Column> columns,long bytes,boolean full){}
+    private static void verifyReceipt(Receipt receipt,String meta,String identity,ChunkPos center)throws IOException{
+        if(!receipt.descriptor.equals(meta)||!receipt.center.equals(center)||!receipt.journal.equals(identity))
+            throw new IOException("managed stage descriptor, center or journal differs");
+    }
+    /** Recovery chooses a different header write timestamp. Authenticate all logical rows,
+     * all 1024 occupied slots and an optional exact FULL receipt, not an obsolete MCA timestamp. */
+    private static Reopened reopen(Path region,Path target,ChunkPos center,List<ChunkPos> positions,
+            SavedChunkFeed.Dimension bounds,Receipt saved,Path fullReceiptPath,Path stageReceiptPath)throws IOException{
+        boolean journaled=!saved.journal.equals("none");
+        if(!journaled&&!saved.region.equals(digest(target)))throw new IOException("managed partial receipt stale or FULL already committed");
+        try(var files=Files.list(region)){if(!files.toList().equals(List.of(target)))throw new IOException("managed stage region set changed");}
+        var columns=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();long bytes=0;boolean full=false;
+        Set<ChunkPos> allowed=Set.copyOf(positions);
+        try(var file=AnvilRegionFile.openReadOnly(region,center.regionX(),center.regionZ())){
+            if(!file.diagnostics().isEmpty())throw new IOException("invalid managed region header");
+            for(int x=0;x<32;x++)for(int z=0;z<32;z++){
+                var at=new ChunkPos(center.regionX()*32+x,center.regionZ()*32+z);
+                if(file.hasChunk(at)!=allowed.contains(at))throw new IOException("managed stage region occupied slot set changed");
+            }
+            int i=0;
+            for(var pos:positions){
+                byte[] row=file.read(pos).orElseThrow(()->new IOException("missing managed partial column"));bytes+=row.length;
+                String hash=saved.rows.get(i++);var doc=ChunkNbtDocument.read(row);
+                if(journaled&&pos.equals(center)&&doc.status().filter("minecraft:full"::equals).isPresent()){
+                    String intent=digest(small(stageReceiptPath))+"\n"+digest(row)+"\n";
+                    if(!Arrays.equals(small(fullReceiptPath),intent.getBytes(StandardCharsets.US_ASCII)))
+                        throw new IOException("recovered FULL is not the exact intended managed body");
+                    full=true;continue;
+                }
+                if(!digest(row).equals(hash))throw new IOException("managed partial row changed");
+                if(!doc.position().equals(pos)||doc.status().filter("minecraft:initialize_light"::equals).isEmpty()
+                        ||!new ByteTag((byte)0).equals(doc.tag().children().get("isLightOn")))
+                    throw new IOException("unexpected managed partial column stage "+doc.status());
+                var terrain=TerrainHandoff.retainedForLighting(doc,bounds,true);
+                columns.put(pos,new FreshStockDecoration.Column(terrain,SavedChunkTicks.WORLDGEN.read(pos,doc.tag()),
+                        (CompoundTag)doc.tag().children().get("structures")));
+            }
+        }
+        return new Reopened(columns,bytes,full);
+    }
+    record JournalBinding(String name,CompoundTag descriptor,ChunkPos center,boolean finish){}
+    static void preflightJournal(Path root,Path journal,JournalBinding binding)throws IOException {
+        String name=binding.name();int colon=name.indexOf(':');
+        if(colon<=0)throw new IOException("managed realm requires namespace");
+        ManagedAnvilRealm.checkIdentity(name.substring(0,colon),name);
+        Path folder=root.resolve("dimensions/"+name.replace(':','/'));
+        for(Path at=folder;!at.equals(root);at=at.getParent())
+            if(!Files.isDirectory(at,NOFOLLOW_LINKS))throw new IOException("managed realm path not real");
+        ManagedAnvilRealm.verify(root,folder,binding.descriptor);
+        emptySidecars(folder);
+        var positions=neighborhood(binding.center());
+        Path receiptDir=root.resolve(".calcite-java-managed-stages");
+        if(Files.exists(receiptDir,NOFOLLOW_LINKS)&&!Files.isDirectory(receiptDir,NOFOLLOW_LINKS))
+            throw new IOException("invalid managed receipt directory");
+        Path receipt=receiptDir.resolve(digest(name.getBytes(StandardCharsets.US_ASCII))+".txt");
+        Path fullReceipt=receipt.resolveSibling(receipt.getFileName()+".full");
+        Receipt saved=Files.exists(receipt,NOFOLLOW_LINKS)?read(receipt):null;
+        String identity=digest(journal.toAbsolutePath().normalize().toString().getBytes(StandardCharsets.UTF_8));
+        if(saved!=null)verifyReceipt(saved,digest(folder.resolve("calcite-world.dat")),identity,binding.center());
+        if(saved==null&&binding.finish)throw new IOException("managed stage receipt missing before journal recovery");
+        Path canonical=journal.toAbsolutePath().normalize();
+        if(canonical.startsWith(root)||root.startsWith(canonical))throw new IOException("managed stage requires separate journal directory");
+        for(Path at=canonical;at!=null;at=at.getParent())
+            if(Files.exists(at,NOFOLLOW_LINKS)&&!Files.isDirectory(at,NOFOLLOW_LINKS))throw new IOException("journal path not real");
+        if(!Files.exists(canonical,NOFOLLOW_LINKS))return;
+        var journals=OfflineWorldRecovery.journals(canonical,16<<20);
+        var expected=new HashMap<String,String>();
+        String prefix="dimensions/"+name.replace(':','/')+"/region/c.";
+        for(int i=0;saved!=null&&i<positions.size();i++){
+            var at=positions.get(i);expected.put(prefix+at.x()+"."+at.z()+".chunk",saved.rows.get(i));
+        }
+        String centerKey=prefix+binding.center.x()+"."+binding.center.z()+".chunk";
+        String fullHash=null;
+        if(Files.exists(fullReceipt,NOFOLLOW_LINKS)){
+            var words=new String(small(fullReceipt),StandardCharsets.US_ASCII).split("\n",-1);
+            if(saved==null||words.length!=3||!words[0].equals(digest(small(receipt)))||!words[1].matches("[0-9a-f]{64}")||!words[2].isEmpty())
+                throw new IOException("invalid managed full receipt");
+            fullHash=words[1];
+        }
+        boolean sawFullRecord=false;
+        for(var image:journals.values()){
+            var decoded=RescueJournalFrames.read(image);
+            if(decoded.problem()!=null)throw new IOException("invalid managed journal frame");
+            for(var batch:decoded.batches())for(var record:batch.records()){
+                String wanted=expected.get(record.key());
+                byte[] payload=record.payload();
+                if(record.kind()!=1||wanted==null||payload.length<5||java.nio.ByteBuffer.wrap(payload).getInt()!=payload.length-4||
+                        payload[4]!=(byte)AnvilCompression.DEFLATE.id())throw new IOException("foreign managed journal record refused");
+                var raw=AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(payload,5,payload.length));
+                String hash=digest(raw);
+                if(record.key().equals(centerKey)&&hash.equals(fullHash))sawFullRecord=true;
+                if(!wanted.equals(hash)&&!(record.key().equals(centerKey)&&hash.equals(fullHash)))
+                    throw new IOException("managed journal row differs from exact stage/full intent");
+            }
+        }
+        // If there is already a final FULL physical body, do not let a stale
+        // journal containing only that center's earlier partial bytes replace it.
+        var target=folder.resolve("region/r."+binding.center.regionX()+"."+binding.center.regionZ()+".mca");
+        boolean physicalFull=false;
+        if(fullHash!=null&&Files.isRegularFile(target,NOFOLLOW_LINKS)){
+            try(var file=AnvilRegionFile.openReadOnly(folder.resolve("region"),binding.center.regionX(),binding.center.regionZ())){
+                var current=file.read(binding.center).orElse(null);
+                physicalFull=current!=null&&digest(current).equals(fullHash);
+            }
+        }
+        if((physicalFull||sawFullRecord)&&!journals.isEmpty()){
+            byte[] level;
+            try(var input=Files.newInputStream(root.resolve("level.dat"),NOFOLLOW_LINKS)){
+                level=AnvilCompression.readBounded(input,AnvilCompression.MAX_COMPRESSED_BYTES);
+            }
+            var plan=RescueJournalPlan.plan(root.getFileName().toString(),level,journals);
+            boolean plannedFull=false;
+            for(var region:plan.regions())for(var edit:region.edits())if(edit.position().equals(binding.center)){
+                byte[] raw=AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(edit.payload(),5,edit.payload().length));
+                if(!digest(raw).equals(fullHash))throw new IOException("stale managed partial journal would regress FULL");
+                plannedFull=true;
+            }
+            if(sawFullRecord&&!plannedFull)throw new IOException("managed journal lost exact FULL record");
+        }
+    }
+
     static Result run(Path root,Path folder,String name,CompoundTag request,StockWorldGeneration generation,
-            ChunkPos center,long gameTime,boolean finish)throws IOException{
+            ChunkPos center,long gameTime,boolean finish,StockWorldRescue rescue,JournalCut witness)throws IOException{
         var positions=neighborhood(center);
         for(Path parent=folder.getParent();!parent.equals(root);parent=parent.getParent())
             if(Files.exists(parent.resolve("calcite-world.dat"),NOFOLLOW_LINKS))throw new IOException("nested managed world");
         if(Files.size(folder.resolve("calcite-world-managed"))!=0)throw new IOException("native managed marker is not empty");
         Path region=folder.resolve("region"),descriptor=folder.resolve("calcite-world.dat");
-        String meta=digest(descriptor);
+        String meta=digest(descriptor),journal=rescue==null?"none":rescue.managedJournalIdentity();
         String regionName="r."+center.regionX()+"."+center.regionZ()+".mca";
-        Path target=region.resolve(regionName);
-        emptySidecars(folder);
+        Path target=region.resolve(regionName);emptySidecars(folder);
         Path receiptDir=receiptRoot(root,finish),receipt=receiptDir.resolve(digest(name.getBytes(StandardCharsets.US_ASCII))+".txt");
+        Path fullReceipt=receipt.resolveSibling(receipt.getFileName()+".full");
+        var bounds=new SavedChunkFeed.Dimension(generation.level().minY(),generation.level().height()/16,generation.sky());
+        Receipt existing=Files.exists(receipt,NOFOLLOW_LINKS)?read(receipt):null;
+        if(existing!=null)verifyReceipt(existing,meta,journal,center);
         if(finish){
-            var saved=read(receipt);
-            if(!saved.descriptor.equals(meta)||!saved.center.equals(center)||!saved.region.equals(digest(target)))
-                throw new IOException("managed partial receipt stale or FULL already committed");
-            // No unknown future neighbors or provider/sidecar writes.
-            try(var files=Files.list(region)){if(!files.toList().equals(List.of(target)))throw new IOException("managed stage region set changed");}
-            var columns=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();long bytes=0;
-            var bounds=new SavedChunkFeed.Dimension(generation.level().minY(),generation.level().height()/16,generation.sky());
-            try(var file=AnvilRegionFile.openReadOnly(region,center.regionX(),center.regionZ())){
-                if(!file.diagnostics().isEmpty())throw new IOException("invalid managed region header");
-                int i=0;
-                for(var pos:positions){
-                    byte[] row=file.read(pos).orElseThrow(()->new IOException("missing managed partial column"));bytes+=row.length;
-                    if(!digest(row).equals(saved.rows.get(i++)))throw new IOException("managed partial row changed");
-                    var doc=ChunkNbtDocument.read(row);
-                    if(!doc.position().equals(pos)||!doc.status().filter("minecraft:initialize_light"::equals).isPresent()
-                            ||!new ByteTag((byte)0).equals(doc.tag().children().get("isLightOn")))
-                        throw new IOException("unexpected managed partial column stage "+doc.status());
-                    var terrain=TerrainHandoff.retainedForLighting(doc,bounds,true);
-                    columns.put(pos,new FreshStockDecoration.Column(terrain,SavedChunkTicks.WORLDGEN.read(pos,doc.tag()),
-                            (CompoundTag)doc.tag().children().get("structures")));
-                }
-            }
-            var full=FreshStockLighting.finishStorage(center,columns,generation.sky(),SavedChunkTicks.WORLDGEN,saved.time,GeneratedBlockRegistry.stock());
-            if(full.document().bytes().length>900000)throw new IOException("managed FULL requires external chunk storage");
-            if(!full.entities().isEmpty()||!full.pois().isEmpty())throw new IOException("managed full sidecar unexpectedly required");
+            if(existing==null)throw new IOException("missing managed stage receipt");
+            var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt);
+            if(reopened.full)return new Result(center,9,reopened.bytes,true);
+            var full=FreshStockLighting.finishStorage(center,reopened.columns,generation.sky(),SavedChunkTicks.WORLDGEN,existing.time,GeneratedBlockRegistry.stock());
+            byte[] body=full.document().bytes();
+            if(body.length>900000||!full.entities().isEmpty()||!full.pois().isEmpty())throw new IOException("managed FULL requires unsupported sidecar");
             ManagedAnvilRealm.verify(root,folder,request);emptySidecars(folder);
-            if(!meta.equals(digest(descriptor))||!saved.region.equals(digest(target)))throw new IOException("managed stage changed before FULL publication");
+            if(!meta.equals(digest(descriptor)))throw new IOException("managed descriptor changed before FULL publication");
+            // Revalidate rows immediately before any append/physical write.
+            if(reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt).full)
+                throw new IOException("managed center already FULL");
+            if(rescue!=null){
+                byte[] intended=(digest(small(receipt))+"\n"+digest(body)+"\n").getBytes(StandardCharsets.US_ASCII);
+                if(Files.exists(fullReceipt,NOFOLLOW_LINKS)){
+                    if(!Arrays.equals(small(fullReceipt),intended))throw new IOException("managed FULL intent changed");
+                }else writeReceipt(fullReceipt,intended);
+                rescue.managedTerrainBatch(region,List.of(new StockWorldRescue.TerrainImage(center,full.document().tag(),AnvilCompression.DEFLATE.compress(body))),existing.time);
+                if(witness!=null)witness.appended(true);
+            }
             try(var file=AnvilRegionFile.openForReplay(region,center.regionX(),center.regionZ(),false)){
                 full.document().writeTo(file,AnvilCompression.DEFLATE,1);file.force();
             }
             RescueFilesystem.syncDirectory(region);
-            return new Result(center,9,bytes,true);
+            return new Result(center,9,reopened.bytes,true,rescue!=null);
+        }
+        if(existing!=null){
+            if(rescue==null)throw new IOException("managed stage receipt already exists");
+            if(Files.exists(target,NOFOLLOW_LINKS)){
+                var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt);
+                if(reopened.full)throw new IOException("managed center already FULL");
+                return new Result(center,9,reopened.bytes,false);
+            }
+            if(Files.exists(fullReceipt,NOFOLLOW_LINKS))throw new IOException("managed prior FULL intent without physical region");
+            gameTime=existing.time;
         }
         empty(region);
-        if(Files.exists(receipt,NOFOLLOW_LINKS))throw new IOException("managed stage receipt already exists");
-        var job=generation.begin(center);
-        while(job.advance()){}
+        var job=generation.begin(center);while(job.advance()){}
         var generated=job.take().orElseThrow(()->new IOException("generation did not produce managed neighborhood"));
-        var rows=new ArrayList<String>();long bytes=0;
+        var rows=new ArrayList<String>();var images=new ArrayList<StockWorldRescue.TerrainImage>();long bytes=0;
         Path stage=Files.createTempDirectory(receiptDir,".stage-");
         try{
             try(var file=AnvilRegionFile.open(stage,center.regionX(),center.regionZ(),true)){
                 for(var pos:positions){
                     var doc=FreshStockLighting.parkManagedInitializeLight(Objects.requireNonNull(generated.get(pos)),gameTime);
-                    byte[] row=doc.bytes();if(row.length>900000)throw new IOException("managed partial requires external chunk storage");rows.add(digest(row));bytes+=row.length;
+                    byte[] row=doc.bytes();if(row.length>900000)throw new IOException("managed partial requires external chunk storage");
+                    rows.add(digest(row));bytes+=row.length;
+                    if(rescue!=null)images.add(new StockWorldRescue.TerrainImage(pos,doc.tag(),AnvilCompression.DEFLATE.compress(row)));
                     doc.writeTo(file,AnvilCompression.DEFLATE,1);
                 }
                 file.force();
             }
             Path staged=stage.resolve(regionName);
             try(var files=Files.list(stage)){if(!files.toList().equals(List.of(staged)))throw new IOException("managed partial requires inline region records");}
-            var captured=new Receipt(meta,gameTime,center,digest(staged),List.copyOf(rows));
-            var mark=stage.resolve("receipt");Files.write(mark,captured.bytes(),StandardOpenOption.CREATE_NEW);force(mark);
+            var captured=new Receipt(meta,gameTime,center,digest(staged),List.copyOf(rows),journal);
             RescueFilesystem.syncDirectory(stage);
             ManagedAnvilRealm.verify(root,folder,request);empty(region);emptySidecars(folder);
-            if(!meta.equals(digest(descriptor))||Files.exists(receipt,NOFOLLOW_LINKS))throw new IOException("managed source changed before partial publication");
+            if(!meta.equals(digest(descriptor)))throw new IOException("managed source changed before partial publication");
+            if(rescue!=null){
+                if(existing==null)writeReceipt(receipt,captured.bytes());
+                else if(!existing.rows.equals(captured.rows))throw new IOException("recomputed managed stage differs from prior intent");
+                rescue.managedTerrainBatch(region,images,gameTime);
+                if(witness!=null)witness.appended(false);
+            }
             Files.move(staged,target,StandardCopyOption.ATOMIC_MOVE);RescueFilesystem.syncDirectory(region);
-            // If interrupted before the durable receipt, the existing partial MCA is
-            // retained but never trusted as this owner's completed stage.
-            Files.move(mark,receipt,StandardCopyOption.ATOMIC_MOVE);RescueFilesystem.syncDirectory(receiptDir);
-            return new Result(center,9,bytes,false);
+            if(rescue==null)writeReceipt(receipt,captured.bytes());
+            return new Result(center,9,bytes,false,rescue!=null);
         }finally{
             try(var files=Files.walk(stage)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
         }
     }
     public static int run(String[] args){
-        if(args.length!=9){System.err.println("Usage: --stage-managed-chunk|--finish-managed-chunk WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z");return 2;}
+        boolean journaled=args[0].endsWith("-journaled"),finish=args[0].startsWith("--finish");
+        if(args.length!=(journaled?10:9)){System.err.println("Usage: --stage-managed-chunk|--finish-managed-chunk[-journaled] WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z [JOURNAL_DIR]");return 2;}
         try{
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed name requires namespace");
             var request=new CompoundTag(Map.of("dimension_type",new StringTag(args[3]),"generator",new StringTag(args[4]),"seed",new LongTag(Long.parseLong(args[5]))));
-            try(var save=SavedWorldStart.open(Path.of(args[1]))){
-                var result=save.managedChunk(name.substring(0,colon),name,request,new ChunkPos(Integer.parseInt(args[7]),Integer.parseInt(args[8])),
-                        Path.of(args[6]),args[0].equals("--finish-managed-chunk"));
+            Path world=Path.of(args[1]);
+            try(var save=journaled?SavedWorldStart.openManagedJournal(world,Path.of(args[9]),new JournalBinding(name,request,new ChunkPos(Integer.parseInt(args[7]),Integer.parseInt(args[8])),finish)):SavedWorldStart.open(world)){
+                var result=save.managedChunk(name.substring(0,colon),name,request,new ChunkPos(Integer.parseInt(args[7]),Integer.parseInt(args[8])),Path.of(args[6]),finish);
                 System.out.println("Managed chunk "+result.center()+" "+(result.finished()?"FULL":"INITIALIZE_LIGHT x9")+" ("+result.bytes()+" retained bytes).");
             }
             return 0;

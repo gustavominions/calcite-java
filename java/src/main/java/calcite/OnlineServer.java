@@ -551,6 +551,11 @@ final class OnlineServer {
                         return continuePlaying(tick,players,false);
                     }
                     public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending)throws IOException {
+                        return continuePlaying(tick,players,registryPending,before->false);
+                    }
+                    public boolean wantsLocalCheckpointCut(){return opts.localHangSeconds>0;}
+                    public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending,
+                            PreparedCohortService.LocalCheckpoint checkpoint)throws IOException {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         int interval = rate.autosaveInterval(true);
                         if (interval > 0 && tick % interval == 0) {
@@ -563,11 +568,9 @@ final class OnlineServer {
                         if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
                         if(opts.localHangSeconds>0){
                             if(holder.takeCheckpoint()){
-                                if(!players.isEmpty()||registryPending||!listener.idle(false))
-                                    System.err.println("Local checkpoint refused: connections are present.");
+                                if(registryPending||!checkpoint.save(holder::waitingForDisk))
+                                    System.err.println("Local checkpoint refused: the stock roster is not settled.");
                                 else{
-                                    holder.waitingForDisk();
-                                    java.util.Objects.requireNonNull(liveWorld.get()).checkpointLocalWorld();
                                     holder.beat(true);
                                     System.out.println("Local stock world checkpoint saved.");
                                 }

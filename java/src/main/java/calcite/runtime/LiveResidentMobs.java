@@ -477,6 +477,8 @@ final class LiveResidentMobs {
     private java.util.function.BooleanSupplier universalAnger=()->false;
     void universalAnger(java.util.function.BooleanSupplier rule){universalAnger=Objects.requireNonNull(rule);}
     private long serial;
+    private boolean stockSlimeDeathLoot;
+    void bindStockSlimeDeathLoot(){if(!mobs.isEmpty())throw new IllegalStateException("slime loot after admission");stockSlimeDeathLoot=true;}
     private java.util.function.IntToLongFunction bodySeeds;
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||savedAmbientSeeds!=null||!mobs.isEmpty())throw new IllegalStateException("body seed source already in use");
@@ -764,7 +766,7 @@ final class LiveResidentMobs {
         if(type==null){
             if(!name.value().equals(StockSavedSlime.ID)||!singleSeededRoot||ambientSounds==null)return false;
             slime=StockSavedSlime.read(f);
-            if(slime==null||!StockSavedSlime.flag(f,"Invulnerable")&&world.mobDrops())return false;
+            if(slime==null||!StockSavedSlime.flag(f,"Invulnerable")&&world.mobDrops()&&!stockSlimeDeathLoot)return false;
             type=slime.type();
         }
         if(EntityNumbers.byteOr(f.get("IsBaby"),0)!=0
@@ -1931,10 +1933,11 @@ final class LiveResidentMobs {
         for(var p:naturalPlayers.values())if(mob.box().intersects(p.box()))return false;
         return true;
     }
+    int slimeSize(UUID id){var m=mobs.get(id);return m==null||m.slime==null?0:m.slime.size;}
     boolean slimeStrikeWitness(Target target,Vec3 source,UUID attacker,LiveItemEntities owner){
         var m=mobs.get(target.uuid());var peer=players.get(attacker);
         if(m==null||m.id!=target.entity()||m.health<=0||m.slime==null||m.invulnerable
-                ||peer==null||!source.equals(peer.position())||world.mobDrops()||!owner.exactSlimeBirthSource()
+                ||peer==null||!source.equals(peer.position())||world.mobDrops()&&!owner.stockSlimeRewardAvailable(m.pos,m.slime.size)||!owner.exactSlimeBirthSource()
                 ||m.fireTicks!=0||m.namedPersistent||m.presentation.name()!=null||!teams.ordinary(m.uuid)||!world.stockSlimeContactListed(m.column())
                 ||!owner.isolatedSavedSlime(m.box())||!owner.noSlimeReceivers(m.pos)||!world.noSlimeReceivers(m.pos)
                 ||!m.slime.held(world,m.pos,m.ground)||!(m.noAi()?isolatedIdleSlimes(m):isolatedSlimePursuit(m,m.pos))||m.slime.wasGround!=m.ground)return false;

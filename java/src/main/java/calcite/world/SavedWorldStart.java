@@ -159,7 +159,9 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockRandomSequenceSave ordinaryRandomSequenceOwner;
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
-    private record RescueSetup(Path directory,String level,long maxBytes) {}
+    private record RescueSetup(Path directory,String level,long maxBytes,ManagedRealmPartialChunks.JournalBinding managed) {
+        RescueSetup(Path directory,String level,long maxBytes){this(directory,level,maxBytes,null);}
+    }
 
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
@@ -339,6 +341,11 @@ public final class SavedWorldStart implements AutoCloseable {
         return open(path,true,false,false,new RescueSetup(journalDirectory,level,maxBytes));
     }
 
+    static SavedWorldStart openManagedJournal(Path path,Path journal,ManagedRealmPartialChunks.JournalBinding binding)throws IOException{
+        String level=path.toAbsolutePath().normalize().getFileName().toString();
+        return open(path,true,false,false,new RescueSetup(journal,level,16L<<20,binding));
+    }
+
     /** Bounded native sync-chunk-writes=false prerequisite: only exact
      * existing inline journaled ordinary passes use one late held-file
      * fence before the definitive owner receipt. Direct paths remain synced. */
@@ -480,6 +487,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // before publication, waiting only for temporarily held level inputs.
             StockWorldRescue.Recovered deferred=null;
             if(setup!=null){
+                if(setup.managed()!=null)ManagedRealmPartialChunks.preflightJournal(root,setup.directory(),setup.managed());
                 if(reopenedFirstLevel)deferred=StockWorldRescue.recover(root,setup.directory(),setup.level(),setup.maxBytes(),held);
                 else rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
             }
@@ -1195,15 +1203,21 @@ public final class SavedWorldStart implements AutoCloseable {
      * Only a stock End generation owner is admitted; its native initial mobs step is disabled. */
     public synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
             CompoundTag request,ChunkPos center,Path assets,boolean finish)throws IOException{
+        return managedChunk(owner,dimension,request,center,assets,finish,null);
+    }
+    synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
+            CompoundTag request,ChunkPos center,Path assets,boolean finish,ManagedRealmPartialChunks.JournalCut witness)throws IOException{
         active();requireKnownSave();
-        if(rescue!=null||stockClockSave!=null)throw new IOException("managed partial chunks require a new cold non-journal owner");
+        if(stockClockSave!=null)throw new IOException("managed partial chunks require a new cold stock owner");
         if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
                 ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
             throw new IOException("managed partial chunks currently require the exact stock End generator");
         var prepared=prepareManagedRealm(owner,dimension,request,SurfaceAssets.open(assets.resolve("surface.json.gz")),
                 CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
         var folder=directory(dimensionPath(dimension),true);
-        return ManagedRealmPartialChunks.run(root,folder,dimension,request,prepared.generation(),center,metadata().time(),finish);
+        var result=ManagedRealmPartialChunks.run(root,folder,dimension,request,prepared.generation(),center,metadata().time(),finish,rescue,witness);
+        if(rescue!=null&&result.journalAppended()&&!checkpointDrainedRescue())throw new IOException("managed chunk journal retained: exact physical save not proven");
+        return result;
     }
 
     /** Explicit cold local snapshot of one exact host-managed Anvil realm.

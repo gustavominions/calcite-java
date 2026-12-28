@@ -965,6 +965,21 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
+    boolean duePregenHaloRetry(ChunkPos at){check();return chunks.duePregenHaloRetry(at);}
+    // Native Holds: a private direct radius-zero PREGEN ticket. The task owns
+    // only its exact acquired ticket, never a player's or another holder's.
+    private final Set<ChunkPos> pregenHolds=new HashSet<>();
+    boolean holdPregen(ChunkPos at){
+        check();if(pregenHolds.contains(at)||!graph.addTicket(at.pack(),new calcite.game.ChunkTickets.Ticket(
+                calcite.game.ChunkTickets.Type.PREGEN,ChunkDistanceManager.FULL_LEVEL)))return false;
+        pregenHolds.add(at);dirty=true;return true;
+    }
+    boolean unholdPregen(ChunkPos at){
+        check();if(!pregenHolds.remove(at))return false;
+        if(!graph.removeTicket(at.pack(),calcite.game.ChunkTickets.Type.PREGEN,ChunkDistanceManager.FULL_LEVEL))
+            throw new IllegalStateException("owned PREGEN ticket disappeared");
+        dirty=true;return true;
+    }
     boolean hasBorderWork(ChunkPos at){check();return chunks.hasBorderWork(at);}
     int inFlight(){check();return chunks.inFlight();}
     int flightLimit(){check();return chunks.flightLimit();}

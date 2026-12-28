@@ -73,6 +73,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private java.util.function.Consumer<StockBreedingStatistics.Parents> breedingStatistics;
     private StockNaturalAudit naturalAudit;
     private StockScoreboardCommands mobTeamConversions;
+    private StockBlockLoot slimeDeathLoot;
     private SavedWorldStart itemSave;
     private int itemTicks;
     private boolean stopping,closed;
@@ -514,6 +515,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
         if(mobTeamConversions!=null)items.bindStockMobTeamConversions(mobTeamConversions,timeline.mobTeamNotices::addAll);
+        if(slimeDeathLoot!=null)items.bindStockSlimeDeathLoot(slimeDeathLoot,simulation::drawSlimeOrbPick);
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
             live.blocks().bindFrameSignals(level,items);
@@ -815,6 +817,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.bindItems(save,ids,constructors);
         }
         public void handedConstructorMillis(long ownerMillis){check();if(constructors!=null)constructors.handed(ownerMillis);}
+        public void bindStockSlimeDeathLoot(StockBlockLoot loot){
+            check();
+            if(!loot.stockSlimeDeathReady())return;
+            for(var world:dimensions.values()){
+                if(world.slimeDeathLoot!=null)throw new IllegalStateException("slime loot already bound");
+                world.slimeDeathLoot=loot;
+                if(world.items!=null)world.items.bindStockSlimeDeathLoot(loot,world.simulation::drawSlimeOrbPick);
+            }
+        }
         public void bindSheepColors(StockCraftingRecipes crafting){
             check();var colors=StockSheepColors.compile(Objects.requireNonNull(crafting));
             for(var world:dimensions.values())world.items.sheepColors(colors,world.simulation::nextSheepColor);

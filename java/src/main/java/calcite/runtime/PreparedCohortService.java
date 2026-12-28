@@ -333,11 +333,25 @@ public final class PreparedCohortService {
         boolean hasExperienceOwner(UUID player);
         void experience(UUID player,int points) throws IOException;
     }
+    /** Local holder only: execute a synchronous checkpoint at this exact settled owner cut.
+     * The callback is invoked only after every active roster member has a complete snapshot. */
+    @FunctionalInterface public interface LocalCheckpoint {
+        boolean save(DiskWait beforeDisk)throws IOException;
+    }
+    @FunctionalInterface public interface DiskWait {
+        void begin()throws IOException;
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** The owner exposes the entire currently switching roster, not one representative socket. */
         default boolean continuePlaying(long tick,List<Player> players,boolean registryPending)throws IOException{
             return continuePlaying(tick,players);
+        }
+        default boolean wantsLocalCheckpointCut(){return false;}
+        /** Existing trusted local owner, not a player command or guest callback. */
+        default boolean continuePlaying(long tick,List<Player> players,boolean registryPending,
+                LocalCheckpoint checkpoint)throws IOException{
+            return continuePlaying(tick,players,registryPending);
         }
         /** Runs on the world owner after signature validation. Signed text remains immutable. */
         default Optional<PlaySignedChatAudience.Moderation> moderateChat(
@@ -1888,7 +1902,22 @@ public final class PreparedCohortService {
                     // Configuration replaces a listener, not the plugin-visible player session.
                     if(gates.registryPending())for(var peer:live)if(peer.refreshingStockRegistry())
                         peer.registryListedPeer().ifPresent(state->players.add(player(state)));
-                    if(!afterTick.continuePlaying(number,List.copyOf(players),gates.registryPending()))current.requestStop();
+                    // Grant the local holder a single-use checkpoint of this settled cut.
+                    // No owner or write can be used outside this callback or from another thread.
+                    boolean keepPlaying;
+                    if(afterTick.wantsLocalCheckpointCut()){
+                    var checkpointThread=Thread.currentThread();
+                    final boolean[] cutOpen={true},used={false};
+                    try {
+                        keepPlaying=afterTick.continuePlaying(number,List.copyOf(players),gates.registryPending(),beforeDisk->{
+                            if(Thread.currentThread()!=checkpointThread||!cutOpen[0]||used[0]||worldFactory==null
+                                    ||tape!=null||gates.registryPending())return false;
+                            used[0]=true;
+                            return localCheckpointCut(gates.snapshot(),ticketed.getNow(null),storage,beforeDisk);
+                        });
+                    }finally{cutOpen[0]=false;}
+                    }else keepPlaying=afterTick.continuePlaying(number,List.copyOf(players),gates.registryPending());
+                    if(!keepPlaying)current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){
                         if(ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true))){
@@ -2349,6 +2378,44 @@ public final class PreparedCohortService {
         double y=Math.max(0,Math.max(b.minY()-eye,eye-b.maxY()));
         double z=Math.max(0,Math.max(b.minZ()-p.z(),p.z()-b.maxZ()));
         return x*x+y*y+z*z<36;
+    }
+
+    /** A settled ordinary stock roster. Capture privately before authorizing the
+     * busy interval; never checkpoint a half-admitted, transferring or unsettled
+     * player. Older in-flight writes finish before the new snapshot is queued. */
+    private static boolean localCheckpointCut(List<Slot> slots,TicketedWorld world,ExecutorService storage,
+            DiskWait beforeDisk)throws IOException {
+        var snapshots=new LinkedHashMap<Slot,SavedWorldStart.PlayerCheckpoint>();
+        for(var slot:slots){
+            if(slot.finished||slot.closed){
+                if(slot.ownerFailed||slot.owner!=null&&slot.write==null)return false;
+                continue;
+            }
+            if(slot.owner==null||slot.landing!=null)return false;
+            var snapshot=slot.owner.checkpointSnapshot();
+            if(snapshot.isEmpty())return false;
+            snapshots.put(slot,snapshot.orElseThrow());
+        }
+        Objects.requireNonNull(beforeDisk).begin();
+        for(var slot:slots){
+            if(slot.checkpoint!=null){
+                storageResult(slot.checkpoint);
+                slot.checkpoint=null;
+            }
+            if(slot.write!=null)storageResult(slot.write);
+        }
+        // Player checkpoint writes use the existing generation-qualified lease
+        // queue in admission order, never an independent physical save path.
+        for(var entry:snapshots.entrySet()){
+            var slot=entry.getKey();
+            slot.checkpoint=slot.owner.enqueueCheckpoint(entry.getValue(),storage);
+        }
+        for(var slot:snapshots.keySet()){
+            storageResult(slot.checkpoint);
+            slot.checkpoint=null;
+        }
+        world.checkpointLocalWorld();
+        return true;
     }
 
     private static <T> T storageResult(Future<T> future)throws IOException {

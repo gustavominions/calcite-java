@@ -484,7 +484,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(stockSelectorOwner)world.bindStockBreedingRecipient(recipient);
             }
             @Override public void bindStockMobTeamConversions(calcite.runtime.StockScoreboardCommands board){
-                if(stockSelectorOwner)world.bindStockMobTeamConversions(board);
+                if(stockSelectorOwner){
+                    world.bindStockMobTeamConversions(board);
+                    world.bindStockSlimeDeathLoot(liveLoot);
+                }
             }
             @Override public List<byte[]> drainStockMobTeamChanges(){return world.drainStockMobTeamChanges();}
             @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
