@@ -76,6 +76,45 @@ final class HeldCollisionReads implements AutoCloseable {
         for(int i=0;i<size;i++)out.add(new Slot(ChunkPos.unpack(keys[i]),columns[i]!=null));
         return List.copyOf(out);
     }
+    /** Native ask_across for a complete already-proved FULL air box. Every
+     * row's cursor omits its triple-edge corners. Repeated hits never move
+     * a slot; only a genuine miss reads the existing held column. If a null
+     * was remembered, leave the whole cut unchanged for scalar collision. */
+    boolean rememberAirSweep(int x0,int y0,int z0,int x1,int y1,int z1){
+        check();
+        int cx0=x0>>4,cx1=x1>>4,cz0=z0>>4,cz1=z1>>4;
+        if(cx0==cx1&&cz0==cz1)return column(cx0,cz0)!=null;
+        boolean allHeld=true;
+        for(int cz=cz0;cz<=cz1;cz++)for(int cx=cx0;cx<=cx1;cx++){
+            int held=slotAt(cx,cz);
+            if(held>=0&&columns[held]==null)return false;
+            allHeld&=held>=0;
+        }
+        if(allHeld)return true;
+        for(int cz=cz0;cz<=cz1;cz++){
+            boolean found=false;
+            for(int z=Math.max(cz<<4,z0);z<=Math.min((cz<<4)+15,z1);z++){
+                for(int y=y0;y<=y1&&!found;y++){
+                    boolean onEdges=(z==z0||z==z1)&&(y==y0||y==y1);
+                    int inset=onEdges?1:0;
+                    boolean missed=false;
+                    for(int cx=(x0+inset)>>4;cx<=(x1-inset)>>4;cx++)if(slotAt(cx,cz)<0){
+                        missed=true;
+                        // The caller's completed air proof established every
+                        // admitted owner. No asynchronous demand is possible here.
+                        if(column(cx,cz)==null)throw new IllegalStateException("held air sweep lost its column");
+                    }
+                    found=!onEdges&&!missed;
+                }
+            }
+        }
+        return true;
+    }
+    private int slotAt(int cx,int cz){
+        long key=(cx&0xffffffffL)|((long)cz<<32);
+        for(int i=0;i<size;i++)if(keys[i]==key)return i;
+        return -1;
+    }
     private void check(){
         if(closed||Thread.currentThread()!=owner)throw new IllegalStateException("held collision read scope");
     }

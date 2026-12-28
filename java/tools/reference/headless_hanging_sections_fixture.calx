@@ -12,8 +12,8 @@ fn row(id:i32,kind:i32,at:(i32,i32,i32),size:(i32,i32))->Row{
     return Row{id:id,h:h}
 }
 fn section(y:f64)->i32 {return i32.saturate(y.floor())>>4}
-fn check_rows(rows:mut List<Row>){
-    for i in 0..rows.len(){
+fn check_rows(rows:mut List<Row>,active:usize){
+    for i in 0..active{
         if not rows[i].live{continue}
         let h=rows[i].h.copy()
         let (x0,y0,z0,x1,y1,z1)=h.pop_box()
@@ -41,9 +41,9 @@ pub fn main(){
         row(3,FRAME,(5610,80,1450),(1,1)),row(4,PAINTING,(5610,78,1450),(4,4))]
     assert(section(rows[0].h.body.y)==4 and section(rows[1].h.body.y)==5,"upper center")
     assert(section(rows[2].h.body.y)==5 and section(rows[3].h.body.y)==4,"lower center")
-    check_rows(mut rows)
+    check_rows(mut rows,4)
     assert(rows[0].live and not rows[1].live and not rows[2].live and rows[3].live,"native source order")
     var reloaded:List<Row>=[row(1,FRAME,(5610,80,1450),(1,1)),rows[3].copy()]
-    check_rows(mut reloaded)
+    check_rows(mut reloaded,2)
     assert(not reloaded[0].live and reloaded[1].live,"physical moved before-image")
 }

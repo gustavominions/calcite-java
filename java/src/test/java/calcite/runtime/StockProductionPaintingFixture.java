@@ -19,7 +19,7 @@ public final class StockProductionPaintingFixture {
     private static final String DIM="minecraft:overworld";
     private static final long NOW=23456,GOLDEN=0x9e3779b97f4a7c15L;
     private static final ChunkPos DROP=new ChunkPos(300,90),UNKNOWN=new ChunkPos(310,90),
-            STALE=new ChunkPos(330,90),MIXED=new ChunkPos(340,90),SECTIONS=new ChunkPos(350,90);
+            STALE=new ChunkPos(330,90),MIXED=new ChunkPos(340,90),SECTIONS=new ChunkPos(350,90),HORIZONTAL=new ChunkPos(360,90),HORIZONTAL_EAST=new ChunkPos(361,90);
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static void eq(Object a,Object b,String why){if(!Objects.equals(a,b))throw new AssertionError(why+": "+a+" != "+b);}
     static List<Map.Entry<String,StockPaintingSize>> representatives(Map<String,StockPaintingSize> sizes){
@@ -91,6 +91,42 @@ public final class StockProductionPaintingFixture {
     private static List<CompoundTag> sectionSurvivors(){
         return List.of(StockProductionHeadlessFrameFixture.row(sectionFrame(0)),row(sectionPainting(1)));
     }
+    private static String squareThree(Map<String,StockPaintingSize> sizes){
+        return representatives(sizes).stream().filter(e->e.getValue().width()==3&&e.getValue().height()==3).findFirst().orElseThrow().getKey();
+    }
+    private static StockHeadlessFrame.Body horizontalFrame(int i){
+        return new StockHeadlessFrame.Body(new UUID(1793,10101+i),
+                new BlockPos(HORIZONTAL.x()*16+15,70,HORIZONTAL.z()*16+(i==0?5:10)),2,false,true);
+    }
+    private static StockHeadlessPainting.Body horizontalNeighborPainting(Map<String,StockPaintingSize> sizes,boolean moved){
+        return new StockHeadlessPainting.Body(new UUID(1793,10103),
+                new BlockPos(HORIZONTAL_EAST.x()*16,70,HORIZONTAL.z()*16+(moved?10:5)),2,squareThree(sizes),3,3,true);
+    }
+    private static StockHeadlessPainting.Body horizontalSourcePainting(Map<String,StockPaintingSize> sizes){
+        return new StockHeadlessPainting.Body(new UUID(1793,10104),
+                new BlockPos(HORIZONTAL.x()*16+15,75,HORIZONTAL.z()*16+8),2,squareThree(sizes),3,3,true);
+    }
+    private static StockHeadlessFrame.Body horizontalNeighborFrame(){
+        return new StockHeadlessFrame.Body(new UUID(1793,10105),
+                new BlockPos(HORIZONTAL_EAST.x()*16,75,HORIZONTAL.z()*16+8),2,false,true);
+    }
+    private static List<CompoundTag> horizontalRows(Map<String,StockPaintingSize> sizes){
+        return List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(0)),StockProductionHeadlessFrameFixture.row(horizontalFrame(1)),
+                row(horizontalSourcePainting(sizes)));
+    }
+    private static List<CompoundTag> horizontalEasts(Map<String,StockPaintingSize> sizes,boolean moved){
+        return List.of(row(horizontalNeighborPainting(sizes,moved)),StockProductionHeadlessFrameFixture.row(horizontalNeighborFrame()));
+    }
+    private static void horizontalArea(Path root,Map<String,StockPaintingSize> sizes)throws Exception{
+        var blocks=supportBlocks(List.of(horizontalNeighborPainting(sizes,false),horizontalNeighborPainting(sizes,true),horizontalSourcePainting(sizes)));
+        int stone=REG.blockStates().decode(new StringTag("minecraft:stone"));
+        blocks.put(horizontalFrame(0).support(),stone);blocks.put(horizontalFrame(1).support(),stone);blocks.put(horizontalNeighborFrame().support(),stone);
+        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){
+            var pos=new ChunkPos(HORIZONTAL.x()+x,HORIZONTAL.z()+z);var local=new HashMap<BlockPos,Integer>();
+            for(var b:blocks.entrySet())if((b.getKey().x()>>4)==pos.x()&&(b.getKey().z()>>4)==pos.z())local.put(b.getKey(),b.getValue());
+            seed(root,pos,pos.equals(HORIZONTAL)?horizontalRows(sizes):pos.equals(HORIZONTAL_EAST)?horizontalEasts(sizes,false):List.of(),local);
+        }
+    }
     private static void mixedPhysical(List<CompoundTag> rows)throws Exception{
         eq(rows.size(),4,"two remaining hangings and two native births");
         eq(rows.subList(0,2),List.of(StockProductionHeadlessFrameFixture.row(mixedFrame(0)),row(mixedPainting(1))),"same-section mixed row order");
@@ -144,6 +180,7 @@ public final class StockProductionPaintingFixture {
         area(root,STALE,List.of(staleRow(false)),Map.of());
         area(root,MIXED,mixedRows(),supportBlocks(List.of(mixedPainting(0),mixedPainting(1))));
         area(root,SECTIONS,sectionRows(),supportBlocks(List.of(sectionPainting(0),sectionPainting(1))));
+        horizontalArea(root,sizes);
     }
     private record Birth(UUID uuid,float yaw,Vec3 motion,long random){}
     private static Birth birth(int id){
@@ -230,8 +267,35 @@ public final class StockProductionPaintingFixture {
             eq(disk.read(SECTIONS).entities(),List.of(row(sectionPainting(1))),"new section candidate sees actual lower center");
             eq(items.views().size(),0,"no reindexed drops");items.unload(SECTIONS);
         }
+        try(var hold=held(owner,HORIZONTAL)){
+            reserved(save,64);turns(items,HORIZONTAL,1,100);
+            eq(disk.read(HORIZONTAL).entities(),horizontalRows(sizes),"boundary source pre-check");
+            eq(disk.read(HORIZONTAL_EAST).entities(),horizontalEasts(sizes,false),"neighbor physical admission");
+            turns(items,HORIZONTAL,101,101);reserved(save,64);
+            eq(disk.read(HORIZONTAL).entities(),List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(1))),"held neighbor blocks frame and painting");
+            eq(disk.read(HORIZONTAL_EAST).entities(),horizontalEasts(sizes,false),"neighbor never ticked");
+            var movedEast=horizontalEasts(sizes,true);
+            // A changed physical neighbor cannot silently acquire a new
+            // live candidate. Refuse the stale source on its next due turn.
+            disk.write(Map.of(HORIZONTAL_EAST,disk.read(HORIZONTAL_EAST)),Map.of(HORIZONTAL_EAST,movedEast),102,()->{});
+            turns(items,HORIZONTAL,102,202);reserved(save,64);
+            eq(disk.read(HORIZONTAL).entities(),List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(1))),"stale neighbor refuses unsupported movement");
+            eq(disk.read(HORIZONTAL_EAST).entities(),movedEast,"stale physical before-image left exact");
+            items.unload(HORIZONTAL);items.unload(HORIZONTAL_EAST);
+            var oldAndNew=List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(0)),StockProductionHeadlessFrameFixture.row(horizontalFrame(1)));
+            // Re-admit the old source anchor too: a stale old candidate
+            // would incorrectly break it after true partition withdrawal.
+            disk.write(Map.of(HORIZONTAL,disk.read(HORIZONTAL)),Map.of(HORIZONTAL,oldAndNew),203,()->{});
+            items.activate(HORIZONTAL);items.activate(HORIZONTAL_EAST);reserved(save,68);
+            turns(items,HORIZONTAL,1,100);eq(disk.read(HORIZONTAL).entities(),oldAndNew,"new boundary physical owner pre-check");
+            turns(items,HORIZONTAL,101,101);
+            eq(disk.read(HORIZONTAL).entities(),List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(0))),"new neighbor blocks only its new anchor, old partition absent");
+            eq(disk.read(HORIZONTAL_EAST).entities(),movedEast,"neighbor remains physically untouched");
+            eq(items.views().size(),0,"no boundary drops");
+            items.unload(HORIZONTAL);items.unload(HORIZONTAL_EAST);
+        }
         try(var hold=held(owner,UNKNOWN)){
-            reserved(save,59);turns(items,UNKNOWN,1,202);reserved(save,59);
+            reserved(save,68);turns(items,UNKNOWN,1,202);reserved(save,68);
             eq(disk.read(UNKNOWN).entities(),refused(sizes),"cross-section and unknown stock variant retained opaque");eq(items.views().size(),0,"no new unsupported birth");
             eq(items.headlessPaintingIndexRows(UNKNOWN),0,"unknown geometry cannot enter the spatial owner");
         }
@@ -261,7 +325,9 @@ public final class StockProductionPaintingFixture {
         eq(disk.read(STALE).entities(),List.of(staleRow(true)),"cold stale preserved");
         mixedPhysical(disk.read(MIXED).entities());
         eq(disk.read(SECTIONS).entities(),List.of(row(sectionPainting(1))),"cold reindexed section survivor");
+        eq(disk.read(HORIZONTAL).entities(),List.of(StockProductionHeadlessFrameFixture.row(horizontalFrame(0))),"cold old boundary anchor survives new neighbor");
+        eq(disk.read(HORIZONTAL_EAST).entities(),horizontalEasts(sizes,true),"cold un-ticked moved neighbor");
         try(var hold=held(owner,DROP)){eq(owner.liveItems(DIM).orElseThrow().views().size(),4,"cold ordinary painting drops");}
-        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, six exact seeded item births (two mixed-order), four vertical roots and physical section re-admission, two actual audible drops only, cold physical/refusal");
+        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, six exact seeded item births (two mixed-order), four vertical roots, five held-boundary roots and actual neighbor re-admission, two actual audible drops only, cold physical/refusal");
     }
 }

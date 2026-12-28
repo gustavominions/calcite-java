@@ -40,7 +40,14 @@ final class StockHeadlessFrame {
         }
         String item(){return glow?"minecraft:glow_item_frame":"minecraft:item_frame";}
     }
+    static boolean boundary(BlockPos at){
+        return Math.floorMod(at.x(),16)<2||Math.floorMod(at.x(),16)>13||
+                Math.floorMod(at.z(),16)<2||Math.floorMod(at.z(),16)>13;
+    }
     static Body read(CompoundTag row,ChunkPos owner,int minY){
+        return read(row,owner,minY,false);
+    }
+    static Body read(CompoundTag row,ChunkPos owner,int minY,boolean heldRoster){
         var f=row.children();
         if(!(f.get("id") instanceof StringTag id)||
                 !(id.value().equals("minecraft:item_frame")||id.value().equals("minecraft:glow_item_frame"))||
@@ -69,8 +76,7 @@ final class StockHeadlessFrame {
         var uuid=EntityUuids.read(f.get("UUID"));if(uuid==null)return null;
         var at=FixedFrameSignals.anchor(owner,f);if(at==null)return null;
         int[] xyz=arr.value();if(at.x()!=xyz[0]||at.y()!=xyz[1]||at.z()!=xyz[2])return null;
-        if(at.y()<minY+1||Math.floorMod(at.x(),16)<2||Math.floorMod(at.x(),16)>13||
-                Math.floorMod(at.z(),16)<2||Math.floorMod(at.z(),16)>13)return null;
+        if(at.y()<minY+1||!heldRoster&&boundary(at))return null;
         for(var bool:List.of("OnGround","Invulnerable","NoGravity","Silent","Invisible","Glowing","CustomNameVisible"))
             if(f.containsKey(bool)&&(!(f.get(bool) instanceof ByteTag b)||(b.value()!=0&&b.value()!=1)))return null;
         if(f.containsKey("Fire")&&(!(f.get("Fire") instanceof ShortTag fire)||fire.value()>0))return null;

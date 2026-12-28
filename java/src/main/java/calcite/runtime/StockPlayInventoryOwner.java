@@ -1059,13 +1059,19 @@ public final class StockPlayInventoryOwner {
     }
     boolean tableOpen() { check(); return table != null || storage != null || station != null; }
 
-    boolean openLocalMenu(LocalStockMenu view,java.util.UUID id,long entry,BooleanSupplier valid,Consumer<byte[]> send)throws ProtocolException{
+    boolean openLocalMenu(LocalStockMenu view,java.util.UUID id,long entry,BooleanSupplier valid,Consumer<byte[]> send,
+                          Consumer<List<byte[]>> retirementSend)throws ProtocolException{
         check();
         if(tableOpen()||cursor!=null||!ready.getAsBoolean()||spectatorMode()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
         int next=nextContainer%100+1;
         var body=view.open(next);
-        if(!view.claim(id,entry))return false;
+        if(!view.claim(id,entry,()->{
+            check();if(storage==null||storage.contents!=view)return true;
+            var retired=new ArrayList<byte[]>();
+            if(!closeLocalStorage(retired::add,true))return false;
+            retirementSend.accept(List.copyOf(retired));return true;
+        }))return false;
         nextContainer=next;
         storage=new Storage(next,view,valid);
         send.accept(body);
@@ -1656,20 +1662,27 @@ public final class StockPlayInventoryOwner {
 
     private boolean closeStorage() throws ProtocolException {
         if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
-        cursor=null;
-        storage.contents.closed(spectatorMode());
-        menu.takeSharedInventoryView(storage.menu,storage.contents.size());
-        storage=null;
-        return true;
+        cursor=null;var closing=storage;
+        menu.takeSharedInventoryView(closing.menu,closing.contents.size());storage=null;
+        closing.contents.closed(spectatorMode());return true;
+    }
+    /** Local virtual close returns only the player's cursor. It sends the exact inventory after
+     * removing the window, then tells the old extension its committed top for the last time. */
+    private boolean closeLocalStorage(Consumer<byte[]> send,boolean notify)throws ProtocolException{
+        if(storage==null||!(storage.contents instanceof LocalStockMenu))throw new IllegalStateException("not a local menu");
+        if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
+        cursor=null;var closing=storage;menu.takeSharedInventoryView(closing.menu,closing.contents.size());storage=null;
+        if(notify)send.accept(PlayContainerPackets.writeClientboundClose(closing.id));
+        ingress.repair(send);closing.contents.closed(spectatorMode());return true;
     }
     private void closeStorageAndNotify(Consumer<byte[]> send)throws ProtocolException {
-        int id=storage.id;
-        if(closeStorage())send.accept(PlayContainerPackets.writeClientboundClose(id));
+        if(storage.contents instanceof LocalStockMenu){if(!closeLocalStorage(send,true))storage.withOutput(send,storage.menu::sendAll);return;}
+        int id=storage.id;if(closeStorage())send.accept(PlayContainerPackets.writeClientboundClose(id));
         else storage.withOutput(send,storage.menu::sendAll);
     }
     private void receiveStorage(int id,byte[] body,Consumer<byte[]> send)throws ProtocolException {
         if(id==PlayContainerPackets.CLOSE_ID) {
-            if(PlayContainerPackets.readClose(body)==storage.id&&!closeStorage()) {
+            if(PlayContainerPackets.readClose(body)==storage.id&&!(storage.contents instanceof LocalStockMenu?closeLocalStorage(send,false):closeStorage())) {
                 send.accept(storage.contents.open(storage.id));
                 storage.withOutput(send,storage.menu::sendAll);
             }
@@ -1698,17 +1711,25 @@ public final class StockPlayInventoryOwner {
             binding=new PlayInventoryBinding<>(menu,new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
         }
         // Only this owner can see a draft. No player callback runs between top acceptance
-        // and the physical writes. No external effects (drops, clone, equipment) are staged.
+        // and the physical writes. Only player-owned item drops may stage an external transfer;
+        // plugin-owned top throws still need a cross-store journal owner.
         Stack[] draft; Stack draftCursor;
+        LiveItemEntities.PlayerMenuDrop draftDrop;Stack droppedStack;
+        private boolean stagePlayerDrop(Stack stack){
+            if(draft==null||draftDrop!=null||stack==null)return false;
+            var transfer=transfers==null?null:transfers.get();if(transfer==null)return false;
+            draftDrop=transfer.preparePlayerMenuDrop(stack,StockPlayInventoryOwner.this).orElse(null);
+            if(draftDrop==null)return false;droppedStack=stack;return true;
+        }
         boolean accepts(PlayContainerPackets.Header h) {
             if(h.rawInput()!=h.input().ordinal()||h.container()!=id||h.state()!=menu.state()||h.slot()>=menuSize())return false;
             if(h.input()==PlayContainerPackets.Input.QUICK_CRAFT){
                 int b=h.button(),phase=b&3;
                 return b>=0&&b<=10&&phase!=3&&(phase==1?h.slot()>=0:h.slot()==InventoryMenu.OUTSIDE);
             }
-            if(h.slot()<0)return false;
+            if(h.slot()<0)return h.input()==PlayContainerPackets.Input.PICKUP&&(h.slot()==InventoryMenu.OUTSIDE||h.slot()==-1)&&(h.button()==0||h.button()==1);
             return switch(h.input()){
-                case PICKUP,QUICK_MOVE,PICKUP_ALL -> h.button()==0||h.button()==1;
+                case PICKUP,QUICK_MOVE,PICKUP_ALL,THROW -> h.button()==0||h.button()==1;
                 case SWAP -> h.button()>=0&&h.button()<9||h.button()==40;
                 case CLONE -> h.button()==2;
                 default -> false;
@@ -1718,22 +1739,34 @@ public final class StockPlayInventoryOwner {
                 throws ProtocolException {
             var top=(LocalStockMenu)contents;
             if(!accepts(h)||!ready()||spectator()){withOutput(send,menu::cancelledClick);return;}
+            if(!top.interactive()){
+                // Native all-button views never move either the top or player slots. One valid
+                // click can invoke the read-only observer, then the unchanged screen is corrected.
+                var visible=new ArrayList<Stack>(menuSize());for(int i=0;i<menuSize();i++)visible.add(slot(i));
+                top.clicked(visible,cursor,h);if(storage==this)withOutput(send,menu::cancelledClick);return;
+            }
             var scratch=new Stack[menuSize()+1];
             for(int i=0;i<scratch.length;i++)scratch[i]=slot(i);
             // All admitted actions address only visible slots. Queue outgoing deltas until commit.
             var packets=new ArrayList<byte[]>();Stack carried;Stack oldOffhand=scratch[menuSize()];
-            boolean ok=false;
-            draft=scratch;draftCursor=cursor;
+            boolean ok=false;Stack committedDrop=null;
+            draft=scratch;draftCursor=cursor;draftDrop=null;droppedStack=null;
             try{
                 final var result=new InventoryMenu.Outcome[1];
                 withOutput(packets::add,()->result[0]=menu.click(h,predictions));
                 carried=draftCursor;
-                if(result[0]==InventoryMenu.Outcome.CLICKED && live())
-                    ok=top.publish(java.util.Arrays.asList(scratch).subList(0,start()));
-            }finally{draft=null;draftCursor=null;}
+                if(result[0]==InventoryMenu.Outcome.CLICKED && live()){
+                    var nextTop=java.util.Arrays.asList(scratch).subList(0,start());
+                    if(draftDrop!=null){
+                        // No store callback or cross-store atomicity is needed for a player-only
+                        // withdrawal. Refuse if any top slot changed or its exact held column left.
+                        ok=top.snapshot().equals(nextTop)&&draftDrop.commit();if(ok)committedDrop=droppedStack;
+                    }else ok=top.publish(nextTop);
+                }
+            }finally{draft=null;draftCursor=null;draftDrop=null;droppedStack=null;}
             if(!ok){withOutput(send,menu::cancelledClick);return;}
             for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
-            cursor=carried;
+            cursor=carried;if(committedDrop!=null)countDrop(committedDrop);
             if(!Objects.equals(oldOffhand,scratch[menuSize()])){
                 StockPlayInventoryOwner.this.menu.equipmentSent(45,scratch[menuSize()]);
                 packets.add(calcite.wire.PlayStockInventoryReturns.equipment(40,scratch[menuSize()]));
@@ -1797,11 +1830,13 @@ public final class StockPlayInventoryOwner {
             try{return StockItemData.hashVisiblePlay(s);}catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         }
         @Override public boolean fitsItemEntity(Stack s){return canThrow();}
-        @Override public boolean commitCursorThrow(Stack s){return throwCursor(s);}
+        @Override public boolean commitCursorThrow(Stack s){return draft!=null?stagePlayerDrop(s):throwCursor(s);}
         @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){
-            return throwSlot(this,n,before,taken,rest);
+            if(draft==null)return throwSlot(this,n,before,taken,rest);
+            if(n<start()||n>=menuSize()||!Objects.equals(slot(n),before)||!stagePlayerDrop(taken))return false;
+            removeForPickupAll(n,before,taken,rest);taken(n,taken);return true;
         }
-        @Override public void cursorThrown(Stack s){countDrop(s);}
+        @Override public void cursorThrown(Stack s){if(draft==null)countDrop(s);}
         @Override public void sendFull(int state,List<Stack> slots,Stack carried){
             externalStateSent(state);
             output.accept(encode(()->PlayContainerPackets.writeContent(
@@ -1814,6 +1849,15 @@ public final class StockPlayInventoryOwner {
         }
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h){
+            if(contents instanceof LocalStockMenu&&h.input()==PlayContainerPackets.Input.THROW){
+                int slot=h.slot();if(slot>=start()&&slot<menuSize()&&carried()==null){
+                    var here=slot(slot);if(here!=null&&mayPickup(slot)&&fitsItemEntity(here)){
+                        int n=h.button()==0?1:here.count();var taken=withCount(here,n);var remainder=here.count()==n?null:withCount(here,here.count()-n);
+                        commitSlotThrow(slot,here,taken,remainder);
+                    }
+                }
+                return InventoryMenu.ActionOutcome.DONE;
+            }
             if(contents instanceof LocalStockMenu&&h.input()==PlayContainerPackets.Input.CLONE){
                 var here=slot(h.slot());
                 if(infiniteMaterials()&&carried()==null&&mayPickup(h.slot())&&here!=null)

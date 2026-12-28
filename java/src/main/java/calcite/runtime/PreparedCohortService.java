@@ -945,9 +945,9 @@ public final class PreparedCohortService {
                     &&listener.boundAddress().getAddress().isLoopbackAddress()&&config.supportsSameStockReload()&&!world.dataPacks().hasWorldChanges();
             boolean emptyLocalPack=worldFactory!=null&&tape==null&&chat==null&&listener.boundAddress().getAddress().isLoopbackAddress()
                     &&config.supportsEmptyLocalPackPublication()&&!world.dataPacks().hasWorldChanges();
-            // Native direct registered-channel owner: stable Play only.
-            // A recording or registry-switching socket retains its current phase driver.
-            boolean globalGameplay=worldFactory!=null&&tape==null&&!sameStockRefresh&&chat==null&&afterTick.hasPlayChannels();
+            // The same verified direct cohort owns hot stock registry input.
+            // Recording and authenticated signed-chat retain their separate drivers.
+            boolean globalGameplay=worldFactory!=null&&tape==null&&chat==null&&(afterTick.hasPlayChannels()||sameStockRefresh);
             var ingressOrder=new BoundedPlayTranscript.GlobalIngressOrder();
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),
                     System::currentTimeMillis,tracking::knowsTab,message->{
@@ -1038,7 +1038,19 @@ public final class PreparedCohortService {
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);
                                 if(globalGameplay)owner.bindGlobalIngressOrder(ingressOrder);
-                                if(tape==null&&afterTick.hasPlayChannels())owner.withCohortReadTurns(configurationEvents::addRead);
+                                if(tape==null&&(afterTick.hasPlayChannels()||sameStockRefresh&&afterTick.hasConfigurationChannels()))
+                                    owner.withCohortReadTurns(configurationEvents::addRead);
+                                if(sameStockRefresh&&afterTick.hasConfigurationChannels())owner.withCohortConfigurationChannels(new BoundedPlayTranscript.PlayChannels(){
+                                    public List<String> names(){return afterTick.configurationChannelNames();}
+                                    public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{
+                                        if(name.equals("minecraft:register")||name.equals("minecraft:unregister")){
+                                            slot.pluginState.clientChannels(name.equals("minecraft:register"),bytes);return List.of();
+                                        }
+                                        if(!names().contains(name))return List.of();
+                                        afterTick.configurationPayload(slot.directPeer(policy.compressionThreshold()),name,bytes);
+                                        return slot.pluginState.takeConfigurationSends();
+                                    }
+                                });
                                 if(afterTick.hasPlayChannels())owner.withCohortChannels(new BoundedPlayTranscript.PlayChannels(){
                                     public List<String> names(){return afterTick.playChannelNames();}
                                     public List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] bytes)throws IOException{

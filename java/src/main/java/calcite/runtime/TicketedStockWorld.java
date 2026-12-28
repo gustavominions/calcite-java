@@ -763,7 +763,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 check();if(ended||!lease.residentMode()||!ready())throw new IOException("managed resident holder not ready");
                 // Actual local timeline and native owner bodies, not a
                 // fabricated listing or input event. The root remains paused.
-                world.level.settleBetweenTicks();world.timeline.advance(true,time->{});world.tickAt(true);
+                try{
+                    world.level.settleBetweenTicks();world.timeline.advance(true,time->{});
+                    lease.acceptResidentClock(world.timeline.gameTime,world.timeline.clocks.effective(lease.generator().dimension()),world.timeline.advanceTime());
+                    world.tickAt(true);
+                }catch(IOException|RuntimeException failure){
+                    // An incomplete owner turn cannot later be presented as
+                    // an exact entity/clock checkpoint at shutdown.
+                    lease.fence();throw failure;
+                }
             }
             public long seed(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.generator().seed();}
             @Override public void close()throws IOException{
@@ -791,6 +799,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             TicketedStockWorld child=null;
             try{
                 var privateTimeline=lease.residentMode()?new Timeline(save.stockClockStart()):timeline;
+                if(lease.residentMode()&&lease.localClocks().isPresent()){
+                    var bank=lease.localClocks().orElseThrow();
+                    privateTimeline.clocks=new WorldClockBanks(privateTimeline.clocks.global(),Map.of(name,bank));
+                    privateTimeline.defaultClock.put(name,"minecraft:the_end");
+                }
                 child=new TicketedStockWorld(save,spec,privateTimeline,true,lease);
                 if(lease.residentMode()){
                     child.bindPrivateManagedItems(lease);

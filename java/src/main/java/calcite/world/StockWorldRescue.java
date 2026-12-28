@@ -240,6 +240,21 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(savedTick,records))throw new IOException("managed terrain journal durable receipt missing");
     }
 
+    /** One exact private resident checkpoint: native local saved clock
+     * and its one entity image become durable together before either file.
+     * The managed owner validates its precise namespace, roster and clock. */
+    synchronized void managedResidentCheckpoint(String folder,ChunkPos position,byte[] entity,byte[] clock,long savedTick)throws IOException{
+        if(!folder.startsWith("dimensions/")||entity==null||clock==null)
+            throw new IOException("invalid managed resident metadata batch");
+        String entityKey=spatial(folder+"/entities",position),clockKey=folder+"/data/minecraft/world_border.dat";
+        byte[] encoded=compressed(entity);
+        RescueJournalPlan.validateCheckpointRecord(1,entityKey,encoded);
+        RescueJournalPlan.validateCheckpointRecord(1,clockKey,clock);
+        var entries=List.of(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,savedTick,entityKey,encoded),generation,true),
+                new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,savedTick,clockKey,clock),generation,true));
+        if(!rotation.append(savedTick,entries))throw new IOException("managed resident clock checkpoint lacks durable receipt");
+    }
+
     synchronized long captureTerrainGeneration(){return generation;}
 
     /** The exact already encoded ordinary region batch, before its actual

@@ -34,6 +34,7 @@ public final class LocalStockMenu extends StockMenuContents {
     private volatile String title;
     private final java.util.function.BooleanSupplier ownerLive;
     private final Store store;
+    private calcite.plugin.PluginHost.LocalMenuLease retirement;
     private volatile List<Stack> image;
     private volatile boolean used,closed;
 
@@ -54,7 +55,7 @@ public final class LocalStockMenu extends StockMenuContents {
         this.title=title;
         var initial=copy(slots);int size=initial.size();
         if(size!=5&&(size<9||size>54||size%9!=0))throw new IllegalArgumentException("only hopper and generic rows");
-        if((put>>>size)!=0||(take>>>size)!=0||(put|take)==0)throw new IllegalArgumentException("invalid interactive masks");
+        if((put>>>size)!=0||(take>>>size)!=0)throw new IllegalArgumentException("invalid interactive masks");
         validate(initial);
         kind=size==5?16:size/9-1;this.put=put;this.take=take;image=initial;
     }
@@ -107,8 +108,13 @@ public final class LocalStockMenu extends StockMenuContents {
     }
     void rejected(){if(!used&&!closed){closed=true;event(Phase.REJECTED,List.of(),null,null);}}
 
-    synchronized boolean claim(UUID id,long incarnation) {
+    boolean interactive(){return (put|take)!=0;}
+    synchronized boolean claim(UUID id,long incarnation,calcite.plugin.PluginHost.LocalMenuClose close) {
         if(used||closed||!ownerLive.getAsBoolean()||!player.equals(id)||entry!=incarnation)return false;
+        // No new guest authority: only the receipt of the already loaded SPI instance can
+        // hold this real window until its own owner closes it before retiring that instance.
+        if(interactive()&&ownerLive instanceof calcite.plugin.PluginHost.LocalOwnerReceipt receipt)try{retirement=receipt.holdMenu(this,close);}
+        catch(IOException refused){return false;}
         used=true;return true;
     }
     boolean publish(List<Stack> replacement){
@@ -131,7 +137,9 @@ public final class LocalStockMenu extends StockMenuContents {
     boolean readable(){return sameOwner();}
     void refresh(){}
     void closed(boolean spectator){
-        synchronized(this){if(closed)return;closed=true;pending=null;}
+        calcite.plugin.PluginHost.LocalMenuLease retired;
+        synchronized(this){if(closed)return;closed=true;pending=null;retired=retirement;retirement=null;}
+        if(retired!=null)retired.close();
         event(Phase.CLOSED,List.of(),null,null);
     }
     void save(){} // publish() accepted the top before any player mutation

@@ -76,9 +76,40 @@ public final class ResidentHeldAirRowsTest {
         try(var next=new HeldCollisionReads(level)){eq(next.state(at(a,12)).orElseThrow()==0,"new query sees clearing");}
         System.out.println("HeldCollisionReads: 4096 ordered stock FULL slot/result comparisons, exact hit/miss eviction, missing observations and scope expiry");
     }
+    private static void nativeAirSweeps(TicketedStockLevel level,List<ChunkPos> held){
+        var random=new Random(3242);int cases=0;
+        for(int i=0;i<512;i++)try(var fast=new HeldCollisionReads(level);var scalar=new HeldCollisionReads(level)){
+            // Reuse a genuine previous query cut, including one remembered
+            // null outside the sweep; four newest-miss slots never promote hits.
+            for(int j=0;j<random.nextInt(9);j++){
+                var prior=j%3==0?new ChunkPos(-12,19):held.get(random.nextInt(held.size()));
+                fast.state(at(prior,7));scalar.state(at(prior,7));
+            }
+            for(int pass=0;pass<4;pass++){
+                int x0=random.nextInt(16),x1=x0+1+random.nextInt(79-x0);
+                int z0=3,z1=x1>31?14:22,y0=4,y1=7+random.nextInt(7);
+                // All actual terrain rows of this contained sweep are air.
+                eq(fast.rememberAirSweep(x0,y0,z0,x1,y1,z1),"held native sweep refused");
+                for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+                    if((x==x0||x==x1)&&(y==y0||y==y1)&&(z==z0||z==z1))continue;
+                    eq(scalar.state(new BlockPos(x,y,z)).orElseThrow()==0,"not an air sweep");
+                }
+                eq(fast.slots().equals(scalar.slots()),"native ask_across_to ordered slots "+i+":"+pass);
+                cases++;
+            }
+        }
+        try(var reads=new HeldCollisionReads(level)){
+            reads.state(at(new ChunkPos(-1,0),7));reads.state(at(held.getFirst(),7));
+            var before=reads.slots();
+            eq(!reads.rememberAirSweep(-2,4,2,14,8,10)&&before.equals(reads.slots()),"remembered null changes no slot");
+        }
+        System.out.println("native ask_across: "+cases+" exact shared sweep cuts, up to five full columns, remembered-null refusal");
+    }
     public static void main(String[] args)throws Exception{
         var square=List.of(COL,new ChunkPos(1,0),new ChunkPos(0,1),new ChunkPos(1,1));
-        var docs=new LinkedHashMap<ChunkPos,FreshStockLighting.Full>();for(var p:square)docs.put(p,fixture(p));
+        var heldPositions=new ArrayList<>(square);
+        heldPositions.addAll(List.of(new ChunkPos(2,0),new ChunkPos(3,0),new ChunkPos(4,0)));
+        var docs=new LinkedHashMap<ChunkPos,FreshStockLighting.Full>();for(var p:heldPositions)docs.put(p,fixture(p));
         var loads=new AtomicInteger();
         var storage=new TicketedStockChunks.Storage(){
             public Optional<FreshStockLighting.Full> load(ChunkPos c){loads.incrementAndGet();return Optional.ofNullable(docs.get(c));}
@@ -91,10 +122,10 @@ public final class ResidentHeldAirRowsTest {
         eq(pinned.pinnedStock()&&!slow.pinnedStock(),"catalog gates");
         try(var pool=Executors.newSingleThreadExecutor();var level=new TicketedStockLevel(1,1,storage,c->{throw new AssertionError(c);},pool,false,
                 new SavedChunkTicks(NAMES,NAMES),()->0L,new SavedChunkFeed.Dimension(0,2,false))){
-            level.restoreTickets(square.stream().map(p->new TicketSavedData.Restored(p,new Ticket(Type.PREGEN,33))).toList());
-            for(var p:square)level.startWork(p,true);
+            level.restoreTickets(heldPositions.stream().map(p->new TicketSavedData.Restored(p,new Ticket(Type.PREGEN,33))).toList());
+            for(var p:heldPositions)level.startWork(p,true);
             pool.submit(()->{}).get(10,TimeUnit.SECONDS);
-            for(var p:square)level.startWork(p,false);
+            for(var p:heldPositions)level.startWork(p,false);
             var held=level.editable(COL).orElseThrow().world();
             var world=new LivePlayWorld(level,false,e->{});
             var a=new LiveItemPhysics(level,pinned,0,32,world,false,true);
@@ -136,6 +167,7 @@ public final class ResidentHeldAirRowsTest {
             eq(a.blocks(shell).isEmpty(),"neighbor clear must restore");
             cases+=3;
             slots(level,square,pool);
+            nativeAirSweeps(level,heldPositions);
             eq(loads.get()==before,"new load or ticket work");
             System.out.println("ResidentHeldAirRowsTest: "+cases+" live scalar-vs-row collision and movement comparisons; stale-proof edits, missing shells, no added loads");
         }

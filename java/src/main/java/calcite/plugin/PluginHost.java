@@ -74,7 +74,8 @@ public final class PluginHost implements AutoCloseable {
     private long lastTick = -1;
     private long nextTask = 1;
     private int nextPlugin = 0;
-    private boolean closed;
+    private volatile boolean closed;
+    private boolean retiringLocalMenus;
     private boolean callingPlugin;
     private final ArrayDeque<LocalMail> localMail=new ArrayDeque<>(), lateMail=new ArrayDeque<>();
     private int localMailBytes,lateMailBytes;
@@ -233,7 +234,7 @@ public final class PluginHost implements AutoCloseable {
             Call load = invoke(plugin, PluginContext.Phase.LOAD, PluginEvent.Scope.GLOBAL, null,
                     null, plugin.entry::onLoad);
             if (load.error != null) throw new IOException("Plugin load failed: " + d.id, load.error);
-            plugins.put(d.id, plugin);
+            plugins.put(d.id, plugin);plugin.admitted=true;
             accepted = true;
             return d.info(true);
         } catch (ServiceConfigurationError | LinkageError e) {
@@ -243,14 +244,44 @@ public final class PluginHost implements AutoCloseable {
         }
     }
 
-    /** Local operator-owned integrations can bind a screen to the exact loaded SPI incarnation.
-     * Reloading the same manifest ID cannot revive a token for the disposed classloader.
-     * This does not expose any guest capability or any new PluginContext method. */
+    /** Local operator-owned integrations can bind a screen to an exact loaded SPI incarnation.
+     * A held menu is retired on its real owner thread before unload/reload, while that exact
+     * old instance can still receive its final top. Not a PluginContext or guest capability. */
+    @FunctionalInterface public interface LocalMenuClose {boolean close()throws IOException;}
+    private record HeldLocalMenu(Thread owner,LocalMenuClose close){}
+    public final class LocalOwnerReceipt implements java.util.function.BooleanSupplier {
+        private final Loaded incarnation;
+        private LocalOwnerReceipt(Loaded incarnation){this.incarnation=incarnation;}
+        // Lock-free incarnation read prevents view-lock/host-lock inversion during old-owner retirement.
+        @Override public boolean getAsBoolean(){return !closed&&incarnation.enabled&&incarnation.admitted;}
+        /** Only the already admitted local menu owner supplies the exact close transaction. */
+        public LocalMenuLease holdMenu(Object menu,LocalMenuClose close)throws IOException{synchronized(PluginHost.this){
+            if(!getAsBoolean()||incarnation.retiringMenus||incarnation.localMenus.size()>=1024
+                    ||incarnation.localMenus.containsKey(menu))throw new IOException("local menu owner unavailable");
+            var held=new HeldLocalMenu(Thread.currentThread(),Objects.requireNonNull(close));
+            incarnation.localMenus.put(Objects.requireNonNull(menu),held);return new LocalMenuLease(incarnation,menu,held);
+        }}
+    }
+    public final class LocalMenuLease implements AutoCloseable {
+        private final Loaded incarnation;private final Object menu;private final HeldLocalMenu held;
+        private LocalMenuLease(Loaded incarnation,Object menu,HeldLocalMenu held){this.incarnation=incarnation;this.menu=menu;this.held=held;}
+        @Override public void close(){synchronized(PluginHost.this){incarnation.localMenus.remove(menu,held);}}
+    }
     public synchronized java.util.function.BooleanSupplier localOwner(String id) {
-        requireOpen();
-        var owner=plugins.get(id);
-        if(owner==null||!owner.enabled)throw new IllegalArgumentException("plugin not enabled");
-        return ()->{synchronized(this){return !closed&&owner.enabled&&plugins.get(id)==owner;}};
+        requireOpen();var owner=plugins.get(id);
+        if(owner==null||!owner.enabled)throw new IllegalArgumentException("plugin not enabled");return new LocalOwnerReceipt(owner);
+    }
+    private void retireLocalMenus(List<Loaded> owners)throws IOException {
+        for(var plugin:owners)for(var held:plugin.localMenus.values())if(held.owner()!=Thread.currentThread())
+            throw new IOException("local menu retirement requires its verified player owner thread");
+        retiringLocalMenus=true;for(var plugin:owners)plugin.retiringMenus=true;
+        try{
+            for(var plugin:owners)for(var menu:List.copyOf(plugin.localMenus.entrySet())){
+                if(plugin.localMenus.get(menu.getKey())!=menu.getValue())continue;
+                if(!menu.getValue().close().close())throw new IOException("local menu cursor return refused; plugin remains loaded");
+                if(plugin.localMenus.containsKey(menu.getKey()))throw new IOException("local menu retirement did not release its lease");
+            }
+        }finally{for(var plugin:owners)plugin.retiringMenus=false;retiringLocalMenus=false;}
     }
 
     /** Trusted host only; the JVM plugin API and classloader expose no
@@ -617,7 +648,7 @@ public final class PluginHost implements AutoCloseable {
             expectedReloadPermissions=expected;
             return new LocalReload(true,Optional.of(load(next)),Optional.empty());
         }catch(IOException|RuntimeException failure){
-            return new LocalReload(true,Optional.empty(),Optional.of(failure.toString()));
+            return new LocalReload(plugins.get(id)!=old,Optional.empty(),Optional.of(failure.toString()));
         }finally{expectedReloadPermissions=null;}
     }
 
@@ -638,6 +669,7 @@ public final class PluginHost implements AutoCloseable {
             throw new IOException("cannot unload a plugin with a held local storage session");
         var order = new ArrayList<>(affected);
         Collections.reverse(order);
+        retireLocalMenus(order.stream().map(plugins::get).toList());
         IOException first = null;
         for (String name : order) {
             Loaded p = plugins.remove(name);
@@ -648,6 +680,7 @@ public final class PluginHost implements AutoCloseable {
     }
 
     private IOException dispose(Loaded p, IOException first) {
+        p.admitted=false;
         if (p.enabled && p.entry != null)
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;
@@ -669,10 +702,10 @@ public final class PluginHost implements AutoCloseable {
         if (closed) return;
         requireOpen();
         if(plugins.values().stream().anyMatch(p->p.localStorageInUse))throw new IOException("cannot close while local storage is held");
+        var ordered = new ArrayList<>(plugins.values());
+        Collections.reverse(ordered);retireLocalMenus(ordered);
         if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
         IOException first = null;
-        var ordered = new ArrayList<>(plugins.values());
-        Collections.reverse(ordered);
         for (Loaded p : ordered) {
             first = dispose(p, first);
         }
@@ -759,7 +792,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void requireOpen() {
         if (closed) throw new IllegalStateException("plugin host closed");
-        if (callingPlugin||localMailRunning) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
+        if (callingPlugin||localMailRunning||retiringLocalMenus) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
     }
 
     private static long positive(Duration duration) {
@@ -800,7 +833,9 @@ public final class PluginHost implements AutoCloseable {
         CalcitePlugin entry;
         final CalciteV1StorageSession.Account localStorageAccount=new CalciteV1StorageSession.Account();
         boolean localStorageInUse;
-        boolean enabled = true;
+        final Map<Object,HeldLocalMenu> localMenus=new LinkedHashMap<>();
+        boolean retiringMenus;
+        volatile boolean enabled = true,admitted;
         int taskCount;
         long mailSpent;
         boolean mailed,mailBehind;

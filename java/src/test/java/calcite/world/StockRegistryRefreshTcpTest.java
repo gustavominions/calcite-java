@@ -73,8 +73,13 @@ public final class StockRegistryRefreshTcpTest{
     static void start(SavedWorldTcpAdmissionTest.Client c,Frame frame)throws Exception{
         for(;;){byte[] p=c.read();if(name(p).equals("start_configuration"))return;frame.accept(p,c);}
     }
-    static void configureAgain(SavedWorldTcpAdmissionTest.Client c)throws Exception{
-        c.send(RegistryReconfiguration.ackPacket());var offered=ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,c.read());
+    static void configureAgain(SavedWorldTcpAdmissionTest.Client c)throws Exception{configureAgain(c,false);}
+    static byte[] extendedVarInt(byte[] body){
+        check(body.length==1&&body[0]>=0,"fixture must be an empty single-byte packet");
+        return new byte[]{(byte)(body[0]|128),0};
+    }
+    static void configureAgain(SavedWorldTcpAdmissionTest.Client c,boolean extended)throws Exception{
+        c.send(extended?extendedVarInt(RegistryReconfiguration.ackPacket()):RegistryReconfiguration.ackPacket());var offered=ConfigurationPackets.readKnownPacks(PacketRegistry.Direction.CLIENTBOUND,c.read());
         c.send(ConfigurationPackets.writeKnownPacks(PacketRegistry.Direction.SERVERBOUND,offered));
         for(String id:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER)eq(ConfigurationPackets.readRegistry(c.read()).id(),id);
         check(!ConfigurationPackets.readTags(c.read()).isEmpty(),"stock tags");check(Arrays.equals(c.read(),ConfigurationPackets.finish()),"finish");
@@ -113,6 +118,13 @@ public final class StockRegistryRefreshTcpTest{
             out.putNextEntry(new JarEntry("META-INF/services/calcite.plugin.CalcitePlugin"));out.write("ReloadFixture\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));out.closeEntry();
         }return jar;
     }
+    static byte[] hotBrand(String value)throws Exception{
+        return ConfigurationPackets.writeCustomPayload(PacketRegistry.Direction.SERVERBOUND,"minecraft:brand",new PacketWriter().string(value,32767).toByteArray());
+    }
+    static byte[] hotMods(MinecraftProtocol.State phase,String id)throws Exception{
+        return ConfigurationPackets.writeCustomPayload(phase,PacketRegistry.Direction.SERVERBOUND,"minecraft:mod_list",new PacketWriter().varInt(1)
+                .string(id,256).varInt(1).string("key:v",64).string("value",128).toByteArray());
+    }
     public static void main(String[] args)throws Exception{
         String ap=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(ap==null){StandaloneSkip.missing("stock play assets");return;}
         Path assets=Path.of(ap),dir=Files.createTempDirectory("stock-registry-refresh-"),world=dir.resolve("world");
@@ -133,10 +145,29 @@ public final class StockRegistryRefreshTcpTest{
             var secondVerified=new CountDownLatch(1);var secondConfigured=new AtomicBoolean();var auth=new AtomicInteger();var placements=new AtomicReference<RegionScheduler.Placement>();
             var status=new WireServer.Status(1,0,"stock registry fixture",List.of(),Optional.empty(),false,"");
             byte[] firstBoard=board("initial"),nextBoard=board("live");
+            var debugReads=new CopyOnWriteArrayList<String>();
             var actions=new PreparedCohortService.AfterTick(){
                 PreparedCohortService.TicketedWorld level;
                 public int operatorLevel(UUID id){return epoch.get()&&id.equals(A.id())?2:0;}
                 public boolean enablesSameStockRegistryRefresh(){return true;}
+                public boolean hasConfigurationChannels(){return true;}
+                public List<String> configurationChannelNames(){return List.of("minecraft:brand","minecraft:mod_list");}
+                public boolean hasPlayChannels(){return true;}
+                public List<String> playChannelNames(){return List.of("minecraft:brand","minecraft:mod_list");}
+                public void configurationPayload(CalciteV1AdmissionView.Net peer,String channel,byte[] bytes)throws java.io.IOException{
+                    eq(peer.protocolState(),MinecraftProtocol.State.CONFIGURATION.ordinal());
+                    if(channel.equals("minecraft:brand")){
+                        var r=new PacketReader(bytes);debugReads.add("config brand "+r.string(32767));r.finish();
+                    }else if(channel.equals("minecraft:mod_list")){
+                        var r=new PacketReader(bytes);eq(r.varInt(),1);debugReads.add("config mod "+r.string(256));
+                    }
+                }
+                public void playPayload(CalciteV1AdmissionView.Net peer,String channel,byte[] bytes)throws java.io.IOException{
+                    eq(peer.protocolState(),CalciteV1AdmissionView.PLAY);
+                    if(channel.equals("minecraft:mod_list")){
+                        var r=new PacketReader(bytes);eq(r.varInt(),1);debugReads.add("play mod "+r.string(256));
+                    }
+                }
                 public boolean requestsSameStockRegistryRefresh(long t,PreparedCohortService.Player player){
                     if(player.motion().loaded()&&!player.motion().awaitingTeleport()){
                         ready.add(player.id());seq.put(player.id(),player.selectorEntered());
@@ -177,8 +208,8 @@ public final class StockRegistryRefreshTcpTest{
                             new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
                         new PluginCohortCallbacks(host,actions),LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub));
                 try(var socket=new Socket();var peer=new Socket()){
-                    var c=join(socket,listener,A);var initial=readView(c);
-                    var b=join(peer,listener,B);var initialB=readView(b);
+                    var c=StockGlobalAboutReadTcpTest.joinRegistered(socket,listener,A);var initial=readView(c);
+                    var b=StockGlobalAboutReadTcpTest.joinRegistered(peer,listener,B);var initialB=readView(b);
                     SavedWorldTcpAdmissionTest.until(()->ready.containsAll(Set.of(A.id(),B.id())));
                     check(initial.fresh&&initialB.fresh&&Arrays.equals(initial.board,firstBoard)&&initial.slot==2&&initial.inventory!=null,"actual stock joins");
                     var tickets=placements.get().tickets();var orders=Map.copyOf(seq);
@@ -192,18 +223,32 @@ public final class StockRegistryRefreshTcpTest{
                     check(pending.get(),"both listeners switching");
                     var newcomer=arrivals.submit(()->{
                         try(var other=new Socket()){
-                            var third=join(other,listener,C);secondConfigured.set(true);var view=readView(third);
+                            var third=StockGlobalAboutReadTcpTest.joinRegistered(other,listener,C);secondConfigured.set(true);var view=readView(third);
                             other.shutdownOutput();return view.entity;
                         }
                     });
                     check(secondVerified.await(5,TimeUnit.SECONDS),"next peer passed ordinary verifier");
                     configureAgain(c);configureAgain(b);
                     eq(placements.get().tickets(),tickets);check(!secondConfigured.get(),"initial join held");
-                    epoch.set(true);c.send(ConfigurationPackets.acceptedFinish());var resumed=readView(c);
+                    epoch.set(true);
+                    c.send(hotBrand("reload"));c.send(hotMods(MinecraftProtocol.State.CONFIGURATION,"test:alex"));
+                    c.send(extendedVarInt(ConfigurationPackets.acceptedFinish()));
+                    // This is pipelined across the exact same encrypted socket, before
+                    // the new Play bootstrap arrives. The owner-confirmed phase fence
+                    // must keep its packet ID and callback in PLAY, not CONFIG.
+                    c.send(hotMods(MinecraftProtocol.State.PLAY,"test:alex_play"));
+                    var resumed=readView(c);
+                    SavedWorldTcpAdmissionTest.until(()->debugReads.contains("play mod test:alex_play"));
+                    eq(List.copyOf(debugReads),List.of("config brand reload","config mod test:alex","play mod test:alex_play"));
                     verify(initial,resumed,2,Set.of(A.id(),B.id()),nextBoard);
                     // First peer is back in Play, but the second still owns the join/restart gate.
                     eq(placements.get().tickets(),tickets);check(pending.get()&&!secondConfigured.get(),"last configuring peer retains barrier");
-                    b.send(ConfigurationPackets.acceptedFinish());var resumedB=readView(b);
+                    b.send(hotBrand("reload"));b.send(hotMods(MinecraftProtocol.State.CONFIGURATION,"test:steve"));
+                    b.send(ConfigurationPackets.acceptedFinish());b.send(hotMods(MinecraftProtocol.State.PLAY,"test:steve_play"));
+                    var resumedB=readView(b);
+                    SavedWorldTcpAdmissionTest.until(()->debugReads.contains("play mod test:steve_play"));
+                    eq(List.copyOf(debugReads),List.of("config brand reload","config mod test:alex","play mod test:alex_play",
+                            "config brand reload","config mod test:steve","play mod test:steve_play"));
                     verify(initialB,resumedB,0,Set.of(A.id(),B.id()),nextBoard);
                     SavedWorldTcpAdmissionTest.until(()->!pending.get());
                     check(newcomer.get(15,TimeUnit.SECONDS)!=initial.entity,"waiting verified peer joined separately");
@@ -212,10 +257,17 @@ public final class StockRegistryRefreshTcpTest{
                     var retired=generation.get();
                     asked.set(true);start(c,resumed);start(b,resumedB);
                     eq(swapped.get(),2);check(!retired.getAsBoolean()&&!old.getAsBoolean()&&generation.get().getAsBoolean(),"second old generation revoked");
-                    configureAgain(c);configureAgain(b);
-                    c.send(ConfigurationPackets.acceptedFinish());var twiceA=readView(c);verify(resumed,twiceA,2,Set.of(A.id(),B.id()),nextBoard);
+                    configureAgain(c);configureAgain(b,true);
+                    c.send(hotBrand("reload"));c.send(hotMods(MinecraftProtocol.State.CONFIGURATION,"test:alex"));
+                    c.send(ConfigurationPackets.acceptedFinish());c.send(hotMods(MinecraftProtocol.State.PLAY,"test:alex_play"));
+                    var twiceA=readView(c);verify(resumed,twiceA,2,Set.of(A.id(),B.id()),nextBoard);
                     check(pending.get(),"second roster retains last peer");
-                    b.send(ConfigurationPackets.acceptedFinish());var twiceB=readView(b);verify(resumedB,twiceB,0,Set.of(A.id(),B.id()),nextBoard);
+                    SavedWorldTcpAdmissionTest.until(()->debugReads.size()==9);
+                    b.send(hotBrand("reload"));b.send(hotMods(MinecraftProtocol.State.CONFIGURATION,"test:steve"));
+                    b.send(ConfigurationPackets.acceptedFinish());b.send(hotMods(MinecraftProtocol.State.PLAY,"test:steve_play"));
+                    var twiceB=readView(b);
+                    SavedWorldTcpAdmissionTest.until(()->debugReads.size()==12);
+                    eq(List.copyOf(debugReads.subList(0,6)),List.copyOf(debugReads.subList(6,12)));verify(resumedB,twiceB,0,Set.of(A.id(),B.id()),nextBoard);
                     eq(twiceA.warp,initial.warp+2);eq(twiceB.warp,initialB.warp+2);
                     check(logs.stream().anyMatch(x->x.contains("load 3"))&&logs.stream().anyMatch(x->x.contains("probe 3")),"persisted third generation");
                     eq(seq.get(A.id()),orders.get(A.id()));eq(seq.get(B.id()),orders.get(B.id()));eq(auth.get(),3);
@@ -232,7 +284,7 @@ public final class StockRegistryRefreshTcpTest{
             check(denied.changed()&&denied.replacement().isEmpty()&&denied.failure().isPresent()
                     &&!second.getAsBoolean()&&host.plugins().isEmpty()&&!host.hasPermission(A.id(),"fixture.probe"),
                     "failed reload cannot expand permission defaults");
-            System.out.println("two actual ServiceLoader generation reloads + encrypted two-peer stock refresh: same identities, tickets, selector, 196 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; three healthy saves");
+            System.out.println("two actual ServiceLoader generation reloads + encrypted two-peer stock refresh: same identities, tickets, selector, 196 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; 12 phase-correct ordered CONFIG/PLAY callbacks across pipelined ACK and two epochs; three healthy saves");
         }finally{try(var paths=Files.walk(dir)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

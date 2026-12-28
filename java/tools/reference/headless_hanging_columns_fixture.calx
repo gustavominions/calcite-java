@@ -1,0 +1,19 @@
+// Actual same-owner active source and already-accessible non-ticking
+// neighbor; native strict pop geometry and exact center column bounds.
+// The second source is physically unloaded and readmitted at a new anchor.
+pub fn main(){
+    var rows:List<Row>=[
+        row(1,FRAME,(5775,70,1445),(1,1)),
+        row(2,FRAME,(5775,70,1450),(1,1)),
+        row(3,PAINTING,(5775,75,1448),(3,3)),
+        row(4,PAINTING,(5776,70,1445),(3,3)),
+        row(5,FRAME,(5776,75,1448),(1,1))]
+    assert(section(rows[0].h.body.x)==360 and section(rows[3].h.body.x)==361,"distinct physical columns")
+    check_rows(mut rows,3)
+    assert(not rows[0].live and rows[1].live and not rows[2].live and rows[3].live and rows[4].live,"only active roots checked")
+    var next:List<Row>=[
+        row(1,FRAME,(5775,70,1445),(1,1)),row(2,FRAME,(5775,70,1450),(1,1)),
+        row(4,PAINTING,(5776,70,1450),(3,3)),rows[4].copy()]
+    check_rows(mut next,2)
+    assert(next[0].live and not next[1].live and next[2].live and next[3].live,"only new boundary candidate")
+}

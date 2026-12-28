@@ -5791,7 +5791,7 @@ public final class SavedWorldStart implements AutoCloseable {
         return Map.copyOf(explicit);
     }
 
-    private static PreparedWorldBorder readBorder(CompoundTag data)throws IOException {
+    static PreparedWorldBorder readBorder(CompoundTag data)throws IOException {
         var f=data.children();
         double x=finite(f.get("center_x"),0),z=finite(f.get("center_z"),0);
         double size=finite(f.get("size"),PreparedWorldBorder.MAX_SIZE);

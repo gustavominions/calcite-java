@@ -71,13 +71,15 @@ final class StockHeadlessPainting {
                 f.get("Silent") instanceof ByteTag silent&&silent.value()==1);
         if(!body.position().equals(pos))return null;
         var box=body.popBox();
-        // No extra column demand or unknown horizontal resident source.
-        // A complete held vertical roster can use native section bounds
-        // even when the painting reaches a section above/below its center.
-        double minX=owner.x()*16.0+2,minZ=owner.z()*16.0+2;
-        if(box.minX()<=minX||box.maxX()>=minX+12||box.minZ()<=minZ||box.maxZ()>=minZ+12||
-                box.minY()<minY+1.0||!sectionRoster&&crossesSection(body))return null;
+        // Anchor and center remain inside this physical source column
+        // by the earlier canonical anchor read. Geometry itself may
+        // reach an already-held neighboring source with a complete roster.
+        if(box.minY()<minY+1.0||!sectionRoster&&(crossesHorizontal(body,owner)||crossesSection(body)))return null;
         return body;
+    }
+    static boolean crossesHorizontal(Body body,ChunkPos owner){
+        var box=body.popBox();double minX=owner.x()*16.0+2,minZ=owner.z()*16.0+2;
+        return box.minX()<=minX||box.maxX()>=minX+12||box.minZ()<=minZ||box.maxZ()>=minZ+12;
     }
     static boolean crossesSection(Body body){
         var box=body.popBox();var back=body.supportBox();int sy=body.anchor().y()>>4;

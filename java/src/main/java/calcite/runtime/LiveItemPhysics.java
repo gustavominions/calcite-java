@@ -471,13 +471,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return blocks(area,true);
     }
     private java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area,boolean missingSolid){
+        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
+            return blocks(area,missingSolid,reads);
+        }
+    }
+    private java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area,boolean missingSolid,HeldCollisionReads reads){
         int x0=floor(area.minX()),x1=floor(area.maxX()),y0=floor(area.minY())-1,y1=floor(area.maxY()),
                 z0=floor(area.minZ()),z1=floor(area.maxZ());
         var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
-        if(heldAirRows(bounds))return java.util.List.of();
+        if(heldAirSweep(bounds,reads))return java.util.List.of();
         var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
-        collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit);
+        collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit,reads);
         return java.util.List.copyOf(out);
     }
     /** A read-only full-row proof, never a load or ticket. Check the whole
@@ -499,6 +504,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // corner exclusions may never examine the column of this probe.
             return false;
         }
+    }
+    private boolean heldAirSweep(ColliderBounds bounds,HeldCollisionReads reads){
+        return heldAirRows(bounds)&&(reads==null||reads.rememberAirSweep(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1));
     }
     @Override public boolean underwaterEyes(calcite.game.ExperienceOrb orb){
         var p=orb.position();return fluid(new Vec3(p.x(),p.y()+calcite.game.ExperienceOrb.EYES-.125,p.z()))==LiveItemEntities.Fluid.WATER;
@@ -526,8 +534,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public LiveItemEntities.ItemSurface itemSurface(Vec3 previous,LiveItemEntities.Move moved){
         var feet=moved.position();
-        var support=moved.onGround()?(moved.supportKnown()?moved.support():calcite.game.BodyKinematics.support(
-                this::blocks,box(feet),feet,feet.x()-previous.x(),feet.z()-previous.z(),false).orElse(null)):null;
+        BlockPos support=null;
+        if(moved.onGround()){
+            if(moved.supportKnown())support=moved.support();
+            else try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
+                support=calcite.game.BodyKinematics.support(probe->blocks(probe,true,reads),box(feet),feet,
+                        feet.x()-previous.x(),feet.z()-previous.z(),false).orElse(null);
+            }
+        }
         var below=StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW);
         var belowFactors=moved.onGround()?factors(below):null;
         return new LiveItemEntities.ItemSurface(smallBodySpeed(feet,below,belowFactors),belowFactors==null?.6F:belowFactors.friction());
@@ -547,19 +561,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 Math.max(y1,floor(area.maxY()+1e-7)+1),Math.max(z1,floor(area.maxZ()+1e-7)+1));
     }
     private void collectShell(Aabb area,int x0,int y0,int z0,int x1,int y1,int z1,ColliderBounds bounds,
-                              boolean missingSolid,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
-        // Keep native no-load FULL slot reads inside this synchronous geometry
-        // query. The only internal sinks append contacts or shapes; no owner
-        // mutation/dispatch runs while a column is remembered. Unverified
-        // shape catalogs retain the prior scalar reader.
-        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
-            for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
-                for(int x=bounds.x0;x<=bounds.x1;x++){
-                    if(y<minY||y>=maxY)continue;
-                    var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
-                    collectColliders(reads,pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
-                }
-        }
+                              boolean missingSolid,java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit,
+                              HeldCollisionReads reads){
+        // The encompassing no-load owner spans clip, step and support.
+        // No callback/edit or holder transfer runs in this geometry phase.
+        for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
+            for(int x=bounds.x0;x<=bounds.x1;x++){
+                if(y<minY||y>=maxY)continue;
+                var pos=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;
+                collectColliders(reads,pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
+            }
     }
     private void collectColliders(HeldCollisionReads reads,BlockPos pos,Aabb area,boolean aside,int edges,boolean missingSolid,
                                   java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit){
@@ -994,8 +1005,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // displacement relative to the grounded box. All observed blocks
         // have the same native friction/speed, no special landing effect
         // and no entity/border collider can enter the witnessed sweep.
-        var moved=calcite.game.BodyKinematics.resolve(area->blocks(area,true),List.of(),body,feet,wanted,
-                .6F,entryGround,true,false,false,false,false,null);
+        calcite.game.BodyKinematics.Move moved;
+        try(var reads=new HeldCollisionReads(level)){
+            moved=calcite.game.BodyKinematics.resolve(area->blocks(area,true,reads),List.of(),body,feet,wanted,
+                    .6F,entryGround,true,false,false,false,false,null);
+        }
         var d=moved.displacement();
         var next=moved.updatePosition()?new Vec3(feet.x()+d.x(),feet.y()+d.y(),feet.z()+d.z()):feet;
         double vx=moved.hitX()?-wanted.x()*0.0:wanted.x(),
@@ -1161,38 +1175,43 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         int x0=floor(search.minX()),x1=floor(search.maxX()),y0=floor(search.minY()),y1=floor(search.maxY()),z0=floor(search.minZ()),z1=floor(search.maxZ());
         var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->shapesHere.add(shape);
-        if(!heldAirRows(bounds))collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit);
-        Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
-        boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
-        boolean hitX=Math.abs(moved.x()-velocity.x())>=1.0e-5F,
-                hitZ=Math.abs(moved.z()-velocity.z())>=1.0e-5F;
-        double vx=hitX?(item||nativeResident?-velocity.x()*0.0:0):velocity.x();
-        double vy=ground?velocity.y():vertical?(nativeResident?(0.0-velocity.y())*1.0*0.0:0):velocity.y();
-        double vz=hitZ?(item||nativeResident?-velocity.z()*0.0:0):velocity.z();
-        double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
-        double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
-        boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
-        var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
-        BlockPos support=null;
-        if(item&&ground){
-            // Body.setOnGroundWithMovement precedes restitution; reuse the exact support
-            // for the later speed/friction lookup instead of repeating the shape query.
-            var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
-            support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid),at,next,moved.x(),moved.z(),false).orElse(null);
-            double restitution=0;
-            if(-velocity.y()>gravity){
-                var effect=StockLanding.onBlock(level,next,support);
-                // The stock suppresses_bounce tag is honey_block, whose restitution is zero.
-                restitution=factors(effect).bounceRestitution()*.8F;
+        // One native no-load cache for the actual collision and its related
+        // support probes. The body only computes response; it never dispatches
+        // plugins, advances tickets or edits terrain until this scope closes.
+        try(var reads=shapes.pinnedStock()?new HeldCollisionReads(level):null){
+            if(!heldAirSweep(bounds,reads))collectShell(area,x0,y0,z0,x1,y1,z1,bounds,missingSolid,hit,reads);
+            Vec3 moved=ShapeCollision.clip(shapesHere,body,velocity);
+            boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
+            boolean hitX=Math.abs(moved.x()-velocity.x())>=1.0e-5F,
+                    hitZ=Math.abs(moved.z()-velocity.z())>=1.0e-5F;
+            double vx=hitX?(item||nativeResident?-velocity.x()*0.0:0):velocity.x();
+            double vy=ground?velocity.y():vertical?(nativeResident?(0.0-velocity.y())*1.0*0.0:0):velocity.y();
+            double vz=hitZ?(item||nativeResident?-velocity.z()*0.0:0):velocity.z();
+            double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
+            double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
+            boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
+            var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
+            BlockPos support=null;
+            if(item&&ground){
+                // Body.setOnGroundWithMovement precedes restitution; reuse the exact support
+                // for the later speed/friction lookup instead of repeating the shape query.
+                var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
+                support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid,reads),at,next,moved.x(),moved.z(),false).orElse(null);
+                double restitution=0;
+                if(-velocity.y()>gravity){
+                    var effect=StockLanding.onBlock(level,next,support);
+                    // The stock suppresses_bounce tag is honey_block, whose restitution is zero.
+                    restitution=factors(effect).bounceRestitution()*.8F;
+                }
+                // Body.restitute: nonliving block bounce, with the fraction of the tick travelled.
+                // A plain floor stops vertical velocity before ItemEntity's own 0.98 drag.
+                double portion=restitution>0?moved.y()/velocity.y():0;
+                double compensation=portion*gravity;
+                double drag=1+portion*((double).98F-1);
+                vy=(compensation-velocity.y())*drag*restitution;
             }
-            // Body.restitute: nonliving block bounce, with the fraction of the tick travelled.
-            // A plain floor stops vertical velocity before ItemEntity's own 0.98 drag.
-            double portion=restitution>0?moved.y()/velocity.y():0;
-            double compensation=portion*gravity;
-            double drag=1+portion*((double).98F-1);
-            vy=(compensation-velocity.y())*drag*restitution;
+            return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground);
         }
-        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,item&&ground);
     }
     private static final double PRECISE_DISTANCE=0.9999900000002526;
     @Override public double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){

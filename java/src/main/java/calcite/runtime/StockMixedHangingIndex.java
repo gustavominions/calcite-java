@@ -42,6 +42,13 @@ final class StockMixedHangingIndex {
     }
     boolean overlaps(Entry own){
         if(!held.contains(own))throw new IllegalStateException("foreign hanging query");
+        return overlapsFrom(own);
+    }
+    /** Native hanging_in can visit an exact known neighboring column
+     * whose center-section membership is entirely independent of the
+     * querying body's source. Only the resident owner may choose it. */
+    boolean overlapsFrom(Entry own){
+        boolean local=held.contains(own);
         if(token==Long.MAX_VALUE){for(var e:held)e.visited=0;token=0;}
         long now=++token;lastTests=0;
         var b=own.box;
@@ -49,7 +56,8 @@ final class StockMixedHangingIndex {
         int y0=section(b.minY()-4.0),y1=section(b.maxY());
         for(var cell:own.cells){
             var bucket=buckets.get(cell);
-            if(bucket==null||!bucket.contains(own))throw new IllegalStateException("unindexed hanging");
+            if(local&&(bucket==null||!bucket.contains(own)))throw new IllegalStateException("unindexed hanging");
+            if(bucket==null)continue;
             for(var other:bucket){
                 if(other==own||other.visited==now)continue;
                 other.visited=now;

@@ -375,6 +375,7 @@ public final class LiveItemEntities {
         final List<HeadlessPainting> headlessPaintings=new ArrayList<>();
         StockHeadlessPaintingIndex headlessPaintingIndex;
         MixedHeadlessHangings mixedHangings;
+        MixedHeadlessHangings hangingRoster; // lazily shared by held neighboring queries
         final List<SavedCreakingRoot> creakingRoots=new ArrayList<>();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
@@ -468,7 +469,7 @@ public final class LiveItemEntities {
     private record MixedHanging(HeadlessFrame frame,HeadlessPainting painting,StockMixedHangingIndex.Entry entry){}
     private static final class MixedHeadlessHangings {
         final StockMixedHangingIndex index=new StockMixedHangingIndex();
-        final ArrayList<MixedHanging> order=new ArrayList<>();
+        final LinkedHashMap<UUID,MixedHanging> order=new LinkedHashMap<>();
         MixedHeadlessHangings(Column col){
             var frames=new java.util.IdentityHashMap<CompoundTag,HeadlessFrame>();
             var paintings=new java.util.IdentityHashMap<CompoundTag,HeadlessPainting>();
@@ -478,24 +479,34 @@ public final class LiveItemEntities {
             // source-column tick order. Neither spatial index chooses it.
             for(var row:col.untouched){
                 var frame=frames.get(row);var painting=paintings.get(row);
-                if(frame!=null)order.add(new MixedHanging(frame,null,index.admit(frame.body)));
-                else if(painting!=null)order.add(new MixedHanging(null,painting,index.admit(painting.body)));
+                if(frame!=null)order.put(frame.body.uuid(),new MixedHanging(frame,null,index.admit(frame.body)));
+                else if(painting!=null)order.put(painting.body.uuid(),new MixedHanging(null,painting,index.admit(painting.body)));
             }
         }
         boolean complete(Column col){return order.size()==col.untouched.size()&&index.size()==order.size();}
+        void retire(UUID uuid){
+            var run=order.remove(uuid);if(run==null)throw new IllegalStateException("unindexed hanging source");
+            index.retire(run.entry);
+        }
+    }
+    private static MixedHeadlessHangings hangingRoster(Column col){
+        if(col.hangingRoster==null&&(!col.headlessFrames.isEmpty()||!col.headlessPaintings.isEmpty()))
+            col.hangingRoster=new MixedHeadlessHangings(col);
+        return col.hangingRoster;
     }
     /** Source read_entity -> add_hanging -> put_new appends rows
      * to the tick list regardless of the vertical section. Do not
      * sort by spatial key; it is only candidate membership. */
-    private static boolean needsSectionHangingRoster(Column col){
+    private static boolean needsSectionHangingRoster(ChunkPos pos,Column col){
         if(!col.headlessFrames.isEmpty()&&!col.headlessPaintings.isEmpty())return true;
         Integer sy=null;
         for(var run:col.headlessFrames){
+            if(StockHeadlessFrame.boundary(run.body.anchor()))return true;
             int next=run.body.anchor().y()>>4;
             if(sy!=null&&sy!=next)return true;sy=next;
         }
         for(var run:col.headlessPaintings){
-            if(StockHeadlessPainting.crossesSection(run.body))return true;
+            if(StockHeadlessPainting.crossesSection(run.body)||StockHeadlessPainting.crossesHorizontal(run.body,pos))return true;
             int next=run.body.anchor().y()>>4;
             if(sy!=null&&sy!=next)return true;sy=next;
         }
@@ -504,7 +515,7 @@ public final class LiveItemEntities {
     private boolean completeHangingGeometry(ChunkPos pos,List<CompoundTag> rows){
         var seen=new HashSet<UUID>();
         for(var row:rows){
-            var frame=StockHeadlessFrame.read(row,pos,world.minY());
+            var frame=StockHeadlessFrame.read(row,pos,world.minY(),true);
             if(frame!=null){if(!seen.add(frame.uuid()))return false;continue;}
             var painting=StockHeadlessPainting.read(row,pos,world.minY(),stockPaintingSizes,true);
             if(painting==null||!seen.add(painting.uuid()))return false;
@@ -869,7 +880,7 @@ public final class LiveItemEntities {
         var allObserved=frameMapObservation==null?null:new HashSet<Integer>();
         var observed=frameMapObservation==null?null:new ArrayList<Integer>();
         boolean completed=false;
-        Boolean sectionPaintingRoster=null;
+        Boolean extendedHangingRoster=null;
         try {
         for (var row : snapshot.entities()) {
             if(observed!=null)observed.clear();
@@ -925,6 +936,13 @@ public final class LiveItemEntities {
             // bounded non-map nonfixed frame support owner. Nothing about the
             // physical map/tracker/interaction gates changes.
             var ordinaryFrame=productionSupport?StockHeadlessFrame.read(row,pos,world.minY()):null;
+            if(ordinaryFrame==null&&productionSupport){
+                var boundary=StockHeadlessFrame.read(row,pos,world.minY(),true);
+                if(boundary!=null){
+                    if(extendedHangingRoster==null)extendedHangingRoster=completeHangingGeometry(pos,snapshot.entities());
+                    if(extendedHangingRoster)ordinaryFrame=boundary;
+                }
+            }
             if(ordinaryFrame!=null&&opaqueStockIdentityAvailable(ordinaryFrame.uuid(),pos)&&
                     StockBelowWorldCushion.uniqueRoot(ordinaryFrame.uuid(),snapshot.entities())&&
                     world.headlessFrameSupport(ordinaryFrame)!=null){
@@ -946,8 +964,8 @@ public final class LiveItemEntities {
                     // This source was outside the narrower one-section
                     // parser. Only a complete canonical ordinary root cut
                     // can extend it, never an opaque neighboring row.
-                    if(sectionPaintingRoster==null)sectionPaintingRoster=completeHangingGeometry(pos,snapshot.entities());
-                    if(sectionPaintingRoster)painting=crossing;
+                    if(extendedHangingRoster==null)extendedHangingRoster=completeHangingGeometry(pos,snapshot.entities());
+                    if(extendedHangingRoster)painting=crossing;
                 }
             }
             if(painting!=null&&opaqueStockIdentityAvailable(painting.uuid(),pos)&&
@@ -1068,8 +1086,8 @@ public final class LiveItemEntities {
         if(!column.headlessCushions.isEmpty())headlessCushionColumns.add(pos);
         if(!column.headlessFrames.isEmpty())headlessFrameColumns.add(pos);
         if(!column.headlessPaintings.isEmpty())headlessPaintingColumns.add(pos);
-        if(needsSectionHangingRoster(column)){
-            column.mixedHangings=new MixedHeadlessHangings(column);mixedHangingColumns.add(pos);
+        if(needsSectionHangingRoster(pos,column)){
+            column.mixedHangings=hangingRoster(column);mixedHangingColumns.add(pos);
         }
         if(!column.creakingRoots.isEmpty())savedCreakingColumns.add(pos);
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
@@ -1322,6 +1340,27 @@ public final class LiveItemEntities {
         var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
         activate(column);
         return Optional.of(new BlockDrops(column,List.of(createItem(null,saved,toss.position(),toss.velocity(),40))));
+    }
+    /** One player-owned virtual-menu cursor/player slot transfer. Never takes a ticket or touches
+     * plugin-owned top storage. Hold the already resident column and exact item provenance before
+     * the draft commits; no entity becomes visible until that owner turn accepts the withdrawal. */
+    final class PlayerMenuDrop {
+        private final ChunkPos key;private final Column column;private final Item item;private boolean used;
+        PlayerMenuDrop(ChunkPos key,Column column,Item item){this.key=key;this.column=column;this.item=item;}
+        boolean commit(){
+            check();if(used||columns.get(key)!=column||!world.available(key)||items.containsKey(item.uuid))return false;
+            used=true;admit(item);dirty.add(key);pendingTransfers=true;return true;
+        }
+    }
+    Optional<PlayerMenuDrop> preparePlayerMenuDrop(UUID player,Stack stack,LiveItemTransfers.Toss toss,
+                                                    StockPlayInventoryOwner source)throws IOException{
+        check();Objects.requireNonNull(toss);var key=columnOf(toss.position());var column=columns.get(key);
+        if(column==null||!world.available(key)||!finite(toss.position())||!finite(toss.velocity()))return Optional.empty();
+        var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+        var item=createItem(player,saved,toss.position(),toss.velocity(),40);
+        var target=StockLockedMapDelivery.explorerTarget(stack);
+        if(source!=null&&target!=null&&source.savedExplorerTarget(target))item.explorerOrigin=new ExplorerOriginReceipt(target);
+        if(items.containsKey(item.uuid))return Optional.empty();return Optional.of(new PlayerMenuDrop(key,column,item));
     }
     /** Reserve every stack returned by a closing menu before changing its inventory. */
     Optional<BlockDrops> prepareMenuDrops(List<Stack> stacks,LiveItemTransfers.Toss toss)throws IOException {
@@ -2467,7 +2506,7 @@ public final class LiveItemEntities {
         }
         return owner!=null;
     }
-    private boolean headlessFrameDispatchEmpty(StockHeadlessFrame.Body body,ChunkPos owner){
+    private boolean headlessFrameDispatchEmpty(StockHeadlessFrame.Body body,ChunkPos owner,HangingPhysical physical)throws IOException{
         var at=body.anchor();
         // Native post dispatches over the existing held 16-block radius.
         // Every such physical resident column must have been admitted;
@@ -2480,15 +2519,21 @@ public final class LiveItemEntities {
                     if(!col.mixedHangings.complete(col))return false;
                 }else if(col.untouched.size()!=col.headlessFrames.size()||col.headlessFrameIndex==null||
                         col.headlessFrameIndex.size()!=col.headlessFrames.size())return false;
-            }else if(!col.untouched.isEmpty())return false;
+            }else if(!col.untouched.isEmpty()){
+                // Ordinary stock frames and paintings cannot receive
+                // the native BLOCK_CHANGE; all other roots remain opaque.
+                var roster=hangingRoster(col);
+                if(roster==null||!roster.complete(col)||!physical.valid(pos,col))return false;
+            }
         }
         return world.headlessFrameBreakClear(body);
     }
     private static void retireHeadlessFrame(Column col,java.util.Iterator<HeadlessFrame> it,HeadlessFrame run){
         col.headlessFrameIndex.retire(run.spatialKey);it.remove();
+        if(col.hangingRoster!=null)col.hangingRoster.retire(run.body.uuid());
     }
     private static void retireHeadlessFrameOwner(Column col){
-        col.headlessFrames.clear();col.headlessFrameIndex=null;
+        col.headlessFrames.clear();col.headlessFrameIndex=null;col.hangingRoster=null;
     }
     private void tickHeadlessFrames(PreparedResidents cut,boolean ordered)throws IOException{
         if(headlessFrameColumns.isEmpty())return;
@@ -2536,9 +2581,10 @@ public final class LiveItemEntities {
     }
     private static void retireHeadlessPainting(Column col,java.util.Iterator<HeadlessPainting> it,HeadlessPainting run){
         col.headlessPaintingIndex.retire(run.spatial);it.remove();
+        if(col.hangingRoster!=null)col.hangingRoster.retire(run.body.uuid());
     }
     private static void retireHeadlessPaintingOwner(Column col){
-        col.headlessPaintings.clear();col.headlessPaintingIndex=null;
+        col.headlessPaintings.clear();col.headlessPaintingIndex=null;col.hangingRoster=null;
     }
     private void tickHeadlessPaintings(PreparedResidents cut,boolean ordered)throws IOException{
         if(headlessPaintingColumns.isEmpty())return;
@@ -2563,11 +2609,45 @@ public final class LiveItemEntities {
 
     private final class HangingPhysical{
         final ChunkPos pos;final Column col;Boolean verified;
+        Map<ChunkPos,Boolean> neighbors;
         HangingPhysical(ChunkPos pos,Column col){this.pos=pos;this.col=col;}
         boolean valid()throws IOException{
             if(verified==null)verified=storage.read(pos).digest().equals(col.saved.digest());
             return verified;
         }
+        boolean valid(ChunkPos other,Column candidate)throws IOException{
+            if(pos.equals(other))return valid();
+            if(neighbors==null)neighbors=new HashMap<>();
+            var known=neighbors.get(other);
+            if(known==null){known=storage.read(other).digest().equals(candidate.saved.digest());neighbors.put(other,known);}
+            return known;
+        }
+    }
+    private record HangingOverlap(boolean blocked,int tests){}
+    private HangingOverlap sharedHangingOverlap(ChunkPos pos,Column source,StockMixedHangingIndex.Entry own,
+                                                HangingPhysical physical)throws IOException{
+        var b=own.box;
+        int x0=(int)Math.floor(b.minX()-2.0)>>4,x1=(int)Math.floor(b.maxX()+2.0)>>4;
+        int z0=(int)Math.floor(b.minZ()-2.0)>>4,z1=(int)Math.floor(b.maxZ()+2.0)>>4;
+        boolean blocked=false;int tests=0;
+        // Native found_over visits the center columns from ±2 around
+        // the query. Every external source must already be physically
+        // accessible, admitted and unchanged; no missing ticket is asked.
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
+            var near=new ChunkPos(x,z);var col=columns.get(near);
+            if(col==null||!world.residentSearchAccessible(near))return null;
+            if(near.equals(pos)){
+                if(col!=source||source.mixedHangings==null||!source.mixedHangings.complete(source))return null;
+                if(!blocked){var index=source.mixedHangings.index;blocked=index.overlaps(own);tests+=index.lastTests();}
+            }else{
+                if(!physical.valid(near,col))return null;
+                if(col.untouched.isEmpty())continue;
+                var roster=hangingRoster(col);
+                if(roster==null||!roster.complete(col))return null;
+                if(!blocked){blocked=roster.index.overlapsFrom(own);tests+=roster.index.lastTests();}
+            }
+        }
+        return new HangingOverlap(blocked,tests);
     }
     private boolean tickHeadlessFrame(ChunkPos pos,Column col,HeadlessFrame run,HangingPhysical physical,
                                       StockMixedHangingIndex.Entry mixed)throws IOException{
@@ -2578,12 +2658,14 @@ public final class LiveItemEntities {
         var support=world.headlessFrameSupport(body);
         if(support==null||!opaqueStockIdentityAvailable(body.uuid(),pos)||
                 !StockBelowWorldCushion.uniqueRoot(body.uuid(),col.saved.entities())||
-                !headlessFrameDispatchEmpty(body,pos)){return true;}
+                !headlessFrameDispatchEmpty(body,pos,physical)){return true;}
         // Native hanging_in searches intersecting rows of its
         // section and excludes this ID. For the admitted non-map
         // frame boxes/facing this is the exact one-key count.
         headlessFrameOverlapQueries++;
-        boolean overlapping=mixed==null?col.headlessFrameIndex.overlaps(run.spatialKey):col.mixedHangings.index.overlaps(mixed);
+        boolean overlapping;
+        if(mixed==null)overlapping=col.headlessFrameIndex.overlaps(run.spatialKey);
+        else {var shared=sharedHangingOverlap(pos,col,mixed,physical);if(shared==null)return true;overlapping=shared.blocked;}
         if(support&&!overlapping)return false;
         if(!physical.valid())return true;
         Item ownDrop=null,containedDrop=null;
@@ -2622,9 +2704,8 @@ public final class LiveItemEntities {
         if(run.sinceCheck++<100)return false;
         run.sinceCheck=0;
         var support=world.headlessPaintingSupport(body);
-        // The admitted pop-box search cannot reach an external
-        // horizontal entity column, and this source's complete
-        // same-section roster consists only of these paintings.
+        // The narrow pure index is local; an extended query must
+        // prove every native center-column source independently.
         if(support==null||(mixed==null?(col.untouched.size()!=col.headlessPaintings.size()||
                 col.headlessPaintingIndex==null||col.headlessPaintingIndex.size()!=col.headlessPaintings.size()):
                 !col.mixedHangings.complete(col))||
@@ -2634,8 +2715,9 @@ public final class LiveItemEntities {
         // other painting's exact intersecting AABB, irrespective
         // of facing. Covered-cell candidates are not the final test.
         headlessPaintingOverlapQueries++;
-        boolean overlapping=mixed==null?col.headlessPaintingIndex.overlaps(run.spatial):col.mixedHangings.index.overlaps(mixed);
-        headlessPaintingCandidateTests+=mixed==null?col.headlessPaintingIndex.lastTests():col.mixedHangings.index.lastTests();
+        boolean overlapping;
+        if(mixed==null){overlapping=col.headlessPaintingIndex.overlaps(run.spatial);headlessPaintingCandidateTests+=col.headlessPaintingIndex.lastTests();}
+        else {var shared=sharedHangingOverlap(pos,col,mixed,physical);if(shared==null)return true;overlapping=shared.blocked;headlessPaintingCandidateTests+=shared.tests;}
         if(support&&!overlapping)return false;
         if(!physical.valid())return true;
         Item drop=null;
@@ -2685,7 +2767,7 @@ public final class LiveItemEntities {
             var mixed=col.mixedHangings;var physical=new HangingPhysical(pos,col);
             var retiredFrames=Collections.newSetFromMap(new java.util.IdentityHashMap<HeadlessFrame,Boolean>());
             var retiredPaintings=Collections.newSetFromMap(new java.util.IdentityHashMap<HeadlessPainting,Boolean>());
-            for(var it=mixed.order.iterator();it.hasNext();){
+            for(var it=mixed.order.values().iterator();it.hasNext();){
                 // An unproved retirement can leave an opaque saved row.
                 // Never infer it vanished from a later candidate query.
                 if(!mixed.complete(col)){retireMixedOwner(pos,col);break;}

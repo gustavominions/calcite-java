@@ -58,7 +58,7 @@ import java.util.function.BiFunction;
 /** One explicit headless admission to a prepared saved Overworld. It never opens a listener. */
 public final class PreparedWorldPlay implements AutoCloseable {
     private java.util.random.RandomGenerator replayRandom;
-    private BoundedPlayTranscript.PlayChannels playChannels;
+    private BoundedPlayTranscript.PlayChannels playChannels,configurationChannels;
     private Consumer<byte[]> tabHatAudience;
     private ClientInformation clientAppearance=ClientInformation.defaults();
     private int dirtyAppearance;
@@ -96,6 +96,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortChannels(BoundedPlayTranscript.PlayChannels listener){
         if(peerUsed.get()||playChannels!=null)throw new IllegalStateException("play channels already bound");
         playChannels=Objects.requireNonNull(listener);
+    }
+    void withCohortConfigurationChannels(BoundedPlayTranscript.PlayChannels listener){
+        if(peerUsed.get()||configurationChannels!=null)throw new IllegalStateException("configuration channels already bound");
+        configurationChannels=Objects.requireNonNull(listener);
     }
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
     private AuthoritativeMovement.MoveGate cohortMovement;
@@ -943,7 +947,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
             if(selectorEntryClock!=null)session.withSelectorEntryClock(selectorEntryClock);
-            session.playChannels=playChannels;
+            session.playChannels=playChannels;session.configurationChannels=configurationChannels;
             if(tabHatAudience!=null){
                 clientAppearance=source.clientInformation();
                 dirtyAppearance=PlayClientOptions.appearanceChanges(ClientInformation.defaults(),clientAppearance);
@@ -3113,7 +3117,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 &&selectorEntryOrder()==receipt.selectorEntered()&&currentDimension(entry.join().dimension()).equals(receipt.dimension())
                 &&entry.motion().snapshot().loaded()&&!entry.motion().snapshot().awaitingTeleport();
         var packets=new ArrayList<byte[]>();
-        if(!stockInventory.openLocalMenu(view,receipt.id(),receipt.selectorEntered(),valid,packets::add))return false;
+        if(!stockInventory.openLocalMenu(view,receipt.id(),receipt.selectorEntered(),valid,packets::add,
+                retirementPackets->play.emitPreparedPeer(retirementPackets)))return false;
         play.emitPreparedPeer(packets);return true;
     }
     boolean queueStockChunkResends(PreparedCohortService.Player receipt,List<calcite.world.ChunkPos> keys){
