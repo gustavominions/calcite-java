@@ -532,6 +532,10 @@ public final class PreparedCohortService {
         }
         default int gameRule(String name) throws IOException { return stockGameRules().value(name); }
         default boolean setGameRule(String name,int value) throws IOException { return stockGameRules().set(name,value); }
+        default boolean stockClientStateScreens(){return false;}
+        default boolean setClientGameRule(String name,int value)throws IOException{return false;}
+        /** Returns true for an accepted screen request, including a same-value resync. */
+        default boolean changeClientDifficulty(calcite.wire.PlayJoinPackets.Difficulty value)throws IOException{return false;}
         /** Internal trusted Java SPI notification owner. No guest bindings are granted. */
         default void stockStateNotices(boolean enabled) {}
         default Optional<calcite.plugin.StockWorldState> readStockWorldState(String dimension){return Optional.empty();}
@@ -1208,6 +1212,58 @@ public final class PreparedCohortService {
                                   @Override public int permission(){
                                     var source=owner.peerState().orElse(null);
                                     return source==null?0:afterTick.operatorLevel(player(source).id());
+                                  }
+                                  @Override public boolean clientStateScreens(){
+                                    var w=ticketed.getNow(null);return w!=null&&w.stockClientStateScreens();
+                                  }
+                                  @Override public List<byte[]> clientStateScreen(calcite.wire.PlayGameRulePackets.Request request)throws IOException{
+                                    var source=owner.peerState().orElse(null);
+                                    var w=ticketed.getNow(null);
+                                    // Native menu packets are independent of chat command preprocessing. They
+                                    // borrow precisely the authenticated current peer's existing operator grant.
+                                    if(source==null||w==null||!w.stockClientStateScreens()||!afterTick.allowPlayer(source.tab().id())
+                                            ||permission()<2||permission()>4||w.difficulty(source.dimension()).isEmpty())return List.of();
+                                    var replies=new ArrayList<byte[]>();
+                                    if(request instanceof calcite.wire.PlayGameRulePackets.ChangeDifficulty edit){
+                                        if(!w.changeClientDifficulty(edit.value()))return List.of();
+                                        // Native sends the source and every other peer its effective difficulty;
+                                        // consume the corresponding owner queue to prevent a second broadcast.
+                                        w.drainDimensionDifficulties();w.drainDifficultyUpdate();
+                                        replies.add(calcite.wire.PlayJoinPackets.writeDifficulty(w.difficulty(source.dimension()).orElseThrow()));
+                                        for(var other:gates.snapshot())if(other.owner!=null&&other.owner!=owner&&!other.closed&&!other.finished&&afterTick.allowPlayer(other.owner.peerId())){
+                                            var peer=other.owner.peerState().orElse(null);
+                                            if(peer!=null)w.difficulty(peer.dimension()).ifPresent(d->other.owner.sendPeer(List.of(calcite.wire.PlayJoinPackets.writeDifficulty(d))));
+                                        }
+                                    }else if(request instanceof calcite.wire.PlayGameRulePackets.EditRules edit){
+                                        for(var item:edit.edits()){
+                                            String name=item.rule().name().toLowerCase(java.util.Locale.ROOT);
+                                            Integer value=calcite.world.StockGameRules.parseScreen(name,item.value());
+                                            if(value==null)continue;
+                                            if(w.stockGameRules().known(name)){
+                                                w.setClientGameRule(name,value);
+                                                var clocks=w.drainClockUpdates(registries);
+                                                var changes=w.drainClientRuleUpdates();
+                                                byte[] ownClock=clocks.get(source.dimension());if(ownClock!=null)replies.add(ownClock);
+                                                for(var update:changes)replies.add(update.packetFor(source.entity()));
+                                                for(var other:gates.snapshot())if(other.owner!=null&&other.owner!=owner&&!other.closed&&!other.finished&&afterTick.allowPlayer(other.owner.peerId())){
+                                                    var peer=other.owner.peerState().orElse(null);if(peer==null)continue;
+                                                    var packets=new ArrayList<byte[]>();
+                                                    byte[] clock=clocks.get(peer.dimension());if(clock!=null)packets.add(clock);
+                                                    for(var update:changes)packets.add(update.packetFor(peer.entity()));
+                                                    if(!packets.isEmpty())other.owner.sendPeer(packets);
+                                                }
+                                            }else System.err.println("Tried to set disabled stock game rule minecraft:"+name);
+                                            var message=new calcite.wire.TranslatableText("commands.gamerule.set",Optional.empty(),List.of(
+                                                    new calcite.wire.TranslatableText.Text(new calcite.wire.NbtCodec.StringTag(name)),
+                                                    new calcite.wire.TranslatableText.Text(new calcite.wire.NbtCodec.StringTag(calcite.world.StockGameRules.showScreen(name,value))))).toNbt();
+                                            byte[] packet=new calcite.wire.PlayChatPresentation.SystemMessage(message,false).encode();
+                                            replies.add(packet);
+                                            for(var other:gates.snapshot())if(other.owner!=null&&other.owner!=owner&&!other.closed&&!other.finished
+                                                    &&afterTick.allowPlayer(other.owner.peerId())&&afterTick.operatorLevel(other.owner.peerId())>0)
+                                                other.owner.sendPeer(List.of(packet));
+                                        }
+                                    }
+                                    return List.copyOf(replies);
                                   }
                                   @Override public java.util.Set<String> commandRegistryNames(String registry){
                                     if(!registry.equals(StockLocateCommand.REGISTRY))return null;

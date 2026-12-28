@@ -41,14 +41,14 @@ public final class PinnedVanillaRegistrySnapshot {
     ).stream().map(n->"minecraft:"+n).toList();
 
     private final byte[] offer,tags;
-    private final boolean verified;
+    private final boolean verified,pristine;
     private final List<byte[]> compact,complete;
     private final Map<String,Map<String,Integer>> index;
 
     private PinnedVanillaRegistrySnapshot(byte[] offer,byte[] tags,List<byte[]> compact,List<byte[]> complete,
-                                         Map<String,Map<String,Integer>> index,boolean verified) {
+                                         Map<String,Map<String,Integer>> index,boolean verified,boolean pristine) {
         this.offer=offer; this.tags=tags; this.compact=List.copyOf(compact); this.complete=List.copyOf(complete);
-        this.index=Map.copyOf(index);this.verified=verified;
+        this.index=Map.copyOf(index);this.verified=verified;this.pristine=pristine;
     }
 
     public static PinnedVanillaRegistrySnapshot load(Path local) throws IOException {
@@ -100,6 +100,8 @@ public final class PinnedVanillaRegistrySnapshot {
         return Map.copyOf(result);
     }
     public boolean verifiedExport(){return verified;}
+    /** Exact pinned export, not a server overlay merely derived from it. */
+    public boolean pristineVerifiedExport(){return verified&&pristine;}
     /** Narrow typed metadata from the actual verified synchronized table.
      * The ordinary simulation also compares it with the official local
      * bundle before it admits any stock painting geometry. */
@@ -177,7 +179,7 @@ public final class PinnedVanillaRegistrySnapshot {
             }
             rebound.add(new ConfigurationPackets.RegistryTags(group.registry(), values));
         }
-        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound), small, large, indexes, verified);
+        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound), small, large, indexes, verified,false);
     }
 
     /** Overlay decoded server entries while retaining the IDs of existing entries. */
@@ -211,7 +213,7 @@ public final class PinnedVanillaRegistrySnapshot {
         for (int i = 0; i < values.size(); i++) ids.put(values.get(i).id(), i);
         indexes.put(original.id(), Map.copyOf(ids));
         }
-        return new PinnedVanillaRegistrySnapshot(offer, tags, small, large, indexes, verified);
+        return new PinnedVanillaRegistrySnapshot(offer, tags, small, large, indexes, verified,false);
     }
 
     /** Bind world tag declarations against the same IDs sent in the registry packets. */
@@ -272,7 +274,7 @@ public final class PinnedVanillaRegistrySnapshot {
         }
         if (!changed) return this;
         return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(List.copyOf(groups.values())),
-                compact, complete, index, verified);
+                compact, complete, index, verified,false);
     }
 
     private Map<String,Map<String,Integer>> index() { return index; }
@@ -330,7 +332,7 @@ public final class PinnedVanillaRegistrySnapshot {
                     throw new ProtocolException("tag refers to an out-of-range synchronized registry ID");
             }
         }
-        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes,verified);
+        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes,verified,verified);
     }
     static String sha256(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }

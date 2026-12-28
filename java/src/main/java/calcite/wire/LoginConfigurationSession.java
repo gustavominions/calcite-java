@@ -486,6 +486,15 @@ public final class LoginConfigurationSession {
     }
 
     boolean usesDirectVerifier() { return verifier != null; }
+    /** Read-only declared stock preview may only use the exact existing direct
+     * verifier/address check and original untouched vanilla registry export. */
+    public boolean matchesDeclaredStockPreview(PinnedVanillaRegistrySnapshot snapshot){
+        return verifier!=null&&verifyAddress&&snapshot!=null&&snapshot.pristineVerifiedExport()
+                &&configuration.checkedVanilla==snapshot&&configuration.supportsSameStockReload()
+                &&configuration.localPack==null&&configuration.resourcePack==null
+                &&startObserver==null&&beforeConfiguration==null&&channelObserver==null;
+    }
+
 
     /** Call once per connection, after validation of the fresh version-779 LOGIN handshake. */
     public Result run(InputStream input, OutputStream output, InetAddress peer) throws IOException {

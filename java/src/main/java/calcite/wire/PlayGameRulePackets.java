@@ -19,6 +19,8 @@ public final class PlayGameRulePackets {
     public static final int MAX_EDIT_UNITS = 64;
 
     private PlayGameRulePackets() {}
+    /** Stock supported state edits; the separate lock-setting ingress is not implied. */
+    public static boolean supportsStateEdit(int opcode){return opcode==EDIT||opcode==DIFFICULTY;}
 
     /** Stock game_rule registry order, not the alphabetical screen order of another server. */
     public enum Rule {

@@ -1,8 +1,10 @@
 package calcite.runtime;
 
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.*;
 import calcite.world.FreshStockLighting;
 import calcite.world.SavedChunkTicks;
+import calcite.world.ChunkPos;
 import calcite.world.SavedWorldStart;
 import calcite.world.StockWorldGeneration;
 import calcite.world.WorldClockBanks;
@@ -135,14 +137,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         /** Native rule_changed(advance_time) sends the complete effective bank immediately.
          * Keep rule notices in the same ordered per-realm queue as old plugin time writes:
          * an earlier pending single-clock update must not undo the new rate afterwards. */
-        boolean setGameRule(String name,int value,java.util.Collection<String> dimensions){
+        boolean setGameRule(String name,int value,java.util.Collection<String> dimensions){return setGameRule(name,value,dimensions,false);}
+        boolean setGameRule(String name,int value,java.util.Collection<String> dimensions,boolean screen){
             if(rules==null)throw new IllegalStateException("world game rules are not bound");
             boolean modified=rules.set(name,value);
-            if(modified&&name.equals("advance_time"))for(String dimension:dimensions){
+            if((modified||screen)&&name.equals("advance_time"))for(String dimension:dimensions){
                 var readings=clocks.effective(dimension).clocks().stream().map(this::clockWire).toList();
                 clockNotices.add(new ClockNotice(dimension,gameTime,readings));
             }
-            if(modified) {
+            if(modified||screen) {
                 var rule=StockGameRuleCommands.ClientRule.of(name);
                 if(rule!=null)ruleNotices.add(new StockGameRuleCommands.ClientChange(rule,value!=0));
             }
@@ -175,6 +178,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             difficulty=new calcite.wire.PlayJoinPackets.DifficultyChange(
                     hardcore?calcite.wire.PlayJoinPackets.Difficulty.HARD:wanted,difficulty.locked());
             difficultyChanged=true;return true;
+        }
+        boolean clientDifficulty(calcite.wire.PlayJoinPackets.Difficulty wanted){
+            if(difficulty.locked())return false;
+            difficulty(wanted);difficultyChanged=true;return true;
         }
         java.util.Optional<byte[]> drainDifficulty() {
             if(!difficultyChanged)return java.util.Optional.empty();
@@ -301,6 +308,201 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             workers.shutdown();
             throw failure;
         }
+    }
+
+    /**
+     * Existing FULL ticket/light/runtime publication for an explicitly bound
+     * passive declared registry. No player admissions, generation, guest edits
+     * or generic gameplay are enabled by this owner. Named physical states
+     * and the exact stock appearance coexist for the same held column.
+     */
+    public static final class DeclaredTerrain implements AutoCloseable {
+        private final Thread owner=Thread.currentThread();
+        private final ChunkPos at;
+        private final calcite.world.DeclaredBlockStorage.TicketedColumn storage;
+        private final ExecutorService workers;
+        private final TicketedStockLevel level;
+        private final SavedChunkViewSource view;
+        private boolean closed;
+        private DeclaredTerrain(calcite.world.DeclaredBlockStorage source,ChunkPos at)throws IOException{
+            this.at=Objects.requireNonNull(at);storage=source.openTicketedColumn(at);
+            workers=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-declared-full").factory());
+            try{
+                var bounds=storage.bounds();
+                level=new TicketedStockLevel(1,1,storage,
+                        ignored->{throw new IOException("declared FULL cannot request generation");},
+                        workers,bounds.hasSky(),SavedChunkTicks.stockOwner(),()->0L,bounds);
+                view=level.view();
+                if(!level.holdPregen(at))throw new IOException("declared FULL ticket already owned");
+            }catch(IOException|RuntimeException failure){workers.shutdownNow();storage.close();throw failure;}
+        }
+        private void active()throws IOException{
+            if(Thread.currentThread()!=owner||closed)throw new IOException("declared terrain owner retired or foreign");
+            storage.checkOwner();
+        }
+        /** The real existing FULL queue and light owner, not a detached packet decoder. */
+        public boolean poll()throws IOException{
+            active();level.settleBetweenTicks();level.startWork(at,true);level.settleBetweenTicks();
+            active();return level.fullResident(at);
+        }
+        private calcite.world.ChunkNbtDocument held()throws IOException{
+            active();if(!level.fullResident(at))throw new IOException("declared FULL not currently published");
+            return level.full(at).orElseThrow(()->new IOException("declared FULL disappeared")).document();
+        }
+        public int typedState(calcite.game.BlockPos pos)throws IOException{
+            return storage.typedState(held(),pos.x(),pos.y(),pos.z());
+        }
+        /** The checked shadow is consumed by the actual fixed-ID physics and light owner. */
+        public int stockPhysicsState(calcite.game.BlockPos pos)throws IOException{
+            held();if(pos.x()>>4!=at.x()||pos.z()>>4!=at.z())throw new IOException("outside declared FULL");
+            return level.block(pos).orElseThrow(()->new IOException("outside declared FULL bounds"));
+        }
+        /** Same actual packet source used by the verified stock play view.
+         * The caller has no authority to install a new connection or change its gates. */
+        public calcite.world.ChunkPacket stockPacket()throws IOException{
+            storage.verifyHeld(held());return view.ready(at).orElseThrow(()->new IOException("declared stock packet not ready"));
+        }
+        public calcite.world.DeclaredBlockStorage.Cell readCell(calcite.game.BlockPos pos)throws IOException{
+            return storage.readCell(held(),pos.x(),pos.y(),pos.z());
+        }
+        public calcite.world.DeclaredBlockStorage.Cell replace(calcite.world.DeclaredBlockStorage.Cell expected,
+                calcite.wire.NbtCodec.Tag named)throws IOException{
+            return storage.replace(held(),expected,named);
+        }
+        /**
+         * Explicit local read-only stock view of this already held column.
+         * Takes a real accepted local connection and the ordinary direct
+         * verifier's immutable CONFIG/PLAY receipts; no guest API, global
+         * player session, permission elevation or world-startup gate change.
+         * The peer receives one actual FULL batch, acknowledges it, and exits.
+         */
+        public LoginConfigurationSession.Result serveVerifiedPreview(PreparedCohortListener.Connection connection,
+                LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,java.util.UUID approved,
+                calcite.game.BlockPos feet)throws IOException{
+            Objects.requireNonNull(connection);
+            try(connection){
+                held();Objects.requireNonNull(approved);Objects.requireNonNull(feet);
+                if(!connection.declaredPreviewLoopback()||!session.matchesDeclaredStockPreview(snapshot))
+                    throw new IOException("declared preview requires exact local stock direct verification");
+                if(feet.x()>>4!=at.x()||feet.z()>>4!=at.z())
+                    throw new IOException("declared preview outside held FULL");
+                var facts=calcite.world.ChunkProperties.vanilla26_4_1();
+                if(!facts.air(stockPhysicsState(feet))||!facts.air(stockPhysicsState(
+                        new calcite.game.BlockPos(feet.x(),Math.addExact(feet.y(),1),feet.z()))))
+                    throw new IOException("declared preview requires two clear stock cells");
+                var presentation=storage.previewInfo(snapshot);
+                var dimension=presentation.realm();
+                int dimensionType=snapshot.networkId("minecraft:dimension_type",dimension.type()).orElseThrow();
+                var mode=PlayJoinPackets.GameMode.SPECTATOR;
+                var difficulty=presentation.metadata().difficulty();
+                var spawn=new PlayJoinPackets.SpawnInfo(dimensionType,dimension.name(),mode,java.util.Optional.empty(),
+                        dimension.flat(),java.util.Optional.empty(),0,dimension.seaLevel());
+                var login=new PlayJoinPackets.Login(1,difficulty.hardcore(),List.of(dimension.name()),1,1,1,
+                        false,true,false,spawn,true,false);
+                var prefix=new PlayJoinPackets.Prefix(login,new PlayJoinPackets.DifficultyChange(
+                        PlayJoinPackets.Difficulty.valueOf(difficulty.name().toUpperCase(java.util.Locale.ROOT)),difficulty.locked()),
+                        PlayJoinPackets.Abilities.of(mode),0);
+                var tab=new PlayRecipePackets.BookTab(false,false);
+                var empty=PlayRecipePackets.RegistryEntries.empty();
+                var root=new CommandTreePacket.Node(new CommandTreePacket.Root(),false,false,List.of(),java.util.OptionalInt.empty());
+                var position=new PlayJoinBootstrap.PlayerPosition(1,feet.x()+.5,feet.y(),feet.z()+.5,0,0,0,0,0,0);
+                var bootstrap=new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),empty),
+                        new PlayJoinBootstrap.EntityEvent(1,(byte)24),new CommandTreePacket.Tree(List.of(root),0),
+                        new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true),
+                        position,new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag(presentation.metadata().name()),java.util.Optional.empty()));
+                return connection.runDeclaredPreview(session,new LoginConfigurationSession.VerifiedSpawnPreparation(){
+                    private boolean used;
+                    private void verified(LoginConfigurationSession.Result result)throws IOException{
+                        storage.verifyHeld(held());
+                        if(!approved.equals(result.profile().id())||result.forwardedAddress().isPresent()
+                                ||result.clientBrand().filter(brand->!brand.equals("vanilla")).isPresent())
+                            throw new IOException("declared preview profile or stock client is not approved");
+                    }
+                    @Override protected LoginConfigurationSession.VerifiedPreparedSpawn prepareVerified(
+                            LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
+                        if(used)throw new IOException("declared preview receipt already used");
+                        used=true;verified(proof.result());
+                        return new LoginConfigurationSession.VerifiedPreparedSpawn(){
+                            private LoginConfigurationSession.VerifiedFinish finish;
+                            private boolean playing,retired;
+                            private void valid(LoginConfigurationSession.VerifiedFinish actual)throws IOException{
+                                if(retired||finish==null||finish!=actual)throw new IOException("foreign declared configuration ACK");
+                                verified(actual.result());
+                            }
+                            @Override public PlayJoinBootstrap.Bootstrap admit(LoginConfigurationSession.VerifiedFinish actual)throws IOException{
+                                if(retired||finish!=null||actual.preparation()!=proof)throw new IOException("foreign declared preparation");
+                                verified(actual.result());finish=actual;return bootstrap;
+                            }
+                            @Override public java.util.Optional<PlayPreChunkJoin> preChunkTail(LoginConfigurationSession.VerifiedFinish actual)throws IOException{
+                                valid(actual);var profile=actual.result().profile();
+                                var self=new PlayPlayerListPacket.Entry(profile.id(),profile.name(),profile.properties(),
+                                        java.util.Optional.empty(),mode,true,0,java.util.Optional.empty(),0,true);
+                                return java.util.Optional.of(new PlayPreChunkJoin(List.of(),self,presentation.border(),presentation.time(),
+                                        presentation.spawn(),List.of(),new PlayLevelInfoPackets.TickingState(20,true),0,
+                                        new PlayWorldPackets.ChunkCenter(at.x(),at.z()),List.of(),
+                                        new PlayLevelInfoPackets.Content(0,0,java.util.Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),
+                                                PlayLevelInfoPackets.Stack.empty())));
+                            }
+                            @Override public void runPlay(LoginConfigurationSession.VerifiedPlay peer)throws IOException{
+                                valid(peer.finish());if(playing)throw new IOException("declared preview already playing");playing=true;
+                                // Same live view and batch control as the ordinary stock player owner.
+                                var player=new PlayerChunkView(view,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+                                player.track(new PlayerChunkView.View(at,1),true);
+                                player.sendNext(at,true,batch->{
+                                    valid(peer.finish());
+                                    if(!batch.chunks().equals(List.of(at)))throw new IOException("declared preview escaped its exact FULL");
+                                    for(byte[] packet:batch.packets())peer.send(packet);
+                                });
+                                if(!player.sent(at))throw new IOException("declared FULL batch was not actually published");
+                                boolean teleported=false,received=false;
+                                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                                for(int n=0;n<128&&(!teleported||!received);n++){
+                                    valid(peer.finish());
+                                    long left=deadline-System.nanoTime();
+                                    if(left<=0)throw new IOException("declared preview acknowledgement timed out");
+                                    connection.declaredPreviewReadDeadline((int)Math.max(1,TimeUnit.NANOSECONDS.toMillis(left)));
+                                    byte[] body=peer.receive();if(body==null)throw new IOException("declared preview disconnected before acknowledgement");
+                                    String name=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,
+                                            new PacketReader(body).varInt());
+                                    switch(name){
+                                        case "accept_teleportation"->{
+                                            var ack=(PlayMovementPackets.TeleportAccepted)PlayMovementPackets.read(body);
+                                            if(teleported||ack.teleportId()!=position.teleportId()||ack.x()!=position.x()||ack.y()!=position.y()
+                                                    ||ack.z()!=position.z()||ack.yaw()!=position.yaw()||ack.pitch()!=position.pitch())
+                                                throw new IOException("declared preview invalid teleport acknowledgement");
+                                            teleported=true;
+                                        }
+                                        case "chunk_batch_received"->{
+                                            if(received)throw new IOException("declared preview duplicate batch acknowledgement");
+                                            player.batchReceived(body);received=true;
+                                        }
+                                        case "player_loaded","client_tick_end"->PlayMovementPackets.read(body);
+                                        default -> throw new IOException("declared preview refuses gameplay input");
+                                    }
+                                }
+                                valid(peer.finish());
+                                if(!teleported||!received)throw new IOException("declared preview acknowledgement budget exceeded");
+                            }
+                            @Override public void close(){retired=true;}
+                        };
+                    }
+                });
+            }
+        }
+        @Override public void close()throws IOException{
+            if(Thread.currentThread()!=owner)throw new IOException("foreign declared terrain owner");
+            if(closed)return;closed=true;
+            try{view.close();level.unholdPregen(at);level.close();}
+            finally{
+                workers.shutdownNow();
+                try{if(!workers.awaitTermination(10,TimeUnit.SECONDS))throw new IOException("declared FULL worker did not retire");}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("declared FULL worker retirement interrupted",interrupted);}
+                finally{if(workers.isTerminated())storage.close();}
+            }
+        }
+    }
+    public static DeclaredTerrain openDeclaredTerrain(calcite.world.DeclaredBlockStorage storage,ChunkPos at)throws IOException{
+        return new DeclaredTerrain(Objects.requireNonNull(storage),at);
     }
 
     /**
@@ -810,6 +1012,50 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
             }
             public long seed(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.generator().seed();}
+            /** Explicit local console read only. The already-authorized
+             * exclusive runtime handle is the source; never construct a
+             * player, grant guest permissions, or publish a new realm. */
+            public record LocalQuery(java.util.OptionalInt result,byte[] packet){
+                public LocalQuery{packet=packet.clone();}
+                @Override public byte[] packet(){return packet.clone();}
+            }
+            public LocalQuery query(String command)throws IOException{
+                requireLocalQuery();
+                if(!java.util.Set.of("seed","difficulty","time query time","time query gametime").contains(command))
+                    throw new IOException("private runtime supports native read-only world queries only");
+                String dimension=lease.generator().dimension(),type=lease.generator().dimensionType();
+                long ownSeed=world.generationSeed(dimension).orElseThrow(()->new IOException("private generation seed absent"));
+                var difficulty=world.difficulty(dimension).orElseThrow().difficulty();
+                String difficultyName=difficulty.name().toLowerCase(java.util.Locale.ROOT);
+                var clockName=save.stockDefaultClock(type);
+                var clock=clockName.flatMap(name->world.timeline.clocks.effective(dimension).clocks().stream().filter(c->c.name().equals(name)).findFirst());
+                var rootWorld=new StockPlayerCommands.World(save.commandSeed(),difficultyName);
+                // Native QueryGameTime is the server's shared age; only
+                // QueryTime reads the exact local clock override.
+                long gameAge=timeline.gameTime;
+                var bytes=StockPlayerCommands.execute(command,List.of(),1,true,4,rootWorld,gameAge,
+                        command.startsWith("time query")&&clock.isEmpty()?type:dimension,clock,world).orElseThrow(()->new IOException("native private query declined"));
+                if(bytes.size()!=1)throw new IOException("native private query reply differs");
+                java.util.OptionalInt result=switch(command){
+                    case "seed"->java.util.OptionalInt.of((int)ownSeed);
+                    case "difficulty"->java.util.OptionalInt.of(difficulty.ordinal());
+                    case "time query time"->clock.isEmpty()?java.util.OptionalInt.empty():java.util.OptionalInt.of((int)(clock.orElseThrow().totalTicks()%Integer.MAX_VALUE));
+                    case "time query gametime"->clock.isEmpty()?java.util.OptionalInt.empty():java.util.OptionalInt.of((int)(gameAge%Integer.MAX_VALUE));
+                    default->throw new IOException("private runtime query unsupported");
+                };
+                return new LocalQuery(result,bytes.getFirst());
+            }
+            /** Actual held own-seed Overworld center classification; not a
+             * spawn request, player-admission path or claim of mob eligibility. */
+            public boolean slimeChunk()throws IOException{
+                requireLocalQuery();
+                if(!lease.overworldPregen())throw new IOException("private slime classification requires paused stock Overworld");
+                return lease.generator().slimeChunk(lease.center());
+            }
+            private void requireLocalQuery()throws IOException{
+                check();if(ended||!ready()||!save.ownsManagedRuntime(lease))throw new IOException("private managed query owner unavailable");
+                lease.verifyQuery();
+            }
             @Override public void close()throws IOException{
                 // MultiDimension.close revokes the public owner first; this
                 // exact internal teardown still owns the generation worker.
@@ -831,7 +1077,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             String name=lease.generator().dimension();
             if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
                 throw new IOException("managed runtime requires private unoccupied dimension");
-            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
+            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(lease),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
             TicketedStockWorld child=null;
             try{
                 var privateTimeline=lease.residentMode()?new Timeline(save.stockClockStart()):timeline;
@@ -856,11 +1102,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         /** This exact local no-player PREGEN owner cannot mutate scheduled
          * gameplay or invent resident rows. Any such work is an actual error. */
-        public static TicketedStockSimulation.Hooks headlessHooks(){
+        public static TicketedStockSimulation.Hooks headlessHooks(){return headlessHooks(null);}
+        private static TicketedStockSimulation.Hooks headlessHooks(calcite.world.ManagedRuntimeLease lease){
             return new TicketedStockSimulation.Hooks(){
                 public void block(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed block simulation refused");}
                 public void fluid(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed fluid simulation refused");}
                 public void save(calcite.game.BlockPos.ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException{
+                    if(lease!=null&&lease.overworldPregen()){lease.verifyPausedQueues(chunk,queues);return;}
                     if(!queues.blocks().isEmpty()||!queues.fluids().isEmpty())throw new IOException("headless managed owner refuses gameplay queues");
                 }
                 public void unavailable(calcite.world.ChunkPos chunk,IOException failure){throw new java.io.UncheckedIOException(failure);}
@@ -905,6 +1153,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public calcite.world.StockGameRules stockGameRules(){check();return java.util.Objects.requireNonNull(timeline.rules);}
         @Override public boolean setGameRule(String name,int value){
             check();return timeline.setGameRule(name,value,dimensions.keySet());
+        }
+        @Override public boolean setClientGameRule(String name,int value){
+            check();return timeline.setGameRule(name,value,dimensions.keySet(),true);
+        }
+        @Override public boolean changeClientDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){
+            check();return timeline.clientDifficulty(value);
         }
         @Override public List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){
             check();return timeline.drainClientRuleUpdates();

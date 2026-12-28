@@ -64,7 +64,7 @@ public final class StockPlayerTargetSuggestions {
         if(!(text.startsWith("gamemode ")||text.startsWith("give ")||text.startsWith("clear ")||text.startsWith("recipe ")||
                 text.startsWith("loot ")||text.startsWith("item ")||text.startsWith("execute ")||
                 text.startsWith("team ")||text.startsWith("scoreboard ")||text.startsWith("particle ")||
-                text.startsWith("dialog ")||text.startsWith("waypoint ")))return Optional.empty();
+                text.startsWith("dialog ")||text.startsWith("waypoint ")||text.startsWith("playsound ")||text.startsWith("stopsound ")))return Optional.empty();
 
         CommandParser.CompletionCursor cursor;
         try{cursor=CommandParser.completionCursor(command,permission,name->StockGiveArguments.completionSnapshotNames(name));}
@@ -74,9 +74,10 @@ public final class StockPlayerTargetSuggestions {
         var tail=path.subList(offset,path.size());
         boolean target=switch(cursor.parent()){
             case 1403 -> tail.equals(List.of(1402,1403));
-            case 1642,378 -> tail.equals(List.of(cursor.parent()));
+            case 1642,378,2167 -> tail.equals(List.of(cursor.parent()));
             case 2026,2030 -> tail.equals(List.of(2025,cursor.parent()));
             case 1852 -> tail.equals(List.of(1765,1852));
+            case 1767 -> tail.equals(List.of(1765,1766,1767));
             case 1650 -> tail.equals(List.of(1648,1649,1650));
             case 1681 -> tail.equals(List.of(1648,1680,1681));
             case 1712 -> tail.equals(List.of(1648,1711,1712));
@@ -96,6 +97,8 @@ public final class StockPlayerTargetSuggestions {
             case 1313,1316 -> tail.equals(List.of(1312,cursor.parent()));
             case 2390 -> tail.equals(List.of(2388,2390));
             case 1905,1907 -> tail.equals(List.of(1899,1900,1901,1902,1903,1904,cursor.parent()));
+            case 1931,1937,1943,1949,1955,1961,1967,1973,1979,1985,1991 ->
+                    tail.equals(List.of(1929,1930,cursor.parent()));
             default -> false;
         };
         if(!target)return Optional.empty();

@@ -68,8 +68,14 @@ public final class StockSlotSuggestionsTest {
         for(int level:List.of(0,1,5))for(var row:ROWS)
             eq(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,row.prefix()+row.typed()),level).isEmpty(),true);
         for(String input:List.of("/execute if items block 1 2 3 ","/execute if slots entity @s ",
-                "/loot replace entity @s ","/say item replace entity @s ","/item replace entity @s hotbar.0 "))
+                "/say item replace entity @s ","/item replace entity @s hotbar.0 "))
             eq(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2).isEmpty(),true);
+        // Original native #1808 test: ItemSlot accepts only one slot.
+        var entity=StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(81,"/loot replace entity @s weapon"),2).orElseThrow();
+        eq(entity.start(),24);eq(entity.length(),6);eq(entity.suggestions(),List.of("weapon.mainhand","weapon.offhand"));
+        var all=StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(82,"/loot replace entity @s "),2).orElseThrow();
+        eq(all.suggestions().size(),156);eq(all.suggestions(),CommandSlotArgument.singleNames());
+        eq(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(83,"/loot replace entity @s weapon.*"),2).orElseThrow().suggestions(),List.of());
         String actual=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(trace.toString().getBytes(StandardCharsets.US_ASCII)));
         if(args.length==1&&args[0].equals("--witness"))System.out.print(trace);
         eq(actual,HASH);

@@ -23,8 +23,16 @@ public final class StockLootTableSuggestions {
         catch(CommandParser.UnsupportedArgument unsupported){return Optional.empty();}
         var path=cursor.path();int offset=0;
         while(offset<path.size()&&StockCommandTree.supportedExecuteNode(path.get(offset)))offset++;
-        if(cursor.parent()!=1860||!path.subList(offset,path.size()).equals(List.of(1765,1852,1853,1860)))
-            return Optional.empty();
+        var tail=path.subList(offset,path.size());
+        boolean selected=switch(cursor.parent()){
+            case 1860 -> tail.equals(List.of(1765,1852,1853,1860));
+            case 1776 -> tail.equals(List.of(1765,1766,1767,1768,1769,1776));
+            case 1792 -> tail.equals(List.of(1765,1766,1767,1768,1769,1785,1792));
+            case 1810 -> tail.equals(List.of(1765,1766,1801,1802,1803,1810));
+            case 1826 -> tail.equals(List.of(1765,1766,1801,1802,1803,1819,1826));
+            default -> false;
+        };
+        if(!selected)return Optional.empty();
         int start=cursor.start();String typed=command.substring(start);
         // Named resource alternatives only. The actual existing inline
         // table parser is not a resource-name suggestion visitor.

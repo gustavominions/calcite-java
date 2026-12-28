@@ -115,6 +115,20 @@ final class CommandItemPredicateArgument {
         }
     }
 
+    /** Detached native syntax/codec validation for completion only. This
+     * cannot evaluate an item, change a gate, or grant a live codec. */
+    static boolean completionValue(String name,Tag value,boolean predicate,CommandGrammar grammar,
+            Function<String,Set<String>> names){
+        var reader=new CommandReader("",0);
+        try {
+            if(name.equals(COUNT))return bounds(value)==null;
+            if(!predicate){CommandItemArgument.validate(reader,name,value,0,grammar,names);return true;}
+            if(grammar.registries.get("minecraft:data_component_predicate_type").contains(name))
+                return new CommandPredicateCodecs(grammar,names).error(name,value)==null;
+            return true; // Native Unit.CODEC for a registered non-predicate component.
+        }catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid){return false;}
+    }
+
     private String type(boolean predicate) {
         space();
         int start=r.at;

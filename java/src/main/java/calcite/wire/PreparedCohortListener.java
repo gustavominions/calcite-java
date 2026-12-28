@@ -170,9 +170,23 @@ public final class PreparedCohortListener implements AutoCloseable {
 
     public final class Connection implements AutoCloseable {
         private final Socket socket;
-        private boolean used,loginAdmitted;
+        private boolean used,loginAdmitted,declaredPreview;
         private volatile MinecraftProtocol.HandshakeInfo handshakeInfo;
         public InetSocketAddress peerAddress(){return (InetSocketAddress) socket.getRemoteSocketAddress();}
+        /** No new listener, remote binding or transfer protocol for declared
+         * read-only presentation. The existing run() and verifier still own admission. */
+        public boolean declaredPreviewLoopback(){
+            return loopbackOnly&&!acceptsTransfers&&listener.getInetAddress().isLoopbackAddress()
+                    &&socket.getInetAddress().isLoopbackAddress();
+        }
+        /** Owner-thread finite read cut after the existing Play transport has
+         * started. Only narrows the already admitted local socket's deadline. */
+        public void declaredPreviewReadDeadline(int millis)throws IOException{
+            if(!declaredPreview||!declaredPreviewLoopback()||!used||!loginAdmitted||millis<1||millis>5000)
+                throw new IOException("declared preview read deadline outside admitted local owner");
+            socket.setSoTimeout(millis);
+        }
+
         public Optional<MinecraftProtocol.HandshakeInfo> handshakeInfo(){return Optional.ofNullable(handshakeInfo);}
         private long pendingKey;
         private Connection(Socket socket,long key){this.socket=socket;this.pendingKey=key;}
@@ -181,6 +195,18 @@ public final class PreparedCohortListener implements AutoCloseable {
                 pending.release(pendingKey);
                 pendingKey=PendingConnectionLimit.EXEMPT;
             }
+        }
+
+        /** Activate the finite read cut only for this explicit local preview.
+         * Admission remains the ordinary run() path, not a second login route. */
+        public LoginConfigurationSession.Result runDeclaredPreview(LoginConfigurationSession session,
+                LoginConfigurationSession.VerifiedSpawnPreparation preparation)throws IOException{
+            synchronized(this){
+                if(used||declaredPreview||!declaredPreviewLoopback())throw new IOException("invalid declared preview transport");
+                declaredPreview=true;
+            }
+            try{return run(session,preparation);}
+            finally{synchronized(this){declaredPreview=false;}}
         }
 
         /** Returns null for a status-only connection, which never enters login. */

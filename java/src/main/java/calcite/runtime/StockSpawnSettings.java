@@ -146,6 +146,23 @@ public final class StockSpawnSettings {
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
         return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights,explicitGenerationProbability);
     }
+    /** Exact negative source branch: the stock NoiseBasedChunkGenerator
+     * uses the top corner biome and the decoration stream. No geometry,
+     * constructors or regional mob draw exist before an accepted pack.
+     * Unknown/non-default chance and every positive first draw are refused;
+     * this is not a substitute for the live positive farm owner. */
+    public boolean provesNoInitialFarm(long seed,calcite.world.ChunkPos at,calcite.world.WorldChunk world){
+        String biome=((calcite.wire.NbtCodec.StringTag)calcite.world.VanillaWorldRegistries.v26_4_1().biomes()
+                .encode(world.biome(0,world.maxYExclusive()-1,0))).value();
+        if(!defaultGenerationProbability("minecraft:overworld",biome))return false;
+        if(entries(biome,"creature").isEmpty())return true;
+        return zeroInitialFarmRoll(seed,at);
+    }
+    public static boolean zeroInitialFarmRoll(long seed,calcite.world.ChunkPos at){
+        var selection=calcite.world.WorldgenRandom.legacy(0);
+        selection.setDecorationSeed(seed,at.x()*16,at.z()*16);
+        return selection.nextFloat()>=.1f;
+    }
     boolean defaultGenerationProbability(String dimensionType,String biome){
         return dimensionLights.containsKey(dimensionType)&&biomes.containsKey(biome)
                 &&!explicitGenerationProbability.contains("dimension:"+dimensionType)&&!explicitGenerationProbability.contains(biome);

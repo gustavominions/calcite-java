@@ -134,12 +134,20 @@ public final class StockCommandTree {
         addExecute(nodes,children);
         addSelected(nodes,children,1405,id->true);
         addSelected(nodes,children,1899,id->true);
+        addSelected(nodes,children,1929,id->id>=1930&&id<=1996);
+        addSelected(nodes,children,2167,id->id>=2168&&id<=2192);
         addOperatorRandom(nodes,children);
         // Stock player icon modifications only: no unsupported list executor.
         addSelected(nodes,children,2388,id->id>=2390&&id<=2400);
         var recipe=java.util.Set.of(2026,2027,2028,2029,2030,2031,2032,2033);
         addSelected(nodes,children,2025,recipe::contains);
-        var loot=java.util.Set.of(1852,1853,1860,1861,1864,1865,1866,1867,1868);
+        // Existing loot replace entity/block and give owners; omit fish/kill
+        // whose live source handlers are not available.
+        var loot=java.util.Set.of(1766,1767,1768,1769,1776,1777,1780,1781,1782,1783,1784,
+                1785,1792,1793,1796,1797,1798,1799,1800,
+                1801,1802,1803,1810,1811,1814,1815,1816,1817,1818,
+                1819,1826,1827,1830,1831,1832,1833,1834,
+                1852,1853,1860,1861,1864,1865,1866,1867,1868);
         addSelected(nodes,children,1765,loot::contains);
         // Native item command subtree: plain player slots and loaded stock block inventory routes.
         addSelected(nodes,children,1648,id->id>=1649&&id<=1750);
@@ -169,6 +177,8 @@ public final class StockCommandTree {
         for(int child:spec.children())if(allowed.test(child))
             children.add(appendSelected(nodes,child,allowed,false));
         var kind=projectedKind(spec);
+        if((original==1930||original>=2170&&original<=2192&&original%2==0)&&kind instanceof CommandTreePacket.Argument a)
+            kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),Optional.of(new CommandTreePacket.Suggestion(1,List.of())));
         // Pinned native custom ask_server flags on scoreboard holder and
         // enable-objective arguments. Keep the ordinary generic objective
         // and criteria argument parsers' absence of an explicit override.
@@ -228,6 +238,7 @@ public final class StockCommandTree {
             case "int_range" -> 23;
             case "integer" -> 24;
             case "item_predicate" -> 25;
+            case "item_slot" -> 26;
             case "item_stack" -> 28;
             case "loot_modifier" -> 30;
             case "loot_predicate" -> 31; // named selected lens only at the execution owner

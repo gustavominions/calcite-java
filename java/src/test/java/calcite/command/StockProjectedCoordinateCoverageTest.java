@@ -26,7 +26,7 @@ public final class StockProjectedCoordinateCoverageTest {
                 case 5,60->"1 2";
                 case 12->"@s";
                 case 40->"minecraft:flame";
-                case 50->"container.0";
+                case 26,50->"container.0";
                 default->"0";
             });
         }
@@ -52,7 +52,7 @@ public final class StockProjectedCoordinateCoverageTest {
     public static void main(String[] args)throws Exception{
         if(!coordinatePaths(0).isEmpty()||!coordinatePaths(1).isEmpty())throw new AssertionError("ordinary tree coordinates");
         var paths=coordinatePaths(2);
-        if(paths.size()!=16||!paths.equals(coordinatePaths(3))||!paths.equals(coordinatePaths(4)))
+        if(paths.size()!=32||!paths.equals(coordinatePaths(3))||!paths.equals(coordinatePaths(4)))
             throw new AssertionError("projected coordinate inventory "+paths);
         for(var p:paths){
             if(p.parser!=1&&p.parser!=61)throw new AssertionError("new projected coordinate parser needs explicit fixture");
@@ -80,10 +80,10 @@ public final class StockProjectedCoordinateCoverageTest {
         var selector="/loot give @a[name=\"😀 mine\"] mine ";
         reply(selector+"1 2",selector.length(),2,"1 2 ~");
         for(var s:List.of("/loot give @s loot minecraft:stone ","/loot spawn 1 2","/loot insert 1 2",
-                "/loot replace block 1 2","/loot give @s fish minecraft:gameplay/fishing 1 2",
+                "/loot give @s fish minecraft:gameplay/fishing 1 2",
                 "/loot give @s mine 1 2 3 minecraft:diamond_pickaxe","/execute facing 1 2 3 run loot give @s mine 1",
                 "/execute positioned over world_surface run loot give @s mine 1",
                 "/say loot give @s mine 1","/forceload add 1","/worldborder center 1"))no(s,2);
-        System.out.println("16 actual projected coordinate nodes, all operator levels, direct and redirected, 288 exact wire range/choice responses; native loot-mine UTF16 and permission/unsupported controls");
+        System.out.println("32 actual projected coordinate nodes, all operator levels, direct and redirected, 576 exact wire range/choice responses; native loot-mine UTF16 and permission/unsupported controls");
     }
 }

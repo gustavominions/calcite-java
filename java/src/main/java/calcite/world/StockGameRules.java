@@ -120,6 +120,11 @@ public final class StockGameRules {
     public Integer parse(String name, String text) {
         return known(name) ? RULES.get(name).parse(text) : null;
     }
+    /** Native screen parses before checking whether the stock feature enables the rule. */
+    public static Integer parseScreen(String name,String text){
+        var rule=RULES.get(name);return rule==null?null:rule.parse(text);
+    }
+    public static String showScreen(String name,int value){return RULES.get(name).show(value);}
     /** Returns false for an unchanged value; all writers are serialized. */
     public synchronized boolean set(String name, int value) {
         if (!known(name)) throw new IllegalArgumentException("unknown or disabled game rule: " + name);

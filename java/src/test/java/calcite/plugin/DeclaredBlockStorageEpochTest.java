@@ -1,6 +1,11 @@
 package calcite.plugin;
 
 import calcite.world.*;
+import calcite.runtime.TicketedStockWorld;
+import calcite.game.BlockPos;
+import calcite.wire.*;
+import java.net.*;
+import java.util.concurrent.*;
 import calcite.wire.NbtCodec.*;
 import java.nio.file.*;
 import java.time.Duration;
@@ -84,6 +89,66 @@ public final class DeclaredBlockStorageEpochTest {
                         eq(except(persisted.section(4).orElseThrow().tag(),"block_states"),except(original.section(4).orElseThrow().tag(),"block_states"));
                         eq(persisted.section(5).orElseThrow().tag(),original.section(5).orElseThrow().tag());
                         check(Arrays.equals(neighbor,raw(region,NEIGHBOR)),"neighbor untouched");
+                        // The real PREGEN/FULL publication owner receives only the
+                        // frozen passive stock representation. Its typed local
+                        // receipt is still the named physical Anvil state.
+                        var block=new BlockPos(X,Y,Z);
+                        var stock=VanillaWorldRegistries.v26_4_1().blockStates();
+                        int stone=stock.decode(new StringTag("minecraft:stone"));
+                        var expectedPacket=SavedChunkFeed.decodeStock(original,new SavedChunkFeed.Dimension(-64,24,true)).packet().encode();
+                        try(var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER)){
+                            refuses(()->storage.replace(changed,named),"physical edit while actual ticket attached");
+                            refuses(()->TicketedStockWorld.openDeclaredTerrain(storage,NEIGHBOR),"second live owner");
+                            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+                            while(!live.poll()){
+                                if(System.nanoTime()>deadline)throw new AssertionError("declared actual FULL not published");
+                                Thread.sleep(1);
+                            }
+                            eq(live.typedState(block),base);eq(live.stockPhysicsState(block),stone);
+                            eq(live.typedState(new BlockPos(2,Y,2)),stock.decode(new StringTag("minecraft:dirt")));
+                            check(Arrays.equals(expectedPacket,live.stockPacket().encode()),"actual FULL packet differs from vanilla stone");
+                            var snapshot=PinnedVanillaRegistrySnapshot.load(Path.of(assets).resolve("registry-wire-779.bin"));
+                            var config=LoginConfigurationSession.Configuration.fromPinnedVanilla(snapshot,"declared preview");
+                            var changedSnapshot=snapshot.withRegistryEntries(Map.of("minecraft:dimension_type",
+                                    Map.of("test:foreign",new CompoundTag(Map.of()))));
+                            check(!changedSnapshot.pristineVerifiedExport(),"registry overlay accepted as pristine");
+                            var approved=new LoginPackets.Profile(new UUID(1743,51),"Alex",List.of());
+                            var foreign=new LoginPackets.Profile(new UUID(1743,52),"Steve",List.of());
+                            var sessionId=new UUID(1743,53);var calls=new java.util.concurrent.atomic.AtomicInteger();
+                            var verified=new LoginConfigurationSession((name,hash,address)->{
+                                check(address.isLoopbackAddress()&&!hash.isEmpty(),"existing direct verifier/address boundary");
+                                calls.incrementAndGet();
+                                return Optional.of(name.equals(approved.name())?approved:foreign);
+                            },config,sessionId,32,true);
+                            try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                                var refused=DeclaredPreviewClient.start(listener,foreign,approved.id(),sessionId,false);
+                                var connection=listener.accept();
+                                refuses(()->live.serveVerifiedPreview(connection,verified,snapshot,approved.id(),new BlockPos(1,80,1)),
+                                        "foreign authenticated profile claiming local approved UUID");
+                                refused.get(8,TimeUnit.SECONDS);
+                                var client=DeclaredPreviewClient.start(listener,approved,foreign.id(),sessionId,true);
+                                var accepted=live.serveVerifiedPreview(listener.accept(),verified,snapshot,approved.id(),new BlockPos(1,80,1));
+                                eq(accepted.profile(),approved);
+                                check(Arrays.equals(expectedPacket,client.get(8,TimeUnit.SECONDS)),"verified TCP FULL differs from stock");
+                                eq(calls.get(),2);
+                            }
+                            check(Arrays.equals(neighbor,raw(region,NEIGHBOR)),"verified preview modified neighbor");
+                            check(Arrays.equals(persisted.bytes(),raw(region,CENTER)),"verified preview modified named physical terrain");
+
+                            var oldTyped=live.readCell(block);var slateState=generation.facts().registry().names().encode(base+3);
+                            var onTicket=live.replace(oldTyped,slateState);
+                            eq(live.typedState(block),base+3);eq(live.stockPhysicsState(block),stone);
+                            eq(ChunkNbtDocument.read(raw(region,CENTER)).section(4).orElseThrow()
+                                    .palette(RuntimePalette.Kind.BLOCK_STATES,generation.facts().registry().names()).orElseThrow().get(X,Y&15,Z),base+3);
+                            check(Arrays.equals(expectedPacket,live.stockPacket().encode()),"passive replacement changed published packet");
+                            refuses(()->live.replace(oldTyped,slateState),"stale live typed receipt");
+                            refuses(()->live.replace(onTicket,new StringTag("minecraft:dirt")),"incompatible live replacement");
+                            var restored=live.replace(onTicket,named);
+                            digest=restored.physicalSha256();priorLeaseCell=restored;
+                            eq(live.typedState(block),base);
+                            check(Arrays.equals(expectedPacket,live.stockPacket().encode()),"restored named state changed stock packet");
+                        }
+                        check(Arrays.equals(neighbor,raw(region,NEIGHBOR)),"ticketed owner rewrote neighbor");
                     }
                 }
             }
@@ -95,11 +160,34 @@ public final class DeclaredBlockStorageEpochTest {
                 var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
                 try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch())){
                     var cold=storage.readCell(X,Y,Z);eq(cold.state(),named);eq(cold.physicalSha256(),digest);
-                    refuses(()->storage.replace(priorLeaseCell,new StringTag("minecraft:stone")),"foreign retired physical receipt");
+                    var retiredCell=priorLeaseCell;refuses(()->storage.replace(retiredCell,new StringTag("minecraft:stone")),"foreign retired physical receipt");
                     check(Arrays.equals(after,raw(region,CENTER)),"cold reopen did not rewrite NBT");
                     var decoded=SavedChunkFeed.readStored(region,new SavedChunkFeed.Dimension(-64,24,true),CENTER,snapshot.facts().registry()).orElseThrow();
                     eq(decoded.world().block(X,Y,Z),base);
-                    runtime.revoke("alpha",CalciteV1Catalog.CAPABILITIES.get("registries"));
+                    try(var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER)){
+                        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+                        while(!live.poll()){
+                            if(System.nanoTime()>deadline)throw new AssertionError("cold declared FULL not published");
+                            Thread.sleep(1);
+                        }
+                        eq(live.typedState(new BlockPos(X,Y,Z)),base);
+                        var pristine=PinnedVanillaRegistrySnapshot.load(Path.of(assets).resolve("registry-wire-779.bin"));
+                        var signed=new LoginPackets.Profile(new UUID(1743,54),"Alex",List.of());
+                        var sessionId=new UUID(1743,55);
+                        var verifier=new LoginConfigurationSession((name,hash,address)->{
+                            runtime.revoke("alpha",CalciteV1Catalog.CAPABILITIES.get("registries"));
+                            return Optional.of(signed);
+                        },LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared preview"),sessionId,32,true);
+                        try(var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                            var client=DeclaredPreviewClient.start(listener,signed,signed.id(),sessionId,false);
+                            refuses(()->live.serveVerifiedPreview(listener.accept(),verifier,pristine,signed.id(),new BlockPos(1,80,1)),
+                                    "descriptor revoked by owner during actual authentication");
+                            client.get(8,TimeUnit.SECONDS);
+                        }
+                        refuses(live::stockPacket,"revoked actual ticket packet");
+                        refuses(()->live.typedState(new BlockPos(X,Y,Z)),"revoked actual ticket typed state");
+                        refuses(()->live.replace(cold,new StringTag("minecraft:stone")),"revoked actual ticket mutation");
+                    }
                     refuses(()->storage.replace(cold,new StringTag("minecraft:stone")),"revoked epoch mutation");
                     check(Arrays.equals(after,raw(region,CENTER)),"revoked epoch changed terrain");
                 }
@@ -119,7 +207,7 @@ public final class DeclaredBlockStorageEpochTest {
                 try(var saved=SavedWorldStart.open(world)){refuses(()->saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch()),"nonpassive modded descriptor");}
             }
             check(Arrays.equals(after,raw(region,CENTER))&&Arrays.equals(neighbor,raw(region,NEIGHBOR)),"refusals changed saved terrain");
-            System.out.println("actual exclusive SavedWorldStart declared epoch: frozen host lease, passive named state physical FULL CAS/force, unchanged light/heightmaps/neighbors, exact cold NBT/inline digest, stale/foreign/changed/revoked/nonpassive and ordinary startup refusals");
+            System.out.println("actual exclusive SavedWorldStart declared epoch + actual ticketed FULL stock projection, verified loopback TCP and passive replacement: frozen host lease, passive named state physical FULL CAS/force, unchanged light/heightmaps/neighbors, exact cold NBT/inline digest, stale/foreign/changed/revoked/nonpassive and ordinary startup refusals");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

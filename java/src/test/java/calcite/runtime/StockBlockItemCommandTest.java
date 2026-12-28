@@ -50,6 +50,16 @@ public final class StockBlockItemCommandTest {
             assert player.id().equals(id);return stock.modifyCommandSlot(slot,modifier,sent::add);}
         public int replaceCommandCopies(UUID id,int[] slots,List<PlayerInventory.PickedStack<Stack>> copies)throws IOException{
             assert player.id().equals(id);return stock.replaceCommandCopies(slots,copies,sent::add);}
+        @Override public int replaceLoot(List<UUID> targets,int start,int count,List<Stack> drops)throws IOException{
+            assert targets.equals(List.of(player.id()));int changed=0;
+            for(int i=0;i<count;i++){
+                int slot=start+i;
+                if(!(slot>=0&&slot<36||slot>=98&&slot<=103))continue;
+                stock.inventory().setSlot(slot,stock.selected(),i<drops.size()?drops.get(i):null);changed++;
+            }
+            if(changed>0)stock.broadcastCommandInventory(sent::add);
+            return changed;
+        }
     }
     private static final class Fixture {
         final PreparedCohortService.TicketedWorld owner;final Players players;
@@ -119,6 +129,26 @@ public final class StockBlockItemCommandTest {
         var suggestion=calcite.command.StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(47,text),2).orElseThrow();
         if(!suggestion.suggestions().contains(choice))throw new AssertionError("missing projected component choice "+choice);
         return text.substring(0,suggestion.start())+choice+text.substring(suggestion.start()+suggestion.length());
+    }
+    private static void lootSlotOwner(Fixture f)throws Exception{
+        String entity="/loot replace entity @s weapon";
+        String selected=completeItem(entity,"weapon.mainhand").substring(1)+" 1 mine 3 -60 2 minecraft:diamond_pickaxe";
+        String block=completeItem("/loot replace block 2 -60 2 container.","container.1").substring(1)+" 1 mine 3 -60 2 minecraft:diamond_pickaxe";
+        var old=f.live.blockEntity(CHEST).orElseThrow();
+        var hand=f.players.stock.held();
+        assert f.execute(selected,1,true).isEmpty()&&f.execute(block,1,true).isEmpty();
+        assert f.live.blockEntity(CHEST).orElseThrow().equals(old)&&java.util.Objects.equals(f.players.stock.held(),hand);
+        reply(f.execute(selected),"commands.drop.success.single_with_table");
+        assert f.players.stock.held().equals(item("cobblestone",1));
+        reply(f.execute(block),"commands.drop.success.single_with_table");
+        assert f.store(CHEST).slot(1).equals(item("cobblestone",1));
+        // Restore the fixture's prior slots using the existing owner after the
+        // completed replacement was physically verified.
+        f.players.stock.inventory().setSlot(98,f.players.stock.selected(),hand);
+        f.players.stock.broadcastCommandInventory(ignored->{});
+        f.players.sent.clear();
+        f.execute("item replace block 2 -60 2 container.1 with air");
+        assert f.store(CHEST).slot(1)==null;
     }
     private static void commandTargets(Fixture f)throws Exception{
         // Native CAL-1748: two separate region parts changed in place, no setblock.
@@ -466,6 +496,13 @@ public final class StockBlockItemCommandTest {
     }
     private static void tree()throws Exception{
         var tree=CommandTreePacket.read(CommandTreePacket.write(StockCommandTree.player(2)));
+        var loot=child(tree,tree.nodes().get(tree.root()),"loot");
+        var replace=child(tree,loot,"replace");
+        for(String target:List.of("entity","block")){
+            var argument=tree.nodes().get(child(tree,replace,target).children().getFirst());
+            var slot=tree.nodes().get(argument.children().getFirst());
+            assert slot.kind() instanceof CommandTreePacket.Argument a&&a.parser()==26;
+        }
         var item=child(tree,tree.nodes().get(tree.root()),"item");
         for(String operation:List.of("replace","fill","override","modify")){
             var block=child(tree,child(tree,item,operation),"block");
@@ -501,7 +538,7 @@ public final class StockBlockItemCommandTest {
                     owner.bindEntityIds(new AtomicInteger()::incrementAndGet);var level=owner.level(WORLD);
                     try(var holdA=level.holdSpawn(A);var holdB=level.holdSpawn(B)){
                         load(level,A);load(level,B);var fixture=new Fixture(owner);
-                        commandTargets(fixture);provider(fixture);guards(fixture);namedModifiers(fixture,pack);
+                        lootSlotOwner(fixture);commandTargets(fixture);provider(fixture);guards(fixture);namedModifiers(fixture,pack);
                         String patchCommand=completeItem(completeItem("/item replace block 2 -60 2 container.14 with diamond[max_st","minecraft:max_stack_size=")+"5","]").substring(1)+" 3";
                         reply(fixture.execute(patchCommand),WITH,1,2,-60,2);
                         var patched=fixture.store(CHEST).slot(14);

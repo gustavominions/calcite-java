@@ -11,16 +11,18 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** The bounded private live managed Anvil terrain owner. One exact stock End
- * center, no foreign stores, sidecars, guest/player capability or mutable
- * gameplay. Its separate named rescue journal is bound to the descriptor
- * and center before recovery. The actual root session lease owns both. */
+/** Bounded private managed Anvil owners: stock End resident/PREGEN and
+ * actual paused stock noise Overworld with a proven empty initial farm.
+ * No foreign stores, generated entity/POI sidecars, guest/player capability
+ * or mutable terrain gameplay. The named rescue journal is bound to the
+ * exact descriptor and owned centers before recovery. */
 public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,AutoCloseable {
     private final Path root,folder,region,journal,receipt;
     private final FileLock lock;
     private final String name;
     private final CompoundTag descriptor;
     private final StockWorldGeneration generator;
+    private final calcite.runtime.StockSpawnSettings emptyFarm;
     private final ChunkPos center;
     private final Set<ChunkPos> allowed,centers;
     private final ManagedOrdinaryLedger ordinaryLedger;
@@ -104,17 +106,32 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             return null;
         }
     }
-    private static ChunkNbtDocument full(byte[] bytes,ChunkPos center,SavedChunkFeed.Dimension bounds,SavedChunkTicks ticks)throws IOException{
+    private static ChunkNbtDocument full(byte[] bytes,ChunkPos center,SavedChunkFeed.Dimension bounds,SavedChunkTicks ticks,calcite.runtime.StockSpawnSettings emptyFarm,long seed)throws IOException{
         var doc=ChunkNbtDocument.read(bytes);
         var fields=doc.tag().children();
         if(!doc.position().equals(center)||!new StringTag("minecraft:full").equals(fields.get("status"))||
                 !new IntTag(calcite.wire.MinecraftProtocol.DATA_VERSION).equals(fields.get("DataVersion"))||
                 !new ByteTag((byte)1).equals(fields.get("isLightOn"))||
-                fields.get("block_entities")!=null&&!(fields.get("block_entities") instanceof ListTag list&&list.elements().isEmpty()))
+                emptyFarm==null&&fields.get("block_entities")!=null&&!(fields.get("block_entities") instanceof ListTag list&&list.elements().isEmpty()))
             throw new IOException("managed runtime requires plain current FULL");
+        if(emptyFarm!=null&&fields.get("block_entities")!=null){
+            if(!(fields.get("block_entities") instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)
+                throw new IOException("invalid private Overworld saved block entities");
+            var seen=new HashSet<calcite.game.BlockPos>();
+            for(var raw:rows.elements()){
+                if(!(raw instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag)||
+                        !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z)||
+                        x.value()>>4!=center.x()||z.value()>>4!=center.z()||y.value()<bounds.minY()||y.value()>=bounds.maxY()||
+                        !seen.add(new calcite.game.BlockPos(x.value(),y.value(),z.value())))
+                    throw new IOException("invalid private Overworld block entity position");
+            }
+        }
         var queues=ticks.read(center,doc.tag());
-        if(!queues.blocks().isEmpty()||!queues.fluids().isEmpty())throw new IOException("managed runtime refuses nonempty gameplay queues");
-        SavedChunkFeed.decodeStock(doc,bounds);return doc;
+        if(emptyFarm==null&&(!queues.blocks().isEmpty()||!queues.fluids().isEmpty()))throw new IOException("managed runtime refuses nonempty gameplay queues");
+        var terrain=SavedChunkFeed.decodeStock(doc,bounds);
+        if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
+            throw new IOException("private Overworld FULL lacks exact native zero-initial-farm proof");
+        return doc;
     }
     private static Map<String,byte[]> logs(Path journal,boolean known)throws IOException{
         if(!Files.exists(journal,NOFOLLOW_LINKS))return Map.of();
@@ -133,7 +150,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         return rows;
     }
     static ManagedRuntimeLease open(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
-            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,Runnable release)throws IOException{
+            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,Runnable release)throws IOException{
         if(!lock.isValid()||lock.isShared())throw new IOException("managed runtime requires exact exclusive lease");
         if(!name.equals(generator.dimension())||generator.seed()!=((LongTag)descriptor.children().get("seed")).value())
             throw new IOException("managed runtime generator differs");
@@ -141,6 +158,9 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             throw new IOException("managed runtime center outside bounds");
         exactShape(root,folder,descriptor,resident);
         boolean ordinary=ordinaryCenters!=null;
+        if(emptyFarm!=null&&(resident||ordinary||!generator.stockInitialFarmGeneration()||
+                !calcite.runtime.StockSpawnSettings.zeroInitialFarmRoll(generator.seed(),center)))
+            throw new IOException("private negative-farm owner requires exact paused stock noise Overworld and native zero first roll");
         Set<ChunkPos> centers;
         if(ordinary){
             if(!resident||ordinaryCenters.isEmpty()||ordinaryCenters.size()>4||!ordinaryCenters.contains(center))
@@ -184,7 +204,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         byte[] identity=(ordinary?binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+
                 (borderMode?"local-moving-border "+ManagedResidentBank.digest(oldClock.stableBorder()):"local-clock "+ManagedResidentBank.digest(oldClock.stable()))+"\n":
                 resident?binding+"resident "+residentIdentity+"\n"+
-                (oldClock==null?"":"local-clock "+ManagedResidentBank.digest(oldClock.stable())+"\n"):binding).getBytes(StandardCharsets.US_ASCII);
+                (oldClock==null?"":"local-clock "+ManagedResidentBank.digest(oldClock.stable())+"\n"):emptyFarm==null?binding:binding+"overworld no initial farm v1\n").getBytes(StandardCharsets.US_ASCII);
         var before=physicalRows(region,center,allowed);var pending=logs(journal,known);
         if(known){
             var actual=knownIdentity;
@@ -203,7 +223,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         var ledger=ordinary?ManagedOrdinaryLedger.open(receipt,entities,clockPath,center,allowed,known,borderMode):null;
         if(!known){ManagedRealmRollback.durable(receipt,identity);RescueFilesystem.syncDirectory(receipt.getParent());}
         var bounds=new SavedChunkFeed.Dimension(generator.level().minY(),generator.level().height()/16,generator.sky());
-        for(var row:before.entrySet())full(row.getValue(),row.getKey(),bounds,ticks);
+        for(var row:before.entrySet())full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed());
         var latest=new LinkedHashMap<>(before);byte[] nextEntity=null,nextClock=null;
         var keys=new HashMap<String,ChunkPos>();
         for(var at:allowed)keys.put("dimensions/"+name.replace(':','/')+"/region/c."+at.x()+"."+at.z()+".chunk",at);
@@ -254,7 +274,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                     if(nextEntity!=null)throw new IOException("unsupported multiple private resident checkpoints");
                     ManagedResidentBank.forward(oldResident,ManagedResidentBank.roster(raw,center));nextEntity=raw;
                 }else{
-                    full(raw,at,bounds,ticks);
+                    full(raw,at,bounds,ticks,emptyFarm,generator.seed());
                     var existing=latest.putIfAbsent(at,raw);
                     if(existing!=null&&!Arrays.equals(existing,raw))throw new IOException("stale or conflicting managed runtime journal row");
                 }
@@ -274,15 +294,15 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             if(ordinary)ledger.recover(ordinaryExpected);
             else if(!Arrays.equals(nextClock!=null?nextClock:oldClockImage.bytes(),restoredClock.bytes()))
                 throw new IOException("managed runtime cold local clock recovery differs");
-            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,release);
+            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,release);
         }catch(IOException|RuntimeException failed){try{rescue.close();}catch(IOException close){failed.addSuppressed(close);}throw failed;}
     }
     private ManagedRuntimeLease(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
             ChunkPos center,Path journal,Path receipt,byte[] identity,FileLock lock,SavedChunkTicks ticks,
             StockWorldRescue rescue,SavedChunkFeed.Dimension bounds,Set<ChunkPos> allowed,Set<ChunkPos> centers,ManagedOrdinaryLedger ledger,boolean resident,String residentIdentity,
-            WorldTimeFiles.Image restoredClock,boolean borderMode,Runnable release)throws IOException{
+            WorldTimeFiles.Image restoredClock,boolean borderMode,calcite.runtime.StockSpawnSettings emptyFarm,Runnable release)throws IOException{
         this.root=root;this.folder=folder;this.region=folder.resolve("region");this.name=name;this.descriptor=descriptor;
-        this.generator=generator;this.center=center;this.journal=journal;this.receipt=receipt;this.identity=identity;
+        this.generator=generator;this.emptyFarm=emptyFarm;this.center=center;this.journal=journal;this.receipt=receipt;this.identity=identity;
         this.lock=lock;this.ticks=ticks;this.rescue=rescue;this.bounds=bounds;this.release=release;
         this.allowed=allowed;this.centers=centers;this.ordinaryLedger=ledger;this.resident=resident;
         var families=ledger==null?null:ledger.families();
@@ -361,6 +381,18 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public synchronized void fence(){failed=true;}
 
     public StockWorldGeneration generator(){return generator;}
+    public boolean overworldPregen(){return emptyFarm!=null;}
+    public synchronized void verifyQuery()throws IOException{active();}
+    /** A paused PREGEN unload may ask the queue owner for its saved rows.
+     * No normal simulation ran: retain the exact physical generated bytes,
+     * but only after the actual queue projection matches the saved source. */
+    public synchronized void verifyPausedQueues(calcite.game.BlockPos.ChunkPos pos,SavedChunkTicks.Queues queues)throws IOException{
+        active();var at=new ChunkPos(pos.x(),pos.z());
+        if(emptyFarm==null||!allowed.contains(at))throw new IOException("foreign private paused generated queues");
+        byte[] raw=physical(region,at);
+        if(raw==null||!ticks.read(at,ChunkNbtDocument.read(raw).tag()).equals(queues))
+            throw new IOException("private paused generated queue projection differs");
+    }
     public ChunkPos center(){return center;}
     public SavedChunkTicks ticks(){return ticks;}
     /** Each private world receives its own actual owner. The lease retains
@@ -388,12 +420,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     @Override public synchronized List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException{
         active();var out=new ArrayList<ChunkNbtDocument>();
-        for(var row:physicalRows(region,center,allowed).entrySet())out.add(full(row.getValue(),row.getKey(),bounds,ticks));
+        for(var row:physicalRows(region,center,allowed).entrySet())out.add(full(row.getValue(),row.getKey(),bounds,ticks,emptyFarm,generator.seed()));
         return out;
     }
     @Override public synchronized Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException{
         active();if(!allowed.contains(at))return Optional.empty();byte[] row=physical(region,at);
-        if(row==null)return Optional.empty();var doc=full(row,at,bounds,ticks);
+        if(row==null)return Optional.empty();var doc=full(row,at,bounds,ticks,emptyFarm,generator.seed());
         return Optional.of(new FreshStockLighting.Full(SavedChunkFeed.decodeStock(doc,bounds).packet(),ticks.read(at,doc.tag()),doc));
     }
     @Override public synchronized Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated body,AtomicBoolean permitted)throws IOException{
@@ -405,7 +437,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(!allowed.contains(at))throw new IOException("managed runtime ticket outside exact owned center");
         var existing=load(at);if(existing.isPresent()){origin.accept(false);return existing;}
         if(!body.entities().isEmpty()||!body.pois().isEmpty())throw new IOException("managed runtime generation requires unsupported sidecars");
-        var doc=full(body.document().bytes(),at,bounds,ticks);
+        var doc=full(body.document().bytes(),at,bounds,ticks,emptyFarm,generator.seed());
         var compressed=AnvilCompression.DEFLATE.compress(doc.bytes());
         if(compressed.length>900000)throw new IOException("managed runtime terrain exceeds inline owner");
         long time=RescueJournalPlan.terrainTime(at,doc.tag().children());

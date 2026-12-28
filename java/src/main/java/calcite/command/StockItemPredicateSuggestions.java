@@ -1,7 +1,7 @@
 package calcite.command;
 
 // Native MIT Calcite command/item_test.calx LongestOnly suggestion collector,
-// within the existing live StockItemTest codec projection (#1808, CAL-255).
+// native detached item predicate codecs (#1808, CAL-255).
 // Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
 
 import calcite.wire.PlayCommandSuggestions;
@@ -16,7 +16,15 @@ import java.util.function.Function;
 /** The native longest-error cursor, not an executable predicate or new command path. */
 final class StockItemPredicateSuggestions {
     private final CommandReader r;
-    private final List<String> names=StockItemTest.completionTypes();
+    private static final class Types{
+        static final CommandGrammar GRAMMAR=CommandGrammar.load();
+        static final Set<String> SAVED=GRAMMAR.registries.get("minecraft:data_component_type");
+        static final Set<String> PREDICATE=GRAMMAR.registries.get("minecraft:data_component_predicate_type");
+        static final Set<String> ANY=GRAMMAR.registries.get("minecraft:any_data_component_type");
+        static final List<String> NAMES=java.util.stream.Stream.concat(java.util.stream.Stream.of("minecraft:count"),
+                java.util.stream.Stream.concat(SAVED.stream(),PREDICATE.stream())).distinct().sorted().toList();
+    }
+    private final List<String> names=Types.NAMES;
     private int longest=-1;
     private boolean namesWanted;
     private final Set<Character> marks=new TreeSet<>();
@@ -71,38 +79,37 @@ final class StockItemPredicateSuggestions {
         if(character('!',true)&&test())return true;
         r.at=mark;return false;
     }
-    private String type(){
+    private String type(boolean predicate){
         space();int start=r.at;
         try{
             String id=r.identifier();
-            if(r.at>start&&java.util.Collections.binarySearch(names,id)>=0)return id;
+            if(r.at>start&&(id.equals("minecraft:count")||(predicate?Types.ANY.contains(id)||Types.PREDICATE.contains(id):Types.SAVED.contains(id))))return id;
         }catch(CommandReader.Syntax invalid){r.at=start;}
         wantNames(start);return null;
     }
     private boolean test(){
         int mark=r.at;
-        String name=type();
-        if(name!=null){
-            boolean admitted=StockItemTest.completionExact(name);
-            if(character('=',admitted))return value(name,false,admitted);
-        }
+        String name=type(false);
+        if(name!=null&&character('=',true))return value(name,false);
         r.at=mark;
-        name=type();
-        if(name!=null){
-            boolean admitted=StockItemTest.completionPartial(name);
-            if(character('~',admitted))return value(name,true,admitted);
-        }
+        name=type(true);
+        if(name!=null&&character('~',true))return value(name,true);
         r.at=mark;
-        return type()!=null;
+        return type(false)!=null;
     }
-    private boolean value(String name,boolean partial,boolean admitted){
+    private boolean value(String name,boolean partial){
         space();int start=r.at;
         final Tag value;
         try{value=r.snbt(false);}
         catch(CommandReader.Syntax invalid){reach(start);return false;}
-        // The actual live owner, including its stricter typed bounds/codec
-        // subset, must accept this complete value before suggesting delimiters.
-        if(!admitted||!StockItemTest.completionValue(name,value,partial,enchantmentTags)){reach(r.at);return false;}
+        // Keep verified holder checks for already supported live enchantment
+        // predicates. Otherwise the syntax-only detached command codec gives
+        // the native grammar hints, including Unit.CODEC. Execution is unchanged.
+        boolean valid;
+        if(partial&&(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments")))
+            valid=StockItemTest.completionValue(name,value,true,enchantmentTags);
+        else valid=CommandItemPredicateArgument.completionValue(name,value,partial,Types.GRAMMAR,StockGiveArguments::completionSnapshotNames);
+        if(!valid){reach(r.at);return false;}
         return true;
     }
 }

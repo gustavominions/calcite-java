@@ -138,6 +138,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public CompoundTag settings() { return settings; }
     public String dimension() { return dimension; }
     public long seed() { return seed; }
+    public String dimensionType(){return dimensionType;}
+    public boolean slimeChunk(ChunkPos at){return WorldgenRandom.slimeChunk(seed,at.x(),at.z());}
     public NoiseTerrain.Level level() { return level; }
     public boolean sky() { return sky; }
     /** Same pinned state-fact asset as this actual generation owner. */

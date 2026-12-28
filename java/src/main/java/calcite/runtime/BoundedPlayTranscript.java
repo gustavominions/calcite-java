@@ -1524,6 +1524,9 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(s.peerCommand!=null&&e.chat!=null&&AuthenticatedPlayChat.supportsCommandPacketId(id)){
                     if(!handleAuthenticatedChat(e,s,id,packet,outputs)){t.terminated=true;return false;}
+                }else if(s.peerCommand!=null&&s.peerCommand.clientStateScreens()&&s.stockOwner!=null&&e.chat!=null
+                        &&e.canTrack()&&calcite.wire.PlayGameRulePackets.supportsStateEdit(id)){
+                    for(var body:s.peerCommand.clientStateScreen(calcite.wire.PlayGameRulePackets.decodeRequest(packet)))outputs.add(body);
                 }else if(id==calcite.wire.PlayCommandSuggestions.REQUEST){
                     var request=calcite.wire.PlayCommandSuggestions.read(packet);
                     var response=s.peerCommand==null?calcite.wire.PlayCommandSuggestions.empty(request):

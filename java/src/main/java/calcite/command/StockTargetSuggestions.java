@@ -49,9 +49,9 @@ final class StockTargetSuggestions {
         start=r.at;
         if(r.peek()=='#') {
             r.at++;
-            // The current live owner takes a tag as one token. Do not offer
-            // completions inside a separated '#' and identifier.
-            if(r.more()&&Character.isWhitespace(r.peek()))return Optional.empty();
+            // Native character/identifier readers skip whitespace before the
+            // tag ID. Completion is syntax-only; the executor is unchanged.
+            space(r);
             int from=r.at;
             String id=null;
             try {id=r.identifier();}
@@ -85,11 +85,9 @@ final class StockTargetSuggestions {
 
     private static Optional<PlayCommandSuggestions.Response> afterType(PlayCommandSuggestions.Request request,CommandReader r,
             int operandStart,Function<String,Set<Integer>> enchantmentTags) {
-        int typeEnd=r.at;
         space(r);
         if(!r.more())return StockMaterialSuggestions.reply(request,r.at,List.of("["));
-        // The actual owner consumes the whole predicate as one balanced token.
-        if(r.at!=typeEnd||r.peek()!='[')return Optional.empty();
+        if(r.peek()!='[')return StockMaterialSuggestions.reply(request,r.at,List.of());
         r.at++;
         return StockItemPredicateSuggestions.conditions(request,r,operandStart,enchantmentTags);
     }

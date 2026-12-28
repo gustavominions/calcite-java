@@ -1367,9 +1367,9 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized boolean ownsManagedRuntime(ManagedRuntimeLease candidate){
         active();return candidate!=null&&candidate==managedRuntime;
     }
-    /** Explicit private local managed runtime; not a public realm or player
-     * registry entry. Only an existing checked End descriptor with its own
-     * exact named journal and one bounded FULL demand is admitted. */
+    /** Explicit private local managed runtime, not a public realm or player
+     * registry entry. Exact checked stock End owners or one paused normal-noise
+     * Overworld FULL with proven zero initial farm use their own journals. */
     public synchronized ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
             Path assets,ChunkPos center,Path journal)throws IOException {
         return openManagedRuntime(owner,dimension,request,assets,center,journal,false);
@@ -1385,16 +1385,25 @@ public final class SavedWorldStart implements AutoCloseable {
                 ||!playerSessions.isEmpty()||stockClockSave!=null||rescue!=null||firstLevel!=null
                 ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
             throw new IOException("private managed runtime requires an idle exclusive stock save");
-        if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
-                ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
-            throw new IOException("private managed runtime currently requires exact stock End generator");
+        boolean end=new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))&&
+                new StringTag("minecraft:end").equals(request.children().get("generator"));
+        boolean pausedOverworld=!resident&&ordinaryCenters==null&&new StringTag("minecraft:overworld").equals(request.children().get("dimension_type"))&&
+                new StringTag("minecraft:overworld").equals(request.children().get("generator"));
+        if(!end&&!pausedOverworld)throw new IOException("private managed runtime requires exact stock End or paused noise Overworld");
+        var bundle=pausedOverworld?VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")):null;
+        // The actual stock feature owner may produce block entities even
+        // without structures. Their raw terrain is preserved in PREGEN;
+        // no block/entity ticking or separate sidecar is admitted here.
+        var templates=pausedOverworld?new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
+                JigsawPools.openStock(bundle),StockStructureTemplates.open(bundle)):null;
         var prepared=prepareManagedRealm(owner,dimension,request,SurfaceAssets.open(assets.resolve("surface.json.gz")),
-                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),templates);
         if(flag(prepared.generation().settings().children().get("generate_structures"),true))
             throw new IOException("private managed runtime requires structure-free owner");
+        var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
         return managedRuntime;
     }
 

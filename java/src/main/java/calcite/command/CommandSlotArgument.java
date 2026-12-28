@@ -25,6 +25,11 @@ final class CommandSlotArgument {
         return java.util.List.copyOf(names);
     }
 
+    /** Native ItemSlotArgument.singleSlotNames, excluding range aliases. */
+    static java.util.List<String> singleNames(){
+        return sourceNames().stream().filter(name->count(name)==1).toList();
+    }
+
     // Count of requested slots, or zero for an unknown name.
     private static int count(String name) {
         if (SINGLE.contains(name)) return 1;

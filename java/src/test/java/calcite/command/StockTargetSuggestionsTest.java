@@ -106,9 +106,9 @@ public final class StockTargetSuggestionsTest {
         check("/clear @s *[cou",12,15,"minecraft:count");
         tail("/clear @s *[count",",","=","]","|","~");
         tail("/clear @s *[damage",",","=","]","|","~");
-        tail("/clear @s *[max_damage",",","=","]","|");
-        tail("/clear @s *[enchantments",",","]","|","~");
-        tail("/clear @s *[trim",",","]","|");
+        tail("/clear @s *[max_damage",",","=","]","|","~");
+        tail("/clear @s *[enchantments",",","=","]","|","~");
+        tail("/clear @s *[trim",",","=","]","|","~");
         tail("/clear @s *[count=3",",","]","|");
         tail("/clear @s *[count~{min:3}",",","]","|");
         tail("/clear @s *[!count=3",",","]","|");
@@ -130,12 +130,16 @@ public final class StockTargetSuggestionsTest {
         check("/clear @s *[!count=3]",0,0);
         check("/clear @s *[count=3|]",0,0);
         check("/clear @s *[count=3, ]",0,0);
-        check("/clear @s *[max_damage~{}",0,0);
+        tail("/clear @s *[max_damage~{}",",","]","|");
+        tail("/clear @s *[written_book_content~{generation:{min:1}}",",","]","|");
+        tail("/clear @s *[villager/variant",",","=","]","|","~");
         check("/clear @s *[enchantments~[{enchantments:'#missing'}]",0,0);
         predicateProjection();
 
         check("/clear @s #",11,11,"minecraft:test_sticks", "minecraft:test_tools", "rig:tools");
         check("/clear @s #test",11,15,"minecraft:test_sticks", "minecraft:test_tools");
+        check("/clear @s # test",12,16,"minecraft:test_sticks","minecraft:test_tools");
+        tail("/clear @s diamond [count",",","=","]","|","~");
         check("/clear @s #tools",11,16,"minecraft:test_tools", "rig:tools");
         check("/clear @s #minecraft:test_sticks",32,32,"[");
         check("/clear @s #rig:tools",20,20,"[");
@@ -168,7 +172,7 @@ public final class StockTargetSuggestionsTest {
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2,
                     List::of,Set::of,deniedTagLookup,deniedRuleLookup).isEmpty())
                 throw new AssertionError("missing independent route: "+input);
-        for(String input:List.of("/execute if items block 1 2 3 container.0 #","/clear @s diamond [count","/clear @s # test",
+        for(String input:List.of("/execute if items block 1 2 3 container.0 #",
                 "/particle smoke 1 2 3 ","/summon ","/locate ","/effect give @s ","/enchant @s ",
                 "/gamerule minecraft:random_tick_speed ","/gamerule minecraft:max_minecart_speed "))
             if(suggest(input,2).isPresent())throw new AssertionError("unsupported route: "+input);

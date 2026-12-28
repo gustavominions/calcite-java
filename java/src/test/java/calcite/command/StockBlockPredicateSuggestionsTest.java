@@ -56,6 +56,16 @@ public final class StockBlockPredicateSuggestionsTest{
         var expected=new ArrayList<String>();tags.keySet().forEach(name->expected.add("#"+name));expected.addAll(calcite.world.CommandBlockProperties.names());expected.sort(Comparator.naturalOrder());
         if(calls.get()!=1||!all.suggestions().equals(expected.subList(0,1000)))throw new AssertionError("global block/tag cap");
         for(int level:new int[]{0,1,5})if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,req),level,List::of,Set::of,Set::of,n->false,n->Set.of(),()->{throw new AssertionError("unauthorized lookup");}).isPresent())throw new AssertionError("permission");
+        // Exact original #1808 src/test/commands.calx with_tests(doors) fixture.
+        tags=Map.of("minecraft:test_doors",List.of("minecraft:oak_door","minecraft:iron_door","minecraft:chest"));
+        row("/execute if block 0 0 0 #test_doors",35,1,"[","{");
+        row("/execute if block 0 0 0 #test_doors[",36,1,"]","facing=","half=","hinge=","open=","powered=","type=","waterlogged=");
+        row("/execute if block 0 0 0 #test_doors[h",36,1,"half=","hinge=");
+        row("/execute if block 0 0 0 #test_doors[half=",41,1,",","]","lower","upper");
+        row("/execute if block 0 0 0 #test_doors[half=upper,",47,1,"facing=","hinge=","open=","powered=","type=","waterlogged=");
+        row("/execute if block 0 0 0 #test_doors[half=upper,half",0,1);
+        row("/execute if block 0 0 0 #test_doors[half=upper]",47,1,"{");
+        row("/execute if block 0 0 0 #test_doors{",0,1);
         System.out.println("native block predicate state fixture: "+checks+" exact response packets, 318 real block tags and pre-cap registry union");
     }
 }

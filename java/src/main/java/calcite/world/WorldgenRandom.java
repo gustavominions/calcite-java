@@ -36,6 +36,12 @@ public final class WorldgenRandom extends WorldgenRandomBits {
     public void setLargeFeatureWithSalt(long seed, int x, int z, int salt) {
         setSeed(x * 341873128712L + z * 132897987541L + seed + salt);
     }
+    /** Native natural.slime_chunk: the four int products wrap before their
+     * specified widening. This classifies coordinates; it does not spawn a mob. */
+    public static boolean slimeChunk(long seed,int cx,int cz){
+        long local=(seed+(long)(cx*cx*4987142)+(long)(cx*5947611)+(long)(cz*cz)*4392871L+(long)(cz*389711))^987234911L;
+        return new Legacy(local).nextInt(10)==0;
+    }
     public static long positionSeed(int x, int y, int z) {
         long s = (x * 3129871) ^ (z * 116129781L) ^ y;
         return (s * s * 42317861L + s * 11) >> 16;

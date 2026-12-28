@@ -74,7 +74,7 @@ public final class StockCoordinateSuggestions {
         // fallback literal prefix must not claim a parsed unprojected
         // sibling such as positioned over or if loaded.
         if(text.startsWith("execute "))return parsed(request,permission);
-        if(!text.startsWith("item ")&&!text.startsWith("particle ")&&!text.startsWith("loot "))
+        if(!text.startsWith("item ")&&!text.startsWith("particle ")&&!text.startsWith("loot ")&&!text.startsWith("playsound "))
             return Optional.empty();
         return parsed(request,permission);
     }
@@ -96,11 +96,18 @@ public final class StockCoordinateSuggestions {
             case 1900 -> tail.equals(List.of(1899,1900))?Kind.VECTOR:null;
             // Centered position and uncentered delta differ only when evaluated, not parsed.
             case 1901 -> tail.equals(List.of(1899,1900,1901))?Kind.VECTOR:null;
+            case 1932,1938,1944,1950,1956,1962,1968,1974,1980,1986,1992 ->
+                    tail.equals(List.of(1929,1930,cursor.parent()-1,cursor.parent()))?Kind.VECTOR:null;
             case 53,125 -> offset>0&&tail.isEmpty()?Kind.BLOCK:null;
             case 2140 -> tail.equals(List.of(2140))?Kind.BLOCK:null;
             // Only the actual projected loot give/players/mine branch;
             // unprojected loot targets do not gain a coordinate route.
             case 1864 -> tail.equals(List.of(1765,1852,1853,1864))?Kind.BLOCK:null;
+            case 1801 -> tail.equals(List.of(1765,1766,1801))?Kind.BLOCK:null;
+            case 1780 -> tail.equals(List.of(1765,1766,1767,1768,1769,1780))?Kind.BLOCK:null;
+            case 1796 -> tail.equals(List.of(1765,1766,1767,1768,1769,1785,1796))?Kind.BLOCK:null;
+            case 1814 -> tail.equals(List.of(1765,1766,1801,1802,1803,1814))?Kind.BLOCK:null;
+            case 1830 -> tail.equals(List.of(1765,1766,1801,1802,1803,1819,1830))?Kind.BLOCK:null;
             case 1358,1359 -> tail.equals(List.of(1358))
                     ||tail.equals(List.of(1358,1359))?Kind.BLOCK:null;
             case 382,383,384 -> tail.equals(List.of(382))

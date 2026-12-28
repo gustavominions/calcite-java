@@ -424,14 +424,19 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(stockSelectorOwner)world.publishRegionCut(layout);
             }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
-            public boolean setGameRule(String name,int value){
+            public boolean setGameRule(String name,int value){return setGameRuleCause(name,value,0);}
+            @Override public boolean stockClientStateScreens(){return stockSelectorOwner;}
+            @Override public boolean setClientGameRule(String name,int value){
+                return stockSelectorOwner&&setGameRuleCause(name,value,4);
+            }
+            private boolean setGameRuleCause(String name,int value,int cause){
                 var before=noticeRows();
                 String previous=!noticesWanted()?null:rules.shown(name);
-                boolean changed=world.setGameRule(name,value);
+                boolean changed=cause==4?world.setClientGameRule(name,value):world.setGameRule(name,value);
                 if(changed&&noticesWanted()){
-                    if(stateNotices!=null)stateNotices.rule(name,previous,rules.shown(name),0);
-                    if(guestStateNotices!=null)guestStateNotices.rule(name,previous,rules.shown(name),0);
-                    noteRows(before,0,0x38);
+                    if(stateNotices!=null)stateNotices.rule(name,previous,rules.shown(name),cause);
+                    if(guestStateNotices!=null)guestStateNotices.rule(name,previous,rules.shown(name),cause);
+                    noteRows(before,cause,0x38);
                 }
                 return changed;
             }
@@ -532,6 +537,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
                 var before=noticeRows();boolean result=world.changeDifficulty(value);
                 noteRows(before,0,4);return result;
+            }
+            @Override public boolean changeClientDifficulty(calcite.wire.PlayJoinPackets.Difficulty value){
+                if(!stockSelectorOwner)return false;
+                var before=noticeRows();boolean accepted=world.changeClientDifficulty(value);
+                if(accepted)noteRows(before,4,4);
+                return accepted;
             }
             public java.util.Optional<byte[]> drainDifficultyUpdate(){return world.drainDifficultyUpdate();}
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }

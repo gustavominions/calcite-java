@@ -737,6 +737,8 @@ final class OnlineServer {
                     private calcite.wire.PlayCommandSuggestions.Response ownedSuggestions(PreparedCohortService.Player player,
                             calcite.wire.PlayCommandSuggestions.Request request,
                             java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
+                        var sound=calcite.command.StockSoundSuggestions.suggestions(request,operatorLevel(player.id()));
+                        if(sound.isPresent())return sound.orElseThrow();
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
                         var playerTarget=calcite.command.StockPlayerTargetSuggestions.suggestions(request,operatorLevel(player.id()),
@@ -839,6 +841,13 @@ final class OnlineServer {
                         var particles=calcite.runtime.StockParticleCommand.execute(command,permission,commandFeedback.get(),
                                 player,players,access);
                         if(particles.isPresent())return particles;
+                        if(command.startsWith("playsound ")||command.startsWith("stopsound ")){
+                            var names=calcite.runtime.StockChatNames.context(java.util.Objects.requireNonNull(scoreboard.get()).chatData(),
+                                    players,p->Optional.empty());
+                            var sound=calcite.runtime.StockSoundCommand.execute(command,permission,commandFeedback.get(),player,players,world,access,
+                                    target->names.player(target).orElse(new calcite.wire.NbtCodec.StringTag(target.name())));
+                            if(sound.isPresent())return sound;
+                        }
                         if(command.startsWith("random ")) {
                             var names=calcite.runtime.StockChatNames.context(java.util.Objects.requireNonNull(scoreboard.get()).chatData(),
                                     players,p->Optional.empty());

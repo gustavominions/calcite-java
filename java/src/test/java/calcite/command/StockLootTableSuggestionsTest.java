@@ -33,8 +33,10 @@ public final class StockLootTableSuggestionsTest {
         check("/loot give @s loot ",0,0,List.of());
         check("/execute as \"あ\" run loot give @s loot mo",38,40,NAMES,"minecraft:gameplay/cat_morning_gift");
         var lookups=new AtomicInteger();
+        check("/loot replace entity @s hotbar.0 loot oak_st",38,44,NAMES,"minecraft:blocks/oak_stairs");
+        check("/loot replace block 1 2 3 container.0 loot oak_st",43,49,NAMES,"minecraft:blocks/oak_stairs");
         for(String text:List.of("/loot give @s fish ","/loot give @s mine ","/loot spawn ~ ~ ~ loot ",
-                "/loot replace block 1 2 3 container.0 loot ","/loot give @s loot {pools:","/loot give @s loot 'minecraft:",
+                "/loot give @s loot {pools:","/loot give @s loot 'minecraft:",
                 "/execute positioned over world_surface run loot give @s loot ","/give @s diamond"))
             if(StockLootTableSuggestions.suggestions(new PlayCommandSuggestions.Request(83,text),2,()->{lookups.incrementAndGet();return NAMES;}).isPresent())
                 throw new AssertionError("unsupported route "+text);

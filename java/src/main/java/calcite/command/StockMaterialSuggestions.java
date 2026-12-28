@@ -31,6 +31,10 @@ final class StockMaterialSuggestions {
             case 394 -> tail.equals(List.of(382,383,384,385,394))?StockBlockPredicateSuggestions.suggestions(request,at.start(),blockTags):Optional.empty();
             case 1643 -> tail.equals(List.of(1642,1643))?item(request,at.start()):Optional.empty();
             case 1865 -> tail.equals(List.of(1765,1852,1853,1864,1865))?mineTool(request,at.start()):Optional.empty();
+            case 1781 -> tail.equals(List.of(1765,1766,1767,1768,1769,1780,1781))?mineTool(request,at.start()):Optional.empty();
+            case 1797 -> tail.equals(List.of(1765,1766,1767,1768,1769,1785,1796,1797))?mineTool(request,at.start()):Optional.empty();
+            case 1815 -> tail.equals(List.of(1765,1766,1801,1802,1803,1814,1815))?mineTool(request,at.start()):Optional.empty();
+            case 1831 -> tail.equals(List.of(1765,1766,1801,1802,1803,1819,1830,1831))?mineTool(request,at.start()):Optional.empty();
             // item replace/fill/override, entity or block, with an explicit item stack.
             case 1662 -> tail.equals(List.of(1648,1649,1650,1651,1652,1662))?item(request,at.start()):Optional.empty();
             case 1677 -> tail.equals(List.of(1648,1649,1665,1666,1667,1677))?item(request,at.start()):Optional.empty();

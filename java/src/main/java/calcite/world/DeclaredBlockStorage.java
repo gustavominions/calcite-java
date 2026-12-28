@@ -1,6 +1,8 @@
 package calcite.world;
 
 import calcite.plugin.CalciteV1Registry;
+import calcite.runtime.TicketedStockChunks;
+import java.util.concurrent.atomic.AtomicBoolean;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
@@ -31,6 +33,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
     private final int stockStates,stone;
     private final byte[] epochMarker;
     private boolean closed;
+    private TicketedColumn ticketed;
 
     DeclaredBlockStorage(SavedWorldStart world,CalciteV1Registry.BlockLease lease,Path root,Path region,
                          SavedChunkFeed.Dimension bounds)throws IOException{
@@ -120,7 +123,128 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         if(!Arrays.equals(epochMarker,readMarker(root)))throw new IOException("declared-block storage marker changed");
     }
     boolean closed(){return closed;}
-    @Override public void close(){if(closed)return;lease.close();closed=true;}
+    @Override public void close(){if(closed)return;if(ticketed!=null)throw new IllegalStateException("ticketed declared owner still active");lease.close();closed=true;}
+
+    /** Exclusive lease transfer to the actual stock FULL ticket owner. The
+     * worker only reads immutable physical input; all authorization and writes
+     * remain on the registry owner thread. The fixed-ID runtime sees precisely
+     * the proved stone projection; its physical identity is retained here. */
+    public TicketedColumn openTicketedColumn(ChunkPos at)throws IOException{
+        active();Objects.requireNonNull(at);
+        if(ticketed!=null)throw new IOException("declared ticketed owner occupied");
+        position(Math.multiplyExact(at.x(),16),bounds.minY(),Math.multiplyExact(at.z(),16));
+        return ticketed=new TicketedColumn(at);
+    }
+    private ChunkNbtDocument stockProjection(ChunkNbtDocument document)throws IOException{
+        var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();
+        var projected=document;
+        for(var section:document.sections()){
+            var found=section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names());
+            if(found.isEmpty())continue;
+            var typed=found.orElseThrow();
+            if(typed.counts().stream().noneMatch(c->c.value()>=stockStates))continue;
+            var shadow=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,vanilla.size(),
+                    typed.get(0)>=stockStates?stone:typed.get(0));
+            for(int index=0;index<typed.entries();index++){
+                int state=typed.get(index);shadow.set(index,state>=stockStates?stone:state);
+            }
+            projected=projected.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,vanilla,shadow));
+        }
+        return projected;
+    }
+    public final class TicketedColumn implements TicketedStockChunks.Storage,AutoCloseable {
+        private final ChunkPos at;
+        private final Thread owner=Thread.currentThread();
+        private volatile boolean retired;
+        private Read physical;
+        private ChunkNbtDocument shadow;
+        private TicketedColumn(ChunkPos at){this.at=at;}
+        public SavedChunkFeed.Dimension bounds(){return bounds;}
+        public record PreviewInfo(LevelData metadata,SavedWorldStart.Realm realm,
+                calcite.wire.PlayLevelInfoPackets.Border border,calcite.wire.PlayLevelInfoPackets.Time time,
+                calcite.wire.PlayLevelInfoPackets.Spawn spawn){}
+        /** Existing saved metadata under the same physical owner. No ordinary
+         * player lease, position migration, clock save, or world registry change. */
+        public PreviewInfo previewInfo(calcite.wire.PinnedVanillaRegistrySnapshot snapshot)throws IOException{
+            checkOwner();
+            if(!snapshot.pristineVerifiedExport())throw new IOException("declared preview requires pristine pinned stock registry");
+            var realm=world.realms().stream().filter(r->r.name().equals("minecraft:overworld")).findFirst().orElseThrow();
+            if(snapshot.networkId("minecraft:dimension_type",realm.type()).isEmpty())throw new IOException("missing stock dimension");
+            return new PreviewInfo(world.metadata(),realm,world.border(realm.name()),world.time(snapshot),world.worldSpawn());
+        }
+
+        public void checkOwner()throws IOException{
+            active();if(retired||ticketed!=this)throw new IOException("retired declared ticketed owner");
+        }
+        @Override public synchronized Optional<FreshStockLighting.Full> load(ChunkPos wanted)throws IOException{
+            if(retired||!at.equals(wanted))throw new IOException("declared ticket escaped its owned FULL column");
+            // BlockLease.snapshot is intentionally owner-thread only. Worker
+            // results are detached; the owner rechecks authorization before use.
+            if(!Arrays.equals(epochMarker,readMarker(root)))throw new IOException("declared epoch marker changed");
+            try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
+                var loaded=read(file,at);
+                var projected=stockProjection(loaded.document());
+                var decoded=SavedChunkFeed.decodeStock(projected,bounds);
+                physical=loaded;shadow=projected;
+                return Optional.of(new FreshStockLighting.Full(decoded.packet(),
+                        SavedChunkTicks.stockOwner().read(at,projected.tag()),projected));
+            }
+        }
+        @Override public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos wanted,
+                FreshStockLighting.Generated generated,AtomicBoolean permit)throws IOException{
+            throw new IOException("declared ticketed owner cannot generate terrain");
+        }
+        /** A currently held Level document is the only route to the typed
+         * state. Revalidate the before-image on disk, not merely the client ID. */
+        private Read current(ChunkNbtDocument held)throws IOException{
+            checkOwner();
+            if(physical==null||shadow==null||held!=shadow&&!held.tag().equals(shadow.tag()))
+                throw new IOException("declared ticket document is stale");
+            try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
+                var now=read(file,at);
+                if(now.timestamp()!=physical.timestamp()||!Arrays.equals(now.inline(),physical.inline()))
+                    throw new IOException("declared physical ticket before-image changed");
+                return now;
+            }
+        }
+        public synchronized void verifyHeld(ChunkNbtDocument held)throws IOException{current(held);}
+        public synchronized int typedState(ChunkNbtDocument held,int x,int y,int z)throws IOException{
+            if(!position(x,y,z).equals(at))throw new IOException("declared cell outside ticket");
+            var now=current(held);
+            var value=now.document().section(y>>4).flatMap(section->section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names()));
+            return value.isEmpty()?0:value.orElseThrow().get(x&15,y&15,z&15);
+        }
+        public synchronized Cell readCell(ChunkNbtDocument held,int x,int y,int z)throws IOException{
+            if(!position(x,y,z).equals(at))throw new IOException("declared cell outside ticket");
+            return receipt(current(held),x,y,z);
+        }
+        public synchronized Cell replace(ChunkNbtDocument held,Cell expected,Tag named)throws IOException{
+            current(held);
+            if(expected==null||!position(expected.x,expected.y,expected.z).equals(at))
+                throw new IOException("declared replacement outside ticket");
+            var result=replaceOwned(expected,named,shadow);
+            try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
+                physical=read(file,at);
+                if(!stockProjection(physical.document()).tag().equals(shadow.tag()))
+                    throw new IOException("stock shadow differs after ticketed commit");
+            }catch(IOException|RuntimeException failure){
+                throw world.declaredTerrainUncertain(DeclaredBlockStorage.this,failure);
+            }
+            return result;
+        }
+        /** Generic edits are not admitted yet: drops/callbacks etc. still use
+         * fixed stock IDs. Only the local passive substitution above is valid. */
+        @Override public void save(ChunkPos wanted,ChunkNbtDocument expected,
+                ChunkNbtDocument updated,AtomicBoolean permit)throws IOException{
+            throw new IOException("declared ticketed owner cannot perform generic stock edits");
+        }
+        @Override public synchronized void close(){
+            if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign declared ticket owner thread");
+            if(retired)return;
+            if(ticketed!=this)throw new IllegalStateException("foreign declared ticketed owner");
+            retired=true;physical=null;shadow=null;ticketed=null;
+        }
+    }
 
     /** Opaque current-cell receipt tied to the exact source record, not a raw runtime ID. */
     public static final class Cell {
@@ -189,12 +313,16 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         return new Cell(this,x,y,z,read.timestamp,hash(read.inline),registry.names().encode(state));
     }
     public Cell readCell(int x,int y,int z)throws IOException{
-        active();var at=position(x,y,z);
+        active();if(ticketed!=null)throw new IOException("read through current declared ticket owner");var at=position(x,y,z);
         try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){return receipt(read(file,at),x,y,z);}
     }
     /** Only stone-equivalent state substitutions; existing light, heightmaps,
      * untouched sections and sidecars remain byte-for-byte data-equivalent. */
     public Cell replace(Cell expected,Tag namedState)throws IOException{
+        active();if(ticketed!=null)throw new IOException("replace through current declared ticket owner");
+        return replaceOwned(expected,namedState,null);
+    }
+    private Cell replaceOwned(Cell expected,Tag namedState,ChunkNbtDocument expectedShadow)throws IOException{
         active();if(expected==null||expected.owner!=this||expected.used)throw new IOException("stale or foreign declared cell receipt");
         int target;
         try{target=registry.names().decode(namedState);}
@@ -208,6 +336,8 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             var section=current.document.section(expected.y>>4).orElseThrow();var palette=palette(current.document,expected.y);
             palette.set(expected.x&15,expected.y&15,expected.z&15,target);
             var updated=current.document.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,registry.names(),palette));
+            if(expectedShadow!=null&&!stockProjection(updated).tag().equals(expectedShadow.tag()))
+                throw new IOException("declared replacement would change the held stock shadow");
             byte[] bytes=updated.bytes(),packed=current.codec.compress(bytes);
             if(packed.length+5>255L*4096)throw new IOException("declared edit would leave bounded inline Anvil ownership");
             file.checkEncodedReplacePreflight(at,packed.length,current.codec);
