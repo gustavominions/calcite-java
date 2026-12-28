@@ -999,7 +999,15 @@ public final class BoundedPlayTranscript {
         var e=activePreparedPlay();
         if(e==null||e.session.stockOwner==null||!e.session.sharedChunkBarrier()
                 ||!e.session.wantsLiveWorldPackets()||!e.session.openChunkView())return false;
-        return e.session.view.sendFirstAgain(keys);
+        var admitted=e.session.view.requestResends(keys,chunk(e.latest));
+        if(admitted==PlayerChunkView.ResendAdmission.WHOLE_VIEW){
+            try{
+                var inventory=new ArrayList<byte[]>();
+                e.session.stockOwner.resendCurrentInventory(inventory::add);
+                e.emit(inventory);
+            }catch(IOException failure){e.stopInput(failure);return false;}
+        }
+        return admitted!=PlayerChunkView.ResendAdmission.REFUSED;
     }
 
     boolean preparedLightBorder(ChunkPos chunk) {

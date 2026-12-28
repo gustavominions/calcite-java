@@ -61,14 +61,20 @@ public final class StockChunkResendQueueTest {
         var largeSrc=new Source();var large=open(largeSrc,32,PlayerChunkView.Rate.calcite());drain(large,32);
         var seen=new PlayerChunkView.View(ORIGIN,32).chunks();
         var bound=seen.subList(0,1024);require(large.sendFirstAgain(bound));eq(large.queuedResends(),1024);
-        require(!large.sendFirstAgain(List.of(seen.get(1024))));eq(large.queuedResends(),1024);
-        require(!large.sendFirstAgain(seen.subList(0,1025)));eq(large.queuedResends(),1024);
+        // Overflow of the near view's individual requests sends the whole existing
+        // view, not new demand, and retains first accepted key priority.
+        var overflow=seen.get(1024);
+        eq(large.requestResends(List.of(overflow),ORIGIN),PlayerChunkView.ResendAdmission.WHOLE_VIEW);
+        eq(large.queuedResends(),seen.size());
         require(large.sendFirstAgain(List.of(bound.getLast(),bound.getLast())));
-        var expected=new ArrayList<>(bound.subList(0,63));expected.addFirst(bound.getLast());
-        largeSrc.probes.clear();eq(turn(large),expected);eq(largeSrc.probes,expected);eq(large.queuedResends(),960);
-        // No new read when asking for a never-sent position.
+        var expected=new ArrayList<ChunkPos>();expected.add(bound.getLast());expected.add(overflow);
+        var rest=seen.stream().filter(at->!expected.contains(at)).sorted(Comparator.comparingInt((ChunkPos at)->at.distanceSquared(ORIGIN)).thenComparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).limit(62).toList();
+        expected.addAll(rest);largeSrc.probes.clear();eq(turn(large),expected);eq(largeSrc.probes,expected);
+        eq(large.queuedResends(),seen.size()-64);
         int reads=largeSrc.normalReads;require(large.sendFirstAgain(List.of(new ChunkPos(700,700))));
-        eq(largeSrc.normalReads,reads);eq(large.queuedResends(),960);
+        eq(largeSrc.normalReads,reads);eq(large.queuedResends(),seen.size()-64);
+        require(!large.sendFirstAgain(List.of(new ChunkPos(1875000,0))));
+        eq(large.queuedResends(),seen.size()-64);
         large.retire();eq(large.queuedResends(),0);
         System.out.println("stock single resend queue: normal-first/ACK credit, 17-probe rotation, dedupe/latest priority, transport refusal, 1024/64 bounds, no demand read and retirement passed");
     }

@@ -1814,7 +1814,7 @@ public final class SavedWorldStart implements AutoCloseable {
         var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,adoptedOverworld?assets.resolve("server-26.4.1.jar"):null,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
         return managedRuntime;
     }
 

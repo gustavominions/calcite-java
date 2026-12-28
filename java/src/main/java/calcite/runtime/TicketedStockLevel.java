@@ -665,7 +665,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         for(var at:fullDemand()){
             long key=at.pack();
             var d=graph.fullDemand(key).orElseThrow();
-            result.add(new StockPlayerWaves.Candidate(at,d,graph.loadingLevel(key),graph.queuedPlayerLevel(key),chunks.readyOrder(at)));
+            int holderLevel=graph.loadingLevel(key);
+            boolean confirmed=holderLevel<=ChunkDistanceManager.ENTITY_LEVEL?entityList.containsKey(key):
+                    holderLevel>ChunkDistanceManager.BLOCK_LEVEL||hasBlockBody(key);
+            result.add(new StockPlayerWaves.Candidate(at,d,holderLevel,graph.queuedPlayerLevel(key),chunks.readyOrder(at),confirmed));
         }
         return result;
     }
@@ -673,6 +676,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(playerWaves!=null)playerWaves.publish(waveCandidates(),gameTime.getAsLong());
     }
     // A package-private diagnostic of the actual assigned rank for physical owner tests.
+    int playerWaveVisibility(ChunkPos at){check();return playerWaves==null?(fullResident(at)?2:0):playerWaves.visibility(at);}
     long playerWaveRank(ChunkPos at){check();return playerWaves==null?0:playerWaves.rank(at);}
     java.util.List<ChunkPos> borderDemand(){
         check();return chunks.readsBorder()?graph.activeChunks().stream()
@@ -815,18 +819,18 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();
         long key=at.pack();
         return graph.simulationLevel(key)<=ChunkDistanceManager.ENTITY_LEVEL&&entityList.containsKey(key)
-                &&chunks.ready(at).isPresent();
+                &&chunks.ready(at).isPresent()&&(playerWaves==null||entityAccessibleFull(at));
     }
 
     List<ChunkPos> entityTickingColumns() {
         check();return entityList.keySet().stream().map(ChunkPos::unpack).filter(this::entitiesTicking).toList();
     }
 
-    boolean entitiesListed(ChunkPos pos){check();return entityList.containsKey(pos.pack());}
+    boolean entitiesListed(ChunkPos pos){check();return entityList.containsKey(pos.pack())&&(playerWaves==null||entityAccessibleFull(pos));}
     Map<ChunkPos,Long> entityListing() {
         check();
         var listed=new LinkedHashMap<ChunkPos,Long>();
-        entityList.forEach((key,order)->listed.put(ChunkPos.unpack(key),order));
+        entityList.forEach((key,order)->{var at=ChunkPos.unpack(key);if(playerWaves==null||entityAccessibleFull(at))listed.put(at,order);});
         return listed;
     }
 

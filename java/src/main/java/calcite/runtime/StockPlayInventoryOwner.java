@@ -1634,6 +1634,14 @@ public final class StockPlayInventoryOwner {
         return new DirectUseHand(selected, hand==PlayerBlockUse.Hand.MAIN?inventory.watchHand(selected):0,
                 inventory.bundlePick(slot),inventory.menuSlot(slot),activeMenu());
     }
+    /** Native whole-view resend publishes only the current peer's ordinary
+     * inventory and its actual live open screen, never a stale bootstrap. */
+    void resendCurrentInventory(Consumer<byte[]> output)throws ProtocolException {
+        check();ingress.repair(output);
+        if(table!=null&&table.valid.getAsBoolean())table.withOutput(output,table.menu::sendAll);
+        else if(storage!=null&&storage.live())storage.withOutput(output,storage.menu::sendAll);
+        else if(station!=null&&station.live())station.withOutput(output,()->{station.menu.sendAll();station.sendData();});
+    }
     void repairDirectUse(PlayerBlockUse.Hand hand,Consumer<byte[]> output)throws ProtocolException {
         check();
         if(table!=null)table.withOutput(output,table.menu::sendAll);

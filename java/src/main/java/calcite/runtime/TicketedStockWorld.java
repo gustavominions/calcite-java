@@ -1938,7 +1938,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 // Reject a future unsupported due callback before advancing
                 // the private timeline; earlier valid turns may still drain.
                 var due=lease.beforeResidentTurn(world.timeline.gameTime+1);
-                if(world.hooks instanceof ManagedScheduledBlocks scheduled)scheduled.prepare(due);
+                if(world.hooks instanceof ManagedScheduledBlocks scheduled)scheduled.prepare(due,world.timeline.gameTime+1);
                 else if(!due.isEmpty())throw new IOException("private managed scheduled owner absent");
                 // Actual local timeline and native owner bodies, not a
                 // fabricated listing or input event. The root remains paused.

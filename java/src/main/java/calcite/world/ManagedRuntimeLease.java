@@ -24,6 +24,8 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private final StockWorldGeneration generator;
     private final calcite.runtime.StockSpawnSettings emptyFarm;
     private final ManagedTimedTerrain timedTerrain;
+    private final Path environmentBundle;
+    private EnvironmentOracle stockEnvironment;
     private final ChunkPos center;
     private final Set<ChunkPos> allowed,centers;
     private final ManagedOrdinaryLedger ordinaryLedger;
@@ -136,14 +138,16 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 throw new IOException("invalid adopted comparator sidecars");
             var seen=new HashSet<calcite.game.BlockPos>();var registry=VanillaWorldRegistries.v26_4_1();
             for(var raw:rows.elements()){
-                if(!(raw instanceof CompoundTag row)||!row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))||
-                        !new StringTag("minecraft:comparator").equals(row.children().get("id"))||
+                if(!(raw instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag kind)||
                         !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z)||
-                        !(row.children().get("OutputSignal") instanceof IntTag signal)||signal.value()<0||signal.value()>15||
                         x.value()>>4!=center.x()||z.value()>>4!=center.z()||y.value()<bounds.minY()||y.value()>=bounds.maxY()||
                         !seen.add(new calcite.game.BlockPos(x.value(),y.value(),z.value()))||
-                        !registry.blockName(registry.blockType(terrain.world().block(x.value()&15,y.value(),z.value()&15))).equals("minecraft:comparator"))
-                    throw new IOException("adopted managed terrain requires canonical comparator sidecars only");
+                        !registry.blockName(registry.blockType(terrain.world().block(x.value()&15,y.value(),z.value()&15))).equals(kind.value()))
+                    throw new IOException("adopted managed terrain requires canonical supported block entities");
+                boolean comparator=kind.value().equals("minecraft:comparator")&&row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))&&
+                        row.children().get("OutputSignal") instanceof IntTag signal&&signal.value()>=0&&signal.value()<=15;
+                boolean detector=kind.value().equals("minecraft:daylight_detector")&&row.children().keySet().equals(Set.of("id","x","y","z"));
+                if(!comparator&&!detector)throw new IOException("adopted managed terrain requires canonical comparator/daylight sidecars only");
             }
         }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
@@ -167,7 +171,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         return rows;
     }
     static ManagedRuntimeLease open(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
-            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Runnable release)throws IOException{
+            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Path environmentBundle,Runnable release)throws IOException{
         if(!lock.isValid()||lock.isShared())throw new IOException("managed runtime requires exact exclusive lease");
         if(!name.equals(generator.dimension())||generator.seed()!=((LongTag)descriptor.children().get("seed")).value())
             throw new IOException("managed runtime generator differs");
@@ -320,15 +324,15 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             if(ordinary)ledger.recover(ordinaryExpected);
             else if(!Arrays.equals(nextClock!=null?nextClock:oldClockImage.bytes(),restoredClock.bytes()))
                 throw new IOException("managed runtime cold local clock recovery differs");
-            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,adopted,release);
+            return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,adopted,environmentBundle,release);
         }catch(IOException|RuntimeException failed){try{rescue.close();}catch(IOException close){failed.addSuppressed(close);}throw failed;}
     }
     private ManagedRuntimeLease(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
             ChunkPos center,Path journal,Path receipt,byte[] identity,FileLock lock,SavedChunkTicks ticks,
             StockWorldRescue rescue,SavedChunkFeed.Dimension bounds,Set<ChunkPos> allowed,Set<ChunkPos> centers,ManagedOrdinaryLedger ledger,boolean resident,String residentIdentity,
-            WorldTimeFiles.Image restoredClock,boolean borderMode,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Runnable release)throws IOException{
+            WorldTimeFiles.Image restoredClock,boolean borderMode,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Path environmentBundle,Runnable release)throws IOException{
         this.root=root;this.folder=folder;this.region=folder.resolve("region");this.name=name;this.descriptor=descriptor;
-        this.generator=generator;this.emptyFarm=emptyFarm;this.center=center;this.timedTerrain=adopted?new ManagedTimedTerrain(region,center,allowed,ticks):null;this.journal=journal;this.receipt=receipt;this.identity=identity;
+        this.generator=generator;this.emptyFarm=emptyFarm;this.environmentBundle=environmentBundle;this.center=center;this.timedTerrain=adopted?new ManagedTimedTerrain(region,center,allowed,ticks):null;this.journal=journal;this.receipt=receipt;this.identity=identity;
         this.lock=lock;this.ticks=ticks;this.rescue=rescue;this.bounds=bounds;this.release=release;
         this.allowed=allowed;this.centers=centers;this.ordinaryLedger=ledger;this.resident=resident;
         var families=ledger==null?null:ledger.families();
@@ -402,6 +406,19 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     public synchronized void beginAdoptedCallback(Due due,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.beginCallback(due,terrain);
+    }
+    public synchronized EnvironmentOracle stockEnvironment()throws IOException{
+        active();if(timedTerrain==null||environmentBundle==null)throw new IOException("managed stock environment owner absent");
+        if(stockEnvironment==null)stockEnvironment=EnvironmentOracle.open(environmentBundle,false);
+        return stockEnvironment;
+    }
+    public synchronized void beginAdoptedDaylight(calcite.game.BlockPos pos,Set<ChunkPos> terrain,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick||time%20!=0||localClocks==null)throw new IOException("managed daylight row outside local clock turn");
+        timedTerrain.beginDaylight(pos,terrain);
+    }
+    public synchronized void completedAdoptedDaylight(calcite.game.BlockPos pos,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed daylight row owner absent");
+        timedTerrain.completedDaylight(pos);
     }
     public synchronized void acceptedAdoptedSchedule(boolean fluid,calcite.game.ScheduledBlockTicks.Tick tick,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed scheduled turn owner absent");timedTerrain.scheduled(fluid,tick,time);

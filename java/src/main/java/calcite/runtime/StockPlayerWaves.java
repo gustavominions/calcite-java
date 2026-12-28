@@ -8,9 +8,9 @@ import java.util.*;
  * Every receipt is scoped to the exact holder/demand generation and successful physical body. */
 final class StockPlayerWaves {
     private static final int FULL_HOLD=20;
-    record Candidate(ChunkPos pos,ChunkDistanceManager.Demand demand,int level,int queue,long physical){}
+    record Candidate(ChunkPos pos,ChunkDistanceManager.Demand demand,int level,int queue,long physical,boolean confirmed){}
     private record Ranked(ChunkDistanceManager.Demand demand,long rank){}
-    private record Told(ChunkDistanceManager.Demand demand,long physical,long publication){}
+    private record Told(ChunkDistanceManager.Demand demand,long physical,long publication,int waitingLevel){}
     private record Held(ChunkDistanceManager.Demand demand,long physical,long since){}
     private final Map<ChunkPos,Ranked> ranks=new HashMap<>();
     private final Map<ChunkPos,Told> told=new HashMap<>();
@@ -34,6 +34,15 @@ final class StockPlayerWaves {
     }
     void publish(List<Candidate> cut,long now){
         prune(cut);
+        // Native confirms an existing Hidden FULL separately from its physical future.
+        // Demotion cancels the earlier confirmation; a promotion requiring the stronger
+        // entity future updates it. The original FULL place survives Shown.
+        for(var c:cut){
+            var before=told.get(c.pos);
+            if(before==null||before.waitingLevel==0)continue;
+            int waiting=c.confirmed||c.level>before.waitingLevel?0:c.level;
+            if(waiting!=before.waitingLevel)told.put(c.pos,new Told(c.demand,c.physical,before.publication,waiting));
+        }
         long pending=Long.MAX_VALUE;int lowest=ChunkDistanceManager.FULL_LEVEL+1;
         for(var c:cut)if(c.physical==0){
             var rank=ranks.get(c.pos);
@@ -59,12 +68,14 @@ final class StockPlayerWaves {
             var rank=ranks.remove(c.pos);
             // Native full_places keeps its previously assigned wave place, including
             // when the older physical future completes after another timed-out publication.
-            told.put(c.pos,new Told(c.demand,c.physical,rank==null?++clock:rank.rank));
+            int wait=c.level<=ChunkDistanceManager.BLOCK_LEVEL&&!c.confirmed?c.level:0;
+            told.put(c.pos,new Told(c.demand,c.physical,rank==null?++clock:rank.rank,wait));
         }
     }
     long published(ChunkPos at,ChunkDistanceManager.Demand demand,long physical){
         var p=told.get(at);
-        return p==null||p.physical!=physical||!p.demand.equals(demand)?0:p.publication;
+        return p==null||p.waitingLevel!=0||p.physical!=physical||!p.demand.equals(demand)?0:p.publication;
     }
+    int visibility(ChunkPos at){var t=told.get(at);return t==null?0:t.waitingLevel!=0?1:2;}
     long rank(ChunkPos at){var r=ranks.get(at);return r==null?0:r.rank;}
 }

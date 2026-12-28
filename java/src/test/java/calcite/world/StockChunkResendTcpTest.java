@@ -70,7 +70,7 @@ public final class StockChunkResendTcpTest {
             coldEquals(feed.read(C).orElseThrow(),ChunkPacket.decode(result));
             lightGate(feed);
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("actual encrypted stock local chunk resend: 49+49 ordinary views, two changed FULL/light packets to Alex only, cold all decoded cells/present light/heightmaps exact (saved palette/empty-layer forms differ), duplicate/unseen/overflow refused, no extra inventory/entity/forget/ticket, two healthy saves");
+        System.out.println("actual encrypted stock local chunk resend: 49+49 ordinary views, two changed FULL/light packets and one deduplicated single plus whole-view overflow to Alex only, cold all decoded cells/present light/heightmaps exact (saved palette/empty-layer forms differ), duplicate deduped, unseen refused, overflow all 49 plus exact current inventory, no entity/forget/ticket, two healthy saves");
     }
     /** The live palette retains its now-unused glowstone slot; the disk
      * pack compacts it at cold reopen. Compare every cell, count, height and
@@ -160,7 +160,13 @@ public final class StockChunkResendTcpTest {
                 if(phase<=2)try{expected.put(phase,owner.level().full(C).orElseThrow().packet().encode());}
                 catch(java.io.IOException bad){throw new java.io.UncheckedIOException(bad);}
                 asked.set(phase);
-                return phase==3?Collections.nCopies(1025,C):List.of(C,FAR,C);
+                if(phase==3)return Collections.nCopies(1025,C);
+                if(phase==4){
+                    var keys=new ArrayList<ChunkPos>();keys.add(new ChunkPos(2,1));
+                    for(int i=0;i<1024;i++)keys.add(new ChunkPos(100+i,100));
+                    return keys;
+                }
+                return List.of(C,FAR,C);
             }
             public boolean continuePlaying(long now,List<PreparedCohortService.Player> players){
                 if(players.size()==2){tick.set(now);placement.set(owner.regionPlacement());}return !stop.get();
@@ -192,11 +198,14 @@ public final class StockChunkResendTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->asked.get()==2&&aw.count(C)==3);
                 bytes(aw.packet(C,2),expected.get(2),"fresh second FULL snapshot");
                 check(!Arrays.equals(aw.packet(C,2),aw.packet(C,1)),"stale luminous packet");
-                want.set(3);SavedWorldTcpAdmissionTest.until(()->asked.get()==3);
+                want.set(3);SavedWorldTcpAdmissionTest.until(()->asked.get()==3&&aw.count(C)==4);
+                eq(aw.total(),52,"duplicate-only request sends once");eq(aw.other(),af,"duplicate does not resend inventory");
+                want.set(4);SavedWorldTcpAdmissionTest.until(()->asked.get()==4&&aw.total()==101);
                 long done=tick.get();SavedWorldTcpAdmissionTest.until(()->tick.get()>done+8);
-                eq(aw.total(),51,"A exactly two single resends");eq(bw.total(),49,"B no resend");
+                eq(aw.total(),101,"A whole 49 once after three single resends");eq(bw.total(),49,"B no resend");
                 eq(aw.count(FAR),0,"unheld far request refused");eq(aw.distinct(),49,"no new view/ticket");
-                eq(aw.other(),af,"A no extra inventory/entity/forget");eq(bw.other(),bf,"B no extra inventory/entity/forget");
+                eq(aw.other(),List.of(af.get(0)+1,af.get(1),af.get(2),af.get(3)),"A exactly one full current inventory, no entity/forget");eq(bw.other(),bf,"B no extra inventory/entity/forget");
+                eq(aw.count(C),5,"whole view exactly one current center");
                 eq(placement.get(),original,"no region player or ticket changes");
                 check(!ar.isDone()&&!br.isDone(),"both peers stay playing");
                 sa.shutdownOutput();sb.shutdownOutput();stop.set(true);ar.get(10,TimeUnit.SECONDS);br.get(10,TimeUnit.SECONDS);

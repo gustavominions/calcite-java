@@ -20,7 +20,7 @@ import java.util.*;
 final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
-    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
+    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),DAYLIGHT=id("daylight_detector"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
     private final TicketedStockWorld owner;
     private final TicketedStockLevel level;
     private final ManagedRuntimeLease lease;
@@ -33,6 +33,9 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private record FluidPlan(Due due,Basin basin) implements Plan{public Set<calcite.world.ChunkPos> terrain(){return basin==null?Set.of():basin.terrain;}}
     private Map<Key,Plan> batch=Map.of();
     private Plan active;
+    private Map<BlockPos,Circuit> daylightRows=Map.of();
+    private Circuit activeDaylight;
+    private LiveDaylightDetectors daylight;
     private boolean blockPhase,fluidPhase;
     private final Set<BlockPos> expectedFizz=new HashSet<>();
     ManagedScheduledBlocks(TicketedStockWorld owner,ManagedRuntimeLease lease,StockLevelRandom random,StockGameRules rules)throws IOException{
@@ -104,7 +107,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         return new Basin(Set.copyOf(cells),Set.copyOf(shell),footprint(cells));
     }
     private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR;}
-    private static boolean component(int kind){return scheduledKind(kind)||kind==WIRE||kind==LEVER||kind==POWER;}
+    private static boolean component(int kind){return scheduledKind(kind)||kind==DAYLIGHT||kind==WIRE||kind==LEVER||kind==POWER;}
     private Circuit circuit(BlockPos start)throws IOException{
         var components=new LinkedHashMap<BlockPos,Integer>();var closure=new LinkedHashSet<BlockPos>();var fifo=new ArrayDeque<BlockPos>();fifo.add(start);components.put(start,live.blocks().blockKind(state(start)));
         while(!fifo.isEmpty()){
@@ -119,6 +122,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     var row=live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported);
                     if(!new StringTag("minecraft:comparator").equals(row.children().get("id"))||!(row.children().get("OutputSignal") instanceof IntTag out)||out.value()<0||out.value()>15)throw unsupported();
                 }
+            }
+            if(kind==DAYLIGHT){
+                var row=live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported);
+                if(!row.children().equals(Map.of("id",new StringTag("minecraft:daylight_detector"),"x",new IntTag(pos.x()),"y",new IntTag(pos.y()),"z",new IntTag(pos.z()))))throw unsupported();
             }
             if(kind==LEVER){
                 String face=live.blocks().prop(s,"face");var facing=live.blocks().facing(s);
@@ -138,9 +145,36 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         }
         return new Circuit(Map.copyOf(components),Set.copyOf(closure),footprint(components.keySet()));
     }
-    void prepare(List<Due> due)throws IOException{
-        if(!batch.isEmpty()||active!=null||blockPhase||fluidPhase)throw new IOException("private scheduled batch still outstanding");
-        if(due.isEmpty())return;
+    private long ownClock()throws IOException{
+        return lease.localClocks().orElseThrow(()->new IOException("managed daylight requires exact local clock"))
+                .clocks().stream().filter(c->c.name().equals("minecraft:overworld")).findFirst()
+                .orElseThrow(()->new IOException("managed daylight clock source absent")).totalTicks();
+    }
+    private long clockValue(){try{return ownClock();}catch(IOException failure){throw new UncheckedIOException(failure);}}
+    private Map<BlockPos,Circuit> planDaylight(long time)throws IOException{
+        if(time%20!=0)return Map.of();
+        var plans=new LinkedHashMap<BlockPos,Circuit>();
+        for(var column:owner.simulation().tickingNow()){
+            var at=new calcite.world.ChunkPos(column.x(),column.z());var full=level.full(at).orElseThrow(ManagedScheduledBlocks::unsupported);
+            if(full.document()==null||!(full.document().tag().children().get("block_entities") instanceof ListTag rows))continue;
+            for(var raw:rows.elements())if(raw instanceof CompoundTag row&&new StringTag("minecraft:daylight_detector").equals(row.children().get("id"))){
+                if(!(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z))throw unsupported();
+                var pos=new BlockPos(x.value(),y.value(),z.value());if(!pos.chunk().equals(column)||plans.size()>=64||plans.putIfAbsent(pos,circuit(pos))!=null)throw unsupported();
+            }
+        }
+        if(!plans.isEmpty()){
+            ownClock();
+            if(daylight==null){
+                var environment=lease.stockEnvironment();String type=lease.generator().dimensionType();
+                daylight=new LiveDaylightDetectors(level,live.world(),live.blocks(),
+                        ()->environment.skyDarken(type,clockValue(),0,0),()->environment.sunAngle(type,clockValue(),0,0));
+            }
+        }
+        return plans;
+    }
+    void prepare(List<Due> due,long time)throws IOException{
+        if(!batch.isEmpty()||active!=null||blockPhase||fluidPhase||activeDaylight!=null||!daylightRows.isEmpty())throw new IOException("private scheduled batch still outstanding");
+        var daylightPlan=planDaylight(time);
         var planned=new LinkedHashMap<Key,Plan>();var occupied=new HashSet<BlockPos>();var basins=new HashMap<BlockPos,Basin>();var circuits=new HashMap<BlockPos,Circuit>();
         // Verify blocks before fluids, like the actual scheduler phases. The
         // complete footprints must not overlap across different owners.
@@ -167,7 +201,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             }
             if(!Objects.equals(board.components.get(pos),kind)||planned.put(new Key(false,kind,pos),new BlockPlan(current,board))!=null)throw unsupported();
         }
-        batch=planned;
+        batch=planned;daylightRows=daylightPlan;
     }
     private boolean replaceLiquid(BlockPos pos,int next){
         if(!(active instanceof FluidPlan plan)||plan.basin==null||!plan.basin.cells.contains(pos)||!liquid(next))throw new IllegalStateException("private fluid displacement outside exact chamber");
@@ -181,10 +215,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private void published(LiveChunkEditor.Edit edit){
         if(edit.block()==null)return;
         var at=calcite.world.BlockPos.unpack(edit.block().packedPosition());var pos=new BlockPos(at.x(),at.y(),at.z());int next=edit.block().stateId();
-        if(active instanceof BlockPlan block){
-            Integer kind=block.circuit.components.get(pos);int before=live.world().previousState();
+        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight;
+        if(board!=null){
+            Integer kind=board.components.get(pos);int before=live.world().previousState();
             if(kind==null||live.blocks().blockKind(before)!=kind||live.blocks().blockKind(next)!=kind)throw new IllegalStateException("private circuit changed foreign block identity");
-            List<String> mutable=kind==TARGET?List.of("power"):kind==LAMP?List.of("lit"):kind==OBSERVER||kind==ROD||kind==COMPARATOR?List.of("powered"):
+            List<String> mutable=kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP?List.of("lit"):kind==OBSERVER||kind==ROD||kind==COMPARATOR?List.of("powered"):
                     kind==REPEATER?List.of("powered","locked"):kind==WIRE?List.of("power","north","south","west","east"):List.of();
             int expected=before;for(String prop:mutable)expected=live.blocks().with(expected,prop,live.blocks().prop(next,prop));
             if(expected!=next||expected==before)throw new IllegalStateException("private circuit changed unrelated block facts");
@@ -221,7 +256,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     void verifySchedule(boolean fluid,Tick tick){
         long delay=tick.trigger()-owner.gameTime();
-        if(active instanceof BlockPlan block&&!fluid&&Objects.equals(block.circuit.components.get(tick.position()),tick.kind())){
+        Circuit board=active instanceof BlockPlan block?block.circuit:activeDaylight;
+        if(board!=null&&!fluid&&Objects.equals(board.components.get(tick.position()),tick.kind())){
             int kind=tick.kind(),priority=tick.priority();
             // Native checkRepeater/checkComparator, observer pulse, lamp
             // release. The actual scheduler records accepted kind/order,
@@ -253,8 +289,30 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     @Override public void block(Owned owned){callback(false,owned);}
     @Override public void fluid(Owned owned){callback(true,owned);}
     void completedTurn()throws IOException{
-        if(!batch.isEmpty()||active!=null||!expectedFizz.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
+        if(!batch.isEmpty()||active!=null||activeDaylight!=null||!daylightRows.isEmpty()||!expectedFizz.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
         blockPhase=false;fluidPhase=false;
+    }
+    @Override public void blockEntities(Set<BlockPos.ChunkPos> columns)throws IOException{
+        if(daylightRows.isEmpty())return;
+        if(daylight==null||active!=null||activeDaylight!=null||!batch.isEmpty())throw unsupported();
+        var turn=daylight.begin(owner.gameTime());if(turn==null)throw unsupported();
+        // Actual existing source traversal. The saved rows' order and native
+        // shared environment sample are preserved; no synthetic scheduled row.
+        for(var column:columns){
+            var at=new calcite.world.ChunkPos(column.x(),column.z());var full=level.full(at).orElse(null);
+            if(full==null||full.document()==null||!(full.document().tag().children().get("block_entities") instanceof ListTag rows))continue;
+            for(var raw:rows.elements())if(raw instanceof CompoundTag row&&new StringTag("minecraft:daylight_detector").equals(row.children().get("id"))){
+                var pos=new BlockPos(((IntTag)row.children().get("x")).value(),((IntTag)row.children().get("y")).value(),((IntTag)row.children().get("z")).value());
+                var prior=daylightRows.get(pos);if(prior==null)throw unsupported();
+                var now=circuit(pos);if(!prior.components.equals(now.components)||!prior.terrain.equals(now.terrain))throw unsupported();
+                activeDaylight=now;try{
+                    lease.beginAdoptedDaylight(pos,now.terrain,owner.gameTime());
+                    if(!turn.tickRow(column,row))throw unsupported();
+                    lease.completedAdoptedDaylight(pos,owner.gameTime());daylightRows.remove(pos);
+                }finally{activeDaylight=null;}
+            }
+        }
+        if(!daylightRows.isEmpty())throw unsupported();
     }
     @Override public void beginTick()throws IOException{live.beginTick();}
     @Override public void beforeUnpack(BlockPos.ChunkPos at){

@@ -21,6 +21,7 @@ final class ManagedTimedTerrain {
     private final Map<ChunkPos,SavedChunkTicks.Queues> queues=new LinkedHashMap<>(),pending=new LinkedHashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> edited=new LinkedHashMap<>();
     private Due activeDue;
+    private calcite.game.BlockPos activeDaylight;
     private Set<ChunkPos> activeTerrain=Set.of();
     private final Set<Due> remaining=new HashSet<>();
     private final Map<ChunkPos,Long> unpacked=new HashMap<>();
@@ -53,7 +54,7 @@ final class ManagedTimedTerrain {
         unpacked.putIfAbsent(at,gameTime);
     }
     List<Due> beforeTurn(long time)throws IOException{
-        if(published||activeDue!=null||!remaining.isEmpty()||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
+        if(published||activeDue!=null||activeDaylight!=null||!remaining.isEmpty()||time<age||time>Long.MAX_VALUE-1000)throw new IOException("adopted resident age or checkpoint already retired");
         return due(time);
     }
     private List<Due> due(long time)throws IOException{
@@ -73,7 +74,7 @@ final class ManagedTimedTerrain {
      * its first callback. A neighboring callback can reschedule a later row
      * from that batch; it cannot be treated as a duplicate of the removed row. */
     void beginPhase(boolean fluid,long time)throws IOException{
-        if(activeDue!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase still active");
+        if(activeDue!=null||activeDaylight!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase still active");
         for(var current:due(time))if(current.fluid()==fluid){
             var row=current.row();var at=new ChunkPos(row.position().x()>>4,row.position().z()>>4);
             var old=pending.get(at);var next=new ArrayList<>(fluid?old.fluids():old.blocks());
@@ -87,11 +88,11 @@ final class ManagedTimedTerrain {
             throw new IOException("managed scheduled footprint outside owned FULL/unpacked terrain");
     }
     void beginCallback(Due due,Set<ChunkPos> terrain)throws IOException{
-        if(activeDue!=null||!remaining.contains(due)||!allowed.containsAll(terrain))throw new IOException("managed scheduled callback outside collected phase");
+        if(activeDue!=null||activeDaylight!=null||!remaining.contains(due)||!allowed.containsAll(terrain))throw new IOException("managed scheduled callback outside collected phase");
         activeDue=due;activeTerrain=Set.copyOf(terrain);
     }
     void scheduled(boolean fluid,Tick tick,long time)throws IOException{
-        if(activeDue==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
+        if(activeDue==null&&activeDaylight==null||tick.trigger()<=time)throw new IOException("unexpected managed scheduled callback continuation");
         var at=new ChunkPos(tick.position().x()>>4,tick.position().z()>>4);var old=pending.get(at);
         if(old==null||!unpacked.containsKey(at))throw new IOException("managed scheduled receiver not unpacked");
         var next=new ArrayList<>(fluid?old.fluids():old.blocks());
@@ -103,12 +104,27 @@ final class ManagedTimedTerrain {
         if(!due.equals(activeDue)||!remaining.remove(due))throw new IOException("foreign managed scheduled result");
         activeDue=null;activeTerrain=Set.of();
     }
+    /** Distinct native block-entity row phase, never a synthesized tick. */
+    void beginDaylight(calcite.game.BlockPos pos,Set<ChunkPos> terrain)throws IOException{
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        if(published||activeDue!=null||activeDaylight!=null||!remaining.isEmpty()||!allowed.containsAll(terrain)||!terrain.contains(at)||!unpacked.containsKey(at))
+            throw new IOException("managed daylight outside exact block-entity row owner");
+        var doc=edited.get(at);if(doc==null)doc=ChunkNbtDocument.read(original.get(at));
+        if(!(doc.tag().children().get("block_entities") instanceof ListTag rows)||rows.elements().stream().noneMatch(raw->raw instanceof CompoundTag row&&
+                row.children().equals(Map.of("id",new StringTag("minecraft:daylight_detector"),"x",new IntTag(pos.x()),"y",new IntTag(pos.y()),"z",new IntTag(pos.z())))))
+            throw new IOException("managed daylight lacks exact current saved row identity");
+        activeDaylight=pos;activeTerrain=Set.copyOf(terrain);
+    }
+    void completedDaylight(calcite.game.BlockPos pos)throws IOException{
+        if(!pos.equals(activeDaylight))throw new IOException("foreign managed daylight row result");
+        activeDaylight=null;activeTerrain=Set.of();
+    }
     private void refreshEarliest(ChunkPos at){
         int first=Integer.MAX_VALUE;for(var row:all(pending.get(at)))first=Math.min(first,row.delay());
         if(first==Integer.MAX_VALUE)earliest.remove(at);else earliest.put(at,first);
     }
     void edit(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(activeDue==null||published||!activeTerrain.contains(at))
+        if(activeDue==null&&activeDaylight==null||published||!activeTerrain.contains(at))
             throw new IOException("managed mutable terrain outside actual admitted callback");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position()))throw new IOException("managed scheduled terrain before-image differs");
@@ -125,7 +141,7 @@ final class ManagedTimedTerrain {
      * FULL footprint before any resident callback. This separate internal
      * receipt cannot change palettes, sidecars, heightmaps or pending work. */
     void reconcileLighting(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
-        if(published||!allowed.contains(at)||activeDue!=null&&!activeTerrain.contains(at))throw new IOException("managed lighting outside exact held terrain");
+        if(published||!allowed.contains(at)||(activeDue!=null||activeDaylight!=null)&&!activeTerrain.contains(at))throw new IOException("managed lighting outside exact held terrain");
         var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position())||!before.rootName().equals(after.rootName()))
             throw new IOException("managed lighting before-image differs");
@@ -149,7 +165,7 @@ final class ManagedTimedTerrain {
         return List.copyOf(result);
     }
     private boolean comparatorOutput(Tag before,Tag after){
-        if(activeDue.fluid()||activeDue.row().kind()!=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:comparator"))||
+        if(activeDue==null||activeDue.fluid()||activeDue.row().kind()!=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:comparator"))||
                 !(before instanceof ListTag old)||!(after instanceof ListTag next)||old.elementType()!=10||next.elementType()!=10||old.elements().size()!=next.elements().size())return false;
         var pos=activeDue.row().position();int changed=0;
         for(int i=0;i<old.elements().size();i++){
@@ -189,7 +205,7 @@ final class ManagedTimedTerrain {
     }
     Map<ChunkPos,StockWorldRescue.TerrainImage> images(long time)throws IOException{
         if(published)return Map.of();
-        if(activeDue!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase not completely drained");
+        if(activeDue!=null||activeDaylight!=null||!remaining.isEmpty())throw new IOException("managed scheduled phase not completely drained");
         for(var at:allowed)if(!staged.containsKey(at)){
             var exact=reduced(at,time);if(!exact.equals(queues.get(at)))throw new IOException("missing actual adopted scheduled queue checkpoint");
             if(edited.containsKey(at))stage(at,exact,time);

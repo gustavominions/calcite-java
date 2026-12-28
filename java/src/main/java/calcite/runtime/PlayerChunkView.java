@@ -75,7 +75,10 @@ public final class PlayerChunkView {
     private final Set<ChunkPos> seen=new HashSet<>();
     // Native send_first_again has its own priority FIFO: these columns
     // remain sent and still receive ordinary block/entity updates meanwhile.
-    private LinkedHashSet<ChunkPos> again;
+    private LinkedHashSet<ChunkPos> again,individualAgain;
+    /** Bound the whole explicit local request just as native effect storage is bounded. */
+    private static final int MAX_RESEND_ACTIONS=32768;
+    enum ResendAdmission { REFUSED, SINGLES, WHOLE_VIEW }
     private final Rate rate;
     private final int byteBudget;
     private View view;
@@ -140,6 +143,8 @@ public final class PlayerChunkView {
         var before=tracked;var after=next.chunks();var lost=new ArrayList<ChunkPos>();
         for(var c:before)if(!next.sees(c)){
             boolean sent=seen.remove(c);
+            if(again!=null)again.remove(c);
+            if(individualAgain!=null)individualAgain.remove(c);
             if(alive&&(sent||!pending.has(c.pack())))lost.add(c);
         }
         var changes=new TreeMap<ChunkPos,Boolean>(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
@@ -164,7 +169,7 @@ public final class PlayerChunkView {
     void retire(){
         owner();
         for(var at:tracked)pending.remove(at.pack());
-        seen.clear();if(again!=null)again.clear();tracked=List.of();view=null;
+        seen.clear();if(again!=null)again.clear();if(individualAgain!=null)individualAgain.clear();tracked=List.of();view=null;
     }
 
     private boolean nearSeen(ChunkPos chunk){
@@ -172,22 +177,46 @@ public final class PlayerChunkView {
                 &&Math.abs((long)chunk.z()-view.center.z())<=NEAR;
     }
 
-    /** Trusted local same-view requests only. Refuse an overflowing set
-     * atomically: the native whole-view/inventory fallback is not bound. */
-    boolean sendFirstAgain(List<ChunkPos> keys){
+    /** The trusted local owner only lends the existing sent view. Native net
+     * actions retain at most 1024 distinct requested keys, then set the
+     * whole-view resend flag. Even unsent requests count toward that bound;
+     * neither they nor the fallback can create a new chunk demand. */
+    ResendAdmission requestResends(List<ChunkPos> keys,ChunkPos player){
         owner();
-        if(keys==null||keys.size()>MAX_RESEND_CHUNKS)return false;
-        if(keys.isEmpty())return true;
-        var first=new LinkedHashSet<ChunkPos>();
+        if(keys==null||keys.size()>MAX_RESEND_ACTIONS||view==null)return ResendAdmission.REFUSED;
+        if(keys.isEmpty())return ResendAdmission.SINGLES;
+        var raw=new LinkedHashSet<ChunkPos>();
+        boolean overflow=false;
         for(var key:keys){
-            if(key==null)return false;
-            if(nearSeen(key))first.add(key);
+            if(key==null||key.x() < -1875000||key.x() >= 1875000||key.z() < -1875000||key.z() >= 1875000)
+                return ResendAdmission.REFUSED;
+            if(raw.contains(key))continue;
+            if(raw.size()<MAX_RESEND_CHUNKS)raw.add(key);else overflow=true;
         }
-        if(first.isEmpty())return true;
-        if(again!=null)first.addAll(again);
-        if(first.size()>MAX_RESEND_CHUNKS)return false;
-        if(!first.isEmpty())again=first;
-        return true;
+        var first=new LinkedHashSet<ChunkPos>();
+        for(var key:raw)if(nearSeen(key))first.add(key);
+        var individuals=new LinkedHashSet<>(first);
+        if(individualAgain!=null)individuals.addAll(individualAgain);
+        if(individuals.size()>MAX_RESEND_CHUNKS)overflow=true;
+        if(overflow){
+            // Direct native send_again restarts the entire already sent near
+            // view in distance/x/z order, then send_first_again promotes the
+            // admitted individual keys. No forget, respawn, or fresh reads.
+            var all=seen.stream().filter(this::nearSeen)
+                    .sorted(Comparator.comparingInt((ChunkPos at)->at.distanceSquared(player))
+                            .thenComparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();
+            individualAgain=first.isEmpty()?null:new LinkedHashSet<>(first);
+            first.addAll(all);again=first;
+            return ResendAdmission.WHOLE_VIEW;
+        }
+        if(!first.isEmpty()){
+            if(again!=null)first.addAll(again);
+            again=first;individualAgain=individuals;
+        }
+        return ResendAdmission.SINGLES;
+    }
+    boolean sendFirstAgain(List<ChunkPos> keys){
+        owner();return view!=null&&requestResends(keys,view.center())!=ResendAdmission.REFUSED;
     }
     int queuedResends(){owner();return again==null?0:again.size();}
 
@@ -245,7 +274,7 @@ public final class PlayerChunkView {
             int probes=Math.min(again.size(),ceiling+AGAIN_LOOKS);
             for(var at:new ArrayList<>(again)){
                 if(positions.size()>=ceiling||probes--==0)break;
-                if(!nearSeen(at)){again.remove(at);continue;}
+                if(!nearSeen(at)){again.remove(at);if(individualAgain!=null)individualAgain.remove(at);continue;}
                 if(positions.contains(at))continue;
                 var data=source.resendReady(at);
                 if(data.isEmpty()){again.remove(at);again.add(at);continue;}
@@ -267,7 +296,7 @@ public final class PlayerChunkView {
             packets.add(PlayWorldPackets.writeBatchFinish(size));
             var batch=new Batch(positions.subList(at,end),packets);
             sink.accept(batch);
-            for(var c:batch.chunks()){seen.add(c);pending.remove(c.pack());if(again!=null)again.remove(c);}
+            for(var c:batch.chunks()){seen.add(c);pending.remove(c.pack());if(again!=null)again.remove(c);if(individualAgain!=null)individualAgain.remove(c);}
             quota=Float.isInfinite(quota)?quota:quota-size;
             unacknowledged++;
             at=end;
