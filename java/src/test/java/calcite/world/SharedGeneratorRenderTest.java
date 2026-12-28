@@ -65,10 +65,11 @@ public final class SharedGeneratorRenderTest {
     private static void nonadjacent(StockGeneratorRenderer.Inputs in)throws Exception{
         var area=new Area(30<<4,31<<4,34<<4,35<<4);
         var first=new ArrayList<ChunkPos>();var old=new ArrayList<ChunkPos>();
-        var generated=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,true,first::add);
-        var original=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,false,old::add);
+        var generated=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,true,first::add,2);
+        var original=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,false,old::add,1);
         compare(generated.image(),original.image(),"nonadjacent sampled height map");
         order(first,old,generated.generation(),original.generation());
+        check(generated.generation().peakActive()==2&&original.generation().peakActive()==1,"actual detached generation workers");
         check(first.equals(StockGeneratorRenderer.plan(View.HEIGHTS,area,null,64))
                 &&first.containsAll(List.of(new ChunkPos(30,31),new ChunkPos(34,31),new ChunkPos(30,35),new ChunkPos(34,35)))
                 &&generated.requested()==4&&generated.generation().sharedFeaturePairs()==0
@@ -139,6 +140,11 @@ public final class SharedGeneratorRenderTest {
         for(var key:env)if(System.getenv(key)==null){System.out.println("needs pinned stock assets");System.exit(77);}
         var in=new StockGeneratorRenderer.Inputs(Path.of(System.getenv(env[0])),Path.of(System.getenv(env[1])),
                 Path.of(System.getenv(env[2])),Path.of(System.getenv(env[3])),Path.of(System.getenv(env[4])));
+        if(args.length==1&&args[0].equals("parallel")){
+            nonadjacent(in);slice(in);
+            System.out.printf("offline renderer: actual two-worker owner against serial, %d exact pixels / %d encoded PNG bytes%n",pixels,exactBytes);
+            return;
+        }
         map(in);slice(in);nonadjacent(in);positiveSquare(in);scene(in,false);scene(in,true);structuredSquare(in);
         System.out.printf("shared renderer: 8 PNGs, %d exact pixels / %d encoded bytes, native map/reversed slice/structure outside and selected orders unchanged%n",pixels,exactBytes);
     }

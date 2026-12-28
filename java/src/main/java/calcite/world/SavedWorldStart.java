@@ -90,6 +90,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final int searchRadius;
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
+    private ManagedProviderSaveQueue managedProviderQueue;
     private volatile SaveWriteUncertain uncertainSave;
     // Exact ordinary journal-before-terrain failure. The global world fence
     // remains in place; only previously queued independent player families
@@ -1160,6 +1161,7 @@ public final class SavedWorldStart implements AutoCloseable {
      * until provider flush/close and final identity revalidation; no player, live chunk or Anvil owner. */
     public synchronized ManagedProviderRealm.Result readManagedProvider(String owner,String dimension,CompoundTag request,
             Path journal,calcite.plugin.PluginHost host,List<calcite.plugin.CalciteV1StorageWire.Key> keys)throws IOException{
+        if(managedProviderQueue!=null)throw new IOException("managed provider is held by its queued save owner");
         active();requireKnownSave();
         if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
                 ||rescue!=null||stockClockSave!=null||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
@@ -1174,10 +1176,12 @@ public final class SavedWorldStart implements AutoCloseable {
      * a fresh provider reader confirms the durable revision/payload of every mutation. */
     public synchronized ManagedProviderRealm.Commit writeManagedProvider(String owner,String dimension,CompoundTag request,
             Path journal,calcite.plugin.PluginHost host,List<ManagedProviderRealm.Edit> edits)throws IOException{
+        if(managedProviderQueue!=null)throw new IOException("managed provider is held by its queued save owner");
         return managedProviderMutation(owner,dimension,request,journal,host,edits,false);
     }
     public synchronized ManagedProviderRealm.Commit recoverManagedProvider(String owner,String dimension,CompoundTag request,
             Path journal,calcite.plugin.PluginHost host)throws IOException{
+        if(managedProviderQueue!=null)throw new IOException("managed provider is held by its queued save owner");
         return managedProviderMutation(owner,dimension,request,journal,host,List.of(),true);
     }
     private ManagedProviderRealm.Commit managedProviderMutation(String owner,String dimension,CompoundTag request,
@@ -1191,6 +1195,38 @@ public final class SavedWorldStart implements AutoCloseable {
         var folder=directory(dimensionPath(dimension),true);
         return ManagedProviderRealm.write(root,folder,dimension,request,journal,lock,host,edits,metadata().time(),recovering);
     }
+
+    /** One actual locally managed provider saving owner, with its own retry every second even
+     * without callers. It must drain before this exclusive saved-world lease can be released. */
+    public synchronized ManagedProviderSaveQueue openManagedProviderQueue(String owner,String dimension,CompoundTag request,
+            Path journal,calcite.plugin.PluginHost host)throws IOException{
+        if(managedProviderQueue!=null)throw new IOException("a managed provider save queue is already held");
+        var folder=queuedProviderFolder(owner,dimension);
+        var initial=ManagedProviderRealm.queueSource(root,folder,dimension,request,journal,lock,host,null,List.of());
+        if(!host.hasTrustedLocalStorage(initial.stamp().provider()))throw new IOException("queued provider not enabled and trusted");
+        var queue=new ManagedProviderSaveQueue(this,owner,dimension,request,journal,host,initial);
+        managedProviderQueue=queue;queue.start();return queue;
+    }
+    private Path queuedProviderFolder(String owner,String dimension)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||poseContinuity||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||rescue!=null||stockClockSave!=null||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
+            throw new IOException("queued provider requires idle exclusive cold-world owner");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))throw new IOException("queued provider collides with published dimension");
+        return directory(dimensionPath(dimension),true);
+    }
+    synchronized ManagedProviderRealm.QueueSource queuedProviderSource(ManagedProviderSaveQueue queue,List<calcite.plugin.CalciteV1StorageWire.Key> keys)throws IOException{
+        if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
+        return ManagedProviderRealm.queueSource(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
+                queue.journal(),lock,queue.host(),queue.stamp(),keys);
+    }
+    synchronized ManagedProviderRealm.Commit queuedProviderWrite(ManagedProviderSaveQueue queue,List<ManagedProviderRealm.Edit> edits,boolean recovery)throws IOException{
+        if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
+        return ManagedProviderRealm.write(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
+                queue.journal(),lock,queue.host(),edits,metadata().time(),recovery,queue.stamp());
+    }
+    synchronized void releaseManagedProviderQueue(ManagedProviderSaveQueue queue){if(managedProviderQueue==queue)managedProviderQueue=null;}
 
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
@@ -1677,7 +1713,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized calcite.runtime.TicketedStockChunks.Storage openStockChunkStorage(String dimension,
             CompoundTag expectedSettings,SavedChunkTicks ticks,SavedChunkFeed.BlockEntityProjection projection)throws IOException {
         active();requireKnownSave();
-        if(lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened.contains(dimension))
+        if(managedProviderQueue!=null||lock.isShared()||editableContinuity||voidFrontier!=null||stockStorageOpened.contains(dimension))
             throw new IOException("stock chunk storage requires an exclusive unshared generation owner");
         var realm=realms.stream().filter(r->r.name().equals(dimension)).findFirst()
                 .orElseThrow(()->new IOException("unknown generation dimension"));
@@ -5495,6 +5531,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
         if(!closed){
+            if(managedProviderQueue!=null)managedProviderQueue.close();
             var firstFailure=drainFirstLevel();
             closed=true;
             stockRegionInbox.close();

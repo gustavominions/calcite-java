@@ -1301,6 +1301,12 @@ final class LiveResidentMobs {
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
                     if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
+                if(nativeMove==null&&nativeFloor==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
+                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                    nativeFloor=world.simpleDryNeutralShapeCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
+                    nativeCollision=nativeFloor!=null;
+                }
                 if(nativeFloor!=null&&nativeFloor.honey()){
                     // HoneyBlock's side slide requires feet below its top,
                     // already excluded by the collision witness. The separate

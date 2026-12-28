@@ -464,6 +464,11 @@ public final class PluginHost implements AutoCloseable {
 
     /** Scope-limited local storage reader. A caller cannot mint a world binding or obtain a write
      * method on this loan. Plugin code is the same trusted JVM SPI as its existing load. */
+    /** Current exact local storage SPI admission; this neither opens a provider nor grants an ABI feature. */
+    public synchronized boolean hasTrustedLocalStorage(String id){
+        if(closed)return false;var loaded=plugins.get(id);
+        return loaded!=null&&loaded.enabled&&trusted.contains(id)&&loaded.entry instanceof LocalStorageProvider;
+    }
     public interface ManagedStorageRead {
         CalciteV1StorageSession.ReadResult read(CalciteV1StorageWire.Key key)throws IOException;
         List<Long> presence(CalciteV1StorageWire.Key region)throws IOException;

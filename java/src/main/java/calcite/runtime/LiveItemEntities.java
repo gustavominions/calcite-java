@@ -198,6 +198,9 @@ public final class LiveItemEntities {
             return move==null?null:new DryFloor(move,.6F);
         }
 
+        /** Static ordinary stock slab geometry, with the actual living step and restitution. */
+        default DryFloor simpleDryNeutralShapeCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){return null;}
+
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         /** Ordinary saved-only private constructor lane. Certify actual

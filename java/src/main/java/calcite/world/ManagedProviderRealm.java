@@ -36,13 +36,14 @@ public final class ManagedProviderRealm {
         private final Map<Path,Object> directoryKeys;
         private final WorldTimeFiles.Image descriptor,pinImage,levelImage;
         private final boolean writing,recovering;
+        private boolean recoveryClock;
         private ManagedProviderJournal pending;
         private boolean active=true;
         private Binding(Path root,Path folder,String dimension,String target,StorageProviderPin.Pin pin,Path journal,
                         FileLock lease,boolean writing,boolean recovering)throws IOException{
             this.worldRoot=root;this.folder=folder;this.dimension=dimension;this.target=target;this.pin=pin;
             this.directory=folder.resolve("storage").resolve(pin.provider());this.journal=journal;this.lease=lease;
-            this.writing=writing;this.recovering=recovering;this.levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
+            this.writing=writing;this.recovering=recovering;this.recoveryClock=recovering;this.levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
             if(levelImage.bytes()==null)throw new IOException("provider owner level.dat missing");
             this.descriptor=WorldTimeFiles.Image.capture(folder.resolve("calcite-world.dat"));
             this.pinImage=WorldTimeFiles.Image.capture(folder.resolve("storage/pin.txt"));
@@ -57,7 +58,7 @@ public final class ManagedProviderRealm {
         public String target(){return target;}
         public Path directory(){return directory;}
         public boolean writesAllowed(){return active&&writing&&Thread.currentThread()==owner;}
-        public boolean recoveryProfile(){return recovering;}
+        public boolean recoveryProfile(){return recoveryClock;}
         public void requireWrite(CalciteV1StorageSession.Write write)throws IOException{
             requireCurrent();if(!writesAllowed()||pending==null)throw new IOException("provider mutation requires current synced journal");
             pending.require(write);
@@ -176,6 +177,39 @@ public final class ManagedProviderRealm {
             binding.requireCurrent();return result;
         }finally{binding.active=false;}
     }
+    /** Exact queue incarnation, never inferred from a path or a later plugin's claim alone. */
+    record QueueStamp(String provider,int format,String world,String target,Map<Path,Object> directories,
+                      String descriptor,String pin,String level) {}
+    record QueueSource(QueueStamp stamp,Map<Key,Row> pending,Map<Key,Optional<Revision>> bases,Map<Key,Row> physical) {
+        QueueSource{pending=Map.copyOf(pending);bases=Map.copyOf(bases);physical=Map.copyOf(physical);}
+    }
+    private static QueueStamp stamp(Binding binding){return new QueueStamp(binding.provider(),binding.format(),binding.world(),binding.target(),
+            binding.directoryKeys,binding.descriptor.digest(),binding.pinImage.digest(),binding.levelImage.digest());}
+    static QueueSource queueSource(Path root,Path folder,String id,CompoundTag descriptor,Path journal,FileLock lease,PluginHost host,
+                                   QueueStamp expected,List<Key> requested)throws IOException{
+        var normalized=journal.toAbsolutePath().normalize();
+        boolean recovering=Files.exists(normalized.resolve("journal-1.bin"),NOFOLLOW_LINKS);
+        var binding=bind(root,folder,id,descriptor,normalized,lease,false,recovering);
+        try{
+            binding.recoveryClock=false; // a live leased retry is ordinary, not cold crash recovery
+            var currentStamp=stamp(binding);
+            if(expected!=null&&!expected.equals(currentStamp))throw new IOException("queued provider incarnation or physical owner changed");
+            var journalRows=new LinkedHashMap<Key,Row>();var bases=new LinkedHashMap<Key,Optional<Revision>>();var physical=new LinkedHashMap<Key,Row>();
+            if(recovering){
+                binding.pending=ManagedProviderJournal.recover(binding.journal,root.toString(),binding.levelImage.digest(),binding.world(),id);
+                for(var row:binding.pending.rows()){journalRows.put(row.key(),new Row(row.key(),Optional.of(row.next()),row.nbt()));bases.put(row.key(),row.base());}
+            }
+            var missing=requested.stream().filter(k->!journalRows.containsKey(k)).distinct().toList();
+            if(!missing.isEmpty())host.readManagedStorage(binding,view->{
+                long bytes=0;
+                for(var key:missing){var row=current(view,key);bytes+=row.payload().map(v->v.bytes().length).orElse(0);
+                    if(bytes>ManagedProviderJournal.MAX_PAYLOAD)throw new IOException("queued provider physical read batch exceeds 32 MiB");
+                    physical.put(key,new Row(key,row.revision(),row.payload()));}return null;
+            });
+            binding.requireCurrent();return new QueueSource(currentStamp,journalRows,bases,physical);
+        }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
+    }
+
     private record Current(Optional<Revision> revision,Optional<CalciteV1StorageSections.Value> payload){}
     private static Current current(PluginHost.ManagedStorageRead view,Key key)throws IOException{
         return switch(view.read(key)){
@@ -213,8 +247,13 @@ public final class ManagedProviderRealm {
     }
     static Commit write(Path root,Path folder,String id,CompoundTag expected,Path journal,FileLock lease,
                         PluginHost host,List<Edit> edits,long tick,boolean recovering)throws IOException{
+        return write(root,folder,id,expected,journal,lease,host,edits,tick,recovering,null);
+    }
+    static Commit write(Path root,Path folder,String id,CompoundTag expected,Path journal,FileLock lease,
+                        PluginHost host,List<Edit> edits,long tick,boolean recovering,QueueStamp queueStamp)throws IOException{
         var binding=bind(root,folder,id,expected,journal,lease,true,recovering);
         try{
+            if(queueStamp!=null){binding.recoveryClock=false;if(!queueStamp.equals(stamp(binding)))throw new IOException("queued provider physical owner changed before mutation");}
             List<Edit> requested=List.copyOf(edits);
             if(recovering&&!requested.isEmpty()||!recovering&&(requested.isEmpty()||requested.size()>ManagedProviderJournal.MAX_ROWS))
                 throw new IOException("invalid provider transaction batch");

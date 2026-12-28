@@ -8,24 +8,28 @@ import java.nio.file.Path;
 import java.util.*;
 
 /** Stock new-world properties only. Saved generators are never rebuilt from properties. */
-record StockCreationProperties(long seed,boolean flat,CompoundTag settings) {
+record StockCreationProperties(long seed,boolean flat,boolean metadataOnly,CompoundTag settings) {
     static StockCreationProperties decode(OrderedProperties p,boolean bonus,Path assets,VerifiedVanillaBundle bundle)throws IOException {
         String seedText=Objects.toString(p.get("level-seed"),"").trim();
         long seed;
         if(seedText.isEmpty())seed=new java.security.SecureRandom().nextLong();
         else try{seed=Long.parseLong(seedText);}catch(NumberFormatException text){seed=seedText.hashCode();}
         String type=Objects.toString(p.get("level-type"),"minecraft:normal");
-        boolean flat=switch(type){
-            case "minecraft:flat","flat" -> true;
-            case "minecraft:normal","normal" -> false;
-            default -> throw new IOException("unsupported creation preset: "+type);
-        };
+        var parsed=BlockEntitySaveOracle.parseId(type);
+        String preset=parsed.error()==null?parsed.id():null;
+        if(preset!=null&&!preset.startsWith("minecraft:"))
+            throw new IOException("unsupported pack creation preset: "+type);
+        if(preset==null||!StockWorldInitializer.STOCK_PRESETS.contains(preset)){
+            System.err.println("Failed to parse level-type "+type+", defaulting to minecraft:normal");
+            preset="minecraft:normal";
+        }
+        boolean flat=preset.equals("minecraft:flat")||preset.equals("minecraft:flat_all_dimensions");
         boolean structures=Boolean.parseBoolean(Objects.toString(p.get("generate-structures"),"true"));
-        var raw=JsonReader.parseFirstDocument(Objects.toString(p.get("generator-settings"),"{}"))
-                .map(JsonReader.FirstValue::value).orElse(null);
-        if(!(raw instanceof Map<?,?> map))throw new IOException("generator-settings must be a JSON object");
         CompoundTag custom=null;
-        if(flat){
+        if(preset.equals("minecraft:flat")){
+            var raw=JsonReader.parseFirstDocument(Objects.toString(p.get("generator-settings"),"{}"))
+                    .map(JsonReader.FirstValue::value).orElse(null);
+            if(!(raw instanceof Map<?,?> map))throw new IOException("generator-settings must be a JSON object");
             FlatSettingsCodec.Definition spec;
             if(map.isEmpty())spec=new FlatSettingsCodec.Definition(List.of(new FlatWorldSettings.Layer(1,"minecraft:bedrock"),
                     new FlatWorldSettings.Layer(2,"minecraft:dirt"),new FlatWorldSettings.Layer(1,"minecraft:grass_block")),
@@ -54,7 +58,8 @@ record StockCreationProperties(long seed,boolean flat,CompoundTag settings) {
             fields.put("features",new ByteTag((byte)(spec.features()?1:0)));fields.put("biome",new StringTag(spec.biome()));
             custom=new CompoundTag(fields);
         }
-        return new StockCreationProperties(seed,flat,StockWorldInitializer.settings(seed,flat,bonus,structures,custom));
+        return new StockCreationProperties(seed,flat,!preset.equals("minecraft:normal")&&!preset.equals("minecraft:flat"),
+                StockWorldInitializer.presetSettings(seed,preset,bonus,structures,custom));
     }
     // FlatSettings.decoded_in: one invalid member discards the entire lenient
     // override, not just the missing set. Singleton direct holders save as strings.

@@ -58,10 +58,9 @@ final class StockWorldRescue implements AutoCloseable {
         NativeRecoveryAttempt.resume(world,directory,level,lease);
         // A rotation may briefly leave the previous and replacement files together.
         var journals = OfflineWorldRecovery.journals(directory,768 << 20);
-        for (String name : journals.keySet())
-            if (!name.matches("journal-[0-9]+\\.bin"))
-                throw new IOException("this world owner cannot retire a separate rescue writer: " + name);
+        boolean separate=journals.keySet().stream().anyMatch(name->!name.matches("journal-[0-9]+\\.bin"));
         if (!journals.isEmpty() && !NativeRecoveryAttempt.begin(world,directory,level,lease,journals)) {
+            if(separate)throw new IOException("separate rescue journals require a retained changing attempt");
             StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
             // A no-op recovery may still need the native level loader's
             // fallback. Publish its known previous metadata before starting

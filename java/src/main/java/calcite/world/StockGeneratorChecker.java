@@ -88,7 +88,7 @@ public final class StockGeneratorChecker {
         var scan=scanOrder(requested);
         // One checked immutable stock catalog per invocation. Each worker
         // owns its own template decoder cache and ordinary generator.
-        var factory=new Factory(inputs,seed,selected);
+        var factory=new OfflineStockGenerationFactory(inputs,seed,selected);
         try(var scope=OfflineGenerationScope.open("calcite-check-generator-")){
             var temp=scope.folder();
             var reports=new ArrayList<Done>();SavedRun first=null;
@@ -110,26 +110,7 @@ public final class StockGeneratorChecker {
             return new Result(requested.size(),reports,null);
         }
     }
-    /** One offline check owns the authenticated source archive and immutable
-     * catalog. A worker creates only its own on-demand mutable decoder,
-     * never reopening the original bundle or sharing decoded mutable state. */
-    private static final class Factory {
-        final Path features;final CompoundTag settings;final String dimension;
-        final SurfaceAssets surfaces;final CarverAssets carvers;final StructureAssets assets;final JigsawPools pools;
-        final StockStructureTemplates templates;
-        Factory(StockGeneratorRenderer.Inputs inputs,long seed,String dimension)throws IOException{
-            this.features=inputs.features();this.dimension=dimension;settings=StockWorldInitializer.settings(seed,false,false);
-            surfaces=SurfaceAssets.open(inputs.surfaces());carvers=CarverAssets.open(inputs.carvers());
-            var verified=VerifiedVanillaBundle.open(inputs.vanillaBundle());
-            assets=StructureAssets.open(inputs.structures(),verified);pools=JigsawPools.openStock(verified);
-            templates=StockStructureTemplates.open(verified);
-        }
-        StockWorldGeneration open()throws IOException{
-            return StockWorldGeneration.open(settings,dimension,surfaces,carvers,features,
-                    new StockWorldGeneration.Structures(assets,pools,templates.detachedWorker()));
-        }
-    }
-    private static SavedRun make(Factory factory,Path region,Run run,List<ChunkPos> order,Consumer<String> progress)throws IOException{
+    private static SavedRun make(OfflineStockGenerationFactory factory,Path region,Run run,List<ChunkPos> order,Consumer<String> progress)throws IOException{
         int active=Math.min(run.workers(),order.size());
         var pool=Executors.newFixedThreadPool(active,Thread.ofPlatform().name("calcite-check-worker-",0).factory());
         var local=new ThreadLocal<StockWorldGeneration>();

@@ -945,6 +945,69 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // position clipped by less than its f32 threshold.
         return !moved.onGround()&&(tangent||!moved.position().equals(requestedEnd)||!moved.velocity().equals(wanted))?moved:null;
     }
+    private static final Aabb NEUTRAL_FULL=new Aabb(0,0,0,1,1,1),
+            NEUTRAL_BOTTOM_SLAB=new Aabb(0,0,0,1,.5,1),NEUTRAL_TOP_SLAB=new Aabb(0,.5,0,1,1,1);
+    @Override public LiveItemEntities.DryFloor simpleDryNeutralShapeCarry(Vec3 feet,double width,double height,
+                                                                         Vec3 wanted,boolean entryGround){
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null||heldAirRows(b))return null;
+        // Default stock adult step height: .6f32. The existing held dry
+        // cover projects three blocks above/below the sweep, including
+        // the extra step reach and support probe. The level's border and
+        // the resident hard-collider/peer proof remain unchanged.
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,
+                feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        boolean slab=false;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                var value=reads.state(new BlockPos(x,y,z));
+                if(value.isEmpty())return null;
+                int state=value.getAsInt();
+                if(state<0||state>=shapes.stateCount())return null;
+                if(climbExitAir(state))continue;
+                if(residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                        ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return null;
+                String key=registry.commandText(state);
+                var boxes=shapes.byState(state).boxes();
+                if(boxes.size()!=1)return null;
+                var shape=boxes.getFirst();
+                int props=key.indexOf('[');
+                String name=props<0?key:key.substring(0,props);
+                boolean isSlab=name.startsWith("minecraft:")&&name.endsWith("_slab");
+                if(isSlab){
+                    if(!shape.equals(NEUTRAL_BOTTOM_SLAB)&&!shape.equals(NEUTRAL_TOP_SLAB)&&!shape.equals(NEUTRAL_FULL))return null;
+                    slab=true;
+                }else if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                        ||key.equals("minecraft:grass_block[snowy=false]"))||!shape.equals(NEUTRAL_FULL)
+                        ||!ResidentSpawnPosition.fullCollision(state))return null;
+                // Native movement doesn't own initial deep clipping of an
+                // ordinary living resident in this dry lane.
+                if(body.deflate(ShapeCollision.EPSILON).intersects(shape.move(x,y,z)))return null;
+            }
+        }
+        // Do not alter the existing non-slab full-cube and air paths.
+        if(!slab)return null;
+        // Unlike the floor-only shortcut, call the same real collision
+        // response as authoritative bodies. BodyKinematics.resolve
+        // implements native step_up: collect sorted distinct f32 heights
+        // and accept the first improving horizontal travel, with landing
+        // displacement relative to the grounded box. All observed blocks
+        // have the same native friction/speed, no special landing effect
+        // and no entity/border collider can enter the witnessed sweep.
+        var moved=calcite.game.BodyKinematics.resolve(area->blocks(area,true),List.of(),body,feet,wanted,
+                .6F,entryGround,true,false,false,false,false,null);
+        var d=moved.displacement();
+        var next=moved.updatePosition()?new Vec3(feet.x()+d.x(),feet.y()+d.y(),feet.z()+d.z()):feet;
+        double vx=moved.hitX()?-wanted.x()*0.0:wanted.x(),
+                vz=moved.hitZ()?-wanted.z()*0.0:wanted.z(),vy=wanted.y();
+        // Native bounce_after only invokes restitution on a nonzero Y
+        // request that clipped, or on horizontal collision. An owned
+        // horizontal step can still set vertical_collision independently.
+        if(moved.verticalCollision()&&(wanted.y()!=0.0||moved.hitX()||moved.hitZ()))
+            vy=(0.0-wanted.y())*1.0*0.0;
+        return new LiveItemEntities.DryFloor(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),moved.onGround(),
+                moved.support(),true),.6F,1F,false);
+    }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
         return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
     }

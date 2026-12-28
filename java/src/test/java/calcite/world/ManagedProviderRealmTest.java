@@ -32,6 +32,8 @@ public final class ManagedProviderRealmTest {
         Reader(Path directory,boolean writing){this.directory=directory;this.writing=writing;}
         static void verify(boolean yes,String why)throws IOException{if(!yes)throw new IOException(why);}
         static void trace(String line)throws IOException{Files.writeString(Path.of(System.getProperty("calcite.test.provider.trace")),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+        static String sha(byte[] bytes)throws IOException{try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));}
+            catch(java.security.NoSuchAlgorithmException impossible){throw new IOException(impossible);}}
         public byte[] invoke(byte[] input)throws IOException{
                 verify(Thread.currentThread()==owner,"provider callback left its physical worker");
                 var request=ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN);
@@ -67,6 +69,7 @@ public final class ManagedProviderRealmTest {
                             verify(Files.isRegularFile(journal)&&Files.size(journal)>100,"provider received write without named complete journal");
                             trace("write "+k+" "+nextSequence);
                             if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1){answer=new byte[]{3,0,0,0,0,0};break;}
+                            trace("take "+k+" "+sha(payload));
                             pending.put(path,ByteBuffer.allocate(16+payload.length).put(next).put(payload).array());sequence=nextSequence;
                             answer=ByteBuffer.allocate(17).put((byte)0).put(next).array();
                         }
@@ -239,6 +242,43 @@ public final class ManagedProviderRealmTest {
                     budgetRefused(()->save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,List.of(edit)),"provider wall budget exceeded");
                     check(System.nanoTime()-began>=9_800_000_000L&&Files.exists(journalFile),"healthy ordinary 10s wall backstop");
                     System.clearProperty("calcite.test.provider.slowFlush");check(save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host).accepted()==1,"ordinary timeout recovery");
+                }
+                host.unload("local",false);host.loadTrusted(jar);
+                // A real leased saver wakes on its own even with nobody calling the API. Newest
+                // packed data overlays older refused journal revisions without dropping that journal.
+                try(var save=SavedWorldStart.open(root);var queue=save.openManagedProviderQueue("local",ID,descriptor(TARGET),journal,host)){
+                    var entity=new Key(Kind.ENTITIES,POS);var initial=queue.read(entity);
+                    byte[] early=ChunkSidecarNbt.write(new CompoundTag(Map.of("Position",new IntArrayTag(new int[]{1,-2}),"Entities",new ListTag(0,List.of()),"marker",new IntTag(201))));
+                    byte[] ignored=ChunkSidecarNbt.write(new CompoundTag(Map.of("Position",new IntArrayTag(new int[]{1,-2}),"Entities",new ListTag(0,List.of()),"marker",new IntTag(202))));
+                    byte[] newest=ChunkSidecarNbt.write(new CompoundTag(Map.of("Position",new IntArrayTag(new int[]{1,-2}),"Entities",new ListTag(0,List.of()),"marker",new IntTag(203),"packed",new ByteArrayTag(new byte[1<<20]))));
+                    System.setProperty("calcite.test.provider.refuse","true");
+                    check(queue.offer(List.of(new ManagedProviderRealm.Edit(entity,initial.row().revision(),Optional.of(new CalciteV1StorageSections.Value(early))))).stage()==ManagedProviderSaveQueue.Stage.JOURNALED,"provider refused and journal owns exact older body");
+                    var recorded=queue.read(entity);check(recorded.stage()==ManagedProviderSaveQueue.Stage.JOURNALED&&Arrays.equals(recorded.row().payload().orElseThrow().bytes(),early),"journal overlay read");
+                    var heldBase=recorded.row().revision();
+                    check(queue.offer(List.of(new ManagedProviderRealm.Edit(entity,heldBase,Optional.of(new CalciteV1StorageSections.Value(ignored))))).stage()==ManagedProviderSaveQueue.Stage.PACKED_ASIDE,"newer aside admitted");
+                    check(queue.offer(List.of(new ManagedProviderRealm.Edit(entity,heldBase,Optional.of(new CalciteV1StorageSections.Value(newest))))).stage()==ManagedProviderSaveQueue.Stage.PACKED_ASIDE,"newest aside replaces FIFO slot");
+                    var poiKey=new Key(Kind.POI,POS);var poiCurrent=queue.read(poiKey);
+                    byte[] queuedPoi=ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"marker",new IntTag(204))));
+                    queue.offer(List.of(new ManagedProviderRealm.Edit(poiKey,poiCurrent.row().revision(),Optional.of(new CalciteV1StorageSections.Value(queuedPoi)))));
+                    var terrainKey=new Key(Kind.CHUNK,POS);var terrainCurrent=queue.read(terrainKey);
+                    var terrainFields=new LinkedHashMap<>(ChunkNbtDocument.read(terrainCurrent.row().payload().orElseThrow().bytes()).tag().children());terrainFields.put("LastUpdate",new LongTag(1));
+                    byte[] older=ChunkSidecarNbt.write(new CompoundTag(terrainFields));
+                    refused(()->queue.offer(List.of(new ManagedProviderRealm.Edit(terrainKey,terrainCurrent.row().revision(),Optional.of(new CalciteV1StorageSections.Value(older))))));
+                    var visible=queue.read(entity);var status=queue.status();
+                    check(visible.stage()==ManagedProviderSaveQueue.Stage.PACKED_ASIDE&&Arrays.equals(visible.row().payload().orElseThrow().bytes(),newest)
+                            &&status.journaled()==1&&status.aside()==2&&status.packedBytes()<20_000,"real compressed newest overlay and quota accounting");
+                    refused(()->queue.flush());refused(()->save.close());
+                    check(!queue.status().closed()&&Files.exists(journalFile),"flush/close refused without letting go of lease or journal");
+                    int before=Files.readAllLines(trace).size();System.clearProperty("calcite.test.provider.refuse");
+                    long deadline=System.nanoTime()+8_000_000_000L;
+                    for(;;){var state=queue.status();if(state.journaled()==0&&state.aside()==0&&state.completedPasses()>0)break;
+                        if(System.nanoTime()-deadline>=0)throw new AssertionError("automatic provider saver did not drain: "+state);Thread.sleep(50);}
+                    var after=queue.read(entity);check(after.stage()==ManagedProviderSaveQueue.Stage.PHYSICAL&&Arrays.equals(after.row().payload().orElseThrow().bytes(),newest)
+                            &&Arrays.equals(queue.read(poiKey).row().payload().orElseThrow().bytes(),queuedPoi)&&Files.notExists(journalFile),"automatic actual provider retry and aside durability");
+                    var drained=Files.readAllLines(trace).subList(before,Files.readAllLines(trace).size());
+                    var digest=java.security.MessageDigest.getInstance("SHA-256");String oldDigest=HexFormat.of().formatHex(digest.digest(ignored)),latestDigest=HexFormat.of().formatHex(digest.digest(newest));
+                    check(drained.contains("take 1 "+latestDigest)&&!drained.contains("take 1 "+oldDigest),"only newest packed save was lent");
+                    System.out.println("provider queued retry: "+status.journaled()+" journaled + "+status.aside()+" newest aside, "+status.packedBytes()+" packed bytes for "+newest.length+"+"+queuedPoi.length+" raw bytes; automatic physical drain, no old-aside write");
                 }
                 host.unload("local",false);
                 try(var save=SavedWorldStart.open(root)){refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));}

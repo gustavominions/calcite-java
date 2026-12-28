@@ -105,6 +105,28 @@ public final class PropertiesWorldCreationTest {
             properties(root,"99","no_such_block",false);
             var bad=root.resolve("bad");var refused=start(root,bad,assets,port,"refusal");
             check(refused.status()!=0&&refused.log().contains("invalid flat generator-settings")&&!Files.exists(bad),refused.log());
+            // A native stock debug preset no longer silently routes through a
+            // normal/flat-only creator. The true stored dimensions/seed survive
+            // a failed socket bind, then ordinary startup initializes its spawn
+            // despite changed properties.
+            Path debug=root.resolve("debug");
+            Files.writeString(props,"level-seed=-123456789\nlevel-type=minecraft\\:debug_all_block_states\ngenerate-structures=false\n");
+            var debugFailed=start(root,debug,assets,port,"debug-bind");
+            check(debugFailed.status()!=0&&debugFailed.log().contains("BindException"),debugFailed.log());
+            Path debugSettings=debug.resolve("data/minecraft/world_gen_settings.dat");
+            byte[] debugOriginal=Files.readAllBytes(debugSettings);
+            try(var saved=SavedWorldStart.openForStockStartup(debug,null,null,0)){
+                check(saved.commandSeed()==-123456789L&&!saved.metadata().initialized(),"debug first metadata");
+            }
+            properties(root,"15","stone",false);
+            var debugRetry=start(root,debug,assets,0,"debug-retry");
+            check(debugRetry.status()==0&&debugRetry.log().contains("Stopped after 5 ticks"),debugRetry.log());
+            try(var saved=SavedWorldStart.open(debug)){
+                check(saved.commandSeed()==-123456789L&&saved.metadata().spawn().pos().equals(new calcite.world.BlockPos(0,80,0)),
+                        "debug cold spawn/seed");
+            }
+            check(Arrays.equals(debugOriginal,Files.readAllBytes(debugSettings)),"debug preset changed on retry");
+
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
         System.out.println("ok");
     }

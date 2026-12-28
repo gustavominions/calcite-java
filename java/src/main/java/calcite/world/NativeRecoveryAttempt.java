@@ -62,11 +62,43 @@ final class NativeRecoveryAttempt {
         return true;
     }
 
+    private static String markedEntityFolder(String name){
+        for(String dimension:java.util.List.of("overworld","the_nether","the_end"))
+            if(name.matches("entities-minecraft_"+dimension+"-[0-9]+\\.bin"))
+                return "dimensions/minecraft/"+dimension+"/entities";
+        return null;
+    }
+
+    private static boolean markedJournalName(String name){
+        return name.matches("journal-[0-9]+\\.bin")||markedEntityFolder(name)!=null;
+    }
+
+    /** Native CAL-3267 separately named ordinary entity-thread records
+     * travel with the changing attempt before it is archived. This
+     * narrower marked owner binds each complete named source to its
+     * own ordinary dimension, not arbitrary provider/terrain records. */
+    private static void requireNamedEntityJournals(Map<String,byte[]> journals)throws IOException{
+        for(var entry:journals.entrySet()){
+            String name=entry.getKey();
+            if(!markedJournalName(name))throw new IOException("attempt has unsupported journal: "+name);
+            String folder=markedEntityFolder(name);
+            if(folder==null)continue;
+            var parsed=RescueJournalFrames.read(entry.getValue());
+            if(parsed.problem()!=null||parsed.torn()!=0||parsed.header()==null||parsed.batches().isEmpty())
+                throw new IOException("attempt has incomplete ordinary entity journal: "+name);
+            for(var batch:parsed.batches())for(var record:batch.records())
+                if(record.kind()!=1||!record.key().startsWith(folder+"/c.")||!RescueJournalPlan.entityRecord(record.key()))
+                    throw new IOException("attempt entity journal has a foreign store record: "+name);
+        }
+    }
+
     /** First change may follow only after publication of this marker. A no-op makes none. */
     static Path mark(Path world,Path rescue,String level,FileLock lease,Map<String,byte[]> journals)throws IOException {
-        for(String name:journals.keySet())if(!name.matches("journal-[0-9]+\\.bin"))
-            throw new IOException("attempt has unsupported journal: "+name);
+        requireNamedEntityJournals(journals);
         var plan=StockRescueReplay.attemptPlan(world,lease,level,journals);
+        if(journals.keySet().stream().anyMatch(name->markedEntityFolder(name)!=null)
+                &&(plan==null||plan.oversizedTerrain().isEmpty()))
+            throw new IOException("this world owner cannot retire a separate rescue writer without an oversized marked recovery");
         if(plan==null)return null;
         String id=java.util.UUID.randomUUID().toString().replace("-","");
         String hex=HexFormat.of().formatHex(level.getBytes(StandardCharsets.UTF_8));
@@ -330,8 +362,11 @@ final class NativeRecoveryAttempt {
                 throw new IOException("attempt journal changed: "+entry.getKey());
         }
 
+        requireNamedEntityJournals(journals);
         StorageProviderPin.requireAnvil(world);
         var plan=RescueLevelIdentity.plan(world,level,journals,true);
+        if(journals.keySet().stream().anyMatch(name->markedEntityFolder(name)!=null)&&plan.oversizedTerrain().isEmpty())
+            throw new IOException("named entity recovery no longer has its retained oversized source");
         if(plan.batches()==0||!marker.plan.equals(plan.fingerprint()))
             throw new IOException("attempt plan differs from its marker");
         var timed=plan.timedWitness();
@@ -682,7 +717,7 @@ final class NativeRecoveryAttempt {
                     var parts=value.split(" ",-1);
                     try {
                         if(parts.length!=3||!parts[0].matches("[0-9]{1,10}")||
-                                !parts[1].matches("[0-9a-f]{64}")||!parts[2].matches("journal-[0-9]+\\.bin"))
+                                !parts[1].matches("[0-9a-f]{64}")||!markedJournalName(parts[2]))
                             throw new IOException("attempt has unsupported journal");
                         long size=Long.parseLong(parts[0]);
                         if(size<0||(total+=size)>BUDGET||journals.putIfAbsent(parts[2],new Journal(size,parts[1]))!=null)

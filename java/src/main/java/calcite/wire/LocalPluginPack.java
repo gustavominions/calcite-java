@@ -18,6 +18,7 @@ import java.util.UUID;
  * No remote publisher, plugin asset merge, or native socket adoption.
  */
 public final class LocalPluginPack implements AutoCloseable {
+    private static final String SLOT="plugin-assets";
     public static final UUID ID=UUID.nameUUIDFromBytes("calcite:plugin-assets".getBytes(StandardCharsets.UTF_8));
     private final InetSocketAddress address;
     private ConfigurationPackets.ResourcePackOffer offer;
@@ -39,7 +40,7 @@ public final class LocalPluginPack implements AutoCloseable {
         var responder=new ResourcePackDownloads("/");
         try {
             var checked=responder.inspectPinned(zip,expectedSha1);
-            responder.commit(checked);
+            responder.replaceNamed(SLOT,null,checked);
             String actual=checked.hash();
             // URL is generated exclusively from the bound numeric loopback, never a
             // peer handshake or user-supplied remote address.
@@ -85,8 +86,7 @@ public final class LocalPluginPack implements AutoCloseable {
         change.used=true;
         if(offer!=null&&!downloads.stillPublished(offer.hash()))throw new IOException("old pinned pack changed");
         if(Objects.equals(offer,change.next))return false;
-        if(change.candidate!=null)downloads.commit(change.candidate);
-        if(offer!=null)downloads.withdraw(offer.hash());
+        downloads.replaceNamed(SLOT,offer==null?null:offer.hash(),change.candidate);
         offer=change.next;return true;
     }
     public synchronized Optional<ConfigurationPackets.ResourcePackOffer> currentOffer(){

@@ -86,7 +86,7 @@ public final class ResourcePackSizeBoundaryTest {
         }
     }
 
-    private static void archive(Path path,long payload)throws IOException{
+    static void archive(Path path,long payload)throws IOException{
         var crc=new CRC32();
         for(long left=payload;left>0;){
             int n=(int)Math.min(left,ZERO.length);crc.update(ZERO,0,n);left-=n;

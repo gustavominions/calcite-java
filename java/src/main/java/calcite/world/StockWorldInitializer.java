@@ -20,6 +20,8 @@ public final class StockWorldInitializer {
     private static final String NETHER = "minecraft:the_nether";
     private static final String END = "minecraft:the_end";
     private static final ByteTag OFF = new ByteTag((byte)0);
+    static final Set<String> STOCK_PRESETS=Set.of("minecraft:normal","minecraft:flat","minecraft:large_biomes",
+            "minecraft:amplified","minecraft:single_biome_surface","minecraft:debug_all_block_states","minecraft:flat_all_dimensions");
 
     private StockWorldInitializer() {}
 
@@ -58,11 +60,16 @@ public final class StockWorldInitializer {
     public static void createFromProperties(Path destination,Path assets,calcite.config.OrderedProperties properties,
             boolean bonusChest,VerifiedVanillaBundle bundle)throws IOException{
         var spec=StockCreationProperties.decode(properties,bonusChest,assets,bundle);
-        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings());
+        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings(),spec.metadataOnly());
     }
 
     private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
                                VerifiedVanillaBundle bundle,CompoundTag settings)throws IOException{
+        create(destination,assets,seed,flatWorld,bonusChest,bundle,settings,false);
+    }
+
+    private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
+                               VerifiedVanillaBundle bundle,CompoundTag settings,boolean metadataOnly)throws IOException{
         Path target = destination.toAbsolutePath().normalize();
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
@@ -82,6 +89,15 @@ public final class StockWorldInitializer {
         var generator = StockWorldGeneration.open(settings, OVERWORLD, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, NETHER, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, END, surfaces, carvers, facts, structures);
+        if(metadataOnly&&interrupted==null){
+            // The five additional native stock presets retain their exact
+            // dimensions as a durable first metadata pair before any terrain
+            // or listener. The ordinary stock startup subsequently initializes
+            // their actual selected generator; never approximate debug or
+            // fixed/multiple-dimension presets with normal Overworld generation.
+            Files.createDirectory(target);RescueFilesystem.syncDirectory(parent);
+            interrupted=interruptedSettings(target);
+        }
         if (interrupted != null) {
             // D2685: no primary or backup means this is a new world. The
             // existing production startup will finish spawn initialization
@@ -159,15 +175,18 @@ public final class StockWorldInitializer {
      * provider, recovery or arbitrary other save. Check again under the lease
      * and immediately before publishing the new level marker. */
     static WorldTimeFiles.Image interruptedSettings(Path target) throws IOException {
-        onlyChildren(target, Set.of("data"), Set.of("session.lock"));
-        Path lock = target.resolve("session.lock");
-        if (!Files.notExists(lock, NOFOLLOW_LINKS) && !Files.isRegularFile(lock, NOFOLLOW_LINKS))
+        onlyChildren(target,Set.of(),Set.of("data","session.lock"));
+        Path lock=target.resolve("session.lock");
+        if(!Files.notExists(lock,NOFOLLOW_LINKS)&&!Files.isRegularFile(lock,NOFOLLOW_LINKS))
             throw existing(target);
-        Path data = target.resolve("data"), minecraft = data.resolve("minecraft");
-        onlyChildren(data, Set.of("minecraft"), Set.of());
-        onlyChildren(minecraft, Set.of("world_gen_settings.dat"), Set.of());
-        Path path = minecraft.resolve("world_gen_settings.dat");
-        if (!Files.isRegularFile(path, NOFOLLOW_LINKS))
+        Path data=target.resolve("data"),minecraft=data.resolve("minecraft"),path=minecraft.resolve("world_gen_settings.dat");
+        // First writer can have stopped before creating any of these three
+        // names. Admit only the exact empty-prefix shape, never arbitrary
+        // contents or a path through an existing symlink.
+        if(!Files.notExists(data,NOFOLLOW_LINKS))onlyChildren(data,Set.of(),Set.of("minecraft"));
+        if(!Files.notExists(minecraft,NOFOLLOW_LINKS))onlyChildren(minecraft,Set.of(),Set.of("world_gen_settings.dat"));
+        if(Files.notExists(path,NOFOLLOW_LINKS))return WorldTimeFiles.Image.capture(path);
+        if(!Files.isRegularFile(path,NOFOLLOW_LINKS))
             throw new IOException("Could not save data to world_gen_settings.dat: not a regular file");
         try {
             if (!Integer.valueOf(1).equals(Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS)))
@@ -208,8 +227,12 @@ public final class StockWorldInitializer {
                 || !(fields.get("generate_structures") instanceof ByteTag structures) || structures.value()<0 || structures.value()>1
                 || !(fields.get("bonus_chest") instanceof ByteTag bonus) || bonus.value()<0 || bonus.value()>1
                 || !(fields.get("dimensions") instanceof CompoundTag dims)) return false;
-        var expected=(CompoundTag)settings(seed.value(),true,bonus.value()!=0).children().get("dimensions");
         var actual=dims.children();
+        for(String preset:STOCK_PRESETS){
+            var canonical=(CompoundTag)presetSettings(seed.value(),preset,bonus.value()!=0,structures.value()!=0,null).children().get("dimensions");
+            if(canonical.children().equals(actual))return true;
+        }
+        var expected=(CompoundTag)settings(seed.value(),true,bonus.value()!=0).children().get("dimensions");
         if (!actual.keySet().equals(expected.children().keySet())
                 || !expected.children().get(NETHER).equals(actual.get(NETHER))
                 || !expected.children().get(END).equals(actual.get(END))) return false;
@@ -250,6 +273,35 @@ public final class StockWorldInitializer {
         var dimensions = compound(entry(OVERWORLD, stem(OVERWORLD, flatWorld ? flat : normal)), entry(NETHER, stem(NETHER, nether)), entry(END, stem(END, end)));
         return compound(entry("seed", new LongTag(seed)), entry("generate_structures", new ByteTag((byte)(structures ? 1 : 0))),
                 entry("bonus_chest", new ByteTag((byte)(bonusChest ? 1 : 0))), entry("dimensions", dimensions));
+    }
+
+    /** Native WorldGenSettings.new_world seven stock preset bodies, not
+     * inferred from the server's previously saved dimensions. */
+    static CompoundTag presetSettings(long seed,String preset,boolean bonus,boolean structures,CompoundTag customFlat){
+        if(!STOCK_PRESETS.contains(preset))throw new IllegalArgumentException("unsupported stock preset");
+        var base=settings(seed,preset.equals("minecraft:flat"),bonus,structures,customFlat);
+        if(preset.equals("minecraft:normal")||preset.equals("minecraft:flat"))return base;
+        var fields=new HashMap<>(base.children());
+        var dims=new HashMap<>(((CompoundTag)fields.get("dimensions")).children());
+        CompoundTag over=switch(preset){
+            case "minecraft:large_biomes","minecraft:amplified" -> noise(preset,compound(entry("type",name("minecraft:multi_noise")),entry("preset",name(OVERWORLD))));
+            case "minecraft:single_biome_surface" -> noise(OVERWORLD,compound(entry("type",name("minecraft:fixed")),entry("biome",name("minecraft:plains"))));
+            case "minecraft:debug_all_block_states" -> compound(entry("type",name("minecraft:debug")));
+            case "minecraft:flat_all_dimensions" -> flatOf("minecraft:desert",67,"minecraft:sandstone");
+            default -> throw new AssertionError(preset);
+        };
+        dims.put(OVERWORLD,stem(OVERWORLD,over));
+        if(preset.equals("minecraft:flat_all_dimensions")){
+            dims.put(NETHER,stem(NETHER,flatOf("minecraft:basalt_deltas",3,"minecraft:basalt")));
+            dims.put(END,stem(END,flatOf("minecraft:the_end",3,"minecraft:end_stone")));
+        }
+        fields.put("dimensions",new CompoundTag(dims));return new CompoundTag(fields);
+    }
+
+    private static CompoundTag flatOf(String biome,int height,String block){
+        return compound(entry("type",name("minecraft:flat")),entry("settings",compound(
+                entry("layers",new ListTag(10,List.of(layer(1,"minecraft:bedrock"),layer(height,block)))),
+                entry("biome",name(biome)),entry("lakes",OFF),entry("features",OFF))));
     }
 
     private static CompoundTag layer(int height, String block) {

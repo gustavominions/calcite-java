@@ -26,7 +26,12 @@ public final class StockGeneratorRenderer {
     /** Actual private owner work, including any separately requested outside starts. */
     public record GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
                                     int structureProofs,int adaptedBases,int verifiedStructureProofs,
-                                    int sharedFeatureSquares,int sharedTerrainSquares) {
+                                    int sharedFeatureSquares,int sharedTerrainSquares,int peakActive) {
+        public GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                                 int structureProofs,int adaptedBases,int verifiedStructureProofs,int sharedFeatureSquares,int sharedTerrainSquares){
+            this(centers,sharedFeaturePairs,sharedTerrainPairs,sharedGeneratedTerrain,structureProofs,adaptedBases,verifiedStructureProofs,
+                    sharedFeatureSquares,sharedTerrainSquares,0);
+        }
         public GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
                                  int structureProofs,int adaptedBases,int verifiedStructureProofs){
             this(centers,sharedFeaturePairs,sharedTerrainPairs,sharedGeneratedTerrain,structureProofs,adaptedBases,
@@ -98,14 +103,6 @@ public final class StockGeneratorRenderer {
         positions.sort(Comparator.comparingInt(ChunkPos::regionZ).thenComparingInt(ChunkPos::regionX).thenComparingInt(ChunkPos::regionIndex));
         return List.copyOf(positions);
     }
-    private static StockWorldGeneration generator(Inputs in,String dimension,long seed)throws IOException{
-        var surfaces=SurfaceAssets.open(in.surfaces);
-        var carvers=CarverAssets.open(in.carvers);
-        var verified=VerifiedVanillaBundle.open(in.vanillaBundle);
-        var structures=new StockWorldGeneration.Structures(StructureAssets.open(in.structures,verified),
-                JigsawPools.openStock(verified),StockStructureTemplates.open(verified));
-        return StockWorldGeneration.open(StockWorldInitializer.settings(seed,false,false),dimension,surfaces,carvers,in.features,structures);
-    }
     /** Generate each requested fresh center with its independent ordinary dependency cohort,
      * light and persist the terrain into a disposable region folder, then use the saved renderer.
      * No active world, plugin loader, sockets or player sessions. */
@@ -119,6 +116,10 @@ public final class StockGeneratorRenderer {
      * optionally force the former independent owner and observe publication order. */
     static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale,RenderBlockFilter filter,
                         boolean shared,java.util.function.Consumer<ChunkPos> witness)throws IOException{
+        return render(in,seed,dimension,view,area,line,y,scale,filter,shared,witness,autoWorkers());
+    }
+    static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale,RenderBlockFilter filter,
+                        boolean shared,java.util.function.Consumer<ChunkPos> witness,int workers)throws IOException{
         Objects.requireNonNull(in);Objects.requireNonNull(view);
         dimension=ClimateRouter.qualified(dimension);
         var heights=stockHeights(dimension);scale(scale);
@@ -129,7 +130,7 @@ public final class StockGeneratorRenderer {
         Area map=area==null?HERE:area;
         var positions=plan(view,map,cut,scale);
         final String selected=dimension;
-        return generated(in,seed,selected,heights,positions,false,shared,witness,ground->{
+        return generated(in,seed,selected,heights,positions,false,shared,witness,workers,ground->{
             Path region=ground.region;
             if(cut!=null){
                 var drawn=SavedMapRenderer.drawSlice(region,selected,view,line,cut.heights(),scale,filter);
@@ -174,7 +175,7 @@ public final class StockGeneratorRenderer {
         final String id=structure==null?null:SavedSceneRenderer.structureId(structure);
         var positions=id==null?scenePositions(map):structureSearchPositions(map);
         if(y!=null&&!y.meets(heights))throw new IllegalArgumentException(selected+" has no blocks at the requested heights");
-        return generated(in,seed,selected,heights,positions,boxes,shared,witness,ground->{
+        return generated(in,seed,selected,heights,positions,boxes,shared,witness,autoWorkers(),ground->{
             Area drawArea=map;
             HeightRange drawRange=y;
             List<ChunkPos> drawing=positions;
@@ -199,12 +200,16 @@ public final class StockGeneratorRenderer {
 
     @FunctionalInterface private interface PrivatePicture<T>{T draw(PrivateGround ground)throws IOException;}
     private static <T> T generated(Inputs in,long seed,String dimension,HeightRange heights,List<ChunkPos> positions,
-                                   boolean retainReferences,boolean shared,java.util.function.Consumer<ChunkPos> witness,PrivatePicture<T> picture)throws IOException{
-        var generator=generator(in,dimension,seed);
+                                   boolean retainReferences,boolean shared,java.util.function.Consumer<ChunkPos> witness,int workers,
+                                   PrivatePicture<T> picture)throws IOException{
+        if(workers<1||workers>4)throw new IllegalArgumentException("offline renderer workers must be 1..4");
+        var factory=new OfflineStockGenerationFactory(in,seed,dimension);
+        var generator=factory.open();
         var level=generator.level();
         if(level.minY()!=heights.low()||level.topExclusive()-1!=heights.high())throw new IOException("stock generator height differs from pinned bounds");
-        try(var scope=OfflineGenerationScope.open("calcite-render-generator-")){
-            var ground=new PrivateGround(Files.createDirectories(scope.folder().resolve("region")),generator,retainReferences,shared,witness);
+        try(var scope=OfflineGenerationScope.open("calcite-render-generator-");
+            var ground=new PrivateGround(Files.createDirectories(scope.folder().resolve("region")),generator,factory,workers,
+                    retainReferences,shared,witness)){
             ground.make(positions);
             OfflineGenerationScope.checkCanceled();
             var drawn=picture.draw(ground);
@@ -213,73 +218,126 @@ public final class StockGeneratorRenderer {
         }
     }
 
+    /** Native fresh.start workers=0 uses the server's automatic chunk workers.
+     * Keep worker-local mutable terrain bounded by the process memory budget. */
+    private static int autoWorkers(){
+        return (int)Math.max(1,Math.min(4,Math.min(Runtime.getRuntime().availableProcessors(),
+                Runtime.getRuntime().maxMemory()/(256L<<20))));
+    }
+
     /** One disposable Grown-like owner. Asking for a chunk twice does not
      * regenerate it or pass private saves into the ordinary fresh-cohort input. */
-    private static final class PrivateGround {
+    private static final class PrivateGround implements AutoCloseable {
         final Path region;
         private final StockWorldGeneration generator;
+        private final OfflineStockGenerationFactory factory;
         private final Set<ChunkPos> made=new HashSet<>();
         private final Map<ChunkPos,List<SceneStructureIndex.Reference>> refs;
         private final boolean shared;
         private final java.util.function.Consumer<ChunkPos> witness;
+        private final int workers;
+        private java.util.concurrent.ExecutorService pool;
+        private final ThreadLocal<StockWorldGeneration> local=new ThreadLocal<>();
+        private final java.util.concurrent.atomic.AtomicInteger working=new java.util.concurrent.atomic.AtomicInteger(),peak=new java.util.concurrent.atomic.AtomicInteger();
         private int sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified,featureSquares,terrainSquares;
-        PrivateGround(Path region,StockWorldGeneration generator,boolean retainReferences,boolean shared,
-                      java.util.function.Consumer<ChunkPos> witness){
-            this.region=region;this.generator=generator;this.shared=shared;this.witness=witness;
+        PrivateGround(Path region,StockWorldGeneration generator,OfflineStockGenerationFactory factory,int workers,
+                      boolean retainReferences,boolean shared,java.util.function.Consumer<ChunkPos> witness){
+            this.region=region;this.generator=generator;this.factory=factory;this.workers=workers;
+            this.shared=shared;this.witness=witness;
             refs=retainReferences?new HashMap<>():null;
         }
         GenerationReceipt receipt(){return new GenerationReceipt(made.size(),sharedFeatures,sharedTerrain,terrainSteps,
-                proofs,adapted,verified,featureSquares,terrainSquares);}
+                proofs,adapted,verified,featureSquares,terrainSquares,peak.get());}
+
+        private record Made(List<ChunkPos> positions,Map<ChunkPos,FreshStockLighting.Storage> bodies,
+                            StockWorldGeneration.DetachedGroup shared){}
+        private record Pending(List<ChunkPos> positions,java.util.concurrent.Future<Made> result){}
+
         void make(Collection<ChunkPos> positions)throws IOException{
-            // The caller owns native position order: a sliced line, the region
-            // scan, selected box, or the already-collected outside references.
-            // Only the first four distinct, missing, explicitly requested
-            // positions may form a square. A non-square still gets the
-            // previous adjacent-pair or single-center path. The lookahead
-            // never acquires a hole, an extra output position or recursive refs.
+            // Native requested order determines grouping and ownership. At
+            // most one detached result per worker may be pending. The owner
+            // alone publishes each exact region chunk in original order.
             var ordered=positions.iterator();
             var queued=new ArrayList<ChunkPos>(4);
+            var reserved=new HashSet<ChunkPos>();
+            var pending=new ArrayDeque<Pending>();
             final int limit=shared?4:1;
-            for(;;){
-                OfflineGenerationScope.checkCanceled();
-                while(queued.size()<limit&&ordered.hasNext()){
-                    var next=ordered.next();
-                    if(!made.contains(next)&&!queued.contains(next))queued.add(next);
+            try{
+                for(;;){
+                    OfflineGenerationScope.checkCanceled();
+                    while(pending.size()<workers){
+                        while(queued.size()<limit&&ordered.hasNext()){
+                            var next=ordered.next();
+                            if(!made.contains(next)&&!reserved.contains(next)&&!queued.contains(next))queued.add(next);
+                        }
+                        if(queued.isEmpty())break;
+                        int size=1;
+                        if(shared&&FeatureDependencyPlan.compactSquare(queued))size=4;
+                        else if(shared&&queued.size()>=2){
+                            var a=queued.get(0);var b=queued.get(1);
+                            if(Math.abs((long)a.x()-b.x())+Math.abs((long)a.z()-b.z())==1)size=2;
+                        }
+                        var group=List.copyOf(queued.subList(0,size));
+                        queued.subList(0,size).clear();reserved.addAll(group);
+                        if(workers==1){publish(generateGroup(generator,group));reserved.removeAll(group);continue;}
+                        if(pool==null)pool=java.util.concurrent.Executors.newFixedThreadPool(workers,
+                                Thread.ofPlatform().name("calcite-render-worker-",0).factory());
+                        var receipt=pool.submit(()->{
+                            var owner=local.get();
+                            if(owner==null){owner=factory.open();local.set(owner);}
+                            return generateGroup(owner,group);
+                        });
+                        pending.addLast(new Pending(group,receipt));
+                    }
+                    if(pending.isEmpty())return;
+                    var next=pending.removeFirst();
+                    publish(next.result.get());reserved.removeAll(next.positions);
                 }
-                if(queued.isEmpty())return;
-                int size=1;
-                if(shared&&FeatureDependencyPlan.compactSquare(queued))size=4;
-                else if(shared&&queued.size()>=2){
-                    var a=queued.get(0);var b=queued.get(1);
-                    if(Math.abs((long)a.x()-b.x())+Math.abs((long)a.z()-b.z())==1)size=2;
-                }
-                var group=List.copyOf(queued.subList(0,size));
-                if(size==1)store(group.getFirst(),generate(group.getFirst()));
-                else {
-                    var admitted=size==4?generator.detachedSquare(group):generator.detachedPair(group);
-                    if(admitted.isPresent()){
-                        var cut=admitted.orElseThrow();
-                        // The union's internal rank order never changes the
-                        // requested order of physical Anvil publication.
-                        for(var pos:group)store(pos,Objects.requireNonNull(cut.bodies().get(pos)));
-                        if(size==4){if(cut.sharedFeatures())featureSquares++;else terrainSquares++;}
-                        else if(cut.sharedFeatures())sharedFeatures++;else sharedTerrain++;
-                        terrainSteps+=cut.terrainSteps();proofs+=cut.provedStructureBases();
-                        adapted+=cut.adaptedBases();verified+=cut.verifiedStructureBases();
-                    }else for(var pos:group)store(pos,generate(pos));
-                }
-                queued.subList(0,size).clear();
+            }catch(InterruptedException stop){
+                if(pool!=null)pool.shutdownNow();
+                Thread.currentThread().interrupt();throw new java.io.InterruptedIOException("render generation interrupted");
+            }catch(java.util.concurrent.ExecutionException failed){
+                if(pool!=null)pool.shutdownNow();
+                throw new IOException("render generation worker failed",failed.getCause());
+            }catch(IOException|RuntimeException|Error failed){
+                if(pool!=null)pool.shutdownNow();throw failed;
             }
         }
-        private FreshStockLighting.Storage generate(ChunkPos pos)throws IOException{
-            var cohort=generator.begin(pos);
+        private Made generateGroup(StockWorldGeneration owner,List<ChunkPos> positions)throws IOException{
+            peak.accumulateAndGet(working.incrementAndGet(),Math::max);
+            try{
+                if(positions.size()>1){
+                    var admitted=positions.size()==4?owner.detachedSquare(positions):owner.detachedPair(positions);
+                    if(admitted.isPresent()){
+                        var cut=admitted.orElseThrow();return new Made(positions,cut.bodies(),cut);
+                    }
+                }
+                var bodies=new LinkedHashMap<ChunkPos,FreshStockLighting.Storage>();
+                for(var pos:positions)bodies.put(pos,generate(owner,pos));
+                return new Made(positions,Map.copyOf(bodies),null);
+            }finally{working.decrementAndGet();}
+        }
+        private void publish(Made result)throws IOException{
+            for(var pos:result.positions)store(pos,Objects.requireNonNull(result.bodies.get(pos)));
+            var cut=result.shared;
+            if(cut==null)return;
+            if(result.positions.size()==4){if(cut.sharedFeatures())featureSquares++;else terrainSquares++;}
+            else if(cut.sharedFeatures())sharedFeatures++;else sharedTerrain++;
+            terrainSteps+=cut.terrainSteps();proofs+=cut.provedStructureBases();
+            adapted+=cut.adaptedBases();verified+=cut.verifiedStructureBases();
+        }
+        private FreshStockLighting.Storage generate(StockWorldGeneration owner,ChunkPos pos)throws IOException{
+            var cohort=owner.begin(pos);
             for(;;){
                 if(Thread.currentThread().isInterrupted())throw new IOException("render generation canceled at "+pos);
                 if(!cohort.advance())break;
             }
             var decorated=cohort.take().orElseThrow(()->new IOException("chunk generation did not complete at "+pos));
             if(!cohort.lateDecorations().isEmpty())throw new IOException("fresh generator unexpectedly prepared late saved writes");
-            return FreshStockLighting.finishStorage(pos,decorated,generator.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+            return FreshStockLighting.finishStorage(pos,decorated,owner.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+        }
+        @Override public void close(){
+            if(pool!=null)pool.close(); // drain all private workers before scratch scope deletes the files
         }
         private void store(ChunkPos pos,FreshStockLighting.Storage full)throws IOException{
             OfflineGenerationScope.checkCanceled();
