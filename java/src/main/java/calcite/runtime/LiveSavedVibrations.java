@@ -434,14 +434,43 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock item bounce lost its checked listener");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
-    /** Actual source-bearing HIT_GROUND. Body already made its cache
+    /** Structural witness for the existing dry active slime's actual
+     * movement events: one ordinary same-column sensor and no other
+     * receiver, wool, resonance or missing full/block-ticking owner. */
+    boolean stockSlimeReceiver(Vec3 origin){
+        if(particle==null)return false;
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        BlockPos target=null;CompoundTag receiver=null;
+        int minSy=(from.y()-NOTE_POST_RADIUS)>>4,maxSy=(from.y()+NOTE_POST_RADIUS)>>4;
+        for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
+            var column=new ChunkPos(cx,cz);var full=level.full(column);
+            if(!level.blocksTicking(column)||full.isEmpty()||full.orElseThrow().document()==null)return false;
+            var doc=full.orElseThrow().document();
+            if(occlusionPotential(doc,minSy,maxSy)!=0)return false;
+            var rows=doc.tag().children().get("block_entities");
+            if(rows==null)continue;
+            if(!(rows instanceof ListTag list))return false;
+            for(var raw:list.elements()){
+                if(!(raw instanceof CompoundTag row)||receiver!=null||!SENSOR.equals(row.children().get("id"))||
+                        !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z))return false;
+                target=new BlockPos(x.value(),y.value(),z.value());
+                if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return false;receiver=row;
+            }
+        }
+        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return false;
+        int state=world.state(target).orElse(-1);
+        if(state<0||!stateMatches(state,SENSOR))return false;
+        var data=carried(receiver.children().get("listener"),NOTE_LISTENER_RADIUS);
+        return data!=null&&plausible(data.candidate,target)&&plausible(data.current,target);
+    }
+    /** Actual source-bearing HIT_GROUND or stock STEP. Body already made its cache
      * query. The isolated physical receiver is discovered now, without
      * issuing a second getChunkNow for the post. */
     void postBodyGround(LiveItemPhysics.GroundLanding event){
         if(particle==null)return;
         var origin=event.feet();
         var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
-        var candidate=prepareEvent(from,origin,"minecraft:hit_ground",event.source(),false);
+        var candidate=prepareEvent(from,origin,event.event(),event.source(),false);
         if(candidate==null)return;
         try{
             if(!commitArrowLand(candidate))throw new IOException("stock ground event lost its checked listener");

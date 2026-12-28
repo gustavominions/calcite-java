@@ -142,6 +142,7 @@ public final class LiveItemEntities {
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
+        default boolean acceptNativeSlimeEvents(UUID source,Move move,Vec3 feet,float width,Vec3 wanted,boolean step,boolean landed){return false;}
         /** Null means this ray cannot be resolved by the held stock cut. */
         default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}
         default boolean stockSlimeContactListed(ChunkPos column){return false;}
@@ -3624,19 +3625,22 @@ public final class LiveItemEntities {
                     NbtCodec.readNamed(images.live(),NbtCodec.DEFAULT_LIMITS).tag()))throw new IOException("coupled pickup lost live body");
             var absent=storage.verifyCoupledPickupAfter(images);
             if(absent.digest().isPresent()||!absent.entities().isEmpty())throw new IOException("coupled pickup sidecar not cleared");
+            int itemId=view(item).stack().item();
             used=true;item.data.discard();remove(item);column.saved=absent;dirty.remove(images.at());pendingTransfers=false;
-            var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,1,StockItemData.id("minecraft:dirt"));
+            var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,1,itemId);
             pickups.addLast(pickup);return pickup;
         }
     }
-    Optional<CoupledPickup> prepareCoupledDirtPickup(UUID player,Vec3 feet,Aabb contact,int timestamp)throws IOException{
+    Optional<CoupledPickup> prepareCoupledHarvestPickup(UUID player,Vec3 feet,Aabb contact,int timestamp,String expected)throws IOException{
         check();
+        if(!expected.equals("minecraft:dirt")&&!expected.equals("minecraft:cobblestone"))
+            throw new IOException("coupled live pickup outside supported harvest");
         if(items.size()!=1||columns.size()!=1||pendingTransfers||dirty.size()>1)return Optional.empty();
         var item=items.values().iterator().next();var column=columns.get(item.column());
         if(column==null||!world.available(item.column())||column.saved.entities().size()!=1||!column.untouched.isEmpty()
                 ||!item.data.canPlayerPickUp(player)||!contact.intersects(box(item.position)))return Optional.empty();
         var stack=view(item).stack();
-        if(stack==null||stack.item()!=StockItemData.id("minecraft:dirt")||stack.count()!=1||!stack.patch().isEmpty())return Optional.empty();
+        if(stack==null||stack.item()!=StockItemData.id(expected)||stack.count()!=1||!stack.patch().isEmpty())return Optional.empty();
         var images=storage.prepareCoupledPickup(column.saved,item.save(),feet,timestamp);
         return Optional.of(new CoupledPickup(item,column,images));
     }

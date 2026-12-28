@@ -56,10 +56,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
     private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce {}
-    record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height) implements BodyPost {}
+    record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height,String event) implements BodyPost {
+        GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height){this(source,feet,supportState,height,"minecraft:hit_ground");}
+    }
     record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
     record ItemBounce(java.util.UUID source,Vec3 feet) implements BodyPost {}
     private java.util.function.Consumer<GroundLanding> groundPost;
+    private java.util.function.Predicate<Vec3> slimeEventReceiver;
+    void nativeSlimeReceiver(java.util.function.Predicate<Vec3> witness){slimeEventReceiver=Objects.requireNonNull(witness);}
     private java.util.function.Consumer<ProjectileShoot> projectilePost;
     private java.util.function.Consumer<ItemBounce> bouncePost;
     private final java.util.ArrayDeque<BodyPost> bodyReceipts=new java.util.ArrayDeque<>();
@@ -1165,7 +1169,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return true;
     }
     private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
-                                      float height,Vec3 ask,Vec3 actual){
+                                      float height,Vec3 ask,Vec3 actual,boolean stepped,boolean landed){
         var end=move==null?feet:move.position();
         boolean ground=move==null?grounded:move.onGround();
         BlockPos support=move!=null&&move.supportKnown()?move.support():null;
@@ -1177,6 +1181,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // optional lower block. Standing is same support key here; the
             // unknown living step/event path remains excluded, not invented.
             plan.load(effect);
+            if(stepped){plan.load(StockLanding.onBlock(level,end,support,1.0e-5F));eventNowReads(plan,end);}
             var here=readBlock(end,0);var state=level.block(here);
             if(state.isEmpty())return false;
             plan.load(here);int type=registry.blockType(state.getAsInt());
@@ -1189,7 +1194,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // check_fall_dy nevertheless reads the effect block for an owned body.
         if(alive)ResidentFallContact.acceptedInsideReads(feet,width,height,ask,actual,minY,maxY,plan);
         if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
-        plan.load(effect);return true;
+        plan.load(effect);if(landed)eventNowReads(plan,end);return true;
     }
     @Override public boolean acceptNativeResidentReads(LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){
         var plan=baseResidentReads;
@@ -1198,7 +1203,29 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         discardNativeResidentReads();
         if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return false;
         if(travel)plan.append(geometry);
-        return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual)&&level.acceptResidentReads(plan);
+        return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,false,false)&&level.acceptResidentReads(plan);
+    }
+    @Override public boolean acceptNativeSlimeEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,Vec3 wanted,boolean step,boolean landed){
+        if(groundPost==null||!headlessFrameAudienceFree()||!move.onGround()||(!step&&!landed))return false;
+        var end=move.position();
+        if(!noSlimeReceivers(end)&&(slimeEventReceiver==null||!slimeEventReceiver.test(end)))return false;
+        if(!oneFootColumn(end,width))return false;
+        var support=move.supportKnown()?move.support():null;
+        var effect=StockLanding.onBlock(level,end,support);
+        var standing=StockLanding.onBlock(level,end,support,1.0e-5F);
+        int state=level.block(effect).orElse(-1);
+        // The existing slime locomotion admits only a neutral full cube;
+        // require identical actual standing/effect before its one STEP.
+        if(!inertEscapeCube(state)||step&&!effect.equals(standing))return false;
+        var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
+        if(!frozenResidentReads||plan==null||geometry==null||!readAlive||!readTravel)return false;
+        var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        plan.append(geometry);
+        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,true,width,wanted,actual,step,landed)||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
+        discardNativeResidentReads();
+        if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,width,"minecraft:step"));
+        if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,width));
+        return true;
     }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
         var bounds=simpleVerticalCover(feet,width,height,dy);

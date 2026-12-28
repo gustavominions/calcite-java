@@ -379,7 +379,8 @@ public final class TicketedStockLevel implements AutoCloseable {
     private boolean lightBound;
     private record Player(ChunkPos position,boolean holds,Vec3 location) {}
     private final Map<Integer,Player> players=new HashMap<>();
-    private final int simulationDistance;
+    private final int viewDistance,simulationDistance;
+    private int privateManagedWalker=-1;
     private final LongSupplier gameTime;
     private StockPlayerWaves playerWaves;
     private final Map<Long,ChunkDistanceManager.Demand> blockBodies=new LinkedHashMap<>();
@@ -439,7 +440,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             TicketedStockChunks.Generate generation,ExecutorService workers,boolean sky,
             SavedChunkTicks ticks,LongSupplier gameTime,SavedChunkFeed.Dimension bounds){
         if(view<1||view>8||simulation<1||simulation>8)throw new IllegalArgumentException("unsupported ticket range");
-        simulationDistance=simulation;
+        viewDistance=view;simulationDistance=simulation;
         this.gameTime=Objects.requireNonNull(gameTime);
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
@@ -1074,6 +1075,22 @@ public final class TicketedStockLevel implements AutoCloseable {
     void stopLaunching(){check();chunks.stopLaunching();}
     void abortLaunching(){check();chunks.abortLaunching();}
 
+    /** The managed local realm already owns every admitted FULL and entity
+     * ticking center. The real ordinary player's distance source may join
+     * that exact forced cut only: zero propagation of additional loading
+     * tickets while the private actor owns it. No change to ordinary worlds. */
+    void enterPrivateManagedWalk(int entity,AuthoritativeMovement.Snapshot player){
+        check();if(privateManagedWalker!=-1||!players.isEmpty()||!privateManagedForced.contains(position(player))
+                ||player.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)
+            throw new IllegalStateException("managed ordinary player requires exact existing forced center");
+        graph.viewDistance(0);graph.simulationDistance(0);privateManagedWalker=entity;
+        try{enter(entity,player);}catch(RuntimeException failure){privateManagedWalker=-1;graph.viewDistance(viewDistance);graph.simulationDistance(simulationDistance);throw failure;}
+    }
+    void leavePrivateManagedWalk(int entity){
+        check();if(privateManagedWalker!=entity)throw new IllegalStateException("foreign managed ordinary player");
+        try{leave(entity);settleBetweenTicks();}
+        finally{privateManagedWalker=-1;graph.viewDistance(viewDistance);graph.simulationDistance(simulationDistance);dirty=true;settleBetweenTicks();}
+    }
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);
         boolean holds=player.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR;

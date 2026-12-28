@@ -420,26 +420,33 @@ public final class PlayerSaveFiles {
         if(selected<0||selected>8)throw new IOException("coupled harvest selected slot invalid");
         return coupledWoodPickaxeLastUse(new StockPlayInventoryOwner(old,selected,()->true).held());
     }
-    private CompoundTag coupledDirtPickup(CompoundTag old,int defaultMode)throws IOException{
+    private CompoundTag coupledHarvestPickup(CompoundTag old,int defaultMode,String item)throws IOException{
         var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
         var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));
         int selected=slot==null?0:slot.intValue();
         if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
             throw new IOException("coupled dirt pickup requires current Survival mode");
         var inventory=new StockPlayInventoryOwner(old,selected,()->true);
-        var dirt=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:dirt"),1,List.of());
-        if(LiveItemEntities.insertPickup(inventory.inventory(),selected,dirt)!=0)
+        if(!item.equals("minecraft:dirt")&&!item.equals("minecraft:cobblestone"))throw new IOException("unsupported coupled harvest pickup");
+        var stack=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id(item),1,List.of());
+        if(LiveItemEntities.insertPickup(inventory.inventory(),selected,stack)!=0)
             throw new IOException("coupled dirt pickup has no destination");
         return stockInventory.write(old,inventory.inventory(),selected);
     }
     public synchronized CoupledImages prepareCoupledDirtPickup(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
-        return prepareCoupledImages(source,coupledDirtPickup(old,defaultMode));
+        return prepareCoupledImages(source,coupledHarvestPickup(old,defaultMode,"minecraft:dirt"));
+    }
+    public synchronized CoupledImages prepareCoupledCobblePickup(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
+        return prepareCoupledImages(source,coupledHarvestPickup(old,defaultMode,"minecraft:cobblestone"));
     }
     public synchronized void validateCoupledDirtPickup(CoupledImages images,int defaultMode)throws IOException{
+        validateCoupledHarvestPickup(images,defaultMode,"minecraft:dirt");
+    }
+    public synchronized void validateCoupledHarvestPickup(CoupledImages images,int defaultMode,String item)throws IOException{
         var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
         var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
         requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
-        var expected=coupledDirtPickup(before,defaultMode);
+        var expected=coupledHarvestPickup(before,defaultMode,item);
         if(!old.name().equals(next.name())||!expected.equals(after)||
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("coupled player pickup differs from exact ordinary insertion");

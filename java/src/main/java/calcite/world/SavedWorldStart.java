@@ -410,6 +410,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 verify();presentation(false);
                 return world.players.prepareCoupledDirtPickup(before,data,world.level.gameType());
             }
+            public PlayerSaveFiles.CoupledImages stageSurvivalCobblePickup()throws IOException{
+                verify();presentation(false);
+                return world.players.prepareCoupledCobblePickup(before,data,world.level.gameType());
+            }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
             public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
@@ -1722,7 +1726,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var inventory=players.stockInventory().restore(data);var slots=new ArrayList<calcite.wire.ScalarItemStacks.Stack>(46);
             for(int i=0;i<46;i++)slots.add(inventory.menuSlot(i));return new StockPresentation(selected,new calcite.wire.PlayContainerPackets.ContentUpdate<>(0,0,slots,null));
         }
-        /** Actual clean departing spectator's opaque receipt may change only
+        /** Actual clean departing local actor's opaque receipt may change only
          * the saved position and angles, retaining original game mode, stock,
          * effects and every other existing player field. */
         public void commitVerifiedDeparture(calcite.runtime.TicketedStockWorld.MultiDimension.ManagedHeadless.LocalContext.LocalPose.Departure departure)throws IOException{

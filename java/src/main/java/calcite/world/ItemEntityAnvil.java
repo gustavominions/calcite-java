@@ -235,14 +235,18 @@ public final class ItemEntityAnvil {
             validateCoupledPickup(receipt);file.checkReplacePreflight(at);return receipt;
         }
     }
-    static void validateCoupledPickup(CoupledPickup pickup)throws IOException{
+    static String validateCoupledPickup(CoupledPickup pickup)throws IOException{
         var prior=inlineDropSnapshot(pickup.at(),pickup.before());
         if(prior.entities().size()!=1)throw new IOException("coupled pickup source contains other entities");
         var old=prior.entities().getFirst();
         var named=NbtCodec.readNamed(pickup.live(),NbtCodec.DEFAULT_LIMITS);
         if(!named.name().isEmpty()||!(named.tag() instanceof CompoundTag live))throw new IOException("invalid coupled live pickup body");
-        var item=StockItemData.toSavedPlay(new calcite.wire.ScalarItemStacks.Stack(StockItemData.id("minecraft:dirt"),1,List.of()));
         var a=old.children();var b=live.children();var uuid=calcite.game.EntityUuids.read(a.get("UUID"));
+        if(!(a.get("Item") instanceof CompoundTag saved)||!(saved.children().get("id") instanceof StringTag key)||
+                !key.value().equals("minecraft:dirt")&&!key.value().equals("minecraft:cobblestone"))
+            throw new IOException("coupled pickup item is not the supported ordinary harvest");
+        String name=key.value();
+        var item=StockItemData.toSavedPlay(new calcite.wire.ScalarItemStacks.Stack(StockItemData.id(name),1,List.of()));
         if(uuid==null||!uuid.equals(calcite.game.EntityUuids.read(b.get("UUID")))||
                 !new StringTag("minecraft:item").equals(a.get("id"))||!a.get("id").equals(b.get("id"))||
                 !item.equals(a.get("Item"))||!item.equals(b.get("Item"))||a.containsKey("Owner")||a.containsKey("Thrower")||
@@ -259,6 +263,7 @@ public final class ItemEntityAnvil {
                 !calcite.game.PlayerPose.STANDING.box(new calcite.game.Vec3(pickup.x(),pickup.y(),pickup.z()),1).inflate(1,.5,1)
                         .intersects(new calcite.game.Aabb(pos[0]-.125,pos[1],pos[2]-.125,pos[0]+.125,pos[1]+.25,pos[2]+.125)))
             throw new IOException("coupled live item not in actual bounded pickup contact");
+        return name;
     }
     private static DropPhase pickupPhase(AnvilRegionFile file,CoupledPickup pickup)throws IOException{
         var raw=file.readInlineRecord(pickup.at());int stamp=file.timestamp(pickup.at());

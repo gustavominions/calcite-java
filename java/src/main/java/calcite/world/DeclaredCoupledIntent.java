@@ -21,7 +21,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  */
 final class DeclaredCoupledIntent {
     static final String FILE="calcite-java-declared-survival-intent.bin";
-    private static final int MAGIC=0x44435332,BREAK_MAGIC=0x44435333,PICKUP_MAGIC=0x44435334,TOOL_MAGIC=0x44435335,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
+    private static final int MAGIC=0x44435332,BREAK_MAGIC=0x44435333,PICKUP_MAGIC=0x44435334,TOOL_MAGIC=0x44435335,COBBLE_PICKUP_MAGIC=0x44435336,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
     record Row(ChunkPos at,int timestamp,int afterTimestamp,byte[] before,int codec,byte[] after){
         Row{
             Objects.requireNonNull(at);before=before.clone();after=after.clone();
@@ -31,18 +31,22 @@ final class DeclaredCoupledIntent {
         byte[] afterInline(){return ByteBuffer.allocate(after.length+5).putInt(after.length+1).put((byte)codec).put(after).array();}
     }
     record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats){
+            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats,boolean cobblePickup){
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
-            this(epoch,player,target,targetState,terrain,null,null,null,false);
+            this(epoch,player,target,targetState,terrain,null,null,null,false,false);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false);}
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false,false);}
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false,false);
+        }
+        Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats){
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,false);
         }
         Receipt{if((drop!=null||pickup!=null)!=(mined!=null)||drop!=null&&pickup!=null||pickup!=null&&!terrain.isEmpty()||
-                nativeToolStats&&drop==null)
+                nativeToolStats&&drop==null||cobblePickup&&pickup==null)
                 throw new IllegalArgumentException("incomplete coupled families");epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
         @Override public byte[] epoch(){return epoch.clone();}
     }
@@ -69,7 +73,7 @@ final class DeclaredCoupledIntent {
         if(receipt.terrain().isEmpty()!=(receipt.pickup()!=null)||receipt.terrain().size()>25)throw new IOException("invalid coupled terrain footprint");
         var raw=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(raw)){
-            out.writeInt(receipt.nativeToolStats()?TOOL_MAGIC:receipt.pickup()!=null?PICKUP_MAGIC:receipt.drop()==null?MAGIC:BREAK_MAGIC);put(out,receipt.epoch(),512,false);
+            out.writeInt(receipt.cobblePickup()?COBBLE_PICKUP_MAGIC:receipt.nativeToolStats()?TOOL_MAGIC:receipt.pickup()!=null?PICKUP_MAGIC:receipt.drop()==null?MAGIC:BREAK_MAGIC);put(out,receipt.epoch(),512,false);
             var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
             put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
             out.writeLong(p.modifiedSeconds());out.writeInt(p.modifiedNanos());
@@ -101,11 +105,11 @@ final class DeclaredCoupledIntent {
         var payload=Arrays.copyOf(raw,raw.length-32);
         if(!Arrays.equals(digest(payload),Arrays.copyOfRange(raw,raw.length-32,raw.length)))throw new IOException("coupled checksum differs");
         try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
-            int magic=in.readInt();if(magic!=MAGIC&&magic!=BREAK_MAGIC&&magic!=PICKUP_MAGIC&&magic!=TOOL_MAGIC)throw new IOException("coupled receipt version differs");
+            int magic=in.readInt();if(magic!=MAGIC&&magic!=BREAK_MAGIC&&magic!=PICKUP_MAGIC&&magic!=TOOL_MAGIC&&magic!=COBBLE_PICKUP_MAGIC)throw new IOException("coupled receipt version differs");
             var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
             var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false),in.readLong(),in.readInt());
             var target=new BlockPos(in.readInt(),in.readInt(),in.readInt());int targetState=in.readInt();
-            int n=in.readInt();if(n<0||n>25||(n==0)!=(magic==PICKUP_MAGIC))throw new IOException("coupled receipt terrain count");
+            int n=in.readInt();if(n<0||n>25||(n==0)!=(magic==PICKUP_MAGIC||magic==COBBLE_PICKUP_MAGIC))throw new IOException("coupled receipt terrain count");
             var rows=new ArrayList<Row>();var seen=new HashSet<ChunkPos>();
             for(int i=0;i<n;i++){
                 var at=new ChunkPos(in.readInt(),in.readInt());int stamp=in.readInt(),afterStamp=in.readInt();
@@ -119,14 +123,14 @@ final class DeclaredCoupledIntent {
                 var at=new ChunkPos(in.readInt(),in.readInt());
                 drop=new ItemEntityAnvil.CoupledDrop(at,in.readInt(),in.readInt(),get(in,MAX_CHUNK,false),get(in,MAX_CHUNK,false));
                 mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
-            }else if(magic==PICKUP_MAGIC){
+            }else if(magic==PICKUP_MAGIC||magic==COBBLE_PICKUP_MAGIC){
                 var at=new ChunkPos(in.readInt(),in.readInt());
                 pickup=new ItemEntityAnvil.CoupledPickup(at,in.readInt(),in.readInt(),get(in,MAX_CHUNK,false),get(in,MAX_CHUNK,false),
                         in.readDouble(),in.readDouble(),in.readDouble());
                 mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
             }
             if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
-            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC);
+            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC,magic==COBBLE_PICKUP_MAGIC);
         }
     }
     private static byte[] read(Path root)throws IOException{
@@ -179,9 +183,11 @@ final class DeclaredCoupledIntent {
         ItemEntityAnvil.DropPhase entityPhase=null;PlayerStatisticsFiles.MinedPhase minedPhase=null;
         if(entityChange){
             if(picking){
-                readers.validateCoupledDirtPickup(receipt.player(),defaultMode);
-                ItemEntityAnvil.validateCoupledPickup(receipt.pickup());
-                PlayerStatisticsFiles.validateCoupledPickedDirt(receipt.player().player(),receipt.mined());
+                String item=ItemEntityAnvil.validateCoupledPickup(receipt.pickup());
+                if(!item.equals(receipt.cobblePickup()?"minecraft:cobblestone":"minecraft:dirt"))
+                    throw new IOException("coupled pickup item differs from exact receipt family");
+                readers.validateCoupledHarvestPickup(receipt.player(),defaultMode,item);
+                PlayerStatisticsFiles.validateCoupledPickedHarvest(receipt.player().player(),receipt.mined(),item);
             }else{
             String block=readers.validateCoupledHarvest(receipt.player(),defaultMode);
             DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,block);

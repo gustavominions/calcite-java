@@ -138,6 +138,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         vibrations.productionArrowSources(items,online);
     }
     boolean ordinaryArrowLandBound(){return savedVibrationFeedback;}
+    boolean stockSlimeReceiver(calcite.game.Vec3 origin){return vibrations.stockSlimeReceiver(origin);}
     void postBodyGround(LiveItemPhysics.GroundLanding event){vibrations.postBodyGround(event);}
     void postProjectileShoot(LiveItemPhysics.ProjectileShoot event){vibrations.postProjectileShoot(event);}
     void postItemBounce(LiveItemPhysics.ItemBounce event){vibrations.postItemBounce(event);}

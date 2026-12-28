@@ -281,6 +281,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedDirt(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedDirt(player);
         }
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedCobble(UUID player)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedCobble(player);
+        }
         /** Actual held sole item removal and player/statistic publication.
          * No terrain or other entity family is writable by this operation. */
         public synchronized void publishCoupledPickup(calcite.runtime.PlayerSaveFiles.CoupledImages player,
@@ -290,9 +293,10 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             var body=bodies.get(pickup.at());
             if(body==null)throw new IOException("coupled pickup lost FULL");current(body.shadow);
             var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
-            readers.verifyUnpublishedCoupled(player);readers.validateCoupledDirtPickup(player,world.metadata().gameType());
-            ItemEntityAnvil.validateCoupledPickup(pickup);
-            calcite.runtime.PlayerStatisticsFiles.validateCoupledPickedDirt(player.player(),statistic);
+            readers.verifyUnpublishedCoupled(player);
+            String item=ItemEntityAnvil.validateCoupledPickup(pickup);
+            readers.validateCoupledHarvestPickup(player,world.metadata().gameType(),item);
+            calcite.runtime.PlayerStatisticsFiles.validateCoupledPickedHarvest(player.player(),statistic,item);
             var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));
             var stats=new calcite.runtime.PlayerStatisticsFiles(root);
             if(entities.pickupPhase(pickup)!=ItemEntityAnvil.DropPhase.BEFORE||
@@ -301,7 +305,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             entities.preflightCoupledPickup(pickup);stats.preflightCoupledMined(player.player(),statistic);
             var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,
                     new BlockPos((int)Math.floor(pickup.x()),(int)Math.floor(pickup.y()),(int)Math.floor(pickup.z())),0,
-                    List.of(),null,statistic,pickup);
+                    List.of(),null,statistic,pickup,false,item.equals("minecraft:cobblestone"));
             try{
                 DeclaredCoupledIntent.stage(root,receipt);
                 var witness=pickupWitness;pickupWitness=null;

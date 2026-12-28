@@ -125,6 +125,14 @@ public final class PlayerStatisticsFiles {
         if(!java.util.Arrays.equals(stats.after(),nextWoodPickaxeMine(player,stats.before(),broken)))
             throw new IOException("coupled wooden pickaxe native statistics differ");
     }
+    public synchronized CoupledMined prepareCoupledPickedCobble(UUID player)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextBlockStatistic(player,before,"minecraft:picked_up","minecraft:cobblestone"));
+    }
+    public static void validateCoupledPickedHarvest(UUID player,CoupledMined picked,String item)throws IOException{
+        if(!item.equals("minecraft:dirt")&&!item.equals("minecraft:cobblestone")||
+                !java.util.Arrays.equals(picked.after(),nextBlockStatistic(player,picked.before(),"minecraft:picked_up",item)))
+            throw new IOException("coupled pickup statistic is not exact supported harvest pickup");
+    }
     public enum MinedPhase { BEFORE, AFTER }
     public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{
         byte[] actual=currentMinedBytes(player);

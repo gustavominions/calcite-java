@@ -105,6 +105,7 @@ public final class DeclaredPreviewClient {
         boolean faultExpected();
         void collected(UUID newborn)throws Exception;
     }
+    public interface StonePickupReceipt extends StoneMiningReceipt,DirtPickupReceipt {}
     public static CompletableFuture<Integer> breakDirt(PreparedCohortListener listener,LoginPackets.Profile profile,
             UUID claimed,UUID session,DirtBreakReceipt receipt){
         return actor(listener,profile,claimed,session,false,false,false,false,null,Objects.requireNonNull(receipt));
@@ -262,9 +263,9 @@ public final class DeclaredPreviewClient {
                                                 collection.collected(newborn);take=true;
                                             }else if(kind.equals("container_set_content")){
                                                 var content=PlayContainerPackets.readContent(response,ScalarItemStacks.builtin().stockMapCodec());
-                                                int dirtCount=content.slots().stream().filter(Objects::nonNull)
-                                                        .filter(stack->stack.item()==StockItemData.id("minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
-                                                if(dirtCount!=1||!take)throw new AssertionError("pickup menu differs or arrived before take");
+                                                int harvestCount=content.slots().stream().filter(Objects::nonNull)
+                                                        .filter(stack->stack.item()==StockItemData.id(stoneMining?"minecraft:cobblestone":"minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
+                                                if(harvestCount!=1||!take)throw new AssertionError("pickup menu differs or arrived before take");
                                                 inventoryAfter=true;
                                             }else if(kind.equals("remove_entities")){
                                                 var removal=(PlayEntityPackets.Remove)PlayEntityPackets.read(response);

@@ -20,8 +20,8 @@ final class StockSlimeAi {
     private boolean aggressive;
     StockSlimeAi(float constructorYaw){direction=180F*constructorYaw/3.1415927F;}
     record Turn(float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
-                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target,Vec3 wanted,boolean fastReadEligible,LiveItemEntities.Move bodyMove){}
-    Turn step(int id,int ticks,int size,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
+                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target,Vec3 wanted,boolean fastReadEligible,LiveItemEntities.Move bodyMove,boolean eventsAsked){}
+    Turn step(UUID source,int id,int ticks,int size,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
               boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner,
               Map<UUID,LiveResidentMobs.Player> players,Predicate<UUID> permitted,
               double followRange,Predicate<Vec3> isolated,boolean dying){
@@ -121,21 +121,23 @@ final class StockSlimeAi {
         if(down>2.75)return null; // unusual damaging descent needs the full hurt owner
         float moved=distance+(float)(Math.sqrt(vx*vx+vz*vz)*(double).6F);
         float step=nextStep;
-        boolean landed=on&&down>0,stepped=on&&moved>step;
+        boolean landed=on&&down>0,stepped=on&&moved>step,eventsAsked=false;
         if(landed||stepped){
-            if(!owner.noSlimeReceivers(to)||!world.noSlimeReceivers(to))return null;
+            if(!owner.noSlimeReceivers(to))return null;
             if(stepped){
                 String block=world.stockSlimeStep(to);
                 if(block==null)return null;
                 if(!silent)stepSound=sound(block,to,.15F,1F);
                 step=(float)((int)moved+1);
             }
+            if(!dying)eventsAsked=world.acceptNativeSlimeEvents(source,move,at,.52F*size,want,stepped,landed);
+            if(!eventsAsked&&!world.noSlimeReceivers(to))return null;
         }
         float grip=(ground?.6F:1F)*.91F;
         var after=new Vec3(vx*(double)grip,((on?0:vy)-.08)*(double).98F,vz*(double)grip);
         body.restore(r.snapshot());direction=way;directionWait=dir;jumpWait=delay;jumpCooldown=cool;
         distance=moved;nextStep=step;randomWay=randomDir;target=chosen;unseen=lost;attackLeft=tired;aggressive=rush;
-        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen,want,fastReady&&!dying&&!landed&&!stepped&&chosen==null,move);
+        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen,want,fastReady&&!dying&&!landed&&!stepped&&chosen==null,move,eventsAsked);
     }
     private static float turn(float a,float b,float limit){
         float d=(b-a)%360F;

@@ -45,7 +45,7 @@ public final class StockChunkSendRateTcpTest {
                 byte[] cold=feed.read(at).orElseThrow().encode(),live=capture.packet(at);
                 check(Arrays.equals(cold,live),"cold actual encoded FULL differs "+at);bytes+=cold.length;digest.update(cold);
             }
-            System.out.println("actual configured encrypted stock sender, pre-ACK one batch, 8+2 then one credited batch, 49 unique physical chunks "+bytes+" bytes, SHA256 "+HexFormat.of().formatHex(digest.digest()));
+            System.out.println("actual configured encrypted stock sender, pre-ACK one batch, 8+2 then one credited batch, ten ACKs in one accepted burst, 49 unique physical chunks "+bytes+" bytes, SHA256 "+HexFormat.of().formatHex(digest.digest()));
         }finally{try(var files=Files.walk(tmp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
     private static void fill(Path world)throws Exception{
@@ -148,10 +148,11 @@ public final class StockChunkSendRateTcpTest {
                 check(capture.batches().get(11)==12,"single ACK credit incorrectly split/lost");
                 long next=tick.get();SavedWorldTcpAdmissionTest.until(()->tick.get()>=next+6);
                 check(capture.batches().size()==12,"single ACK opened extra slots");
-                for(int i=0;i<10&&capture.distinct()<VIEW.size();i++){
-                    peer.send(PlayWorldPackets.writeBatchAcknowledged(2f));
-                    long sent=tick.get();SavedWorldTcpAdmissionTest.until(()->tick.get()>=sent+2);
-                }
+                // Ten batch returns are all backed by the ten outstanding
+                // transport-accepted batches. This legitimate burst used to
+                // overflow the ordinary eight-frame ingress queue.
+                peer.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+                for(int i=0;i<10;i++)peer.send(PlayWorldPackets.writeBatchAcknowledged(2f));
                 SavedWorldTcpAdmissionTest.until(()->capture.batches().stream().mapToInt(Integer::intValue).sum()==VIEW.size());
                 check(capture.batches().stream().mapToInt(Integer::intValue).sum()==49,"chunk credit/sent total");
                 stop.set(true);drain.get(20,TimeUnit.SECONDS);

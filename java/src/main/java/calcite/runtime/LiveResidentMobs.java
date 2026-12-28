@@ -1243,6 +1243,7 @@ final class LiveResidentMobs {
                     owner.returnSavedSlime(from,m.save());remove(m);continue;
                 }
                 pushActiveSlime(m);
+                world.finishNativeHitGround();
                 m.endTurn();m.age++;dirty.add(from);continue;
             }
             // Body.update_fluids is a base-turn observation, not a test of the endpoint.
@@ -2175,7 +2176,7 @@ final class LiveResidentMobs {
         // then accept only the source-selected trace after the body commits.
         boolean nativeReads=!dying&&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty();
         if(nativeReads)world.beginNativeResidentReads(m.pos,m.slime.width(),m.slime.width(),m.slime.eyes(),true,m.ground,true);
-        var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
+        var turn=m.slime.ai.step(m.uuid,m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
                 m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
                 id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying);
         if(turn==null){if(nativeReads)world.discardNativeResidentReads();return false;}
@@ -2185,8 +2186,8 @@ final class LiveResidentMobs {
                 &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty())
             fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.ground,turn);
         if(nativeReads){
-            boolean accepted=fast;
-            if(fast)world.discardNativeResidentReads();
+            boolean accepted=fast||turn.eventsAsked();
+            if(fast||turn.eventsAsked())world.discardNativeResidentReads();
             else accepted=world.acceptNativeResidentReads(turn.bodyMove(),m.pos,m.slime.width(),m.slime.width(),turn.wanted(),
                     new Vec3(turn.at().x()-m.pos.x(),turn.at().y()-m.pos.y(),turn.at().z()-m.pos.z()));
             if(accepted&&m.fireTicks<=0)world.acceptNativeSlimeRain(turn.at(),m.slime.width(),fast);

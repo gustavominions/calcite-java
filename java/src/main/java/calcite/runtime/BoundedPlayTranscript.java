@@ -49,7 +49,7 @@ public final class BoundedPlayTranscript {
         List<calcite.wire.ConfigurationPackets.CustomPayload> received(String name,byte[] data)throws IOException;
     }
     /** Immutable ingress body and optional already-decoded registered callback receipt. */
-    private record Ingress(long sequence,byte[] body,ReadPayload read,CountDownLatch phaseFence){}
+    private record Ingress(long sequence,byte[] body,ReadPayload read,CountDownLatch phaseFence,long ackEpoch,boolean ackLane){}
     private static final class ReadPayload {
         final calcite.wire.ConfigurationPackets.CustomPayload payload;
         volatile boolean ready;
@@ -675,11 +675,32 @@ public final class BoundedPlayTranscript {
         synchronized void removeConfiguration(ConfigurationReceipt receipt){
             if(configuration.removeFirst()!=receipt)throw new IllegalStateException("configuration receipt order");
         }
-        synchronized boolean admit(Exchange e,byte[] body,ReadPayload read,CountDownLatch fence,Runnable callback,java.util.function.Consumer<Runnable> turns){
+        synchronized boolean admit(Exchange e,byte[] body,ReadPayload read,CountDownLatch fence,Runnable callback,
+                java.util.function.Consumer<Runnable> turns,boolean validChunkAck){
             long next=Math.incrementExact(sequence);
-            var receipt=new Ingress(next,body,read,fence);
+            long epoch=validChunkAck?e.chunkAckCredits.epoch():0;
+            boolean backed=epoch!=0&&e.chunkAckCredits.available();
+            boolean lane=backed&&e.queuedChunkAcks<StockChunkAckCredits.MAX;
+            if(!lane&&e.queuedOrdinary>=e.ordinaryIngressLimit)return false;
+            var receipt=new Ingress(next,body,read,fence,epoch,lane);
             if(!e.inbound.offer(receipt))return false;
+            if(lane)e.queuedChunkAcks++;else e.queuedOrdinary++;
+            if(epoch!=0)e.chunkAckCredits.admitted(backed);
             sequence=next;if(read!=null){read.receipt=receipt;turns.accept(callback);}return true;
+        }
+        synchronized Object poll(Exchange e){
+            Object value=e.inbound.poll();
+            if(value instanceof Ingress receipt)removed(e,receipt);
+            return value;
+        }
+        synchronized boolean remove(Exchange e,Ingress receipt){
+            if(!e.inbound.remove(receipt))return false;
+            removed(e,receipt);return true;
+        }
+        private void removed(Exchange e,Ingress receipt){
+            if(receipt.ackLane()){if(--e.queuedChunkAcks<0)throw new IllegalStateException("chunk ACK accounting");}
+            else if(--e.queuedOrdinary<0)throw new IllegalStateException("ordinary ingress accounting");
+            e.chunkAckCredits.consumed(receipt.ackEpoch());
         }
         synchronized long seal(){return sequence;}
     }
@@ -749,6 +770,20 @@ public final class BoundedPlayTranscript {
         final ChatSetup chatSetup;
         // Ordinary hot-path frames remain raw byte[]; only a read callback carries an envelope.
         final BlockingQueue<Object> inbound;
+        final GlobalIngressOrder ingressOrder;
+        final int ordinaryIngressLimit;
+        // Only the global ingress lock admits/consumes these two independent bounded classes.
+        final StockChunkAckCredits chunkAckCredits=new StockChunkAckCredits();
+        int queuedOrdinary,queuedChunkAcks;
+        Object pollIngress(){return ingressOrder==null?inbound.poll():ingressOrder.poll(this);}
+        boolean removeIngress(Ingress receipt){return ingressOrder==null?inbound.remove(receipt):ingressOrder.remove(this,receipt);}
+        void clearChunkAckOwner(){if(ingressOrder!=null)synchronized(ingressOrder){chunkAckCredits.owner(null);}}
+        void reconcileChunkAckOwner(Session s){
+            if(ingressOrder!=null)synchronized(ingressOrder){
+                Object selected=!reconfiguring&&canTrack()&&s.openChunkView()&&s.sharedChunkBarrier()&&s.ticketLevel!=null&&s.ticketLevel.chunkSendRate().maxBatches()>1?s.view:null;
+                chunkAckCredits.owner(selected);chunkAckCredits.reconcile(s.view.unacknowledged());
+            }
+        }
         final java.util.concurrent.atomic.AtomicInteger pendingReads=new java.util.concurrent.atomic.AtomicInteger();
         final BlockingQueue<Output> outbound;
         final AtomicLong outboundBytes=new AtomicLong();
@@ -773,11 +808,12 @@ public final class BoundedPlayTranscript {
         boolean closing, reloadRequested, reconfiguring;
         boolean canTrack(){return !eof&&!closing&&!finished&&terminal==null&&!reloadRequested&&!reconfiguring&&reported.get()==null;}
         Exchange(Result auth,PacketChannel channel,int in,int out,PlayRegistryResume reload,ChatSetup chatSetup,
-                 java.util.function.Consumer<byte[]> outputObserver){
+                 java.util.function.Consumer<byte[]> outputObserver,GlobalIngressOrder ingressOrder){
             authenticated=auth;chatVisibility=auth.clientInformation().chatVisibility();this.channel=channel;this.reload=reload;this.chatSetup=chatSetup;
             this.outputObserver=outputObserver;mods=channel.modList();
             brand=new calcite.wire.ClientBrand(auth.clientBrand(),auth.clientBrand().isPresent());
-            inbound=new ArrayBlockingQueue<>(in);outbound=new ArrayBlockingQueue<>(out);
+            this.ingressOrder=ingressOrder;ordinaryIngressLimit=in;
+            inbound=new ArrayBlockingQueue<>(in+(ingressOrder==null?0:StockChunkAckCredits.MAX));outbound=new ArrayBlockingQueue<>(out);
         }
         void stopInput(IOException e){
             if(e!=null)reported.compareAndSet(null,e);
@@ -824,7 +860,7 @@ public final class BoundedPlayTranscript {
             @Override public void stopReading(){}
         };
         var exchange=new Exchange(Objects.requireNonNull(admission),sink,inboundCount,outboundGroups,null,null,
-                ownerOutputObserver);
+                ownerOutputObserver,null);
         exchange.replayInput=input;
         if(stopped||!lease.compareAndSet(null,exchange))throw new IllegalStateException("Play replay already started");
     }
@@ -904,7 +940,7 @@ public final class BoundedPlayTranscript {
             s.saved.carryAudit(source,dimension);
             s.carryTicketedView(target,source,e.latest,s.radius,s.readBudget,PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             s.realm=s.realm.arrive(dimension);
-            s.beginRealmWait(id,true);
+            e.clearChunkAckOwner();s.beginRealmWait(id,true);
             s.ticketRespawnRequested=false;
             if(s.punch!=null)s.punch.reset();
             // The old body accepted its replacement and the new saved realm
@@ -1136,7 +1172,7 @@ public final class BoundedPlayTranscript {
                 s.distance.enter(e.latest);
             }
             s.realm=nextRealm;
-            s.beginRealmWait(nextId,target!=null);
+            e.clearChunkAckOwner();s.beginRealmWait(nextId,target!=null);
             var packets=s.stockOwner==null?output.packets():output.packetsWithLiveContent(s.inventory.cleanRealmContent());
             e.emit(packets);
             return true;
@@ -1173,7 +1209,7 @@ public final class BoundedPlayTranscript {
     private void run(Result authenticated,PacketChannel channel,PlayRegistryResume reload,ChatSetup chatSetup)throws IOException {
         if(Thread.currentThread()==owner.get())throw new IllegalStateException("world owner cannot run socket I/O");
         var e=new Exchange(Objects.requireNonNull(authenticated),Objects.requireNonNull(channel),inboundCount,outboundGroups,reload,chatSetup,
-                packet->{if(Thread.currentThread()==owner.get()&&ownerOutputObserver!=null)ownerOutputObserver.accept(packet.clone());});
+                packet->{if(Thread.currentThread()==owner.get()&&ownerOutputObserver!=null)ownerOutputObserver.accept(packet.clone());},globalIngress);
         if(stopped||!lease.compareAndSet(null,e))throw new IOException("Play transcript already stopped or occupied");
         if(stopped){lease.compareAndSet(e,null);throw new IOException("Play transcript stopped");}
         Thread writer=Thread.ofVirtual().name("calcite-play-transcript-writer").start(()->send(e));
@@ -1258,7 +1294,10 @@ public final class BoundedPlayTranscript {
         if(read!=null)e.pendingReads.incrementAndGet();
         var pending=read;
         Runnable callback=read==null?null:()->readPayloadTurn(e,pending);
-        if(!(globallyOrdered?globalIngress.admit(e,body,read,fence,callback,globalReadTurns):e.inbound.offer(read==null?body:new Ingress(0,body,read,null)))){
+        boolean validChunkAck=false;
+        if(globallyOrdered&&stable&&id==CHUNK_ACK)
+            try{calcite.wire.PlayWorldPackets.readBatchAcknowledged(body);validChunkAck=true;}catch(ProtocolException rejected){/* ordinary owner rejects malformed frame */}
+        if(!(globallyOrdered?globalIngress.admit(e,body,read,fence,callback,globalReadTurns,validChunkAck):e.inbound.offer(read==null?body:new Ingress(0,body,read,null,0,false)))){
             if(read!=null)e.pendingReads.decrementAndGet();
             throw new ProtocolException("Play transcript ingress limit exceeded");
         }
@@ -1313,7 +1352,7 @@ public final class BoundedPlayTranscript {
             // then no longer consume scheduled gameplay slots.
             if(globalIngress!=null&&!read.about()&&read.receipt!=null){
                 if(configuring)e.reload.machine().consumedReadPayload(read.payload);
-                if(!e.inbound.remove(read.receipt))throw new IllegalStateException("generic read receipt was not retained");
+                if(!e.removeIngress(read.receipt))throw new IllegalStateException("generic read receipt was not retained");
             }
         }catch(IOException failure){read.failure=failure;}
         catch(RuntimeException failure){read.failure=new IOException("Play registered payload callback failed",failure);}
@@ -1439,11 +1478,12 @@ public final class BoundedPlayTranscript {
         private TickOutput outputs;
         private long now;
         private boolean readCutComplete;
-        private int consumed;
+        private int consumed,ackConsumed;
+        void consume(Object frame){if(frame instanceof Ingress in&&in.ackLane())ackConsumed++;else consumed++;}
         private boolean terminated,registry;
         TickTurn(Exchange e){this.e=e;}
         TickTurn reset(Session s,TickOutput outputs,long now,boolean readCutComplete){
-            this.s=s;this.outputs=outputs;this.now=now;this.readCutComplete=readCutComplete;consumed=0;terminated=false;registry=false;return this;
+            this.s=s;this.outputs=outputs;this.now=now;this.readCutComplete=readCutComplete;consumed=0;ackConsumed=0;terminated=false;registry=false;return this;
         }
         TickTurn resetRegistry(Session s,long now,boolean readCutComplete){
             reset(s,null,now,readCutComplete);registry=true;return this;
@@ -1454,16 +1494,18 @@ public final class BoundedPlayTranscript {
         }
     }
     boolean canDrain(TickTurn t){
-        if(t==null||t.terminated||t.consumed>=inboundCount||!t.readCutComplete)return false;
+        if(t==null||t.terminated||!t.readCutComplete)return false;
         var first=t.e.inbound.peek();
+        if(first instanceof Ingress in&&in.ackLane()){if(t.ackConsumed>=StockChunkAckCredits.MAX)return false;}
+        else if(t.consumed>=inboundCount)return false;
         return !(first instanceof Ingress in)||in.read()==null||in.read().ready;
     }
     boolean drainOne(TickTurn t){
         if(!canDrain(t))return false;
         var e=t.e;var s=t.s;var outputs=t.outputs;long now=t.now;
         if(t.registry){
-            var in=(Ingress)e.inbound.poll();if(in==null)return false;
-            t.consumed++;
+            var in=(Ingress)e.pollIngress();if(in==null)return false;
+            t.consume(in);
             try{
                 if(in.read()!=null&&in.read().failure!=null)throw in.read().failure;
                 if(in.read()!=null&&in.read().phase==PLAY&&in.read().about()){
@@ -1481,11 +1523,11 @@ public final class BoundedPlayTranscript {
                 var queued=e.inbound.peek();
                 Ingress callback=queued instanceof Ingress ingress?ingress:null;
                 if(callback!=null&&callback.read()!=null&&!callback.read().ready)return false;
-                if(queued!=null)e.inbound.remove();
+                if(queued!=null)e.pollIngress();
                 byte[] packet=callback==null?(byte[])queued:callback.body();
                 if(packet==null&&e.replayInput!=null)packet=e.replayInput.get();
                 if(packet==null)return false;
-                t.consumed++;
+                t.consume(queued);
                 observePacket(packet);
                 if(callback!=null&&callback.read()!=null&&callback.read().chatBody!=null){
                     var read=callback.read();if(read.failure!=null)throw read.failure;
@@ -1512,13 +1554,14 @@ public final class BoundedPlayTranscript {
                 if(s.awaitingRealmAck>=0&&id!=KEEP_ALIVE){
                     // Old-world movement/batch replies may already be queued on the same TCP connection.
                     var reply=s.receiveWhileAwaitingRealm(id,packet,e.canTrack());
+                    if(id==CHUNK_ACK)e.reconcileChunkAckOwner(s);
                     if(reply!=null){
                         apply(e,reply,outputs);
                         s.finishRealmWait(e.latest);
                     }
                     return true;
                 }
-                if(id==CHUNK_ACK)s.view.batchReceived(packet);
+                if(id==CHUNK_ACK){s.view.batchReceived(packet);e.reconcileChunkAckOwner(s);}
                 else if(id==KEEP_ALIVE){
                     var d=PacketRegistry.Direction.SERVERBOUND;
                     if(!e.liveness.answer(ConnectionKeepAlive.challenge(PLAY,d,packet),now)){
@@ -1730,7 +1773,13 @@ public final class BoundedPlayTranscript {
         if(s.sharedChunkBarrier()&&!e.canTrack())return;
         if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
         if(s.sharedChunkBarrier())sendStockChunkBatches(s.view,chunk(snapshot),e::canTrack,batch->{
-            e.emit(batch.packets());
+            if(e.ingressOrder!=null)synchronized(e.ingressOrder){
+                // The reader cannot reserve ACK credit until this exact batch's
+                // transport admission succeeds. Unaccepted batches issue no credit.
+                e.reconcileChunkAckOwner(s);
+                e.emit(batch.packets());
+                if(e.chunkAckCredits.active())e.chunkAckCredits.accepted(s.view.unacknowledged()+1);
+            }else e.emit(batch.packets());
             s.saved.acceptedBatch(batch.chunks());
         });
         else for(var batch:s.view.next(chunk(snapshot),false))e.emit(batch.packets());
@@ -1872,7 +1921,7 @@ public final class BoundedPlayTranscript {
             e.latest=s.motion.snapshot();
             s.reenter(nextView,e.latest,arrived,same);
             if(arrived!=null){s.distance.close();s.distance=arrived;s.distance.enter(e.latest);}
-            s.realm=next;s.didRespawn=true;s.beginRealmWait(warp,same);
+            s.realm=next;s.didRespawn=true;e.clearChunkAckOwner();s.beginRealmWait(warp,same);
             for(var p:packets)outputs.add(p);
             if(anchor)outputs.add(request.depleteSound().orElseThrow());
             outputs.add(calcite.wire.PlayRespawnPackets.writeHealth(new calcite.wire.PlayRespawnPackets.Health(20,20,5)));
@@ -1908,7 +1957,7 @@ public final class BoundedPlayTranscript {
         }
     }
     private static void beginRegistryNow(Exchange e,long now)throws IOException{
-        e.reloadRequested=false;e.reconfiguring=true;
+        e.clearChunkAckOwner();e.reloadRequested=false;e.reconfiguring=true;
         // The old client sender and its reads retire; membership and its world graph do not.
         if(e.session.distance!=null)e.session.saved.close();
         e.enqueue(e.reload.machine().begin(now,e.liveness.latencyMillis()).packets());

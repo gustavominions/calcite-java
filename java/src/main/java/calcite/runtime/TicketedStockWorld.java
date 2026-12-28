@@ -996,7 +996,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             if(placed)break; // publish the actual break ACK before item turns
                         }else if(collect&&!picked){
                             if(gameTicks-birthTick>60)throw new IOException("declared item pickup owner exceeded its bounded turns");
-                            tickDirtPickup();
+                            tickHarvestPickup();
                             if(picked)break;
                         }else break;
                     }
@@ -1004,7 +1004,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 for(byte[] response:output)peer.send(response);output.clear();
                 if(placed&&deferredAck>=0){peer.send(calcite.game.PlayDiggingBinding.ack(deferredAck));deferredAck=-1;}
             }
-            private void tickDirtPickup()throws IOException{
+            private void tickHarvestPickup()throws IOException{
                 source.verifyAdmitted(finish);
                 var views=breakItems.views();
                 if(views.size()!=1||!breakItems.loadedColumns().equals(java.util.Set.of(dropColumn)))
@@ -1021,13 +1021,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 if(!breakItems.loadedColumns().equals(java.util.Set.of(dropColumn))||breakItems.views().size()!=1)
                     throw new IOException("declared native item turn escaped sole owner");
                 var current=actor.snapshot();
-                var reserved=breakItems.prepareCoupledDirtPickup(source.player(),current.position(),current.box().inflate(1,.5,1),
-                        (int)java.time.Instant.now().getEpochSecond()).orElse(null);
+                var reserved=breakItems.prepareCoupledHarvestPickup(source.player(),current.position(),current.box().inflate(1,.5,1),
+                        (int)java.time.Instant.now().getEpochSecond(),stoneMining?"minecraft:cobblestone":"minecraft:dirt").orElse(null);
                 if(reserved==null){
                     output.addAll(breakTracker.refresh(breakItems.views(),current.position(),player::sent));
                     return;
                 }
-                var images=source.stageSurvivalDirtPickup();var statistic=storage.coupledPickedDirt(source.player());
+                var images=stoneMining?source.stageSurvivalCobblePickup():source.stageSurvivalDirtPickup();
+                var statistic=stoneMining?storage.coupledPickedCobble(source.player()):storage.coupledPickedDirt(source.player());
                 try{
                     storage.publishCoupledPickup(images,reserved.images(),statistic);
                     var pickup=reserved.admitAfterDurable(1);
@@ -1153,6 +1154,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 java.nio.file.Path serverJar,java.util.random.RandomGenerator levelRandom)throws IOException{
             return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),true,
                     Objects.requireNonNull(serverJar),Objects.requireNonNull(levelRandom),false,true);
+        }
+        /** Exact local ordinary stone harvest and pickup of its own
+         * cobblestone UUID. No arbitrary entity or generic item permission. */
+        public LoginConfigurationSession.Result serveVerifiedSurvivalStonePickup(PreparedCohortListener.Connection connection,
+                LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
+                SavedWorldStart.DeclaredStartup.PoseSource source,java.util.Set<ChunkPos> approved,
+                java.nio.file.Path serverJar,java.util.random.RandomGenerator levelRandom)throws IOException{
+            return serveVerifiedActor(connection,session,snapshot,source,null,java.util.Set.copyOf(approved),true,
+                    Objects.requireNonNull(serverJar),Objects.requireNonNull(levelRandom),true,true);
         }
         private LoginConfigurationSession.Result serveVerifiedActor(PreparedCohortListener.Connection connection,
                 LoginConfigurationSession session,PinnedVanillaRegistrySnapshot snapshot,
@@ -1546,6 +1556,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.ordinaryArrowLandBound()){
                 physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
                 physics.nativeGroundPosts(live::postBodyGround);
+                physics.nativeSlimeReceiver(live::stockSlimeReceiver);
                 physics.nativeProjectilePosts(live::postProjectileShoot);
                 physics.nativeBouncePosts(live::postItemBounce);
             }
@@ -1934,19 +1945,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     verifyContext();if(saved.diagnostic().isPresent()||!saved.dimension().orElse("").equals(projection.dimension())||saved.position().isEmpty()||saved.rotation().isEmpty())
                         throw new IOException("managed pose does not select exact live realm");
                     var p=saved.position().orElseThrow();var r=saved.rotation().orElseThrow();positionBounds(new calcite.game.Vec3(p.x(),p.y(),p.z()),new AuthoritativeMovement.Angles(r.yaw(),r.pitch()));
-                    // The saved game mode stays Survival. A spectator may
-                    // fly through held geometry but only a safe dry supported
-                    // destination can become the unchanged ordinary player's
-                    // next saved pose. Check the whole standing footprint.
-                    if(p.y()!=Math.floor(p.y())||p.y()<projection.bounds().minY()+1)throw new IOException("managed departure requires ordinary dry supported pose");
-                    var names=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();var properties=calcite.world.ChunkProperties.vanilla26_4_1();
-                    int stone=names.decode(new NbtCodec.StringTag("minecraft:stone")),dirt=names.decode(new NbtCodec.StringTag("minecraft:dirt"));
-                    for(int x=(int)Math.floor(p.x()-.3+1e-7);x<=(int)Math.floor(p.x()+.3-1e-7);x++)for(int z=(int)Math.floor(p.z()-.3+1e-7);z<=(int)Math.floor(p.z()+.3-1e-7);z++){
-                        var foot=new calcite.game.BlockPos(x,(int)p.y(),z);var floor=foot.offset(0,-1,0);var head=foot.offset(0,1,0);
-                        int support=world.level.block(floor).orElseThrow(()->new IOException("managed pose support not held"));
-                        if(support!=stone&&support!=dirt||!properties.air(world.level.block(foot).orElseThrow(()->new IOException("managed pose feet not held")))||
-                                !properties.air(world.level.block(head).orElseThrow(()->new IOException("managed pose head not held"))))throw new IOException("managed pose lacks dry passive support and headroom");
-                    }
+                    verifyDrySupport(p.x()-.3,p.x()+.3,p.y(),p.z()-.3,p.z()+.3);
                     var held=new LinkedHashMap<ChunkPos,calcite.world.ChunkNbtDocument>();
                     for(var at:approvedColumns()){
                         if(!world.level.fullResident(at))throw new IOException("managed pose native view FULL unavailable");
@@ -1954,6 +1953,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         held.put(at,Objects.requireNonNull(full.document(),"managed FULL document"));
                     }
                     return held;
+                }
+                /** An ordinary pose-only actor has no damage, fluid, falling or
+                 * action owner. For dry horizontal movement check the entire
+                 * swept standing footprint, not just its destination. Geometry
+                 * and collision response itself remain the normal stock owner. */
+                private void verifyDrySupport(double minX,double maxX,double y,double minZ,double maxZ)throws IOException{
+                    if(y!=Math.floor(y)||y<projection.bounds().minY()+1)throw new IOException("managed departure requires ordinary dry supported pose");
+                    var names=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates();var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+                    int stone=names.decode(new NbtCodec.StringTag("minecraft:stone")),dirt=names.decode(new NbtCodec.StringTag("minecraft:dirt"));
+                    for(int x=(int)Math.floor(minX+1e-7);x<=(int)Math.floor(maxX-1e-7);x++)for(int z=(int)Math.floor(minZ+1e-7);z<=(int)Math.floor(maxZ-1e-7);z++){
+                        var foot=new calcite.game.BlockPos(x,(int)y,z);var floor=foot.offset(0,-1,0);var head=foot.offset(0,1,0);
+                        int support=world.level.block(floor).orElseThrow(()->new IOException("managed pose support not held"));
+                        if(support!=stone&&support!=dirt||!properties.air(world.level.block(foot).orElseThrow(()->new IOException("managed pose feet not held")))||
+                                !properties.air(world.level.block(head).orElseThrow(()->new IOException("managed pose head not held"))))throw new IOException("managed pose lacks dry passive support and headroom");
+                    }
                 }
                 public LocalPose reservePose(java.util.UUID approved)throws IOException{
                     verifyContext();if(pose!=null)throw new IOException("private managed local pose already reserved");
@@ -2008,9 +2022,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                             if(!taken)throw new IOException("managed departure not consumed");verifyOwned(expected);
                         }
                     }
-                    private Departure depart(calcite.wire.LoginConfigurationSession.VerifiedFinish admitted,AuthoritativeMovement.Snapshot actual)throws IOException{
-                        verifyAdmitted(admitted);if(!actual.loaded()||actual.awaitingTeleport()||actual.profile().mode()!=AuthoritativeMovement.Mode.SPECTATOR)
-                            throw new IOException("managed departure is not an acknowledged spectator pose");
+                    private Departure depart(calcite.wire.LoginConfigurationSession.VerifiedFinish admitted,AuthoritativeMovement.Snapshot actual,boolean ordinary)throws IOException{
+                        verifyAdmitted(admitted);if(!actual.loaded()||actual.awaitingTeleport()||actual.profile().mode()!=(ordinary?AuthoritativeMovement.Mode.SURVIVAL:AuthoritativeMovement.Mode.SPECTATOR)||ordinary&&!actual.physics().onGround())
+                            throw new IOException("managed departure is not an acknowledged original local mode pose");
                         var p=actual.position();var r=actual.facing();var destination=new SavedPlayerPosition(Optional.of(projection.dimension()),Optional.of(new SavedPlayerPosition.Position(p.x(),p.y(),p.z())),Optional.of(new SavedPlayerPosition.Rotation(r.yaw(),r.pitch())),Optional.empty());
                         lease.verifyPoseCut(cut,held(destination));return new Departure(admitted,destination);
                     }
@@ -2024,13 +2038,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                  * radius-one 25 FULLs and acknowledges them. No movement,
                  * game actions, generation, save or ordinary cohort exposure. */
                 public LoginConfigurationSession.Result serveVerifiedPreview(PreparedCohortListener.Connection connection,
-                        LoginConfigurationSession session,LocalPose source)throws IOException{return serveVerifiedSpectator(connection,session,source,false);}
+                        LoginConfigurationSession session,LocalPose source)throws IOException{return serveVerifiedLocal(connection,session,source,false,false);}
                 /** Explicit local opt-in to actual spectator movement within
                  * unchanged preheld resident views and clean pose-only save. */
                 public LoginConfigurationSession.Result serveVerifiedMovement(PreparedCohortListener.Connection connection,
-                        LoginConfigurationSession session,LocalPose source)throws IOException{return serveVerifiedSpectator(connection,session,source,true);}
-                private LoginConfigurationSession.Result serveVerifiedSpectator(PreparedCohortListener.Connection connection,
-                        LoginConfigurationSession session,LocalPose source,boolean moving)throws IOException{
+                        LoginConfigurationSession session,LocalPose source)throws IOException{return serveVerifiedLocal(connection,session,source,true,false);}
+                /** Explicit trusted local ordinary Survival walk. Actual collision,
+                 * held inventory, native ticket distance source and clean pose
+                 * checkpoint; time and other action/simulation owners remain paused. */
+                public LoginConfigurationSession.Result serveVerifiedOrdinaryMovement(PreparedCohortListener.Connection connection,
+                        LoginConfigurationSession session,LocalPose source)throws IOException{return serveVerifiedLocal(connection,session,source,true,true);}
+                private LoginConfigurationSession.Result serveVerifiedLocal(PreparedCohortListener.Connection connection,
+                        LoginConfigurationSession session,LocalPose source,boolean moving,boolean ordinary)throws IOException{
                     Objects.requireNonNull(connection);Objects.requireNonNull(session);
                     try(connection){
                         verifyContext();if(source==null||pose!=source||!connection.declaredPreviewLoopback()||!session.matchesDeclaredStockPreview(registry))
@@ -2039,13 +2058,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         var center=ChunkPos.containing(p.x(),p.z());var expected=new PlayerChunkView.View(center,1);
                         var columns=approvedColumns();if(!held(saved).keySet().equals(columns)||!columns.containsAll(expected.chunks()))throw new IOException("managed preview FULL view differs from physical pose cut");
                         var knownDemand=java.util.Set.copyOf(world.level.fullDemand());
-                        var mode=PlayJoinPackets.GameMode.SPECTATOR;
+                        var mode=ordinary?PlayJoinPackets.GameMode.SURVIVAL:PlayJoinPackets.GameMode.SPECTATOR;
+                        var stock=ordinary?source.source.presentation():null;
                         var difficulty=world.difficulty(projection.dimension()).orElseThrow(()->new IOException("managed preview difficulty missing"));
                         var shapes=calcite.game.MovementShapeCatalog.builtin();if(!shapes.pinnedStock())throw new IOException("managed preview requires stock movement shapes");
                         var geometry=new LiveMovementGeometry(world.level::block,shapes,world.border.bounds(),projection.bounds().minY(),projection.bounds().maxY());
                         var movement=new AuthoritativeMovement(new calcite.game.MovementCollisionWorld(geometry),new calcite.game.Vec3(p.x(),p.y(),p.z()),
                                 new AuthoritativeMovement.Angles(rotation.yaw(),rotation.pitch()));
-                        movement.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.SPECTATOR,
+                        if(!ordinary)movement.profile(new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.SPECTATOR,
                                 new AuthoritativeMovement.Abilities(true,true,.05f),AuthoritativeMovement.Posture.ON_FOOT,new AuthoritativeMovement.Body(AuthoritativeMovement.Body.PLAYER.pose(),AuthoritativeMovement.Body.PLAYER.scale(),AuthoritativeMovement.Body.PLAYER.stepHeight(),true,false,false,false,0,AuthoritativeMovement.Body.PLAYER.gravity(),true)));
                         var motion=new calcite.game.PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
                         var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
@@ -2072,7 +2092,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                         movement.beginServerTick();teleport=PlayJoinBootstrap.readPosition(calcite.game.PlayMotionBinding.encodeTeleport(movement.teleport(movement.snapshot().position(),movement.snapshot().facing())));
                                         var spawn=new PlayJoinPackets.SpawnInfo(projection.dimensionTypeId(),projection.dimension(),mode,Optional.empty(),false,Optional.empty(),0,lease.generator().seaLevel());
                                         var login=new PlayJoinPackets.Login(entity,world.timeline.hardcore,List.of(projection.dimension()),1,1,1,false,true,false,spawn,true,false);
-                                        var prefix=new PlayJoinPackets.Prefix(login,difficulty,PlayJoinPackets.Abilities.of(mode),0);
+                                        var prefix=new PlayJoinPackets.Prefix(login,difficulty,PlayJoinPackets.Abilities.of(mode),ordinary?stock.selected():0);
                                         return new PlayJoinBootstrap.Bootstrap(prefix,new PlayRecipePackets.Update(List.of(),empty),new PlayJoinBootstrap.EntityEvent(entity,(byte)24),commands,
                                                 new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true),teleport,
                                                 new PlayJoinBootstrap.ServerData(new NbtCodec.StringTag(projection.dimension()),Optional.empty()));
@@ -2087,12 +2107,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                         return Optional.of(new PlayPreChunkJoin(List.of(),self,world.border.packet(),time,anchor,List.of(),new PlayLevelInfoPackets.TickingState(20,true),0,
                                                 new PlayWorldPackets.ChunkCenter(center.x(),center.z()),List.of(),new PlayLevelInfoPackets.Content(0,0,java.util.Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())));
                                     }
+                                    @Override public Optional<PlayContainerPackets.ContentUpdate<ScalarItemStacks.Stack>> preChunkStockInventory(LoginConfigurationSession.VerifiedFinish actual)throws IOException{
+                                        valid(actual);return ordinary?Optional.of(stock.inventory()):Optional.empty();
+                                    }
                                     @Override public void runPlay(LoginConfigurationSession.VerifiedPlay peer)throws IOException{
                                         valid(peer.finish());if(playing||entity<=0||world.level.hasRegisteredPlayers())throw new IOException("managed local preview already active");playing=true;
                                         var actual=world.level.view();var player=new PlayerChunkView(at->columns.contains(at)?actual.ready(at):Optional.empty(),PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
                                         var view=new PlayerChunkView.View[]{expected};boolean loaded=false,teleported=false,clean=false,changed=false;
                                         LocalPose.Departure departure=null;
-                                        world.level.enter(entity,movement.snapshot());
+                                        if(ordinary)world.level.enterPrivateManagedWalk(entity,movement.snapshot());else world.level.enter(entity,movement.snapshot());
                                         try{
                                             world.level.settleBetweenTicks();if(!knownDemand.equals(java.util.Set.copyOf(world.level.fullDemand())))throw new IOException("managed spectator changed physical ticket demand");
                                             player.track(expected,true);
@@ -2135,10 +2158,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                                             case PlayMovementPackets.StatusOnly ignored->{}
                                                         }
                                                         positionBounds(at,look);double dx=at.x()-before.position().x(),dy=at.y()-before.position().y(),dz=at.z()-before.position().z();
-                                                        if((incoming.flags()&~3)!=0||dx*dx+dy*dy+dz*dz>16)throw new IOException("managed spectator movement exceeds exact local packet bounds");
+                                                        if((incoming.flags()&~3)!=0||dx*dx+dy*dy+dz*dz>(ordinary?2.25:16)||ordinary&&(dy!=0||(incoming.flags()&1)==0))
+                                                            throw new IOException("managed movement exceeds exact local packet bounds");
                                                         var reply=motion.receive(incoming);var after=reply.snapshot();
-                                                        if(reply.disconnectKey()!=null||reply.correctionPacket()!=null||after.awaitingTeleport()||!after.position().equals(at))throw new IOException("managed spectator movement refused by native owner");
-                                                        positionBounds(after.position(),after.facing());world.level.moved(entity,after);
+                                                        if(reply.disconnectKey()!=null)throw new IOException("managed movement disconnected by native owner");
+                                                        if(ordinary&&reply.correctionPacket()!=null){
+                                                            // Send the actual collision owner's correction. No accepted
+                                                            // move, ticket change or save until its exact ACK arrives.
+                                                            teleport=PlayJoinBootstrap.readPosition(reply.correctionPacket());teleported=false;peer.send(reply.correctionPacket());continue;
+                                                        }
+                                                        if(reply.correctionPacket()!=null||after.awaitingTeleport()||!after.position().equals(at))throw new IOException("managed local movement refused by native owner");
+                                                        positionBounds(after.position(),after.facing());
+                                                        if(ordinary)verifyDrySupport(Math.min(before.position().x(),at.x())-.3,Math.max(before.position().x(),at.x())+.3,at.y(),
+                                                                Math.min(before.position().z(),at.z())-.3,Math.max(before.position().z(),at.z())+.3);
+                                                        world.level.moved(entity,after);
+                                                        if(ordinary){world.level.settleBetweenTicks();if(!knownDemand.equals(java.util.Set.copyOf(world.level.fullDemand())))throw new IOException("managed ordinary player changed held FULL demand");}
                                                         changed|=!before.position().equals(after.position())||!before.facing().equals(after.facing());
                                                         var next=ChunkPos.containing(after.position().x(),after.position().z());
                                                         if(!next.equals(view[0].center())){
@@ -2150,8 +2184,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                                                 }
                                             }
                                             valid(peer.finish());if(!loaded||!teleported||!view[0].chunks().stream().allMatch(player::sent)||player.unacknowledged()!=0||moving&&!clean)throw new IOException("managed local spectator incomplete clean FULL receipt: loaded="+loaded+", teleport="+teleported+", acknowledged="+player.unacknowledged()+", missing="+view[0].chunks().stream().filter(at->!player.sent(at)).toList()+", clean="+clean);
-                                            if(moving&&changed)departure=source.depart(peer.finish(),movement.snapshot());
-                                        }finally{player.retire();world.level.leave(entity);world.level.settleBetweenTicks();}
+                                            if(moving&&changed)departure=source.depart(peer.finish(),movement.snapshot(),ordinary);
+                                        }finally{player.retire();if(ordinary)world.level.leavePrivateManagedWalk(entity);else{world.level.leave(entity);world.level.settleBetweenTicks();}}
                                         if(world.level.hasRegisteredPlayers()||!knownDemand.equals(java.util.Set.copyOf(world.level.fullDemand())))throw new IOException("managed spectator cleanup changed holder demand");
                                         if(departure!=null)source.source.commitVerifiedDeparture(departure);
                                     }
