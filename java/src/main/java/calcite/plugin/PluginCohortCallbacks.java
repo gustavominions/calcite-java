@@ -183,6 +183,8 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return next.blockPlacement(new PreparedCohortService.BlockPlacement(event.player(), event.pos(),
                 event.against(), value, result.cancelled()));
     }
+    @Override public boolean listensForStockMenuDrop(){return next.listensForStockMenuDrop();}
+    @Override public PreparedCohortService.StockMenuDropDecision stockMenuDrop(PreparedCohortService.StockMenuDrop event)throws IOException{return next.stockMenuDrop(event);}
     @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
     @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
         return next.inventoryClick(event);

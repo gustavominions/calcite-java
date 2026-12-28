@@ -396,6 +396,19 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return result.status()>=0?edits.cancelled()!=0:cancelled;
     }
 
+    CalciteV1ItemDrop.Decision stockMenuDrop(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
+                                             long subject,CalciteV1ItemDrop.Decision prior,CalciteV1JoinQuit.Priority priority,
+                                             int subscriptions,long tick){
+        require(State.LOADED);
+        var player=directory.session(CalciteV1.Scope.REGION.code(),subject);
+        if(virtualMenus==null||player==null||player.departing()||!region.owns(player))return new CalciteV1ItemDrop.Decision(prior.stack(),true);
+        var edits=new CalciteV1ItemDrop.State(subject,prior,priority!=CalciteV1JoinQuit.Priority.OBSERVE);
+        byte[] input=edits.input();if(input.length>MAX_INPUT)return new CalciteV1ItemDrop.Decision(prior.stack(),true);
+        var result=run(Phase.CALL,0,CalciteV1EventRegistration.target(16,priority,subscriptions),input,hooks.call(),null,tick,
+                new RegionBinding(directory,new CalciteV1AdmissionView(region,null),edits));
+        return result.status()>=0?edits.result():prior;
+    }
+
     /** Regional click event exposes the exact menu snapshot as a read-only, one-call handle. */
     public boolean cancelInventoryClick(CalciteV1AdmissionView.Region region,CalciteV1PlayerView directory,
             long subject,CalciteV1InventoryClick.Input original,CalciteV1InventoryClick.SnapshotSequence sequence,

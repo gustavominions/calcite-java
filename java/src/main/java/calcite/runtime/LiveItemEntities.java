@@ -117,6 +117,7 @@ public final class LiveItemEntities {
     public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
+    enum NativeItemReads { NONE,FAST,NORMAL }
     public record ItemSurface(float speed,float friction) {}
     /** Stock dry movement proof: support friction at entry, speed at the resolved position. */
     public record DryFloor(Move move,float friction,float speed,boolean honey) {
@@ -170,6 +171,13 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Only the actual admitted stock living turn opens and commits this
          * private read cut. Other movement/geometry calls own no requests. */
+        /** Native accepted short loose-item turn, then its independent
+         * post-merge rainy fluid phase. No geometry witness may issue reads. */
+        default NativeItemReads acceptNativeItemReads(Vec3 before,Vec3 motion,boolean ground,double fall,
+                BlockPos support,Vec3 previousFrom,Vec3 previousTo,Vec3 at,Vec3 velocity,Move moved,boolean rest,boolean first){
+            return NativeItemReads.NONE;
+        }
+        default void finishNativeItemReads(Vec3 at,NativeItemReads reads){}
         default void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){}
         default boolean stockSlimeRainSupported(){return false;}
         default void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){}
@@ -341,6 +349,9 @@ public final class LiveItemEntities {
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed;
+        boolean nativeReadCandidate;
+        BlockPos nativeReadSupport;
+        Vec3 nativeReadFrom,nativeReadTo;
         void retireSavedEscape(){if(savedEscapeSeed){bodyRandom=null;savedEscapeSeed=false;}}
         ExplorerOriginReceipt explorerOrigin;
         boolean ground;
@@ -1513,8 +1524,9 @@ public final class LiveItemEntities {
             this.key=key;this.column=column;this.stack=stack;this.thrower=thrower;this.saved=saved;this.toss=toss;this.explorerOrigin=explorerOrigin;
         }
         boolean commit(){return commit(null);}
-        boolean commit(LocalStockMenu.PreparedTopDrop top){
-            check();if(used||columns.get(key)!=column||!world.available(key)||top!=null&&!top.current(stack))return false;
+        boolean commit(LocalStockMenu.PreparedTopDrop top){return commit(top,stack);}
+        boolean commit(LocalStockMenu.PreparedTopDrop top,Stack removed){
+            check();if(used||columns.get(key)!=column||!world.available(key)||top!=null&&!top.current(removed))return false;
             final Item item;
             try{item=createItem(thrower,saved,toss.position(),toss.velocity(),40);}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             if(items.containsKey(item.uuid))return false;
@@ -3010,6 +3022,8 @@ public final class LiveItemEntities {
         for (var i : turn) {
             if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;
             var from=i.column(); var old=i.position;
+            var nativeMotion=i.velocity;boolean nativeGround=i.ground;double nativeFall=i.fallDistance;
+            int nativePortal=i.portalCooldown;
             i.ticks++;
             if(i.unhurt>0)i.unhurt--;
             if(i.portalCooldown>0)i.portalCooldown--;
@@ -3036,7 +3050,10 @@ public final class LiveItemEntities {
             }
             if(escape!=null)v=escape;
             var destination=from;
-            if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
+            Move nativeMove=null;
+            boolean nativeRest=i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0;
+            boolean nativeAccepted=escape==null&&fluid==Fluid.NONE;
+            if(nativeRest){
                 i.velocity=v;
                 // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
                 // Pending fall state may have been saved while already on the ground.
@@ -3045,11 +3062,12 @@ public final class LiveItemEntities {
                 Move moved=escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
-                if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
+                if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from;nativeAccepted=false; }
                 else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y())){
                     settleItemFall(i,old,v,moved.position(),moved.onGround());
                 }
                 if (!destination.equals(from)) activate(destination);
+                nativeMove=moved;
                 i.position=moved.position(); i.ground=moved.onGround();
                 if(!from.equals(destination)){leave(i,from);enter(i,destination);}
                 // Entity.move's speed factor acts on motion before ItemEntity's air/ground drag.
@@ -3060,10 +3078,24 @@ public final class LiveItemEntities {
                 if(i.ground&&vy<0)vy*=-0.5;
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
             }
+            var nativeReads=NativeItemReads.NONE;
+            if(i.nativeReadCandidate){
+                if(!nativeAccepted||i.noGravity||nativePortal!=0)i.nativeReadCandidate=false;
+                else if(isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
+                    nativeReads=world.acceptNativeItemReads(old,nativeMotion,nativeGround,nativeFall,i.nativeReadSupport,
+                            i.nativeReadFrom,i.nativeReadTo,i.position,i.velocity,nativeMove,nativeRest,i.ticks==1);
+                if(nativeMove!=null){
+                    i.nativeReadFrom=old;i.nativeReadTo=i.position;
+                    i.nativeReadSupport=nativeMove.supportKnown()?nativeMove.support():null;
+                }
+            }
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();
             if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i);
-            if (!i.data.removed()) i.data.finishTick(()->{});
+            if (!i.data.removed()) {
+                if(nativeReads!=NativeItemReads.NONE)world.finishNativeItemReads(i.position,nativeReads);
+                i.data.finishTick(()->{});
+            }
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i);
@@ -3416,6 +3448,7 @@ public final class LiveItemEntities {
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
         loaded.savedEscapeSeed=savedEscape;
+        loaded.nativeReadCandidate=StockSavedItemConstructor.canonical(root,decoded.stack())&&!gravity;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
         if(target!=null)loaded.explorerOrigin=new ExplorerOriginReceipt(target);
         return Optional.of(loaded);

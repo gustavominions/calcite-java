@@ -44,6 +44,7 @@ public final class ChicoryVirtualMenuTcpFixture {
             }
             var logged=logs.toString(java.nio.charset.StandardCharsets.UTF_8);
             check(logged.lines().filter(l->l.equals("plugin menus [2] menu-closed")).count()==2,"both guest final top assertions and close notifications");
+            for(String result:List.of("drop-cancelled","drop-edited","drop-closed"))check(logged.lines().filter(l->l.equals("plugin menus [2] "+result)).count()==1,"exact native veto "+result);
             var inv=(ListTag)saves.load(A.id()).orElseThrow().data().children().get("Inventory");
             check(inv!=null&&inv.elements().size()==1,"one cold player slot after guest close");
             check(StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(stack(3)),"guest close carries three remaining items into physical player");
@@ -52,13 +53,13 @@ public final class ChicoryVirtualMenuTcpFixture {
             var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));int dropped=0;
             for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)for(var row:disk.read(new ChunkPos(x,z)).entities()){
                 if(row.children().get("id") instanceof StringTag id&&id.value().equals("minecraft:item")&&row.children().get("Item") instanceof CompoundTag saved){
-                    var item=StockItemData.fromSavedPlay(saved).stack();if(item.item()==stone){dropped+=item.count();
+                    var item=StockItemData.fromSavedPlay(saved).stack();check(item.item()==stone,"vetoed special item must not be on the ground");if(item.item()==stone){dropped+=item.count();
                         check(calcite.game.DroppedItem.read(row,saved).thrower().equals(B.id()),"physical top thrower remains exact guest's player");}
                 }
             }
-            check(dropped==6,"guest top world items exact: seven A + fourteen B = nine final top + six cold player + six physical world: "+dropped);
+            check(dropped==6,"guest top world items exact: eight A + sixteen B = twelve final top + six cold player + six physical world: "+dropped);
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 3, six physical guest-top drops, nine guest-asserted final top items = 21");
+        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 3, six physical guest-top drops, twelve guest-asserted final top items = 24; three event16 veto routes no drop/no click");
     }
     static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
@@ -93,6 +94,18 @@ public final class ChicoryVirtualMenuTcpFixture {
                 check(screen.slots.size()==45&&Objects.equals(screen.slots.get(0),stack(7))&&"vault".equals(screen.title),"actual guest initial slots A");
                 check(second.slots.size()==45&&Objects.equals(second.slots.get(0),stack(7))&&"vault".equals(second.title),"same call opened actual guest B");
                 check(second.slots.get(2).equals(stack(5))&&second.slots.get(3).equals(stack(2)),"take-only full stack and locked stack");
+                var diamond=second.slots.get(4);var emerald=second.slots.get(5);var bone=screen.slots.get(2);
+                second.click(d,second.state,4,0,4,7,0,0,0);check(second.slots.get(4).equals(diamond),"event16 cancellation leaves exact diamond");
+                var editDrop=new PlayContainerPackets.Header(second.id,second.state,(short)5,(byte)0,4);
+                d.send(PlayContainerPackets.writeClick(editDrop,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
+                // Native sends the edited screen/full contents and then the drop's correction.
+                // Consume both actual state publications before issuing the next gesture.
+                int afterEdit=0;for(int i=0;i<4096&&afterEdit<2;i++){
+                    var p=d.read();String kind=name(p);second.accept(p);
+                    if("drop edit".equals(second.title)&&kind.equals("container_set_content"))afterEdit++;
+                    if(kind.equals("chunk_batch_finished"))d.send(PlayWorldPackets.writeBatchAcknowledged(64));
+                }
+                check(afterEdit==2&&second.slots.get(5).equals(emerald),"event16 edited menu; emerald not withdrawn");
                 second.click(d,second.state,3,1,4,7,0,0,0);check(second.slots.get(3).equals(stack(2)),"locked top cannot throw");
                 int staleThrow=second.state;
                 second.click(d,second.state,2,1,4,7,0,0,0);check(second.slots.get(2)==null,"ctrl-Q transfers all five from memory top");
@@ -108,8 +121,13 @@ public final class ChicoryVirtualMenuTcpFixture {
                 var h=new PlayContainerPackets.Header(second.id,stale,(short)1,(byte)1,0);
                 d.send(PlayContainerPackets.writeClick(h,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
                 waitClose(d,second);
-                check("vault".equals(second.title),"handled failed B draft did not retitle");
-                screen.click(c,screen.state,1,1,0,3,1,3,0);waitClose(c,screen);
+                check("drop edit".equals(second.title),"handled failed B draft did not retitle");
+                screen.click(c,screen.state,1,1,0,3,1,3,0);
+                screen.click(c,screen.state,44,0,0,3,1,0,3); // return three to actual player slot before bone toss
+                check(screen.slots.get(2).equals(bone),"bone still in guest top before explicit throw");
+                var closeDrop=new PlayContainerPackets.Header(screen.id,screen.state,(short)2,(byte)0,4);
+                c.send(PlayContainerPackets.writeClick(closeDrop,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
+                waitClose(c,screen);
                 socket.shutdownOutput();other.shutdownOutput();stop.set(true);while(c.next()!=null){}while(d.next()!=null){}
             }catch(Exception|AssertionError e){stop.set(true);try{var r=drive.get(25,TimeUnit.SECONDS);e.addSuppressed(new IllegalStateException("server exits "+r.exits()));}catch(Exception x){e.addSuppressed(x);}throw e;}finally{stop.set(true);}
             var r=drive.get(30,TimeUnit.SECONDS);check(r.exits().size()==2&&r.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"clean saves "+r.exits());

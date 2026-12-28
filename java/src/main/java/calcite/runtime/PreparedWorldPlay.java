@@ -258,6 +258,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private BlockBreakHandler blockBreak;
     private java.util.function.BooleanSupplier listensForInventoryClick;
     private StockPlayInventoryOwner.ClickGate inventoryClick;
+    private java.util.function.BooleanSupplier listensForStockMenuDrop;
+    private StockPlayInventoryOwner.StockMenuDropGate stockMenuDrop;
     private BiFunction<PreparedCohortService.Player,calcite.wire.CommandTreePacket.Tree,calcite.wire.CommandTreePacket.Tree> commandTree;
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
@@ -764,6 +766,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             } catch(UnsupportedOperationException unavailable) { /* Detached owner. */ }
             stockInventory.withMode(()->motion.snapshot().profile().mode());
             if(inventoryClick!=null)stockInventory.withClickGate(listensForInventoryClick,inventoryClick);
+            if(stockMenuDrop!=null)stockInventory.withStockMenuDropGate(listensForStockMenuDrop,stockMenuDrop);
             stockInventory.withItemTransfers(this::itemTransfers);
             itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
             fixedFrameTracker=new FixedFrameTracker();
@@ -1724,6 +1727,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortInventoryClick(java.util.function.BooleanSupplier listens,StockPlayInventoryOwner.ClickGate click){
         if(peerUsed.get()||inventoryClick!=null)throw new IllegalStateException("inventory click already bound");
         listensForInventoryClick=Objects.requireNonNull(listens);inventoryClick=Objects.requireNonNull(click);
+    }
+    void withCohortStockMenuDrop(java.util.function.BooleanSupplier listens,StockPlayInventoryOwner.StockMenuDropGate gate){
+        if(peerUsed.get()||stockMenuDrop!=null)throw new IllegalStateException("stock menu drop already bound");
+        listensForStockMenuDrop=Objects.requireNonNull(listens);stockMenuDrop=Objects.requireNonNull(gate);
     }
     void withCohortBlockBreak(BlockBreakHandler handler){
         if(peerUsed.get()||blockBreak!=null)throw new IllegalStateException("block break already bound");

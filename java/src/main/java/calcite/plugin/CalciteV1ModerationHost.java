@@ -79,7 +79,9 @@ public final class CalciteV1ModerationHost {
             @Override public int operatorLevel(UUID id) { return next.operatorLevel(id); }
             @Override public PreparedCohortService.PlacementDecision blockPlacement(
                     PreparedCohortService.BlockPlacement event)throws IOException { return next.blockPlacement(event); }
-            @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
+            @Override public boolean listensForStockMenuDrop(){return next.listensForStockMenuDrop();}
+    @Override public PreparedCohortService.StockMenuDropDecision stockMenuDrop(PreparedCohortService.StockMenuDrop event)throws IOException{return next.stockMenuDrop(event);}
+    @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
             @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
                 return next.inventoryClick(event);
             }

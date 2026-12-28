@@ -1468,6 +1468,13 @@ public final class StockPlayInventoryOwner {
         check();if(clickGate!=null)throw new IllegalStateException("click gate already installed");
         listensForClick=Objects.requireNonNull(listens);clickGate=Objects.requireNonNull(gate);
     }
+    @FunctionalInterface interface StockMenuDropGate {PreparedCohortService.StockMenuDropDecision offer(Stack stack)throws IOException;}
+    private BooleanSupplier listensForStockMenuDrop=()->false;
+    private StockMenuDropGate stockMenuDropGate;
+    void withStockMenuDropGate(BooleanSupplier listens,StockMenuDropGate gate){
+        check();if(stockMenuDropGate!=null)throw new IllegalStateException("stock menu drop gate already installed");
+        listensForStockMenuDrop=Objects.requireNonNull(listens);stockMenuDropGate=Objects.requireNonNull(gate);
+    }
     record DirectUseHand(int selected,long epoch,int pick,Stack stack,Object menu) {}
     DirectUseHand directUseHand(PlayerBlockUse.Hand hand) {
         check();
@@ -1761,28 +1768,49 @@ public final class StockPlayInventoryOwner {
             for(int i=0;i<scratch.length;i++)scratch[i]=slot(i);
             // All admitted actions address only visible slots. Queue outgoing deltas until commit.
             var packets=new ArrayList<byte[]>();Stack carried;Stack oldOffhand=scratch[menuSize()];
-            boolean ok=false;Stack committedDrop=null;
+            boolean ok=false;Stack committedDrop=null;Stack proposedDrop;int proposedSlot;
+            final var result=new InventoryMenu.Outcome[1];
             draft=scratch;draftCursor=cursor;droppedStack=null;droppedSlot=-1;
             try{
-                final var result=new InventoryMenu.Outcome[1];
                 withOutput(packets::add,()->result[0]=menu.click(h,predictions));
-                carried=draftCursor;
-                if(result[0]==InventoryMenu.Outcome.CLICKED && live()){
-                    var nextTop=java.util.Arrays.asList(scratch).subList(0,start());
-                    if(droppedStack!=null){
-                        boolean fromTop=droppedSlot>=0&&droppedSlot<start();
-                        var preparedTop=fromTop&&playerUntouched(scratch,carried)?top.prepareTopDrop(droppedSlot,droppedStack,nextTop):null;
-                        // Any refusal precedes a physical entity or consumption. A guest top does
-                        // not inherit an independent saved player-inventory map provenance receipt.
-                        if(fromTop?preparedTop!=null:top.snapshot().equals(nextTop)){
-                            var transfer=transfers==null?null:transfers.get();
-                            if(transfer!=null){var physical=transfer.preparePlayerMenuDrop(droppedStack,fromTop?null:StockPlayInventoryOwner.this);
-                                ok=physical.isPresent()&&physical.get().commit(preparedTop);if(ok)committedDrop=droppedStack;}
-                        }
-                    }else ok=top.publish(nextTop);
-                }
+                carried=draftCursor;proposedDrop=droppedStack;proposedSlot=droppedSlot;
             }finally{draft=null;draftCursor=null;droppedStack=null;droppedSlot=-1;}
-            if(!ok){withOutput(send,menu::cancelledClick);return;}
+            // Native allow_menu_throws runs on the real still-unmodified inventory and menu.
+            // Never expose the simulated slots to the callback. Guest edit/close effects are
+            // settled first; any change to the exact menu/player receipt discards this gesture.
+            if(result[0]==InventoryMenu.Outcome.CLICKED&&live()){
+                var nextTop=java.util.Arrays.asList(scratch).subList(0,start());
+                if(proposedDrop!=null){
+                    Stack thrown=proposedDrop;boolean fromTop=proposedSlot>=0&&proposedSlot<start();
+                    if(top.canDropTop()&&stockMenuDropGate!=null&&listensForStockMenuDrop.getAsBoolean()){
+                        var priorTop=top.snapshot();long revision=top.revision();int state=menu.state();
+                        var priorCursor=cursor;int priorSelected=selected;long hand=inventory.watchHand(selected);var priorMode=mode.get();
+                        var priorSlots=new ArrayList<PlayerInventory.PickedStack<Stack>>(PlayerInventory.MENU_SLOTS);
+                        for(int n=0;n<PlayerInventory.MENU_SLOTS;n++)priorSlots.add(inventory.pickedStack(n));
+                        PreparedCohortService.StockMenuDropDecision decision;
+                        try{decision=stockMenuDropGate.offer(proposedDrop);}catch(IOException failure){throw new UncheckedIOException(failure);}
+                        if(storage==this&&top.synchronous())settleLocalMenu(this,send);
+                        if(storage!=this)return; // actual close already returned cursor and repaired the peer
+                        if(!live()){closeStorageAndNotify(send);return;}
+                        boolean unchanged=top.snapshot()==priorTop&&top.revision()==revision&&menu.state()==state
+                                &&Objects.equals(cursor,priorCursor)&&selected==priorSelected&&inventory.handEpoch()==hand&&mode.get()==priorMode;
+                        for(int n=0;unchanged&&n<PlayerInventory.MENU_SLOTS;n++)unchanged=priorSlots.get(n).equals(inventory.pickedStack(n));
+                        if(!unchanged||decision.cancelled()) {withOutput(send,menu::cancelledClick);return;}
+                        thrown=decision.stack();
+                        if(thrown==null||items.scalarLimitError(thrown)!=null||StockItemData.encodingError(thrown)!=null){withOutput(send,menu::cancelledClick);return;}
+                    }
+                    var preparedTop=fromTop&&playerUntouched(scratch,carried)?top.prepareTopDrop(proposedSlot,proposedDrop,nextTop):null;
+                    // The source remains the original simulated withdrawal, even when the native
+                    // item_drop handler explicitly supplies a different valid stock item effect.
+                    if(fromTop?preparedTop!=null:top.snapshot().equals(nextTop)){
+                        var transfer=transfers==null?null:transfers.get();
+                        if(transfer!=null){var physical=transfer.preparePlayerMenuDrop(thrown,
+                                fromTop||!Objects.equals(thrown,proposedDrop)?null:StockPlayInventoryOwner.this);
+                            ok=physical.isPresent()&&physical.get().commit(preparedTop,proposedDrop);if(ok)committedDrop=thrown;}
+                    }
+                }else ok=top.publish(nextTop);
+            }
+            if(!ok){if(storage==this)withOutput(send,menu::cancelledClick);return;}
             for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
             cursor=carried;if(committedDrop!=null)countDrop(committedDrop);
             if(!Objects.equals(oldOffhand,scratch[menuSize()])){

@@ -719,6 +719,99 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(y0<minY||y1>=maxY)return null;
         return new ColliderBounds(x0,y0,z0,x1,y1,z1);
     }
+    /** The native look_along prefix covers each body geometry read before
+     * rain. At a one-column miss or all-cached multi-column hit, these
+     * reads never change slot order; a failed multi-column look keeps the
+     * pre-existing ordinary movement without a fabricated short receipt. */
+    @Override public LiveItemEntities.NativeItemReads acceptNativeItemReads(Vec3 before,Vec3 motion,boolean ground,double fall,
+            BlockPos support,Vec3 priorFrom,Vec3 priorTo,Vec3 at,Vec3 velocity,LiveItemEntities.Move moved,boolean rest,boolean first){
+        if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
+                ||!grazingEdits.stablePassiveSupport()||level.hasRegisteredPlayers())return LiveItemEntities.NativeItemReads.NONE;
+        var border=growthBorder.get();
+        if(border==null||!border.contains(new Aabb(before.x()-2,before.y(),before.z()-2,before.x()+2,before.y()+.25,before.z()+2)))return LiveItemEntities.NativeItemReads.NONE;
+        if(before.y()<minY-64||at.y()>=maxY)return LiveItemEntities.NativeItemReads.NONE;
+        double vx=motion.x(),vy=motion.y()-.04,vz=motion.z();
+        var ask=new Vec3(vx,vy,vz);
+        int bx=floor(before.x()),by=floor(before.y()),bz=floor(before.z());
+        if(ground){
+            if(fall!=0||motion.y()>0||motion.y()<-.2||before.y()!=by||support==null
+                    ||!support.equals(new BlockPos(bx,by-1,bz))||!stillItemCell(priorFrom,priorTo,bx,by,bz)
+                    ||!stillItemCell(before,before,bx,by,bz))return LiveItemEntities.NativeItemReads.NONE;
+            double mx=Math.abs(vx)<1e-7?0:vx,mz=Math.abs(vz)<1e-7?0:vz;
+            var requested=new Vec3(before.x()+mx,before.y(),before.z()+mz);
+            if(!rest&&!stillItemCell(before,requested,bx,by,bz))return LiveItemEntities.NativeItemReads.NONE;
+            if(rest){
+                if(!at.equals(before)||!velocity.equals(ask))return LiveItemEntities.NativeItemReads.NONE;
+            }else{
+                var expected=mx*mx+mz*mz>1e-7?requested:before;
+                float grip=.98F*.6F;
+                if(moved==null||!moved.onGround()||!at.equals(expected)
+                        ||!velocity.equals(new Vec3(vx*(double)grip,0.0,vz*(double)grip)))return LiveItemEntities.NativeItemReads.NONE;
+            }
+            // All possible projecting shapes and inside effects are absent
+            // in this exact ordinary neutral floor/air support witness.
+            for(int z=bz-1;z<=bz+1;z++)for(int x=bx-1;x<=bx+1;x++){
+                var below=level.block(new BlockPos(x,by-1,z));
+                if(below.isEmpty()||!inertEscapeCube(below.getAsInt())
+                        ||!shapes.factors(registry.blockType(below.getAsInt())).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return LiveItemEntities.NativeItemReads.NONE;
+                if(level.block(new BlockPos(x,by,z)).orElse(-1)!=0||level.block(new BlockPos(x,by+1,z)).orElse(-1)!=0)return LiveItemEntities.NativeItemReads.NONE;
+            }
+        }else{
+            if(rest||moved==null||moved.onGround()||Math.abs(vx)>1.5||Math.abs(vy)>2.5||Math.abs(vz)>1.5
+                    ||!at.equals(new Vec3(before.x()+vx,before.y()+vy,before.z()+vz))
+                    ||!moved.velocity().equals(ask)
+                    ||!velocity.equals(new Vec3(vx*(double).98F,vy*(double).98F,vz*(double).98F)))return LiveItemEntities.NativeItemReads.NONE;
+            // Stronger than native reached_into: all held rows of the
+            // projecting shell are exact stock air, not a local guess.
+            var shell=simpleDryCover(before,.25,.25,ask);
+            if(shell==null||!heldAirRows(shell))return LiveItemEntities.NativeItemReads.NONE;
+        }
+        double reach=.125+1e-5,nx=before.x()+vx,nz=before.z()+vz;
+        int x0=floor(Math.min(before.x(),nx)-reach)-1,x1=floor(Math.max(before.x(),nx)+reach)+1;
+        int z0=floor(Math.min(before.z(),nz)-reach)-1,z1=floor(Math.max(before.z(),nz)+reach)+1;
+        var about=residentReadPlan();
+        for(int cz=z0>>4;cz<=z1>>4;cz++)for(int cx=x0>>4;cx<=x1>>4;cx++)about.peek(new BlockPos(cx*16,by,cz*16));
+        boolean fast=!first&&level.acceptNativeItemLook(about);
+        if(!fast){
+            // The ordinary dry air path is exact even when the short
+            // look_along starts cold at four columns. Its pre-move fluids,
+            // noCollision, sweep, speed and inside reads precede rain.
+            // Longer fall-reset rays and grounded fall events stay fenced.
+            if(ground||fall!=0&&vx*vx+vy*vy+vz*vz>=1)return LiveItemEntities.NativeItemReads.NONE;
+            var normal=residentReadPlan();
+            if(!baseBodyReads(normal,before,.25F,.25F,0,false))return LiveItemEntities.NativeItemReads.NONE;
+            var from=box(before);var to=box(at);
+            slimeAskBox(normal,from.deflate(1e-7));
+            if(vx*vx+vy*vy+vz*vz!=0)slimeAskBox(normal,from.sweep(vx,vy,vz));
+            normal.load(readBlock(at,.2F)); // Body.collide_move effect
+            normal.load(readBlock(at,0));normal.load(readBlock(at,.999999F)); // speed_factor_at
+            var fallback=residentReadPlan();
+            ResidentFallContact.acceptedInsideReads(before,.25F,.25F,ask,
+                    new Vec3(at.x()-before.x(),at.y()-before.y(),at.z()-before.z()),minY,maxY,fallback);
+            normal.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
+                    floor(Math.max(from.maxX(),to.maxX())),floor(Math.max(from.maxZ(),to.maxZ())),fallback);
+            if(!level.acceptResidentReads(normal))return LiveItemEntities.NativeItemReads.NONE;
+        }
+        acceptNativeSlimeRain(at,.25F,true);
+        // Fourth ground turn rereads friction after rain (CAL-3053).
+        if(ground&&!rest&&nativeRainActive.getAsBoolean()){
+            var friction=residentReadPlan();friction.load(support);level.acceptResidentReads(friction);
+        }
+        return fast?LiveItemEntities.NativeItemReads.FAST:LiveItemEntities.NativeItemReads.NORMAL;
+    }
+    private static boolean stillItemCell(Vec3 from,Vec3 to,int bx,int by,int bz){
+        if(from==null||to==null||to.y()-from.y()<0)return false;
+        double lo=.125+1e-6,hi=.875-1e-6;
+        for(var p:List.of(from,to))if(p.x()<=bx+lo||p.x()>=bx+hi||p.z()<=bz+lo||p.z()>=bz+hi
+                ||p.y()<by||p.y()>=by+.75-1e-6)return false;
+        return true;
+    }
+    @Override public void finishNativeItemReads(Vec3 at,LiveItemEntities.NativeItemReads reads){
+        if(reads!=LiveItemEntities.NativeItemReads.NORMAL&&!nativeRainActive.getAsBoolean()
+                ||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
+        var fluid=residentReadPlan();
+        if(baseBodyReads(fluid,at,.25F,.25F,0,false))level.acceptResidentReads(fluid);
+    }
     private java.util.function.BooleanSupplier nativeRainActive=()->false;
     private StockSpawnSettings nativeRainClimate;
     private int nativeRainSea;

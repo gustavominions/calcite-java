@@ -130,10 +130,15 @@ public final class DeclaredBlockStorage implements AutoCloseable {
      * remain on the registry owner thread. The fixed-ID runtime sees precisely
      * the proved stone projection; its physical identity is retained here. */
     public TicketedColumn openTicketedColumn(ChunkPos at)throws IOException{
-        active();Objects.requireNonNull(at);
-        if(ticketed!=null)throw new IOException("declared ticketed owner occupied");
-        position(Math.multiplyExact(at.x(),16),bounds.minY(),Math.multiplyExact(at.z(),16));
-        return ticketed=new TicketedColumn(at);
+        return openTicketedColumns(Set.of(at));
+    }
+    /** Fixed local owned footprint; the entire requested physical FULL/halo
+     * set belongs to this exact exclusive epoch, never a remote request. */
+    public TicketedColumn openTicketedColumns(Set<ChunkPos> columns)throws IOException{
+        active();var positions=Set.copyOf(columns);
+        if(ticketed!=null||positions.isEmpty()||positions.size()>25)throw new IOException("declared ticketed owner occupied or footprint exceeds bound");
+        for(var at:positions)position(Math.multiplyExact(at.x(),16),bounds.minY(),Math.multiplyExact(at.z(),16));
+        return ticketed=new TicketedColumn(positions);
     }
     private ChunkNbtDocument stockProjection(ChunkNbtDocument document)throws IOException{
         var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();
@@ -153,18 +158,22 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         return projected;
     }
     public final class TicketedColumn implements TicketedStockChunks.Storage,AutoCloseable {
-        private final ChunkPos at;
+        private final Set<ChunkPos> positions;
         private final Thread owner=Thread.currentThread();
         private volatile boolean retired;
-        private Read physical;
-        private ChunkNbtDocument shadow;
-        private TicketedColumn(ChunkPos at){this.at=at;}
+        private record Body(Read physical,ChunkNbtDocument shadow){}
+        private final Map<ChunkPos,Body> bodies=new HashMap<>();
+        private final StockChunkBlockView recipient;
+        private OrdinaryEdit edit;
+        private TicketedColumn(Set<ChunkPos> positions){
+            this.positions=positions;var approved=new LinkedHashMap<Tag,Integer>();
+            for(int state=stockStates;state<registry.names().size();state++)approved.put(registry.names().encode(state),stone);
+            recipient=StockChunkBlockView.ofApprovedDeclarations(snapshot.facts(),approved);
+        }
         public SavedChunkFeed.Dimension bounds(){return bounds;}
         public record PreviewInfo(LevelData metadata,SavedWorldStart.Realm realm,
                 calcite.wire.PlayLevelInfoPackets.Border border,calcite.wire.PlayLevelInfoPackets.Time time,
                 calcite.wire.PlayLevelInfoPackets.Spawn spawn){}
-        /** Existing saved metadata under the same physical owner. No ordinary
-         * player lease, position migration, clock save, or world registry change. */
         public PreviewInfo previewInfo(calcite.wire.PinnedVanillaRegistrySnapshot snapshot)throws IOException{
             checkOwner();
             if(!snapshot.pristineVerifiedExport())throw new IOException("declared preview requires pristine pinned stock registry");
@@ -172,77 +181,198 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             if(snapshot.networkId("minecraft:dimension_type",realm.type()).isEmpty())throw new IOException("missing stock dimension");
             return new PreviewInfo(world.metadata(),realm,world.border(realm.name()),world.time(snapshot),world.worldSpawn());
         }
-
         public void checkOwner()throws IOException{
             active();if(retired||ticketed!=this)throw new IOException("retired declared ticketed owner");
         }
+        private boolean samePhysical(Read a,Read b){return a.timestamp()==b.timestamp()&&Arrays.equals(a.inline(),b.inline());}
         @Override public synchronized Optional<FreshStockLighting.Full> load(ChunkPos wanted)throws IOException{
-            if(retired||!at.equals(wanted))throw new IOException("declared ticket escaped its owned FULL column");
-            // BlockLease.snapshot is intentionally owner-thread only. Worker
-            // results are detached; the owner rechecks authorization before use.
+            if(retired||!positions.contains(wanted))throw new IOException("declared ticket escaped its owned FULL footprint");
+            // Detached read workers never call the coordinator-confined BlockLease.
             if(!Arrays.equals(epochMarker,readMarker(root)))throw new IOException("declared epoch marker changed");
-            try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
-                var loaded=read(file,at);
-                var projected=stockProjection(loaded.document());
-                var decoded=SavedChunkFeed.decodeStock(projected,bounds);
-                physical=loaded;shadow=projected;
+            try(var file=AnvilRegionFile.openReadOnly(region,wanted.regionX(),wanted.regionZ())){
+                var loaded=read(file,wanted,true);var before=bodies.get(wanted);
+                if(before!=null&&!samePhysical(before.physical,loaded))throw new IOException("declared FULL changed after prior receipt");
+                var projected=before==null?stockProjection(loaded.document()):before.shadow;
+                var decoded=lit(projected)?SavedChunkFeed.decodeStock(projected,bounds):SavedChunkFeed.decodeStockForLighting(projected,bounds);
+                if(before==null)bodies.put(wanted,new Body(loaded,projected));
                 return Optional.of(new FreshStockLighting.Full(decoded.packet(),
-                        SavedChunkTicks.stockOwner().read(at,projected.tag()),projected));
+                        SavedChunkTicks.stockOwner().read(wanted,projected.tag()),projected));
             }
         }
         @Override public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos wanted,
                 FreshStockLighting.Generated generated,AtomicBoolean permit)throws IOException{
             throw new IOException("declared ticketed owner cannot generate terrain");
         }
-        /** A currently held Level document is the only route to the typed
-         * state. Revalidate the before-image on disk, not merely the client ID. */
-        private Read current(ChunkNbtDocument held)throws IOException{
-            checkOwner();
-            if(physical==null||shadow==null||held!=shadow&&!held.tag().equals(shadow.tag()))
+        private Body current(ChunkNbtDocument held)throws IOException{
+            checkOwner();if(held==null)throw new IOException("missing declared held document");
+            var at=held.position();var body=bodies.get(at);
+            if(body==null||held!=body.shadow&&!held.tag().equals(body.shadow.tag()))
                 throw new IOException("declared ticket document is stale");
             try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
-                var now=read(file,at);
-                if(now.timestamp()!=physical.timestamp()||!Arrays.equals(now.inline(),physical.inline()))
-                    throw new IOException("declared physical ticket before-image changed");
-                return now;
+                var now=read(file,at,true);
+                if(!samePhysical(body.physical,now))throw new IOException("declared physical ticket before-image changed");
+                return body;
             }
         }
         public synchronized void verifyHeld(ChunkNbtDocument held)throws IOException{current(held);}
+        /** The physics shadow may compact equivalent states, unlike native
+         * ClientIds. Use the existing typed stock recipient mapper for wire
+         * palettes and retain the actual live light masks/heightmap publication. */
+        public synchronized ChunkPacket projectHeld(ChunkNbtDocument held,ChunkPacket live)throws IOException{
+            var body=current(held);
+            if(!live.position().equals(held.position())||!lit(body.physical.document()))throw new IOException("declared recipient requires its lit FULL");
+            var mapped=SavedChunkFeed.projectStoredStockDocument(body.physical.document(),bounds,recipient);
+            if(!mapped.blockEntities().equals(live.blockEntities())||mapped.heightmaps().size()!=live.heightmaps().size())
+                throw new IOException("declared physical/runtime packet shape differs");
+            for(int i=0;i<mapped.heightmaps().size();i++)
+                if(mapped.heightmaps().get(i).kind()!=live.heightmaps().get(i).kind()||
+                        !Arrays.equals(mapped.heightmaps().get(i).words(),live.heightmaps().get(i).words()))
+                    throw new IOException("declared physical/runtime heightmaps differ");
+            return new ChunkPacket(live.position(),live.heightmaps(),mapped.sections(),live.blockEntities(),live.light());
+        }
+
         public synchronized int typedState(ChunkNbtDocument held,int x,int y,int z)throws IOException{
-            if(!position(x,y,z).equals(at))throw new IOException("declared cell outside ticket");
-            var now=current(held);
+            if(!position(x,y,z).equals(held.position()))throw new IOException("declared cell outside ticket");
+            var now=current(held).physical;
             var value=now.document().section(y>>4).flatMap(section->section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names()));
             return value.isEmpty()?0:value.orElseThrow().get(x&15,y&15,z&15);
         }
         public synchronized Cell readCell(ChunkNbtDocument held,int x,int y,int z)throws IOException{
-            if(!position(x,y,z).equals(at))throw new IOException("declared cell outside ticket");
-            return receipt(current(held),x,y,z);
+            if(!position(x,y,z).equals(held.position()))throw new IOException("declared cell outside ticket");
+            return receipt(current(held).physical,x,y,z);
         }
         public synchronized Cell replace(ChunkNbtDocument held,Cell expected,Tag named)throws IOException{
-            current(held);
-            if(expected==null||!position(expected.x,expected.y,expected.z).equals(at))
-                throw new IOException("declared replacement outside ticket");
-            var result=replaceOwned(expected,named,shadow);
+            var body=current(held);var at=held.position();
+            if(edit!=null||expected==null||!position(expected.x,expected.y,expected.z).equals(at))
+                throw new IOException("declared replacement outside ticket or pending edit");
+            var result=replaceOwned(expected,named,body.shadow);
             try(var file=AnvilRegionFile.openReadOnly(region,at.regionX(),at.regionZ())){
-                physical=read(file,at);
-                if(!stockProjection(physical.document()).tag().equals(shadow.tag()))
+                var physical=read(file,at);
+                if(!stockProjection(physical.document()).tag().equals(body.shadow.tag()))
                     throw new IOException("stock shadow differs after ticketed commit");
+                bodies.put(at,new Body(physical,body.shadow));
             }catch(IOException|RuntimeException failure){
                 throw world.declaredTerrainUncertain(DeclaredBlockStorage.this,failure);
             }
             return result;
         }
-        /** Generic edits are not admitted yet: drops/callbacks etc. still use
-         * fixed stock IDs. Only the local passive substitution above is valid. */
-        @Override public void save(ChunkPos wanted,ChunkNbtDocument expected,
+        /** Only local, already-held ordinary stone/dirt cells. No declaration
+         * mutation, item/drop/callback, block entity, tick or generation owner. */
+        public final class OrdinaryEdit implements AutoCloseable {
+            private final calcite.game.BlockPos pos;
+            private final int before,after;
+            private boolean committed,closed;
+            private OrdinaryEdit(calcite.game.BlockPos pos,int before,int after){this.pos=pos;this.before=before;this.after=after;}
+            public void complete()throws IOException{
+                checkOwner();if(edit!=this||!committed)throw new IOException("declared ordinary edit not physically committed");
+            }
+            @Override public void close(){
+                if(Thread.currentThread()!=owner||edit!=this||closed)throw new IllegalStateException("foreign declared ordinary edit");
+                closed=true;edit=null;
+            }
+        }
+        public synchronized OrdinaryEdit beginOrdinaryEdit(ChunkNbtDocument held,calcite.game.BlockPos pos,int target)throws IOException{
+            checkOwner();if(edit!=null)throw new IOException("declared ordinary edit occupied");
+            int old=typedState(held,pos.x(),pos.y(),pos.z());
+            int dirt=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
+            if(old==target||old!=stone&&old!=dirt||target!=stone&&target!=dirt)
+                throw new IOException("declared ordinary edit requires an actual vanilla stone/dirt cell");
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+                var adjacent=new ChunkPos(held.position().x()+dx,held.position().z()+dz);
+                var body=bodies.get(adjacent);
+                if(body==null||!lit(body.shadow))throw new IOException("declared ordinary edit requires held lit 3x3 halo");
+                current(body.shadow);
+            }
+            return edit=new OrdinaryEdit(pos,old,target);
+        }
+        private boolean exactOrdinaryDelta(ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
+            var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();
+            if(edit==null||edit.committed||!before.position().equals(new ChunkPos(edit.pos.x()>>4,edit.pos.z()>>4))
+                    ||!SavedWorldWritePlan.ordinaryTerrainBody(before,after,bounds))return false;
+            int changes=0;
+            for(int section=bounds.minSection();section<bounds.minSection()+bounds.sections();section++){
+                var old=before.section(section);var next=after.section(section);
+                if(Objects.equals(old.map(s->s.tag().children().get("block_states")),next.map(s->s.tag().children().get("block_states"))))continue;
+                var a=old.flatMap(s->s.palette(RuntimePalette.Kind.BLOCK_STATES,vanilla));
+                var b=next.flatMap(s->s.palette(RuntimePalette.Kind.BLOCK_STATES,vanilla));
+                for(int i=0;i<4096;i++){
+                    int from=a.isEmpty()?0:a.orElseThrow().get(i),to=b.isEmpty()?0:b.orElseThrow().get(i);
+                    if(from==to)continue;
+                    int offset=((edit.pos.y()&15)<<8)|((edit.pos.z()&15)<<4)|(edit.pos.x()&15);
+                    if(++changes!=1||section!=edit.pos.y()>>4||i!=offset||from!=edit.before||to!=edit.after)return false;
+                }
+            }
+            return changes==1;
+        }
+        /** Restore all frozen named cells to the actual updated ordinary
+         * shadow. Untouched palettes remain their original physical tag,
+         * not a rewritten approximation; changed stock cells cannot erase a declaration. */
+        private ChunkNbtDocument reconstruct(Body body,ChunkNbtDocument updated)throws IOException{
+            var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();var result=updated;
+            for(var section:body.physical.document().sections()){
+                var from=section.palette(RuntimePalette.Kind.BLOCK_STATES,registry.names());
+                if(from.isEmpty()||from.orElseThrow().counts().stream().noneMatch(row->row.value()>=stockStates))continue;
+                var typed=from.orElseThrow();var after=updated.section(section.y()).orElseThrow(()->new IOException("declared palette disappeared"));
+                var stock=after.palette(RuntimePalette.Kind.BLOCK_STATES,vanilla).orElseThrow(()->new IOException("declared stock shadow palette disappeared"));
+                var oldShadow=body.shadow.section(section.y()).orElseThrow();
+                boolean unchanged=Objects.equals(oldShadow.tag().children().get("block_states"),after.tag().children().get("block_states"));
+                RuntimePalette rebuilt=unchanged?null:new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registry.names().size(),stock.get(0));
+                for(int i=0;i<4096;i++){
+                    int state=typed.get(i),shown=stock.get(i);
+                    if(state>=stockStates&&shown!=stone)throw new IOException("ordinary write would mutate a declared state");
+                    if(rebuilt!=null)rebuilt.set(i,state>=stockStates?state:shown);
+                }
+                if(unchanged){
+                    var fields=new LinkedHashMap<>(after.tag().children());fields.put("block_states",section.tag().children().get("block_states"));
+                    result=result.withSection(new ChunkSectionNbt(new CompoundTag(fields)));
+                }else result=result.withSection(after.withPalette(RuntimePalette.Kind.BLOCK_STATES,registry.names(),rebuilt));
+            }
+            if(!stockProjection(result).tag().equals(updated.tag()))throw new IOException("declared named reconstruction changed stock shadow");
+            return result;
+        }
+        @Override public synchronized void save(ChunkPos wanted,ChunkNbtDocument expected,
                 ChunkNbtDocument updated,AtomicBoolean permit)throws IOException{
-            throw new IOException("declared ticketed owner cannot perform generic stock edits");
+            var before=current(expected);
+            if(!permit.get()||!wanted.equals(expected.position())||!wanted.equals(updated.position())||!lit(updated))
+                throw new IOException("invalid declared ticket publication");
+            // A genuine unlit FULL's halo may finish it. The same ordinary
+            // light-only comparison applies after normalizing the lit bit.
+            var base=expected;
+            if(!lit(base)){
+                var fields=new LinkedHashMap<>(base.tag().children());fields.put("isLightOn",new ByteTag((byte)1));base=base.withTag(new CompoundTag(fields));
+            }
+            boolean ordinary=exactOrdinaryDelta(expected,updated);
+            if(!ordinary&&!SavedWorldWritePlan.ordinaryLightBody(base,updated,bounds))
+                throw new IOException("declared ticket save is not an owned ordinary edit or light-only publication");
+            var named=reconstruct(before,updated);byte[] bytes=named.bytes(),packed=before.physical.codec.compress(bytes);
+            if(packed.length+5>255L*4096)throw new IOException("declared ticket save exceeds inline ownership");
+            boolean publishing=false;
+            try(var file=AnvilRegionFile.openExistingDurable(region,wanted.regionX(),wanted.regionZ())){
+                var now=read(file,wanted,true);
+                if(!samePhysical(now,before.physical))throw new IOException("declared physical before-image changed");
+                file.checkEncodedReplacePreflight(wanted,packed.length,now.codec);
+                checkOwner();if(!permit.get())throw new IOException("declared ticket publication withdrawn");
+                publishing=true;file.writePreflightCompressed(wanted,packed,now.codec,(int)Instant.now().getEpochSecond());file.force();
+                var written=read(file,wanted);
+                if(!Arrays.equals(bytes,written.nbt))throw new IOException("declared ticket write readback differs");
+                bodies.put(wanted,new Body(written,updated));
+                if(ordinary)edit.committed=true;
+            }catch(IOException|RuntimeException failure){
+                if(publishing)throw world.declaredTerrainUncertain(DeclaredBlockStorage.this,failure);
+                if(failure instanceof IOException io)throw io;
+                throw new IOException("declared ticket save refused",failure);
+            }
+        }
+        public IOException failedLiveEdit(Throwable failure){
+            if(Thread.currentThread()!=owner||edit==null||ticketed!=this)throw new IllegalStateException("foreign declared failed edit");
+            return failure instanceof SavedWorldStart.SaveWriteUncertain prior?prior:
+                    world.declaredTerrainUncertain(DeclaredBlockStorage.this,failure);
         }
         @Override public synchronized void close(){
             if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign declared ticket owner thread");
             if(retired)return;
-            if(ticketed!=this)throw new IllegalStateException("foreign declared ticketed owner");
-            retired=true;physical=null;shadow=null;ticketed=null;
+            if(ticketed!=this||edit!=null)throw new IllegalStateException("foreign declared ticketed owner or active edit");
+            retired=true;bodies.clear();ticketed=null;
         }
     }
 
@@ -257,6 +387,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             this.owner=owner;this.x=x;this.y=y;this.z=z;this.timestamp=timestamp;this.source=source;this.state=state;
         }
         public Tag state(){return state;}
+        public ChunkPos chunk(){return new ChunkPos(x>>4,z>>4);}
         public String physicalSha256(){return source;}
     }
     private record Read(ChunkNbtDocument document,byte[] inline,byte[] nbt,AnvilCompression codec,int timestamp){}
@@ -264,7 +395,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         if(x< -29_999_984||x>=29_999_984||z< -29_999_984||z>=29_999_984||y<bounds.minY()||y>=bounds.maxY())throw new IOException("cell outside owned stock dimension");
         return new ChunkPos(x>>4,z>>4);
     }
-    private Read read(AnvilRegionFile file,ChunkPos at)throws IOException{
+    private static boolean lit(ChunkNbtDocument doc){return new ByteTag((byte)1).equals(doc.tag().children().get("isLightOn"));}
+    private Read read(AnvilRegionFile file,ChunkPos at)throws IOException{return read(file,at,false);}
+    private Read read(AnvilRegionFile file,ChunkPos at,boolean allowUnlit)throws IOException{
         byte[] inline=file.readInlineRecord(at).orElseThrow(()->new IOException("declared storage requires an existing inline FULL chunk"));
         var codec=AnvilCompression.fromId(Byte.toUnsignedInt(inline[4]));
         var nbt=codec.decompress(Arrays.copyOfRange(inline,5,inline.length));
@@ -272,8 +405,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         var fields=document.tag().children();
         if(!document.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(fields.get("DataVersion"))
                 ||document.status().filter(s->s.equals("full")||s.equals("minecraft:full")).isEmpty()
-                ||!new ByteTag((byte)1).equals(fields.get("isLightOn"))||!new IntTag(bounds.minSection()).equals(fields.get("yPos")))
-            throw new IOException("declared storage requires current lit FULL chunk with exact dimension bounds");
+                ||!lit(document)&&!(allowUnlit&&(fields.get("isLightOn")==null||new ByteTag((byte)0).equals(fields.get("isLightOn"))))
+                ||!new IntTag(bounds.minSection()).equals(fields.get("yPos")))
+            throw new IOException("declared storage requires supported current FULL chunk with exact dimension bounds");
         // No unbound block entities, scheduled block/fluid work or unfinished postprocessing.
         for(String name:List.of("block_entities","block_ticks","fluid_ticks","PostProcessing","post_processing"))
             if(!emptyWork(fields.get(name)))throw new IOException("declared storage cannot own pending "+name);

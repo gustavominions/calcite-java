@@ -53,6 +53,119 @@ public final class DeclaredBlockStorageEpochTest {
         try(var file=AnvilRegionFile.openReadOnly(folder,pos.regionX(),pos.regionZ())){return file.read(pos).orElseThrow();}
     }
     static Map<String,Tag> except(CompoundTag tag,String key){var result=new LinkedHashMap<>(tag.children());result.remove(key);return result;}
+    /** Existing live light owner can explicitly publish a zero layer which
+     * native physical save omits. Do not conflate this known form with
+     * differing present payloads, typed state slots or heightmaps. */
+    private static void mappedPacketEquals(ChunkPacket cold,ChunkPacket live)throws Exception{
+        eq(cold.position(),live.position());eq(cold.blockEntities(),live.blockEntities());
+        check(Arrays.equals(cold.sections(),live.sections()),"mapped physical palette slots/bytes differ "+cold.position());
+        eq(cold.heightmaps().size(),live.heightmaps().size());
+        for(int i=0;i<cold.heightmaps().size();i++){
+            eq(cold.heightmaps().get(i).kind(),live.heightmaps().get(i).kind());
+            check(Arrays.equals(cold.heightmaps().get(i).words(),live.heightmaps().get(i).words()),"mapped heightmap differ "+cold.position());
+        }
+        var c=cold.light();var l=live.light();
+        check(Arrays.equals(c.skyMask(),l.skyMask())&&Arrays.equals(c.blockMask(),l.blockMask()),"present light mask differs "+cold.position());
+        check(Arrays.deepEquals(c.sky().toArray(),l.sky().toArray())&&Arrays.deepEquals(c.block().toArray(),l.block().toArray()),"present light payload differs "+cold.position());
+        var sky=BitSet.valueOf(c.emptySkyMask());sky.andNot(BitSet.valueOf(l.emptySkyMask()));
+        var block=BitSet.valueOf(c.emptyBlockMask());block.andNot(BitSet.valueOf(l.emptyBlockMask()));
+        check(sky.isEmpty()&&block.isEmpty(),"cold explicit empty layer missing on live "+cold.position());
+    }
+    private static void multiTerrain(Path temp,Path assets)throws Exception{
+        var world=temp.resolve("multi-world");StockWorldInitializer.createFlat(world,assets,42);
+        var region=Files.createDirectories(world.resolve("dimensions/minecraft/overworld/region"));
+        var columns=new ArrayList<ChunkPos>();
+        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){
+            var at=new ChunkPos(x,z);columns.add(at);seed(region,at);
+        }
+        int base=VanillaWorldRegistries.v26_4_1().blockStates().size();
+        var stock=VanillaWorldRegistries.v26_4_1().blockStates();
+        int stone=stock.decode(new StringTag("minecraft:stone")),dirt=stock.decode(new StringTag("minecraft:dirt"));
+        Tag named;var namedCenter=new BlockPos(1,Y,1);var namedEast=new BlockPos(17,Y,1);
+        try(var runtime=host(temp.resolve("multi-plugins1"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);
+            runtime.freezeTrustedBlockDescriptors();named=snapshot.facts().registry().names().encode(base);
+            try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch())){
+                storage.replace(storage.readCell(namedCenter.x(),namedCenter.y(),namedCenter.z()),named);
+                storage.replace(storage.readCell(namedEast.x(),namedEast.y(),namedEast.z()),named);
+            }
+        }
+        // Physical unlit FULL is a genuine ticketed halo input. Do not
+        // change the named palette; only remove saved light in the closed fixture.
+        var before=ChunkNbtDocument.read(raw(region,CENTER));var noLight=before;
+        for(var section:before.sections())noLight=noLight.withSection(section.withLight(true,null).withLight(false,null));
+        var fields=new LinkedHashMap<>(noLight.tag().children());fields.put("isLightOn",new ByteTag((byte)0));
+        noLight=noLight.withTag(new CompoundTag(fields));
+        try(var file=AnvilRegionFile.open(region,0,0,false)){
+            noLight.writeTo(file,AnvilCompression.DEFLATE,3);file.force();
+        }
+        var beforePackets=new LinkedHashMap<ChunkPos,ChunkPacket>();
+        var afterPhysical=new LinkedHashMap<ChunkPos,byte[]>();
+        try(var runtime=host(temp.resolve("multi-plugins2"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);
+            runtime.freezeTrustedBlockDescriptors();
+            var registry=snapshot.facts().registry();
+            var approvals=new LinkedHashMap<Tag,Integer>();
+            for(int id=base;id<registry.names().size();id++)approvals.put(registry.names().encode(id),stone);
+            var projection=StockChunkBlockView.ofApprovedDeclarations(snapshot.facts(),approvals);
+            var feed=SavedChunkFeed.forStockClient(region,new SavedChunkFeed.Dimension(-64,24,true),projection);
+            try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){
+                    if(System.nanoTime()>deadline)throw new AssertionError("declared 25 FULL/halo not published");
+                    Thread.sleep(1);
+                }
+                var relit=ChunkNbtDocument.read(raw(region,CENTER));
+                eq(relit.tag().children().get("isLightOn"),new ByteTag((byte)1));
+                eq(relit.section(4).orElseThrow().tag().children().get("block_states"),
+                        before.section(4).orElseThrow().tag().children().get("block_states"));
+                eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+                eq(live.stockPhysicsState(namedCenter),stone);eq(live.stockPhysicsState(namedEast),stone);
+                for(var at:columns)mappedPacketEquals(feed.read(at).orElseThrow(),live.stockPacket(at));
+                var rejected=raw(region,CENTER);
+                refuses(()->live.replaceOrdinary(namedCenter,dirt),"ordinary editor cannot mutate custom declared cell");
+                check(Arrays.equals(rejected,raw(region,CENTER)),"refused custom edit changed Anvil");
+                var adjacent=new BlockPos(2,Y,2);var eastAdjacent=new BlockPos(18,Y,2);
+                eq(live.typedState(adjacent),dirt);eq(live.typedState(eastAdjacent),dirt);
+                var far=new ChunkPos(-2,-2);var farBefore=raw(region,far);
+                var staleNamed=live.readCell(namedCenter);
+                live.replaceOrdinary(adjacent,stone);live.replaceOrdinary(eastAdjacent,stone);
+                refuses(()->live.replace(staleNamed,named),"named cell receipt before ordinary neighbor edit");
+                eq(live.typedState(adjacent),stone);eq(live.typedState(eastAdjacent),stone);
+                eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+                check(Arrays.equals(farBefore,raw(region,far)),"same-light ordinary edit affected far chunk");
+                for(var at:columns){
+                    var packet=live.stockPacket(at);
+                    mappedPacketEquals(feed.read(at).orElseThrow(),packet);
+                    beforePackets.put(at,packet);afterPhysical.put(at,raw(region,at));
+                }
+            }
+        }
+        try(var runtime=host(temp.resolve("multi-plugins3"))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);
+            runtime.freezeTrustedBlockDescriptors();
+            try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){
+                    if(System.nanoTime()>deadline)throw new AssertionError("cold multi FULL not published");
+                    Thread.sleep(1);
+                }
+                eq(live.typedState(namedCenter),base);eq(live.typedState(namedEast),base);
+                eq(live.typedState(new BlockPos(2,Y,2)),stone);eq(live.typedState(new BlockPos(18,Y,2)),stone);
+                for(var at:columns){
+                    check(Arrays.equals(afterPhysical.get(at),raw(region,at)),"cold multi FULL rewrote named physical body "+at);
+                    mappedPacketEquals(live.stockPacket(at),beforePackets.get(at));
+                }
+            }
+        }
+        System.out.println("25 actual declared FULL/halo columns, native live relight, two ordinary adjacent edits and named-state preservation across independent cold ticketed reopen");
+    }
+
     public static void main(String[] args)throws Exception{
         String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(assets==null){calcite.test.StandaloneSkip.missing("stock play assets");return;}
         Path temp=Files.createTempDirectory("declared-block-physical-owner"),world=temp.resolve("world");
@@ -95,7 +208,12 @@ public final class DeclaredBlockStorageEpochTest {
                         var block=new BlockPos(X,Y,Z);
                         var stock=VanillaWorldRegistries.v26_4_1().blockStates();
                         int stone=stock.decode(new StringTag("minecraft:stone"));
-                        var expectedPacket=SavedChunkFeed.decodeStock(original,new SavedChunkFeed.Dimension(-64,24,true)).packet().encode();
+                        var fallback=new LinkedHashMap<Tag,Integer>();
+                        for(int state=base;state<generation.facts().registry().names().size();state++)
+                            fallback.put(generation.facts().registry().names().encode(state),stone);
+                        var exactView=StockChunkBlockView.ofApprovedDeclarations(generation.facts(),fallback);
+                        var expectedPacket=SavedChunkFeed.forStockClient(region,new SavedChunkFeed.Dimension(-64,24,true),exactView)
+                                .read(CENTER).orElseThrow().encode();
                         try(var live=TicketedStockWorld.openDeclaredTerrain(storage,CENTER)){
                             refuses(()->storage.replace(changed,named),"physical edit while actual ticket attached");
                             refuses(()->TicketedStockWorld.openDeclaredTerrain(storage,NEIGHBOR),"second live owner");
@@ -207,6 +325,7 @@ public final class DeclaredBlockStorageEpochTest {
                 try(var saved=SavedWorldStart.open(world)){refuses(()->saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch()),"nonpassive modded descriptor");}
             }
             check(Arrays.equals(after,raw(region,CENTER))&&Arrays.equals(neighbor,raw(region,NEIGHBOR)),"refusals changed saved terrain");
+            multiTerrain(temp,Path.of(assets));
             System.out.println("actual exclusive SavedWorldStart declared epoch + actual ticketed FULL stock projection, verified loopback TCP and passive replacement: frozen host lease, passive named state physical FULL CAS/force, unchanged light/heightmaps/neighbors, exact cold NBT/inline digest, stale/foreign/changed/revoked/nonpassive and ordinary startup refusals");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

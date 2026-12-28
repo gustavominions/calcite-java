@@ -42,6 +42,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(accepted)nativeFlatSlimeReceipts++;
         return accepted;
     }
+    boolean acceptNativeItemLook(NativeResidentChunkReads.Plan about){
+        check();return residentReadWhole&&!closing&&chunks.permitsOrdinaryResidentReads()
+                &&residentReads.acceptFlatSlime(about,null,key->chunks.readyOrder(ChunkPos.unpack(key)));
+    }
     List<Long> residentReadSlots(){check();return residentReads.readSlots();}
     List<NativeResidentChunkReads.Slot> residentReadStatusSlots(){check();return residentReads.statusSlots();}
     boolean acceptNativeSlimeRain(ChunkPos at,boolean fast,java.util.function.Supplier<NativeResidentChunkReads.Plan> source){

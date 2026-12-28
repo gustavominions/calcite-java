@@ -81,6 +81,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private int itemTicks;
     private boolean stopping,closed;
 
+    /** Exact FULL demand of accepted persistent tickets: native eight-neighbor
+     * loading distances, centers first, without constructing generation holders. */
+    public static List<ChunkPos> startupFullTicketDemand(calcite.wire.NbtCodec.CompoundTag data)throws IOException{
+        var restored=TicketSavedData.stockTickets(data).tickets();
+        var demand=new java.util.LinkedHashSet<ChunkPos>();
+        for(int ring=0;ring<=3;ring++)for(var source:restored){
+            if(ring>calcite.game.ChunkDistanceManager.FULL_LEVEL-source.ticket().level())continue;
+            for(int dx=-ring;dx<=ring;dx++)for(int dz=-ring;dz<=ring;dz++)
+                if(Math.max(Math.abs(dx),Math.abs(dz))==ring)
+                    demand.add(new ChunkPos(source.position().x()+dx,source.position().z()+dz));
+        }
+        return List.copyOf(demand);
+    }
     public TicketedStockWorld(SavedWorldStart world, Spec spec) throws IOException {
         this(world,spec,new Timeline(world),false);
     }
@@ -319,13 +332,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     public static final class DeclaredTerrain implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
         private final ChunkPos at;
+        private final List<ChunkPos> positions;
         private final calcite.world.DeclaredBlockStorage.TicketedColumn storage;
         private final ExecutorService workers;
         private final TicketedStockLevel level;
         private final SavedChunkViewSource view;
-        private boolean closed;
-        private DeclaredTerrain(calcite.world.DeclaredBlockStorage source,ChunkPos at)throws IOException{
-            this.at=Objects.requireNonNull(at);storage=source.openTicketedColumn(at);
+        private boolean closed,failed,published;
+        private DeclaredTerrain(calcite.world.DeclaredBlockStorage source,ChunkPos at,int radius)throws IOException{
+            this.at=Objects.requireNonNull(at);
+            if(radius<0||radius>2)throw new IOException("declared terrain radius outside bounded footprint");
+            var wanted=new ArrayList<ChunkPos>();
+            for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++)
+                wanted.add(new ChunkPos(Math.addExact(at.x(),dx),Math.addExact(at.z(),dz)));
+            positions=List.copyOf(wanted);
+            storage=source.openTicketedColumns(java.util.Set.copyOf(positions));
             workers=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-declared-full").factory());
             try{
                 var bounds=storage.bounds();
@@ -333,41 +353,76 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         ignored->{throw new IOException("declared FULL cannot request generation");},
                         workers,bounds.hasSky(),SavedChunkTicks.stockOwner(),()->0L,bounds);
                 view=level.view();
-                if(!level.holdPregen(at))throw new IOException("declared FULL ticket already owned");
+                view.projectWith(packet->{
+                    try{return storage.projectHeld(held(packet.position()),packet);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                });
+                for(var position:positions)if(!level.holdPregen(position))throw new IOException("declared FULL ticket already owned");
             }catch(IOException|RuntimeException failure){workers.shutdownNow();storage.close();throw failure;}
         }
         private void active()throws IOException{
-            if(Thread.currentThread()!=owner||closed)throw new IOException("declared terrain owner retired or foreign");
+            if(Thread.currentThread()!=owner||closed||failed)throw new IOException("declared terrain owner retired, foreign or failed");
             storage.checkOwner();
         }
-        /** The real existing FULL queue and light owner, not a detached packet decoder. */
+        /** Actual ticketed FULL and halo work. All admitted positions must
+         * complete before the local footprint is available. */
         public boolean poll()throws IOException{
-            active();level.settleBetweenTicks();level.startWork(at,true);level.settleBetweenTicks();
-            active();return level.fullResident(at);
+            active();
+            try{
+                level.settleBetweenTicks();
+                for(var position:positions)level.startWork(position,true);
+                level.settleBetweenTicks();active();
+                return published=positions.stream().allMatch(level::fullResident);
+            }catch(IOException|RuntimeException failure){failed=true;throw failure;}
         }
-        private calcite.world.ChunkNbtDocument held()throws IOException{
-            active();if(!level.fullResident(at))throw new IOException("declared FULL not currently published");
-            return level.full(at).orElseThrow(()->new IOException("declared FULL disappeared")).document();
+        private calcite.world.ChunkNbtDocument held()throws IOException{return held(at);}
+        private calcite.world.ChunkNbtDocument held(ChunkPos position)throws IOException{
+            active();if(!published||!positions.contains(position)||!level.fullResident(position))throw new IOException("declared FULL footprint not currently published");
+            return level.full(position).orElseThrow(()->new IOException("declared FULL disappeared")).document();
         }
+        private static ChunkPos chunk(calcite.game.BlockPos pos){return new ChunkPos(pos.x()>>4,pos.z()>>4);}
         public int typedState(calcite.game.BlockPos pos)throws IOException{
-            return storage.typedState(held(),pos.x(),pos.y(),pos.z());
+            return storage.typedState(held(chunk(pos)),pos.x(),pos.y(),pos.z());
         }
-        /** The checked shadow is consumed by the actual fixed-ID physics and light owner. */
         public int stockPhysicsState(calcite.game.BlockPos pos)throws IOException{
-            held();if(pos.x()>>4!=at.x()||pos.z()>>4!=at.z())throw new IOException("outside declared FULL");
-            return level.block(pos).orElseThrow(()->new IOException("outside declared FULL bounds"));
+            held(chunk(pos));return level.block(pos).orElseThrow(()->new IOException("outside declared FULL bounds"));
         }
-        /** Same actual packet source used by the verified stock play view.
-         * The caller has no authority to install a new connection or change its gates. */
-        public calcite.world.ChunkPacket stockPacket()throws IOException{
-            storage.verifyHeld(held());return view.ready(at).orElseThrow(()->new IOException("declared stock packet not ready"));
+        public calcite.world.ChunkPacket stockPacket()throws IOException{return stockPacket(at);}
+        public calcite.world.ChunkPacket stockPacket(ChunkPos position)throws IOException{
+            held(position);
+            try{return view.ready(position).orElseThrow(()->new IOException("declared stock packet not ready"));}
+            catch(java.io.UncheckedIOException failure){throw failure.getCause();}
         }
         public calcite.world.DeclaredBlockStorage.Cell readCell(calcite.game.BlockPos pos)throws IOException{
-            return storage.readCell(held(),pos.x(),pos.y(),pos.z());
+            return storage.readCell(held(chunk(pos)),pos.x(),pos.y(),pos.z());
         }
         public calcite.world.DeclaredBlockStorage.Cell replace(calcite.world.DeclaredBlockStorage.Cell expected,
                 calcite.wire.NbtCodec.Tag named)throws IOException{
-            return storage.replace(held(),expected,named);
+            if(expected==null)throw new IOException("missing declared cell");
+            return storage.replace(held(expected.chunk()),expected,named);
+        }
+        /** A narrow actual ordinary light-editor turn on a proved vanilla
+         * stone/dirt cell. It cannot touch a custom cell or unheld halo.
+         * Each changed FULL saves through the typed physical reconstruction
+         * before its updated stock packet is accepted by the ticket owner. */
+        public void replaceOrdinary(calcite.game.BlockPos pos,int target)throws IOException{
+            var center=chunk(pos);var before=held(center);
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)
+                held(new ChunkPos(center.x()+dx,center.z()+dz));
+            try(var mutation=storage.beginOrdinaryEdit(before,pos,target)){
+                try{
+                    var change=level.lighting().replace(new calcite.world.BlockPos(pos.x(),pos.y(),pos.z()),target)
+                            .orElseThrow(()->new IOException("declared ordinary edit did not change a stock cell"));
+                    for(var entry:change.changes())held(entry.position());
+                    for(var entry:change.changes()){
+                        var prior=level.full(entry.position()).orElseThrow();
+                        level.save(entry.position(),new FreshStockLighting.Full(entry.packet(),prior.ticks(),entry.document()));
+                    }
+                    mutation.complete();
+                }catch(IOException|RuntimeException failure){
+                    failed=true;throw storage.failedLiveEdit(failure);
+                }
+            }
         }
         /**
          * Explicit local read-only stock view of this already held column.
@@ -382,6 +437,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             Objects.requireNonNull(connection);
             try(connection){
                 held();Objects.requireNonNull(approved);Objects.requireNonNull(feet);
+                if(positions.size()!=1)throw new IOException("declared single-column preview does not grant multi-column play");
                 if(!connection.declaredPreviewLoopback()||!session.matchesDeclaredStockPreview(snapshot))
                     throw new IOException("declared preview requires exact local stock direct verification");
                 if(feet.x()>>4!=at.x()||feet.z()>>4!=at.z())
@@ -492,7 +548,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public void close()throws IOException{
             if(Thread.currentThread()!=owner)throw new IOException("foreign declared terrain owner");
             if(closed)return;closed=true;
-            try{view.close();level.unholdPregen(at);level.close();}
+            try{view.close();for(var position:positions)level.unholdPregen(position);level.close();}
             finally{
                 workers.shutdownNow();
                 try{if(!workers.awaitTermination(10,TimeUnit.SECONDS))throw new IOException("declared FULL worker did not retire");}
@@ -502,7 +558,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
     }
     public static DeclaredTerrain openDeclaredTerrain(calcite.world.DeclaredBlockStorage storage,ChunkPos at)throws IOException{
-        return new DeclaredTerrain(Objects.requireNonNull(storage),at);
+        return new DeclaredTerrain(Objects.requireNonNull(storage),at,0);
+    }
+
+    /** The fixed local radius is not a player or generation admission. */
+    public static DeclaredTerrain openDeclaredTerrain(calcite.world.DeclaredBlockStorage storage,ChunkPos at,int radius)throws IOException{
+        return new DeclaredTerrain(Objects.requireNonNull(storage),at,radius);
     }
 
     /**

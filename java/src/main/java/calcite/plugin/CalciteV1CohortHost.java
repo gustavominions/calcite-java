@@ -374,6 +374,25 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(18L,0)!=0);
     }
 
+    boolean listensForStockMenuDrop(){return plugins.values().stream().anyMatch(p->p.module().stockMenuProfile()&&p.plan().eventMasks().getOrDefault(16L,0)!=0);}
+    CalciteV1ItemDrop.Decision stockMenuDrop(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long subject,
+                                            CalciteV1ItemDrop.Decision prior,long tick){
+        idle();if(!started||tick<now)throw new IllegalStateException("invalid item drop phase");busy=true;
+        try{now=tick;var decision=prior;
+            var plans=plugins.values().stream().filter(p->p.module().stockMenuProfile()).map(Loaded::plan).toList();
+            for(var route:CalciteV1EventRegistration.activeBuiltIns(plans,Set.copyOf(plugins.keySet())).routes(16)){
+                var loaded=plugins.get(route.plugin());if(loaded==null||!loaded.module().stockMenuProfile())continue;
+                try{decision=loaded.endpoint().stockMenuDrop(region,players,subject,decision,route.priority(),loaded.plan().eventMasks().get(16L),tick);}
+                catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(route.plugin());try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+route.plugin()+" failed: "+failure);return new CalciteV1ItemDrop.Decision(decision.stack(),true);
+                }
+            }
+            return decision;
+        }finally{busy=false;}
+    }
+
     public boolean listensForInventoryClick(){
         return plugins.values().stream().anyMatch(p->p.plan().eventMasks().getOrDefault(19L,0)!=0);
     }

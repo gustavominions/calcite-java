@@ -74,13 +74,27 @@ public final class SavedChunkFeed {
     }
 
     public static ClientReader forConfiguredClient(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
+        var feed=configuredFeed(regionFolder,dimension,view);
+        return position->{
+            var loaded=feed.readLoaded(position,false);
+            return loaded.isEmpty()?Optional.empty():Optional.of(view.project(loaded.get().packet()));
+        };
+    }
+    /** Same typed-to-stock wire projection on the exact held physical
+     * document, without reopening a second unowned region slot. */
+    public static ChunkPacket projectStoredStockDocument(ChunkNbtDocument document,Dimension dimension,
+            StockChunkBlockView view)throws IOException{
+        if(view.syncedBiomes()!=null)throw new IOException("declared stock document requires pinned stock biomes");
+        return view.project(configuredFeed(Path.of("."),dimension,view).fromDocument(document));
+    }
+    private static SavedChunkFeed configuredFeed(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
         var registry=view.registry();var props=registry.properties();
         ChunkSectionNbt.Registry biomes=VanillaWorldRegistries.v26_4_1().biomes();
         if(view.syncedBiomes()!=null) {
             biomes=view.syncedBiomes();
             props=props.withBiomeRegistry(biomes.size(),biomes.decode(new calcite.wire.NbtCodec.StringTag("minecraft:plains")));
         }
-        var feed=new SavedChunkFeed(regionFolder,dimension,props,registry.names(),biomes,(chunk,entity)-> {
+        return new SavedChunkFeed(regionFolder,dimension,props,registry.names(),biomes,(chunk,entity)-> {
                     var fields=entity.children();
                     if(!(fields.get("id") instanceof calcite.wire.NbtCodec.StringTag key))
                         throw new IOException("missing block entity type");
@@ -95,10 +109,6 @@ public final class SavedChunkFeed {
                             ((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value()&15,id,
                             StockBlockEntityView.customUpdateTag(entity)));
                 });
-        return position-> {
-            var loaded=feed.readLoaded(position,false);
-            return loaded.isEmpty()?Optional.empty():Optional.of(view.project(loaded.get().packet()));
-        };
     }
 
     /** Owner-side storage view with no client projection or raw packet. Always requires saved FULL and light. */

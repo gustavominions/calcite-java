@@ -620,6 +620,18 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return next.blockPlacement(new PreparedCohortService.BlockPlacement(player,event.pos(),event.against(),
                 decision.state(),decision.cancelled()));
     }
+    @Override public boolean listensForStockMenuDrop(){return host!=null&&host.listensForStockMenuDrop()||next.listensForStockMenuDrop();}
+    @Override public PreparedCohortService.StockMenuDropDecision stockMenuDrop(PreparedCohortService.StockMenuDrop event)throws IOException{
+        var item=event.stack();boolean cancelled=event.cancelled();
+        if(host!=null&&host.listensForStockMenuDrop()){
+            if(!ownsSession(event.player()))return new PreparedCohortService.StockMenuDropDecision(item,true);
+            var player=event.player();remember(player);var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
+            var decision=host.stockMenuDrop(region,view(Set.of()),handle(player.id()),new CalciteV1ItemDrop.Decision(item,cancelled),tick);
+            item=decision.stack();cancelled=decision.cancelled();
+        }
+        return next.stockMenuDrop(new PreparedCohortService.StockMenuDrop(event.player(),item,cancelled));
+    }
+
     @Override public boolean listensForInventoryClick(){
         return host!=null&&host.listensForInventoryClick()||next.listensForInventoryClick();
     }

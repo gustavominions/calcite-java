@@ -1292,6 +1292,9 @@ public final class SavedWorldStart implements AutoCloseable {
         if(dataPacks.hasWorldChanges()&&(biomeBindings==null||!biomeBindings.stockMapping()))
             throw new IOException("stock generation requires the stock biome ID mapping");
         var settings=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
+        // Region reads borrow this same configured immutable generation image,
+        // before heavier per-realm generator construction can consume the overlap.
+        prepareStockStartupRegionReads(settings);
         var prepared=new LinkedHashMap<String,StockWorldGeneration>();
         for(var realm:realms)prepared.put(realm.name(),StockWorldGeneration.open(settings,realm.name(),surfaces,
                 carvers,featureFacts,structures,realm.bounds()));
@@ -1596,9 +1599,79 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public record StockTicketInput(CompoundTag data,Optional<StockTicketSave> writable) {}
+    private record StartupTicketRead(WorldTimeFiles.Image image,CompoundTag data){}
+    private record StartupChunkRead(byte[] raw,ChunkNbtDocument document){}
+    private record StartupRealmRead(CompoundTag settings,Map<ChunkPos,StartupChunkRead> slots){}
+    private final Map<String,StartupTicketRead> startupTicketReads=new HashMap<>();
+    private final Map<String,StartupRealmRead> startupRealmReads=new HashMap<>();
+    private boolean preparedStartupRegions;
+    private int startupRegionCaptured,startupRegionReused,startupRegionChanged;
+    private long startupRegionBytes;
+    public record StartupRegionReadStats(int captured,int reused,int changed,long retainedBytes){}
+    /** Diagnostic counts of actual physical captures and owner-consumed receipts. */
+    public synchronized StartupRegionReadStats startupRegionReadStats(){
+        return new StartupRegionReadStats(startupRegionCaptured,startupRegionReused,startupRegionChanged,startupRegionBytes);
+    }
+    /** D2670: current FULL reads for the actual persistent stock ticket demand.
+     * The first level writer is the only outstanding writer. No storage adapter,
+     * generation request, player or publication permit exists at this cut.
+     * Retain bounded decoded input, never a speculative chunk packet or write. */
+    private void prepareStockStartupRegionReads(CompoundTag settings)throws IOException{
+        active();
+        if(firstLevel==null||firstLevel.ready||preparedStartupRegions)return;
+        requireOrdinaryRegistry();requireKnownStartupRead();
+        if(lock.isShared()||editableContinuity||managedRuntime!=null||voidFrontier!=null||!stockStorageOpened.isEmpty()
+                ||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))return;
+        final long limit=16L<<20;
+        final int maxReceipts=256,maxProbes=512;
+        var tickets=new HashMap<String,StartupTicketRead>();
+        var reads=new HashMap<String,StartupRealmRead>();
+        long total=0;int count=0,probes=0;
+        for(var realm:realms){
+            String dimension=realm.name();
+            var ticketPath=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
+            var image=WorldTimeFiles.Image.capture(ticketPath);
+            var data=readData(ticketPath,false,"forced_chunks");
+            if(image.bytes()==null){
+                if(!data.children().isEmpty())throw new IOException("absent startup ticket source changed");
+            }else{
+                var envelope=(CompoundTag)WorldTimeFiles.document(image).tag();
+                if(integer(envelope.children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)continue;
+                if(!data.equals(envelope.children().get("data")))throw new IOException("startup ticket source changed");
+            }
+            image.verify();tickets.put(dimension,new StartupTicketRead(image,data));
+            var slots=new LinkedHashMap<ChunkPos,StartupChunkRead>();
+            var folder=directory(dimensionPath(dimension)+"/region",false);
+            for(var at:calcite.runtime.TicketedStockWorld.startupFullTicketDemand(data)){
+                if(count>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
+                probes++;
+                // Malformed, absent and proto records remain entirely with the
+                // ordinary ticket reader; early preparation never repairs them.
+                try{
+                    var raw=VoidChunkFrontier.read(folder,at).orElse(null);
+                    if(raw==null||raw.length>limit-total)continue;
+                    var doc=ChunkNbtDocument.read(raw);var tags=doc.tag().children();
+                    if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))
+                            ||!doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent()||tags.containsKey("retrogen"))continue;
+                    slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;
+                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary reader will judge the physical slot */}
+            }
+            if(!slots.isEmpty())reads.put(dimension,new StartupRealmRead(settings,Map.copyOf(slots)));
+        }
+        for(var read:tickets.values())read.image().verify();
+        startupTicketReads.putAll(tickets);startupRealmReads.putAll(reads);
+        startupRegionCaptured=count;startupRegionBytes=total;preparedStartupRegions=true;
+    }
 
     /** Capture a current ticket file or the native new empty saved-data owner (CAL-709). */
     public synchronized StockTicketInput prepareStockChunkTickets(String dimension)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||!stockStorageOpened.contains(dimension))throw new IOException("stock chunk tickets are not owned");
+        var early=startupTicketReads.get(dimension);
+        if(early!=null){
+            early.image().verify();startupTicketReads.remove(dimension);
+            return new StockTicketInput(early.data(),Optional.of(new StockTicketSave(dimension,early.image(),early.data())));
+        }
         var data=stockChunkTickets(dimension);
         var path=directory(dimensionPath(dimension)+"/data/minecraft",false).resolve("chunk_tickets.dat");
         var image=WorldTimeFiles.Image.capture(path);
@@ -1849,8 +1922,13 @@ public final class SavedWorldStart implements AutoCloseable {
         var seedNumber=BlockEntitySaveOracle.number(expectedSettings.children().get("seed"));
         var monumentSeed=unkeyed&&seedNumber!=null&&!(seedNumber instanceof Float)&&!(seedNumber instanceof Double)
                 ?OptionalLong.of(seedNumber.longValue()):OptionalLong.empty();
+        var early=startupRealmReads.remove(dimension);
+        if(early!=null&&!early.settings().equals(expectedSettings))throw new IOException("startup region generator proof changed");
+        var earlyTickets=startupTicketReads.get(dimension);
+        if(earlyTickets!=null)earlyTickets.image().verify();
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
+            private final Map<ChunkPos,StartupChunkRead> startupSlots=early==null?new HashMap<>():new HashMap<>(early.slots());
             // Only positions are retained in this index. Region files are reopened for the
             // detached generation snapshot, so live edits remain visible to later jobs.
             private final Map<ChunkPos,java.util.Set<ChunkPos>> oldAreas=new LinkedHashMap<>(16,.75f,true) {
@@ -2414,8 +2492,17 @@ public final class SavedWorldStart implements AutoCloseable {
                     synchronized(SavedWorldStart.this){
                         check();
                         var bytes=VoidChunkFrontier.read(region,at);
-                        if(bytes.isEmpty()||!permitted.get())return new SavedRead.Loaded(Optional.empty());
-                        var original=ChunkNbtDocument.read(bytes.orElseThrow());
+                        if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
+                        var receipt=startupSlots.remove(at);
+                        if(receipt!=null){
+                            startupRegionBytes-=receipt.raw().length;
+                            if(bytes.isPresent()&&Arrays.equals(bytes.orElseThrow(),receipt.raw()))startupRegionReused++;
+                            else {startupRegionChanged++;receipt=null;}
+                        }
+                        if(bytes.isEmpty())return new SavedRead.Loaded(Optional.empty());
+                        // Exact physical compare in the real ordinary region read lane;
+                        // any earlier publication or changed/withdrawn input is not reused.
+                        var original=receipt==null?ChunkNbtDocument.read(bytes.orElseThrow()):receipt.document();
                         if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                         var tags=original.tag().children();
                         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))

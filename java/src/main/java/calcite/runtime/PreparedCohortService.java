@@ -181,6 +181,13 @@ public final class PreparedCohortService {
         public static final DirectUseDecision ALLOW=new DirectUseDecision(false,false,0);
         public static final DirectUseDecision CANCELLED=new DirectUseDecision(true,false,0);
     }
+    /** Only an explicitly enabled stock-memory menu may offer a player-authored toss. */
+    public record StockMenuDrop(Player player,calcite.wire.ScalarItemStacks.Stack stack,boolean cancelled){
+        public StockMenuDrop{Objects.requireNonNull(player);Objects.requireNonNull(stack);}
+    }
+    public record StockMenuDropDecision(calcite.wire.ScalarItemStacks.Stack stack,boolean cancelled){
+        public StockMenuDropDecision{Objects.requireNonNull(stack);}
+    }
     public record InventoryClick(Player player,calcite.wire.PlayContainerPackets.Header header,
             List<calcite.wire.ScalarItemStacks.Stack> visible,calcite.wire.ScalarItemStacks.Stack carried,
             boolean cancelled){
@@ -434,6 +441,8 @@ public final class PreparedCohortService {
         /** Local ticketed host only. The returned one-use menu names this exact peer entry. */
         default boolean offersLocalStockMenus(){return false;}
         default Optional<LocalStockMenu> localStockMenu(long tick,Player player){return Optional.empty();}
+        default boolean listensForStockMenuDrop(){return false;}
+        default StockMenuDropDecision stockMenuDrop(StockMenuDrop event)throws IOException{return new StockMenuDropDecision(event.stack(),event.cancelled());}
         default boolean listensForInventoryClick(){return false;}
         default boolean inventoryClick(InventoryClick event)throws IOException{return event.cancelled();}
         default BreakDecision blockBreak(BlockBreak event)throws IOException {
@@ -1132,6 +1141,17 @@ public final class PreparedCohortService {
                                     var after=owner.peerState().orElse(null);
                                     return cancelled||after==null||!after.dimension().equals(source.dimension())
                                             ||after.motion().awaitingTeleport()||!after.motion().profile().body().alive();
+                                });
+                                owner.withCohortStockMenuDrop(afterTick::listensForStockMenuDrop,stack->{
+                                    var source=owner.peerState().orElse(null);
+                                    if(source==null)return new StockMenuDropDecision(stack,true);
+                                    var result=afterTick.stockMenuDrop(new StockMenuDrop(selectorPlayer(source,owner),stack,false));
+                                    var after=owner.peerState().orElse(null);
+                                    if(after==null||after.entity()!=source.entity()||!after.dimension().equals(source.dimension())
+                                            ||after.motion().awaitingTeleport()||!after.motion().profile().body().alive()
+                                            ||after.motion().profile().mode()!=source.motion().profile().mode()||after.selectedSlot()!=source.selectedSlot())
+                                        return new StockMenuDropDecision(stack,true);
+                                    return result;
                                 });
                                 owner.withCohortBlockBreak((pos,state,drops)->{
                                     var source=owner.peerState().orElse(null);
