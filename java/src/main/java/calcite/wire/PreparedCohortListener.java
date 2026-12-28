@@ -31,7 +31,7 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final Optional<Supplier<WireServer.Status>> status;
     private volatile ResourcePackDownloads downloads;
     private int admitted;
-    private boolean closed;
+    private boolean closed,idleAdmissionClosed;
 
     private PreparedCohortListener(ServerSocket listener,int readTimeout,int capacity,boolean loopbackOnly,boolean acceptsTransfers,
             Optional<Supplier<WireServer.Status>> status,boolean legacyStatus,PendingConnectionLimit pending) {
@@ -119,6 +119,17 @@ public final class PreparedCohortListener implements AutoCloseable {
     /** Stop admission while existing connections finish their Play writers. */
     public void stopAccepting()throws IOException {listener.close();}
 
+    /** Exclusive idle cut, for explicitly local supervised operation only.
+     * A socket accepted concurrently with this cut is refused before login; any
+     * connection already tracked (including a handshake/status ping) blocks sleep. */
+    public synchronized boolean idleAdmissionClosed(){return idleAdmissionClosed;}
+
+    public synchronized boolean idle(boolean stop)throws IOException {
+        if(closed||idleAdmissionClosed||!listener.getInetAddress().isLoopbackAddress()||!connections.isEmpty())return false;
+        if(stop){idleAdmissionClosed=true;listener.close();}
+        return true;
+    }
+
     /** Accepts without holding the listener lock. A full listener closes only the new socket. */
     public Connection accept()throws IOException {
         var socket=listener.accept();
@@ -126,7 +137,7 @@ public final class PreparedCohortListener implements AutoCloseable {
             socket.setSoTimeout(readTimeout);
             socket.setTcpNoDelay(true);
             synchronized(this) {
-                if(closed||loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
+                if(closed||idleAdmissionClosed||loopbackOnly&&!socket.getInetAddress().isLoopbackAddress())
                     throw new IOException("cohort listener cannot admit this connection");
                 var ip=socket.getInetAddress();
                 long key=pending.key(ip);

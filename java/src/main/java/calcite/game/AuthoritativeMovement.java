@@ -339,10 +339,10 @@ public final class AuthoritativeMovement {
     }
 
     private static final double SIN_SCALE = 10430.378350470453;
-    private static float tableSin(double a) {
+    public static float tableSin(double a) {
         return a >= 0 ? sinAt((long) (a * SIN_SCALE + .5) & 65535) : -sinAt((long) (-a * SIN_SCALE + .5) & 65535);
     }
-    private static float tableCos(double a) { return sinAt((long) (Math.abs(a) * SIN_SCALE + 16384 + .5) & 65535); }
+    public static float tableCos(double a) { return sinAt((long) (Math.abs(a) * SIN_SCALE + 16384 + .5) & 65535); }
     private static float sinAt(long at) {
         if (at == 0 || at == 32768) return 0;
         if (at == 16384) return 1;

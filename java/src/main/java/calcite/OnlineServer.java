@@ -80,6 +80,7 @@ final class OnlineServer {
         An explicit local plugin pack is optional: its pinned lowercase SHA-1 and local ZIP must
         match on every start, using numeric loopback with a fixed port. It cannot be combined with
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
+        --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts. No sleeping network facade.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
         The recording covers owner events and is not a complete online replay.
@@ -101,7 +102,7 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
@@ -109,7 +110,7 @@ final class OnlineServer {
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
-        int port = 25565, players = 20;
+        int port = 25565, players = 20, localIdleSeconds=0;
         long ticks = Long.MAX_VALUE;
         var plugins = new LinkedHashMap<String, Path>();
         var wasm = new LinkedHashMap<String,Path>();
@@ -142,6 +143,7 @@ final class OnlineServer {
                 case "--port" -> port = Integer.parseInt(value);
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
+                case "--local-idle-seconds" -> localIdleSeconds=Integer.parseInt(value);
                 case "--operator" -> {
                     int at=value.indexOf('=');
                     if(at<=0||at==value.length()-1)throw new IllegalArgumentException("expected UUID=LEVEL");
@@ -185,10 +187,14 @@ final class OnlineServer {
             throw new IllegalArgumentException("world-write grant requires a matching WebAssembly plugin");
         if (!nativePlugins.keySet().containsAll(nativeWorldWrite))
             throw new IllegalArgumentException("world-write grant requires a matching native plugin");
+        if(seen.contains("--local-idle-seconds")&&(localIdleSeconds<1||port==0||!Set.of("127.0.0.1","::1").contains(host)
+                ||createSeed!=null||createFlatSeed!=null||seen.contains("--create-from-properties")||recordReplay!=null
+                ||localPluginPack!=null||ticks!=Long.MAX_VALUE))
+            throw new IllegalArgumentException("local idle requires an existing loopback supervised world, fixed port and no recording, pack listener or tick limit");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -198,6 +204,9 @@ final class OnlineServer {
         Options options;
         try { options = options(args); }
         catch (IllegalArgumentException error) { System.err.println("Invalid play options: " + error.getMessage()); return 2; }
+        if(options.localIdleSeconds>0&&holder==null){
+            System.err.println("--local-idle-seconds requires --play-supervised");return 2;
+        }
         var stopping = new AtomicBoolean();
         var finished = new CountDownLatch(1);
         var status=new PreparedCohortService.ShutdownStatus();
@@ -448,7 +457,9 @@ final class OnlineServer {
                         return calcite.command.StockCommandTree.withTickControls(
                                 calcite.command.StockCommandTree.withDialogs(timelines,permission),permission);
                     }
-                    public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
+                    private long idleSince;
+                    private boolean idleCounting;
+                    public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players)throws IOException {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
                         int interval = rate.autosaveInterval(true);
                         if (interval > 0 && tick % interval == 0) {
@@ -457,7 +468,18 @@ final class OnlineServer {
                                 System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
                             }
                         }
-                        return !stopping.get() && (holder==null||!holder.acceptConsole()) && tick < opts.ticks;
+                        if(stopping.get()||(holder!=null&&holder.acceptConsole())||tick>=opts.ticks)return false;
+                        if(opts.localIdleSeconds>0){
+                            if(!players.isEmpty()||!listener.idle(false))idleCounting=false;
+                            else{
+                                long now=System.nanoTime();
+                                if(!idleCounting){idleCounting=true;idleSince=now;}
+                                if(now-idleSince>=TimeUnit.SECONDS.toNanos(opts.localIdleSeconds)&&listener.idle(true)){
+                                    holder.requestLocalSleep();return false;
+                                }
+                            }
+                        }
+                        return true;
                     }
                     public List<byte[]> scoreboardJoinState()throws IOException{
                         return java.util.Objects.requireNonNull(scoreboard.get()).joinSnapshot();

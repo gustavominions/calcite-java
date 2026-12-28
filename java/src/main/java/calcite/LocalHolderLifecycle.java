@@ -10,13 +10,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * particular, a clean restart is not authorization to start while its
  * predecessor can still hold its world or listener.
  *
- * The native persistent gate/parked ownership is not present yet.
- * A sleep completion is explicitly unavailable, not an ordinary
- * restart and not a parked server.
+ * The native persistent socket gate is not present. LOCAL_SLEEP parks
+ * only an exited local child, and accepts an explicit local wake. Native
+ * connection-triggered wake is unavailable.
  */
 final class LocalHolderLifecycle {
-    enum Phase { READY, STARTING, RUNNING, DRAINING, EXITED }
-    enum Completion { NONE, RESTART, INVALID, SLEEP_UNAVAILABLE }
+    enum Phase { READY, STARTING, RUNNING, DRAINING, PARKED, EXITED }
+    enum Completion { NONE, RESTART, INVALID, SLEEP_UNAVAILABLE, LOCAL_SLEEP }
     record Start(long generation) {}
     record Child(Start start,Process process) {
         Child {Objects.requireNonNull(start);Objects.requireNonNull(process);}
@@ -64,8 +64,13 @@ final class LocalHolderLifecycle {
         stopping.set(true);
         synchronized(this){
             if(phase==Phase.STARTING||phase==Phase.RUNNING)phase=Phase.DRAINING;
-            else if(phase==Phase.READY)phase=Phase.EXITED;
+            else if(phase==Phase.READY||phase==Phase.PARKED)phase=Phase.EXITED;
         }
+    }
+
+    synchronized boolean wakeLocal(){
+        if(stopping.get()||phase!=Phase.PARKED)return false;
+        phase=Phase.READY;return true;
     }
 
     synchronized Decision exited(Child child,Completion completion,boolean stopMarker){
@@ -84,6 +89,10 @@ final class LocalHolderLifecycle {
         if(completion==Completion.SLEEP_UNAVAILABLE||completion==Completion.INVALID){
             phase=Phase.EXITED;
             return new Decision(1,false);
+        }
+        if(completion==Completion.LOCAL_SLEEP){
+            phase=Phase.PARKED;
+            return new Decision(0,false);
         }
         if(completion==Completion.RESTART){
             phase=Phase.READY;

@@ -501,6 +501,9 @@ public final class PreparedCohortService {
         }
         default int gameRule(String name) throws IOException { return stockGameRules().value(name); }
         default boolean setGameRule(String name,int value) throws IOException { return stockGameRules().set(name,value); }
+        /** Internal trusted Java SPI notification owner. No guest bindings are granted. */
+        default void stockStateNotices(boolean enabled) {}
+        default List<calcite.plugin.PluginEvent> drainStockStateNotices(){return List.of();}
         default List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){return List.of();}
         TicketedStockLevel level();
         /** Ticket-owner placement captured after the server's player turns. */
@@ -892,7 +895,7 @@ public final class PreparedCohortService {
                     catch(SocketTimeoutException timeout){continue;}
                     catch(PreparedCohortListener.RejectedConnection rejected){continue;}
                     catch(IOException failure){
-                        if(!gates.stopping()){
+                        if(!gates.stopping()&&!listener.idleAdmissionClosed()){
                             acceptFailure.set(failure);
                             var ticks=loop.get();if(ticks!=null)ticks.requestStop();
                         }
@@ -1716,7 +1719,7 @@ public final class PreparedCohortService {
                             var state=owner.peerState();if(state.isEmpty())continue;
                             var receipt=selectorPlayer(state.orElseThrow(),owner);
                             var offer=afterTick.localStockMenu(number,receipt);
-                            if(offer.isPresent())owner.openLocalStockMenu(receipt,offer.get(),()->afterTick.allowPlayer(owner.peerId()));
+                            if(offer.isPresent()&&!owner.openLocalStockMenu(receipt,offer.get(),()->afterTick.allowPlayer(owner.peerId())))offer.get().rejected();
                         }
                     if(sameStockRefresh)gates.settleRegistry();
                     if(sameStockRefresh)for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){

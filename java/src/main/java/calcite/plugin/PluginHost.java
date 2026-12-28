@@ -240,6 +240,16 @@ public final class PluginHost implements AutoCloseable {
         }
     }
 
+    /** Local operator-owned integrations can bind a screen to the exact loaded SPI incarnation.
+     * Reloading the same manifest ID cannot revive a token for the disposed classloader.
+     * This does not expose any guest capability or any new PluginContext method. */
+    public synchronized java.util.function.BooleanSupplier localOwner(String id) {
+        requireOpen();
+        var owner=plugins.get(id);
+        if(owner==null||!owner.enabled)throw new IllegalArgumentException("plugin not enabled");
+        return ()->{synchronized(this){return !closed&&owner.enabled&&plugins.get(id)==owner;}};
+    }
+
     /** Trusted host only; the JVM plugin API and classloader expose no
      * sender or mailbox access. A committed existing single NORMAL events
      * registration is the recipient, not a broadcast or a guest capability.

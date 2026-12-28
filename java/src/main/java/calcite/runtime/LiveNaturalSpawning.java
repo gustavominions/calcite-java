@@ -39,6 +39,12 @@ final class LiveNaturalSpawning {
     private BlockPos respawn;
     private record Charge(BlockPos position,double amount) {}
     private final List<Charge> charges=new ArrayList<>();
+    private RegionLayout.Snapshot regionCut;
+    private int regionDimension;
+    private java.util.concurrent.Executor regionWorkers=java.util.concurrent.ForkJoinPool.commonPool();
+    void publishRegionCut(RegionLayout.Snapshot cut,int dimension,java.util.concurrent.Executor workers){
+        regionCut=cut;regionDimension=dimension;regionWorkers=Objects.requireNonNull(workers);
+    }
 
     LiveNaturalSpawning(LiveItemEntities.World world,LiveResidentMobs mobs,StockSpawnSettings settings){
         this.world=world;this.mobs=mobs;this.settings=settings;monsterLight=settings.monsterLight("minecraft:overworld");
@@ -207,12 +213,19 @@ final class LiveNaturalSpawning {
         // authoritative ordered candidate before that draw.
         shuffle(chunks,random);
         if(eligible.isEmpty()&&inhabit==null)return;
-        for(var chunk:chunks){
+        // The native shuffled order, mutation, RNG and global caps remain on this thread.
+        // Regions propose only immutable spatial membership before any chunk callbacks run.
+        var proposals=eligible.isEmpty()||!ownerOrdered||regionCut==null?null:
+                RegionalSpawnProposals.capture(regionCut,regionDimension,chunks,playerIndex,regionWorkers);
+        for(int index=0;index<chunks.size();index++){
+            var chunk=chunks.get(index);
             if(inhabit!=null)inhabit.tick(chunk);
             if(eligible.isEmpty())continue;
             if(ownerOrdered&&(!ticking.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk)))continue;
             for(var category:eligible){
-                if(playerIndex.allowed(chunk,category.local(),category.cap()))
+                boolean allowed=proposals==null?playerIndex.allowed(chunk,category.local(),category.cap()):
+                        proposals.allowed(regionCut,regionDimension,playerIndex,index,chunk,category.local(),category.cap());
+                if(allowed)
                     attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local());
             }
         }

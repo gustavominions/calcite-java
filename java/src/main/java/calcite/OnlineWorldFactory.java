@@ -269,6 +269,33 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             throw failure;
         }
         return new PreparedCohortService.TicketedWorld() {
+            private calcite.runtime.StockStateNotices stateNotices;
+            @Override public void stockStateNotices(boolean enabled){
+                if(!stockSelectorOwner||!enabled)stateNotices=null;
+                else if(stateNotices==null)stateNotices=new calcite.runtime.StockStateNotices();
+            }
+            @Override public List<calcite.plugin.PluginEvent> drainStockStateNotices(){
+                return stateNotices==null?List.of():stateNotices.drain();
+            }
+            private Map<String,calcite.runtime.StockStateNotices.Row> noticeRows(){
+                if(stateNotices==null)return Map.of();
+                var rows=new java.util.LinkedHashMap<String,calcite.runtime.StockStateNotices.Row>();
+                var banks=weather.snapshot();
+                for(var realm:save.realms()){
+                    String name=realm.name();
+                    var clock=commandClock(name);
+                    var wet=banks.overrides().getOrDefault(name,banks.shared());
+                    int rain=weatherStart.weathered().contains(name)?(wet.raining()?1:0)|(wet.thundering()?2:0):0;
+                    var border=world.border(name);
+                    rows.put(name,new calcite.runtime.StockStateNotices.Row(clock.map(calcite.world.SavedWorldClocks.Clock::totalTicks).orElse(0L),
+                            rain,world.difficulty(name).orElseThrow().difficulty().ordinal(),border.pvp(rules.flag("pvp")),
+                            border.spawning(rules.flag("spawn_mobs")),clock.isPresent()&&!clock.get().paused()&&rules.flag("advance_time")));
+                }
+                return rows;
+            }
+            private void noteRows(Map<String,calcite.runtime.StockStateNotices.Row> before,int cause,int mask){
+                if(stateNotices!=null)stateNotices.changed(before,noticeRows(),cause,mask);
+            }
             private boolean postReload=true;
             @Override public Optional<calcite.world.SavedRandomSequences> randomSequences(){return Optional.of(sequenceSave.values());}
             @Override public Optional<SavedWorldStart.StockStopwatchSave> stopwatches(){return Optional.of(stopwatchSave);}
@@ -307,7 +334,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(stockSelectorOwner)world.publishRegionCut(layout);
             }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
-            public boolean setGameRule(String name,int value){return world.setGameRule(name,value);}
+            public boolean setGameRule(String name,int value){
+                var before=noticeRows();
+                String previous=stateNotices==null?null:rules.shown(name);
+                boolean changed=world.setGameRule(name,value);
+                if(changed&&stateNotices!=null){
+                    stateNotices.rule(name,previous,rules.shown(name),0);
+                    noteRows(before,0,0x38);
+                }
+                return changed;
+            }
             public List<calcite.runtime.StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){
                 return world.drainClientRuleUpdates();
             }
@@ -328,11 +364,15 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public boolean stockTimeMarkersAvailable(){return world.stockTimeMarkersAvailable();}
             public List<String> shownTimeMarkers(String clock){return world.shownTimeMarkers(clock);}
-            public MarkerMove moveTimeMarker(String clock,String marker){return world.moveTimeMarker(clock,marker);}
+            public MarkerMove moveTimeMarker(String clock,String marker){
+                var before=noticeRows();var result=world.moveTimeMarker(clock,marker);
+                noteRows(before,0,1);return result;
+            }
             public List<String> stockTimelineNames(){return world.stockTimelineNames();}
             public Optional<TimelineReading> stockTimeline(String name){return world.stockTimeline(name);}
             public ClockChange changeClock(String name,boolean add,int amount) {
-                return world.changeClock(name,add,amount);
+                var before=noticeRows();var result=world.changeClock(name,add,amount);
+                noteRows(before,0,1);return result;
             }
             @Override public boolean stockNaturalRegeneration(boolean saved){
                 return stockSelectorOwner?rules.flag("natural_health_regeneration"):saved;
@@ -356,16 +396,23 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         ?java.util.OptionalInt.of(rules.value("players_sleeping_percentage")):java.util.OptionalInt.empty();
             }
             @Override public boolean skipNight(String dimension){
-                return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockSleepWake(dimension);
+                var before=noticeRows();
+                boolean result=stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockSleepWake(dimension);
+                noteRows(before,1,1);return result;
             }
             @Override public void sleepWeather(String dimension){
                 if(stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockTimeMarkersAvailable()
                         &&save.stockDefaultClock(dimension).filter("minecraft:overworld"::equals).isPresent()
                         &&!world.clocks().overrides().containsKey(dimension))
-                    weather.resetSharedAfterSleep(dimension,rules.flag("advance_weather"));
+                    {
+                        var before=noticeRows();
+                        weather.resetSharedAfterSleep(dimension,rules.flag("advance_weather"));
+                        noteRows(before,1,2);
+                    }
             }
             public boolean pauseClock(String name,boolean paused) {
-                return world.pauseClock(name,paused);
+                var before=noticeRows();boolean result=world.pauseClock(name,paused);
+                noteRows(before,0,0x20);return result;
             }
             public boolean rateClock(String name,float rate) {
                 return world.rateClock(name,rate);
@@ -392,7 +439,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<DifficultyPolicy> pluginDifficulty(String dimension) { return world.pluginDifficulty(dimension); }
             public java.util.Map<String,List<byte[]>> drainDimensionDifficulties() { return world.drainDimensionDifficulties(); }
             public boolean changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty value) {
-                return world.changeDifficulty(value);
+                var before=noticeRows();boolean result=world.changeDifficulty(value);
+                noteRows(before,0,4);return result;
             }
             public java.util.Optional<byte[]> drainDifficultyUpdate(){return world.drainDifficultyUpdate();}
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
@@ -443,7 +491,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(generationCpuRoom!=null)generationCpuRoom.ticking(active);
             }
             public void changeWeather(String dimension,calcite.runtime.StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {
-                weather.changeWeather(dimension,kind,duration);
+                var before=noticeRows();weather.changeWeather(dimension,kind,duration);
+                noteRows(before,0,2);
             }
             public java.util.Optional<calcite.world.PreparedOverworldEnvironment.Levels> weatherLevels(String dimension) {
                 return weather.levels(dimension);
@@ -465,7 +514,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         if(dimension.equals("minecraft:overworld"))
                             save.rescueTick(world.gameTime()+(normal?1:0));
                         weather.advanceWeather(rules.flag("advance_weather"));
+                        var before=noticeRows();
                         weather.advance(dimension,normal);
+                        noteRows(before,2,2);
                     });
                 } catch(UncheckedIOException failure){throw failure.getCause();}
             }

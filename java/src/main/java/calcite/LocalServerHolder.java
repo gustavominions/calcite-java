@@ -14,8 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Opt-in local process holder (CAL-3089/D2655 prerequisite). The holder
  * starts only the same installed Java application; only a child owning
  * its world may request another clean start after all its resources close.
- * It never opens the world, reads the console, upgrades code or restarts
- * a process that failed.
+ * It never opens the world, upgrades code or restarts a process that failed.
+ * Only in opt-in local sleep, after the child exited, does it read the console.
  */
 final class LocalServerHolder {
     static final String HELD="--held-play";
@@ -34,6 +34,8 @@ final class LocalServerHolder {
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
         private final AtomicBoolean consoleRestart=new AtomicBoolean();
+        private volatile boolean localSleep;
+        private boolean confirmedSleep;
         private Thread console;
         private IOException consoleStopFailure;
         private final WatchService watch;
@@ -65,7 +67,7 @@ final class LocalServerHolder {
             }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
             catch(ClosedWatchServiceException done){}
         }
-        boolean shouldStop(){return stopped.get()||restart.get();}
+        boolean shouldStop(){return stopped.get()||restart.get()||localSleep;}
         boolean stopRequested(){return stopped.get();}
         /** Only the held child reads local stdin. No command dispatcher or guest ABI
          * is involved; a restart is accepted later on the actual owner boundary. */
@@ -130,19 +132,32 @@ final class LocalServerHolder {
             if(stopped.get()||closed.get())return false;
             restart.set(true);return !stopped.get();
         }
+        /** Owner has atomically closed idle loopback admission; no client wakes this local mode. */
+        boolean requestLocalSleep(){
+            if(stopped.get()||restart.get()||closed.get())return false;
+            localSleep=true;return true;
+        }
         /** Called after the real cohort's world and storage scope has returned.
          * A retained rescue journal can be recovered by a separate cold
          * start, but is not a clean receipt for an automatic local restart. */
         synchronized void confirmCohortStopped(calcite.runtime.PreparedCohortService.Completion result)throws IOException {
             refreshStop();
-            if(restart.get()&&!stopped.get()&&result.rescueDrain()==calcite.runtime.PreparedCohortService.RescueDrain.RETAINED){
-                restart.set(false);
+            if((restart.get()||localSleep)&&!stopped.get()&&result.rescueDrain()==calcite.runtime.PreparedCohortService.RescueDrain.RETAINED){
+                restart.set(false);localSleep=false;
                 throw new IOException("Local restart refused: rescue journal retained; full physical checkpoint not proven");
             }
+            confirmedSleep=localSleep&&!stopped.get();
         }
         private synchronized void completed(int status)throws IOException {
             refreshStop();
-            if(status==0&&restart.get()&&!stopped.get())writeMarker(dir.resolve("restart"),nonce);
+            if(status==0&&!stopped.get()){
+                if(localSleep&&confirmedSleep){
+                    // A local restart entered while the idle save was draining
+                    // resumes immediately instead of losing the console request.
+                    writeMarker(dir.resolve(consoleRestart.get()?"restart":"sleep"),nonce);
+                }
+                else if(!localSleep&&restart.get())writeMarker(dir.resolve("restart"),nonce);
+            }
         }
         @Override public synchronized void close()throws IOException{
             closed.set(true);
@@ -234,9 +249,18 @@ final class LocalServerHolder {
                                 }
                             }
                         }
+                        if(!stop&&now.child().exitValue()==0&&Files.exists(now.directory.resolve("sleep"),LinkOption.NOFOLLOW_LINKS)){
+                            completion=completion==LocalHolderLifecycle.Completion.NONE&&matches(now.directory.resolve("sleep"),now.nonce)
+                                    &&Arrays.asList(playArgs).contains("--local-idle-seconds")
+                                    ?LocalHolderLifecycle.Completion.LOCAL_SLEEP:LocalHolderLifecycle.Completion.INVALID;
+                        }
                         decision=lifecycle.exited(now.generation,completion,stop);
                     }finally{cleanup(now.directory);}
-                    if(!decision.startAgain())return decision.status();
+                    if(!decision.startAgain()&&lifecycle.phase()!=LocalHolderLifecycle.Phase.PARKED)return decision.status();
+                }
+                if(lifecycle.phase()==LocalHolderLifecycle.Phase.PARKED){
+                    System.out.println("Local server asleep; listener closed. Type wake to start or stop to exit.");
+                    if(!awaitLocalWake(System.in))return 0;
                 }
             }
         }catch(InterruptedException interrupted){
@@ -249,6 +273,22 @@ final class LocalServerHolder {
         }finally{
             try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException shuttingDown){}
         }
+    }
+
+    private boolean awaitLocalWake(InputStream input)throws IOException {
+        byte[] line=new byte[64];int length=0;boolean over=false;
+        for(int b;!lifecycle.stopping()&&(b=input.read())>=0;){
+            if(b=='\n'){
+                if(!over){
+                    String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
+                    if(command.equals("stop"))break;
+                    if(command.equals("wake")||command.equals("restart"))return lifecycle.wakeLocal();
+                }
+                length=0;over=false;
+            }else if(length<line.length)line[length++]=(byte)b;
+            else over=true;
+        }
+        lifecycle.requestStop();return false;
     }
 
     private Active start(LocalHolderLifecycle.Start permit)throws IOException{
@@ -303,7 +343,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

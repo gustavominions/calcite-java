@@ -220,6 +220,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         };
     }
     private static boolean interior(double coordinate){return coordinate>.125&&coordinate<.875;}
+    @Override public boolean noSlimeReceivers(Vec3 at){
+        return arrowLandSensors(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z())))==0;
+    }
+    @Override public String stockSlimeStep(Vec3 at){
+        int state=level.block(new BlockPos(floor(at.x()),floor(at.y()-1.0e-5F),floor(at.z()))).orElse(-1);
+        if(state<0)return null;
+        return switch(registry.commandText(state)){
+            case "minecraft:stone","minecraft:bedrock" -> "block.stone.step";
+            case "minecraft:dirt" -> "block.gravel.step";
+            case "minecraft:grass_block[snowy=false]" -> "block.grass.step";
+            default -> null;
+        };
+    }
     private int arrowLandSensors(BlockPos at){
         // Native PROJECTILE_LAND radius16. Admit no block entity or a unique
         // ordinary saved sensor in this hit column; no generic receivers.

@@ -24,6 +24,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     private final PluginHost plugins;
     private final PreparedCohortService.AfterTick next;
     private final PluginPlayerPresence presence;
+    private PreparedCohortService.TicketedWorld noticeWorld;
 
     public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
         this.plugins = Objects.requireNonNull(plugins);
@@ -33,6 +34,8 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public void bindPluginPayloads(CalciteV1ConnectionPosts.Sink sink){next.bindPluginPayloads(sink);}
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
+        noticeWorld=world;
+        world.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         next.worldOpened(world);
     }
 
@@ -53,6 +56,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public Optional<calcite.runtime.ReplayInputTape> inputTape() { return next.inputTape(); }
 
+    @Override public boolean offersLocalStockMenus(){return next.offersLocalStockMenus();}
+    @Override public Optional<calcite.runtime.LocalStockMenu> localStockMenu(long tick,PreparedCohortService.Player player){
+        return next.localStockMenu(tick,player);
+    }
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
     @Override public boolean listensForDirectItemUse(){
@@ -221,6 +228,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
             calcite.wire.CommandTreePacket.Tree stock) { return next.commandTree(player, stock); }
 
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) throws IOException {
+        if(noticeWorld!=null) {
+            for(var event:noticeWorld.drainStockStateNotices())if(plugins.listens(event.name()))plugins.dispatch(event);
+            noticeWorld.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
+        }
         presence.update(players);
         return next.continuePlaying(tick, players);
     }
@@ -232,6 +243,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
 
     @Override public void stopped() throws IOException {
+        noticeWorld=null;
         presence.update(List.of());
         next.stopped();
     }

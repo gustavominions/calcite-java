@@ -65,6 +65,24 @@ final class SpawnPlayerIndex {
 
     boolean nearChunk(ChunkPos pos){return allowed(pos,null,0);}
 
+    int size(){return players.size();}
+    /** Private proposal facts. The player roster and grid are immutable throughout a turn. */
+    int[] matchingPlayers(ChunkPos pos){
+        double x=pos.x()*16+8,z=pos.z()*16+8;
+        int[] matching=new int[players.size()];int n=0;
+        if(!usable(x,z)){
+            for(int i=0;i<players.size();i++)if(horizontal(players.get(i),x,z)<FAR_SQ)matching[n++]=i;
+        }else{
+            for(int cx=low(x);cx<=high(x);cx++)for(int cz=low(z);cz<=high(z);cz++){
+                var group=grid.get(cx,cz);if(group==null)continue;
+                for(int j=0;j<group.size;j++){
+                    int i=group.ids[j];if(horizontal(players.get(i),x,z)<FAR_SQ)matching[n++]=i;
+                }
+            }
+        }
+        return Arrays.copyOf(matching,n);
+    }
+
     boolean allowed(ChunkPos pos,int[] counts,int cap){
         double x=pos.x()*16+8,z=pos.z()*16+8;
         if(!usable(x,z)){

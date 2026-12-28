@@ -27,7 +27,7 @@ public final class StockSavedSlimeOwnerTest {
         var input=row(size,ground,silent);
         if(reject!=null){
             var f=new LinkedHashMap<>(input.children());
-            switch(reject){case "ai" -> f.remove("NoAI");case "damage" -> f.remove("Invulnerable");
+            switch(reject){case "ai" -> {f.remove("NoAI");f.put("NoGravity",new ByteTag((byte)1));}case "damage" -> f.remove("Invulnerable");
                 case "attrs" -> f.put("attributes",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:scale"),"base",new DoubleTag(3))))));
                 case "passenger"->f.put("Passengers",new ListTag(10,List.of(new CompoundTag(Map.of()))));}
             input=new CompoundTag(f);

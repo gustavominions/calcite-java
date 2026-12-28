@@ -137,6 +137,8 @@ public final class LiveItemEntities {
         boolean available(ChunkPos column);
         /** Entity section queries require the current published holder,
          * not a stale body retained for save/pin or a draining full() read. */
+        default boolean noSlimeReceivers(Vec3 at){return false;}
+        default String stockSlimeStep(Vec3 at){return null;}
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
@@ -1692,6 +1694,9 @@ public final class LiveItemEntities {
     public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){
         check();ordinaryProjectileImpact=java.util.Objects.requireNonNull(gate);snowballs.impactGate(gate);
     }
+    void publishSpawnRegionCut(RegionLayout.Snapshot layout,int dimension){
+        check();if(spawning!=null)spawning.publishRegionCut(layout,dimension,java.util.concurrent.ForkJoinPool.commonPool());
+    }
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
@@ -2584,6 +2589,12 @@ public final class LiveItemEntities {
             }
         }
         return count;
+    }
+    boolean noSlimeReceivers(Vec3 at){
+        check();int bx=(int)Math.floor(at.x()),bz=(int)Math.floor(at.z());
+        for(int x=(bx-16)>>4;x<=(bx+16)>>4;x++)for(int z=(bz-16)>>4;z<=(bz+16)>>4;z++)
+            if(!simpleVerticalResidents(new ChunkPos(x,z)))return false;
+        return true;
     }
     boolean isolatedSavedSlime(Aabb body){
         return simpleCarryResidents(body,SavedBodyMotion.REST)&&items.isEmpty()&&mobs.fireballViews().isEmpty()

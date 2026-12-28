@@ -1070,7 +1070,7 @@ public final class StockPlayInventoryOwner {
         storage=new Storage(next,view,valid);
         send.accept(body);
         storage.withOutput(send,storage.menu::initialize);
-        return true;
+        view.opened();return true;
     }
 
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
@@ -1618,6 +1618,14 @@ public final class StockPlayInventoryOwner {
         }
         if(storage!=null) {
             if(!storage.live()) { closeStorageAndNotify(send);return; }
+            if(storage.contents instanceof LocalStockMenu view){
+                var change=view.takeChange();
+                if(change!=null){
+                    if(change.close()){closeStorageAndNotify(send);return;}
+                    if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(storage.id));
+                    storage.withOutput(send,storage.menu::cancelledClick);
+                }
+            }
             boolean still=storage.contents.stillSaved();
             if(!still)storage.contents.refresh();
             storage.withOutput(send,()->{if(!still||!storage.menu.broadcastIfStill())storage.menu.broadcast();});
@@ -1693,10 +1701,16 @@ public final class StockPlayInventoryOwner {
         // and the physical writes. No external effects (drops, clone, equipment) are staged.
         Stack[] draft; Stack draftCursor;
         boolean accepts(PlayContainerPackets.Header h) {
-            if(h.rawInput()!=h.input().ordinal()||h.container()!=id||h.state()!=menu.state()||h.slot()<0||h.slot()>=menuSize())return false;
+            if(h.rawInput()!=h.input().ordinal()||h.container()!=id||h.state()!=menu.state()||h.slot()>=menuSize())return false;
+            if(h.input()==PlayContainerPackets.Input.QUICK_CRAFT){
+                int b=h.button(),phase=b&3;
+                return b>=0&&b<=10&&phase!=3&&(phase==1?h.slot()>=0:h.slot()==InventoryMenu.OUTSIDE);
+            }
+            if(h.slot()<0)return false;
             return switch(h.input()){
-                case PICKUP,QUICK_MOVE -> h.button()==0||h.button()==1;
-                case SWAP -> h.button()>=0&&h.button()<9;
+                case PICKUP,QUICK_MOVE,PICKUP_ALL -> h.button()==0||h.button()==1;
+                case SWAP -> h.button()>=0&&h.button()<9||h.button()==40;
+                case CLONE -> h.button()==2;
                 default -> false;
             };
         }
@@ -1704,10 +1718,10 @@ public final class StockPlayInventoryOwner {
                 throws ProtocolException {
             var top=(LocalStockMenu)contents;
             if(!accepts(h)||!ready()||spectator()){withOutput(send,menu::cancelledClick);return;}
-            var scratch=new Stack[menuSize()];
+            var scratch=new Stack[menuSize()+1];
             for(int i=0;i<scratch.length;i++)scratch[i]=slot(i);
             // All admitted actions address only visible slots. Queue outgoing deltas until commit.
-            var packets=new ArrayList<byte[]>();Stack carried;
+            var packets=new ArrayList<byte[]>();Stack carried;Stack oldOffhand=scratch[menuSize()];
             boolean ok=false;
             draft=scratch;draftCursor=cursor;
             try{
@@ -1720,10 +1734,15 @@ public final class StockPlayInventoryOwner {
             if(!ok){withOutput(send,menu::cancelledClick);return;}
             for(int i=start();i<scratch.length;i++)if(!Objects.equals(slot(i),scratch[i]))setSlot(i,scratch[i]);
             cursor=carried;
+            if(!Objects.equals(oldOffhand,scratch[menuSize()])){
+                StockPlayInventoryOwner.this.menu.equipmentSent(45,scratch[menuSize()]);
+                packets.add(calcite.wire.PlayStockInventoryReturns.equipment(40,scratch[menuSize()]));
+            }
             // A correctly predicted edit can suppress every slot packet. Still advance the
             // revision to reject a repeated click on the old screen rather than withdrawing twice.
             if(menu.state()==h.state())withOutput(packets::add,menu::sendAll);
             packets.forEach(send);
+            top.clicked(java.util.Arrays.asList(scratch).subList(0,menuSize()),cursor,h);
         }
         boolean live(){return contents.sameOwner()&&valid.getAsBoolean();}
         @FunctionalInterface interface Operation { void run()throws ProtocolException; }
@@ -1795,6 +1814,12 @@ public final class StockPlayInventoryOwner {
         }
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h){
+            if(contents instanceof LocalStockMenu&&h.input()==PlayContainerPackets.Input.CLONE){
+                var here=slot(h.slot());
+                if(infiniteMaterials()&&carried()==null&&mayPickup(h.slot())&&here!=null)
+                    setCarried(withCount(here,itemMaximum(here)));
+                return InventoryMenu.ActionOutcome.DONE;
+            }
             if(h.input()==PlayContainerPackets.Input.QUICK_MOVE)
                 return ContainerShiftTransfer.execute(this,start(),h.slot(),h.button());
             if(h.input()==PlayContainerPackets.Input.SWAP) {

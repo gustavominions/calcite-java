@@ -787,6 +787,7 @@ final class LiveResidentMobs {
         if(slime!=null&&birth==null)birth=ResidentBodyRandom.fromSeed(name.value(),savedAmbientSeeds.apply(id).orElseThrow());
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color,birth);
         mob.slime=slime;
+        if(slime!=null&&!mob.noAi())slime.ai=new StockSlimeAi(birth.constructorYaw());
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
@@ -1063,7 +1064,8 @@ final class LiveResidentMobs {
             // If the known dry body becomes unsupported, hand its last authoritative record
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
-                    ||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.isolatedSavedSlime(m.box()))){
+                    ||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.isolatedSavedSlime(m.box())
+                    ||m.slime.ai!=null&&(mobs.size()!=1||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
             m.beforeSunWear=null;
@@ -1119,6 +1121,18 @@ final class LiveResidentMobs {
             }
             if(despawn(m,difficulty)){
                 remove(m);dirty.add(from);continue;
+            }
+            if(m.slime!=null&&m.slime.ai!=null){
+                var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
+                        m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner);
+                if(turn==null){owner.returnSavedSlime(from,m.save());remove(m);continue;}
+                if(turn.jump()!=null)ambientSounds.accept(turn.jump());
+                m.noAction++;m.yaw=turn.yaw();m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
+                m.ground=turn.ground();m.fallDistance=turn.fall();
+                if(turn.step()!=null)ambientSounds.accept(turn.step());
+                var squash=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
+                if(squash!=null)ambientSounds.accept(squash);
+                m.endTurn();m.age++;dirty.add(from);continue;
             }
             // Body.update_fluids is a base-turn observation, not a test of the endpoint.
             boolean blazeWet=m.blaze!=null&&world.residentInWater(m.box());

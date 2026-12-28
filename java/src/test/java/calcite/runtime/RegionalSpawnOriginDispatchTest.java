@@ -122,12 +122,59 @@ public final class RegionalSpawnOriginDispatchTest {
         }
         return total+" mobs "+HexFormat.of().formatHex(sha.digest());
     }
+    private static String orderedAdmission(TicketedStockLevel level,RegionLayout.Snapshot layout,StockSpawnSettings settings,
+            ExecutorService pool,boolean planned)throws Exception{
+        var world=new Terrain(level);var ids=new AtomicInteger();var dirty=new HashSet<ChunkPos>();
+        var mobs=new LiveResidentMobs(world,ids::incrementAndGet,()->new UUID(42,ids.get()),dirty);
+        var spawn=new LiveNaturalSpawning(world,mobs,settings);
+        var jobs=new AtomicInteger();var threads=ConcurrentHashMap.<Long>newKeySet();var overlap=new CyclicBarrier(2);
+        var overlapFailure=new java.util.concurrent.atomic.AtomicReference<Exception>();
+        if(planned)spawn.publishRegionCut(layout,0,work->pool.execute(()->{
+            threads.add(Thread.currentThread().threadId());
+            if(jobs.incrementAndGet()<=2)
+                try{overlap.await(10,TimeUnit.SECONDS);}catch(Exception fail){overlapFailure.compareAndSet(null,fail);}
+            work.run();
+        }));
+        for(int i=0;i<2;i++){
+            var p=new Vec3(CENTERS.get(i).x()*16+65,-60,0);var zero=new Vec3(0,0,0);
+            mobs.follow(new UUID(9001,i),900+i,new Snapshot(new Physics(p,zero,false,false,false,false,null,false),
+                    new Angles(0,0),Profile.SURVIVAL,p,p,zero,0,0,0,false,0,true,false));
+        }
+        var candidates=new ArrayList<ChunkPos>();
+        for(var center:CENTERS)for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)candidates.add(new ChunkPos(center.x()+x,z));
+        var ticking=Set.copyOf(candidates);var sha=MessageDigest.getInstance("SHA-256");
+        var random=new WorldgenRandom.Legacy(132545);
+        var events=new AtomicInteger();
+        spawn.gate(event->{
+            events.incrementAndGet();
+            sha.update((event.entity()+":"+event.uuid()+":"+event.position()+":"+event.yaw()+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return event.entity()%3!=0;
+        });
+        for(int i=1;i<=24;i++){
+            spawn.tickCandidates(578,candidates,ticking,i*400,1,
+                    at->sha.update(("activate:"+at+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII)),
+                    ignored->0,random);
+            sha.update(random.snapshot().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        if(events.get()==0||dirty.isEmpty())throw new AssertionError("no real mutable admission");
+        if(planned&&(jobs.get()<2||threads.size()!=2||overlapFailure.get()!=null))throw new AssertionError("no simultaneous proposals");
+        for(var at:dirty.stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList())
+            for(var row:mobs.save(at))sha.update(NbtCodec.writeNamed(new Named("",canonical(row))));
+        return events.get()+" events "+HexFormat.of().formatHex(sha.digest());
+    }
     public static void main(String[] args)throws Exception{
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");if(bundle==null){calcite.test.StandaloneSkip.missing("stock server bundle");return;}
         var settings=StockSpawnSettings.load(Path.of(bundle));
         try(var level=TicketedStockReadinessTest.level();var workers=Executors.newFixedThreadPool(2)){
             var layout=open(level);var serial=scenario(level,layout,settings,workers,false,false);var planned=scenario(level,layout,settings,workers,true,false);
             eq(serial,planned);eq(serial,"317 mobs 49d5d13867b8ae02169e510b46a46e7719e73d1dbec16442b67314c334f9254e");System.out.println("64 paired regional cuts with independent workers and owner mob admission: "+planned);
+            if(Runtime.getRuntime().availableProcessors()>=2){
+                var directAdmission=orderedAdmission(level,layout,settings,workers,false);
+                var proposedAdmission=orderedAdmission(level,layout,settings,workers,true);
+                eq(directAdmission,proposedAdmission);
+                eq(directAdmission,"31 events 30f8079321c83c69c46d523339fceceb8b14e6a3b43640cdb628215db15fa878");
+                System.out.println("ok: ordered production spawn candidate stage and live activation "+proposedAdmission);
+            }
             var directDraws=scenario(level,layout,settings,workers,false,true);var plannedDraws=scenario(level,layout,settings,workers,true,true);
             eq(directDraws,plannedDraws);eq(directDraws,"229 mobs 452f266423244dfd84cbfc42e41adebb95fc0400b0b6716f47e77fe4d6937123");System.out.println("64 paired cuts with native entity seeds, stride IDs and rejected constructors: "+plannedDraws);
         }
