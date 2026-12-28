@@ -53,6 +53,56 @@ public final class ResidentGroundNavigationTest {
             eq(physics.groundNavigationTarget(new BlockPos(8,Integer.MAX_VALUE,8)),null,"unbounded height refused");
         }
     }
+    /** Actual saved Anvil holders: native getChunkNow is distinct from
+     * peek_chunk and does not admit a missing target. */
+    private static void physicalCacheOwner()throws Exception{
+        var root=Files.createTempDirectory("stock-navigation-now");
+        var east=new ChunkPos(1,0);var first=new BlockPos(8,64,8);var second=new BlockPos(24,64,8);
+        try{
+            SavedWorldStartTest.setUp(root);StockLocalBlockCommandOwnerTest.seed(root);
+            var settings=StockLocalBlockCommandOwnerTest.settings(root);var ticks=SavedChunkTicks.stockOwner();
+            byte[] beforeA,beforeB;
+            try(var save=SavedWorldStart.open(root)){
+                var storage=save.openStockChunkStorage("minecraft:overworld",settings,ticks,FreshStockLighting::project);
+                beforeA=storage.load(COL).orElseThrow().document().bytes();
+                beforeB=storage.load(east).orElseThrow().document().bytes();
+                var workers=new StockPregenTasksTest.Queued();
+                try(var level=new TicketedStockLevel(2,2,storage,p->{throw new AssertionError("navigation generated terrain");},
+                        workers,true,ticks,()->0L,new SavedChunkFeed.Dimension(-64,24,true))){
+                    check(level.holdPregen(COL),"real first hold");level.settleBetweenTicks();
+                    check(level.startWork(COL,true),"first saved work");workers.runAll();level.startWork(COL,false);
+                    var live=new LiveItemPhysics(level,SHAPES,-64,320);
+                    level.clearResidentReadSlots();
+                    check(live.groundNavigationTarget(first)!=null,"first held target unavailable");
+                    eq(level.residentReadSlots(),List.of(COL.pack()),"native getChunkNow held miss");
+                    eq(live.groundNavigationTarget(second),null,"absent target admitted");
+                    eq(level.residentReadSlots(),List.of(COL.pack()),"getChunkNow absent did not insert");
+                    check(!level.fullDemand().contains(east),"navigation acquired missing target");
+                    level.peekDifficultyFull(east); // actual FULL(false) owner remembers none
+                    eq(level.residentReadSlots(),List.of(east.pack(),COL.pack()),"native separate no-load none");
+                    check(level.holdPregen(east),"real second hold");level.settleBetweenTicks();
+                    check(level.startWork(east,true),"second saved work");workers.runAll();level.startWork(east,false);
+                    check(level.fullResident(east),"second real body not ready");
+                    eq(live.groundNavigationTarget(second),null,"remembered none escaped into current path target");
+                    eq(level.residentReadSlots(),List.of(east.pack(),COL.pack()),"cached none was promoted");
+                    var actualLoad=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+                    actualLoad.load(second);check(level.acceptResidentReads(actualLoad),"actual held load receipt refused");
+                    eq(level.residentReadSlots(),List.of(east.pack(),east.pack(),COL.pack()),"new held load replaced native newest slot");
+                    check(live.groundNavigationTarget(second)!=null,"new real held cache not visible to path");
+                    check(level.unholdPregen(east),"second hold release");level.settleBetweenTicks();
+                    check(level.fullDemand().contains(east),"actual held load did not retain UNKNOWN");
+                    level.ageTickets(true);level.ageTickets(true);level.settleBetweenTicks();
+                    eq(live.groundNavigationTarget(second),null,"stale retired holder visible to navigation");
+                    check(!level.fullDemand().contains(east),"getChunkNow revived expired request");
+                }
+            }
+            try(var save=SavedWorldStart.open(root)){
+                var storage=save.openStockChunkStorage("minecraft:overworld",settings,ticks,FreshStockLighting::project);
+                check(Arrays.equals(beforeA,storage.load(COL).orElseThrow().document().bytes())&&
+                        Arrays.equals(beforeB,storage.load(east).orElseThrow().document().bytes()),"native navigation cache changed physical terrain");
+            }
+        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
     // Probe receipts delegate every terrain read to real held stock shapes
     // and blocks. The test never supplies path results, positions, or grounding.
     private static final class Terrain implements LiveItemEntities.World,ExperienceOrb.World {
@@ -128,12 +178,12 @@ public final class ResidentGroundNavigationTest {
         try(var in=Objects.requireNonNull(ResidentGroundNavigationTest.class.getResourceAsStream("resident-ground-navigation-0a957126.tsv"));
             var reader=new BufferedReader(new InputStreamReader(in,StandardCharsets.US_ASCII))){rows=reader.lines().toList();}
         eq(rows.size(),90,"reference rows");
-        if(args.length==0)surfaces(rows);
+        if(args.length==0){surfaces(rows);physicalCacheOwner();}
         var root=Files.createTempDirectory("resident-ground-navigation");
         try{
             boolean old=args.length>0;
             for(int s=0;s<(old?1:4);s++)goal(root.resolve("case-"+s),rows,s,old);
         }finally{try(var all=Files.walk(root)){for(var p:all.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("ResidentGroundNavigationTest: 30 native surface projections, 60 actual ordinary goal calls/search gates, four physical reopens");
+        System.out.println("ResidentGroundNavigationTest: 30 native surface projections, 60 actual ordinary goal calls/search gates, four physical reopens and two exact saved FULL getChunkNow/cache receipts");
     }
 }

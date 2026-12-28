@@ -96,6 +96,13 @@ final class LiveSavedJukeboxes {
         if(song.finished(elapsed))return ClockAction.STOP;
         return elapsed%20==0?ClockAction.NOTE:ClockAction.ADVANCE;
     }
+    /** Private metadata phase proof, with the same already checked native
+     * row owner and expected non-audio control/visual effect. */
+    int managedEffect(BlockPos pos,CompoundTag row)throws IOException{
+        var owner=checked(pos);if(owner==null||!owner.row.equals(row))throw new IOException("managed jukebox owner not admitted");
+        if(owner.coldExpired||!(row.children().get("ticks_since_song_started") instanceof LongTag ticks))return 0;
+        return switch(action(owner.song,ticks.value())){case STOP->1;case NOTE->2;default->0;};
+    }
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         if(!JUKEBOX.equals(row.children().get("id")))return false;
         var pos=position(row);

@@ -780,6 +780,8 @@ public final class ResidentDeathLifecycleTest {
             fields.put("PlayerScores",new ListTag(10,rows));fields.put("DisplaySlots",new CompoundTag(Map.of("sidebar",new StringTag("show"))));
             fields.put("Teams",new ListTag(10,List.of(team)));target.checkpoint(raw,new CompoundTag(fields));
             var board=StockScoreboardCommands.open(save);
+            long uuidStamp=board.stockUuidStamp();int corpseNames=board.stockUuidNames(CORPSE);
+            equal(corpseNames>1,true);
             var notices=new ArrayList<byte[]>();
             var ids=new AtomicInteger();var active=new LiveItemEntities(new Air(),disk,ids::incrementAndGet,()->new UUID(8,ids.get()));
             active.bindResidentTeams(target);active.bindStockMobTeamConversions(board,notices::addAll);
@@ -787,6 +789,7 @@ public final class ResidentDeathLifecycleTest {
             // Ordinary chunk withdrawal is not entityRemoved, including a dead
             // but retained body. The same real physical rows re-admit.
             active.unload(COLUMN);equal(notices.size(),0);equal(target.data().children().get("PlayerScores"),new ListTag(10,rows));
+            equal(board.stockUuidStamp(),uuidStamp);
             active.activate(COLUMN);active.tick(List.of(COLUMN),1,2);active.flush(2,()->{});
             equal(active.mobViews().size(),0);equal(active.views().size(),1);equal(active.views().getFirst().uuid(),retained);
             var expected=List.of(
@@ -798,6 +801,8 @@ public final class ResidentDeathLifecycleTest {
             for(int i=0;i<expected.size();i++)equal(java.util.Arrays.equals(notices.get(i),expected.get(i)),true);
             equal(board.hasStockDestroyedHolder(CORPSE),false);equal(board.hasStockDestroyedHolder(expiring),false);
             equal(board.hasStockDestroyedHolder(teamOnly),false);equal(board.hasStockDestroyedHolder(retained),true);
+            equal(board.stockUuidStamp(),uuidStamp+3);equal(board.stockUuidNames(CORPSE),corpseNames-1);
+            equal(board.stockUuidNames(expiring),0);equal(board.stockUuidNames(teamOnly),0);
             committed=target.data();
             var survivors=((ListTag)committed.children().get("PlayerScores")).elements();
             equal(survivors.size(),3);

@@ -2046,7 +2046,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // GroundPathNavigation.createPath first asks getChunkNow at min_y.
         // Do not request/drain a missing holder, or scan unbounded coordinates.
         var col=new ChunkPos(at.x()>>4,at.z()>>4);
-        if(!stockGroundNavigation()||!level.fullResident(col)||at.y()<minY-1||at.y()>maxY)return null;
+        if(!stockGroundNavigation()||at.y()<minY-1||at.y()>maxY||!level.navigationChunkNow(col))return null;
         try{
             var body=level.editable(col).orElse(null);if(body==null)return null;
             var world=body.world();

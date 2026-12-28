@@ -131,6 +131,19 @@ final class StockTeamBoard {
     // Forking a board revokes both stages' ownership before either edits.
     private final Set<String> ownedMembers=new HashSet<>();
     private ObjectiveSuggestionNames order;
+    record UuidMemberChange(String name,StockScoreboardUuidIndex.Change change){}
+    // Only UUID membership changes need a scoreboard come/leave receipt.
+    // Non-UUID bulk/member metadata paths allocate no per-member receipt.
+    private final ArrayList<UuidMemberChange> uuidMemberChanges=new ArrayList<>();
+    private void noteUuidMember(String name,boolean joined){
+        var id=StockScoreboardUuidIndex.parse(name);
+        if(id!=null)uuidMemberChanges.add(new UuidMemberChange(name,new StockScoreboardUuidIndex.Change(id,joined)));
+    }
+    List<UuidMemberChange> takeUuidMemberChanges(){
+        if(uuidMemberChanges.isEmpty())return List.of();
+        var out=List.copyOf(uuidMemberChanges);uuidMemberChanges.clear();return out;
+    }
+    Set<String> memberNames(){return java.util.Collections.unmodifiableSet(teamOf.keySet());}
 
     private StockTeamBoard(){teams=new LinkedHashMap<>();teamOf=new HashMap<>();order=ObjectiveSuggestionNames.fromTeams(List.of());}
     StockTeamBoard(StockTeamBoard old){
@@ -225,7 +238,7 @@ final class StockTeamBoard {
         ownedMembers.remove(name);
         if(gone!=null&&!gone.members.inserted.isEmpty()){
             mutateTeamOf();
-            for(String member:gone.members.inserted)teamOf.remove(member,name);
+            for(String member:gone.members.inserted)if(teamOf.remove(member,name))noteUuidMember(member,false);
         }
         order=order.removed(name);
     }
@@ -252,11 +265,11 @@ final class StockTeamBoard {
         String previous=teamOf.get(member);
         if(previous!=null&&!previous.equals(name))throw new IllegalStateException("member's previous team not removed");
         editMembers(name).addMember(member);
-        if(previous==null){mutateTeamOf();teamOf.put(member,name);}
+        if(previous==null){mutateTeamOf();teamOf.put(member,name);noteUuidMember(member,true);}
     }
     void removeMember(String name,String member){
         editMembers(name).removeMember(member);
-        if(name.equals(teamOf.get(member))){mutateTeamOf();teamOf.remove(member,name);}
+        if(name.equals(teamOf.get(member))){mutateTeamOf();teamOf.remove(member,name);noteUuidMember(member,false);}
     }
     Tag packed(){
         if(teams.isEmpty())return null;

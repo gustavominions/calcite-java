@@ -38,6 +38,11 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();if(!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads())
             residentReads.peekFull(at.pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
     }
+    boolean navigationChunkNow(ChunkPos at){
+        check();if(closing)return false;
+        if(!residentReadWhole||!chunks.permitsOrdinaryResidentReads())return chunks.readyOrder(at)!=0;
+        return residentReads.chunkNow(at.pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
+    }
     boolean dryFlatAround(ChunkPos at){check();return residentReadWhole&&!closing&&chunks.dryFlatAround(at);}
     private long nativeFlatSlimeReceipts;
     long nativeFlatSlimeReceipts(){check();return nativeFlatSlimeReceipts;}

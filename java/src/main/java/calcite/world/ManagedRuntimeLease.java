@@ -148,7 +148,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 boolean comparator=kind.value().equals("minecraft:comparator")&&row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))&&
                         row.children().get("OutputSignal") instanceof IntTag signal&&signal.value()>=0&&signal.value()<=15;
                 boolean detector=kind.value().equals("minecraft:daylight_detector")&&row.children().keySet().equals(Set.of("id","x","y","z"));
-                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row)&&!ManagedHopperContainer.canonical(row))throw new IOException("adopted managed terrain requires canonical supported stock sidecars only");
+                if(!comparator&&!detector&&!ManagedHeatStation.canonicalStation(row)&&!ManagedHopperContainer.canonical(row)&&!ManagedJukeboxRow.canonical(row))throw new IOException("adopted managed terrain requires canonical supported stock sidecars only");
             }
         }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
@@ -499,6 +499,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     }
     public synchronized void completedAdoptedHopper(calcite.game.BlockPos pos,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed hopper row owner absent");timedTerrain.completedHopper(pos);
+    }
+    public synchronized void beginAdoptedJukebox(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed jukebox outside actual local turn");timedTerrain.beginJukebox(pos,source,terrain);
+    }
+    public synchronized void completedAdoptedJukebox(calcite.game.BlockPos pos,long time)throws IOException{
+        active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed jukebox row owner absent");timedTerrain.completedJukebox(pos);
     }
     public synchronized void beginAdoptedStation(calcite.game.BlockPos pos,CompoundTag source,Set<ChunkPos> terrain,long time)throws IOException{
         active();if(timedTerrain==null||time!=residentTick)throw new IOException("managed station row outside actual local turn");

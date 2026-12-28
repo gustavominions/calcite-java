@@ -258,10 +258,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
 
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
+    private sealed interface PendingPublication permits GeneratedPending,SavedPending{}
     private record GeneratedPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
-                               List<StockWorldGeneration.LateDecoration> late){}
+                               List<StockWorldGeneration.LateDecoration> late) implements PendingPublication{}
+    private record SavedPending(SavedRead.Finish finish,Map<ChunkPos,FreshStockDecoration.Column> columns,
+                                StockWorkReceipt.JobKind kind) implements PendingPublication{
+        SavedPending{columns=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(columns));}
+    }
     private record HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,
-                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing,GeneratedPending publication){
+                            long revision,Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing,PendingPublication publication){
         HaloRead(ChunkDistanceManager.Demand demand,FreshStockLighting.Full body,long revision,
                  Map<ChunkPos,FreshStockLighting.Full> halo,Set<ChunkPos> missing){
             this(demand,body,revision,halo,missing,null);
@@ -511,6 +516,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private boolean stagedGeneratedPublication(){
         return completionAudit!=null&&(stockReadyTape.mode()==ReplayInputTape.Mode.RECORD||stockReadyTape.recordedStagedFull());
     }
+    private boolean stagedSavedPublication(){
+        return stagedGeneratedPublication()&&(stockReadyTape.mode()==ReplayInputTape.Mode.RECORD||stockReadyTape.recordedPreparedFull());
+    }
     private <T extends Future<?>> T ownJob(StockCompletionReceipt receipt,T future){
         return completionAudit==null?future:completionAudit.own(receipt,future);
     }
@@ -666,7 +674,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             // immutable stage; an early worker cannot write the world before its
             // actual completion is observed. Older tapes retain their original job.
             boolean stagedPublication=stagedGeneratedPublication();
-            var receipt=issueJob(stagedPublication?StockWorkReceipt.JobKind.FULL_STAGED:StockWorkReceipt.JobKind.FULL,position,demand);
+            boolean stagedSaved=stagedSavedPublication();
+            var receipt=issueJob(stagedSaved?StockWorkReceipt.JobKind.FULL_PREPARED:
+                    stagedPublication?StockWorkReceipt.JobKind.FULL_STAGED:StockWorkReceipt.JobKind.FULL,position,demand);
             boolean farm=stockReadyTape==null&&generationFarmOwner!=null&&generationFarmOwner.generationFarmEnabled();
             created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
@@ -674,14 +684,20 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 if(read instanceof SavedRead.Promote promoted){
                     created.generated=true;
+                    if(stagedSaved)return CompletableFuture.completedFuture(Optional.of(new HaloRead(demand,null,0,Map.of(),Set.of(),
+                            new SavedPending(promoted.finish(),promoted.held().columns(),StockWorkReceipt.JobKind.PUBLISH_PROMOTE))));
                     return CompletableFuture.completedFuture(prepareHalo(position,
                             promoted.finish().save(promoted.held().columns()),demand,created.permitted,created.permitted,mayAwaitHalo));
                 }
                 if(read instanceof SavedRead.Resume resume){
                     created.generated=true; // Calx generated() owns a generator-finished proto, not a loaded FULL.
                     var staged=decorations.advance(resume.cohort(),created.permitted);
-                    return LiveDecorationJobs.then(staged,columns->columns==null||!created.permitted.get()?Optional.empty():
-                            prepareHalo(position,resume.finish().save(columns),demand,created.permitted,created.permitted,mayAwaitHalo));
+                    return LiveDecorationJobs.then(staged,columns->{
+                        if(columns==null||!created.permitted.get())return Optional.empty();
+                        if(stagedSaved)return Optional.of(new HaloRead(demand,null,0,Map.of(),Set.of(),
+                                new SavedPending(resume.finish(),columns,StockWorkReceipt.JobKind.PUBLISH_RESUME)));
+                        return prepareHalo(position,resume.finish().save(columns),demand,created.permitted,created.permitted,mayAwaitHalo);
+                    });
                 }
                 var existing=((SavedRead.Loaded)read).body();
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,demand,created.permitted,created.permitted,mayAwaitHalo));
@@ -715,14 +731,28 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             try{
                 var read=current.job.get().orElse(null);
                 var full=read==null?null:read.body();
-                if(full==null)retire(position,current);
+                if(read!=null&&read.publication() instanceof SavedPending pending){
+                    if(!read.demand().equals(current.demand)||!pending.columns().containsKey(position)){
+                        current.failure=new IOException("saved promotion result differs from its ticket");
+                        current.permitted.set(false);throw current.failure;
+                    }
+                    if(!current.permitted.get()){retire(position,current);return startedHalo;}
+                    // Existing detached Finish retains its exact before-image,
+                    // permit, and neighborhood check. It is invoked only after
+                    // the actual preparation receipt, on a distinct real Future.
+                    boolean mayAwaitHalo=localPregen(position);
+                    var publishing=current;
+                    var receipt=issueJob(pending.kind(),position,demand);
+                    current.job=ownJob(receipt,decorations.submit(()->CompletableFuture.completedFuture(
+                            prepareHalo(position,pending.finish().save(pending.columns()),demand,
+                                    publishing.permitted,publishing.permitted,mayAwaitHalo))));
+                }else if(full==null)retire(position,current);
                 else if(!read.demand().equals(current.demand)||!full.packet().position().equals(position)
                         ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
-                }else if(read.publication()!=null){
+                }else if(read.publication() instanceof GeneratedPending pending){
                     if(!current.permitted.get()){retire(position,current);return startedHalo;}
-                    var pending=read.publication();
                     var generated=pending.full();
                     if(!pending.animals().isEmpty()){
                         var rows=generationFarmOwner.generateFarmRows(pending.animals());

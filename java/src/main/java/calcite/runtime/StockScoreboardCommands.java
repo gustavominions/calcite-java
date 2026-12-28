@@ -47,6 +47,20 @@ public final class StockScoreboardCommands {
     // Native holder membership persists in memory even when objective removal
     // leaves the holder without any score; it is not an extra saved-data field.
     private ObjectiveSuggestionNames holderNames,committedHolderNames;
+    private final StockScoreboardUuidIndex uuidHolders=new StockScoreboardUuidIndex();
+    private final ArrayList<StockScoreboardUuidIndex.Change> pendingUuidHolders=new ArrayList<>();
+    private void queueUuidHolder(String name,boolean entered,StockTeamBoard board){
+        if(board!=null&&board.membership(name)!=null)return;
+        var id=StockScoreboardUuidIndex.parse(name);
+        if(id!=null)pendingUuidHolders.add(new StockScoreboardUuidIndex.Change(id,entered));
+    }
+    private void commitUuidHolders(){
+        for(var change:pendingUuidHolders)uuidHolders.apply(change);
+        pendingUuidHolders.clear();
+    }
+    synchronized long stockUuidStamp(){return uuidHolders.stamp();}
+    synchronized int stockUuidNames(UUID id){return uuidHolders.count(id);}
+
     private record ScoreKey(String holder,String objective) {}
     private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
     // Native playerScores groups each holder's rows by objective. Keep the
@@ -80,6 +94,9 @@ public final class StockScoreboardCommands {
         try{teams=StockTeamBoard.load(other.get("Teams"));}
         catch(IllegalArgumentException unsupported){teams=null;}
         locatorColors=locatorColors(other.get("Teams"));
+        for(String holder:holderNames.names())queueUuidHolder(holder,true,null);
+        if(teams!=null)for(String member:teams.memberNames())if(!holderNames.contains(member))queueUuidHolder(member,true,null);
+        commitUuidHolders();
     }
     private void restore(CompoundTag data){
         objectives.clear();passiveObjectives.clear();eventObjectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
@@ -374,6 +391,7 @@ public final class StockScoreboardCommands {
             // A reset can remove a holder whose last objective was already
             // removed. No physical bytes change, but membership is committed.
             committedHolderNames=holderNames;
+            commitUuidHolders();
             return;
         }
         try{
@@ -384,11 +402,13 @@ public final class StockScoreboardCommands {
             restore(committed);
             suggestionNames=committedSuggestionNames;
             holderNames=committedHolderNames;
+            pendingUuidHolders.clear();
             throw failure;
         }
         durable=next;committed=next;
         committedSuggestionNames=suggestionNames;
         committedHolderNames=holderNames;
+        commitUuidHolders();
     }
     private void publish(Set<String> previous,PreparedCohortService.CommandAccess access)throws IOException {
         save();
@@ -506,7 +526,10 @@ public final class StockScoreboardCommands {
     }
 
     private void putScore(ScoreKey key,CompoundTag score){
-        if(!holderNames.contains(key.holder))holderNames=holderNames.added(key.holder);
+        if(!holderNames.contains(key.holder)){
+            queueUuidHolder(key.holder,true,teams);
+            holderNames=holderNames.added(key.holder);
+        }
         storeIndexedScore(key,score);
     }
     private void storeIndexedScore(ScoreKey key,CompoundTag score){
@@ -526,6 +549,7 @@ public final class StockScoreboardCommands {
         restore(committed);
         suggestionNames=committedSuggestionNames;
         holderNames=committedHolderNames;
+        pendingUuidHolders.clear();
     }
     private static int operated(String op,int a,int b){
         return switch(op){case "=","><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
@@ -936,6 +960,7 @@ public final class StockScoreboardCommands {
      * scan or UUID string parsing of unrelated names. Empty retained holder
      * membership counts even after the last objective was removed. */
     synchronized boolean hasStockDestroyedHolder(UUID id){
+        if(!uuidHolders.has(id))return false;
         String name=id.toString();
         return holderNames.contains(name)||teams!=null&&teams.membership(name)!=null;
     }
@@ -981,7 +1006,12 @@ public final class StockScoreboardCommands {
             next.removeMember(team.name(),name);
             packets.add(teamPacket(team.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(name))));
         }
-        if(hadScores)holderNames=holderNames.removed(name);
+        if(hadScores){
+            holderNames=holderNames.removed(name);
+            // Native parent team was removed before its score membership is
+            // retired. The staged team owner has already settled that order.
+            queueUuidHolder(name,false,next);
+        }
         commitTeams(next,packets,ignored->{});
         return List.copyOf(packets);
     }
@@ -993,6 +1023,12 @@ public final class StockScoreboardCommands {
         Tag packed=next.packed();
         var colors=locatorColors(packed);
         if(packed==null)other.remove("Teams");else other.put("Teams",packed);
+        // Native team join leaves the old team first, even a same-team
+        // rejoin. A holder with a score stays counted through both steps.
+        var teamChanges=new ArrayList<StockScoreboardUuidIndex.Change>();
+        for(var change:next.takeUuidMemberChanges())if(!committedHolderNames.contains(change.name()))
+            teamChanges.add(change.change());
+        if(!teamChanges.isEmpty())pendingUuidHolders.addAll(0,teamChanges);
         save(); // if refused, restore() reinstalls the prior raw saved data
         teams=next;
         locatorColors=colors;
@@ -1347,7 +1383,7 @@ public final class StockScoreboardCommands {
                         if(keys!=null)for(var key:List.copyOf(keys)){if(removeScore(key))count++;}
                     }else if(removeScore(new ScoreKey(h,name)))count++;
                     if(holderNames.contains(h)&&(name==null||!scoresByHolder.containsKey(h))){
-                        holderNames=holderNames.removed(h);membershipChanged=true;
+                        holderNames=holderNames.removed(h);queueUuidHolder(h,false,teams);membershipChanged=true;
                     }
                 }
                 // save() also commits a membership-only removal without

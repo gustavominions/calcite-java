@@ -91,6 +91,18 @@ final class NativeResidentChunkReads {
         clean(current);
         read(key,current.applyAsLong(key),false);
     }
+    /** Native getChunkNow is neither a loading read nor a FULL(false)
+     * miss: an absent chunk inserts nothing, a remembered-none remains
+     * none, and a newly held body is remembered without UNKNOWN. */
+    boolean chunkNow(long key,LongUnaryOperator current){
+        clean(current);
+        int slot=slot(key);
+        if(slot>=0)return stamps[slot]!=0;
+        long stamp=current.applyAsLong(key);
+        if(stamp==0)return false;
+        read(key,stamp,false);
+        return true;
+    }
     boolean accept(Plan plan,LongUnaryOperator current){
         var byKey=plan.qualify(current);
         if(byKey==null)return false;

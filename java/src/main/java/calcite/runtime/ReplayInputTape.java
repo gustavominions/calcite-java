@@ -82,7 +82,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
-    private boolean closed,startupListWritten,playAdmissionWritten,recordedTransient,recordedStagedFull;
+    private boolean closed,startupListWritten,playAdmissionWritten,recordedTransient,recordedStagedFull,recordedPreparedFull;
     private final java.util.Map<String,Long> levelSeeds=new java.util.LinkedHashMap<>();
     private int consumedLevelSeeds;
     private String replayMotd="Calcite Java";
@@ -211,6 +211,7 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     boolean recordedTransient(){return recordedTransient;}
     boolean recordedStagedFull(){return recordedStagedFull;}
+    boolean recordedPreparedFull(){return recordedPreparedFull;}
     boolean stockTransient(long connection,java.util.UUID player,byte[] body,boolean accepted)throws IOException{
         owner();if(!stockViewAudit)throw new IllegalStateException("stock transient owner not bound");
         if(mode==Mode.RECORD){
@@ -240,8 +241,11 @@ public final class ReplayInputTape implements AutoCloseable {
         for(var record:read.records()){
             if(record.tag()==StockPlayReceipt.TAG&&StockPlayReceipt.decode(record.body()).kind()==StockPlayReceipt.Kind.TRANSIENT)
                 tape.recordedTransient=true;
-            if(record.tag()==StockCompletionReceipt.TAG&&StockCompletionReceipt.decode(record.body()).kind()==StockWorkReceipt.JobKind.FULL_STAGED)
-                tape.recordedStagedFull=true;
+            if(record.tag()==StockCompletionReceipt.TAG){
+                var kind=StockCompletionReceipt.decode(record.body()).kind();
+                if(kind==StockWorkReceipt.JobKind.FULL_PREPARED)tape.recordedPreparedFull=true;
+                if(kind==StockWorkReceipt.JobKind.FULL_STAGED||kind==StockWorkReceipt.JobKind.FULL_PREPARED)tape.recordedStagedFull=true;
+            }
         }
         tape.levelSeeds.putAll(seeds);
         if(!tape.inputs.isEmpty()&&tape.inputs.peek().tag()==JAVA_SERVER_LIST){

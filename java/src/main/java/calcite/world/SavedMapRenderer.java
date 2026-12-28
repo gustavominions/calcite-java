@@ -358,34 +358,21 @@ public final class SavedMapRenderer {
                 return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0,index,false);
         }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
     }
-    /** Precompute the exact native rounded line once per picture. */
-    private record SliceLine(Line line,long steps,long width,int scale){
-        SliceLine(Line line,int scale){this(line,Math.max(line.blocks()-1,1),(line.blocks()-1)/scale+1,scale);}
-        Column at(long pixel){
-            long i=pixel*scale;
-            return new Column((int)(line.x1+Math.floorDiv(2*((long)line.x2-line.x1)*i+steps,2*steps)),
-                    (int)(line.z1+Math.floorDiv(2*((long)line.z2-line.z1)*i+steps,2*steps)));
-        }
-    }
-    private record StripRun(ChunkPos chunk,int from,int to){}
-    private static final class LineRuns {
-        private final SliceLine line;
-        private int from;
-        LineRuns(SliceLine line){this.line=line;}
-        boolean remains(){return from<line.width;}
-        StripRun next(){
-            var chunk=line.at(from).chunk();int to=from+1;
-            while(to<line.width&&line.at(to).chunk().equals(chunk))to++;
-            var run=new StripRun(chunk,from,to);from=to;return run;
-        }
+    private static Set<ChunkPos> regionPositions(List<Region> regions){
+        var present=new HashSet<ChunkPos>();
+        for(var region:regions)present.add(new ChunkPos(region.x,region.z));
+        return present;
     }
     @FunctionalInterface private interface SliceRun {boolean visit(long from,long to,SliceTile tile);}
     private static void sliceRuns(Path folder,String dimension,List<Region> regions,Line line,int scale,RenderBlockFilter filter,SliceRun run)throws IOException {
-        var runs=new LineRuns(new SliceLine(line,scale));
+        var sampled=new SliceSampling(line,scale);
         try(var reader=new SliceReader(folder,dimension,regions,filter)){
-            while(runs.remains()){
-                var next=runs.next();
-                if(!run.visit(next.from,next.to,reader.read(next.chunk)))return;
+            for(var group:sampled.present(regionPositions(regions))){
+                var runs=sampled.chunks(group.from(),group.to());
+                while(runs.hasNext()){
+                    var next=runs.next();
+                    if(!run.visit(next.from(),next.to(),reader.read(next.chunk())))return;
+                }
             }
         }
     }
@@ -431,19 +418,12 @@ public final class SavedMapRenderer {
         var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);
         int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData(),counts=new int[3];
         HeightRange[] first=new HeightRange[1];
-        var sampled=new SliceLine(line,scale);var runs=new LineRuns(sampled);
-        var present=new HashSet<ChunkPos>();for(var region:regions)present.add(new ChunkPos(region.x,region.z));
+        var sampled=new SliceSampling(line,scale);
         try(var pool=workers>1?java.util.concurrent.Executors.newFixedThreadPool(workers):null){
-            StripRun pending=runs.remains()?runs.next():null;
-            while(pending!=null){
-                var region=new ChunkPos(pending.chunk.regionX(),pending.chunk.regionZ());
-                var group=new ArrayList<StripRun>();group.add(pending);pending=null;
-                while(runs.remains()){
-                    var next=runs.next();
-                    if(next.chunk.regionX()!=region.x()||next.chunk.regionZ()!=region.z()){pending=next;break;}
-                    group.add(next);
-                }
-                if(!present.contains(region))continue;
+            for(var range:sampled.present(regionPositions(regions))){
+                var region=range.region();
+                var group=new ArrayList<SliceSampling.Run>();
+                sampled.chunks(range.from(),range.to()).forEachRemaining(group::add);
                 SavedMapRegionReader opened;
                 try{opened=SavedMapRegionReader.open(folder,region.x(),region.z());}
                 catch(java.nio.file.NoSuchFileException vanished){continue;}
@@ -480,16 +460,16 @@ public final class SavedMapRenderer {
         counts[0]+=result.drawn;counts[1]+=result.unreadable;counts[2]+=result.newer;
         if(first[0]==null&&result.heights!=null)first[0]=result.heights;
     }
-    private static StripResult drawStrip(SavedMapRegionReader disk,String dimension,View view,Cut cut,SliceLine line,
-                                         RenderBlockFilter filter,StripRun request,int[] pixels,int w,int h){
-        var tile=readSliceTile(disk,request.chunk,dimension,filter,false,false);
+    private static StripResult drawStrip(SavedMapRegionReader disk,String dimension,View view,Cut cut,SliceSampling line,
+                                         RenderBlockFilter filter,SliceSampling.Run request,int[] pixels,int w,int h){
+        var tile=readSliceTile(disk,request.chunk(),dimension,filter,false,false);
         if(tile.cells==null)return new StripResult(0,tile.unreadable,tile.newer,null);
         var actual=tile.cells.heights();
         if(!cut.heights.meets(actual))return new StripResult(0,0,0,actual);
         try{
             // Each strip is exclusively owned, so no shared color array
             // allocation or per-pixel synchronization is required.
-            for(int px=request.from;px<request.to;px++){
+            for(int px=request.from();px<request.to();px++){
                 var col=line.at(px);int x=col.x&15,z=col.z&15;
                 for(int up=0;up<h;up++){
                     int y=(int)((long)cut.heights.low+(long)up*line.scale);
@@ -504,7 +484,7 @@ public final class SavedMapRenderer {
             return new StripResult(1,0,0,actual);
         }catch(RuntimeException invalid){
             // Isolated failure clears exactly this strip, never another job.
-            for(int row=0;row<h;row++)Arrays.fill(pixels,row*w+request.from,row*w+request.to,0);
+            for(int row=0;row<h;row++)Arrays.fill(pixels,row*w+request.from(),row*w+request.to(),0);
             return new StripResult(0,1,0,actual);
         }
     }

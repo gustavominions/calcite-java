@@ -72,9 +72,11 @@ public final class StockGeneratorRenderer {
         if(cut!=null){
             if(view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
             fits(cut.width(scale),cut.height(scale));
-            var positions=new LinkedHashSet<ChunkPos>();
-            for(long i=0;i<cut.width(scale);i++){
-                positions.add(cut.line().at(i*scale).chunk());count(positions.size());
+            var positions=new ArrayList<ChunkPos>();
+            var sampled=new SliceSampling(cut.line(),scale);
+            var runs=sampled.chunks(0,sampled.width);
+            while(runs.hasNext()){
+                positions.add(runs.next().chunk());count(positions.size());
             }
             return List.copyOf(positions);
         }
