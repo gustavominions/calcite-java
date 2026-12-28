@@ -1326,6 +1326,33 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedAnvilRealm.load(generator,base,settings,stockClockStart(),stockWeatherStart(),stockGameRules());
     }
 
+    private ManagedRuntimeLease managedRuntime;
+    public synchronized boolean ownsManagedRuntime(ManagedRuntimeLease candidate){
+        active();return candidate!=null&&candidate==managedRuntime;
+    }
+    /** Explicit private local managed runtime; not a public realm or player
+     * registry entry. Only an existing checked End descriptor with its own
+     * exact named journal and one bounded FULL demand is admitted. */
+    public synchronized ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
+            Path assets,ChunkPos center,Path journal)throws IOException {
+        active();requireKnownSave();
+        if(managedRuntime!=null||managedProviderQueue!=null||lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()
+                ||!playerSessions.isEmpty()||stockClockSave!=null||rescue!=null||firstLevel!=null
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+            throw new IOException("private managed runtime requires an idle exclusive stock save");
+        if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
+                ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
+            throw new IOException("private managed runtime currently requires exact stock End generator");
+        var prepared=prepareManagedRealm(owner,dimension,request,SurfaceAssets.open(assets.resolve("surface.json.gz")),
+                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+        if(flag(prepared.generation().settings().children().get("generate_structures"),true))
+            throw new IOException("private managed runtime requires structure-free owner");
+        var folder=directory(dimensionPath(dimension),true);
+        managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
+                SavedChunkTicks.stockOwner(),()->{synchronized(SavedWorldStart.this){managedRuntime=null;}});
+        return managedRuntime;
+    }
+
     /** Existing exact managed realm, cold sidecar-free level-34 pre-generation and resume.
      * Only a stock End generation owner is admitted; its native initial mobs step is disabled. */
     public synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
@@ -1335,6 +1362,7 @@ public final class SavedWorldStart implements AutoCloseable {
     synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
             CompoundTag request,ChunkPos center,Path assets,boolean finish,ManagedRealmPartialChunks.JournalCut witness)throws IOException{
         active();requireKnownSave();
+        ManagedRuntimeLease.requireAbsent(root,dimension);
         if(stockClockSave!=null)throw new IOException("managed partial chunks require a new cold stock owner");
         if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
                 ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
@@ -1368,6 +1396,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(realms.stream().anyMatch(r->r.name().equals(dimension)))
             throw new IOException("managed world collides with a published dimension");
         ManagedRealmRollback.requireNoPending(root,dimension);
+        ManagedRuntimeLease.requireAbsent(root,dimension);
         var folder=directory(dimensionPath(dimension),true);
         ManagedAnvilRealm.verify(root,folder,request);
         if(journal==null)return ManagedRealmSnapshot.write(root,folder,dimension,request);
@@ -3206,6 +3235,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
+                if(managedRuntime!=null)throw new IOException("root level metadata cannot change during separate managed runtime journal");
                 if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
                 if(!ownedClocks.equals(clocks.overrides().keySet()))
@@ -5571,6 +5601,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     private void active(){if(closed||!lock.isValid())throw new IllegalStateException("saved world lease is closed");}
     @Override public synchronized void close()throws IOException {
+        if(managedRuntime!=null)throw new IOException("private managed runtime must drain and close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();
             var firstFailure=drainFirstLevel();

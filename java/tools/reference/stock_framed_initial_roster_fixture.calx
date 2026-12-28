@@ -1,0 +1,31 @@
+// Actual native level_slots recipients before any inventory map tick.
+// The already connected player may start dead; a prepared/disconnected
+// or other-level player never receives a frame packet.
+pub fn main(){
+    var fields=JavaHashMap<String,Tag>();fields.insert(String("id"),Tag.Str(String("minecraft:filled_map")))
+    var components=JavaHashMap<String,Tag>();components.insert(String("minecraft:map_id"),Tag.Int(7))
+    fields.insert(String("components"),Tag.Compound(components))
+    let stack=Tag.Compound(fields)
+    var d=initial()
+    var slots=List<Slot>();var order=List<usize>()
+    for i in 0usize..4{slots.push(Slot{});order.push(i)}
+    slots[0].dead=true;slots[0].kind=1
+    slots[2].active=false;slots[2].kind=3
+    slots[3].realm=1
+    let frame=some((101,(4,64,4),90))
+    for t in 0usize..5{
+        if t==1{slots[1].kind=1}
+        if t==2{slots[2].active=true}
+        if t==3{slots[0].active=false}
+        if t==4{slots[0].active=true;slots[0].dead=false;slots[0].serial+=1;_=order.remove(0);order.push(0)}
+        let all=roster(slots,order)
+        var settled=false
+        for i in order{
+            if not slots[i].active or slots[i].realm!=0{continue}
+            let p=carrier(slots[i],i)
+            settled=d.tick_carried_by(p.copy(),stack,7,all,i64.wrap(t*10),frame,settled)
+            let sent=wire(d.update_for(p.entity,p.serial))
+            println("frame {t} {i} {p.serial} {sent}")
+        }
+    }
+}

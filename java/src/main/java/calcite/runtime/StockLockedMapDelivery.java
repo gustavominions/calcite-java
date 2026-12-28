@@ -115,8 +115,15 @@ final class StockLockedMapDelivery {
         return open(inventory,inPlay,pose,null);
     }
     Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose,StockDryMapRaster.Read dry){
+        return open(inventory,inPlay,pose,dry,inPlay);
+    }
+    // Native level_slots includes connected dead recipients, while
+    // Carriers contains only players in play and not removed.
+    Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose,
+                 StockDryMapRaster.Read dry,BooleanSupplier frameAudience){
         check();
-        var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose),dry);
+        var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose),dry,
+                Objects.requireNonNull(frameAudience));
         carriers.add(carrier);return carrier;
     }
 
@@ -588,14 +595,18 @@ final class StockLockedMapDelivery {
         var current=new ArrayList<FrameCarrier>();
         var all=new IdentityHashMap<Carrier,FrameCarrier>();
         for(var c:carriers){
-            if(c.inventory==null||!c.inPlay.getAsBoolean())continue;
+            if(c.inventory==null)continue;
+            boolean inPlay=c.inPlay.getAsBoolean(),audience=c.frameAudience.getAsBoolean();
+            if(!inPlay&&!audience)continue;
             var at=c.pose();
             if(at==null)continue;
-            var found=new FrameCarrier(c,at,c.has(row.item(),row.id()));
-            all.put(c,found);
-            // Only already registered real packet sinks may receive a frame
-            // payload; a connection's ordinary first inventory tick records it.
-            if(at.dimension().equals(dimension)&&c.publisher!=null)current.add(found);
+            var found=new FrameCarrier(c,at,c.hasStack(row.item(),row.id()));
+            if(inPlay)all.put(c,found);
+            // A dead connected recipient is not in Carriers, but native
+            // level_slots still ticks the frame by that player's own life.
+            // Only a session-bound or actual ordinary-tick packet sink
+            // can receive; mere guard observation never joins the roster.
+            if(audience&&at.dimension().equals(dimension)&&c.publisher!=null)current.add(found);
         }
         if(current.isEmpty())return;
         var held=get(row,current.getFirst().carrier());
@@ -776,12 +787,12 @@ final class StockLockedMapDelivery {
             // Native getHoldingPlayer then removes even an absent own icon
             // when the recipient doesn't hold a matching ordinary map.
             if(!recipient.hasMap())remove(recipient.pose().name());
-            boolean still=!recipient.pose().hidden();
+            boolean still=!recipient.pose().hidden()&&all.containsKey(carrier);
             // The native settled fast path is valid only when the preceding
             // frame recipient saw no departed or hidden holder.
             if(!settled)for(int i=0;i<holders.size();i++){
                 var h=holders.get(i);
-                var other=all.get(h.player);
+                var other=h.player==carrier?recipient:all.get(h.player);
                 if(other==null){forget(i);remove(h.name);still=false;continue;}
                 if(other.pose().hidden()){
                     still=false;
@@ -825,15 +836,20 @@ final class StockLockedMapDelivery {
         private Supplier<Pose> position;
         private Predicate<List<byte[]>> publisher;
         private StockDryMapRaster.Read dry;
-        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position,StockDryMapRaster.Read dry){
-            this.inventory=inventory;this.inPlay=inPlay;this.position=position;this.dry=dry;
+        private BooleanSupplier frameAudience;
+        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position,StockDryMapRaster.Read dry,
+                        BooleanSupplier frameAudience){
+            this.inventory=inventory;this.inPlay=inPlay;this.position=position;this.dry=dry;this.frameAudience=frameAudience;
         }
         private Pose pose(){
             if(position==null)return null;
             return validPose(position.get());
         }
         private boolean has(int item,int id){
-            if(inventory==null||!inPlay.getAsBoolean())return false;
+            return inventory!=null&&inPlay.getAsBoolean()&&hasStack(item,id);
+        }
+        // Native own Carrier fallback does not use the roster filter.
+        private boolean hasStack(int item,int id){
             var inv=inventory.inventory();
             for(int i=0;i<PlayerInventory.SLOTS;i++){
                 var row=map(inv.slot(i,0));if(row!=null&&row.item()==item&&row.id()==id)return true;
@@ -842,6 +858,14 @@ final class StockLockedMapDelivery {
                 var row=map(inv.worn(eq));if(row!=null&&row.item()==item&&row.id()==id)return true;
             }
             return false;
+        }
+        // The authenticated prepared Play session may have an actual
+        // same-level frame turn before its first ordinary inventory tick.
+        // Acquisition of this sink alone does not tick or admit a map,
+        // and frameAudience still guards every individual callback.
+        void bindFramePublisher(Predicate<List<byte[]>> output){
+            check();if(inventory==null||publisher!=null)throw new IllegalStateException("map frame sink already bound or closed");
+            publisher=Objects.requireNonNull(output);
         }
         /** One ordinary inventory tick and its own successful packet publications. */
         void tick(Predicate<List<byte[]>> output)throws IOException{
@@ -878,6 +902,6 @@ final class StockLockedMapDelivery {
                 if(h!=null&&!held.send(h,output))return;
             }
         }
-        @Override public void close(){check();carriers.remove(this);inventory=null;inPlay=null;position=null;publisher=null;dry=null;}
+        @Override public void close(){check();carriers.remove(this);inventory=null;inPlay=null;position=null;publisher=null;dry=null;frameAudience=null;}
     }
 }

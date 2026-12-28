@@ -667,6 +667,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
             java.util.function.Supplier<StockLockedMapDelivery.Pose> pose,StockDryMapRaster.Read dry){
         return delivery().open(inventory,active,pose,dry);
     }
+    StockLockedMapDelivery.Carrier carrier(StockPlayInventoryOwner inventory,java.util.function.BooleanSupplier active,
+            java.util.function.Supplier<StockLockedMapDelivery.Pose> pose,StockDryMapRaster.Read dry,
+            java.util.function.BooleanSupplier frameAudience){
+        return delivery().open(inventory,active,pose,dry,frameAudience);
+    }
     /** Physical player lifetime observation only, not map recipient registration. */
     StockLockedMapDelivery.FrameDrawGuard observeFrameDraw(StockPlayInventoryOwner inventory,
             java.util.function.BooleanSupplier active,java.util.function.Supplier<StockLockedMapDelivery.Pose> pose){

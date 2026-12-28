@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: bash reproduce-framed-map-roster.sh <pinned source checkout> <calx executable> [multi]
+# usage: bash reproduce-framed-map-roster.sh <pinned source checkout> <calx executable> [multi|dead|initial]
 # Compile only the actual native roster/holding/dirtiness methods.
 set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2")
@@ -41,9 +41,16 @@ extract '/^    pub fn fresh(/,/^    }$/p; /^    pub fn tick_carried_by(/,/^    }
 echo '}'
 extract '/^fn blank(/,/^}$/p; /^fn frame_key(/,/^}$/p; /^fn same_decoration(/,/^}$/p; /^fn item_of(/,/^}$/p; /^fn java_cast(/,/^}$/p; /^fn inside_map(/,/^}$/p; /^fn clamp_coordinate(/,/^}$/p'
 echo "const MAP_PACKET:i32=$packet"
+case "${3:-single}" in
+    dead) echo "const DEAD_RECIPIENTS:bool=true";;
+    single) echo "const DEAD_RECIPIENTS:bool=false";;
+esac
 if [[ "${3:-single}" == multi ]]; then
     sed '/^fn initial()/,$d' "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
     cat "$repo/java/tools/reference/stock_framed_multi_roster_fixture.calx"
+elif [[ "${3:-single}" == initial ]]; then
+    sed -e '/^pub fn main()/,$d' -e '/^const COUNT:/d' -e '/^const TURN_COUNT:/d' "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
+    cat "$repo/java/tools/reference/stock_framed_initial_roster_fixture.calx"
 else
     cat "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
 fi

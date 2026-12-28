@@ -32,7 +32,14 @@ public final class LocalPluginPackWorkerTest {
             try{receipt.commit();throw new AssertionError("changed staged original accepted");}
             catch(IOException expected){check(expected.getMessage().contains("changed"),expected.toString());}
             check(pack.currentOffer().orElseThrow().hash().equals(a.sha1()),"stale worker retired old offer");
-            check(pack.prepareRemovalAsync().get(5,TimeUnit.SECONDS).commit(),"failed worker left pending lease");
+            var folder=root.resolve("control-staged");
+            try{pack.prepareReplacementAsync(folder,a.sha1(),LocalPluginPack.Source.FOLDER).get(5,TimeUnit.SECONDS);throw new AssertionError("wrong folder digest accepted");}
+            catch(ExecutionException expected){check(expected.getCause().getMessage().contains("SHA-1"),expected.toString());}
+            check(pack.currentOffer().orElseThrow().hash().equals(a.sha1()),"failed folder build retired old offer");
+            var built=pack.prepareReplacementAsync(folder,b.sha1(),LocalPluginPack.Source.FOLDER).get(5,TimeUnit.SECONDS);
+            Files.writeString(folder.resolve("pack.mcmeta"),"changed after worker made the exact private ZIP");
+            check(built.commit()&&pack.currentOffer().orElseThrow().hash().equals(b.sha1()),"folder worker receipt depends on original mutable source");
+            check(pack.prepareRemovalAsync().get(5,TimeUnit.SECONDS).commit(),"generated worker left pending lease");
         }
     }
     public static void main(String[] args)throws Exception{
@@ -41,13 +48,14 @@ public final class LocalPluginPackWorkerTest {
         try{
             stagedRefusal(tmp);
             var old=artifact(tmp,"live-old");var next=artifact(tmp,"live-new");byte[] oldBytes=Files.readAllBytes(old.archive()),nextBytes=Files.readAllBytes(next.archive());
+            Path entries=tmp.resolve("live-new.nbt");Files.write(entries,NbtCodec.writeNetwork(new NbtCodec.CompoundTag(Map.of("pack.mcmeta",new NbtCodec.ByteArrayTag(Files.readAllBytes(tmp.resolve("live-new/pack.mcmeta")))))));
             var world=tmp.resolve("world");StockWorldInitializer.createFlat(world,assets,31);var cache=Files.createDirectory(tmp.resolve("private-temp"));
             int port;try(var reserve=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"))){port=reserve.getLocalPort();}
             var command=new ArrayList<String>();command.add(Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString());
             command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());command.add("-Djava.io.tmpdir="+cache);
             String cp=String.join(File.pathSeparator,Arrays.stream(System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator))).map(x->Path.of(x).toAbsolutePath().toString()).toList());
             Collections.addAll(command,"-cp",cp,"calcite.ServerMain","--play-supervised","--world",world.toString(),"--assets",assets.toString(),"--host","127.0.0.1","--port",Integer.toString(port),
-                    "--local-plugin-pack",old.archive().toString(),"--local-plugin-pack-sha1",old.sha1(),"--next-local-plugin-pack",next.archive().toString(),"--next-local-plugin-pack-sha1",next.sha1());
+                    "--local-plugin-pack",old.archive().toString(),"--local-plugin-pack-sha1",old.sha1(),"--next-local-plugin-pack-entries",entries.toString(),"--next-local-plugin-pack-sha1",next.sha1());
             Path log=tmp.resolve("server.log");holder=new ProcessBuilder(command).directory(tmp.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(60);boolean before=false;
             while(holder.isAlive()&&System.nanoTime()<deadline){try{var got=get(port,old.sha1());if(got.code==200){check(Arrays.equals(got.data,oldBytes),"wrong initial immutable copy");before=true;break;}}catch(IOException startup){}Thread.sleep(25);}
@@ -60,13 +68,13 @@ public final class LocalPluginPackWorkerTest {
             var published=get(port,next.sha1());check(published.code==200&&Arrays.equals(published.data,nextBytes),"wrong published copy");
             check(get(port,old.sha1()).code==404,"old copy still publicly reachable");
             // The native worker owns a complete local copy, not the caller's mutable source.
-            Files.write(next.archive(),new byte[]{9,8,7},StandardOpenOption.APPEND);
+            Files.write(entries,new byte[]{9,8,7},StandardOpenOption.APPEND);
             var got=get(port,next.sha1());check(got.code==200&&Arrays.equals(got.data,nextBytes)&&got.header.contains("plugin-assets.zip"),"active pack depends on changed original source");
             holder.getOutputStream().write("stop\n".getBytes(StandardCharsets.US_ASCII));holder.getOutputStream().flush();
             check(holder.waitFor(25,TimeUnit.SECONDS)&&holder.exitValue()==0,"worker owner did not stop cleanly "+Files.readString(log));
-            try(var files=Files.list(cache)){check(files.noneMatch(p->p.getFileName().toString().startsWith("calcite-pack-owner-")),"private worker copy survived owner shutdown");}
+            try(var files=Files.list(cache)){check(files.noneMatch(p->p.getFileName().toString().startsWith("calcite-pack-owner-")||p.getFileName().toString().startsWith("calcite-pack-build-")),"private worker copy survived owner shutdown");}
             try(var reopened=SavedWorldStart.open(world)){check(reopened.metadata().time()>0,"ordinary cold world save");}
-            System.out.println("ok: real local pinned pack worker, stale original refused, empty-roster holder commit, source mutation cannot change copy, retired HTTP hash and private cache cleaned");
+            System.out.println("ok: real local pinned ZIP/folder/entries worker, stale original/wrong digest refused, supervised entries empty-roster commit, source mutation cannot change copy, retired HTTP hash and private cache cleaned");
         }finally{if(holder!=null&&holder.isAlive()){holder.destroy();holder.waitFor(40,TimeUnit.SECONDS);}try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

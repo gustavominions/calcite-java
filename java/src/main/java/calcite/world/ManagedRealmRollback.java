@@ -30,6 +30,7 @@ public final class ManagedRealmRollback {
         ManagedRealmSnapshot.absent(pending(root,name));
     }
     static void noManagedJournal(Path root,String name)throws IOException{
+        ManagedRuntimeLease.requireAbsent(root,name);
         // A level-34 intent may refer to an external journal that cannot be
         // safely retired by this unjournaled operation. Even a nonjournaled
         // stage receipt cannot be made stale by a world directory replacement.

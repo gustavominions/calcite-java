@@ -140,6 +140,7 @@ public final class ManagedRealmPartialChunks {
         if(colon<=0)throw new IOException("managed realm requires namespace");
         ManagedAnvilRealm.checkIdentity(name.substring(0,colon),name);
         ManagedRealmRollback.requireNoPending(root,name);
+        ManagedRuntimeLease.requireAbsent(root,name);
         Path folder=root.resolve("dimensions/"+name.replace(':','/'));
         for(Path at=folder;!at.equals(root);at=at.getParent())
             if(!Files.isDirectory(at,NOFOLLOW_LINKS))throw new IOException("managed realm path not real");

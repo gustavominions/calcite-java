@@ -1,0 +1,39 @@
+package calcite.runtime;
+
+import calcite.wire.NbtCodec.*;
+import calcite.world.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+/** Explicit local, bounded actual MultiDimension PREGEN lifecycle. No
+ * listener, client, plugin command, guest or remote capability. */
+public final class ManagedLocalRuntime {
+    private ManagedLocalRuntime(){}
+    public static int cli(String[] args){
+        if(args.length!=10){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR");return 2;}
+        try{
+            String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
+            var request=new CompoundTag(Map.of("dimension_type",new StringTag(args[3]),"generator",new StringTag(args[4]),"seed",new LongTag(Long.parseLong(args[5]))));
+            Path assets=Path.of(args[6]),root=Path.of(args[1]),journal=Path.of(args[9]);var center=new ChunkPos(Integer.parseInt(args[7]),Integer.parseInt(args[8]));
+            try(var save=SavedWorldStart.open(root);
+                var lease=save.openManagedRuntime(name.substring(0,colon),name,request,assets,center,journal)){
+                var generator=save.stockGeneration("minecraft:overworld",SurfaceAssets.open(assets.resolve("surface.json.gz")),
+                        CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+                var spec=new TicketedStockWorld.Spec(generator,SavedChunkTicks.stockOwner(),unused->TicketedStockWorld.MultiDimension.headlessHooks(),
+                        2,2,1,1,()->false,time->{});
+                try(var world=new TicketedStockWorld.MultiDimension(save,List.of(spec));
+                    var managed=world.openManaged(lease)){
+                    long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                    while(!managed.ready()){
+                        if(System.nanoTime()-deadline>=0)throw new IOException("private managed FULL demand timed out");
+                        world.tick();Thread.sleep(2);
+                    }
+                    System.out.println("Private managed FULL ready: "+name+" "+center+" seed "+managed.seed());
+                }
+            }
+            return 0;
+        }catch(InterruptedException stop){Thread.currentThread().interrupt();return 1;}
+        catch(IOException|RuntimeException failure){System.err.println("Managed runtime refused: "+failure);return 1;}
+    }
+}

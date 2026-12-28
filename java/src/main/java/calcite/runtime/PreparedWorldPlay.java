@@ -1024,6 +1024,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if (localPresence != null) localPresence.arm(source, joined, anchor);
             if(ticketLevel==null)session.stampSelectorEntry();
             if(scoreboardJoin!=null)session.withScoreboardJoin(scoreboardJoin.snapshot());
+            if(ticketLevel!=null&&stockInventory!=null)registerMapCarrier();
             return session;
         } catch (IOException | RuntimeException e) {
             if (session == null) chunks.close(); else session.close();
@@ -1267,6 +1268,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
     };
 
+    private void registerMapCarrier()throws IOException{
+        if(mapCarrier!=null)throw new IllegalStateException("map carrier life is already registered");
+        mapHiddenEquipment=StockLockedMapDelivery.hiddenEquipment(ticketRegistries);
+        mapCarrier=world.stockMapScaling().carrier(stockInventory,
+                ()->!stopped&&play.hasActivePreparedPlay()&&!deathSettled&&vitals.health()>0,
+                this::stockMapPose,stockMapTerrain,()->!stopped&&play.hasActivePreparedPlay());
+        mapCarrier.bindFramePublisher(play::emitPreparedPeer);
+    }
+
     /** Drive at the caller's recorded owner time in milliseconds. */
     private StockLockedMapDelivery.Pose stockMapPose(){
         if(mapHiddenEquipment==null||entry==null||stockInventory==null)return null;
@@ -1371,11 +1381,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         if(stockInventory!=null&&ticketWorld!=null&&entry!=null&&vitals!=null&&play.hasActivePreparedPlay()&&!deathSettled&&vitals.health()>0){
             try{
-                if(mapCarrier==null){
-                    mapHiddenEquipment=StockLockedMapDelivery.hiddenEquipment(ticketRegistries);
-                    mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0,
-                            this::stockMapPose,stockMapTerrain);
-                }
+                if(mapCarrier==null)registerMapCarrier();
                 mapCarrier.tick(play::emitPreparedPeer);
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
         }
@@ -2042,6 +2048,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(blazeFireballTracker!=null)blazeFireballTracker.reset();
         if(residentMobTracker!=null)residentMobTracker.reset();
         if(mapCarrier!=null){mapCarrier.close();mapCarrier=null;}
+        if(stockInventory!=null)registerMapCarrier();
         experiencePickupDelay=0;playerTicks=0;lastLevelUp=0;
         publishedRealmChange(from);
     }

@@ -186,12 +186,16 @@ public final class ReleasePlan {
 
     /** Actual ServerMain local diagnostic entry; no download or state mutation. */
     public static int run(String[] args){
-        if(args.length!=2&&args.length!=4||args.length==4&&!args[2].equals("--settings")){
-            System.err.println("Usage: --release-plan LOCAL_MANIFEST [--settings LOCAL_CALCITE_PROPERTIES]");return 2;
+        var options=new HashMap<String,String>();
+        if(args.length>=2&&args.length%2==0)for(int i=2;i<args.length;i+=2){
+            if(!Set.of("--settings","--artifact","--sha256sums").contains(args[i])||options.putIfAbsent(args[i],args[i+1])!=null){options.clear();break;}
+        }
+        if(args.length<2||args.length%2!=0||options.size()!=(args.length-2)/2||options.containsKey("--artifact")!=options.containsKey("--sha256sums")){
+            System.err.println("Usage: --release-plan LOCAL_MANIFEST [--settings LOCAL_CALCITE_PROPERTIES] [--artifact LOCAL_JAR --sha256sums LOCAL_SHA256SUMS]");return 2;
         }
         try{
-            Path manifestPath=Path.of(args[1]),settingsPath=args.length==4?Path.of(args[3]):Path.of("calcite.properties");
-            var properties=args.length==2&&Files.notExists(settingsPath,NOFOLLOW_LINKS)
+            Path manifestPath=Path.of(args[1]),settingsPath=Path.of(options.getOrDefault("--settings","calcite.properties"));
+            var properties=!options.containsKey("--settings")&&Files.notExists(settingsPath,NOFOLLOW_LINKS)
                     ?new OrderedProperties():OrderedProperties.decode(local(settingsPath)).properties();
             String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(local(manifestPath))).toString();
             var manifest=parse(text).orElseThrow(()->new IOException("invalid local release manifest"));
@@ -207,6 +211,12 @@ public final class ReleasePlan {
             out.put("candidate",plan.update()==null?null:row(plan.update()));
             out.put("upgrades",plan.upgrades().stream().map(ReleasePlan::row).toList());
             out.put("channel_builds",plan.candidates().stream().map(ReleasePlan::row).toList());
+            if(options.containsKey("--artifact")){
+                String sums=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(local(Path.of(options.get("--sha256sums"))))).toString();
+                var checked=LocalReleaseArtifact.verify(Path.of(options.get("--artifact")),sums,plan);
+                out.put("artifact",Map.of("filename",checked.filename(),"sha256",checked.sha256(),"bytes",new JsonReader.NumberToken(Long.toString(checked.bytes())),
+                        "tag",checked.tag(),"commit",checked.commit(),"local_checksum_verified",true,"signature_verified",false,"installed",false));
+            }
             System.out.println(ProgressJson.encode(out,false));return 0;
         }catch(IOException|IllegalArgumentException invalid){
             System.err.println("Local release plan refused: "+invalid.getMessage());return 1;

@@ -99,12 +99,13 @@ final class LocalServerHolder {
          * is involved; a restart is accepted later on the actual owner boundary. */
         void openConsole(InputStream input,boolean canRestart){openConsole(input,canRestart,false,false);}
         void openConsole(InputStream input,boolean canRestart,boolean canRefresh){openConsole(input,canRestart,canRefresh,false);}
-        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){
+        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){openConsole(input,canRestart,canRefresh,canReload,null);}
+        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,java.util.function.Consumer<String> releaseChannel){
             if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
             Objects.requireNonNull(input);
-            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload));
+            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel));
         }
-        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){
+        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,java.util.function.Consumer<String> releaseChannel){
             byte[] line=new byte[64];
             int length=0;
             boolean over=false;
@@ -131,7 +132,10 @@ final class LocalServerHolder {
                             }else if(command.equals("refresh-registry")){
                                 if(canRefresh&&!stopped.get())consoleRegistryRefresh.set(true);
                                 else System.err.println("Local stock registry refresh is unavailable on this server.");
-                            }else if(!command.isEmpty())System.err.println(canReload?"Only stop, restart and reload-plugin are supported by the local holder console.":canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
+                            }else if(releaseChannel!=null&&!stopped.get()&&Set.of("update channel","update channel release","update channel nightly").contains(command)){
+                                releaseChannel.accept(command);
+                            }else if(command.startsWith("update channel"))System.err.println("Local update channel expects release, nightly or no argument; no update is run.");
+                            else if(!command.isEmpty())System.err.println(canReload?"Only stop, restart and reload-plugin are supported by the local holder console.":canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
                         }
                         length=0;over=false;
                     }else if(length<line.length)line[length++]=(byte)b;

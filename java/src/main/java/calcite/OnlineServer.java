@@ -71,7 +71,8 @@ final class OnlineServer {
           [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
           [--chat-keys PEM_FILE]
           [--local-plugin-pack ZIP --local-plugin-pack-sha1 SHA1]
-          [--next-local-plugin-pack ZIP --next-local-plugin-pack-sha1 SHA1 | --remove-local-plugin-pack]
+          [--next-local-plugin-pack ZIP | --next-local-plugin-pack-folder DIR | --next-local-plugin-pack-entries NBT]
+          [--next-local-plugin-pack-sha1 SHA1 | --remove-local-plugin-pack]
             (explicit local holder only; stdin refresh-registry; same pinned registries)
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
@@ -86,6 +87,7 @@ final class OnlineServer {
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts.
         --local-network-sleep: explicit IPv4 loopback gate retains port, answers status and wakes on a modern login handshake.
+        Local supervised loopback console: update channel [release|nightly]; changes only local release selection.
         calcite.properties deep-sleep=true enables the same supported supervised stock loopback gate; deep-sleep-after-seconds defaults to 60.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
@@ -111,12 +113,13 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds,boolean localNetworkSleep) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,calcite.wire.LocalPluginPack.Source nextPluginPackSource,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds,boolean localNetworkSleep) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
         String localPluginPackSha1 = null,holdFailedFunction=null,nextPluginPackSha1=null;
         Path nextPluginPack=null;
+        var nextPluginPackSource=calcite.wire.LocalPluginPack.Source.ZIP;
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
@@ -145,7 +148,12 @@ final class OnlineServer {
                 case "--chat-keys" -> chatKeys = Path.of(value);
                 case "--local-plugin-pack" -> localPluginPack = Path.of(value);
                 case "--local-plugin-pack-sha1" -> localPluginPackSha1 = value;
-                case "--next-local-plugin-pack" -> nextPluginPack=Path.of(value);
+                case "--next-local-plugin-pack", "--next-local-plugin-pack-folder", "--next-local-plugin-pack-entries" -> {
+                    if(nextPluginPack!=null)throw new IllegalArgumentException("choose one local pack replacement source");
+                    nextPluginPack=Path.of(value);
+                    nextPluginPackSource=switch(key){case "--next-local-plugin-pack-folder"->calcite.wire.LocalPluginPack.Source.FOLDER;
+                        case "--next-local-plugin-pack-entries"->calcite.wire.LocalPluginPack.Source.ENTRIES;default->calcite.wire.LocalPluginPack.Source.ZIP;};
+                }
                 case "--next-local-plugin-pack-sha1" -> nextPluginPackSha1=value;
                 case "--rescue-journal" -> rescueJournal = Path.of(value);
                 case "--rescue-journal-max-mb" -> rescueMiB = Long.parseLong(value);
@@ -228,7 +236,7 @@ final class OnlineServer {
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds,localNetworkSleep);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSource,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds,localNetworkSleep);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -259,13 +267,16 @@ final class OnlineServer {
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
-        try {
+        try (var releaseChannel=holder!=null&&options.recordReplay==null&&Set.of("127.0.0.1","::1").contains(options.host)
+                    &&options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties
+                    ?new calcite.world.ReleaseChannelOwner(Path.of("calcite.properties")):null) {
             if(holder==null&&(options.nextPluginPack!=null||options.removePluginPack))
                 throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){
                 if(options.localHangSeconds>0)holder.enableHangGuard();
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
-                        localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options));
+                        localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options),
+                        releaseChannel==null?null:releaseChannel::submit);
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -464,7 +475,7 @@ final class OnlineServer {
                     listener.withLocalTransportGate(holder::verifyNetworkGate);
                 }
                 if(localPack!=null)localPack.bind(listener);
-                var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacementAsync(opts.nextPluginPack,opts.nextPluginPackSha1):
+                var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacementAsync(opts.nextPluginPack,opts.nextPluginPackSha1,opts.nextPluginPackSource):
                         opts.removePluginPack?localPack.prepareRemovalAsync():null;
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 boolean localRefresh=holder!=null&&(localRegistryRefresh(opts)||replacement!=null);

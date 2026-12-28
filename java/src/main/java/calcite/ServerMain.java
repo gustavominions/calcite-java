@@ -40,6 +40,7 @@ public final class ServerMain {
         Cold managed logical deletion: --delete-managed-world or --resume-managed-world-delete WORLD OWNER:PATH TYPE GENERATOR SEED
              Append -journaled and X Z JOURNAL_DIR for an exact managed journal owner.
         Cold managed-world rollback (unjournaled): --rollback-managed-world or --resume-managed-world-rollback WORLD OWNER:PATH TYPE GENERATOR SEED SNAPSHOT_UUID
+        Private local managed runtime: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR
         Cold managed-world creation: --create-managed-world WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED ASSETS
         Cold managed-world snapshot: --snapshot-managed-world[-journaled] WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED [X Z JOURNAL_DIR]
         Journaled managed chunk: --stage-managed-chunk-journaled or --finish-managed-chunk-journaled WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR
@@ -203,6 +204,7 @@ public final class ServerMain {
         if(args.length>0&&calcite.world.ManagedRealmLifecycle.accepts(args[0]))return calcite.world.ManagedRealmLifecycle.cli(args);
         if(args.length>0&&(args[0].equals("--rollback-managed-world")||args[0].equals("--resume-managed-world-rollback")))
             return calcite.world.ManagedRealmRollback.cli(args);
+        if(args.length>0&&args[0].equals("--run-managed-world"))return calcite.runtime.ManagedLocalRuntime.cli(args);
         if(args.length>0&&args[0].equals("--create-managed-world"))return calcite.world.ManagedRealmCreation.cli(args);
         if(args.length>0&&(args[0].equals("--snapshot-managed-world")||args[0].equals("--snapshot-managed-world-journaled")))return calcite.world.ManagedRealmSnapshot.run(args);
         if(args.length>0&&(args[0].equals("--stage-managed-chunk")||args[0].equals("--finish-managed-chunk")

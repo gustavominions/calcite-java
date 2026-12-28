@@ -273,13 +273,17 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private TicketedStockWorld(SavedWorldStart world,Spec spec,Timeline timeline,boolean standalone) throws IOException {
+        this(world,spec,timeline,standalone,null);
+    }
+    private TicketedStockWorld(SavedWorldStart world,Spec spec,Timeline timeline,boolean standalone,
+            calcite.world.ManagedRuntimeLease managed)throws IOException{
         this.spec = Objects.requireNonNull(spec);
         this.timeline=timeline;
-        this.border=world.liveBorder(spec.dimension());
+        this.border=managed==null?world.liveBorder(spec.dimension()):managed.border();
         if(!standalone&&!spec.dimension().equals("minecraft:overworld"))
             throw new IOException("use MultiDimension or openDimension for another dimension");
         var clock = timeline.start;
-        var storage = world.openStockChunkStorage(spec.dimension(), spec.settings(), spec.ticks(), FreshStockLighting::project);
+        var storage = managed==null?world.openStockChunkStorage(spec.dimension(), spec.settings(), spec.ticks(), FreshStockLighting::project):managed;
         var threadFactory=Thread.ofPlatform().name("calcite-stock-worker-",0).factory();
         workers=Executors.newFixedThreadPool(spec.workers(),task->{
             var thread=threadFactory.newThread(()->{try{task.run();}finally{liveWorkers.decrementAndGet();}});
@@ -291,7 +295,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             hooks = Objects.requireNonNull(spec.hooks().open(this));
             simulation = new TicketedStockSimulation(level, clock.metadata(), clock.clocks().global(),
                     hooks,()->timeline.gameTime);
-            world.bindStockBootstrap(spec.dimension(),spec.generation(),storage,spec.ticks(),spec.sky(),()->timeline.gameTime);
+            if(managed==null)world.bindStockBootstrap(spec.dimension(),spec.generation(),storage,spec.ticks(),spec.sky(),()->timeline.gameTime);
         } catch (IOException | RuntimeException failure) {
             workers.shutdown();
             throw failure;
@@ -700,11 +704,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private final Timeline timeline;
         private final Map<String,TicketedStockWorld> dimensions=new LinkedHashMap<>();
         private final List<TicketedStockWorld> shutdownOwners;
+        private final SavedWorldStart save;
+        private final Map<String,ManagedHeadless> managed=new LinkedHashMap<>();
+        private volatile List<TicketedStockWorld> managedShutdownOwners=List.of();
         private java.util.function.BiConsumer<String,calcite.game.BlockPos> playerPushUp=(dimension,pos)->{};
         private boolean closed;
 
         public MultiDimension(SavedWorldStart save,List<Spec> specs)throws IOException {
-            Objects.requireNonNull(save);Objects.requireNonNull(specs);
+            this.save=Objects.requireNonNull(save);Objects.requireNonNull(specs);
             var ordered=new ArrayList<>(specs);
             ordered.sort(java.util.Comparator.comparingInt(s->switch(s.dimension()){
                 case "minecraft:overworld" -> 0;
@@ -727,6 +734,61 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.level.bindPregenRoster(this::emptyPregenRoster);
         }
 
+        /** No player or guest-facing world accessor. The caller already holds
+         * the verified private save/journal lease; only its fixed PREGEN demand
+         * enters the real ticket and worker owner. */
+        public final class ManagedHeadless implements AutoCloseable{
+            private final calcite.world.ManagedRuntimeLease lease;
+            private final TicketedStockWorld world;
+            private boolean ended;
+            private ManagedHeadless(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld world){this.lease=lease;this.world=world;}
+            public boolean ready(){check();if(ended)throw new IllegalStateException("managed dimension retired");return world.level.available(lease.center());}
+            public long seed(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.generator().seed();}
+            @Override public void close()throws IOException{
+                // MultiDimension.close revokes the public owner first; this
+                // exact internal teardown still owns the generation worker.
+                if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign managed dimension owner");
+                if(ended)return;ended=true;
+                try(lease){
+                    try{world.level.unholdPregen(lease.center());}
+                    finally{world.close();}
+                }finally{
+                    managed.remove(lease.generator().dimension(),this);
+                    managedShutdownOwners=managed.values().stream().map(h->h.world).toList();
+                }
+            }
+        }
+        public ManagedHeadless openManaged(calcite.world.ManagedRuntimeLease lease)throws IOException{
+            check();Objects.requireNonNull(lease);
+            String name=lease.generator().dimension();
+            if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
+                throw new IOException("managed runtime requires private unoccupied dimension");
+            var spec=new Spec(lease.generator(),lease.ticks(),unused->headlessHooks(),2,2,1,8,()->false,time->{});
+            TicketedStockWorld child=null;
+            try{
+                child=new TicketedStockWorld(save,spec,timeline,true,lease);
+                if(!child.level.holdPregen(lease.center()))throw new IOException("managed PREGEN holder refused");
+                var handle=new ManagedHeadless(lease,child);
+                managed.put(name,handle);managedShutdownOwners=List.of(child);
+                return handle;
+            }catch(IOException|RuntimeException failure){
+                if(child!=null)try{child.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+                try{lease.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;
+            }
+        }
+        /** This exact local no-player PREGEN owner cannot mutate scheduled
+         * gameplay or invent resident rows. Any such work is an actual error. */
+        public static TicketedStockSimulation.Hooks headlessHooks(){
+            return new TicketedStockSimulation.Hooks(){
+                public void block(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed block simulation refused");}
+                public void fluid(calcite.game.ScheduledBlockTicks.Owned tick){throw new IllegalStateException("private managed fluid simulation refused");}
+                public void save(calcite.game.BlockPos.ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException{
+                    if(!queues.blocks().isEmpty()||!queues.fluids().isEmpty())throw new IOException("headless managed owner refuses gameplay queues");
+                }
+                public void unavailable(calcite.world.ChunkPos chunk,IOException failure){throw new java.io.UncheckedIOException(failure);}
+            };
+        }
+
         private boolean emptyPregenRoster(){
             if(closed)return false;
             for(var world:dimensions.values())if(!world.closed&&world.level.hasRegisteredPlayers())return false;
@@ -736,6 +798,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){
             var out=new ArrayList<PreparedCohortService.DimensionShutdownWait>();
             for(var world:shutdownOwners)out.addAll(world.shutdownWaits());
+            for(var world:managedShutdownOwners)out.addAll(world.shutdownWaits());
             return List.copyOf(out);
         }
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
@@ -1112,6 +1175,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public void settleBeforeGlobalPhase(){
             check();
             for(var world:dimensions.values())world.level.settleBetweenTicks();
+            for(var handle:managed.values())handle.world.level.settleBetweenTicks();
         }
         @Override public void tick()throws IOException {
             settleBeforeGlobalPhase();
@@ -1132,10 +1196,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 if(world==overworld)timeline.advance(normal,overworld.spec.dueFunctions());
                 world.tickAt(runs);
             }
+            for(var handle:managed.values())handle.world.tickAt(false);
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
         @Override public void close()throws IOException {
             check();closed=true;Exception failure=null;
+            for(var handle:List.copyOf(managed.values()))try{handle.close();}catch(IOException|RuntimeException error){
+                if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
+            }
             for(var world:dimensions.values())try{world.stopLaunching();}catch(RuntimeException error){
                 if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
             }

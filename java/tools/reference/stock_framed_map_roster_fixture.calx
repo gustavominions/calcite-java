@@ -7,6 +7,7 @@ struct Slot {
     serial:i64=1
     active:bool=true
     hidden:bool=false
+    dead:bool=false
     realm:i32=0
     kind:i32=0
 }
@@ -22,7 +23,7 @@ fn carrier(s:Slot,i:usize)->Carrier{
 }
 fn roster(slots:List<Slot>,order:List<usize>)->Carriers{
     var out=Carriers()
-    for i in order{if slots[i].active{out.add(carrier(slots[i],i))}}
+    for i in order{if slots[i].active and not slots[i].dead{out.add(carrier(slots[i],i))}}
     return out
 }
 fn varint(bytes:mut List<u8>,value:i32){
@@ -94,11 +95,13 @@ pub fn main(){
         if t>=40{
             for i in 0..COUNT{
                 if (t*7+i*13)%53==0 { slots[i].active=not slots[i].active }
+                if DEAD_RECIPIENTS and (t*19+i*7)%43==0 { slots[i].dead=true }
                 if (t*11+i*3)%41==0 { slots[i].hidden=not slots[i].hidden }
                 if (t*5+i*7)%37==0 { slots[i].kind=(slots[i].kind+1)%4 }
                 if (t*3+i*17)%59==0 { slots[i].realm=1-slots[i].realm }
                 if (t*17+i*11)%97==0 {
                     slots[i].serial+=1
+                    slots[i].dead=false
                     for j in 0..order.len(){if order[j]==i{_=order.remove(j);break}}
                     order.push(i)
                 }
@@ -108,8 +111,8 @@ pub fn main(){
         let frame=some((101,(4,64,4),90))
         var settled=false
         for i in order{
-            // Existing stock Java audience only: currently active
-            // registered lives in the frame's actual dimension.
+            // Native level_slots takes connected dead lives too; they are
+            // omitted from Carriers but ticked by their own snapshot.
             if not slots[i].active or slots[i].realm!=0{continue}
             let p=carrier(slots[i],i)
             if settled {skipped+=1}
