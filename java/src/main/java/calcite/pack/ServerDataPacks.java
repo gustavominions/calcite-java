@@ -50,6 +50,9 @@ public final class ServerDataPacks {
     private final List<PackOrder.Line> logs;
     private final List<Pack<byte[]>> layers;
     private final Map<Id, byte[]> overrides;
+    // One contiguous path-sorted key list over captured winners. Direct
+    // resource lookup keeps the existing constant-time immutable map.
+    private final List<Id> overrideOrder;
     private final List<List<PackResourceStacks.Block>> filters;
     /** Explicit local inspection only. No plugin activation, trust decision, or selected-world edit. */
     public record BundleInput(String id,Path archive,String sha256){
@@ -71,6 +74,7 @@ public final class ServerDataPacks {
         this.logs = List.copyOf(logs);
         this.layers = List.copyOf(layers);
         this.overrides = Map.copyOf(overrides);
+        this.overrideOrder = this.overrides.keySet().stream().sorted().toList();
         this.filters = List.copyOf(filters);
         this.bundleReceipts=List.copyOf(bundleReceipts);
     }
@@ -290,13 +294,16 @@ public final class ServerDataPacks {
     public Map<String, byte[]> resources(String directory, String suffix) {
         String prefix = directory + "/";
         var out = new LinkedHashMap<String, byte[]>();
-        overrides.forEach((id, bytes) -> {
-            if (id.path().startsWith(prefix) && id.path().endsWith(suffix)) {
-                String path = id.path().substring(prefix.length(), id.path().length() - suffix.length());
-                out.put(id.namespace() + ":" + path, bytes.clone());
-            }
-        });
-        return Map.copyOf(out);
+        // Native first_at_least on the already captured winners. No rewalk
+        // of lower pack stacks, and no .mcmeta companion in a listing.
+        for(int at=PackResourceStacks.firstAtLeastIds(overrideOrder,prefix),n=overrideOrder.size();at<n;at++){
+            var id=overrideOrder.get(at);String key=id.path();
+            if(!key.startsWith(prefix))break;
+            if(!key.endsWith(suffix)||key.endsWith(".mcmeta"))continue;
+            String path=key.substring(prefix.length(),key.length()-suffix.length());
+            out.put(id.namespace()+":"+path,overrides.get(id).clone());
+        }
+        return java.util.Collections.unmodifiableMap(out);
     }
 
     /** Metadata for a bounded named predicate catalogue. Only the

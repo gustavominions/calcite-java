@@ -14,7 +14,7 @@ final class ResidentFallContact {
     private static final boolean[] CLIMBABLE=climbable();
     private static final int WEB=REG.blockTypeId("minecraft:cobweb"),BERRY=REG.blockTypeId("minecraft:sweet_berry_bush"),
             POWDER=REG.blockTypeId("minecraft:powder_snow"), HONEY=REG.blockTypeId("minecraft:honey_block");
-    private enum WalkMode { WATER, CLIMBABLE, LIVING, READS, HONEY }
+    private enum WalkMode { WATER, CLIMBABLE, LIVING, READS, CONTACT }
 
     private static boolean[] climbable(){
         var names=Set.of("minecraft:ladder","minecraft:vine","minecraft:scaffolding",
@@ -107,8 +107,12 @@ final class ResidentFallContact {
     /** Honey uses the default full-cell inside shape, not its inset collider.
      * Only actual distinct cells of the accepted axis-ordered walk are offered. */
     static java.util.List<BlockPos> honeyContacts(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 asked,Vec3 moved){
-        var out=new java.util.ArrayList<BlockPos>();var walk=new Walk(cells,WalkMode.HONEY);
-        walk.reads=out::add;livingWalk(walk,feet,width,height,asked,moved);return out;
+        return fullCellContacts(cells,feet,width,height,asked,moved,HONEY);
+    }
+    /** Ordinary cactus/other full inside shapes use the same native walk. */
+    static java.util.List<BlockPos> fullCellContacts(FluidCurrents.Blocks cells,Vec3 feet,float width,float height,Vec3 asked,Vec3 moved,int type){
+        var out=new java.util.ArrayList<BlockPos>();var walk=new Walk(cells,WalkMode.CONTACT);
+        walk.contactType=type;walk.reads=out::add;livingWalk(walk,feet,width,height,asked,moved);return out;
     }
     /** Same accepted body legs and signed cursor order as native visit_cell.
      * Native read_air/read_plain can replace a one-column walk by one read;
@@ -166,6 +170,7 @@ final class ResidentFallContact {
         final WalkMode mode;
         final boolean stillBerry;
         Vec3 feet;
+        int contactType;
         boolean resetFall,unsupportedStick;
         java.util.function.Consumer<BlockPos> reads;
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
@@ -243,7 +248,7 @@ final class ResidentFallContact {
             if(mode!=WalkMode.WATER){
                 if(state<=0||state>=REG.blockStates().size())return false;
                 int type=REG.blockType(state);
-                if(mode==WalkMode.HONEY){if(type==HONEY&&visited.add(p))reads.accept(p);return false;}
+                if(mode==WalkMode.CONTACT){if(type==contactType&&visited.add(p))reads.accept(p);return false;}
                 if(mode==WalkMode.CLIMBABLE){
                     // Native Inside records an ordinary tagged cell only at its
                     // first body contact, including one whose center missed.

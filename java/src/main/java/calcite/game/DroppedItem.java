@@ -83,6 +83,16 @@ public final class DroppedItem {
 
     public void discard() { removed = true; }
 
+    /** Only callers who have already proved ordinary vanilla item damage,
+     * no invulnerability or resistance, may apply these whole health points.
+     * The item store owns all retirement and event consequences. */
+    public void hurtOrdinary(int points) {
+        if(points<0)throw new IllegalArgumentException("negative item damage");
+        if(removed)return;
+        if(points>=health){health=0;discard();}
+        else health-=points;
+    }
+
     /** Starts a scheduled item tick. False means there is no stack to move. */
     public boolean beginTick() {
         if (removed) return false;

@@ -32,7 +32,9 @@ public final class StockAdvancementCatalog {
     private final Map<String,List<Listener>> triggers;
     private final Map<String,List<Listener>> insertion;
     private final boolean verifiedBundle;
+    private final List<String> registryOrder;
     final PlayerAdvancementLedger.LocationPlan locationPlan;
+    private final Map<String,List<Listener>> recipes;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
@@ -41,6 +43,7 @@ public final class StockAdvancementCatalog {
         var source=new ArrayList<>(defs.values());
         // Registry resources are ordered by full file path (including .json).
         if(verifiedBundle)source.sort(java.util.Comparator.comparing(d->d.id()+".json"));
+        registryOrder=verifiedBundle?source.stream().map(Definition::id).toList():List.of();
         for(var d:source){
             var criteria=new ArrayList<>(d.criteria());
             if(verifiedBundle){
@@ -58,6 +61,13 @@ public final class StockAdvancementCatalog {
         // each trigger's JavaHashMap capacity (not the global criterion count) orders keys.
         if(verifiedBundle)byTrigger.replaceAll((k,v)->bucketOrder(v));
         triggers=Map.copyOf(byTrigger);
+        var unlocks=new HashMap<String,List<Listener>>();
+        for(var row:triggeredBy("minecraft:recipe_unlocked")){
+            var conditions=row.criterion().conditions();
+            if(conditions.size()==1&&conditions.get("recipes") instanceof String id)
+                unlocks.computeIfAbsent(id,k->new ArrayList<>()).add(row);
+        }
+        unlocks.replaceAll((k,v)->List.copyOf(v));recipes=Map.copyOf(unlocks);
         locationPlan=new PlayerAdvancementLedger.LocationPlan(insertion.getOrDefault("minecraft:location",List.of()));
     }
     private static List<Listener> bucketOrder(List<Listener> source){
@@ -143,6 +153,8 @@ public final class StockAdvancementCatalog {
         return new StockAdvancementCatalog(defs,tags,true);
     }
     Definition definition(String id){return definitions.get(id);}
+    List<String> registryOrder(){return registryOrder;}
+    List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){
         if(value instanceof NumberToken n)try{return Integer.parseInt(n.text());}catch(NumberFormatException ignored){}

@@ -2120,6 +2120,48 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
                 &&moved.velocity().equals(wanted)?moved:null;
     }
+    private static final int SOURCE_CACTUS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:cactus")),
+            STOCK_SAND=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:sand"));
+    /** Existing plain item in a side-only stock cactus contact, with a
+     * physically empty native game-event receiver footprint. */
+    @Override public LiveItemEntities.NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){
+        if(health<=0||health>5||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
+                ||!LiveItemEntities.boundedDryCarry(wanted))return null;
+        var swept=body.sweep(wanted.x(),wanted.y(),wanted.z());boolean possible=false;
+        findCactus: for(int y=floor(swept.minY());y<=floor(swept.maxY());y++)
+            for(int z=floor(swept.minZ());z<=floor(swept.maxZ());z++)
+                for(int x=floor(swept.minX());x<=floor(swept.maxX());x++)
+                    if(level.block(new BlockPos(x,y,z)).orElse(-1)==SOURCE_CACTUS){possible=true;break findCactus;}
+        if(!possible)return null;
+        var cover=simpleDryCover(feet,.25,.25,wanted);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0)return null;
+                if(climbExitAir(state))continue;
+                if(state==STOCK_SAND&&!new Aabb(x,y,z,x+1.0,y+1.0,z+1.0).intersects(swept))continue;
+                if(state!=SOURCE_CACTUS)return null;
+                for(var part:shapes.byState(state).boxes())
+                    if(ShapeCollision.meets(part.move(x,y,z),body.deflate(1e-7)))return null;
+            }
+        }
+        var moved=moveItem(feet,wanted,noGravity);
+        if(moved.onGround()||!column.equals(ChunkPos.containing(moved.position().x(),moved.position().z()))
+                ||itemSurface(feet,moved).speed()!=1F||!noSlimeReceivers(moved.position()))return null;
+        var delta=new Vec3(moved.position().x()-feet.x(),moved.position().y()-feet.y(),moved.position().z()-feet.z());
+        int contacts=ResidentFallContact.fullCellContacts(residentFluids,feet,.25F,.25F,wanted,delta,
+                registry.blockType(SOURCE_CACTUS)).size();
+        if(contacts<=0)return null;
+        int damage=Math.min(health,contacts);
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));
+        // Native ItemEntity.hurt posts one source-less ENTITY_DAMAGE after
+        // each contact, with no sound. All actual listeners were excluded.
+        for(int n=0;n<damage;n++)eventNowReads(plan,moved.position());
+        if(damage<health)plan.peek(readBlock(moved.position(),0)); // tick_after's dry fluid observation
+        return admission||level.acceptResidentReads(plan)?new LiveItemEntities.NativeItemCactus(moved,damage):null;
+    }
     /** Ordinary side-only honey contact. The physical stock collision engine
      * must accept the movement first; then the native full-cell inside walk
      * can slide down an inset honey side without synthesizing a landing. */

@@ -39,18 +39,29 @@ final class StockSavedItemConstructor {
         }
         return canonical(new CompoundTag(data),stack);
     }
-    static boolean canonical(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,false);}
+    static boolean canonical(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,false,false);}
     /** An ordinary honey side collision can save a negative-zero horizontal
      * delta. Entity.load canonicalizes it; keep that image fenced to a
      * physically proved honey owner instead of widening dry/escape/lid. */
-    static boolean canonicalHoney(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,true);}
-    private static boolean canonical(CompoundTag row,Stack stack,boolean honey)throws IOException{
+    static boolean canonicalHoney(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,true,false);}
+    /** Damage of a plain stock item admits a surviving physical Health1..5
+     * image and horizontal signed zero only through the actual cactus lane.
+     * No containers, bundles, damage resistance or custom component patches. */
+    static boolean cactus(CompoundTag row,Stack stack)throws IOException{
+        if(!canonical(row,stack,true,true))return false;
+        var model=calcite.wire.ScalarItemStacks.builtin();
+        if(model.effective(stack,calcite.wire.ScalarItemStacks.Component.DAMAGE_RESISTANT)!=null||
+                model.effective(stack,calcite.wire.ScalarItemStacks.Component.CONTAINER)!=null||
+                model.effective(stack,calcite.wire.ScalarItemStacks.Component.BUNDLE_CONTENTS)!=null)return false;
+        return true;
+    }
+    private static boolean canonical(CompoundTag row,Stack stack,boolean side,boolean damaged)throws IOException{
         var f=row.children();
         if(!new StringTag("minecraft:item").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED)||
                 stack.count()!=1||!stack.patch().isEmpty())return false;
         for(String name:f.keySet())if(!REQUIRED.contains(name)&&!OPTIONAL.contains(name))return false;
         if(!(f.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4||
-                !new ShortTag((short)5).equals(f.get("Health"))||
+                !(f.get("Health") instanceof ShortTag health)||health.value()<=0||health.value()>5||!damaged&&health.value()!=5||
                 !(f.get("Age") instanceof ShortTag age)||age.value()<0||age.value()>=6000||
                 !(f.get("PickupDelay") instanceof ShortTag delay)||delay.value()<0||
                 !(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0||
@@ -60,7 +71,7 @@ final class StockSavedItemConstructor {
         for(String name:OPTIONAL)if(f.containsKey(name)&&!new ByteTag((byte)1).equals(f.get(name)))return false;
         var pos=LiveItemEntities.strictSavedVector(f.get("Pos"));var motion=LiveItemEntities.strictSavedVector(f.get("Motion"));
         if(pos==null||motion==null||Double.doubleToRawLongBits(pos.x())==Long.MIN_VALUE||Double.doubleToRawLongBits(pos.y())==Long.MIN_VALUE||
-                Double.doubleToRawLongBits(pos.z())==Long.MIN_VALUE||!honey&&(Double.doubleToRawLongBits(motion.x())==Long.MIN_VALUE||
+                Double.doubleToRawLongBits(pos.z())==Long.MIN_VALUE||!side&&(Double.doubleToRawLongBits(motion.x())==Long.MIN_VALUE||
                 Double.doubleToRawLongBits(motion.z())==Long.MIN_VALUE)||Double.doubleToRawLongBits(motion.y())==Long.MIN_VALUE||
                 Math.abs(motion.x())>.31||Math.abs(motion.y())>.31||Math.abs(motion.z())>.31)return false;
         if(!(f.get("Rotation") instanceof ListTag angles)||angles.elementType()!=5||angles.elements().size()!=2||

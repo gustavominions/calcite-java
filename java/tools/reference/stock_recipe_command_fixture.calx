@@ -1,0 +1,103 @@
+/// Stock RecipeBook owner, original Network.add_recipes/remove_recipes order
+/// with actual Recipes/PlayerAdvancements, on pinned vanilla data.
+module stock_recipe_command_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.codecs.{field}
+import registry.streams.{Streams}
+import protocol.play.{BookRecipes,ClientboundRecipeBookAdd,ClientboundRecipeBookRemove}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import world.advancements.{Advancements,PlayerAdvancements,Listener,TimeOffsets}
+import world.recipes.{Recipes,RecipeBook}
+import json.tree.{Json}
+
+fn emit(label:str,count:usize,bytes:List<u8>){
+    println("{label}\t{count}\t{hex(sha256(bytes))}")
+}
+fn pack(label:str,b:RecipeBook,r:Recipes,n:usize){
+    var bytes=List<u8>()
+    b.pack(r).write_any(mut bytes)!
+    emit(label,n,bytes)
+}
+fn grant(label:str,b:mut RecipeBook,r:Recipes,p:mut PlayerAdvancements,a:Advancements,lookup:Map<String,Listener>,indices:List<usize>){
+    var w=Writer.new()
+    var count:usize=0
+    for i in indices{
+        if not b.learn(r,i){continue}
+        count+=r.displays(i)
+        r.write_entries(i,true,true,mut w)
+        // Every pinned stock RECIPE_UNLOCKED is a direct single recipe, with
+        // only that same recipe's reward. Native learn() suppresses its reentry.
+        let id=r.all[i].id.to_string()
+        if let row=lookup.find(id){
+            let result=p.award(a,row.at,row.criterion,1760000000000i64)
+            assert(result.finished)
+            assert(a.all[row.at].rewards.recipes==[id])
+        }
+    }
+    if count==0{emit(label,0,[]);return}
+    let entries=BookRecipes{count:count,bytes:w.into_bytes(),problem:none}
+    var out=Writer.new()
+    write_packet(ClientboundRecipeBookAdd{recipes:entries,replace:false},State.Play,mut out)
+    assert(out.problem()==none)
+    emit(label,count,out.into_bytes())
+}
+fn take(label:str,b:mut RecipeBook,r:Recipes,indices:List<usize>){
+    var ids=List<i32>()
+    for i in indices{if b.unlearn(i){ids.extend(r.display_ids(i))}}
+    let n=ids.len()
+    var out=Writer.new()
+    if n>0{write_packet(ClientboundRecipeBookRemove{recipes:ids},State.Play,mut out)}
+    assert(out.problem()==none)
+    emit(label,n,out.into_bytes())
+}
+pub fn main(){
+    let given=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(given[0].copy())!),none,mut logs) ?? panic("registries")
+    let r=Recipes.of(regs,Streams.new(),mut logs)
+    let a=Advancements.of_unchecked(regs)
+    var p=PlayerAdvancements.fresh(a)
+    var lookup=Map<String,Listener>()
+    for (key,cond) in p.listening("minecraft:recipe_unlocked"){
+        let Tag.Str(id)=field(cond,"recipes") else panic("non-direct pinned recipe criteria")
+        assert(not lookup.contains(id))
+        lookup.insert(id,key.copy())
+    }
+    assert(lookup.len()==1791)
+    let special="minecraft:black_banner_duplicate"
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("recipes",Tag.List([Tag.Str(String(special))]))
+    fields.insert("toBeDisplayed",Tag.List([Tag.Str(String(special))]))
+    var b=RecipeBook.loaded(r,Tag.Compound(fields),mut logs)
+    let all=List<usize>()
+    var every=all
+    for i in 0..r.all.len(){every.push(i)}
+    let map=r.find("minecraft:map_cloning")!
+    grant("map",mut b,r,mut p,a,lookup,[map])
+    grant("repeat",mut b,r,mut p,a,lookup,[map])
+    grant("all",mut b,r,mut p,a,lookup,every)
+    pack("full-save",b,r,1792)
+    let progress=p.to_json(a,TimeOffsets.Fixed(0))
+    var joined=String()
+    for m in progress {joined="{joined}{m.key}\n"}
+    emit("awards",progress.len(),joined.to_bytes())
+    b=RecipeBook.loaded(r,b.pack(r),mut logs)
+    p=PlayerAdvancements.loaded(a,some(Json.Object(progress)),"stock-recipe-fixture",mut logs)
+    take("take-map",mut b,r,[map])
+    take("take-all",mut b,r,every)
+    pack("empty-save",b,r,0)
+    // A saved special row alone disappears under wildcard take and emits no packet.
+    var only=JavaHashMap<String,Tag>()
+    only.insert("recipes",Tag.List([Tag.Str(String(special))]))
+    only.insert("toBeDisplayed",Tag.List([Tag.Str(String(special))]))
+    var q=RecipeBook.loaded(r,Tag.Compound(only),mut logs)
+    take("take-special",mut q,r,every)
+    pack("empty-special",q,r,0)
+}

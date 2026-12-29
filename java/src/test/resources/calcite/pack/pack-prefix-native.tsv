@@ -1,0 +1,79 @@
+file	a/pack.mcmeta	7b227061636b223a7b226465736372697074696f6e223a226e6174697665207072656669782072616e6765222c226d696e5f666f726d6174223a3132392c226d61785f666f726d6174223a3132397d2c226f7665726c617973223a7b22656e7472696573223a5b7b226d696e5f666f726d6174223a3132392c226d61785f666f726d6174223a3132392c226469726563746f7279223a226669727374227d2c7b226d696e5f666f726d6174223a3132382c226d61785f666f726d6174223a3132382c226469726563746f7279223a226f6c64227d2c7b226d696e5f666f726d6174223a3132392c226d61785f666f726d6174223a3132392c226469726563746f7279223a226c617374227d5d7d7d
+file	z/pack.mcmeta	7b227061636b223a7b226465736372697074696f6e223a226e6174697665207072656669782072616e6765222c226d696e5f666f726d6174223a3132392c226d61785f666f726d6174223a3132397d2c226f7665726c617973223a7b22656e7472696573223a5b7b226d696e5f666f726d6174223a3132392c226d61785f666f726d6174223a3132392c226469726563746f7279223a226f7665726c6179227d5d7d2c2266696c746572223a7b22626c6f636b223a5b7b226e616d657370616365223a225e626c6f636b656424222c2270617468223a225e646966666572656e7424227d2c7b226e616d657370616365223a225e6e6576657224222c2270617468223a225e746167732f74696d656c696e652f612e6a736f6e24227d5d7d7d
+file	a/data/x/recipe.json	626f756e64617279
+file	a/data/x/recipe/a.json	626173652d61
+file	a/data/y/recipe/a.json	626173652d79
+file	a/data/x/recipe/a.json.mcmeta	73696465636172
+file	a/data/x/recipe/nested/b.json	6e65737465642d62
+file	a/data/x/recipe/nested/c.txt	6e65737465642d63
+file	a/data/x/recipe0/not.json	6f757473696465
+file	a/data/x/recipes/not.json	6f757473696465
+file	a/data/x/z/last.json	6c6173742d67726f7570
+file	a/data/blocked/tags/timeline/a.json	7b2276616c756573223a5b226d696e6563726166743a646179225d7d
+file	a/data/allowed/tags/timeline/a.json	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+file	a/data/x/tags/timeline/a.json	7b2276616c756573223a5b226d696e6563726166743a646179225d7d
+file	a/data/x/tags/timeline/other.json	7b2276616c756573223a5b226d696e6563726166743a6561726c795f67616d65225d7d
+file	a/first/data/x/recipe/a.json	66697273742d61
+file	a/last/data/x/recipe/a.json	6c6173742d61
+file	a/old/data/x/recipe/a.json	6f6c642d61
+file	a/first/data/x/recipe/c.json	6f7665726c61792d6f6e6c79
+file	a/last/data/x/tags/timeline/a.json	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d2c227265706c616365223a747275657d
+file	z/data/x/recipe/a.json	6869676865722d61
+file	z/overlay/data/x/recipe/a.json	6869676865722d6f7665726c61792d61
+file	z/data/z/recipe/a.json	6869676865722d7a
+file	z/data/blocked/tags/timeline/a.json	7b2276616c756573223a5b226d696e6563726166743a6561726c795f67616d65225d7d
+file	z/data/x/tags/timeline/other.json	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+file	z/data/zz/nothing/last.json	6c6173742d66696c65
+query	a	.json
+query	recipe	.json
+stack	recipe	.json	x:recipe/a.json	1	6c6173742d61
+stack	recipe	.json	x:recipe/a.json	2	6869676865722d6f7665726c61792d61
+stack	recipe	.json	y:recipe/a.json	1	626173652d79
+stack	recipe	.json	z:recipe/a.json	2	6869676865722d7a
+stack	recipe	.json	x:recipe/c.json	1	6f7665726c61792d6f6e6c79
+stack	recipe	.json	x:recipe/nested/b.json	1	6e65737465642d62
+winner	recipe	.json	x:recipe/a.json	2	6869676865722d6f7665726c61792d61
+winner	recipe	.json	y:recipe/a.json	1	626173652d79
+winner	recipe	.json	z:recipe/a.json	2	6869676865722d7a
+winner	recipe	.json	x:recipe/c.json	1	6f7665726c61792d6f6e6c79
+winner	recipe	.json	x:recipe/nested/b.json	1	6e65737465642d62
+query	recipe	-
+stack	recipe	-	x:recipe/a.json	1	6c6173742d61
+stack	recipe	-	x:recipe/a.json	2	6869676865722d6f7665726c61792d61
+stack	recipe	-	y:recipe/a.json	1	626173652d79
+stack	recipe	-	z:recipe/a.json	2	6869676865722d7a
+stack	recipe	-	x:recipe/c.json	1	6f7665726c61792d6f6e6c79
+stack	recipe	-	x:recipe/nested/b.json	1	6e65737465642d62
+stack	recipe	-	x:recipe/nested/c.txt	1	6e65737465642d63
+winner	recipe	-	x:recipe/a.json	2	6869676865722d6f7665726c61792d61
+winner	recipe	-	y:recipe/a.json	1	626173652d79
+winner	recipe	-	z:recipe/a.json	2	6869676865722d7a
+winner	recipe	-	x:recipe/c.json	1	6f7665726c61792d6f6e6c79
+winner	recipe	-	x:recipe/nested/b.json	1	6e65737465642d62
+winner	recipe	-	x:recipe/nested/c.txt	1	6e65737465642d63
+query	recipe	.txt
+stack	recipe	.txt	x:recipe/nested/c.txt	1	6e65737465642d63
+winner	recipe	.txt	x:recipe/nested/c.txt	1	6e65737465642d63
+query	recipe/nested	.json
+stack	recipe/nested	.json	x:recipe/nested/b.json	1	6e65737465642d62
+winner	recipe/nested	.json	x:recipe/nested/b.json	1	6e65737465642d62
+query	recipe0	.json
+stack	recipe0	.json	x:recipe0/not.json	1	6f757473696465
+winner	recipe0	.json	x:recipe0/not.json	1	6f757473696465
+query	recipes	.json
+stack	recipes	.json	x:recipes/not.json	1	6f757473696465
+winner	recipes	.json	x:recipes/not.json	1	6f757473696465
+query	tags/timeline	.json
+stack	tags/timeline	.json	allowed:tags/timeline/a.json	1	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+stack	tags/timeline	.json	blocked:tags/timeline/a.json	2	7b2276616c756573223a5b226d696e6563726166743a6561726c795f67616d65225d7d
+stack	tags/timeline	.json	x:tags/timeline/a.json	1	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d2c227265706c616365223a747275657d
+stack	tags/timeline	.json	x:tags/timeline/other.json	1	7b2276616c756573223a5b226d696e6563726166743a6561726c795f67616d65225d7d
+stack	tags/timeline	.json	x:tags/timeline/other.json	2	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+winner	tags/timeline	.json	allowed:tags/timeline/a.json	1	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+winner	tags/timeline	.json	blocked:tags/timeline/a.json	2	7b2276616c756573223a5b226d696e6563726166743a6561726c795f67616d65225d7d
+winner	tags/timeline	.json	x:tags/timeline/a.json	1	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d2c227265706c616365223a747275657d
+winner	tags/timeline	.json	x:tags/timeline/other.json	2	7b2276616c756573223a5b226d696e6563726166743a6d6f6f6e225d7d
+query	z	.json
+stack	z	.json	x:z/last.json	1	6c6173742d67726f7570
+winner	z	.json	x:z/last.json	1	6c6173742d67726f7570
+query	zzzz	.json

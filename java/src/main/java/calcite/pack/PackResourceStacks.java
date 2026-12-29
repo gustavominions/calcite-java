@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import java.util.function.Consumer;
 
 /** Overlay and pack precedence for already indexed resource identifiers and opaque references. */
 public final class PackResourceStacks {
@@ -27,10 +28,12 @@ public final class PackResourceStacks {
     }
 
     public static final class Pack<T> {
-        private final Map<Id, T> entries;
+        // Native Pack.files is an immutable flat index sorted by path, then
+        // namespace. A directory query enters its contiguous prefix range.
+        private final List<Entry<T>> entries;
         private final List<Block> filter;
 
-        private Pack(Map<Id, T> entries, List<Block> filter) {
+        private Pack(List<Entry<T>> entries, List<Block> filter) {
             this.entries = entries;
             this.filter = List.copyOf(filter);
         }
@@ -39,16 +42,37 @@ public final class PackResourceStacks {
             return new Pack<>(entries, blocks);
         }
 
+        private int firstAtLeast(String prefix) {
+            int low=0,high=entries.size();
+            while(low<high){
+                int mid=low+((high-low)>>>1);
+                if(entries.get(mid).id().path().compareTo(prefix)<0)low=mid+1;
+                else high=mid;
+            }
+            return low;
+        }
+
         private boolean blocks(Id id) {
             return matchesFilter(filter,id);
         }
     }
 
+    /** Native resources.calx::first_at_least; sorting is by path first. */
+    static int firstAtLeastIds(List<Id> sorted,String prefix){
+        int low=0,high=sorted.size();
+        while(low<high){
+            int mid=low+((high-low)>>>1);
+            if(sorted.get(mid).path().compareTo(prefix)<0)low=mid+1;
+            else high=mid;
+        }
+        return low;
+    }
+
     static boolean matchesFilter(List<Block> bindings,Id id){
         boolean namespace = false, path = false;
         for (Block rule : bindings) {
-            namespace |= rule.namespace() == null || rule.namespace().matcher(id.namespace()).find();
-            path |= rule.path() == null || rule.path().matcher(id.path()).find();
+            if(!namespace)namespace=rule.namespace()==null||rule.namespace().matcher(id.namespace()).find();
+            if(!path)path=rule.path()==null||rule.path().matcher(id.path()).find();
             if (namespace && path) return true;
         }
         return false;
@@ -68,23 +92,31 @@ public final class PackResourceStacks {
         for (var layer : overlays) {
             for (var entry : layer) files.put(entry.id(), entry.reference());
         }
-        return new Pack<>(files, filter);
+        // TreeMap handles the existing last-wins overlay semantics during
+        // capture only. The retained read index has no per-entry tree nodes.
+        var sorted=files.entrySet().stream().map(e->new Entry<>(e.getKey(),e.getValue())).toList();
+        return new Pack<>(sorted,filter);
     }
 
     /** Packs and the entries in each returned resource stack are low to high. */
     public static <T> List<Stack<T>> stacks(List<Pack<T>> packs, String group, String suffix) {
         var stacks = new TreeMap<Id, List<Resource<T>>>();
+        visitVisible(packs,group,suffix,r->stacks.computeIfAbsent(r.id(),k->new ArrayList<>()).add(r));
+        return stacks.entrySet().stream().map(e -> new Stack<>(e.getKey(), e.getValue())).toList();
+    }
+
+    private static <T> void visitVisible(List<Pack<T>> packs,String group,String suffix,Consumer<Resource<T>> accept){
         String prefix = group + "/";
         for (int i = 0; i < packs.size(); i++) {
-            for (var entry : packs.get(i).entries.entrySet()) {
-                Id id = entry.getKey();
-                if (id.path().startsWith(prefix) && id.path().endsWith(suffix) && !id.path().endsWith(".mcmeta")
-                        && !hidden(packs, i, id)) {
-                    stacks.computeIfAbsent(id, k -> new ArrayList<>()).add(new Resource<>(id, i, entry.getValue()));
-                }
+            var pack=packs.get(i);
+            for(int at=pack.firstAtLeast(prefix),n=pack.entries.size();at<n;at++){
+                var entry=pack.entries.get(at);Id id=entry.id();
+                String path=id.path();
+                if(!path.startsWith(prefix))break;
+                if(path.endsWith(suffix)&&!path.endsWith(".mcmeta")&&!hidden(packs,i,id))
+                    accept.accept(new Resource<>(id,i,entry.reference()));
             }
         }
-        return stacks.entrySet().stream().map(e -> new Stack<>(e.getKey(), e.getValue())).toList();
     }
 
     private static <T> boolean hidden(List<Pack<T>> packs, int pack, Id id) {
@@ -96,6 +128,10 @@ public final class PackResourceStacks {
     }
 
     public static <T> List<Resource<T>> list(List<Pack<T>> packs, String group, String suffix) {
-        return stacks(packs, group, suffix).stream().map(s -> s.resources().getLast()).toList();
+        // The native winner is the last visible layer of each sorted stack.
+        // A winner-only query needn't retain all lower layer lists.
+        var winners=new TreeMap<Id,Resource<T>>();
+        visitVisible(packs,group,suffix,r->winners.put(r.id(),r));
+        return List.copyOf(winners.values());
     }
 }

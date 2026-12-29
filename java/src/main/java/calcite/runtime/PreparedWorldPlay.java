@@ -1546,13 +1546,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if(!packets.isEmpty())sendPeer(packets);
             }
         },keys->{
-            var grant=savedRecipeBook!=null?savedRecipeBook.grantCooked(keys):
-                    entry.freshBook()!=null?entry.freshBook().grantCooked(keys):null;
+            var grant=savedRecipeBook!=null?savedRecipeBook.grantCooked(keys,this::recipeUnlocked):
+                    entry.freshBook()!=null?entry.freshBook().grantCooked(keys,this::recipeUnlocked):null;
             if(grant==null)return;
             if(!grant.packets().isEmpty())sendPeer(grant.packets());
-            if(advancementLedger!=null)for(String key:grant.changed())
-                applyAdvancementRewards(advancementLedger.recipe(key,advancementTime));
+
         });
+    }
+
+    private void recipeUnlocked(String key){
+        if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.recipe(key,advancementTime));
     }
 
     private void applyAdvancementRewards(List<PlayerAdvancementLedger.Reward> rewards) {
@@ -2602,12 +2605,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     int editCommandRecipes(boolean give,String key)throws IOException {
         bindOwner();
-        var result=savedRecipeBook!=null?savedRecipeBook.edit(give,key):
-                entry.freshBook()!=null?entry.freshBook().edit(give,key):null;
+        var result=savedRecipeBook!=null?savedRecipeBook.edit(give,key,this::recipeUnlocked):
+                entry.freshBook()!=null?entry.freshBook().edit(give,key,this::recipeUnlocked):null;
         if(result==null)return -1;
         if(!result.packets().isEmpty())sendPeer(result.packets());
-        if(advancementLedger!=null&&give&&result.changed()>0&&!key.equals("*"))
-            applyAdvancementRewards(advancementLedger.recipe(key,advancementTime));
         return result.changed();
     }
 

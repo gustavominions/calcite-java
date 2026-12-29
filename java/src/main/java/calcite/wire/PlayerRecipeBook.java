@@ -43,6 +43,8 @@ public final class PlayerRecipeBook {
         private final Map<String,Recipe> recipes;
         private final Map<Integer,String> displayOwners;
         private final boolean savedSpecials;
+        private final List<String> registryOrder;
+        private final List<String> commandKeys;
 
         public Catalog(List<Recipe> recipes) throws ProtocolException {
             this(recipes, false);
@@ -71,6 +73,8 @@ public final class PlayerRecipeBook {
             this.recipes=Map.copyOf(names);
             displayOwners=Map.copyOf(displays);
             this.savedSpecials=savedSpecials;
+            registryOrder=recipes.stream().map(Recipe::key).toList();
+            commandKeys=recipes.stream().filter(r->!r.special()).map(Recipe::key).sorted().toList();
         }
     }
 
@@ -216,8 +220,11 @@ public final class PlayerRecipeBook {
 
     /** Registered recipes eligible for the stock recipe command. */
     public List<String> commandKeys() {
-        return catalog.recipes.values().stream().filter(r -> !r.special()).map(Recipe::key).sorted().toList();
+        return catalog.commandKeys;
     }
+
+    /** Wildcard take also visits known special rows (they have no displays). */
+    public List<String> wildcardKeys(){return catalog.registryOrder;}
 
     public boolean commandEligible(String key) {
         var recipe = catalog.recipes.get(canonical(key));
@@ -278,7 +285,12 @@ public final class PlayerRecipeBook {
     }
 
     /** Owner-only: learns non-special unknown recipe keys in request order and highlights every display. */
-    public Optional<Add> grant(List<String> keys) {
+    public Optional<Add> grant(List<String> keys) {return grant(keys,ignored->{});}
+
+    /** The owner fires each RECIPE_UNLOCKED before the next row and before
+     * this batch's packet. A reward may learn another recipe in a nested batch. */
+    public Optional<Add> grant(List<String> keys,java.util.function.Consumer<String> learned) {
+        Objects.requireNonNull(learned);
         var entries=new ArrayList<Entry>();
         for (String raw : keys) {
             String key=canonical(raw);
@@ -286,6 +298,7 @@ public final class PlayerRecipeBook {
             if (recipe==null || recipe.special() || !known.add(key)) continue;
             highlighted.add(key);
             for (Entry entry : recipe.displays()) entries.add(entry.flags(recipe.notifyOnGrant(),true));
+            learned.accept(key);
         }
         return entries.isEmpty()?Optional.empty():Optional.of(new Add(entries,false));
     }

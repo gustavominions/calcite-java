@@ -69,11 +69,11 @@ public final class PreparedSavedRecipeBook {
     static boolean supports(int id) { return id == SETTINGS || id == SEEN; }
     boolean matches(Result result) { return admitted == result; }
 
-    StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
-        return StockRecipeBookEdit.apply(book,give,key);
+    StockRecipeBookEdit.Result edit(boolean give,String key,java.util.function.Consumer<String> learned)throws java.io.IOException {
+        return StockRecipeBookEdit.apply(book,give,key,learned);
     }
-    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys)throws java.io.IOException {
-        return StockRecipeBookEdit.grantCooked(book,keys);
+    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys,java.util.function.Consumer<String> learned)throws java.io.IOException {
+        return StockRecipeBookEdit.grantCooked(book,keys,learned);
     }
 
     void receive(int id, byte[] body)throws ProtocolException {

@@ -1,0 +1,43 @@
+/// Actual native pack folder/overlay selection and first_at_least prefix listing.
+module pack_prefix_range_fixture
+import pack.resources.{Pack,Resources}
+import pack.meta.{read_meta,read_filter}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+fn folder(root:String,name:String)->Pack{
+    var logs=List<Entry>()
+    let file=read("{root}/{name}/pack.mcmeta")!
+    let meta=read_meta(name,some(file.copy()),mut logs)!
+    var roots=List<String>()
+    var at=meta.overlays.len()
+    while at>0{at-=1;roots.push("{root}/{name}/{meta.overlays[at]}")}
+    roots.push("{root}/{name}")
+    let filter=read_filter(name,some(file.copy()),mut logs)
+    return Pack.folder(name.copy(),roots,filter,logs)
+}
+pub fn main(){
+    let root=args()[0].copy()
+    var logs=List<Entry>()
+    let packs:List<Pack>=[Pack.folder("vanilla",["{root}/vanilla"],none,[]),folder(root,"a"),folder(root,"z")]
+    let resources=Resources.new([],packs,mut logs)
+    for (group,suffix) in [("a",".json"),("recipe",".json"),("recipe",""),("recipe",".txt"),
+                            ("recipe/nested",".json"),("recipe0",".json"),("recipes",".json"),
+                            ("tags/timeline",".json"),("z",".json"),("zzzz",".json")]{
+        let suffix_name=if suffix.is_empty(){String("-")}else{String(suffix)}
+        let stacks=resources.stacks(group,suffix,mut logs)!
+        let winners=resources.list(group,suffix,mut logs)!
+        println("query\t{group}\t{suffix_name}")
+        for stack in stacks{
+            for r in stack.resources{
+                let bytes=resources.read(r)!
+                println("stack\t{group}\t{suffix_name}\t{stack.id.to_string()}\t{r.pack}\t{hex(bytes)}")
+            }
+        }
+        for r in winners{
+            let bytes=resources.read(r)!
+            println("winner\t{group}\t{suffix_name}\t{r.id.to_string()}\t{r.pack}\t{hex(bytes)}")
+        }
+    }
+}

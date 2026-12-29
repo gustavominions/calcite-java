@@ -47,11 +47,11 @@ public final class PreparedFreshRecipeBook {
         return new CompoundTag(Map.of("recipeBook",book.pack()));
     }
 
-    StockRecipeBookEdit.Result edit(boolean give,String key)throws java.io.IOException {
-        return StockRecipeBookEdit.apply(book,give,key);
+    StockRecipeBookEdit.Result edit(boolean give,String key,java.util.function.Consumer<String> learned)throws java.io.IOException {
+        return StockRecipeBookEdit.apply(book,give,key,learned);
     }
-    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys)throws java.io.IOException {
-        return StockRecipeBookEdit.grantCooked(book,keys);
+    StockRecipeBookEdit.Grant grantCooked(java.util.List<String> keys,java.util.function.Consumer<String> learned)throws java.io.IOException {
+        return StockRecipeBookEdit.grantCooked(book,keys,learned);
     }
 
     static Optional<PreparedFreshRecipeBook> fromNoFiles(PinnedStockRecipeUpdate stock, PinnedStockRecipeBook catalog,

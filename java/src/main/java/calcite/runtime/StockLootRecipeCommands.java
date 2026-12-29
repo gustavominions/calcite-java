@@ -51,12 +51,16 @@ public final class StockLootRecipeCommands {
             try { targets=StockPlayerSelectors.select(parsed.selector(),source,players); }
             catch(StockPlayerSelectors.UnsupportedOption invalid) { return unsupported(invalid.getMessage()); }
             if(targets.isEmpty())return reply(true,true,"argument.entity.notfound.player");
-            int count=access.editRecipes(targets.stream().map(PreparedCohortService.Player::id).toList(),parsed.give(),parsed.key());
-            if(count<0)return reply(true,true,"argument.resource.not_found",text(parsed.key()),text("minecraft:recipe"));
+            int count=0,affected=0;String only=null;
+            for(var target:new java.util.LinkedHashSet<>(targets)){
+                int changed=access.editRecipes(List.of(target.id()),parsed.give(),parsed.key());
+                if(changed<0)return reply(true,true,"argument.resource.not_found",text(parsed.key()),text("minecraft:recipe"));
+                if(changed>0){count=Math.addExact(count,changed);affected++;only=target.name();}
+            }
             String action=parsed.give()?"give":"take";
-            if(count==0)return reply(true,true,"commands.recipe."+action+".failed",text(targets.getFirst().name()));
-            return reply(feedback,false,"commands.recipe."+action+".success."+(targets.size()==1?"single":"multiple"),
-                    number(count),targets.size()==1?text(targets.getFirst().name()):number(targets.size()));
+            if(affected==0)return reply(true,true,"commands.recipe."+action+".failed");
+            return reply(feedback,false,"commands.recipe."+action+".success."+(affected==1?"single":"multiple"),
+                    number(count),affected==1?text(only):number(affected));
         }
         if(command.equals("clear")||command.startsWith("clear "))return clear(command,feedback,source,players,world,access);
         if(command.startsWith("item "))return item(command,feedback,source,players,world,access,board,looseStock);

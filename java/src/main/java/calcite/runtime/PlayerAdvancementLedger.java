@@ -19,6 +19,7 @@ final class PlayerAdvancementLedger {
     private final StockAdvancementCatalog catalog;
     private final LinkedHashMap<String,Object> document=new LinkedHashMap<>();
     private final Map<String,String> savedKeys=new java.util.HashMap<>();
+    private final List<String> loadedOrder;
     private final Map<String,List<StockAdvancementCatalog.Listener>> listening=new java.util.HashMap<>();
     private final Set<String> completed=new java.util.HashSet<>();
     private final Map<String,List<StockAdvancementCatalog.Listener>> coldOrders;
@@ -31,14 +32,16 @@ final class PlayerAdvancementLedger {
     private boolean changed;
     PlayerAdvancementLedger(StockAdvancementCatalog catalog,HistoricalPlayerProgress.Loaded loaded)throws IOException {
         this.catalog=catalog;
+        List<String> order=List.of();
         if(loaded!=null){
             if(loaded.fallback()!=HistoricalPlayerProgress.Fallback.NONE||loaded.version()==null
                     ||loaded.version()>MinecraftProtocol.DATA_VERSION)throw new IOException("advancement upgrade unavailable");
-            try {SavedAdvancementProgress.read(loaded.data());}
+            try {order=SavedAdvancementProgress.read(loaded.data()).stream().map(SavedAdvancementProgress.Progress::id).toList();}
             catch(IllegalArgumentException invalid){throw new IOException("invalid saved advancement claims",invalid);}
             if(loaded.data() instanceof Map<?,?> m)for(var e:m.entrySet())
                 if(!e.getKey().equals("DataVersion"))document.put((String)e.getKey(),e.getValue());
         }
+        loadedOrder=order;
         for(String key:document.keySet()){
             String id=key.indexOf(':')<0?"minecraft:"+key:key.startsWith(":")?"minecraft"+key:key;
             savedKeys.putIfAbsent(id,key);
@@ -379,7 +382,19 @@ final class PlayerAdvancementLedger {
                 &&(!c.containsKey("item")||catalog.item(c.get("item"),stack)));
     }
     List<Reward> recipe(String id,long now){
-        return event("recipe_unlocked",now,c->c.size()==1&&id.equals(c.get("recipes")));
+        var candidates=catalog.recipeCandidates(id);
+        if(candidates.isEmpty())return List.of();
+        // The pinned stock catalog has one direct listener per recipe; if a
+        // supported direct group has multiple matches, retain its cold rank.
+        if(candidates.size()>1&&coldOrders.containsKey("minecraft:recipe_unlocked")){
+            var selected=candidates;
+            candidates=sourceListeners("recipe_unlocked").stream().filter(selected::contains).toList();
+        }
+        var matched=candidates.stream().filter(r->!muted(r)).toList();
+        if(matched.isEmpty())return List.of();
+        var rewards=new ArrayList<Reward>();
+        for(var row:matched)award(row.definition(),row.criterion().name(),now,rewards);
+        return rewards;
     }
     List<Reward> placed(String state,long now){
         if(listeners("placed_block").isEmpty())return List.of();
@@ -463,6 +478,19 @@ final class PlayerAdvancementLedger {
     }
     byte[] snapshot()throws IOException {
         if(!changed)return null;
-        return ProgressJson.advancements(document,MinecraftProtocol.DATA_VERSION,PlayerProgressFiles.BYTES_LIMIT);
+        var registry=catalog.registryOrder();
+        if(registry.isEmpty())return ProgressJson.advancements(document,MinecraftProtocol.DATA_VERSION,PlayerProgressFiles.BYTES_LIMIT);
+        // Native PlayerAdvancements.to_json: progress already loaded, in first
+        // obtained chronology, then newly started rows in registry order.
+        var ordered=new LinkedHashMap<String,Object>();
+        for(String id:loadedOrder){
+            String key=key(id);if(document.containsKey(key))ordered.putIfAbsent(key,document.get(key));
+        }
+        for(String id:registry){
+            String key=key(id);if(document.containsKey(key))ordered.putIfAbsent(key,document.get(key));
+        }
+        // Do not discard an out-of-scope historical/unknown saved record.
+        document.forEach(ordered::putIfAbsent);
+        return ProgressJson.advancements(ordered,MinecraftProtocol.DATA_VERSION,PlayerProgressFiles.BYTES_LIMIT);
     }
 }
