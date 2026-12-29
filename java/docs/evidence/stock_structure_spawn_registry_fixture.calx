@@ -1,0 +1,40 @@
+/// Actual native reloadable structure spawn registry from the verified Mojang JAR.
+module stock_structure_spawn_registry_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zlib.{crc32}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let language=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(language),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("calcite:structure_spawns"))!].copy()
+    // The exact private server/boot::write_registry row format.
+    var w=Writer.new()
+    w.raw_string(reg.name.namespace)
+    w.raw_string(reg.name.path)
+    w.bool(reg.synced)
+    w.count(reg.entries.len())
+    for i in 0..reg.entries.len(){
+        w.raw_string(reg.entries[i].namespace)
+        w.raw_string(reg.entries[i].path)
+        w.varint(if let p=reg.packs[i] { i32.wrap(p) } else {-1})
+    }
+    w.count(reg.tags.len())
+    assert(reg.tags.is_empty())
+    w.count(reg.contents.len())
+    for i in 0..reg.contents.len(){
+        w.byte_array(reg.contents[i])
+        println("R\t{reg.entries[i].to_string()}\t{reg.contents[i].len()}\t{hex(sha256(reg.contents[i]))}")
+    }
+    w.count(reg.full.len())
+    assert(reg.full.is_empty())
+    let bytes=w.into_bytes()
+    println("S\t{reg.entries.len()}\t{bytes.len()}\t{hex(sha256(bytes))}\t{crc32(bytes)}")
+}

@@ -35,9 +35,8 @@ final class IglooPlacement {
         int[] entrance=StructureStarts.transform(3-ox,-oz,turn,px,pz);
         int height=region.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,x+entrance[0],z+entrance[1]);
         int y=baseY+height-91;
-        var old=piece.box();
-        var bounds=new StructureStarts.Box(old.minX(),y,old.minZ(),old.maxX(),y+old.maxY()-old.minY(),old.maxZ());
         var template=templates.template(name);
+        var bounds=template.bounds(x,y,z,turn,px,pz);
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<FeatureRegion.Pos>();

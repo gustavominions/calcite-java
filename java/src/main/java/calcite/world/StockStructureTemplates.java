@@ -35,6 +35,13 @@ public final class StockStructureTemplates {
                     facts.collisionFull(b.state())&&!DYNAMIC_SHAPE.contains(FeatureFacts.blockId(b.state()))?0:1));
             return ordered;
         }
+        /** Native Template.bounding_box for the stock non-mirrored pieces. */
+        StructureStarts.Box bounds(int x,int y,int z,int rotation,int pivotX,int pivotZ) {
+            int[] a=StructureStarts.transform(0,0,rotation,pivotX,pivotZ);
+            int[] b=StructureStarts.transform(sizeX-1,sizeZ-1,rotation,pivotX,pivotZ);
+            return new StructureStarts.Box(x+Math.min(a[0],b[0]),y,z+Math.min(a[1],b[1]),
+                    x+Math.max(a[0],b[0]),y+sizeY-1,z+Math.max(a[1],b[1]));
+        }
         boolean entities() { return !entityAnchors.isEmpty(); }
     }
     /** All raw compressed bytes were authenticated before this one catalog

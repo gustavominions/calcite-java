@@ -100,8 +100,8 @@ final class StructureTemplatePlacement {
                     case "Group of Allays"->"minecraft:allay";default->null;
                 };
                 if(mob==null)continue;
-                int count=mob.equals("minecraft:allay")?random.nextInt(3)+1:1;
-                for(int i=0;i<count;i++)StockStructureMobs.spawn(region,at,mob,true);
+                int count=mob.equals("minecraft:allay")?region.regionRandom().nextInt(3)+1:1;
+                for(int i=0;i<count;i++)StockStructureMobs.spawnMansionMarker(region,at,mob);
                 region.set(at,SurfaceAssets.state("minecraft:air"),2);
             }
         }

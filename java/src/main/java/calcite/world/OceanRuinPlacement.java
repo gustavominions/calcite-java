@@ -42,15 +42,13 @@ final class OceanRuinPlacement {
         if(!(data.get("Integrity") instanceof FloatTag f)||!(f.value()>=0&&f.value()<=1))
             throw new IllegalArgumentException("invalid ocean ruin integrity");
         float integrity=f.value(); boolean cold=biome.equals("COLD");
-        var old=piece.box();
-        int spanX=old.maxX()-old.minX()+1,spanY=old.maxY()-old.minY()+1,spanZ=old.maxZ()-old.minZ()+1;
-        int sizeX=(turn&1)==0?spanX:spanZ,sizeZ=(turn&1)==0?spanZ:spanX;
+        var template=templates.template(name);
+        int sizeX=template.sizeX(),sizeZ=template.sizeZ();
         int y=region.height(WorldChunk.Heightmap.OCEAN_FLOOR_WG,x,z);
         int[] end=StructureStarts.transform(sizeX-1,sizeZ-1,turn,0,0);
         y=ruinHeight(x,y,z,x+end[0],z+end[1]);
         data.put("TPY",new IntTag(y));
-        var bounds=new StructureStarts.Box(old.minX(),y,old.minZ(),old.maxX(),y+spanY-1,old.maxZ());
-        var template=templates.template(name);
+        var bounds=template.bounds(x,y,z,turn,0,0);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
             if(inside(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1])))

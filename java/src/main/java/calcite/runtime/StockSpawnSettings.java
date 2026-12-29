@@ -39,8 +39,9 @@ public final class StockSpawnSettings {
     private final Map<String,MonsterLight> dimensionLights;
     private final Map<String,Map<String,SpawnCost>> costs;
     private final Map<String,Map<String,SpawnOverride>> structures;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights,Set<String> explicitGenerationProbability,Map<String,Float> stockBiomeGenerationProbability){
-        this.explicitGenerationProbability=Set.copyOf(explicitGenerationProbability);this.stockBiomeGenerationProbability=Map.copyOf(stockBiomeGenerationProbability);this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
+    private final StockStructureSpawnData structureSource;
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,StockStructureSpawnData structureSource,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights,Set<String> explicitGenerationProbability,Map<String,Float> stockBiomeGenerationProbability){
+        this.explicitGenerationProbability=Set.copyOf(explicitGenerationProbability);this.stockBiomeGenerationProbability=Map.copyOf(stockBiomeGenerationProbability);this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structureSource=structureSource;this.structures=structureSource.overrides();this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         return load(VerifiedVanillaBundle.open(bundle));
@@ -49,7 +50,7 @@ public final class StockSpawnSettings {
     public static StockSpawnSettings load(VerifiedVanillaBundle bundle)throws IOException{
         var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
         var climates=new HashMap<String,Climate>();
-        var structures=new HashMap<String,Map<String,SpawnOverride>>();
+        var structureSource=new StockStructureSpawnData.Builder();
         var costs=new HashMap<String,Map<String,SpawnCost>>();
         var dimensionLights=new HashMap<String,MonsterLight>();
         var explicitGenerationProbability=new HashSet<String>();
@@ -75,27 +76,16 @@ public final class StockSpawnSettings {
                             new MonsterLight(number(map.get("monster_spawn_block_light_limit")),min,max,(float)decimal(map.get("ambient_light"))));
                     continue;
                 }
-                String structurePrefix="data/minecraft/worldgen/structure/";
-                if(name.startsWith(structurePrefix)&&name.endsWith(".json")){
+                if(name.equals(StockStructureSpawnData.CAT_TAG)){
+                    byte[] bytes=zip.readNBytes((1<<20)+1);
+                    if(bytes.length>1<<20)throw new IOException("structure cat tag exceeds limit");
+                    structureSource.cats(JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8)));
+                    continue;
+                }
+                if(name.startsWith(StockStructureSpawnData.PREFIX)&&name.endsWith(".json")){
                     byte[] bytes=zip.readNBytes((1<<20)+1);
                     if(bytes.length>1<<20)throw new IOException("structure data exceeds limit");
-                    Object root=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
-                    if(root instanceof Map<?,?> map && map.get("spawn_overrides") instanceof Map<?,?> overrides && !overrides.isEmpty()){
-                        var groups=new LinkedHashMap<String,SpawnOverride>();
-                        for(var group:overrides.entrySet()){
-                            if(!(group.getKey() instanceof String category)||!(group.getValue() instanceof Map<?,?> rule)
-                                    ||!(rule.get("spawns") instanceof List<?> rows))throw new IOException("invalid structure spawn override");
-                            var entries=new ArrayList<Entry>();
-                            for(var row:rows){
-                                if(!(row instanceof Map<?,?> m)||!(m.get("type") instanceof String type))throw new IOException("invalid structure spawn");
-                                entries.add(spawner(type,m));
-                            }
-                            boolean piece="piece".equals(rule.get("bounding_box"));
-                            boolean adapted=map.get("terrain_adaptation") instanceof String mode&&!mode.equals("none");
-                            groups.put(category,new SpawnOverride(piece,!piece&&adapted?12:0,List.copyOf(entries)));
-                        }
-                        structures.put("minecraft:"+name.substring(structurePrefix.length(),name.length()-5),Map.copyOf(groups));
-                    }
+                    structureSource.add(name,JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8)));
                     continue;
                 }
                 if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
@@ -155,10 +145,11 @@ public final class StockSpawnSettings {
                 }catch(IllegalArgumentException failure){throw new IOException("invalid biome spawn settings "+name,failure);}
             }
         }
-        structures.values().forEach(groups->groups.forEach((category,rule)->
+        var structureRegistry=structureSource.freeze();
+        structureRegistry.overrides().values().forEach(groups->groups.forEach((category,rule)->
                 rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights,explicitGenerationProbability,stockBiomeGenerationProbability);
+        return new StockSpawnSettings(biomes,categories,climates,structureRegistry,costs,dimensionLights,explicitGenerationProbability,stockBiomeGenerationProbability);
     }
     /** Exact negative source branch: the stock NoiseBasedChunkGenerator
      * uses the top corner biome and the decoration stream. No geometry,
@@ -195,6 +186,7 @@ public final class StockSpawnSettings {
     }
     List<Entry> entries(String biome,String category){return biomes.getOrDefault(biome,Map.of()).getOrDefault(category,List.of());}
     Map<String,Map<String,SpawnOverride>> structures(){return structures;}
+    StockStructureSpawnData structureSource(){return structureSource;}
     SpawnCost cost(String biome,String type){return costs.getOrDefault(biome,Map.of()).get(type);}
     private static double decimal(Object n){if(n instanceof JsonReader.NumberToken t)return Double.parseDouble(t.text());throw new IllegalArgumentException("number");}
     String category(String type){return categories.get(type);}
@@ -213,7 +205,7 @@ public final class StockSpawnSettings {
         if(climate==null||!climate.precipitation())return false;
         return StockClimateNoise.temperatureAt(climate.temperature(),climate.frozen(),x,y,z,seaLevel)>=.15f;
     }
-    private static Entry spawner(String type,Map<?,?> fields)throws IOException{
+    static Entry spawner(String type,Map<?,?> fields)throws IOException{
         int weight=number(fields.get("weight")),min,max;boolean uniform=false;
         var count=fields.get("count");
         if(count instanceof Map<?,?> bounds){

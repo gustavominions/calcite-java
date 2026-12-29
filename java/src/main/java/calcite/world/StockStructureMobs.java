@@ -123,6 +123,41 @@ final class StockStructureMobs {
         region.addEntity(at,new CompoundTag(tags));
     }
 
+    /** Fresh, persistent mobs made by the detached mansion DATA markers.
+     * The Level random here is the generation region's stream, not the piece's.
+     * Only changed native attributes are serialized, unlike a loaded template. */
+    static void spawnMansionMarker(FeatureRegion region,FeatureRegion.Pos at,String id) {
+        int type=switch(id){
+            case "minecraft:vindicator" -> 146;
+            case "minecraft:evoker" -> 47;
+            case "minecraft:allay" -> 2;
+            default -> throw new IllegalArgumentException("unsupported stock mansion marker: "+id);
+        };
+        var random=region.regionRandom();
+        var bonus=savedModifier(BONUS,random.triangle(0,0.11485000000000001),"add_multiplied_base");
+        boolean left=random.nextFloat()<.05f;
+        double follow=type==2?16:12;
+        var tags=freshMob(region,at,id,type,type==2?20:24,
+                new ListTag(10,List.of(savedAttribute("minecraft:follow_range",follow,List.of(bonus)))),true,left);
+        if(type==2){
+            tags.put("Inventory",new ListTag(0,List.of()));
+            tags.put("listener",new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),
+                    "event_delay",new IntTag(0))));
+            tags.put("DuplicationCooldown",new LongTag(0));
+        }else{
+            tags.put("PatrolLeader",flag(false));tags.put("Patrolling",flag(false));
+            tags.put("Wave",new IntTag(0));tags.put("CanJoinRaid",flag(true));
+            if(type==47)tags.put("SpellTicks",new IntTag(0));
+            if(type==146){
+                // Native fresh generation has special difficulty zero, but
+                // Vindicator.enchant_equipment still draws for its iron axe.
+                random.nextFloat();
+                tags.put("equipment",new CompoundTag(Map.of("mainhand",stockEquipment("iron_axe"))));
+            }
+        }
+        region.addEntity(at,new CompoundTag(tags));
+    }
+
     static void spawnSwampHutMob(FeatureRegion region,FeatureRegion.Pos at,boolean cat) {
         var random=region.regionRandom();
         double bonus=random.triangle(0,0.11485000000000001);

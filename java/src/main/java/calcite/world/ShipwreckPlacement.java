@@ -30,9 +30,10 @@ final class ShipwreckPlacement {
         for(int i=0;i<TURNS.length;i++) if(TURNS[i].equals(rotation)) turn=i;
         if(turn<0||!name.startsWith("minecraft:shipwreck/")) throw new IllegalArgumentException("invalid shipwreck template");
         boolean beached=flag(data,"isBeached"),adjusted=flag(data,"height_adjusted");
-        var old=piece.box();
-        int spanX=old.maxX()-old.minX()+1,spanY=old.maxY()-old.minY()+1,spanZ=old.maxZ()-old.minZ()+1;
-        int sizeX=(turn&1)==0?spanX:spanZ,sizeZ=(turn&1)==0?spanZ:spanX;
+        // Height adjustment reads the unrotated template footprint, not the
+        // dimensions of a retained piece box from a prior decoration.
+        var template=templates.template(name);
+        int sizeX=template.sizeX(),sizeZ=template.sizeZ(),spanY=template.sizeY();
         if(!adjusted&&sizeX<=32&&spanY<=32) {
             int lowest=region.level().topExclusive(),sum=0;
             var kind=beached?WorldChunk.Heightmap.WORLD_SURFACE_WG:WorldChunk.Heightmap.OCEAN_FLOOR_WG;
@@ -47,8 +48,7 @@ final class ShipwreckPlacement {
             y=beached?lowest-spanY/2-random.nextInt(3):sum;
             data.put("TPY",new IntTag(y)); data.put("height_adjusted",new ByteTag((byte)1));
         }
-        var bounds=new StructureStarts.Box(old.minX(),y,old.minZ(),old.maxX(),y+spanY-1,old.maxZ());
-        var template=templates.template(name);
+        var bounds=template.bounds(x,y,z,turn,4,15);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,4,15);
             if(inside(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1])))
