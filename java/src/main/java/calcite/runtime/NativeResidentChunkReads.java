@@ -4,7 +4,7 @@ import calcite.game.BlockPos;
 import java.util.*;
 import java.util.function.LongUnaryOperator;
 
-/** Native FULL/BIOMES/STRUCTURES shared four-slot cache for accepted stock level reads.
+/** Native FULL/BIOMES/STRUCTURES/STARTS shared four-slot cache for accepted stock level reads.
  * Worker/witness reads are not requests. Every queued key carries its current
  * already-published FULL generation, never a request to admit missing land. */
 final class NativeResidentChunkReads {
@@ -13,7 +13,7 @@ final class NativeResidentChunkReads {
     private static final int SLOTS=4;
     private static long pack(int x,int z){return (x&0xffffffffL)|((long)z<<32);}
     private final long[] keys=new long[SLOTS],stamps=new long[SLOTS];
-    static final byte FULL=0, BIOMES=1, STRUCTURES=2;
+    static final byte FULL=0, BIOMES=1, STRUCTURES=2, STARTS=3;
     private final byte[] statuses=new byte[SLOTS];
     private int size;
     private record Ticket(long key,int level){}
@@ -174,6 +174,15 @@ final class NativeResidentChunkReads {
         clean(current);
         read(key,stamp,structure,structure?STRUCTURES:BIOMES);
     }
+    /** CAL-828 ordered reads before the first matching piece. Only a complete
+     * already-published FULL start set can enter this ordinary stock owner.
+     * The unsupported proto/disk read path must not synthesize its holders. */
+    boolean starts(List<Long> ordered,LongUnaryOperator current){
+        for(long key:ordered)if(current.applyAsLong(key)==0)return false;
+        clean(current);
+        for(long key:ordered)read(key,current.applyAsLong(key),true,STARTS);
+        return true;
+    }
     private boolean read(long key,long stamp,boolean load,byte status){
         int at=slot(key,status);
         if(at>=0&&(stamps[at]==stamp||stamps[at]==0&&!load))return false;
@@ -181,7 +190,7 @@ final class NativeResidentChunkReads {
         // storeInCache inserts a newer slot, without removing the older none.
         if(at>=0&&stamps[at]!=0)erase(at);
         if(load){
-            var ticket=new Ticket(key,status==STRUCTURES?36:33);
+            var ticket=new Ticket(key,status==STARTS?44:status==STRUCTURES?36:33);
             Long previous=pending.get(ticket);
             if(previous!=null&&previous!=stamp)pending.remove(ticket);
             if(pending.size()<MAX_PENDING)pending.putIfAbsent(ticket,stamp);

@@ -1,0 +1,62 @@
+/// Native D2686 artifact projection and repository order; never load native code.
+module local_bundle_pack_order_fixture
+
+import pack.repository.{PluginPack, Setup, discover}
+import plugin.bundle.{native_ext, target, read_bundle, extract_tree, extract_entry}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{make_dir_all, write_text, write}
+import std.path.{join}
+import std.zip.{Zip, Writer}
+import storage.level.{DataPacks}
+import storage.symlinks.{AllowList}
+
+pub fn main(){
+    let root = args()[0].copy()
+    let datapacks = join(root.copy(), "datapacks")
+    let owned = join(datapacks.copy(), "own")
+    make_dir_all(join(owned.copy(), "data/sample/recipe"))!
+    write_text(join(owned.copy(), "pack.mcmeta"), #"{"pack":{"description":"own","min_format":129,"max_format":129}}"#)!
+    write_text(join(owned.copy(), "data/sample/recipe/item.json"), "world")!
+    let variants = [
+        (String("missing"), String("")),
+        (String("above"), String(#"{"pack":{"description":"sample","min_format":129,"max_format":129}}"#)),
+        (String("below"), String(#"{"pack":{"description":"sample","min_format":129,"max_format":129},"calcite":{"below_world":true}}"#)),
+        (String("string"), String(#"{"pack":{"description":"sample","min_format":129,"max_format":129},"calcite":{"below_world":"true"}}"#)),
+        (String("invalid"), String(#"{"not_pack":{}}"#)),
+    ]
+    for (label, meta) in variants {
+        let bundle = join(root.copy(), "{label}.calcite")
+        var zip = Writer.new()
+        zip.add("plugin.toml", "id = \"sample\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n".to_bytes(), level: 0)
+        // This inert entry is only an artifact descriptor. Nothing loads or executes it.
+        zip.add("native/{target()}.{native_ext()}", [0u8, 1u8, 2u8].to_list(), level: 0)
+        zip.add("data/sample/recipe/item.json", "plugin".to_bytes(), level: 0)
+        zip.add("data/sample/tags/item/items.json", #"{"values":["minecraft:stone"]}"#.to_bytes(), level: 0)
+        zip.add("assets/sample/client.txt", "client only".to_bytes(), level: 0)
+        if not meta.is_empty() { zip.add("pack.mcmeta", meta.to_bytes(), level: 0) }
+        write(bundle.copy(), zip.finish())!
+        let artifact = read_bundle(bundle)!
+        let projected = join(root.copy(), "{label}-projection")
+        make_dir_all(projected.copy())!
+        // Native extraction owner handles exactly these two parts, not the native library.
+        extract_tree(artifact, "data/", join(projected.copy(), "data"))!
+        if artifact.pack_meta { extract_entry(artifact, String("pack.mcmeta"), join(projected.copy(), "pack.mcmeta"))! }
+        let setup = Setup {
+            datapacks: datapacks.copy(), make: true, safe: false, init: true, features: 1,
+            config: DataPacks { enabled: ["vanilla"], disabled: [] },
+            plugins: [PluginPack { plugin: "sample", root: projected }],
+        }
+        var vanilla = Writer.new()
+        vanilla.add("data/minecraft/dimension_type/overworld.json", "vanilla".to_bytes(), level: 0)
+        var logs = List<Entry>()
+        var allow = AllowList.nothing()
+        let repo = discover(Zip.open(vanilla.finish())!, setup, mut allow, mut logs)
+        let selection = repo.select(setup, mut logs)
+        let resources = repo.open(selection, mut logs)
+        let files = resources.list(String("recipe"), String(".json"), mut logs)!
+        assert(files.len() == 1, "exact one recipe winner")
+        let winner = String.from_utf8(resources.read(files[0])!)!
+        println("{label}\t{artifact.data_hash}\t{selection.packs.enabled.join(",")}\t{winner}")
+    }
+}

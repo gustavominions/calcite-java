@@ -398,8 +398,13 @@ final class LiveNaturalSpawning {
     List<StockSpawnSettings.Entry> spawnEntries(String biome,String category,BlockPos pos){
         var references=world.structureReferences(pos);
         java.util.Collection<String> names=references.isPresent()?references.get():settings.structures().keySet();
-        if(category.equals("monster")&&names.contains("minecraft:fortress")&&world.netherBricksBelow(pos)
-                &&world.structureContains(pos,"minecraft:fortress",false,0))return StockSpawnSettings.FORTRESS_ENEMIES;
+        if(category.equals("monster")&&names.contains("minecraft:fortress")&&world.netherBricksBelow(pos)){
+            if(world.structureContains(pos,"minecraft:fortress",false,0))return StockSpawnSettings.FORTRESS_ENEMIES;
+            // The failed nether-brick fast route may have evicted the reference
+            // slot; native structure_mobs_for asks for it again before generic overrides.
+            references=world.structureReferences(pos);
+            names=references.isPresent()?references.get():settings.structures().keySet();
+        }
         for(String name:names){
             var groups=settings.structures().get(name);
             if(groups==null)continue;

@@ -1441,6 +1441,131 @@ public final class InterruptedBelowZeroRetrogenTest {
                 +" reference FULL/packet bytes, stale/active/malformed/positive-mob refusals");
     }
 
+    private static ChunkNbtDocument decoratedLightingBody(ChunkPos at,String mode,boolean tick){
+        var raw=input(at,false);
+        var quart=SavedTerrainColumns.quarts(raw,LEVEL);
+        var neighborhood=new HashMap<ChunkPos,List<RuntimePalette>>();
+        for(var pos:FeatureDependencyPlan.window(at,1))neighborhood.put(pos,quart);
+        var body=TerrainHandoff.assemble(at,SavedTerrainColumns.terrain(raw,LEVEL),0L,neighborhood);
+        var queues=tick?new SavedChunkTicks.Queues(List.of(new calcite.game.ScheduledBlockTicks.Saved(
+                REG.blockTypeId("minecraft:stone"),new calcite.game.BlockPos((at.x()<<4)+2,-20,(at.z()<<4)+3),0,-1)),List.of())
+                :new SavedChunkTicks.Queues(List.of(),List.of());
+        var source=with(raw,"isLightOn",new ByteTag((byte)0));
+        if(!mode.equals("ordinary"))source=with(with(source,"blending_data",BLENDING),"UpgradeData",UPGRADE);
+        if(mode.equals("marked"))source=with(source,"retrogen",new CompoundTag(Map.of(
+                "target_status",new StringTag("minecraft:light"),
+                "statuses_to_rerun",RETRO.children().get("statuses_to_rerun"),"has_below_zero_retrogen",new ByteTag((byte)1))));
+        var doc=parkedFeatures(source,new FreshStockDecoration.Column(body,queues));
+        if(!mode.equals("reached"))doc=with(doc,"status",new StringTag("minecraft:initialize_light"));
+        // The saved final block biomes remain plains independent of the old
+        // noise grid, and must not be reconstituted from a representative quart.
+        var sec=doc.section(-4).orElseThrow();
+        var q=sec.palette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes()).orElseThrow();
+        q.set(0,REG.biomes().decode(new StringTag("minecraft:lush_caves")));
+        return doc.withSection(sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),q));
+    }
+
+    private static void mixedLightingFamily(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        settings(root,true);
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        var old=input(CENTER,true);
+        var quart=SavedTerrainColumns.quarts(old,LEVEL);
+        var neighborhood=new HashMap<ChunkPos,List<RuntimePalette>>();
+        for(var at:FeatureDependencyPlan.window(CENTER,1))neighborhood.put(at,quart);
+        var ownTerrain=TerrainHandoff.assemble(CENTER,SavedTerrainColumns.terrain(old,LEVEL),0L,neighborhood);
+        var earlyMarker=new CompoundTag(Map.of("target_status",new StringTag("minecraft:light"),
+                "statuses_to_rerun",RETRO.children().get("statuses_to_rerun"),"has_below_zero_retrogen",new ByteTag((byte)1)));
+        var early=with(parkedFeatures(with(old,"retrogen",earlyMarker),new FreshStockDecoration.Column(
+                ownTerrain,new SavedChunkTicks.Queues(List.of(),List.of()))),"status",new StringTag("minecraft:initialize_light"));
+        var reachedFields=new LinkedHashMap<>(early.tag().children());reachedFields.remove("retrogen");
+        var reached=early.withTag(new CompoundTag(reachedFields));
+        assert LegacyProtoCompletion.retainedLegacyLightingCenter(early,BOUNDS,true)
+                &&LegacyProtoCompletion.retainedLegacyLightingCenter(reached,BOUNDS,true);
+        assert !LegacyProtoCompletion.retainedLegacyLightingCenter(early,BOUNDS,false)
+                &&!LegacyProtoCompletion.retainedLegacyLightingCenter(reached,BOUNDS,false);
+        var marked=new ChunkPos(1,-1);var markerFree=new ChunkPos(-1,0);var ordinary=new ChunkPos(0,1);
+        var lit=new ChunkPos(1,0);
+        var saved=new HashMap<ChunkPos,ChunkNbtDocument>();
+        saved.put(marked,decoratedLightingBody(marked,"marked",true));
+        saved.put(markerFree,decoratedLightingBody(markerFree,"reached",true));
+        saved.put(ordinary,decoratedLightingBody(ordinary,"ordinary",true));
+        long seed;
+        try(var owner=SavedWorldStart.open(root)){
+            seed=owner.stockGeneration(DIM,surfaces,carvers,facts,null).seed();
+        }
+        assert LegacyProtoCompletion.initialStockSpawnEmpty(seed,CENTER);
+        var due=required.stream().filter(p->!p.equals(CENTER)&&!saved.containsKey(p)&&!p.equals(lit)
+                &&!LegacyProtoCompletion.initialStockSpawnEmpty(seed,p)).findFirst().orElseThrow();
+        saved.put(due,decoratedLightingBody(due,"reached",true));
+        for(var doc:saved.values())assert LegacyProtoCompletion.decoratedLightingDependency(doc,BOUNDS):doc.position();
+        for(var center:List.of(early,reached)){
+            for(var at:required)write(folder,at.equals(CENTER)?center:saved.getOrDefault(at,input(at,false)));
+            byte[] reference,referencePacket;
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var oldCohort=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                while(oldCohort.cohort().advance())assert oldCohort.cohort().nextDecoration()==null;
+                var full=oldCohort.finish().save(oldCohort.cohort().take().orElseThrow()).orElseThrow();
+                reference=full.document().bytes();referencePacket=full.packet().encode();
+            }
+            var before=new HashMap<ChunkPos,ByteBuffer>();
+            for(var at:required){
+                var doc=at.equals(CENTER)?center:saved.containsKey(at)?saved.get(at):at.equals(lit)?
+                        terminalBody(at,"light",true):terminalBody(at,"full",false);
+                write(folder,doc);before.put(at,ByteBuffer.wrap(read(folder,at)));
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(due,new AtomicBoolean(true),generator,null);throw new AssertionError("read-only neighbour original mob step skipped");}
+                catch(IOException refused){}
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                int steps=0;
+                while(resumed.cohort().advance()){steps++;assert resumed.cohort().nextDecoration()==null;}
+                assert steps==9:steps;
+                var cols=resumed.cohort().take().orElseThrow();
+                for(var at:List.of(marked,markerFree,ordinary,lit)){
+                    assert cols.get(at).terrain().noiseBiomes().isEmpty():at;
+                    assert cols.get(at).ticks().blocks().isEmpty():at; // neighbour save retains its actual waiting ticks
+                }
+                var full=resumed.finish().save(cols).orElseThrow();
+                assert Arrays.equals(reference,full.document().bytes())&&Arrays.equals(referencePacket,full.packet().encode());
+                for(var at:required)if(!at.equals(CENTER))assert before.get(at).equals(ByteBuffer.wrap(read(folder,at))):at;
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert Arrays.equals(reference,disk.load(CENTER).orElseThrow().document().bytes());
+                for(var at:required)if(!at.equals(CENTER))assert before.get(at).equals(ByteBuffer.wrap(read(folder,at))):at;
+            }
+            System.out.println("CAL-3243 "+(center.tag().children().containsKey("retrogen")?"marked LIGHT target":"reached marker-free")
+                    +": 9 direct lighting columns; 4 parked Saved.Decorated and 1 lit terminal dependency, waits/quarts/224 raw neighbours unchanged; "
+                    +reference.length+"/"+referencePacket.length+" exact FULL/packet bytes");
+        }
+        // Positive own original-mob step must still refuse under the actual seed.
+        settings(root,false);write(folder,early);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            assert !LegacyProtoCompletion.initialStockSpawnEmpty(generator.seed(),CENTER);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("positive original mob center accepted");}
+            catch(IOException|UnsupportedOperationException refused){}
+        }
+        assert Arrays.equals(early.bytes(),read(folder,CENTER));
+        settings(root,true);
+        var active=with(saved.get(marked),"status",new StringTag("minecraft:terrain"));write(folder,active);
+        assert !LegacyProtoCompletion.decoratedLightingDependency(active,BOUNDS);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("active dependency skipped");}
+            catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+        }
+        assert Arrays.equals(early.bytes(),read(folder,CENTER))&&Arrays.equals(active.bytes(),read(folder,marked));
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -1456,6 +1581,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("legacy_border")){legacyPastSpawnBorder(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("zero_structures")){zeroStructureRetrogenFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terminal_lighting")){terminalLightingFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("mixed_lighting")){mixedLightingFamily(root,surfaces,carvers,facts);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));

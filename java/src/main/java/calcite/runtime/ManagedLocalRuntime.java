@@ -15,14 +15,14 @@ public final class ManagedLocalRuntime {
             List<String> queries=List.of();
             if(args.length>10&&args[args.length-1].startsWith("query=")){
                 queries=List.of(args[args.length-1].substring(6).split(",",-1));
-                if(queries.size()>6||queries.stream().distinct().count()!=queries.size()||
-                        !Set.of("seed","difficulty","time","gametime","slime","state").containsAll(queries))throw new IOException("invalid private read-only queries");
+                if(queries.size()>7||queries.stream().distinct().count()!=queries.size()||
+                        !Set.of("seed","difficulty","time","gametime","slime","state","border").containsAll(queries))throw new IOException("invalid private read-only queries");
                 args=Arrays.copyOf(args,args.length-1);
             }
             var changes=new LinkedHashMap<String,String>();
             while(args.length>10){
                 String option=args[args.length-1];int sep=option.indexOf('=');
-                if(sep<0||!Set.of("set-time","pvp","spawning","difficulty","clear-weather","rain-weather").contains(option.substring(0,sep)))break;
+                if(sep<0||!Set.of("set-time","pvp","spawning","difficulty","clear-weather","rain-weather","border-size","border-center").contains(option.substring(0,sep)))break;
                 if(changes.putIfAbsent(option.substring(0,sep),option.substring(sep+1))!=null)throw new IOException("duplicate local setting");
                 args=Arrays.copyOf(args,args.length-1);
             }
@@ -32,6 +32,14 @@ public final class ManagedLocalRuntime {
                 String key=change.getKey(),value=change.getValue();
                 Object typed=switch(key){
                     case "set-time","clear-weather","rain-weather"->{int ticks=Integer.parseInt(value);if(ticks<0||!key.equals("set-time")&&ticks==0)throw new IOException("invalid local time");yield ticks;}
+                    case "border-size","border-center"->{
+                        var parts=value.split(":",-1);if(parts.length!=2)throw new IOException("invalid private border descriptor");
+                        double first=Double.parseDouble(parts[0]),second=key.equals("border-size")?Integer.parseInt(parts[1]):Double.parseDouble(parts[1]);
+                        if(!Double.isFinite(first)||!Double.isFinite(second)||key.equals("border-size")&&(first<1||first>PreparedWorldBorder.MAX_SIZE||second<0)||
+                                key.equals("border-center")&&(Math.abs(first)>PreparedWorldBorder.MAX_CENTER||Math.abs(second)>PreparedWorldBorder.MAX_CENTER))
+                            throw new IOException("invalid private border geometry");
+                        yield new double[]{first,second};
+                    }
                     case "difficulty"->calcite.wire.PlayJoinPackets.Difficulty.valueOf(value.toUpperCase(Locale.ROOT));
                     case "pvp"->{if(!Set.of("true","false").contains(value))throw new IOException("invalid local pvp");yield Boolean.valueOf(value);}
                     case "spawning"->{if(!value.equals("false"))throw new IOException("positive spawning has no adopted owner");yield false;}
@@ -39,7 +47,7 @@ public final class ManagedLocalRuntime {
                 };
                 accepted.put(key,typed);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [border-size=DIAMETER:TICKS] [border-center=X:Z] [query=seed,difficulty,time,gametime,slime,state,border]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
@@ -76,12 +84,15 @@ public final class ManagedLocalRuntime {
                         case "spawning"->managed.setLocalSpawning(false);
                         case "clear-weather"->managed.setLocalWeather(StockWeatherCommands.Kind.CLEAR,(Integer)change.getValue());
                         case "rain-weather"->managed.setLocalWeather(StockWeatherCommands.Kind.RAIN,(Integer)change.getValue());
+                        case "border-size"->{var pair=(double[])change.getValue();managed.setLocalBorderSize(pair[0],(int)pair[1]);}
+                        case "border-center"->{var pair=(double[])change.getValue();managed.setLocalBorderCenter(pair[0],pair[1]);}
                         default->throw new AssertionError();
                     }
                     for(int i=0;i<residentTicks;i++)managed.residentTick();
                     System.out.println("Private managed FULL ready: "+name+" "+center+" seed "+managed.seed()+"; resident ticks "+residentTicks);
                     for(String wanted:queries){
                         if(wanted.equals("state")){System.out.println("Private managed state: "+managed.localState());continue;}
+                        if(wanted.equals("border")){System.out.println("Private managed border: "+managed.localBorder());continue;}
                         if(wanted.equals("slime")){System.out.println("Private managed slime chunk: "+managed.slimeChunk());continue;}
                         String command=switch(wanted){case "time"->"time query time";case "gametime"->"time query gametime";default->wanted;};
                         var reply=managed.query(command);

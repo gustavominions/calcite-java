@@ -1,6 +1,7 @@
 package calcite.pack;
 
 import calcite.data.JsonReader;
+import calcite.plugin.LegacyBundle;
 import calcite.registry.RegistryTagDeclarations;
 import calcite.registry.RegistryTags;
 import calcite.pack.PackResourceStacks.Entry;
@@ -25,6 +26,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipFile;
+import java.util.zip.CRC32;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * A detached view of the selected world packs. Stock resources are supplied as a
@@ -46,20 +51,45 @@ public final class ServerDataPacks {
     private final List<Pack<byte[]>> layers;
     private final Map<Id, byte[]> overrides;
     private final List<List<PackResourceStacks.Block>> filters;
+    /** Explicit local inspection only. No plugin activation, trust decision, or selected-world edit. */
+    public record BundleInput(String id,Path archive,String sha256){
+        public BundleInput{
+            if(id==null||!id.matches("[a-z][a-z0-9_-]{0,63}")||id.equals("minecraft")||id.equals("calcite"))
+                throw new IllegalArgumentException("invalid selected plugin id");
+            archive=java.util.Objects.requireNonNull(archive).toAbsolutePath().normalize();
+            if(sha256==null||!sha256.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("expected pinned lowercase SHA-256");
+        }
+    }
+    public record BundleReceipt(String id,String artifactSha256,String dataHash,boolean belowWorld,boolean present){}
+    private final List<BundleReceipt> bundleReceipts;
 
     private ServerDataPacks(List<String> enabled, List<String> disabled, List<PackOrder.Line> logs,
                             List<Pack<byte[]>> layers, Map<Id, byte[]> overrides,
-                            List<List<PackResourceStacks.Block>> filters) {
+                            List<List<PackResourceStacks.Block>> filters,List<BundleReceipt> bundleReceipts) {
         this.enabled = List.copyOf(enabled);
         this.disabled = List.copyOf(disabled);
         this.logs = List.copyOf(logs);
         this.layers = List.copyOf(layers);
         this.overrides = Map.copyOf(overrides);
         this.filters = List.copyOf(filters);
+        this.bundleReceipts=List.copyOf(bundleReceipts);
     }
 
-    public static ServerDataPacks open(Path world, Optional<LevelData.DataPacks> saved, int features)
-            throws IOException {
+    public static ServerDataPacks open(Path world, Optional<LevelData.DataPacks> saved, int features)throws IOException{
+        return openDetached(world,saved,features,List.of());
+    }
+
+    /** A separate read-only projection, never called by live world startup. The caller
+     * explicitly selects already known local native artifacts and their order/pins.
+     * The bundle's code is never extracted, loaded, or considered trusted here. */
+    public static ServerDataPacks inspectLocalBundles(Path world,Optional<LevelData.DataPacks> saved,int features,List<BundleInput> bundles)throws IOException{
+        world=world.toAbsolutePath().normalize();
+        realParents(world);
+        if(bundles.isEmpty()||bundles.size()>64)throw new IOException("choose 1 to 64 explicit local bundle data packs");
+        return openDetached(world,saved,features,List.copyOf(bundles));
+    }
+
+    private static ServerDataPacks openDetached(Path world,Optional<LevelData.DataPacks> saved,int features,List<BundleInput> bundles)throws IOException{
         var found = new ArrayList<Discovered>();
         found.add(new Discovered(new PackOrder.Found("vanilla", PackOrder.Source.BUILT_IN, 1),
                 new PackMetadata("", PackFormat.Compatibility.COMPATIBLE, 1, List.of()), Map.of(), Map.of()));
@@ -100,6 +130,11 @@ public final class ServerDataPacks {
         } catch (NoSuchFileException absent) {
             if (!absent.getFile().equals(dir.toString())) throw absent;
         }
+        var receipts=new ArrayList<BundleReceipt>();var ids=new HashSet<String>();var artifacts=new HashSet<Path>();
+        for(BundleInput bundle:bundles){
+            if(!ids.add(bundle.id)||!artifacts.add(bundle.archive))throw new IOException("duplicate explicitly selected plugin bundle");
+            projectBundle(bundle,budget,found,logs,receipts);
+        }
         var config = saved.orElseGet(() -> new LevelData.DataPacks(List.of("vanilla"), List.of()));
         var selection = PackOrder.select(found.stream().map(Discovered::descriptor).toList(),
                 new PackOrder.BootOptions(config.enabled(), config.disabled(), features, saved.isEmpty(), false));
@@ -123,9 +158,102 @@ public final class ServerDataPacks {
             for (String overlay : pack.metadata().overlays())
                 for (var entry : overlays.getOrDefault(overlay, List.of())) overrides.put(entry.id(), entry.reference());
         }
-        return new ServerDataPacks(selection.enabled(), selection.disabled(), logs, layers, overrides, filters);
+        return new ServerDataPacks(selection.enabled(), selection.disabled(), logs, layers, overrides, filters,receipts);
     }
 
+    private static void realParents(Path path)throws IOException{
+        for(Path at=path;at!=null;at=at.getParent())if(!Files.isDirectory(at,NOFOLLOW))
+            throw new IOException("expected real local directory: "+at);
+    }
+    private static BasicFileAttributes attributes(Path path)throws IOException{return Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW);}
+    private static boolean sameFile(BasicFileAttributes a,BasicFileAttributes b){
+        return a.isRegularFile()&&b.isRegularFile()&&a.size()==b.size()&&a.lastModifiedTime().equals(b.lastModifiedTime())
+                &&java.util.Objects.equals(a.fileKey(),b.fileKey());
+    }
+    static String localNativeEntry()throws IOException{
+        String os=System.getProperty("os.name","").toLowerCase(java.util.Locale.ROOT);
+        String abi=System.getProperty("os.arch","").toLowerCase(java.util.Locale.ROOT);
+        String platform=os.startsWith("windows")?"windows":os.contains("mac")||os.contains("darwin")?"macos":os.contains("linux")?"linux":null;
+        String cpu=Set.of("aarch64","arm64").contains(abi)?"arm64":Set.of("amd64","x86_64").contains(abi)?"x64":null;
+        if(platform==null||cpu==null)throw new IOException("unsupported explicit native bundle platform");
+        String extension=platform.equals("windows")?"dll":platform.equals("macos")?"dylib":"so";
+        return "native/"+platform+"-"+cpu+"."+extension;
+    }
+    private static void projectBundle(BundleInput bundle,Budget budget,List<Discovered> found,List<PackOrder.Line> logs,
+            List<BundleReceipt> receipts)throws IOException{
+        Path path=bundle.archive;realParents(path.getParent());var before=attributes(path);
+        if(!before.isRegularFile()||before.size()>LegacyBundle.BUNDLE_MAX||!bundle.sha256.equals(LegacyBundle.sha256(path)))
+            throw new IOException("local native bundle SHA-256 differs from pin: "+bundle.id);
+        // Existing LegacyBundle inspection enforces portable names, clash and raw archive
+        // limits, and verified manifest bytes. Do not infer plugin identity/trust from code.
+        var inspection=LegacyBundle.inspect(path);
+        calcite.world.LocalAssetManifest.requireLiteralIdentity(inspection.manifest(),bundle.id);
+        if(!inspection.buildEntries().contains(localNativeEntry()))
+            throw new IOException("explicit bundle projection requires a native artifact for this platform: "+bundle.id);
+        var files=new LinkedHashMap<String,byte[]>();
+        if(!inspection.dataEntries().isEmpty()){
+            try(var zip=new ZipFile(path.toFile(),StandardCharsets.UTF_8)){
+                var selected=new ArrayList<String>(inspection.dataEntries());
+                if(inspection.packMeta())selected.add("pack.mcmeta");
+                for(String name:selected){
+                    budget.entry();var entry=zip.getEntry(name);
+                    if(entry==null||entry.isDirectory()||entry.getSize()>(name.equals("pack.mcmeta")?LegacyBundle.MANIFEST_MAX:FILE_LIMIT))
+                        throw new IOException("bundle data entry changed or exceeds detached resource bound: "+name);
+                    byte[] bytes;
+                    try(var in=zip.getInputStream(entry)){bytes=budget.read(in);}
+                    var crc=new CRC32();crc.update(bytes);
+                    if(bytes.length!=entry.getSize()||crc.getValue()!=entry.getCrc())throw new IOException("bundle data entry size/CRC differs: "+name);
+                    files.put(name,bytes);
+                }
+            }
+        }
+        realParents(path.getParent());
+        if(!sameFile(before,attributes(path))||!bundle.sha256.equals(LegacyBundle.sha256(path)))
+            throw new IOException("local native bundle changed during projection: "+bundle.id);
+        String id="plugin/"+bundle.id;
+        if(files.isEmpty()){receipts.add(new BundleReceipt(id,bundle.sha256,inspection.dataHash(),false,false));return;}
+        // Native bundle_pack extracts only data/ and root pack.mcmeta, and defaults
+        // a missing metadata file to an ordinary compatible Plugin <id> pack.
+        var raw=files.get("pack.mcmeta");Map<?,?> fields=Map.of();PackMetadata meta;
+        if(raw==null)meta=new PackMetadata("{\"text\":\"Plugin "+bundle.id+"\"}",PackFormat.Compatibility.COMPATIBLE,0,List.of());
+        else{
+            final String json;
+            try{json=StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(raw)).toString();}
+            catch(java.nio.charset.CharacterCodingException invalid){throw new IOException("invalid bundle pack.mcmeta UTF-8: "+bundle.id,invalid);}
+            var decoded=PackMetadata.decode(id,json);logs.addAll(decoded.logs());
+            if(decoded.metadata().isEmpty()){receipts.add(new BundleReceipt(id,bundle.sha256,inspection.dataHash(),false,false));return;}
+            var tree=JsonReader.parseDocument(json);
+            if(!(tree instanceof Map<?,?> map))throw new IOException("bundle pack.mcmeta isn't an object");
+            fields=map;meta=decoded.metadata().orElseThrow();
+        }
+        boolean below=fields.get("calcite") instanceof Map<?,?> own&&Boolean.TRUE.equals(own.get("below_world"));
+        var descriptor=new PackOrder.Found(id,PackOrder.Source.PLUGIN,meta.features(),below);
+        found.add(new Discovered(descriptor,meta,fields,files));
+        receipts.add(new BundleReceipt(id,bundle.sha256,inspection.dataHash(),below,true));
+    }
+
+    public static int inspectBundlesCli(String[] args){
+        if(args.length<3){System.err.println("Usage: --inspect-plugin-datapacks WORLD ID=SHA256=LOCAL_CALCITE ...");return 2;}
+        try{
+            var bundles=new ArrayList<BundleInput>();
+            for(int i=2;i<args.length;i++){
+                String[] row=args[i].split("=",3);
+                if(row.length!=3)throw new IllegalArgumentException("expected explicit ID=SHA256=LOCAL_CALCITE");
+                bundles.add(new BundleInput(row[0],Path.of(row[2]),row[1]));
+            }
+            // Match native initial selection from vanilla. This is a detached view only.
+            var packs=inspectLocalBundles(Path.of(args[1]),Optional.empty(),1,bundles);
+            System.out.println("Selected local pack order: "+String.join(",",packs.enabled()));
+            for(var receipt:packs.bundleReceipts()){
+                System.out.println(receipt.id+" data-sha256="+receipt.dataHash+" present="+receipt.present+" below-world="+receipt.belowWorld);
+            }
+            for(var line:packs.logs())System.out.println(line.level()+": "+line.message());
+            System.out.println("Detached local inspection only; no plugin activated, no world modified.");
+            return 0;
+        }catch(IOException|IllegalArgumentException invalid){System.err.println("Local bundle data pack refused: "+invalid.getMessage());return 1;}
+    }
+    public List<BundleReceipt> bundleReceipts(){return bundleReceipts;}
     public List<String> enabled() { return enabled; }
     public List<String> disabled() { return disabled; }
     public List<PackOrder.Line> logs() { return logs; }

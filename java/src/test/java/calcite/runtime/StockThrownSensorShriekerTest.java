@@ -146,9 +146,10 @@ public final class StockThrownSensorShriekerTest {
                 check(order.stream().noneMatch(x->x.startsWith("target")||x.startsWith("shriek")),"no native tendrils receiver without responsible player");
                 return;
             }
-            eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),100),true);
-            eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),101),false);
-            eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,7.5),2),false);
+            eq(items.projectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),100,false),true);
+            eq(items.projectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),100,true),false);
+            eq(items.projectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),101,false),false);
+            eq(items.projectileGoneContact(ARROW,P,new Vec3(4.5,6.5,7.5),2,false),false);
             for(int t=2;t<=5;t++){age.set(t);sim.tickAt(true,t,0);}
             physical(disk,active,armed,row(SENSOR,EMPTY,2),row(SHRIEKER,candidate(TENDRILS,5),3));
             eq(draws.get(),1);eq(order,List.of("sourceParticle4","sourceParticle4","sensor3","click"));

@@ -722,35 +722,72 @@ final class LegacyProtoCompletion {
      * Only a complete canonical stock physical terminal body is a read-only
      * lighting dependency. This does not authorize promoting that body. */
     static boolean terminalLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return terminalLightingDependency(doc,dim,false);
+    }
+
+    /** Shape receipt for the existing independently verified positive
+     * structure start/ref owner. It grants no start geometry or admission. */
+    static boolean structuredTerminalLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return terminalLightingDependency(doc,dim,true);
+    }
+
+    private static boolean terminalLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean structured){
         var f=doc.tag().children();
         if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky()
                 ||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
                 ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
                 ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
                 ||!Set.of("light","spawn","full").contains(path(f.get("status")))
-                ||!emptyStructures(f.get("structures")))return false;
+                ||(structured?!structuredFields(f.get("structures")):!emptyStructures(f.get("structures"))))return false;
         if(f.containsKey("blending_data")||f.containsKey("UpgradeData")){
             if(!canonicalReachedMetadata(doc))return false;
         }
         if(f.containsKey("retrogen")){
-            if(!litRetrogen(doc,dim)||!(f.get("retrogen") instanceof CompoundTag r)
+            if(!litRetrogen(doc,dim,structured&&!emptyStructures(f.get("structures")))
+                    ||!(f.get("retrogen") instanceof CompoundTag r)
                     ||RETRO_STAGE.indexOf(retrogenTarget(r))<=RETRO_STAGE.indexOf(path(f.get("status"))))return false;
         }
         return litBody(doc,dim,true);
     }
 
-    /** A decorated marked old column whose own native feature and original
-     * mob work are already over; prove its complete saved geometry and biome
-     * grids without issuing any successor status to a neighbour. */
-    static boolean markedTerminalLightingCenter(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+    /** Saved.Decorated is also terminal for feature work. The neighbour
+     * may still need its own light or original-mob stage; this is a read-only
+     * dependency and not a promotion. Retain only complete canonical bodies. */
+    static boolean decoratedLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        if(!dim.hasSky())return false;
+        var fields=doc.tag().children();
+        if(fields.containsKey("retrogen")){
+            if(!(fields.get("retrogen") instanceof CompoundTag r)
+                    ||!new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
+                    ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(r.children().keySet())
+                    ||!parkedRetrogen(doc,dim.minY(),dim.sections()))return false;
+            var projected=new LinkedHashMap<>(fields);projected.remove("retrogen");
+            doc=doc.withTag(new CompoundTag(projected));
+        }
+        return reachedLegacyDecoration(doc,dim.minY(),dim.sections())
+                ||ordinaryDecoratedDependency(doc,dim.minY(),dim.sections());
+    }
+
+    static boolean retainedLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return terminalLightingDependency(doc,dim)||decoratedLightingDependency(doc,dim);
+    }
+
+    /** The saved old column's feature step is over. The past-spawn marker
+     * already closes its original-mob step; earlier or reached targets must
+     * separately prove the stock empty step from the actual dimension seed. */
+    static boolean retainedLegacyLightingCenter(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
+        if(!dim.hasSky())return false;
         var f=doc.tag().children();
-        if(!dim.hasSky()||!Set.of("features","initialize_light").contains(path(f.get("status")))
-                ||!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
-                ||!new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
-                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(r.children().keySet())
-                ||!parkedRetrogen(doc,dim.minY(),dim.sections()))return false;
+        if(!f.containsKey("retrogen"))return emptySpawnProof&&reachedLegacyDecoration(doc,dim.minY(),dim.sections());
+        if(!(f.get("retrogen") instanceof CompoundTag r)
+                ||!pastSpawnRetrogen(r)&&!emptySpawnProof
+                ||!decoratedLightingDependency(doc,dim))return false;
         var projected=new LinkedHashMap<>(f);projected.remove("retrogen");
         return reachedLegacyDecoration(doc.withTag(new CompoundTag(projected)),dim.minY(),dim.sections());
+    }
+
+    static boolean markedTerminalLightingCenter(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return retainedLegacyLightingCenter(doc,dim,false);
     }
 
     private static boolean litBody(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached){

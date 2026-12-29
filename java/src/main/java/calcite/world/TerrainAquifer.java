@@ -35,7 +35,15 @@ final class TerrainAquifer {
     private final Status globalWater, globalLava;
     private final int maxSurface;
     private final boolean preseeded;
-    private final Map<Grid,Cell> cells=new HashMap<>();
+    // Native cell_status/locations: a bounded dense Y/Z/X bank for
+    // ordinary generation volumes. Retain the scalar map for unusual
+    // packed-int diagnostics/out-of-cut internal probes.
+    private final int minGX,minGY,minGZ,sizeX,sizeY,sizeZ;
+    private final Cell[] cellBank;
+    private Map<Grid,Cell> spill;
+    private final byte[] bandState;
+    private final int[] bandLevel;
+    private final Status[] bandFluid;
     private final Map<Long,Integer> pointSurfaces=new HashMap<>();
     private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
     private final int[] bulkSurfaces;
@@ -82,8 +90,18 @@ final class TerrainAquifer {
         if(qx<=0 || qz<=0) throw new Limit("IllegalArgumentException","Size must be positive, was: "+qx+"x1x"+qz);
         if(qx>64 || qz>64) throw new Limit("OutOfMemoryError","Java heap space");
         surfaceX=minQX; surfaceZ=minQZ; surfaceWidth=qx; surfaceDepth=qz;
+        this.minGX=minGX;this.minGY=Math.floorDiv(minY+1,12)-1;this.minGZ=minGZ;
+        sizeX=sx;sizeY=sy;sizeZ=sz;
+        cellBank=sx>0&&sy>0&&sz>0&&cells>0&&cells<=4096&&(long)sx*sy*sz==cells?new Cell[cells]:null;
+        // Stock pure samplers, same bounded packed-block geometry as the
+        // native band proof. Never infer uniformity from blended input.
+        boolean bands=cellBank!=null&&blend==null&&water!=air&&water!=lava
+                &&minX>=-30000000&&maxX<=30000000&&minZ>=-30000000&&maxZ<=30000000
+                &&minY>=-2032&&maxY<=2031&&sea>=-2032&&sea<=2031;
+        bandState=bands?new byte[cells]:null;
+        bandLevel=bands?new int[cells]:null;
+        bandFluid=bands?new Status[cells]:null;
         if (preseeded) {
-            int minGY=Math.floorDiv(minY+1,12)-1;
             if (blend!=null || sx!=3 || sz!=3 || given.layout().cellCount()!=cells)
                 throw new IllegalArgumentException("incompatible filled aquifer");
             // Native Aquifer.given consumes the packed levels instead of querying the surface.
@@ -91,7 +109,7 @@ final class TerrainAquifer {
             maxSurface=given.maxSurface();
             skipAbove=(Math.floorDiv(maxSurface+20,12)+1)*12+10;
             for(int i=0;i<cells;i++) {
-                Cell cell=cell(new Grid(minGX+i%3,minGY+i/9,minGZ+i/3%3));
+                Cell cell=cell(minGX+i%3,minGY+i/9,minGZ+i/3%3);
                 cell.learned=given.cell(i);
             }
             return;
@@ -124,6 +142,23 @@ final class TerrainAquifer {
         if (y<Math.min(-54,sea)) return lava;
 
         int gx=(x-5)>>4, gy=Math.floorDiv(y+1,12), gz=(z-5)>>4;
+        if(bandState!=null&&bandInBounds(gx,gy,gz)) {
+            int bi=index(gx,gy,gz);
+            byte state=bandState[bi];
+            if(state==0) bandState[bi]=1; // native: classify on the second hit
+            else {
+                if(state==1) state=classifyBand(gx,gy,gz,bi);
+                if(state==3) {
+                    int result=bandFluid[bi].at(y,air);
+                    // Preserve the real water-over-lava scheduling edge.
+                    if(result!=water || y-1>=Math.min(-54,sea)) return result;
+                } else if(y>=bandLevel[bi]+5) {
+                    // All neighbouring statuses at least five blocks below:
+                    // both pressure and flow tests are non-positive.
+                    return air;
+                }
+            }
+        }
         if (gx!=gridX||gy!=gridY||gz!=gridZ) ensureNearby(gx,gy,gz);
         if(!horizontalValid||cachedX!=x||cachedZ!=z){
             for(int i=0;i<nearby.length;i++){
@@ -201,26 +236,54 @@ final class TerrainAquifer {
     private void ensureNearby(int gx,int gy,int gz) {
         int i=0;
         for(int dx=0;dx<2;dx++) for(int dy=-1;dy<2;dy++) for(int dz=0;dz<2;dz++) {
-            Grid p=new Grid(gx+dx,gy+dy,gz+dz);
-            nearby[i++]=cell(p);
+            nearby[i++]=cell(gx+dx,gy+dy,gz+dz);
         }
         gridX=gx; gridY=gy; gridZ=gz;horizontalValid=false;
     }
 
-    private Cell cell(Grid p) {
-        Cell cell=cells.get(p);
-        if(cell==null) {
-            var source=random.at(p.x,p.y,p.z);
-            int x=p.x*16+source.nextInt(10), y=p.y*12+source.nextInt(9), z=p.z*16+source.nextInt(10);
-            // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
-            cell=new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
-            cells.put(p,cell);
+    private boolean inBounds(int gx,int gy,int gz) {
+        return gx>=minGX&&(long)gx-minGX<sizeX&&gy>=minGY&&(long)gy-minGY<sizeY
+                &&gz>=minGZ&&(long)gz-minGZ<sizeZ;
+    }
+    private boolean bandInBounds(int gx,int gy,int gz) {
+        return inBounds(gx,gy-1,gz)&&inBounds(gx+1,gy+1,gz+1);
+    }
+    private int index(int gx,int gy,int gz){return ((gy-minGY)*sizeZ+(gz-minGZ))*sizeX+gx-minGX;}
+
+    private Cell cell(int gx,int gy,int gz) {
+        if(cellBank!=null&&inBounds(gx,gy,gz)){
+            int i=index(gx,gy,gz);Cell c=cellBank[i];
+            if(c==null)cellBank[i]=c=newCell(gx,gy,gz);
+            return c;
         }
-        return cell;
+        if(spill==null)spill=new HashMap<>();
+        Grid p=new Grid(gx,gy,gz);Cell c=spill.get(p);
+        if(c==null)spill.put(p,c=newCell(gx,gy,gz));
+        return c;
+    }
+    private Cell newCell(int gx,int gy,int gz) {
+        var source=random.at(gx,gy,gz);
+        int x=gx*16+source.nextInt(10), y=gy*12+source.nextInt(9), z=gz*16+source.nextInt(10);
+        // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
+        return new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
+    }
+
+    /** Native check_band_uniform: all twelve positions, in original order.
+     * Only identical complete FluidStatus values prove a uniform band;
+     * otherwise retain their greatest level for the native dry bound. */
+    private byte classifyBand(int gx,int gy,int gz,int bi) {
+        Status first=null;boolean uniform=true;int max=Integer.MIN_VALUE;
+        for(int dx=0;dx<2;dx++)for(int dy=-1;dy<2;dy++)for(int dz=0;dz<2;dz++){
+            var s=learn(cell(gx+dx,gy+dy,gz+dz));max=Math.max(max,s.level);
+            if(first==null)first=s;else if(!first.equals(s))uniform=false;
+        }
+        bandLevel[bi]=max;
+        if(uniform)bandFluid[bi]=first;
+        return bandState[bi]=(byte)(uniform?3:2);
     }
 
     int maximumSurface(){ return maxSurface; }
-    Status gridStatus(int gx,int gy,int gz){ return learn(cell(new Grid(gx,gy,gz))); }
+    Status gridStatus(int gx,int gy,int gz){ return learn(cell(gx,gy,gz)); }
 
     private Status learn(Cell p) {
         if(p.learned==null) {

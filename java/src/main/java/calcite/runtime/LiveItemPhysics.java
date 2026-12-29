@@ -407,10 +407,35 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @FunctionalInterface interface ArrowLandCommit {
         boolean commit(LiveSavedVibrations.Candidate candidate)throws IOException;
     }
+    @FunctionalInterface interface EntityLandPrepare {
+        LiveSavedVibrations.Candidate prepare(Vec3 hit,java.util.UUID source,java.util.UUID owner,long time);
+    }
+    private EntityLandPrepare entityLandPrepare;
+    void ordinaryEntityLand(EntityLandPrepare prepare){entityLandPrepare=Objects.requireNonNull(prepare);}
     private ArrowLandPrepare arrowLandPrepare;
     private ArrowLandCommit arrowLandCommit;
     void ordinaryArrowLand(ArrowLandPrepare prepare,ArrowLandCommit commit){
         arrowLandPrepare=Objects.requireNonNull(prepare);arrowLandCommit=Objects.requireNonNull(commit);
+    }
+    @Override public LiveItemEntities.ArrowLandPost prepareEntityProjectileLand(ResidentProjectileRay.Hit hit,Vec3 from,
+            java.util.UUID source,java.util.UUID owner,long time){
+        if(entityLandPrepare==null||hit==null||hit.player()||source==null||!headlessFrameAudienceFree())return null;
+        var point=hit.point();double length=Math.abs(point.x()-from.x())+Math.abs(point.y()-from.y())+Math.abs(point.z()-from.z());
+        var col=ChunkPos.containing(from.x(),from.z());
+        if(!Double.isFinite(length)||length<=0||length>4||!col.equals(ChunkPos.containing(point.x(),point.z()))
+                ||!level.fullResident(col)||!level.blocksTicking(col))return null;
+        // Prefix of the actual accepted resident ray, through known ordinary
+        // air. Unlike a block landing, the Native Landing carries no state.
+        var known=new boolean[]{true};
+        var checked=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public List<Aabb> boxes(BlockPos p,calcite.game.BlockRaycast.ShapeKind kind){
+                if(level.block(p).orElse(-1)!=0)known[0]=false;
+                return List.of();
+            }
+        },from,point,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+        if(!known[0]||!checked.missed())return null;
+        var candidate=entityLandPrepare.prepare(point,source,owner,time);
+        return candidate==null?null:new LiveItemEntities.ArrowLandPost(candidate);
     }
     /** Real accepted same-column stock block ray, after the existing
      * projectile's block effects. No new owner/ticket or fabricated impact. */
@@ -2239,14 +2264,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return support;
     }
     @Override public java.util.Optional<java.util.List<String>> structureReferences(BlockPos at){
-        return java.util.Optional.of(level.structureReferences(at));
+        return java.util.Optional.of(level.locationReferences(at));
     }
     @Override public boolean netherBricksBelow(BlockPos at){
         var state=level.block(at.offset(0,-1,0));
         return state.isPresent()&&registry.commandText(state.getAsInt()).equals("minecraft:nether_bricks");
     }
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece){return structureContains(at,structure,piece,0);}
-    @Override public boolean structureContains(BlockPos at,String structure,boolean piece,int padding){return level.structureContains(at,structure,piece,padding);}
+    @Override public boolean structureContains(BlockPos at,String structure,boolean piece,int padding){return level.spawnStructureContains(at,structure,piece,padding);}
     @Override public java.util.Optional<String> biome(BlockPos at){return level.biome(at);}
     @Override public boolean spawnOriginOpen(BlockPos p){
         return level.spawnOriginOpen(p,state->{

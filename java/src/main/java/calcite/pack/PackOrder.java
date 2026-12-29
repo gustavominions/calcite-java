@@ -10,8 +10,9 @@ public final class PackOrder {
     private PackOrder() {}
 
     public enum Source { BUILT_IN, FEATURE, WORLD, PLUGIN }
-    public record Found(String id, Source source, int features) {
-        public Found(String id, Source source) { this(id, source, 0); }
+    public record Found(String id, Source source, int features,boolean belowWorld) {
+        public Found(String id, Source source, int features) { this(id, source, features,false); }
+        public Found(String id, Source source) { this(id, source, 0,false); }
     }
 
     public record BootOptions(List<String> enabled, List<String> disabled, int features,
@@ -57,13 +58,18 @@ public final class PackOrder {
     private static List<String> pluginsLast(Iterable<String> names, List<Found> found) {
         var ordered = new ArrayList<String>();
         var present = new HashSet<String>();
-        for (String id : names) {
-            present.add(id);
-            if (!id.startsWith("plugin/")) ordered.add(id);
+        for(String id:names)present.add(id);
+        var low=new ArrayList<String>();var high=new ArrayList<String>();
+        for(Found pack:found)if(pack.source()==Source.PLUGIN&&present.contains(pack.id()))
+            (pack.belowWorld()?low:high).add(pack.id());
+        // Native D2548/D2686 inserts low plugin packs right above vanilla,
+        // in actual supplied plugin order; high packs remain last.
+        if(!present.contains("vanilla"))ordered.addAll(low);
+        for(String id:names){
+            if(id.startsWith("plugin/"))continue;
+            ordered.add(id);if(id.equals("vanilla"))ordered.addAll(low);
         }
-        for (Found pack : found) {
-            if (pack.source() == Source.PLUGIN && present.contains(pack.id())) ordered.add(pack.id());
-        }
+        ordered.addAll(high);
         return ordered;
     }
 

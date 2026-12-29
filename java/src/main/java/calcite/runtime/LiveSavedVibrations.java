@@ -514,6 +514,20 @@ final class LiveSavedVibrations {
         return new Candidate(prepared.target(),prepared.expected(),
                 tag(null,0,new Event(new CompoundTag(raw),event.from,event.distance,2),time));
     }
+    Candidate prepareEntityProjectileLand(Vec3 at,UUID source,UUID owner,long time){
+        if(particle==null||source==null||time!=world.gameTime())return null;
+        var from=new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()));
+        if(world.state(from).orElse(-1)!=0)return null;
+        UUID ordinary=ordinaryProjectileOwner(source);
+        if(ordinary!=null&&!ordinary.equals(owner))return null;
+        var prepared=prepareEvent(from,at,"minecraft:projectile_land",source,false,true);
+        if(prepared==null)return null;
+        var data=carried(prepared.listener(),8);
+        if(data==null||data.current!=null||data.candidate==null||data.candidate.frequency!=2||data.chosenAt!=time)return null;
+        var e=data.candidate;var raw=new LinkedHashMap<>(e.raw.children());
+        if(owner!=null)raw.put("projectile_owner",LiveItemEntities.uuidTag(owner));
+        return new Candidate(prepared.target(),prepared.expected(),tag(null,0,new Event(new CompoundTag(raw),e.from,e.distance,2),time));
+    }
     boolean commitArrowLand(Candidate candidate)throws IOException{
         var p=candidate.target();int state=world.state(p).orElse(-1);
         if(state<0||!blocks.savedOrdinarySensorInactive(state)||
@@ -645,12 +659,13 @@ final class LiveSavedVibrations {
         for(var p:arrowItems.responsibleItemSources(now,arrowOnline))if(source.equals(p.uuid()))return null;
         return owner;
     }
-    private boolean ordinaryProjectileReceipt(Event event,Vec3 contact){
+    private boolean ordinaryProjectileReceipt(Event event,Vec3 contact){return ordinaryProjectileReceipt(event,contact,false);}
+    private boolean ordinaryProjectileReceipt(Event event,Vec3 contact,boolean entityOnly){
         if(arrowItems==null)return false;
         var fields=event.raw.children();UUID source=calcite.game.EntityUuids.read(fields.get("source")),
                 stored=calcite.game.EntityUuids.read(fields.get("projectile_owner"));
         UUID owner=ordinaryProjectileOwner(source);
-        return owner!=null&&owner.equals(stored)&&arrowItems.stoneProjectileGoneContact(source,owner,contact,world.gameTime());
+        return owner!=null&&owner.equals(stored)&&arrowItems.projectileGoneContact(source,owner,contact,world.gameTime(),entityOnly);
     }
     private boolean readyShrieker(ArrowPair pair){
         var f=pair.row.children();int state=world.state(pair.receiver).orElse(-1);
@@ -670,7 +685,8 @@ final class LiveSavedVibrations {
             }else if(!arrowItems.embeddedArrowSourceContact(arrow.uuid(),arrived.from,world.gameTime()))return null;
             var hit=new BlockPos(floor(arrived.from.x()),floor(arrived.from.y()),floor(arrived.from.z()));
             int hitState=world.state(hit).orElse(-1);
-            if(hitState<0||!R.commandText(hitState).equals("minecraft:stone"))return null;
+            if((hitState<0||!R.commandText(hitState).equals("minecraft:stone"))&&
+                    (arrow!=null||!ordinaryProjectileReceipt(arrived,arrived.from,true)))return null;
             owner=arrow==null?calcite.game.EntityUuids.read(fields.get("projectile_owner")):arrow.owner();
         }else if(!(new StringTag("minecraft:bounce").equals(type)||new StringTag("minecraft:hit_ground").equals(type))||
                 fields.containsKey("projectile_owner")||!ownedItemSource(source))return null;

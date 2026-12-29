@@ -93,6 +93,18 @@ public final class PreparedWorldBorder {
         return true;
     }
 
+    /** Native owner setter (WorldChange.Size), unlike /worldborder's no-op
+     * checks. In particular setting the current diameter cancels a lerp. */
+    public synchronized void setNativeLocalSize(double diameter,int ticks){
+        if(!Double.isFinite(diameter)||diameter<1||diameter>MAX_SIZE||ticks<0)throw new IllegalArgumentException("invalid border size or duration");
+        double current=size;
+        if(ticks>0){
+            lerp(current,diameter,ticks);
+            if(moving)queue(new PlayBorderPackets.LerpSize(current,diameter,ticks));else queue(new PlayBorderPackets.Size(target()));
+        }else{
+            moving=false;size=diameter;dirty=true;queue(new PlayBorderPackets.Size(diameter));
+        }
+    }
     public synchronized boolean setCenter(double x, double z) {
         if (!Double.isFinite(x) || !Double.isFinite(z) || Math.abs(x) > MAX_CENTER || Math.abs(z) > MAX_CENTER)
             throw new IllegalArgumentException("invalid border center");

@@ -37,6 +37,7 @@ public final class ServerMain {
         Local resource pack: --pack-resource-folder LOCAL_FOLDER NEW_LOCAL_ZIP
         Selected local assets: --pack-resource-assets NEW_LOCAL_ZIP ID=ASSET_ONLY_DIR ...
         Selected local source assets: --pack-resource-plugin-assets NEW_LOCAL_ZIP ID=SOURCE_DIR ...
+        Detached local bundle packs: --inspect-plugin-datapacks WORLD ID=SHA256=LOCAL_CALCITE ...
         Local plugin bundle: --pack-plugin LOCAL_FOLDER NEW_LOCAL_CALCITE_BUNDLE
         Cold journaled rollback: --rollback-managed-world-journaled or --resume-managed-world-rollback-journaled WORLD OWNER:PATH TYPE GENERATOR SEED SNAPSHOT_UUID X Z JOURNAL_DIR
         Cold managed logical deletion: --delete-managed-world or --resume-managed-world-delete WORLD OWNER:PATH TYPE GENERATOR SEED
@@ -220,6 +221,7 @@ public final class ServerMain {
         if(args.length>0&&(args[0].equals("--pack-resource-assets")||args[0].equals("--pack-resource-plugin-assets")))return calcite.world.LocalMergedResourcePack.run(args);
         if(args.length>0&&args[0].equals("--pack-plugin"))return calcite.world.LocalPluginBundleBuilder.run(args);
         if(args.length>0&&args[0].equals("--inspect-plugin-upload"))return calcite.world.LocalDirectoryBundlePreflight.run(args);
+        if(args.length>0&&args[0].equals("--inspect-plugin-datapacks"))return calcite.pack.ServerDataPacks.inspectBundlesCli(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);
         if(args.length>0&&args[0].equals("--render-generator"))return GeneratorRenderCommand.run(args);
         if(args.length>0&&args[0].equals("--check-generator"))return GeneratorCheckCommand.run(args);

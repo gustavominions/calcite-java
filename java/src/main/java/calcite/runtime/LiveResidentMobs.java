@@ -701,13 +701,15 @@ final class LiveResidentMobs {
         return false;
     }
     java.util.OptionalLong selectorFireballs(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){return fireballs.selectorCount(accessible,tests,area);}
+    int count(){return mobs.size();}
+    int fireballCount(){return fireballs.count();}
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
-    boolean stoneFireballGoneContact(UUID source,UUID owner,Vec3 center,long gameTime){
-        return fireballs.stoneGoneContact(source,owner,center,gameTime);
+    boolean physicalFireballGoneContact(UUID source,UUID owner,Vec3 point,long gameTime,boolean entityOnly){
+        return fireballs.physicalGoneContact(source,owner,point,gameTime,entityOnly);
     }
-    boolean pendingStoneFireballLandAt(ChunkPos column){return fireballs.pendingStoneLandAt(column);}
-    void finishPendingStoneFireballLand()throws IOException{fireballs.finishPendingStoneLand();}
+    boolean pendingPhysicalFireballLandAt(ChunkPos column){return fireballs.pendingPhysicalLandAt(column);}
+    void finishPendingPhysicalFireballLand()throws IOException{fireballs.finishPendingPhysicalLand();}
     List<LiveBlazeFireballs.ResponsibleSource> responsibleFireballSources(long gameTime,Set<UUID> online){
         return fireballs.responsibleSources(gameTime,online);
     }
@@ -2907,6 +2909,22 @@ final class LiveResidentMobs {
     private static double distanceSquared(Vec3 a,Vec3 b){
         double x=a.x()-b.x(),y=a.y()-b.y(),z=a.z()-b.z();
         return x*x+y*y+z*z;
+    }
+    private static boolean ordinaryHarmlessProjectileAnimal(String name){
+        return switch(name){case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep"->true;default->false;};
+    }
+    Target harmlessProjectileTarget(ResidentProjectileRay.Hit hit,boolean fireball,boolean creative){
+        if(hit==null||hit.player())return null;
+        var m=byId.get(hit.entity());
+        // Existing saved ordinary, dimensionally exact resident body. A
+        // snowball's zero damage does not post ENTITY_DAMAGE. A small
+        // fireball must actually be refused by permanent invulnerability
+        // (never a temporary hurt cooldown or a creative attack).
+        if(m==null||!m.uuid.equals(hit.uuid())||m.health<=0||!m.noAi()||!m.noGravity||!knownCarryPeer(m)
+                ||m.growth==null||m.growth.age()!=0||m.fireTicks!=0||m.pendingLidMove
+                ||!ordinaryHarmlessProjectileAnimal(m.name)
+                ||fireball&&(!m.invulnerable||creative))return null;
+        return targetRow(m);
     }
     void trace(ResidentProjectileRay ray,UUID excluded){
         for(var m:mobs.values())if(m.health>0&&!m.uuid.equals(excluded))

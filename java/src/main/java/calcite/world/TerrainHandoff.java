@@ -75,6 +75,11 @@ public final class TerrainHandoff {
                                       boolean center)throws java.io.IOException{
         if(!center&&(!SavedTerrainColumns.full(doc)||!new calcite.wire.NbtCodec.ByteTag((byte)1)
                 .equals(doc.tag().children().get("isLightOn"))))throw new java.io.IOException("retained light needs a lit FULL neighbor");
+        return decodeRetainedForLighting(doc,dim,center);
+    }
+
+    private static Unlit decodeRetainedForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,
+                                                   boolean center)throws java.io.IOException{
         for(var key:List.of("block_entities","entities")){
             var tag=doc.tag().children().get(key);
             if(tag!=null&&!(tag instanceof calcite.wire.NbtCodec.ListTag rows&&rows.elements().isEmpty()))
@@ -104,15 +109,28 @@ public final class TerrainHandoff {
         return new Unlit(doc.position(),retained.world(),quarts,post,ChunkProperties.vanilla26_4_1());
     }
 
-    /** The native terminal Saved.Full classification includes LIGHT/SPAWN.
-     * Decode their final palettes into a private lighting input, never a
-     * storage or player-visible FULL document. No reconstructed noise biomes. */
-    static Unlit retainedTerminalForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
-        if(!LegacyProtoCompletion.terminalLightingDependency(doc,dim))
+    /** Native Saved.Full includes LIGHT/SPAWN; Saved.Decorated includes
+     * FEATURES/INITIALIZE_LIGHT. Their shape-proved final palettes form a
+     * private light input, never a persisted or player-visible FULL document.
+     * Do not synthesize quart data or a light-on flag for an unlit neighbor. */
+    static Unlit retainedDependencyForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        if(!LegacyProtoCompletion.retainedLightingDependency(doc,dim))
             throw new java.io.IOException("nonterminal retained lighting dependency");
+        return decodePrivateTerminal(doc,dim);
+    }
+
+    /** Called only by the positive stock start owner after its independent
+     * physical start/ref proof; never enables a foreign saved structure. */
+    static Unlit retainedStructuredTerminalForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        if(!LegacyProtoCompletion.structuredTerminalLightingDependency(doc,dim))
+            throw new java.io.IOException("nonterminal structured lighting dependency");
+        return decodePrivateTerminal(doc,dim);
+    }
+
+    private static Unlit decodePrivateTerminal(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
         var projected=new LinkedHashMap<>(doc.tag().children());
         projected.put("status",new calcite.wire.NbtCodec.StringTag("minecraft:full"));projected.remove("retrogen");
-        return retainedForLighting(doc.withTag(new calcite.wire.NbtCodec.CompoundTag(projected)),dim,false);
+        return decodeRetainedForLighting(doc.withTag(new calcite.wire.NbtCodec.CompoundTag(projected)),dim,false);
     }
 
     /**

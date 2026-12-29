@@ -1073,6 +1073,103 @@ public final class StructuredLitRetrogenResumeTest {
         System.out.println("positive stage borders: eleven physical withdrawal/cold/rehold FULL pairs, two stale halo and two positive original-mob controls");
     }
 
+    /** Independent stock-generated and lit physical neighbour, not a
+     * status rename of a starts-only slot or a simulated feature result. */
+    private static ChunkNbtDocument terminalNeighbor(ChunkPos at,FreshWorldTerrain world,
+            Map<ChunkPos,FreshStockDecoration.Column> bases,String stage,String target)throws Exception{
+        var actual=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+        for(var p:FeatureDependencyPlan.window(at,1)){
+            var prior=bases.get(p);
+            if(prior==null){
+                var made=world.assemble(p);
+                prior=new FreshStockDecoration.Column(made.terrain(),new SavedChunkTicks.Queues(List.of(),List.of()),made.structures());
+                bases.put(p,prior);
+            }
+            actual.put(p,prior);
+        }
+        var doc=FreshStockLighting.finish(at,actual,true,TICKS,0).document();
+        doc=with(with(doc,"PostProcessing",new ListTag(0,List.of())),
+                "blending_data",new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))));
+        doc=litStage(doc,stage,target);
+        if(stage.equals(target))doc=without(doc,"retrogen");
+        check(doc.tag().children().get("structures").equals(world.savedStructures(at)),"physical terminal start/ref mismatch");
+        check(LegacyProtoCompletion.structuredTerminalLightingDependency(doc,BOUNDS),"physical terminal shape "+at);
+        return doc;
+    }
+
+    private static void positiveTerminalHalo(Path root,Path folder,ChunkNbtDocument full,byte[] packet,
+            Map<ChunkPos,byte[]> halo,Map<ChunkPos,FreshStockDecoration.Column> cols,
+            SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets,
+            FreshWorldTerrain world)throws Exception{
+        for(var entry:cols.entrySet())if(!entry.getKey().equals(CENTER)){
+            var at=entry.getKey();var doc=retainedTerrain(ChunkNbtDocument.read(halo.get(at)),entry.getValue());
+            write(folder,doc);halo.put(at,doc.bytes());
+        }
+        var marked=new ChunkPos(CENTER.x()+1,CENTER.z());
+        var spawned=new ChunkPos(CENTER.x()-1,CENTER.z()-1);
+        var due=new ChunkPos(4,7);
+        check(world.structureProof(due).adapted()&&!LegacyProtoCompletion.initialStockSpawnEmpty(SEED,due),
+                "positive own mob obligation on physical terminal");
+        var bodies=new HashMap<>(cols);
+        var partials=Map.of(marked,terminalNeighbor(marked,world,bodies,"light","full"),
+                spawned,terminalNeighbor(spawned,world,bodies,"spawn","spawn"),
+                due,terminalNeighbor(due,world,bodies,"light","light"));
+        for(var entry:partials.entrySet()){write(folder,entry.getValue());halo.put(entry.getKey(),entry.getValue().bytes());}
+        var expected=new FreshStockLighting.Full(SavedChunkFeed.decodeStock(full,BOUNDS).packet(),TICKS.read(CENTER,full.tag()),full);
+        check(Arrays.equals(expected.packet().encode(),packet),"independent stock village reference packet");
+        var lit=litStage(full,"light","full");var decorated=decoratedStage(full,cols.get(CENTER),"initialize_light","full");
+        for(var center:List.of(lit,decorated)){
+            write(folder,center);
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=disk(owner,gen);
+                try{storage.readForTicket(due,new AtomicBoolean(true),gen,null);throw new AssertionError("positive own mob terminal promoted");}
+                catch(IOException refused){check(refused.getMessage().contains("empty initial-mob proof"),refused.toString());}
+                if(center==lit)compareFull(direct(storage,gen).body().orElseThrow(),expected);
+                else{
+                    var r=(TicketedStockChunks.SavedRead.Resume)storage.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+                    var result=drain(r);
+                    check(result.size()==9&&result.get(marked).terrain().noiseBiomes().isEmpty()
+                            &&result.get(spawned).terrain().noiseBiomes().isEmpty(),"retained terminal neighbor lighting only");
+                    compareFull(r.finish().save(result).orElseThrow(),expected);
+                }
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);compareFull(disk(owner,gen).load(CENTER).orElseThrow(),expected);
+            }
+            for(var row:halo.entrySet())check(Arrays.equals(read(folder,row.getKey()),row.getValue()),"terminal start proof wrote neighbor "+row.getKey());
+            System.out.println("positive "+center.status().orElseThrow()+" actual terminal halo: 288 unchanged starts/refs and raw slots; "
+                    +full.bytes().length+"/"+packet.length+" exact FULL/packet; "+(center==lit?0:9)+" light columns");
+        }
+        write(folder,decorated);
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=disk(owner,gen);
+            var r=(TicketedStockChunks.SavedRead.Resume)storage.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+            var result=drain(r);var changed=with(partials.get(marked),"fixture:stale_terminal",new IntTag(3243));write(folder,changed);
+            try{r.finish().save(result);throw new AssertionError("stale terminal start proof committed");}
+            catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+            check(Arrays.equals(decorated.bytes(),read(folder,CENTER))&&Arrays.equals(changed.bytes(),read(folder,marked)),"stale source overwritten");
+        }
+        write(folder,lit);
+        var source=partials.get(marked);
+        var invalid=with(source,"isLightOn",new ByteTag((byte)0));write(folder,invalid);
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);expectRefusal(disk(owner,gen),gen,"complete physical 17x17 slot");
+        }
+        check(Arrays.equals(lit.bytes(),read(folder,CENTER))&&Arrays.equals(invalid.bytes(),read(folder,marked)),"invalid terminal source overwritten");
+        var structures=(CompoundTag)source.tag().children().get("structures");
+        var forgedFields=new LinkedHashMap<>(structures.children());
+        forgedFields.put("starts",((CompoundTag)full.tag().children().get("structures")).children().get("starts"));
+        var forged=with(source,"structures",new CompoundTag(forgedFields));write(folder,forged);
+        check(LegacyProtoCompletion.structuredTerminalLightingDependency(forged,BOUNDS),"negative control must pass shape, not start proof");
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            try{direct(disk(owner,gen),gen);throw new AssertionError("foreign positive start geometry accepted");}
+            catch(UnsupportedOperationException|IOException refused){}
+        }
+        check(Arrays.equals(lit.bytes(),read(folder,CENTER))&&Arrays.equals(forged.bytes(),read(folder,marked)),"foreign start overwritten");
+        System.out.println("positive terminal neighbors: stale physical source, invalid light, foreign start geometry and own positive-mob refusals");
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -1140,6 +1237,10 @@ public final class StructuredLitRetrogenResumeTest {
             try(var owner=SavedWorldStart.open(root)){
                 var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
                 expectedPacket=disk.load(CENTER).orElseThrow().packet().encode();
+            }
+            if(args.length==1&&args[0].equals("positive_terminal_halo")){
+                positiveTerminalHalo(root,folder,full,expectedPacket,halo,cols,surfaces,carvers,facts,assets,world);
+                System.out.println("ok");return;
             }
             if(args.length==1&&args[0].equals("positive_stage_border")){
                 positiveStageBorders(root,folder,full,expectedPacket,halo,cols,surfaces,carvers,facts,assets,world);

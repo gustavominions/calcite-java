@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /** A fail-closed ordinary literal TOML manifest family for explicit asset selection.
  * This is not a plugin manifest loader. Unsupported grammar is rejected in full,
  * never scanned heuristically for page paths. Nothing in the document is executed. */
-final class LocalAssetManifest {
+public final class LocalAssetManifest {
     private LocalAssetManifest(){}
     private static final Pattern ENTRY=Pattern.compile("([A-Za-z0-9_-]+)[ \t]*=[ \t]*(?:\"([^\"\\\\\\p{Cntrl}]*)\"|'([^'\\p{Cntrl}]*)')[ \t]*(?:#.*)?");
     private static final Pattern DIRECTORY=Pattern.compile("\\[directory\\][ \t]*(?:#.*)?");
@@ -17,6 +17,8 @@ final class LocalAssetManifest {
     record Selection(String id,Set<String> pageFiles){
         Selection{pageFiles=Set.copyOf(pageFiles);}
     }
+    /** The same complete narrow literal family, reused for a detached bundle label/pin. */
+    public static void requireLiteralIdentity(String text,String expected)throws IOException{parse(text,expected);}
     static Selection parse(String text,String expected)throws IOException{
         // BOM, raw controls, lone CR and escapes/multiline/table/path constructs beyond
         // this ordinary literal family are not silently accepted as native exclusions.

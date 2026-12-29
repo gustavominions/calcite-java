@@ -348,7 +348,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
                     .equals(doc.tag().children().get("DataVersion"))
                     ||(pos.equals(at)?!Objects.equals(doc.tag().children().get("structures"),center.tag().children().get("structures"))
-                        :!SavedTerrainColumns.full(doc))
+                        :!SavedTerrainColumns.full(doc)&&(stage==2||!LegacyProtoCompletion.structuredTerminalLightingDependency(doc,bounds)))
                     ||!LegacyProtoCompletion.structuredFields(doc.tag().children().get("structures")))
                 throw new UnsupportedOperationException(prefix+" needs a complete physical 17x17 slot at "+pos);
             var stored=(CompoundTag)((CompoundTag)doc.tag().children().get("structures")).children().get("starts");
@@ -412,7 +412,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 if(taken||index==order.size())return false;
                 var pos=order.get(index++);var doc=byPosition.get(pos);
                 try{
-                    var terrain=TerrainHandoff.retainedForLighting(doc,bounds,pos.equals(at));
+                    // Native saved_of treats effective LIGHT/SPAWN as
+                    // Saved.Full. The start/ref proof above still owns
+                    // every physical slot and this private light reading.
+                    var terrain=pos.equals(at)||SavedTerrainColumns.full(doc)?TerrainHandoff.retainedForLighting(doc,bounds,pos.equals(at))
+                            :TerrainHandoff.retainedStructuredTerminalForLighting(doc,bounds);
                     var queues=pos.equals(at)?SavedChunkTicks.WORLDGEN.read(pos,doc.tag())
                             :new SavedChunkTicks.Queues(List.of(),List.of());
                     columns.put(pos,new FreshStockDecoration.Column(terrain,queues,
@@ -500,7 +504,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 ||guardedPreTerrainOwner()&&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16))))
             throw new IOException("legacy protochunk requires its saved noise neighborhood");
         if(guardedPreTerrainOwner()){
-            var direct=retainedMarkedLighting(pos,neighbors);
+            var direct=retainedLegacyLighting(pos,neighbors);
             if(direct!=null)return direct;
         }
         return begin(pos,neighbors);
@@ -511,18 +515,19 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * Keep the existing complete physical dependency closure and caller CAS,
      * but materialize only the actual 3x3 light neighborhood. No feature
      * job, noise-biome reconstruction, neighbour save, or initial-mob step. */
-    private Cohort retainedMarkedLighting(ChunkPos center,List<ChunkNbtDocument> neighbors)throws IOException{
+    private Cohort retainedLegacyLighting(ChunkPos center,List<ChunkNbtDocument> neighbors)throws IOException{
         var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,sky);
         var inputs=new java.util.HashMap<ChunkPos,ChunkNbtDocument>();
         for(var doc:neighbors)if(inputs.put(doc.position(),doc)!=null)return null;
         var source=inputs.get(center);
-        if(source==null||!LegacyProtoCompletion.markedTerminalLightingCenter(source,bounds))return null;
+        if(source==null||!LegacyProtoCompletion.retainedLegacyLightingCenter(source,bounds,
+                LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))return null;
         int limit=30_000_000>>4;
         for(var pos:FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1))){
             if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)return null;
             if(pos.equals(center))continue;
             var doc=inputs.get(pos);
-            if(doc==null||!LegacyProtoCompletion.terminalLightingDependency(doc,bounds))return null;
+            if(doc==null||!LegacyProtoCompletion.retainedLightingDependency(doc,bounds))return null;
         }
         var order=FeatureDependencyPlan.window(center,1);
         return new Cohort(){
@@ -534,7 +539,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 try{
                     boolean own=pos.equals(center);
                     var terrain=own?TerrainHandoff.retainedForLighting(doc,bounds,true)
-                            :TerrainHandoff.retainedTerminalForLighting(doc,bounds);
+                            :TerrainHandoff.retainedDependencyForLighting(doc,bounds);
                     var queues=own?SavedChunkTicks.WORLDGEN.read(pos,doc.tag())
                             :new SavedChunkTicks.Queues(List.of(),List.of());
                     columns.put(pos,new FreshStockDecoration.Column(terrain,queues));

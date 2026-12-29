@@ -1637,6 +1637,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.ordinaryArrowSoundBound())physics.ordinaryArrowSound(live::ordinaryArrowSound);
             if(live.ordinaryArrowLandBound()){
                 physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
+                physics.ordinaryEntityLand(live::prepareOrdinaryEntityLand);
                 physics.nativeGroundPosts(live::postBodyGround);
                 physics.nativeProjectileSplashSound(live::residentIdleAmbient);
                 physics.nativeSlimeReceiver(live::stockSlimeReceiver);
@@ -2341,6 +2342,22 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             private LocalState beforeLocalOverride()throws IOException{
                 if(localContext!=null)throw new IOException("private local pose owns this cut");
                 return localState();
+            }
+            /** Native world_border projection; border mutations do not emit
+             * world_state_change fields in the original source. */
+            public record LocalBorder(double centerX,double centerZ,double diameter,double target,long remainingTicks){}
+            public LocalBorder localBorder()throws IOException{
+                requireLocalQuery();if(!lease.adoptedOverworld())throw new IOException("private adopted border owner absent");
+                var current=world.border.settings();
+                return new LocalBorder(current.x(),current.z(),current.size(),current.target(),current.lerpTime());
+            }
+            public void setLocalBorderSize(double diameter,int ticks)throws IOException{
+                beforeLocalOverride();lease.setOwnBorderSize(world.border.settings(),diameter,ticks);
+                world.border.setNativeLocalSize(diameter,ticks);lease.acceptResidentBorder(world.border.settings());
+            }
+            public void setLocalBorderCenter(double x,double z)throws IOException{
+                beforeLocalOverride();lease.setOwnBorderCenter(world.border.settings(),x,z);
+                world.border.setCenter(x,z);lease.acceptResidentBorder(world.border.settings());
             }
             public void setLocalPvp(boolean enabled)throws IOException{
                 var before=beforeLocalOverride();lease.setOwnPvp(world.border.settings(),enabled);

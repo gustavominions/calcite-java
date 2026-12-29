@@ -230,9 +230,9 @@ final class ManagedOrdinaryLedger {
     /** Called at the real storage batch's durable journal boundary. */
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage)throws IOException{begin(compressed,clockImage,Map.of());}
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed)throws IOException{
-        begin(compressed,clockImage,terrainCompressed,null);
+        begin(compressed,clockImage,terrainCompressed,null,false);
     }
-    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed,CompoundTag ownedTime)throws IOException{
+    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed,CompoundTag ownedTime,boolean borderState)throws IOException{
         if(intent!=null||begun)throw new IOException("ordinary managed owner allows one drained checkpoint per session");
         verifyCommitted();ManagedRealmSnapshot.absent(pending);
         var images=new LinkedHashMap<>(entityImages());
@@ -255,8 +255,10 @@ final class ManagedOrdinaryLedger {
             var beforeClock=ManagedResidentBank.local(oldClock);var afterClock=ManagedResidentBank.local(clockImage);
             if(ownedTime==null)ManagedResidentBank.forward(beforeClock,afterClock,borderMode);
             else if(region==null||beforeClock==null||afterClock==null||!afterClock.data().equals(ownedTime)||
-                    !beforeClock.adoptionBasis(borderMode).equals(afterClock.adoptionBasis(borderMode)))
+                    !(borderState?beforeClock.adoptionBorderBasis().equals(afterClock.adoptionBorderBasis()):
+                            beforeClock.adoptionBasis(borderMode).equals(afterClock.adoptionBasis(borderMode))))
                 throw new IOException("ordinary managed explicit local state differs from its staged owner");
+            if(borderState)afterClock.canonicalBorder();
             emitted.add("clock");
         }
         if(emitted.isEmpty())throw new IOException("empty ordinary managed checkpoint");

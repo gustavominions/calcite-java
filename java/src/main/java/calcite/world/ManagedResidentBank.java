@@ -148,6 +148,21 @@ final class ManagedResidentBank {
             }
             fields.put("calcite:world_settings",new CompoundTag(local));return new CompoundTag(fields);
         }
+        private static final List<String> GEOMETRY=List.of("center_x","center_z","size","lerp_time","lerp_target");
+        CompoundTag adoptionBorderBasis(){
+            var fields=new HashMap<>(adoptionBasis(false).children());
+            GEOMETRY.forEach(fields::remove);return new CompoundTag(fields);
+        }
+        boolean geometryEquals(PreparedWorldBorder border){
+            var packed=border.pack().children();
+            for(String key:GEOMETRY)if(!packed.get(key).equals(data.children().get(key)))return false;
+            return true;
+        }
+        CompoundTag withBorder(SavedWorldClocks next,PreparedWorldBorder border){
+            var fields=new HashMap<>(with(next).children());var packed=border.pack().children();
+            for(String key:GEOMETRY)fields.put(key,packed.get(key));
+            return new CompoundTag(fields);
+        }
         LocalClock withSettings(Map<String,Tag> changes){
             var fields=new HashMap<>(data.children());
             var local=new HashMap<>(((CompoundTag)fields.get("calcite:world_settings")).children());

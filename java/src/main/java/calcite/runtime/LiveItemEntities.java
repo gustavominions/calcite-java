@@ -253,6 +253,7 @@ public final class LiveItemEntities {
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
+        default ArrowLandPost prepareEntityProjectileLand(ResidentProjectileRay.Hit hit,Vec3 from,UUID source,UUID owner,long time){return null;}
         default ArrowLandPost prepareStoneProjectileLand(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,UUID source,UUID owner,long time){return null;}
         /** Existing ownerless projectile's canonical bell candidate only. */
         default boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){return false;}
@@ -2096,8 +2097,8 @@ public final class LiveItemEntities {
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
-    boolean stoneProjectileGoneContact(UUID source,UUID owner,Vec3 center,long time){
-        check();return snowballs.stoneGoneContact(source,owner,center,time)||mobs.stoneFireballGoneContact(source,owner,center,time);
+    boolean projectileGoneContact(UUID source,UUID owner,Vec3 point,long time,boolean entityOnly){
+        check();return snowballs.physicalGoneContact(source,owner,point,time,entityOnly)||mobs.physicalFireballGoneContact(source,owner,point,time,entityOnly);
     }
     List<LiveBlazeFireballs.ResponsibleSource> responsibleSmallFireballSources(long gameTime,Set<UUID> online){
         check();return mobs.responsibleFireballSources(gameTime,online);
@@ -2487,6 +2488,24 @@ public final class LiveItemEntities {
     void mobLanded(LiveResidentMobs.Target target,float damage)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,damage,LiveResidentMobs.HitKind.FALL),target.position(),null,false,null);
         if(effect!=null)effect.run();
+    }
+    LiveResidentMobs.Target harmlessProjectileLandWitness(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 clippedEnd,int age,UUID shooter,boolean fireball){
+        if(hit==null||hit.player()||damageListener!=null||!world.headlessFrameAudienceFree()
+                ||!items.isEmpty()||!orbs.views().isEmpty()||!fireworks.views().isEmpty()||!arrows.views().isEmpty()
+                ||snowballs.count()+mobs.fireballCount()!=1||mobs.count()!=1)return null;
+        var player=projectilePlayers.get(shooter);
+        var target=mobs.harmlessProjectileTarget(hit,fireball,player!=null&&player.creative());
+        if(target==null)return null;
+        var col=columnOf(from);if(!col.equals(columnOf(hit.point()))||!col.equals(columnOf(target.position())))return null;
+        var p=hit.point();int x=(int)Math.floor(p.x()),z=(int)Math.floor(p.z());
+        // Every resident sidecar in the dispatch cube is known, with no
+        // unprojected living listener, vehicle, or colliding opaque body.
+        for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++){
+            var at=new ChunkPos(cx,cz);var held=columns.get(at);
+            if(held==null||!held.untouched.isEmpty()||!world.residentSearchAccessible(at))return null;
+        }
+        var ray=new ResidentProjectileRay(from,clippedEnd,age);ray.consider(target.entity(),target.uuid(),false,target.box());
+        return hit.equals(ray.hit())?target:null;
     }
     void snowballHit(int entity,Vec3 motion,UUID shooter)throws IOException{
         var target=mobs.target(entity).orElse(null);
@@ -3918,7 +3937,7 @@ public final class LiveItemEntities {
     /** Physical entity-sidecar transaction only; its caller owns that fence. */
     void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();
-        snowballs.finishPendingDripleaf();snowballs.finishPendingStoneLand();mobs.finishPendingStoneFireballLand();
+        snowballs.finishPendingDripleaf();snowballs.finishPendingPhysicalLand();mobs.finishPendingPhysicalFireballLand();
         finishDestroyedScoreHolders(); // pickups and committed late impacts before physical sidecar retirement
         if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
@@ -3963,7 +3982,7 @@ public final class LiveItemEntities {
     /** Call after a successful flush before retiring a terrain column. */
     public void unload(ChunkPos pos) {
         check();
-        if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)||snowballs.pendingStoneLandAt(pos)||mobs.pendingStoneFireballLandAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
+        if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)||snowballs.pendingPhysicalLandAt(pos)||mobs.pendingPhysicalFireballLandAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
         var removed=columns.remove(pos);
         rankedFullExits.remove(pos);
         if (removed!=null) {

@@ -624,12 +624,35 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Resolve a structure through the references in the queried column. */
     boolean structureContains(BlockPos at,String name,boolean piece,int padding) {
+        return structureContains(at,name,piece,padding,false);
+    }
+    boolean spawnStructureContains(BlockPos at,String name,boolean piece,int padding){
+        return structureContains(at,name,piece,padding,true);
+    }
+    private boolean structureContains(BlockPos at,String name,boolean piece,int padding,boolean spawnRead) {
         check();
         try {
             var column=chunks.editable(new ChunkPos(at.x()>>4,at.z()>>4));
             if(column.isEmpty())return false;
             var index=chunks.structureIndex(column.orElseThrow().originalDocument());
-            for(long key:index.references(name)) {
+            var references=index.references(name);
+            if(spawnRead&&!references.isEmpty()&&!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()){
+                // Native read_starts_of/structure_mobs_for reads every reference
+                // in its LongOpenHashSet order, even after a successful geometry match.
+                // This lane cannot issue UNKNOWN for an unheld saved start.
+                var world=column.orElseThrow().world();
+                if(at.y()>=world.minY()&&at.y()<world.maxYExclusive()&&
+                        at.x()>=-30_000_000&&at.x()<30_000_000&&at.z()>=-30_000_000&&at.z()<30_000_000&&
+                        residentReads.starts(references,k->chunks.readyStartsReadOrder(ChunkPos.unpack(k)))){
+                    boolean matched=false;
+                    for(long key:references){
+                        var heldStart=chunks.readyStartsReadIndex(ChunkPos.unpack(key));
+                        if(!matched)matched=heldStart.contains(name,at.x(),at.y(),at.z(),piece,padding);
+                    }
+                    return matched;
+                }
+            }
+            for(long key:references) {
                 var startPos=ChunkPos.unpack(key);
                 var held=chunks.editable(startPos);
                 var starts=held.isPresent()?chunks.structureIndex(held.orElseThrow().originalDocument()):fetchedStarts.get(startPos);

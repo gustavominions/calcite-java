@@ -222,11 +222,69 @@ public final class ManagedAdoptedOverworldRuntimeTest {
         }catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
         System.out.println("adopted local overrides "+(moving?"moving":"static")+" border: verified v1 migration; local PvP/difficulty/disabled spawning/clear weather; native typed coalescing and CAS stale refusal; compound cold recovery and CLI exact");
     }
+    private static void localBorderCuts(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture);
+        var initial=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        byte[] oldClock=Files.readAllBytes(clock(root)),oldTerrain=raw(root,AT);
+        PreparedWorldBorder.Settings rootBorder;
+        try(var save=SavedWorldStart.open(root)){rootBorder=save.liveBorder(TYPE).settings();}
+        var receipt=ManagedRuntimeLease.receiptPath(root,NAME);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var start=h.localBorder();var oldReceipt=Files.readString(receipt);
+            check(start.diameter()==PreparedWorldBorder.MAX_SIZE&&start.remainingTicks()==0&&oldReceipt.contains("saved overworld v2"),"wrong initial physical v2 border");
+            try{h.setLocalBorderSize(7,0);throw new AssertionError("short border covers live halo");}catch(IOException expected){}
+            check(h.localBorder().equals(start)&&Files.readString(receipt).equals(oldReceipt),"refused geometry upgraded receipt or changed owner");
+            var external=new LinkedHashMap<>(initial.data().children());external.put("center_x",new DoubleTag(1));
+            WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),new CompoundTag(external),unused->{});
+            try{h.setLocalBorderCenter(40,40);throw new AssertionError("external physical source accepted");}catch(IOException expected){}
+            Files.write(clock(root),oldClock);
+            h.setLocalBorderCenter(40,40);h.setLocalBorderSize(1000,0);
+            check(Files.readString(receipt).contains("saved overworld v3\nlocal-border-v3 ")&&h.localBorder().centerX()==40&&h.localBorder().diameter()==1000,"typed accepted border did not upgrade CAS");
+            try{h.setLocalBorderCenter(10000,10000);throw new AssertionError("border excluded actual held FULL");}catch(IOException expected){}
+            h.setLocalBorderSize(400,12);
+            for(int i=0;i<4;i++)h.residentTick();
+            var halfway=h.localBorder();check(halfway.diameter()==800&&halfway.target()==400&&halfway.remainingTicks()==8,"wrong actual shrinking border");
+            // Same-current size in native WorldChange.Size is a real change:
+            // cancel the in-flight lerp, unlike /worldborder no-op semantics.
+            h.setLocalBorderSize(800,0);
+            check(h.localBorder().diameter()==800&&h.localBorder().target()==800&&h.localBorder().remainingTicks()==0,"same-current native size failed to cancel lerp");
+            h.setLocalBorderSize(1200,8);h.setLocalBorderCenter(42,41);
+            h.residentTick();h.residentTick();var end=h.localBorder();
+            check(end.centerX()==42&&end.centerZ()==41&&end.diameter()==900&&end.target()==1200&&end.remainingTicks()==6&&h.drainLocalNotices().isEmpty(),
+                    "actual growing border or state notices differ");
+            lease.residentWitness(()->{throw new IOException("controlled local border cut");});
+        }catch(IOException cut){check(cut.toString().contains("controlled local border cut")||cut.toString().contains("retained"),cut.toString());}
+        check(Arrays.equals(oldClock,Files.readAllBytes(clock(root)))&&Arrays.equals(oldTerrain,raw(root,AT)),"premature physical border publication");
+        state(root,0);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);state(root,6);var cold=h.localBorder();
+            check(cold.centerX()==42&&cold.centerZ()==41&&cold.diameter()==900&&cold.target()==1200&&cold.remainingTicks()==6,"wrong physical v3 cold border");
+            var physical=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+            check(physical.adoptionBorderBasis().equals(initial.adoptionBorderBasis())&&physical.border().settings().pvp()==null,"unrelated border or local fields changed");
+            h.residentTick();check(h.localBorder().diameter()==950&&h.localBorder().remainingTicks()==5,"actual cold lerp continuation differs");
+        }
+        state(root,7);
+        String[] cli={"--run-managed-world",root.toString(),NAME,TYPE,TYPE,"0",assets.toString(),"2","2",journal.toString(),"1","ordinary=0:0","border-size=1000:0","border-center=40:40","query=border,time"};
+        check(ManagedLocalRuntime.cli(cli)==0,"actual native local border CLI failed");state(root,8);
+        var finalClock=ManagedResidentBank.local(Files.readAllBytes(clock(root)));var end=finalClock.border().settings();
+        check(end.x()==40&&end.z()==40&&end.size()==1000&&end.lerpTime()==0&&end.target()==1000&&finalClock.adoptionBorderBasis().equals(initial.adoptionBorderBasis()),"final physical border differs");
+        try(var save=SavedWorldStart.open(root)){check(save.liveBorder(TYPE).settings().equals(rootBorder)&&save.commandSeed()==77&&save.metadata().time()==0,"root border or clocks changed");}
+        var external=new LinkedHashMap<>(finalClock.data().children());external.put("center_x",new DoubleTag(41));
+        WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),new CompoundTag(external),unused->{});
+        try(var save=SavedWorldStart.open(root);var ignored=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT))){throw new AssertionError("canonical v3 external geometry bypassed ledger");}
+        catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+        System.out.println("actual managed own native border v2→v3 CAS; static→shrink→same-size cancel→grow, center mid-lerp; 8 actual turns with resident cow and future queues, compound cold recovery, actual CLI, external geometry refused, root untouched");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         if(args.length==2&&args[0].equals("prepare")){existingFixture(Path.of(args[1]),assets);return;}
         Path tmp=Files.createTempDirectory("adopted-overworld"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("local-border")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)existingFixture(fixture,assets);
+                localBorderCuts(root,assets,fixture,journal);return;
+            }
             if(args.length>=1&&args[0].equals("local-overrides")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)existingFixture(fixture,assets);

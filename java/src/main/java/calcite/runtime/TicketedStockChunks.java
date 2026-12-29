@@ -1158,6 +1158,20 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();var current=sendable(position);return current==null?0:current.readyOrder;
     }
 
+    /** Native starts rank from an already-published ordinary physical FULL only. */
+    long readyStartsReadOrder(ChunkPos position){
+        check();var current=sendable(position);
+        return current==null||current.full.document()==null||current.editable==null?0:current.readyOrder;
+    }
+
+    /** Same held start source, without draining inhabited or loading a proto. */
+    calcite.world.SavedStructureIndex readyStartsReadIndex(ChunkPos position){
+        check();var current=sendable(position);
+        if(current==null||current.full.document()==null||current.editable==null)
+            throw new IllegalStateException("held starts source changed");
+        return storage.structureIndex(current.editable.originalDocument());
+    }
+
     boolean returningFull(ChunkPos position){
         check();var current=sendable(position);return current!=null&&current.returningFull;
     }
