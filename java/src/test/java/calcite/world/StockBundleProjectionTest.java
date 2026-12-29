@@ -67,7 +67,9 @@ public final class StockBundleProjectionTest {
                 "non-amplifiable global tree budget");
         var outside = ItemsStockOracle.run(Map.of("from", "json", "to", "nbt", "value",
                 "{\"id\":\"bundle\",\"components\":{\"bundle_contents\":[{\"id\":\"stone\",\"components\":{\"creative_slot_lock\":{}}}]}}"), List.of());
-        if (outside.unsupported() == null || !outside.data().isEmpty()) throw new AssertionError("unknown child components cannot be erased");
+        // Require the exact native nonpersistent-child error; a lossy
+        // success or any projected bytes are still a test failure.
+        StockNestedItemDiagnosticsTest.requireExact("bundle-transient",outside);
         System.out.println("Stock bundles: seven native wire/NBT/hash vectors, bounded template tree, unsupported and creative paths closed.");
     }
 

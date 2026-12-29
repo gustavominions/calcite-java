@@ -33,6 +33,9 @@ public final class DeclaredItemSave {
             ATTACK_ANIMATION,INTERACT_ANIMATION,ATTRIBUTE_MODIFIERS,BREAK_SOUND,TOOLTIP_DISPLAY,USE_EFFECTS,
             UNBREAKABLE,WAXED,GLINT,DYE,BASE_COLOR,DYED_COLOR,TOOLTIP_STYLE,NOTE_BLOCK_SOUND,
             BUNDLE,CONTAINER,CHARGED,REMAINDER,SULFUR,POT,RECIPES,LOOT);
+    private static boolean supportedComponent(String name){
+        return COMPONENTS.contains(name)||StockItemData.namedGameplayComponent(name);
+    }
     private static final Set<String> FIELDS=Set.of("Slot","id","count","components");
     private static final Set<String> TEMPLATE_FIELDS=Set.of("id","count","components");
     private static final Set<String> POT_SIDES=Set.of("back","left","right","front");
@@ -116,7 +119,7 @@ public final class DeclaredItemSave {
                 boolean remove=row.getKey().startsWith("!");
                 String raw=remove?row.getKey().substring(1):row.getKey();
                 String key=raw.indexOf(':')<0?"minecraft:"+raw:raw;
-                if(!COMPONENTS.contains(key)||!seen.add(key))
+                if(!supportedComponent(key)||!seen.add(key))
                     throw new ProtocolException("unsupported or duplicate declared component "+key);
                 if(remove){
                     if(!(row.getValue() instanceof CompoundTag))throw new ProtocolException("invalid component removal");
@@ -186,7 +189,7 @@ public final class DeclaredItemSave {
                 boolean remove=row.getKey().startsWith("!");
                 String raw=remove?row.getKey().substring(1):row.getKey();
                 String key=raw.indexOf(':')<0?"minecraft:"+raw:raw;
-                if(!COMPONENTS.contains(key)||!seen.add(key))throw new ProtocolException("unsupported or duplicate template component "+key);
+                if(!supportedComponent(key)||!seen.add(key))throw new ProtocolException("unsupported or duplicate template component "+key);
                 if(remove){
                     if(!(row.getValue() instanceof CompoundTag))throw new ProtocolException("invalid declared template component removal");
                     patch.put("!"+key,EMPTY);
@@ -260,7 +263,10 @@ public final class DeclaredItemSave {
                     return new StringTag("minecraft:default");
                 throw new ProtocolException("declared dispense behavior is not the supported default");
             }
-            default -> throw new ProtocolException("unsupported declared component "+name);
+            default -> {
+                if(StockItemData.namedGameplayComponent(name))return StockItemData.namedPersistentComponent(name,value);
+                throw new ProtocolException("unsupported declared component "+name);
+            }
         }
     }
 }

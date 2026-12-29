@@ -220,14 +220,22 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * step/swim emission, collision or future re-entry is guessed. */
     @Override public LiveItemEntities.NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){
-        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated);
+        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated,null,null);
+    }
+    @Override public LiveItemEntities.NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,
+            Vec3 velocity,boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
+            java.util.function.DoubleFunction<StockFloatGoal.Turn> goals){
+        var selected=new StockFloatGoal.Turn[1];
+        var water=nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated,goals,selected);
+        return water==null?null:new LiveItemEntities.NativeFloatTravel(water,selected[0]);
     }
     @Override public LiveItemEntities.NativeLivingWater nativeCorpseWaterTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){
-        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,true,noAi,movedDistance,isolated);
+        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,true,noAi,movedDistance,isolated,null,null);
     }
     private LiveItemEntities.NativeLivingWater nativeStockWaterTravel(Vec3 feet,float width,float height,float eyes,
-            Vec3 velocity,boolean noGravity,boolean corpse,boolean still,float movedDistance,java.util.function.Predicate<Vec3> isolated){
+            Vec3 velocity,boolean noGravity,boolean corpse,boolean still,float movedDistance,java.util.function.Predicate<Vec3> isolated,
+            java.util.function.DoubleFunction<StockFloatGoal.Turn> goals,StockFloatGoal.Turn[] selected){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
                 ||!LiveItemEntities.boundedDryCarry(velocity)||!Float.isFinite(movedDistance)||movedDistance<0||movedDistance>1)return null;
         var body=new Aabb(feet.x()-width/2F,feet.y(),feet.z()-width/2F,feet.x()+width/2F,feet.y()+height,feet.z()+width/2F);
@@ -242,9 +250,22 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(feet.x()),feet.y()+(double)eyes,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()
-                ||!corpse&&(fluid.waterDepth()>.4||fluid.waterEyes()))return null;
+                ||!corpse&&(goals==null&&fluid.waterDepth()>.4||fluid.waterEyes()))return null;
         var pushed=fluid.waterCurrent().push(.014,false,velocity);
         var snapped=new Vec3(cutLivingTiny(pushed.x())+0.0,cutLivingTiny(pushed.y())+0.0,cutLivingTiny(pushed.z())+0.0);
+        if(goals!=null){
+            // Native ai_start_as has snapped the post-current velocity.
+            // JumpControl now requests Living.jump_in_liquid, a promoted
+            // f32 .04 (not the old Java double .04 or a gravity-before move).
+            if(snapped.x()!=0||snapped.z()!=0)return null; // no unproved swim yaw/step or horizontal current
+            var turn=goals.apply(fluid.waterDepth());if(turn==null)return null;
+            if(turn.jump())snapped=new Vec3(snapped.x()+0.0,snapped.y()+(double).04F,snapped.z()+0.0);
+            // Continuously immersed feet, dry eyes: no unproved splash,
+            // breathing, fluid exit/return or first-tick transition.
+            double depthAfter=fluid.waterDepth()-snapped.y();
+            if(depthAfter<=.01||depthAfter>=eyes-.01)return null;
+            selected[0]=turn;
+        }
         var wanted=still?new Vec3(0,0,0):snapped;
         if(!LiveItemEntities.boundedDryCarry(snapped)||!isolated.test(wanted))return null;
         var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());

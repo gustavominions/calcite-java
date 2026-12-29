@@ -242,7 +242,9 @@ final class LiveResidentMobs {
         // saved idle baseTick. Never use it for AI, growth, death, shearing
         // or any of the existing unproved legacy body random consumers.
         WorldgenRandom.Legacy savedAmbientRandom;
+        StockFloatGoal.State floatGoal;
         void retireSavedAmbient(){
+            floatGoal=null;
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -943,6 +945,9 @@ final class LiveResidentMobs {
                 mob.savedAmbientRandom=WorldgenRandom.Legacy.fromState(nativeBirth.state());
                 if(mob.fireTicks>0)mob.shortBurnExpected=mob.fireTicks;
             }
+        }else if(savedAmbientSeeds!=null&&canonicalSavedFloat(mob)&&world.residentInWater(mob.box())){
+            var seed=savedAmbientSeeds.apply(id);
+            if(seed.isPresent())mob.floatGoal=new StockFloatGoal.State(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state(),false,0);
         }
         add(mob);return true;
     }
@@ -985,6 +990,38 @@ final class LiveResidentMobs {
             if(f.containsKey("Type")&&!(f.get("Type") instanceof StringTag t&&Set.of("red","brown").contains(t.value())))return false;
         }else if(f.containsKey("Type"))return false;
         return ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound())!=null;
+    }
+    // The supported active farm animals use these same native goals,
+    // excluding Sheep's extra EatBlock and Chicken's flight/egg clocks.
+    private static boolean canonicalSavedFloat(Mob mob){
+        if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||mob.name.equals("minecraft:pig"))
+                ||mob.noAi()||mob.ground||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked()
+                ||mob.health!=mob.type.health()||!knownCarryPeer(mob))return false;
+        var f=mob.original.children();
+        if(!SAVED_AMBIENT_FIELDS.containsAll(f.keySet())||!(f.get("Health") instanceof FloatTag)
+                ||LiveItemEntities.strictSavedVector(f.get("Pos"))==null||LiveItemEntities.strictSavedVector(f.get("Motion"))==null
+                ||Double.doubleToRawLongBits(mob.velocity.x())!=0||Double.doubleToRawLongBits(mob.velocity.z())!=0
+                ||!Double.isFinite(mob.velocity.y())||Math.abs(mob.velocity.y())>.25
+                ||!(f.get("Rotation") instanceof ListTag r)||r.elementType()!=5||r.elements().size()!=2
+                ||!new FloatTag(0).equals(r.elements().get(0))||!new FloatTag(0).equals(r.elements().get(1))
+                ||!savedAmbientDefault(f.get("NoAI"),new ByteTag((byte)0))||!savedAmbientBoolean(f.get("NoGravity"))
+                ||!new ByteTag((byte)1).equals(f.get("PersistenceRequired")))return false;
+        for(String key:List.of("Age","ForcedAge","InLove","current_impulse_context_reset_grace_time","PortalCooldown"))
+            if(!savedAmbientDefault(f.get(key),new IntTag(0)))return false;
+        for(String key:List.of("AgeLocked","Invulnerable","OnGround"))
+            if(!savedAmbientDefault(f.get(key),new ByteTag((byte)0)))return false;
+        for(String key:List.of("DeathTime","HurtTime","Fire"))if(!savedAmbientDefault(f.get(key),new ShortTag((short)0)))return false;
+        if(!savedAmbientDefault(f.get("Air"),new ShortTag((short)300))||!savedAmbientBoolean(f.get("Silent"))
+                ||!(f.get("fall_distance") instanceof DoubleTag d)||!Double.isFinite(d.value())||d.value()<0
+                ||f.containsKey("Color")||f.containsKey("Sheared")||f.containsKey("EggLayTime")||f.containsKey("IsChickenJockey"))return false;
+        if(mob.appearance!=null){
+            if(f.containsKey("variant")&&!(f.get("variant") instanceof StringTag t&&Set.of("minecraft:temperate","minecraft:warm","minecraft:cold").contains(t.value())))return false;
+            if(f.containsKey("sound_variant")&&!(f.get("sound_variant") instanceof StringTag t&&t.value().equals(mob.appearance.sound())))return false;
+        }else if(f.containsKey("variant")||f.containsKey("sound_variant"))return false;
+        if(mob.name.equals("minecraft:mooshroom")){
+            if(f.containsKey("Type")&&!(f.get("Type") instanceof StringTag t&&Set.of("red","brown").contains(t.value())))return false;
+        }else if(f.containsKey("Type"))return false;
+        return true;
     }
     private static boolean canonicalSavedAmbient(Mob mob,boolean shortBurn){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||
@@ -1352,6 +1389,16 @@ final class LiveResidentMobs {
                 // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
                 brightIdle(m);
             }
+            // The complete owned native zero-input float turn is a
+            // separate route. No approximate wandering/float random is
+            // consumed if its actual held physical candidate succeeds.
+            if(m.floatGoal!=null){
+                if(tickNativeFloatGoal(m,owner)){
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);
+                    continue;
+                }
+                m.floatGoal=null; // unproved movement/look/peer, never restart a partial stream
+            }
             // Native Mob.base_tick_end is before AI and before the zombie's
             // later burn roll. Only the continuously witnessed seeded idle
             // body subset opts in; legacy and unsupported turns keep their
@@ -1643,6 +1690,30 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+    }
+    private boolean tickNativeFloatGoal(Mob m,LiveItemEntities owner){
+        if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||ambientSounds==null||m.ground||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air!=300
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
+                ||!m.path.isEmpty()||m.target!=null||m.mate!=null||m.nativeBodyRandom||m.yaw!=0||m.pitch!=0
+                ||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column()))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+        var turn=world.nativeFloatGoalTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,m.noGravity,
+                m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted),
+                depth->StockFloatGoal.step(m.floatGoal,m.id,m.age+1,m.noAction+1,depth,voice,m.pos,m.presentation.silent()));
+        if(turn==null)return false;
+        // The actual physical cut is one held column, no peer or outside
+        // chunk admission. Publish body stream once, in body tick order.
+        if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
+        m.noAction++;var water=turn.water();m.shallowWaterDistance=water.movedDistance();
+        relocate(m,water.move().position());m.velocity=water.velocity();m.ground=false;m.fallDistance=0;
+        // Ordinary relocation retires a private body stream. This exact
+        // accepted self-travel alone legitimately carries its successor.
+        m.floatGoal=turn.goal().next();
+        // The native inside tail still asks ordinary rain. Its actual
+        // held source read is distinct from the fluid/body movement proof.
+        finishOrdinaryBodyRain(m,true);
+        return true;
     }
     private void tickIdleAmbient(Mob m,LiveItemEntities owner,boolean sunDue){
         if(ambientSounds==null||m.ambientUnproved){m.retireSavedAmbient();return;}

@@ -763,6 +763,22 @@ public final class StockItemData {
      * Reuses the stock persistent parsers, not a substitute stock item, whose
      * default patch and authority would differ. Partial/unsupported reads fail.
      */
+    // Persist only the existing bounded stock data codecs. A saved named
+    // item cannot become a live stock stack or invoke any of these effects.
+    private static final Set<Component> NAMED_GAMEPLAY_COMPONENTS=Set.of(
+            Component.USE_COOLDOWN,Component.DAMAGE_RESISTANT,Component.WEAPON,Component.ATTACK_RANGE,
+            Component.ENCHANTABLE,Component.REPAIRABLE,Component.PIERCING_WEAPON,Component.VILLAGER_FOOD,
+            Component.TOOL,Component.EQUIPPABLE,Component.MOB_VISIBILITY,Component.BLOCKS_ATTACKS,Component.KINETIC_WEAPON,
+            Component.CONSUMABLE,Component.DEATH_PROTECTION,
+            Component.MINIMUM_ATTACK_CHARGE,Component.DAMAGE_TYPE,Component.BLOCK_TRANSFORMER,
+            Component.GLIDER,Component.INTANGIBLE_PROJECTILE,Component.COMPOSTABLE,Component.COOKING_FUEL,Component.BREWING_FUEL,
+            Component.FOOD,Component.POTION_CONTENTS,Component.POTION_DURATION_SCALE,Component.SUSPICIOUS_STEW_EFFECTS,
+            Component.OMINOUS_BOTTLE_AMPLIFIER,Component.CAN_BREAK,Component.CAN_PLACE_ON);
+    static boolean namedGameplayComponent(String name){
+        Component type=COMPONENTS.get(name);
+        return type!=null&&NAMED_GAMEPLAY_COMPONENTS.contains(type);
+    }
+
     static Tag namedPersistentComponent(String name,Tag input)throws ProtocolException {
         var type=COMPONENTS.get(name);
         Utility decoded=null;
@@ -828,6 +844,39 @@ public final class StockItemData {
                 // These two descriptors contain no child stack or loot/recipe
                 // execution; their persistent codecs are item-independent.
                 case RECIPES,CONTAINER_LOOT -> decoded=readContents(type,input,true,new StockTree(true),0);
+                case USE_COOLDOWN,DAMAGE_RESISTANT,WEAPON,ATTACK_RANGE,ENCHANTABLE,REPAIRABLE,PIERCING_WEAPON,VILLAGER_FOOD ->
+                        decoded=readUseData(type,input,true);
+                case TOOL,EQUIPPABLE,MOB_VISIBILITY -> decoded=readEquipment(type,input,true);
+                case BLOCKS_ATTACKS,KINETIC_WEAPON -> decoded=new Utility(readCombatData(type,input,true),null);
+                case CONSUMABLE,DEATH_PROTECTION -> decoded=readEffectData(type,input,true);
+                case MINIMUM_ATTACK_CHARGE -> {
+                    Float charge=floatValue(input,true);
+                    if(charge!=null&&charge>=0&&charge<=1)decoded=new Utility(new StockItemTuning.Charge(charge),null);
+                }
+                case DAMAGE_TYPE -> {
+                    String value=string(input);
+                    if(value!=null)decoded=new Utility(StockItemTuning.DamageType.parse(value),null);
+                }
+                case BLOCK_TRANSFORMER -> {
+                    String value=documentId(input);
+                    if(value!=null)decoded=new Utility(StockItemTuning.Transformer.parse(value),null);
+                }
+                case GLIDER,INTANGIBLE_PROJECTILE -> {
+                    if(input instanceof CompoundTag)decoded=new Utility(UnitValue.INSTANCE,null);
+                }
+                case COMPOSTABLE,COOKING_FUEL,BREWING_FUEL -> decoded=readWorldData(type,input,true);
+                case FOOD -> decoded=new Utility(parseFood(input,true),null);
+                case POTION_CONTENTS -> decoded=new Utility(parsePotion(input,true,true),null);
+                case POTION_DURATION_SCALE -> {
+                    Float scale=floatValue(input,true);
+                    if(scale!=null&&scale>=0&&Float.isFinite(scale))decoded=new Utility(new DurationScale(scale),null);
+                }
+                case SUSPICIOUS_STEW_EFFECTS -> decoded=new Utility(parseStew(input,true),null);
+                case OMINOUS_BOTTLE_AMPLIFIER -> {
+                    Integer amplifier=intValue(input,true);
+                    if(amplifier!=null&&amplifier>=0&&amplifier<=4)decoded=new Utility(new NumberValue(amplifier),null);
+                }
+                case CAN_BREAK,CAN_PLACE_ON -> decoded=readStoredBlockFilter(input,true);
                 default -> { }
             }
             if(decoded!=null&&decoded.error()==null&&decoded.value()!=null)

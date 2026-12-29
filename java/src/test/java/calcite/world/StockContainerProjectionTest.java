@@ -70,7 +70,9 @@ public final class StockContainerProjectionTest {
                 "shared stock tree depth");
         var unsupported = ItemsStockOracle.run(Map.of("from", "json", "to", "hash", "value",
                 "{\"id\":\"shulker_box\",\"components\":{\"container\":[{\"slot\":256,\"item\":{\"id\":\"stone\"}}]}}"), List.of());
-        if (unsupported.unsupported() == null || !unsupported.data().isEmpty()) throw new AssertionError("out-of-range slot is not clipped");
+        // Native's newer detached probe classifies this as a precise
+        // partial diagnostic with no output bytes, not an unimplemented case.
+        StockNestedItemDiagnosticsTest.requireExact("container-slot",unsupported);
         System.out.println("Stock containers: eight native wire/NBT/hash vectors, sparse and trailing holes, previous profiles closed.");
     }
 

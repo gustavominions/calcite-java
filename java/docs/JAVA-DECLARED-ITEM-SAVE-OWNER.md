@@ -142,3 +142,48 @@ StockContainerProjectionTest and StockBundleProjectionTest end at
 their prior unsupported-vs-diagnostic assertions identically on the
 predecessor and candidate (all earlier vectors in each still pass);
 this slice changes no stock diagnostic or wire behavior.
+
+## Bounded stock gameplay descriptors in the detached named codec
+
+The existing stock item-independent saved parsers now bind thirty
+additional persistent component types for the same explicit detached
+named owner: cooldown, resistance, weapon metadata, attack range,
+enchantability, repairability, piercing, villager food; tool,
+equippable, mob visibility, blocking and kinetic metadata; consumption,
+death-protection effects; minimum charge, stock damage/transformer
+names and glider/intangible units; compost/cooking/brewing descriptors;
+food, potions, potion-duration scale, stew effect list and ominous
+amplifier; and passive stock can-break/can-place selectors.
+
+This reuses the existing bounded validated stock descriptor
+representations (including pinned holder/tag checks) rather than
+creating a new game effect, new permission, live item or stock
+client-stack mapping. No custom holder registration, arbitrary
+predicate/NBT authority, typed world entity data or materialization
+is introduced. Unknown stock references and unsupported component
+shapes fail the whole named read. As native templates require, a child
+patch retains its explicit equal/default-removal values without
+applying any effect. Native stew duration leniency and potion hidden
+stage removal are kept exactly in their existing persistent codecs.
+
+`declared_stock_tuning_fixture.calx` loads the actual native registries,
+binds two local named item defaults, and runs 31 native typed stack
+results covering the thirty new codecs, explicit own defaults and
+overrides, all five consumption effect descriptors, stock holder/tag
+sets, template-carried data and default/empty forms. The Java owner
+matches every result twice, writes 31 named physical slots and one
+stock slot with `PlayerSaveFiles`, retains the previous gzip and
+unrelated fields, and cold-rebinds reordered registry IDs without
+changing saved metadata. Thirty-five malformed/unbound/refusal
+controls pass. Eleven earlier focused suites pass including the
+previous native template/shared fixtures, unchanged fixed stock NBT
+digest, 207,378 stock defaults and all 56 official stock wire bodies.
+
+The two legacy container/bundle diagnostic assertions noted above
+are now corrected test-only: `stock_nested_item_diagnostics_fixture.calx`
+executes the original native `rig.items.run_items_cached` JSON probe
+for precisely those two cases. The exact error text, partial=true
+and zero result blobs already matched Java. The test assertions now
+require that complete native result (never accept a lossy success or
+any bytes), and both full legacy suites pass all eight/seven existing
+wire/NBT/hash vectors. No stock production diagnostic was changed.

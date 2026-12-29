@@ -1,0 +1,35 @@
+/// Real original native items probe, no substitute diagnostics.
+module test.stock_nested_item_diagnostics_probe
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import chat.language.{Language}
+import rig.items.{ItemProbeCache,run_items_cached}
+import rig.frame.{Outcome}
+import json.tree.{Json,Member,write_object}
+import server.log.{Entry}
+import std.env.{args}
+
+pub fn main() {
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    let regs=load_registries(resources,none,mut logs) ?? panic("native registries")
+    var cache=ItemProbeCache.new(regs,Language.empty())!
+    for (label,to,value) in [
+        ("container-slot","hash",#"{"id":"shulker_box","components":{"container":[{"slot":256,"item":{"id":"stone"}}]}}"#),
+        ("bundle-transient","nbt",#"{"id":"bundle","components":{"bundle_contents":[{"id":"stone","components":{"creative_slot_lock":{}}}]}}"#)
+    ] {
+        let input:List<Member>=[Member{key:"from",value:Json.Str(String("json"))},
+            Member{key:"to",value:Json.Str(String(to))},Member{key:"value",value:Json.Str(String(value))}]
+        match run_items_cached(input,[],regs,mut cache) {
+            Outcome.Done{output,blobs}=>{
+                var out:List<u8>=[]
+                write_object(mut out,output)
+                let json=String.from_utf8(out) ?? panic("native diagnostic JSON")
+                println("{label}\t{to}\t{value}\t{json}\t{blobs.len()}")
+            },
+            Outcome.Failed(reason)=>panic(reason),
+            Outcome.Unimplemented(reason)=>panic(reason)
+        }
+    }
+}

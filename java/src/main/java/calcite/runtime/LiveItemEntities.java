@@ -145,6 +145,7 @@ public final class LiveItemEntities {
     }
     public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
+    record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
     public record DryInside(Move move,LivingFall contact){}
@@ -299,6 +300,9 @@ public final class LiveItemEntities {
                 boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         default NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
+        default NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
+                boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
+                java.util.function.DoubleFunction<StockFloatGoal.Turn> goals){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}

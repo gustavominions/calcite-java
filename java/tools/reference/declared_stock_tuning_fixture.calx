@@ -1,0 +1,67 @@
+/// Actual native persistent stock gameplay metadata on detached local named
+/// items. Defines names/data only; no live entity, item effect or callback.
+module test.declared_stock_tuning_probe
+import nbt.snbt.{parse}
+import registry.components.{bind_item_views,ItemCodecs}
+import registry.registries.{ItemExtensions}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import server.log.{Entry}
+import std.env.{args}
+
+pub fn main() {
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    var regs=load_registries(resources,none,mut logs) ?? panic("native registries")
+    let at=regs.find_builtin(String("item")) ?? panic("native item registry")
+    regs.builtin[at].add(Identifier.parse(String("probe:token"))!,none)
+    regs.builtin[at].add(Identifier.parse(String("probe:device"))!,none)
+    var ext=ItemExtensions{}
+    ext.defaults.insert(String("probe:token"),parse(String(#"{"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default"}"#))!)
+    ext.defaults.insert(String("probe:device"),parse(String(#"{"minecraft:max_stack_size":1,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default","minecraft:food":{nutrition:3,saturation:0.5f},"minecraft:weapon":{item_damage_per_attack:2},"minecraft:attack_range":{max_reach:4.0f},"minecraft:glider":{},"minecraft:use_cooldown":{seconds:1.5f,cooldown_group:"probe:cooldown"},"minecraft:potion_contents":{potion:"minecraft:water"},"minecraft:tool":{rules:[]}}"#))!)
+    regs.item_extensions=some(Shared(ext))
+    let bound=bind_item_views(regs)!
+    let codecs=ItemCodecs.new(Shared(bound))
+    let fixtures:List<(str,str)>=[
+        ("own-defaults",#"{id:"probe:device",components:{food:{nutrition:3,saturation:0.5f,can_always_eat:0b},weapon:{item_damage_per_attack:2,disable_blocking_for_seconds:0f},attack_range:{max_reach:4f,min_reach:0f},glider:{},use_cooldown:{seconds:1.5f,cooldown_group:"probe:cooldown"},potion_contents:"water",tool:{rules:[],default_mining_speed:1f,damage_per_block:1}}}"#),
+        ("own-change",#"{id:"probe:device",components:{food:{nutrition:7,saturation:0.75f},attack_range:{},weapon:{}}}"#),
+        ("own-removals",#"{id:"probe:device",components:{"!food":{},"!attack_range":{},"!weapon":{},"!use_cooldown":{},"!potion_contents":{},"!tool":{},"!glider":{},"!intangible_projectile":{}}}"#),
+        ("cooldown",#"{id:"probe:token",components:{use_cooldown:{seconds:2.5f,cooldown_group:"probe:group"}}}"#),
+        ("resistant",#"{id:"probe:token",components:{damage_resistant:{types:'#minecraft:is_fire'}}}"#),
+        ("weapon",#"{id:"probe:token",components:{weapon:{item_damage_per_attack:3,disable_blocking_for_seconds:1.25f}}}"#),
+        ("range",#"{id:"probe:token",components:{attack_range:{min_reach:0.5f,max_reach:4f,min_creative_reach:1f,max_creative_reach:8f,hitbox_margin:0.2f,mob_factor:1.5f}}}"#),
+        ("enchantable",#"{id:"probe:token",components:{enchantable:{value:22}}}"#),
+        ("repairable",#"{id:"probe:token",components:{repairable:{items:["iron_ingot","gold_ingot"]}}}"#),
+        ("repair-tag",#"{id:"probe:token",components:{repairable:{items:'#minecraft:iron_tool_materials'}}}"#),
+        ("piercing",#"{id:"probe:token",components:{piercing_weapon:{deals_knockback:0b,dismounts:1b,sound:"entity.player.levelup",hit_sound:"entity.item.break"}}}"#),
+        ("villager-food",#"{id:"probe:token",components:{villager_food:{nutrition:5}}}"#),
+        ("tool",#"{id:"probe:token",components:{tool:{rules:[{blocks:'#minecraft:mineable/pickaxe',speed:6f,correct_for_drops:1b},{blocks:["stone","deepslate"],correct_for_drops:0b}],default_mining_speed:1.25f,damage_per_block:2,can_destroy_blocks_in_creative:0b}}}"#),
+        ("equippable",#"{id:"probe:token",components:{equippable:{slot:"head",equip_sound:"item.armor.equip_iron",asset_id:"probe:coat",camera_overlay:"probe:overlay",allowed_entities:["player","zombie"],dispensable:0b,swappable:0b,damage_on_hurt:0b,equip_on_interact:1b,can_be_sheared:1b,shearing_sound:"entity.sheep.shear"}}}"#),
+        ("visibility",#"{id:"probe:token",components:{mob_visibility:{targeting_entity_types:'#minecraft:undead',visibility:0.5f}}}"#),
+        ("blocks-attacks",#"{id:"probe:token",components:{blocks_attacks:{block_delay_seconds:0.25f,disable_cooldown_scale:1.5f,damage_reductions:[{horizontal_blocking_angle:75f,type:["arrow","fall"],base:0.125f,factor:0.5f}],item_damage:{threshold:2f,base:1f,factor:0.5f},bypassed_by:'#minecraft:is_fire',block_sound:"item.shield.block",disabled_sound:"item.shield.break"}}}"#),
+        ("kinetic",#"{id:"probe:token",components:{kinetic_weapon:{contact_cooldown_ticks:5,delay_ticks:4,dismount_conditions:{max_duration_ticks:20,min_speed:0.5f},knockback_conditions:{max_duration_ticks:30,min_relative_speed:0.25f},damage_conditions:{max_duration_ticks:25,min_speed:0.25f},forward_movement:0.2f,damage_multiplier:1.25f,sound:"entity.player.levelup",hit_sound:"entity.item.break"}}}"#),
+        ("consume-effects",#"{id:"probe:token",components:{consumable:{consume_seconds:2.25f,animation:"drink",sound:"entity.generic.drink",has_consume_particles:0b,on_consume_effects:[{type:"apply_effects",probability:0.75f,effects:[{id:"speed",amplifier:1b,duration:75,ambient:1b,show_particles:0b,hidden_effect:{duration:150}}]},{type:"remove_effects",effects:["poison","wither"]},{type:"clear_all_effects"},{type:"teleport_randomly",diameter:8f,directional_particles:0b},{type:"play_sound",sound:"entity.player.levelup"}]}}}"#),
+        ("death-protection",#"{id:"probe:token",components:{death_protection:{death_effects:[{type:"apply_effects",effects:[{id:"regeneration",duration:100}]},{type:"remove_effects",effects:"poison"}]}}}"#),
+        ("tuning",#"{id:"probe:token",components:{minimum_attack_charge:0.625f,damage_type:"generic",block_transformer:"axe",glider:{},intangible_projectile:{}}}"#),
+        ("compost",#"{id:"probe:token",components:{compostable:{layers:1}}}"#),
+        ("cooking",#"{id:"probe:token",components:{cooking_fuel:{burn_time:200,speed_multiplier:1.5f}}}"#),
+        ("brewing",#"{id:"probe:token",components:{brewing_fuel:{uses:"probe:uses",speed_multiplier:"probe:speed"}}}"#),
+        ("food",#"{id:"probe:token",components:{food:{nutrition:5,saturation:0.75f,can_always_eat:1b}}}"#),
+        ("potion",#"{id:"probe:token",components:{potion_contents:{potion:"water",custom_color:12345,custom_name:"probe",custom_effects:[{id:"speed",duration:45,amplifier:1b,show_particles:0b,hidden_effect:{duration:60}}]}}}"#),
+        ("brew-values",#"{id:"probe:token",components:{potion_duration_scale:0.5f,suspicious_stew_effects:[{id:"night_vision",duration:200},{id:"saturation"}],ominous_bottle_amplifier:4}}"#),
+        ("stew-lenient",#"{id:"probe:token",components:{suspicious_stew_effects:[{id:"night_vision",duration:"bad"}]}}"#),
+        ("can-break",#"{id:"probe:token",components:{can_break:{blocks:"oak_log",state:{axis:"x"}}}}"#),
+        ("can-place",#"{id:"probe:token",components:{can_place_on:[{blocks:"stone"},{blocks:'#minecraft:mineable/pickaxe'}]}}"#),
+        ("empty-optional",#"{id:"probe:token",components:{blocks_attacks:{},kinetic_weapon:{},death_protection:{},consumable:{},glider:{},intangible_projectile:{},potion_contents:{},suspicious_stew_effects:[]}}"#),
+        ("typed-template",#"{id:"probe:token",components:{use_remainder:{id:"probe:device",components:{food:{nutrition:3,saturation:0.5f},weapon:{item_damage_per_attack:2},"!glider":{}}}}}"#)
+    ]
+    for (name,raw) in fixtures {
+        let t=parse(String(raw))!
+        let (saved,error)=codecs.stack_reporting(t)
+        if let why=error {panic("{name}: {why}")}
+        let result=saved ?? panic("missing named stack: {name}")
+        println("{name}\t{t.to_snbt()}\t{result.to_snbt()}")
+    }
+}
