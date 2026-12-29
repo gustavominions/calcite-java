@@ -22,7 +22,7 @@ public final class StockNoAiBreathingOwnerTest {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
 
     private static final class Store implements TicketedStockChunks.Storage{
-        final Path dir;final int current;Store(Path dir,int current)throws IOException{this.dir=Files.createDirectories(dir);this.current=current;}
+        final Path dir;final int current;final boolean pair;Store(Path dir,int current,boolean pair)throws IOException{this.dir=Files.createDirectories(dir);this.current=current;this.pair=pair;}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var region=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(region,p);}
             catch(NoSuchFileException e){return Optional.empty();}
@@ -43,11 +43,14 @@ public final class StockNoAiBreathingOwnerTest {
                 var liquid=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
                 for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=0;y<=(current==2?0:2);y++)liquid.set(x,y,z,water);
                 if(current==1&&p.equals(COL))liquid.set(9,0,8,0);
-                if(p.equals(COL))liquid.set(11,1,8,sensor("inactive",0));
+                if(p.equals(COL)){liquid.set(11,1,8,sensor("inactive",0));if(pair)liquid.set(13,1,8,shrieker());}
                 doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(liquid.kind(),REG.blockStates(),liquid));
                 f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
-                if(p.equals(COL))f.put("block_entities",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),
-                        "x",new IntTag(11),"y",new IntTag(65),"z",new IntTag(8),"listener",EMPTY,"last_vibration_frequency",new IntTag(0))))));
+                if(p.equals(COL)){
+                    var rows=new ArrayList<Tag>();rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),
+                        "x",new IntTag(11),"y",new IntTag(65),"z",new IntTag(8),"listener",EMPTY,"last_vibration_frequency",new IntTag(0))));
+                    if(pair)rows.add(shriekerRow());f.put("block_entities",new ListTag(10,rows));
+                }
                 doc=doc.withTag(new CompoundTag(f));write(doc);
             }
             var decoded=SavedChunkFeed.decodeStock(doc,BOUNDS);
@@ -69,12 +72,22 @@ public final class StockNoAiBreathingOwnerTest {
     private static long bits(double d){return Double.doubleToRawLongBits(d);}
     private static List<Long> slots(TicketedStockLevel level){return level.residentReadSlots();}
     private static List<Long> nativeSlots(String row){return Arrays.stream(row.split(" ")).skip(1).map(x->Long.parseLong(x.split(":")[0])).toList();}
-    private static final BlockPos SENSOR=new BlockPos(11,65,8);
+    private static final BlockPos SENSOR=new BlockPos(11,65,8),SHRIEKER=new BlockPos(13,65,8);
     private static final CompoundTag EMPTY=new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0)));
     private static int sensor(String phase,int power){
         return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),"properties",
                 new CompoundTag(Map.of("sculk_sensor_phase",new StringTag(phase),"power",new StringTag(""+power),"waterlogged",new StringTag("false"))))));
     }
+    private static int shrieker(){
+        return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_shrieker"),"properties",
+                new CompoundTag(Map.of("shrieking",new StringTag("false"),"can_summon",new StringTag("false"),"waterlogged",new StringTag("false"))))));
+    }
+    private static CompoundTag shriekerRow(){
+        return new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_shrieker"),"x",new IntTag(13),"y",new IntTag(65),
+                "z",new IntTag(8),"listener",EMPTY,"warning_level",new IntTag(3)));
+    }
+    private static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(SENSOR).orElseThrow().children().get("listener");}
+    private static CompoundTag selector(LivePlayWorld play){return (CompoundTag)listener(play).children().get("selector");}
     private static int packetId(byte[] bytes)throws IOException{return new PacketReader(bytes).varInt();}
     private static final int META=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"set_entity_data");
     private static final int EVENT=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"entity_event");
@@ -86,7 +99,7 @@ public final class StockNoAiBreathingOwnerTest {
         if(!found)throw new AssertionError("missing air metadata "+expected);
     }
     private static void run(String species,int current,boolean silent,List<String[]> expected,String[] hurt,String[] splash,String[] cold,List<Long> slotsExpected,
-                            PinnedVanillaRegistrySnapshot registry,boolean dryEyes)throws Exception{
+                            PinnedVanillaRegistrySnapshot registry,boolean dryEyes,boolean damageRoute,boolean invulnerable)throws Exception{
         var root=Files.createTempDirectory("stock-noai-breathing");
         var age=new AtomicLong();
         try{
@@ -99,11 +112,11 @@ public final class StockNoAiBreathingOwnerTest {
             float health=species.equals("sheep")?8F:10F;
             input.put("Health",new FloatTag(health));input.put("Air",new ShortTag((short)(dryEyes?298:-18)));input.put("fall_distance",new DoubleTag(4));
             input.put("NoGravity",new ByteTag((byte)1));input.put("NoAI",new ByteTag((byte)1));input.put("PersistenceRequired",new ByteTag((byte)1));
-            if(silent)input.put("Silent",new ByteTag((byte)1));
+            if(silent)input.put("Silent",new ByteTag((byte)1));if(invulnerable)input.put("Invulnerable",new ByteTag((byte)1));
             if(species.equals("cow"))input.put("sound_variant",new StringTag("minecraft:moody"));
             if(species.equals("pig"))input.put("sound_variant",new StringTag("minecraft:big"));
             disk.initializeIfAbsent(COL,List.of(new CompoundTag(input)),0,()->{});
-            var store=new Store(root.resolve("region"),dryEyes?2:current);
+            var store=new Store(root.resolve("region"),dryEyes?2:current,damageRoute);
             var ref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];
             try(var level=new TicketedStockLevel(2,1,store,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
                 var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
@@ -118,7 +131,7 @@ public final class StockNoAiBreathingOwnerTest {
                 var shapes=MovementShapeCatalog.builtin();var play=new LivePlayWorld(level,false,e->{if(e.block()!=null)ref[0].changed(e,wref[0].updateFlags());});wref[0]=play;play.bind(sim);
                 var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){
                     public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
-                    public void event(BlockPos p,int id,int n){}
+                    public void event(BlockPos p,int id,int n){if(p.equals(SHRIEKER))throw new AssertionError("no native player responsibility");}
                     public void sound(BlockPos p,String key){}
                     public void blockChanged(BlockPos p){}
                 },new Random(0),1,2,false,true,true);
@@ -128,6 +141,15 @@ public final class StockNoAiBreathingOwnerTest {
                 var physics=new LiveItemPhysics(level,shapes,-64,320,play,()->true,()->false);
                 physics.residentFluids(new LiveFluidCurrents(play,fluids));physics.nativeSlimeReceiver(vibrations::stockSlimeReceiver);
                 var sounds=new ArrayList<ResidentIdleAmbient.Sound>();physics.nativeProjectileSplashSound(sounds::add);
+                var damagePosts=new AtomicInteger();
+                if(damageRoute)physics.nativeResidentDamagePosts(event->{
+                    eq(event.source(),ID);eq(age.get(),2L);eq(event.feet(),new Vec3(8.5,64.1,8.5));
+                    // Living.actuallyHurt asks its radius16 FULL chunks
+                    // after the eye read. The native x/z sweep's last four
+                    // are (1,1),(1,0),(1,-1),(0,1), newest first.
+                    eq(slots(level),List.of(4294967297L,1L,-4294967295L,4294967296L));var before=slots(level);
+                    vibrations.postResidentDamage(event);eq(slots(level),before);damagePosts.incrementAndGet();
+                });
                 var posts=new AtomicInteger();physics.nativeGroundPosts(event->{
                     eq(event.event(),"minecraft:splash");eq(event.source(),ID);eq(age.get(),5L);
                     eq(slots(level),slotsExpected);var before=slots(level);vibrations.postBodyGround(event);eq(slots(level),before);
@@ -137,10 +159,18 @@ public final class StockNoAiBreathingOwnerTest {
                 entities.bindNativeSavedConstructorReservations(new StockConstructorReservations(new RegionCounters.Seeds(1785L,0),0));
                 entities.bindResidentIdleAmbient(sounds::add);
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)entities.activate(new ChunkPos(x,z));
+                if(damageRoute)vibrations.productionArrowSources(entities,Set.of());
                 eq(entities.mobViews().size(),1);sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                 var tracker=new LiveResidentMobTracker(registry);
                 var viewer=new Vec3(8.5,64.1,9);
                                 checkAir(tracker.refresh(entities,viewer,5,c->true),dryEyes?298:-18);
+                if(invulnerable){
+                    for(int t=1;t<=2;t++){age.set(t);entities.tick(List.of(COL),t,2);vibrations.tick(Set.of(SENSOR.chunk()));}
+                    var live=entities.mobViews().getFirst();eq(live.air(),0);eq(live.health(),health);
+                    eq(live.drownSequence(),1L);eq(live.drownDamageSequence(),0L);eq(damagePosts.get(),0);eq(listener(play),EMPTY);
+                    eq(play.blockEntity(SHRIEKER).orElseThrow(),shriekerRow());entities.flush(2,()->{});
+                    eq(disk.read(COL).entities().getFirst().children().get("Health"),new FloatTag(health));return;
+                }
                 if(dryEyes){
                     for(int t=1;t<=2;t++){
                         age.set(t);level.clearResidentReadSlots();entities.tick(List.of(COL),t,2);
@@ -148,7 +178,7 @@ public final class StockNoAiBreathingOwnerTest {
                         eq(live.air(),Integer.parseInt(row[2]));eq(live.health(),health);eq(live.position(),new Vec3(8.5,64.70,8.5));
                         eq(entities.bodyRandomState(ID).orElseThrow().seed(),Long.parseLong(row[3]));
                         var frames=tracker.refresh(entities,viewer,5,c->true);if(t==1)checkAir(frames,300);
-                        eq(posts.get(),0);eq(sounds.size(),0);entities.flush(t,()->{});
+                        eq(posts.get(),0);eq(damagePosts.get(),0);eq(sounds.size(),0);entities.flush(t,()->{});
                         eq(disk.read(COL).entities().getFirst().children().get("Air"),new ShortTag((short)300));
                     }
                     return;
@@ -188,7 +218,14 @@ public final class StockNoAiBreathingOwnerTest {
                         var late=new LiveResidentMobTracker(registry);var initial=late.refresh(entities,viewer,5,c->true);checkAir(initial,0);
                         for(var bytes:initial)if(packetId(bytes)==EVENT||packetId(bytes)==DAMAGE)throw new AssertionError("old drown replay");
                     }
-                    if(tick==5){
+                    if(tick==2&&damageRoute){
+                        var chosen=selector(play);var e=(CompoundTag)chosen.children().get("event");
+                        eq(e.children().get("source"),LiveItemEntities.uuidTag(ID));eq(e.children().get("game_event"),new StringTag("minecraft:entity_damage"));
+                        eq(e.children().get("pos"),vec(live.position()));eq(e.children().containsKey("projectile_owner"),false);
+                        eq(Float.floatToRawIntBits(((FloatTag)e.children().get("distance")).value()),Integer.parseUnsignedInt(splash[4]));
+                        eq(chosen.children().get("tick"),new LongTag(2));
+                    }
+                    if(tick==5&&!damageRoute){
                         var listener=(CompoundTag)play.blockEntity(SENSOR).orElseThrow().children().get("listener");
                         var selector=(CompoundTag)listener.children().get("selector");var event=(CompoundTag)selector.children().get("event");
                         eq(event.children().get("source"),LiveItemEntities.uuidTag(ID));
@@ -196,6 +233,7 @@ public final class StockNoAiBreathingOwnerTest {
                         eq(event.children().get("pos"),vec(live.position()));
                         eq(Float.floatToRawIntBits(((FloatTag)event.children().get("distance")).value()),Integer.parseUnsignedInt(splash[4]));
                     }
+                    if(damageRoute){eq(damagePosts.get(),tick>=2?1:0);vibrations.tick(Set.of(SENSOR.chunk()));}
                 }
                 eq(sounds.size(),silent?0:2);
                 if(!silent){
@@ -217,6 +255,9 @@ public final class StockNoAiBreathingOwnerTest {
                 var late=new LiveResidentMobTracker(registry);checkAir(late.refresh(entities,viewer,5,c->true),6);
                 for(int t=7;t<=9;t++){age.set(t);vibrations.tick(Set.of(SENSOR.chunk()));}
                 eq(play.state(SENSOR).orElseThrow(),sensor("active",Integer.parseInt(splash[5])));
+                eq(play.blockEntity(SENSOR).orElseThrow().children().get("last_vibration_frequency"),new IntTag(damageRoute?7:2));
+                if(damageRoute){eq(play.state(SHRIEKER).orElseThrow(),shrieker());eq(play.blockEntity(SHRIEKER).orElseThrow(),shriekerRow());
+                    eq(((ListTag)store.read(COL).orElseThrow().tag().children().get("block_entities")).elements().get(1),shriekerRow());}
                 eq(particles.get()>0,true);
             }
             // Cold Anvil body read, distinct from the live body's air field.
@@ -236,9 +277,11 @@ public final class StockNoAiBreathingOwnerTest {
             var hurt=nativeRows.stream().filter(r->r[0].equals("h")&&r[1].equals(""+current)).findFirst().orElseThrow();
             var splash=nativeRows.stream().filter(r->r[0].equals("s")&&r[1].equals(""+current)).findFirst().orElseThrow();
             var cold=nativeRows.stream().filter(r->r[0].equals("c")&&r[1].equals(""+current)).findFirst().orElseThrow();
-            run(species,current,species.equals("sheep"),expected,hurt,splash,cold,slotsExpected,registry,false);
+            for(boolean route:List.of(false,true))run(species,current,species.equals("sheep"),expected,hurt,splash,cold,slotsExpected,registry,false,route,false);
+            if(species.equals("cow")&&current==0)
+                run(species,current,false,expected,hurt,splash,cold,slotsExpected,registry,false,true,true);
         }
-        run("cow",0,false,nativeRows.stream().filter(r->r[0].equals("e")).toList(),null,null,null,slotsExpected,registry,true);
-        System.out.println("wet feet/dry eyes refill cap; eight actual NoAI adults: 48 native oxygen/current/ambient/hurt/splash RNG turns incl eight cold Anvil re-admissions, physical Air -19→0→4→8→7→6 and damage2, real paired bubble67 then damage event and air metadata, no late replay");
+        for(boolean route:List.of(false,true))run("cow",0,false,nativeRows.stream().filter(r->r[0].equals("e")).toList(),null,null,null,slotsExpected,registry,true,route,false);
+        System.out.println("wet feet/dry eyes refill cap; sixteen actual NoAI adults incl eight native ENTITY_DAMAGE→freq7 sensor-only headless pairs, no invulnerable or dry-eyes post: 96 native oxygen/current/ambient/hurt/splash RNG turns incl 16 cold Anvil re-admissions, physical Air -19→0→4→8→7→6 and damage2, real paired bubble67 then damage event and air metadata, no late replay");
     }
 }

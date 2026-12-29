@@ -15,7 +15,7 @@ import static calcite.runtime.StockSavedSlimeOwnerTest.*;
 
 public final class StockOtherProjectileFluidOwnerTest {
     private static final ChunkPos COL=new ChunkPos(0,0);
-    private static final BlockPos LID=new BlockPos(11,65,8);
+    private static final BlockPos LID=new BlockPos(11,65,8),SHRIEKER=new BlockPos(13,65,8);
     private static final UUID ID=new UUID(3053,1);
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
@@ -24,6 +24,14 @@ public final class StockOtherProjectileFluidOwnerTest {
     private static int sensor(String phase,int power){
         return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),"properties",
                 new CompoundTag(Map.of("sculk_sensor_phase",new StringTag(phase),"power",new StringTag(""+power),"waterlogged",new StringTag("false"))))));
+    }
+    private static int shrieker(){
+        return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_shrieker"),"properties",
+                new CompoundTag(Map.of("shrieking",new StringTag("false"),"can_summon",new StringTag("false"),"waterlogged",new StringTag("false"))))));
+    }
+    private static CompoundTag shriekerRow(){
+        return new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_shrieker"),"x",new IntTag(13),"y",new IntTag(65),
+                "z",new IntTag(8),"listener",EMPTY,"warning_level",new IntTag(3)));
     }
     private static CompoundTag body(int mode,boolean silent)throws Exception{
         boolean rocket=mode<2;
@@ -45,7 +53,7 @@ public final class StockOtherProjectileFluidOwnerTest {
         return new CompoundTag(f);
     }
     private static final class Store implements TicketedStockChunks.Storage{
-        final Path dir;final int mode;Store(Path dir,int mode)throws IOException{this.dir=Files.createDirectories(dir);this.mode=mode;}
+        final Path dir;final int mode;final boolean pair;Store(Path dir,int mode,boolean pair)throws IOException{this.dir=Files.createDirectories(dir);this.mode=mode;this.pair=pair;}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var region=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(region,p);}
             catch(NoSuchFileException e){return Optional.empty();}
@@ -70,11 +78,12 @@ public final class StockOtherProjectileFluidOwnerTest {
                         lower.set(9,15,8,water);
                         doc=doc.withSection(ChunkSectionNbt.create(3).withPalette(lower.kind(),REG.blockStates(),lower));
                     }
-                    lid.set(11,1,8,sensor("inactive",0));
+                    lid.set(11,1,8,sensor("inactive",0));if(pair)lid.set(13,1,8,shrieker());
                     doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(lid.kind(),REG.blockStates(),lid));
                     f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
-                    f.put("block_entities",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),
-                            "x",new IntTag(11),"y",new IntTag(65),"z",new IntTag(8),"listener",EMPTY,"last_vibration_frequency",new IntTag(0))))));
+                    var rows=new ArrayList<Tag>();rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),
+                            "x",new IntTag(11),"y",new IntTag(65),"z",new IntTag(8),"listener",EMPTY,"last_vibration_frequency",new IntTag(0))));
+                    if(pair)rows.add(shriekerRow());f.put("block_entities",new ListTag(10,rows));
                 }
                 doc=doc.withTag(new CompoundTag(f));write(doc);
             }
@@ -98,14 +107,14 @@ public final class StockOtherProjectileFluidOwnerTest {
     private static List<Long> slots(TicketedStockLevel level){return level.residentReadSlots();}
     private static List<Long> nativeSlots(String row){return Arrays.stream(row.split(" ")).skip(1).map(x->Long.parseLong(x.split(":")[0])).toList();}
     private static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(LID).orElseThrow().children().get("listener");}
-    private static void run(int mode,boolean silent)throws Exception{
+    private static void run(int mode,boolean silent,boolean pair)throws Exception{
         var root=Files.createTempDirectory("stock-other-projectile-fluid");
         var age=new AtomicLong();var posts=new AtomicInteger();var particles=new AtomicInteger();
         var sounds=new ArrayList<ResidentIdleAmbient.Sound>();
         var ref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];
         try{
             var disk=new ItemEntityAnvil(root.resolve("entities"));disk.initializeIfAbsent(COL,List.of(body(mode,silent)),0,()->{});
-            var store=new Store(root.resolve("region"),mode);
+            var store=new Store(root.resolve("region"),mode,pair);
             try(var level=new TicketedStockLevel(2,1,store,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
                 var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
                     new TicketedStockSimulation.Hooks(){
@@ -120,7 +129,7 @@ public final class StockOtherProjectileFluidOwnerTest {
                 var play=new LivePlayWorld(level,false,e->{if(e.block()!=null)ref[0].changed(e,wref[0].updateFlags());});wref[0]=play;play.bind(sim);
                 var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){
                     public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
-                    public void event(BlockPos p,int id,int n){}
+                    public void event(BlockPos p,int id,int n){if(p.equals(SHRIEKER))throw new AssertionError("no responsible player");}
                     public void sound(BlockPos p,String key){}
                     public void blockChanged(BlockPos p){}
                 },new Random(0),1,2,false,true,true);
@@ -151,6 +160,7 @@ public final class StockOtherProjectileFluidOwnerTest {
                 var entities=new LiveItemEntities(physics,disk,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
                 entities.bindNativeSavedConstructorReservations(new StockConstructorReservations(new RegionCounters.Seeds(1785L,0),0));
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)entities.activate(new ChunkPos(x,z));
+                if(pair)vibrations.productionArrowSources(entities,Set.of());
                 sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)eq(level.blocksTicking(new ChunkPos(x,z)),true);
                 int last=mode<2?5:4;
@@ -194,11 +204,13 @@ public final class StockOtherProjectileFluidOwnerTest {
                     eq(listener(play),EMPTY);eq(play.blockEntity(LID).orElseThrow().children().get("last_vibration_frequency"),new IntTag(2));
                     if(particles.get()==0)throw new AssertionError("missing physical receiver feedback");
                 }else {eq(sounds.size(),0);eq(listener(play),EMPTY);eq(particles.get(),0);}
+                if(pair){eq(play.state(SHRIEKER).orElseThrow(),shrieker());eq(play.blockEntity(SHRIEKER).orElseThrow(),shriekerRow());
+                    eq(((ListTag)store.read(COL).orElseThrow().tag().children().get("block_entities")).elements().get(1),shriekerRow());}
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     public static void main(String[] args)throws Exception{
-        run(0,false);run(0,true);run(1,false);run(2,false);run(2,true);run(3,false);
-        System.out.println("actual free rocket entry splash/current before acceleration and small fireball endpoint splash/current before next water drag, first-wet suppression, exact body RNG and physical saved receivers");
+        for(boolean pair:List.of(false,true)){run(0,false,pair);run(0,true,pair);run(1,false,pair);run(2,false,pair);run(2,true,pair);run(3,false,pair);}
+        System.out.println("twelve actual routes incl six complete headless sensor/shrieker pairs: free rocket entry splash/current before acceleration and small fireball endpoint splash/current before next water drag, first-wet suppression, exact body RNG and physical saved receivers");
     }
 }

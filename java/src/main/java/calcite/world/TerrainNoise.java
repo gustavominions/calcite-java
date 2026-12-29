@@ -177,6 +177,12 @@ public final class TerrainNoise {
     public Range range() { return range; }
     public Range normalParametersRange() { return parametersRange; }
 
+    /** Native Noise.export_flat_pt (simplex carries only x/y offsets). */
+    List<NativeNoiseLayers.Layer> nativeLayers() {
+        if(mode==Mode.STACK)return layers.stream().map(l->l.lattice.nativeLayer(l.frequency,l.amplitude,l.fudge,false)).toList();
+        return List.of(direct.nativeLayer(1.0,1f,fudge,mode==Mode.SIMPLEX));
+    }
+
     public float sample(double x,double y,double z) {
         if (mode==Mode.SIMPLEX) return direct.simplex(x,y,z);
         if (mode!=Mode.STACK) return direct.perlin(x,y,z,smeared,fudge,false);

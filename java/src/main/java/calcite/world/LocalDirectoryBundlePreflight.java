@@ -26,10 +26,16 @@ public final class LocalDirectoryBundlePreflight {
     public record BuildInspection(Inspection archive,List<LocalNativeBuildInspection.Report> nativeBuilds,boolean wasmPresent){
         public BuildInspection{nativeBuilds=List.copyOf(nativeBuilds);}
     }
+    public record MetadataInspection(Inspection archive,LocalAssetManifest.Metadata manifest,List<String> metadataProblems){
+        public MetadataInspection{metadataProblems=List.copyOf(metadataProblems);}
+    }
+    private record Checked(BuildInspection builds,MetadataInspection metadata){}
     private record Entry(String name,LocalPluginBundleBuilder.Row row,long data) {}
     private static final class Problems {
-        final List<String> found=new ArrayList<>();int omitted;
-        void add(String message){if(found.size()<PROBLEMS_MAX)found.add(message);else omitted++;}
+        final List<String> found=new ArrayList<>();final int capacity;int omitted;
+        Problems(){this(PROBLEMS_MAX);}
+        Problems(int capacity){this.capacity=capacity;}
+        void add(String message){if(found.size()<capacity)found.add(message);else omitted++;}
     }
     private static long u32(ByteBuffer b,int at){return Integer.toUnsignedLong(b.getInt(at));}
     private static int u16(ByteBuffer b,int at){return Short.toUnsignedInt(b.getShort(at));}
@@ -123,7 +129,7 @@ public final class LocalDirectoryBundlePreflight {
     /** Validate exactly the associated packed extent and inflated count/CRC.
      * Stream compressed bytes into the same overall checked SHA-256 in
      * physical file order. No payload is extracted or executed. */
-    private static void contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems,
+    private static String contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems,
             LocalNativeBuildInspection.Reader build)throws IOException{
         var row=e.row;
         var local=at(file,row.offset(),30+row.name().length);
@@ -161,25 +167,29 @@ public final class LocalDirectoryBundlePreflight {
             finally{zip.end();}
         }
         if(inflated!=row.size()||crc.getValue()!=row.crc())throw new IOException("entry size or CRC differs: "+e.name);
-        if(e.name.equals("plugin.toml"))utf8(kept.toByteArray()); // structural only, not a TOML parser
+        if(e.name.equals("plugin.toml"))return utf8(kept.toByteArray()); // bounded same-byte manifest witness
         if(e.name.equals("pack.mcmeta")){
             // Native reports 16 KiB oversize as a problem after the local
             // 1 MiB file bound. Even with a problem it checks the whole CRC.
             if(kept==null)problems.add("pack.mcmeta exceeds 16 KiB directory limit");
             else if(!packMeta(kept.toByteArray()))problems.add("pack.mcmeta is not a JSON object with a pack object");
         }
+        return null;
     }
 
     public static Inspection inspect(Path archive)throws IOException {
-        return inspect(archive,false).archive;
+        return inspect(archive,false,false).builds.archive;
     }
 
     /** Explicit native format/descriptor inspection, on the same canonical verified
      * stream as the structural check. No executable mapping, dynamic linker or trust. */
     public static BuildInspection inspectBuilds(Path archive)throws IOException{
-        return inspect(archive,true);
+        return inspect(archive,true,false).builds;
     }
-    private static BuildInspection inspect(Path archive,boolean checkBuilds)throws IOException{
+    public static MetadataInspection inspectMetadata(Path archive)throws IOException{
+        return inspect(archive,false,true).metadata;
+    }
+    private static Checked inspect(Path archive,boolean checkBuilds,boolean checkMetadata)throws IOException{
         Path path=Objects.requireNonNull(archive).toAbsolutePath().normalize();
         if(path.getFileName()==null||!path.getFileName().toString().endsWith(".calcite"))throw new IOException("expected a local .calcite file");
         parents(path.getParent());var before=attrs(path);
@@ -198,6 +208,7 @@ public final class LocalDirectoryBundlePreflight {
             var entries=layout(file,central,count,directory,problems);
             byte[] input=new byte[PIECE],plain=new byte[PIECE];long raw=0;
             var builds=new ArrayList<LocalNativeBuildInspection.Report>();boolean wasm=false,anyBuild=false;
+            String manifest=null;
             for(var entry:entries){
                 LocalNativeBuildInspection.Reader reader=null;
                 if(checkBuilds){
@@ -208,7 +219,8 @@ public final class LocalDirectoryBundlePreflight {
                         else reader=new LocalNativeBuildInspection.Reader(key.orElseThrow(),entry.name);
                     }
                 }
-                contents(file,entry,digest,input,plain,problems,reader);raw+=entry.row.size();
+                String text=contents(file,entry,digest,input,plain,problems,reader);raw+=entry.row.size();
+                if(checkMetadata&&text!=null)manifest=text;
                 if(reader!=null){
                     var report=reader.finish();builds.add(report);
                     for(var problem:report.problems())problems.add(problem);
@@ -220,9 +232,62 @@ public final class LocalDirectoryBundlePreflight {
             digest.update(central);digest.update(end);
             parents(path.getParent());
             if(file.size()!=size||!same(before,attrs(path)))throw new IOException("local bundle changed during inspection");
-            return new BuildInspection(new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted),builds,wasm);
+            var archiveReport=new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted);
+            MetadataInspection metadata=null;
+            if(checkMetadata){
+                if(manifest==null)throw new IOException("missing checked manifest");
+                var parsed=LocalAssetManifest.inspect(manifest);var issues=new Problems(PROBLEMS_MAX-problems.found.size());
+                if(Set.of("admin","creators","opengraph-image","plugins","ports","studio").contains(parsed.id()))
+                    issues.add("plugin.toml: reserved directory plugin ID");
+                if(parsed.directoryReleaseVersion().isEmpty())issues.add("plugin.toml: version is not a directory semver release");
+                var seen=new HashSet<List<Object>>();
+                var rows=parsed.directory().compatibility();
+                for(int i=0;i<rows.size();i++){
+                    var row=rows.get(i);String at="plugin.toml: directory.compatibility["+i+"]";
+                    if(!parsed.mcVersion().isEmpty()&&!row.mcVersion().equals(parsed.mcVersion()))
+                        issues.add(at+".mc_version differs from manifest pin");
+                    if(!parsed.protocols().isEmpty()&&!parsed.protocols().contains(row.protocol()))
+                        issues.add(at+".protocol differs from manifest pins");
+                    if(!seen.add(List.of(row.mcVersion(),row.protocol(),row.calciteVersion())))issues.add(at+" duplicate row");
+                }
+                var byName=new HashMap<String,Entry>();
+                for(var entry:entries)byName.put(entry.name,entry);
+                for(String page:parsed.directory().pageFiles().stream().sorted().toList()){
+                    var found=byName.get(page);
+                    if(found==null)issues.add("plugin.toml: directory page file isn't in the bundle: "+page);
+                    else if(found.row.size()>(page.endsWith(".md")?80000:450000))issues.add("plugin.toml: directory page file exceeds byte bound: "+page);
+                }
+                if(issues.omitted>0)issues.found.add("and "+issues.omitted+" more metadata problems");
+                metadata=new MetadataInspection(archiveReport,parsed,issues.found);
+            }
+            return new Checked(new BuildInspection(archiveReport,builds,wasm),metadata);
         }
     }
+    private static String visibleMetadata(Object value){
+        var result=new StringBuilder();
+        String.valueOf(value).codePoints().forEach(cp->{
+            if(Character.isISOControl(cp)||Character.getType(cp)==Character.FORMAT)result.append(String.format(Locale.ROOT,"\\u{%x}",cp));
+            else result.appendCodePoint(cp);
+        });
+        return result.toString();
+    }
+    public static int runMetadata(String[] args){
+        if(args.length!=2){System.err.println("Usage: --inspect-plugin-metadata LOCAL_CALCITE");return 2;}
+        try{
+            var result=inspectMetadata(Path.of(args[1]));var m=result.manifest;
+            System.out.printf(Locale.ROOT,"Local manifest metadata: %s version %s; ABI %d.%d; SHA-256 %s%n",m.id(),m.version(),m.apiMajor(),m.apiMinor(),result.archive.sha256);
+            System.out.println("Declared protocols: "+m.protocols()+"; reloadable: "+m.reloadable());
+            System.out.println("Declared capability requests (not grants): "+visibleMetadata(m.capabilities()));
+            System.out.println("Declared dependencies: "+visibleMetadata(m.dependencies()));
+            System.out.println("Directory compatibility rows: "+visibleMetadata(m.directory().compatibility()));
+            System.out.println("Directory-only asset names: "+m.directory().pageFiles().stream().sorted().toList());
+            for(var issue:result.archive.problems)System.out.println("Structural problem: "+issue);
+            for(var issue:result.metadataProblems)System.out.println("Metadata problem: "+issue);
+            System.out.println("Bounded ordinary typed manifest family only; no plugin activation, directory approval or upload.");
+            return result.archive.problems.isEmpty()&&result.metadataProblems.isEmpty()?0:1;
+        }catch(IOException|IllegalArgumentException invalid){System.err.println("Local manifest metadata refused: "+invalid.getMessage());return 1;}
+    }
+
     public static int runBuilds(String[] args){
         if(args.length!=2){System.err.println("Usage: --inspect-plugin-builds LOCAL_CALCITE");return 2;}
         try{

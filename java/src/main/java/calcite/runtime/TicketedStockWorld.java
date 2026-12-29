@@ -1640,6 +1640,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 physics.ordinaryEntityLand(live::prepareOrdinaryEntityLand);
                 physics.ordinaryDamagingProjectileLand(live::prepareOrdinaryDamagingLand);
                 physics.nativeGroundPosts(live::postBodyGround);
+                physics.nativeResidentDamagePosts(live::postResidentDamage);
                 physics.nativeProjectileSplashSound(live::residentIdleAmbient);
                 physics.nativeSlimeReceiver(live::stockSlimeReceiver);
                 physics.nativeProjectilePosts(live::postProjectileShoot);

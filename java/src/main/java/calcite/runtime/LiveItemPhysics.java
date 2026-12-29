@@ -57,11 +57,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
-    private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce {}
+    private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce,ResidentDamagePost {}
     record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height,String event) implements BodyPost {
         GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height){this(source,feet,supportState,height,"minecraft:hit_ground");}
     }
     record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
+    record ResidentDamagePost(java.util.UUID source,Vec3 feet) implements BodyPost {}
+    private java.util.function.Consumer<ResidentDamagePost> residentDamagePost;
+    void nativeResidentDamagePosts(java.util.function.Consumer<ResidentDamagePost> sink){residentDamagePost=Objects.requireNonNull(sink);}
     record ItemBounce(java.util.UUID source,Vec3 feet) implements BodyPost {}
     private java.util.function.Consumer<GroundLanding> groundPost;
     private java.util.function.Consumer<ResidentIdleAmbient.Sound> projectileSplashSound;
@@ -286,6 +289,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         speed.load(readBlock(feet,0));speed.load(StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW));
         level.acceptResidentReads(speed);
     }
+    @Override public void askNativeResidentDamage(java.util.UUID source,Vec3 feet){
+        if(residentDamagePost==null||source==null||!headlessFrameAudienceFree()||!available(ChunkPos.containing(feet.x(),feet.z())))return;
+        var plan=residentReadPlan();eventNowReads(plan,feet);
+        if(level.acceptResidentReads(plan))bodyReceipts.addLast(new ResidentDamagePost(source,feet));
+    }
     @Override public void askNativeHitGround(java.util.UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){
         if(groundPost==null||source==null||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
         var column=ChunkPos.containing(feet.x(),feet.z());
@@ -324,7 +332,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(!ground.source().equals(item)||!StockSavedItemConstructor.dampens(stack))groundPost.accept(ground);
             }else if(post instanceof ItemBounce bounce){
                 if(!bounce.source().equals(item)||!StockSavedItemConstructor.dampens(stack))bouncePost.accept(bounce);
-            }else projectilePost.accept((ProjectileShoot)post);
+            }else if(post instanceof ResidentDamagePost damage)residentDamagePost.accept(damage);
+            else projectilePost.accept((ProjectileShoot)post);
         }
     }
     private Runnable farmlandDraw=()->{};

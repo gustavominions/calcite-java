@@ -23,6 +23,10 @@ final class NoiseLattice {
         }
     }
 
+    NativeNoiseLayers.Layer nativeLayer(double frequency,float amp,double fudge,boolean simplex) {
+        return new NativeNoiseLayers.Layer(p.clone(),dx,dy,simplex?0.0:dz,frequency,amp,fudge,simplex);
+    }
+
     static double wrap(double x) {
         if (x >= -HALF && x < HALF) return x;
         return x - Math.floor(x / WRAP + 0.5) * WRAP;

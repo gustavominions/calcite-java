@@ -70,6 +70,8 @@ public final class StockGameRules {
         }
     }
     private volatile Snapshot current;
+    private record Shown(Snapshot source,Map<String,String> values){}
+    private volatile Shown shown;
     private final boolean minecarts;
     private final boolean needsInitialSave;
 
@@ -112,6 +114,19 @@ public final class StockGameRules {
     }
     public boolean flag(String name) { return value(name) != 0; }
     public String shown(String name) { return RULES.get(name).show(value(name)); }
+    /** Native rules_now: shared immutable shown strings for the current owner
+     * publication, built only when a world-state reader actually asks. */
+    public Map<String,String> shownSnapshot(){
+        Snapshot source=current;Shown existing=shown;
+        if(existing!=null&&existing.source()==source)return existing.values();
+        var values=new LinkedHashMap<String,String>();
+        for(var entry:RULES.entrySet()){
+            var value=source.values().get(entry.getKey());
+            if(value!=null)values.put(entry.getKey(),entry.getValue().show(value));
+        }
+        var made=new Shown(source,Collections.unmodifiableMap(values));
+        shown=made;return made.values();
+    }
     public boolean known(String name) { return name != null && RULES.containsKey(name) && enabled(name); }
     public boolean number(String name) {
         if (!known(name)) throw new IllegalArgumentException("unknown or disabled game rule: " + name);

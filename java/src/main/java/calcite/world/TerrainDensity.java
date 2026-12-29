@@ -75,6 +75,8 @@ public final class TerrainDensity {
         return volumeUnchecked(context,v,FINAL);
     }
 
+    NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer){return graph.nativeNoiseLayers(aquifer);}
+
     NativeTerrainCorners cpuCornerReference(int chunkX,int chunkZ,int low,int height){
         return graph.cpuCornerReference(chunkX,chunkZ,low,height);
     }

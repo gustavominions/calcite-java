@@ -1,0 +1,47 @@
+/// Read a supplied ordinary plugin.toml and source assets without loading code.
+module local_typed_manifest_fixture
+
+import plugin.manifest.{Manifest}
+import plugin.directory_listing.{listing_of}
+import plugin.directory_review.{release_version}
+import plugin.bundle.{Artifact, Kind}
+import plugin.resource_assets.{snapshot, merge}
+import std.env.{args}
+import std.fs.{read, write}
+import std.path.{join}
+
+pub fn main(){
+    let root = args()[0].copy()
+    let text = String.from_utf8(read(join(root.copy(), "plugin.toml"))!)!
+    let m = Manifest.parse(text.copy())!
+    let (listing, problems) = listing_of(text.copy(), m)
+    assert(problems.is_empty(), "{problems}")
+    let page = listing!
+    println("identity\t{m.id}\t{m.name}\t{m.version_text}\t{m.version}\t{m.api_major}.{m.api_minor}")
+    var protocols = List<String>()
+    for n in m.protocol { protocols.push("{n}") }
+    println("pins\t{m.mc_version}\t{protocols.join(",")}\t{m.main}\t{m.reloadable}")
+    println("requests\t{m.capabilities.join(",")}\t{m.data_folder ?? String("-")}")
+    var query = List<String>()
+    for s in m.query_services { query.push(s.copy()) }
+    query.sort()
+    var act = List<String>()
+    for s in m.act_services { act.push(s.copy()) }
+    act.sort()
+    var undo = List<String>()
+    for s in m.service_undo { undo.push(s.copy()) }
+    undo.sort()
+    println("services\t{query.join(",")}\t{act.join(",")}\t{undo.join(",")}")
+    for d in m.depends { println("dependency\t{d.id}\t{d.req.text}\t{d.soft}") }
+    println("listing\t{page.summary}\t{page.category}\t{page.tags.join(",")}\t{page.commands.join(",")}")
+    println("page\t{page.description_file ?? String("-")}\t{page.translations_file ?? String("-")}")
+    for row in page.compatibility { println("row\t{row.mc_version}\t{row.protocol}\t{row.calcite_version}") }
+    let port = page.port!
+    println("port\t{port.upstream}\t{port.project_page}\t{port.authors.join(",")}\t{port.maintainers.join(",")}\t{port.license_or_permission}")
+    println("release\t{release_version(m.version_text.copy())!}")
+    let assets = snapshot(Artifact {kind: Kind.Source, path: root, manifest: some(text)})!!
+    var conflicts = List<(String, String, String)>()
+    let pack = merge([(m.id.copy(), assets)], mut conflicts)!!
+    write(args()[1].copy(), pack.bytes.value.copy())!
+    println("zip\t{pack.hash}")
+}

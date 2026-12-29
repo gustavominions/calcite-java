@@ -18,10 +18,14 @@ java -jar calcite.jar --pack-resource-plugin-assets merged.zip one=/local/source
 ```
 
 Source mode reads only the fixed bounded `plugin.toml` and `assets/` tree.
-It requires a matching literal id, version and api_version, accepts only
-single-line plain bare-key string assignments and at most one ordinary
-`[directory]` table, and refuses escaped, multiline, inline, dotted,
-nested, array or other unsupported TOML forms before output. The native
+It requires a matching literal id, version and api_version. The shared
+bounded ordinary typed manifest reader also accepts boolean reloadable,
+decimal protocol/pin lists, capability/service arrays, dependency tables,
+ordinary `[directory]` and `[[directory.compatibility]]` rows, and the
+ordinary port credits table. Arrays may span lines and contain comments.
+Escaped or multiline string literals, general dotted/quoted keys, nested
+client-mod tables, inline tables and other unsupported TOML grammar fail
+closed before output. See [local manifest metadata](JAVA-LOCAL-TYPED-MANIFEST.md). The native
 `description_file` and `translations_file` page paths are excluded by
 exact name, never opened based on manifest text. The manifest digest
 and selected asset receipts are rechecked before publication. A source

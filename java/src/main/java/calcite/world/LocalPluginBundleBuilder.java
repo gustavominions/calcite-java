@@ -105,17 +105,20 @@ public final class LocalPluginBundleBuilder {
         return List.copyOf(found);
     }
 
-    // This local writer has no TOML parser/loader. Admit the ordinary literal
-    // top-level id as the first declaration, never approximate unknown/escaped
-    // identity syntax or permit the two native reserved namespaces.
+    // Preserve the original minimal literal-first packing path, including intentionally
+    // incomplete manifests (packing is not acceptance). For a non-first id, admit
+    // only the complete shared bounded typed family, never hunt for a later id in
+    // unsupported syntax or permit native reserved namespaces.
     private static final Pattern ID=Pattern.compile("id\\s*=\\s*(?:\"([a-z][a-z0-9_-]{0,63})\"|'([a-z][a-z0-9_-]{0,63})')\\s*(?:#.*)?");
     private static void manifest(byte[] raw)throws IOException{
         String text=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw)).toString();
         String first=text.lines().map(String::strip).filter(l->!l.isEmpty()&&!l.startsWith("#")).findFirst().orElse("");
         var parsed=ID.matcher(first);
-        if(!parsed.matches())throw new IOException("local bundle requires a plain literal plugin id as first declaration");
-        String id=parsed.group(1)!=null?parsed.group(1):parsed.group(2);
+        String id;
+        if(parsed.matches())id=parsed.group(1)!=null?parsed.group(1):parsed.group(2);
+        else try{id=LocalAssetManifest.inspect(text).id();}
+        catch(IOException refused){throw new IOException("local bundle requires a plain literal plugin id or complete ordinary typed manifest",refused);}
         if(id.equals("minecraft")||id.equals("calcite"))throw new IOException("reserved plugin id: "+id);
     }
     private static MessageDigest digest(){

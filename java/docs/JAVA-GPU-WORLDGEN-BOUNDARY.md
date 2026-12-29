@@ -35,3 +35,49 @@ question/answer file as its one optional argument for bytewise comparison.
 The reference does not change default generation or admit any external
 terrain values or device results. No GPU driver, proof activation,
 throughput, or fault-verdict claim follows from CPU equality.
+
+
+## Offline stock plan layout
+
+`NativeWorldgenPlan` ports the little-endian `gpu.plan.Plan` data encoding,
+including the opaque UTF-8 source/options, constants, once/per-chunk
+buffers, ordered pass descriptors, outputs and batch limit. The standalone
+reader is bounded and rejects trailing or noncanonical records. It has no
+execution or terrain admission entry point.
+
+`NativeWorldgenPlanTest` round-trips 503,023 native serialized plan bytes
+from all seven stock generators, with 689 permutation layers, 508 axis
+table bindings, 45 pass descriptors and 281,328 result bytes matching the
+Java CPU corner/fill receipts. The non-aquifer fill reserves the same
+unused final word as native `GridProgram`. The fixture uses the dummy
+block-state facts of native `test.gpu_vanilla`, not a device or shader
+correctness proof. The complete binary fixture envelope has SHA-256
+`fa624b259a2ebdde1ff06eb4bb1f69e195a8cbaf79258a09a6edfe4de57e1134`.
+
+To regenerate from the pinned native source in a temporary checkout, copy
+`java/tools/native_worldgen_plans.calx` into
+`src/test/native_worldgen_plans.calx`, then build it with local Calx
+`d41d6e119a66 --release`. Run the resulting CPU-only emitter with the
+verified local 26.4.1 vanilla server JAR as its only argument. Its stdout
+is the uncompressed fixture; the test accepts that file as an optional
+argument or uses the bundled gzip copy. No generated source is ever run
+or provided to a driver by Java.
+
+The CPU plan reference also binds the native permutation tables, all six
+raw layer metadata numbers, the two aquifer seed words and every table's
+layer/amplitude/scales to the Java `TerrainNoise` instances reachable
+from the selected stock density/surface/aquifer roots. This includes the
+three actual blended FBM stacks and the End's simplex lattice. A different
+seed or graph is refused; no supplied plan becomes a terrain source.
+
+`NativeNoiseLayers` produces the native `axisy` and `axes` integer/f32
+buffers (IDs 6, 7, 8, 9) from those immutable bound stocks. For each of
+the seven presets the oracle checks a signed ordinary chunk and a distant
+chunk near the coordinate wrapping boundary: all 154,952 raw words
+(619,808 bytes) equal independent Calx CPU arithmetic, SHA-256
+`9538f6e067b655eceac9b0840d17b79d9bade3916c48f43b1a891069295b0f10`.
+Run the same native fixture emitter with a second argument `axes` to
+regenerate this binary transcript; the Java test accepts the resulting
+file as its optional second argument after the original plans envelope.
+This remains an offline CPU data-layout reference; it does not produce
+or run shader code or alter the ordinary sampler's dispatch.

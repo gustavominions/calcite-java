@@ -453,12 +453,13 @@ final class LiveSavedVibrations {
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
     /** Structural witness for the existing dry active slime's actual
-     * movement events: one ordinary same-column sensor and no other
+     * movement events: one ordinary same-column sensor, optionally its
+     * exact headless nonresponsible shrieker neighbor. No arbitrary
      * receiver, wool, resonance or missing full/block-ticking owner. */
     boolean stockSlimeReceiver(Vec3 origin){
         if(particle==null)return false;
         var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
-        BlockPos target=null;CompoundTag receiver=null;
+        BlockPos target=null;CompoundTag receiver=null,shrieker=null;
         int minSy=(from.y()-NOTE_POST_RADIUS)>>4,maxSy=(from.y()+NOTE_POST_RADIUS)>>4;
         for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
             var column=new ChunkPos(cx,cz);var full=level.full(column);
@@ -469,13 +470,23 @@ final class LiveSavedVibrations {
             if(rows==null)continue;
             if(!(rows instanceof ListTag list))return false;
             for(var raw:list.elements()){
-                if(!(raw instanceof CompoundTag row)||receiver!=null||!SENSOR.equals(row.children().get("id"))||
+                if(!(raw instanceof CompoundTag row)||
                         !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z))return false;
-                target=new BlockPos(x.value(),y.value(),z.value());
-                if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return false;receiver=row;
+                var pos=new BlockPos(x.value(),y.value(),z.value());
+                if(!pos.chunk().equals(from.chunk())||pos.x()>>4!=cx||pos.z()>>4!=cz)return false;
+                if(SHRIEKER.equals(row.children().get("id"))&&completeHeadless()){
+                    if(shrieker!=null)return false;shrieker=row;continue;
+                }
+                if(receiver!=null||!SENSOR.equals(row.children().get("id")))return false;
+                target=pos;receiver=row;
             }
         }
-        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return false;
+        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target))return false;
+        if(shrieker==null){if(!isolated(target))return false;}
+        else{
+            var pair=arrowPair(target,receiver);
+            if(pair==null||!pair.row.equals(shrieker)||!readyShrieker(pair))return false;
+        }
         int state=world.state(target).orElse(-1);
         if(state<0||!stateMatches(state,SENSOR))return false;
         var data=carried(receiver.children().get("listener"),NOTE_LISTENER_RADIUS);
@@ -488,13 +499,26 @@ final class LiveSavedVibrations {
         if(particle==null)return;
         var origin=event.feet();
         var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
-        var candidate=prepareEvent(from,origin,event.event(),event.source(),false,"minecraft:hit_ground".equals(event.event()));
+        boolean headlessMovement=completeHeadless()&&("minecraft:step".equals(event.event())||"minecraft:splash".equals(event.event()));
+        var candidate=prepareEvent(from,origin,event.event(),event.source(),false,"minecraft:hit_ground".equals(event.event())||headlessMovement);
         if(candidate==null)return;
         try{
             if(!commitArrowLand(candidate))throw new IOException("stock ground event lost its checked listener");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
 
+    /** Actual native nonlethal resident health loss. The body already
+     * asked the dispatcher cache in Living.actuallyHurt's position/order. */
+    void postResidentDamage(LiveItemPhysics.ResidentDamagePost event){
+        if(particle==null||!ordinaryDamageSource(event.source()))return;
+        var origin=event.feet();
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:entity_damage",event.source(),false,true);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock resident health-loss post lost its checked listener");
+        }catch(IOException e){throw new UncheckedIOException(e);}
+    }
     /** Existing checked same-column ordinary sensor, with the actual
      * source-bearing hit receipt added instead of a source-less post. */
     Candidate prepareArrowLand(BlockPos hit,UUID source,UUID owner,long time){
@@ -749,9 +773,9 @@ final class LiveSavedVibrations {
             // The actual damaged stock animal is not its projectile's owner
             // and has no mounted player. Native source.responsible is none.
             if(!completeHeadless()&&!ordinaryDamageSource(calcite.game.EntityUuids.read(event.raw.children().get("source"))))return false;
-        }else if(!completeHeadless()||event.frequency!=2||
-                !new StringTag("minecraft:bounce").equals(type)&&!new StringTag("minecraft:hit_ground").equals(type)
-                &&!new StringTag("minecraft:projectile_land").equals(type))return false;
+        }else if(!completeHeadless()||!(event.frequency==1&&new StringTag("minecraft:step").equals(type)||
+                event.frequency==2&&(new StringTag("minecraft:bounce").equals(type)||new StringTag("minecraft:hit_ground").equals(type)
+                ||new StringTag("minecraft:splash").equals(type)||new StringTag("minecraft:projectile_land").equals(type))))return false;
         var pair=arrowPair(sensor,row);
         return pair!=null&&readyShrieker(pair);
     }

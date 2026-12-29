@@ -1,0 +1,110 @@
+package calcite.world;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.zip.GZIPInputStream;
+
+/** Seven actual stock plans emitted by native translate() and Plan.write()
+ * (Calx d41d6e119a66, release). Shader text stays inert throughout. */
+public final class NativeWorldgenPlanTest {
+    private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private static void refuses(Runnable r){try{r.run();}catch(IllegalArgumentException expected){return;}throw new AssertionError("invalid plan admitted");}
+    private static byte[] bytes(ByteBuffer b){byte[] out=new byte[b.getInt()];b.get(out);return out;}
+    private static void skipBytes(ByteBuffer b){int n=b.getInt();b.position(b.position()+n);}
+    private static void skipSizes(ByteBuffer b){int n=b.getInt();b.position(b.position()+n*4);}
+    private static ByteBuffer little(byte[] bytes){return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);}
+    private static String sha(byte[] bytes)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+
+    public static void main(String[] args)throws Exception{
+        byte[] nativeBytes;
+        if(args.length>=1)nativeBytes=Files.readAllBytes(Path.of(args[0]));
+        else try(var gzip=new GZIPInputStream(NativeWorldgenPlanTest.class.getResourceAsStream("native-worldgen-plans-0a957126.bin.gz"))){
+            nativeBytes=gzip.readAllBytes();
+        }
+        check(sha(nativeBytes).equals("fa624b259a2ebdde1ff06eb4bb1f69e195a8cbaf79258a09a6edfe4de57e1134"),"native translated-plan fixture hash");
+        var names=List.of("overworld","large_biomes","amplified","nether","end","caves","floating_islands");
+        var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
+        var axisBytes=new ByteArrayOutputStream();
+        for(String name:names){
+            check(new String(bytes(b),StandardCharsets.UTF_8).equals(name),"native setting order");
+            int low=b.getInt(),height=b.getInt(),xz=b.getInt(),ys=b.getInt(),across=b.getInt(),up=b.getInt();
+            int grids=b.getInt(),previous=-1;
+            for(int i=0;i<grids;i++){int node=b.getInt();check(node>previous,"native grid id order");previous=node;}
+            int[] offsets=new int[6];for(int i=0;i<offsets.length;i++)offsets[i]=b.getInt();
+            byte[] raw=bytes(b);
+            var plan=NativeWorldgenPlan.read(raw);
+            check(Arrays.equals(raw,plan.write()),"native byte-for-byte Plan.write roundtrip "+name);
+            var owner=new NoiseTerrain(name,3070);
+            var cut=owner.cpuFillReference(-3,5,new NoiseTerrain.Level(low,height));
+            var grid=cut.corners();var layout=cut.layout();
+            // The stock Java and native compact graph node indices need
+            // not be identical; their output grid count and dimensions do.
+            check(grid.low()==low&&grid.height()==height&&grid.xz()==xz&&grid.ys()==ys
+                    &&grid.across()==across&&grid.up()==up&&grid.grids().size()==grids,"stock corner geometry "+name);
+            check(Arrays.equals(offsets,new int[]{layout.states(),layout.marks(),layout.markWords(),layout.heights(),layout.cells(),layout.cellCount()}),"stock fill offsets "+name);
+            check(layout.end()==layout.cells()+1+2*layout.cellCount(),"native reserved stride word "+name);
+            var stock=plan.stockLayout(grid,layout);
+            var noise=plan.bindStockNoise(owner);
+            check(noise.layers()==stock.permutationLayers()&&noise.tableCount()==stock.tableLayers(),"actual stock noise/layer binding "+name);
+            var edge=new NativeTerrainCorners.Layout(-1874999,1874998,grid.low(),grid.height(),grid.xz(),grid.ys(),
+                    grid.across(),grid.up(),grid.floorY(),grid.grids());
+            for(var footprint:List.of(grid,edge)){
+                int[] axes=noise.axes(footprint);
+                check(axes.length==3*grid.up()*noise.tableCount()+4*grid.across()*noise.tableCount(),"axis geometry");
+                for(int word:axes){axisBytes.write(word);axisBytes.write(word>>>8);axisBytes.write(word>>>16);axisBytes.write(word>>>24);}
+            }
+
+            check(stock.resultBytes()==cut.nativeWords().length*4&&plan.resultBytes()==stock.resultBytes(),"stock actual result bytes "+name);
+            if(name.equals("overworld")){
+                rejects(raw,grid,layout);
+                refuses(()->plan.bindStockNoise(new NoiseTerrain("overworld",3071)));
+                refuses(()->plan.bindStockNoise(new NoiseTerrain("end",3070)));
+            }
+            if(layout.cellCount()==0)check(cut.nativeWords()[layout.cells()]==0,"unused CPU carrier word");
+            layers+=stock.permutationLayers();tables+=stock.tableLayers();passes+=stock.passes();total+=stock.resultBytes();bytes+=raw.length;
+            System.out.printf("%s: %d grids, %d permutation layers, %d table layers, %d columns, %d passes, %d result bytes/%d chunks%n",
+                    name,grids,stock.permutationLayers(),stock.tableLayers(),stock.columns(),stock.passes(),stock.resultBytes(),stock.most());
+        }
+        check(!b.hasRemaining(),"extra fixture records");
+        byte[] axes=axisBytes.toByteArray();
+        check(axes.length==619808&&sha(axes).equals("9538f6e067b655eceac9b0840d17b79d9bade3916c48f43b1a891069295b0f10"),"native CPU axes transcript");
+        if(args.length==2)check(Arrays.equals(axes,Files.readAllBytes(Path.of(args[1]))),"native CPU axes bytes");
+        System.out.printf("native stock axes: %d exact i32/f32 words; real layer/scale binding of all seven presets%n",axes.length/4);
+        System.out.printf("native stock plans: %d exact serialized bytes, %d layers, %d table bindings, %d passes, %d CPU result bytes, seven presets%n",
+                bytes,layers,tables,passes,total);
+    }
+
+    private static void rejects(byte[] raw,NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill){
+        refuses(()->NativeWorldgenPlan.read(Arrays.copyOf(raw,raw.length-1)));
+        refuses(()->NativeWorldgenPlan.read(Arrays.copyOf(raw,raw.length+1)));
+        byte[] corrupted=raw.clone();corrupted[4]=(byte)0xc0;refuses(()->NativeWorldgenPlan.read(corrupted));
+        byte[] badDoubles=raw.clone();var d=little(badDoubles);skipBytes(d);skipBytes(d);d.putInt(2);
+        refuses(()->NativeWorldgenPlan.read(badDoubles));
+        byte[] zeroMost=raw.clone();little(zeroMost).putInt(zeroMost.length-4,0);
+        refuses(()->NativeWorldgenPlan.read(zeroMost));
+        byte[] badOutput=raw.clone();little(badOutput).putInt(badOutput.length-8,0);
+        refuses(()->NativeWorldgenPlan.read(badOutput));
+        byte[] badArg=raw.clone();var arg=little(badArg);skipBytes(arg);skipBytes(arg);arg.getInt();
+        int constants=arg.getInt();for(int i=0;i<constants;i++)skipBytes(arg);
+        skipSizes(arg);skipSizes(arg);arg.getInt();skipBytes(arg);arg.getInt();arg.getInt();arg.getInt();arg.putInt(1000);
+        refuses(()->NativeWorldgenPlan.read(badArg));
+        // Syntactically valid but not a native stock layer binding.
+        byte[] badPerm=raw.clone();var p=little(badPerm);skipBytes(p);skipBytes(p);p.getInt();p.getInt();
+        int size=p.getInt();check(size>=256,"native permutation fixture");
+        badPerm[p.position()+1]=badPerm[p.position()];
+        refuses(()->NativeWorldgenPlan.read(badPerm).stockLayout(grid,fill));
+        byte[] badStride=raw.clone();var s=little(badStride);skipBytes(s);skipBytes(s);s.getInt();
+        int count=s.getInt();for(int i=0;i<count;i++)skipBytes(s);
+        skipSizes(s);check(s.getInt()==7,"native scratch fixture");
+        int stride=s.position()+3*4;s.putInt(stride,s.getInt(stride)+4);
+        refuses(()->NativeWorldgenPlan.read(badStride).stockLayout(grid,fill));
+    }
+}

@@ -127,6 +127,7 @@ public final class ClimateRouter {
     private final WorldgenRandom.LegacyPositions previous;
     private final WorldgenRandom.XoroshiroPositions modern;
     private TerrainNoise endNoise;
+    private final DensityBlended[] blendedNoises;
     private int gridSlots,shiftSlots;
 
     public ClimateRouter(String settings, long seed) { this(settings,seed,false); }
@@ -144,6 +145,7 @@ public final class ClimateRouter {
         modern = legacy ? null : new WorldgenRandom.Xoroshiro(seed).forkPositional();
         noises = new TerrainNoise[data.noise.size()];
         functions = new Sampler[data.nodes.size()];
+        blendedNoises=terrain?new DensityBlended[functions.length]:null;
         fields = new int[roots.size()-1];
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         // A topological table, so even a spline dependency can only reach an earlier node.
@@ -156,7 +158,7 @@ public final class ClimateRouter {
                 int sx=integer(node.get(2)),sy=integer(node.get(3)),sz=integer(node.get(4));
                 if(sx>1&&sy>1&&sz>1)denseGridByNode[i]=new GridCell(gridSlots,integer(node.get(1)),sx,sy,sz);
             }
-            functions[i]=compile(node);
+            functions[i]=compile(i,node);
         }
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
         axisFields=bulkFinal==null?null:new StockAxisFields(data.nodes);
@@ -314,7 +316,7 @@ public final class ClimateRouter {
         return list(tag).stream().map(String.class::cast).toList();
     }
 
-    private Sampler compile(List<?> n) {
+    private Sampler compile(int node,List<?> n) {
         String op=(String)n.getFirst();
         return switch(op) {
             case "v" -> { float value=floating(n,1); yield (c,x,y,z)->value; }
@@ -439,7 +441,7 @@ public final class ClimateRouter {
                     return low;
                 };
             }
-            case "old" -> blended(n);
+            case "old" -> blended(node,n);
             case "ba" -> (c,x,y,z)->c.blendAccess==null?1f:c.blendAccess.alpha(x,z);
             case "bo" -> (c,x,y,z)->c.blendAccess==null?0f:c.blendAccess.offset(x,z);
             case "bd" -> {
@@ -482,10 +484,11 @@ public final class ClimateRouter {
         };
     }
 
-    private Sampler blended(List<?> n) {
+    private Sampler blended(int node,List<?> n) {
         var parameters = new DensityBlended.Parameters(decimal(n,1), decimal(n,2), decimal(n,3), decimal(n,4), decimal(n,5));
         WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(seed):modern.fromHashOf("minecraft:terrain");
         var sampler = new DensityBlended(random, parameters);
+        if(blendedNoises!=null)blendedNoises[node]=sampler;
         return (c,x,y,z)->c.isVolume ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
     }
 
@@ -565,6 +568,63 @@ public final class ClimateRouter {
         int end=start+(count-1)*step;
         int mod=Math.floorMod(end,size);
         return mod==0?end:end+size-mod;
+    }
+
+    /** Offline native layer/axis binding of the actual compiled stock
+     * sampler instances, not a new graph or a new source of terrain. */
+    NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer) {
+        if(bulkFinal==null)throw new IllegalArgumentException("no stock density plan");
+        long lo=0,hi=0;
+        if(aquifer){
+            if(legacy)lo=previous.fromHashOf("minecraft:aquifer").forkPositional().seed();
+            else {
+                var r=modern.fromHashOf("minecraft:aquifer").forkPositional();
+                lo=r.lo();hi=r.hi();
+            }
+        }
+        var out=new NativeNoiseLayers.Inventory(lo,hi);
+        var used=new boolean[functions.length];
+        // Only the selected density, surface and aquifer roots. Native
+        // Functions precompile_shape does not take unrelated biome roots.
+        for(int i=6;i<fields.length;i++)nativeReachable(fields[i],used);
+        for(int i=0;i<used.length;i++)if(used[i]){
+            var n=list(data.nodes.get(i));String op=(String)n.getFirst();
+            switch(op){
+                case "n0" -> out.use(noises[integer(n.get(1))],decimal(n,2),decimal(n,3));
+                case "a" -> out.use(noises[integer(n.get(1))],.25,0.0);
+                case "n","b" -> out.add(noises[integer(n.get(1))]);
+                case "old" -> blendedNoises[i].nativeNoiseLayers(out);
+                case "end" -> out.add(endNoise);
+                default -> {}
+            }
+        }
+        return out;
+    }
+    private void nativeReachable(int node,boolean[] used){
+        if(used[node])return;
+        used[node]=true;
+        var n=list(data.nodes.get(node));
+        switch((String)n.getFirst()){
+            case "n" -> {for(int i=4;i<7;i++)nativeReachable(integer(n.get(i)),used);}
+            case "abs","square","cube","squeeze","half_negative","quarter_negative","bd","clamp","grid" ->
+                    nativeReachable(integer(n.get(1)),used);
+            case "add","sub","mul","div","min","max","top" -> {
+                nativeReachable(integer(n.get(1)),used);nativeReachable(integer(n.get(2)),used);
+            }
+            case "l" -> {for(int i=1;i<4;i++)nativeReachable(integer(n.get(i)),used);}
+            case "range" -> {for(int i:new int[]{1,4,5})nativeReachable(integer(n.get(i)),used);}
+            case "s" -> {
+                nativeReachable(integer(n.get(1)),used);
+                for(var point:list(n.get(2)))nativeReachable(integer(list(point).get(2)),used);
+            }
+            case "select" -> {
+                nativeReachable(integer(n.get(1)),used);
+                for(var choice:list(n.get(3)))nativeReachable(integer(choice),used);
+            }
+            case "slice" -> nativeReachable(integer(n.get(3)),used);
+            case "n0","a","b","old","end","v","ba","bo","g","d" -> {}
+            default -> throw new IllegalArgumentException("unsupported native stock layer traversal");
+        }
     }
 
     static TerrainNoise stockNoise(String key, long seed, boolean legacy) {

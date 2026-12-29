@@ -29,6 +29,10 @@ final class DensityBlended implements DirectDensitySlice.Sampler {
         center = TerrainNoise.fbm(random, -7, spread / p.yFactor(), 12.75);
     }
 
+    void nativeNoiseLayers(NativeNoiseLayers.Inventory out) {
+        out.use(lower,xz,ys);out.use(upper,xz,ys);out.use(center,centerX,centerY);
+    }
+
     TerrainNoise.Range range() { return lower.range(); }
 
     @Override public float sample(int x, int y, int z) { return evaluate(x, y, z, false); }

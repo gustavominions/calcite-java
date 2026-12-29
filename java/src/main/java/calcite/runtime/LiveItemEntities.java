@@ -346,6 +346,8 @@ public final class LiveItemEntities {
         default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
         default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
+        /** The accepted native living damage's dispatcher/cache ask. */
+        default void askNativeResidentDamage(UUID source,Vec3 feet){}
         default void askNativeHitGround(UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){}
         default void askNativeProjectileShoot(UUID owner,Vec3 feet,float width,float height){}
         default void askNativeItemBounce(UUID source,Vec3 old,Vec3 asked,Move moved,boolean noGravity){}

@@ -379,39 +379,68 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(stateNotices!=null)stateNotices.changed(before,after,cause,mask);
                 if(guestStateNotices!=null)guestStateNotices.changed(before,after,cause,mask);
             }
+            private record StateRealm(String type,String defaultClock,boolean fixedTime){}
+            private volatile Map<String,StateRealm> stateRealms;
+            private StateRealm stateRealm(String dimension){
+                if(!stockSelectorOwner||dimension==null)return null;
+                var known=stateRealms;
+                if(known==null){
+                    var rows=new java.util.HashMap<String,StateRealm>();
+                    // Ordinary selected packs/stock dimensions only. No new owner discovery.
+                    for(var realm:save.realms()){
+                        String type=realm.type();
+                        if(!List.of("minecraft:overworld","minecraft:overworld_caves","minecraft:the_nether","minecraft:the_end").contains(type))
+                            continue;
+                        rows.put(realm.name(),new StateRealm(type,save.stockDefaultClock(realm.name()).orElse(null),
+                                type.equals("minecraft:the_nether")||type.equals("minecraft:the_end")));
+                    }
+                    if(!rows.containsKey(dimension))return null;
+                    world.clocks(); // only the live owner may publish these descriptors
+                    known=Map.copyOf(rows);stateRealms=known;
+                }
+                return known.get(dimension);
+            }
             @Override public Optional<calcite.plugin.StockWorldState> readStockWorldState(String dimension){
-                if(!stockSelectorOwner||dimension==null)return Optional.empty();
-                var realm=save.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElse(null);
-                if(realm==null)return Optional.empty();
-                // Only pinned stock dimension types have these fixed-time and day-length facts.
-                if(!List.of("minecraft:overworld","minecraft:overworld_caves","minecraft:the_nether","minecraft:the_end").contains(realm.type()))
-                    return Optional.empty();
-                var clock=commandClock(dimension);
-                long time=clock.map(calcite.world.SavedWorldClocks.Clock::totalTicks).orElse(0L);
-                int dayLength=clock.filter(c->c.name().equals("minecraft:overworld")).isPresent()?24000:0;
-                var weatherBank=weather.snapshot();
-                var wet=weatherBank.overrides().getOrDefault(dimension,weatherBank.shared());
+                var realm=stateRealm(dimension);if(realm==null)return Optional.empty();
+                // Native world_row uses exactly one effective bank for time and
+                // the environmental peek, even where the world has no default clock.
+                calcite.world.SavedWorldClocks.Clock clock=null;long overworld=0;
+                for(var c:world.clocks().effective(dimension).clocks()){
+                    if(c.name().equals(realm.defaultClock()))clock=c;
+                    if(c.name().equals("minecraft:overworld"))overworld=c.totalTicks();
+                }
+                long time=clock==null?0:clock.totalTicks();
+                int dayLength=clock!=null&&clock.name().equals("minecraft:overworld")?24000:0;
+                var wet=weather.current(dimension).orElse(null);
+                var levels=weather.levels(dimension).orElse(null);
+                var settings=rules.snapshot().values();
                 int flags=0;
-                if(weatherStart.weathered().contains(dimension))flags=4|(wet.raining()?1:0)|(wet.thundering()?2:0);
-                if(clock.isPresent())flags|=8|(!clock.get().paused()&&rules.flag("advance_time")?32:0);
-                if(realm.type().equals("minecraft:the_nether")||realm.type().equals("minecraft:the_end"))flags|=16;
+                if(wet!=null)flags=4|(wet.raining()?1:0)|(wet.thundering()?2:0);
+                if(clock!=null)flags|=8|(!clock.paused()&&settings.get("advance_time")!=0?32:0);
+                if(realm.fixedTime())flags|=16;
                 if(world.pluginDifficulty(dimension).orElseThrow().hardcore())flags|=64;
                 var border=world.border(dimension);
-                if(border.pvp(rules.flag("pvp")))flags|=128;
-                if(border.spawning(rules.flag("spawn_mobs")))flags|=256;
-                long overworld=commandClock(dimension,"minecraft:overworld",false).map(calcite.world.SavedWorldClocks.Clock::totalTicks).orElse(0L);
-                int moon=spawnEnvironment.moonPhase(realm.type(),overworld);
+                if(border.pvp(settings.get("pvp")!=0))flags|=128;
+                if(border.spawning(settings.get("spawn_mobs")!=0))flags|=256;
+                int moon=spawnEnvironment.moonPhase(realm.type(),overworld,
+                        levels==null?0:levels.rainLevel(),levels==null?0:levels.thunderLevel());
                 return Optional.of(new calcite.plugin.StockWorldState(time,dayLength==0?0:Math.floorDiv(time,dayLength),realm.type(),dayLength,
                         moon,world.difficulty(dimension).orElseThrow().difficulty().ordinal(),flags));
             }
             @Override public Optional<String> readStockWorldGameRule(String dimension,String rule){
-                var row=readStockWorldState(dimension).orElse(null);
-                if(row==null||rule==null)return Optional.empty();
+                // Same existing world/feature checks as a world row, but a shared
+                // game rule reads its already-published text, not another moon/clock
+                // and weather evaluation. The two local flags still use their owner.
+                if(stateRealm(dimension)==null)return Optional.empty();
+                // Verify the exact existing dimension/thread/closed owner even for
+                // a shared rule. The immutable text cache is not a retired world.
+                var border=world.border(dimension);
+                if(rule==null)return Optional.empty();
                 String name=rule.startsWith("minecraft:")?rule.substring(10):rule.startsWith(":")?rule.substring(1):rule;
                 if(!rules.known(name))return Optional.empty();
-                if(name.equals("pvp"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.PVP)));
-                if(name.equals("spawn_mobs"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.SPAWNING)));
-                return Optional.of(rules.shown(name));
+                if(name.equals("pvp"))return Optional.of(Boolean.toString(border.pvp(rules.flag(name))));
+                if(name.equals("spawn_mobs"))return Optional.of(Boolean.toString(border.spawning(rules.flag(name))));
+                return Optional.ofNullable(rules.shownSnapshot().get(name));
             }
             @Override public void commitPluginWorldStateChange(PluginWorldStateMutation mutation)throws IOException{
                 var before=noticeRows();mutation.apply();noteRows(before,3,0x3f);

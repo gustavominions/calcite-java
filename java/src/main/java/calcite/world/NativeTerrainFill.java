@@ -15,7 +15,9 @@ final class NativeTerrainFill {
             int states=grid.words(),marks=states+h*16,markWords=(h+31)/32;
             int heights=marks+256*markWords,cells=heights+512;
             int rows=layered?9*(Math.floorDiv(low+h,12)-Math.floorDiv(low+1,12)+3):0;
-            return new Layout(states,marks,markWords,heights,cells,rows,cells+(rows==0?0:1+rows*2));
+            // GridProgram's stride always reserves the first cells word,
+            // including the unused cell section of a non-layered fill.
+            return new Layout(states,marks,markWords,heights,cells,rows,cells+1+rows*2);
         }
     }
 

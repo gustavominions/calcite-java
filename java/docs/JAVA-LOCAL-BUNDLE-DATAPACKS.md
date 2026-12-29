@@ -18,7 +18,7 @@ plugin discovery, trust grant, registry install, online activation or upload.
 
 The existing `LegacyBundle` inspection verifies names/clashes, the archive
 and manifest limits, and computes native sorted name/CRC/size data hash.
-The same narrow complete literal manifest family used for explicit
+The same bounded ordinary typed manifest family used for explicit
 source assets verifies the selected ID; unsupported manifest forms
 are refused. An entry for the current native platform must be present,
 but its contents are never loaded or executed. The archive's SHA-256 is

@@ -104,6 +104,12 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         jukeboxes=new LiveSavedJukeboxes(level,world,blocks,environment,output,dimension,fluids.random());
         blocks.jukeboxes(jukeboxes);
     }
+    /** Existing saved-event dispatcher for the exact private source-less
+     * stone button release. The managed proof admits no receiver rows. */
+    void bindManagedStoneButtonPosts(LiveBlockPublications out,String dimension,java.util.function.Consumer<BlockPos> accepted){
+        vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
+        blocks.stoneButtonVibrations(pos->{accepted.accept(pos);vibrations.stoneButtonReleased(pos);});
+    }
     private boolean savedVibrationFeedback;
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
         savedVibrationFeedback=true;
@@ -139,6 +145,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     boolean ordinaryArrowLandBound(){return savedVibrationFeedback;}
     boolean stockSlimeReceiver(calcite.game.Vec3 origin){return vibrations.stockSlimeReceiver(origin);}
+    void postResidentDamage(LiveItemPhysics.ResidentDamagePost event){vibrations.postResidentDamage(event);}
     void postBodyGround(LiveItemPhysics.GroundLanding event){vibrations.postBodyGround(event);}
     void postProjectileShoot(LiveItemPhysics.ProjectileShoot event){vibrations.postProjectileShoot(event);}
     void postItemBounce(LiveItemPhysics.ItemBounce event){vibrations.postItemBounce(event);}

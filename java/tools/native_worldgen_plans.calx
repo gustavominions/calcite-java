@@ -1,0 +1,132 @@
+/// Offline fixture emitter from native test.gpu_vanilla (D2619).
+/// Copy into a temporary native checkout at src/test/native_worldgen_plans.calx.
+module test.native_worldgen_plans
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import registry.builtin.{builtin_entries, builtin_names}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions, data_json}
+import worldgen.gpu_program.{GridProgram, translate}
+import gpu.plan.{put_count, put_text, put_u32, u32_of}
+import std.io.{write, flush}
+import std.env.{args}
+import worldgen.terrain.{precompile_shape, read_shape}
+
+fn blocks() -> Registry {
+    let names = builtin_names()
+    for i in 0..names.len() {
+        if names[i] == "block" {
+            var r = Registry.new(Identifier { namespace: String("minecraft"), path: String("block") }, false)
+            for e in builtin_entries(i) {
+                r.add(Identifier { namespace: String("minecraft"), path: e.copy() }, none)
+            }
+            return r
+        }
+    }
+    panic("no blocks")
+}
+
+// Independent CPU evaluation of the exact native TABLES axisy/axes
+// math, taking the actual translate() constants and buffer layout.
+fn double_at(bytes: List<u8>, at: usize) -> f64 {
+    var bits: u64 = 0
+    for i in 0..8usize { bits = bits | (u64(bytes[at + i]) << u64(i * 8)) }
+    return f64.from_bits(bits)
+}
+
+fn wrapped(x: f64) -> f64 {
+    return if x >= -16777215.999999998 and x < 16777215.999999998 { x } else { x - (x / 33554432.0 + 0.5).floor() * 33554432.0 }
+}
+
+fn axis_words(g: GridProgram, cx: i32, cz: i32) -> List<u8> {
+    let lay = g.plan.constants[1].copy()
+    let places = g.plan.constants[3].copy()
+    let scales = g.plan.constants[4].copy()
+    let n = places.len() / 4
+    let min_y = g.low.floor_div(g.ys) * g.ys
+    var cy = List<u8>()
+    var fy = List<u8>()
+    var cxz = List<u8>()
+    var fxz = List<u8>()
+    for l in 0..n {
+        let q = usize(u32_of(places, l * 4)) * 64
+        let xs = double_at(scales, l * 16)
+        let ys = double_at(scales, l * 16 + 8)
+        let fudge = double_at(lay, q + 40)
+        for i in 0..g.up {
+            let o = f64(min_y + i * g.ys) * ys
+            let y = wrapped(o) + double_at(lay, q + 8)
+            let f = y.floor()
+            let r = y - f
+            let limit = if o >= 0.0 and o < r { o } else { r }
+            let smeared = if fudge == 0.0 { r } else { r - (limit / fudge + f64(1.0e-7f32)).floor() * fudge }
+            put_u32(mut cy, u32.wrap(i32.saturate(f)))
+            put_u32(mut fy, f32.nearest(smeared).to_bits())
+            put_u32(mut fy, f32.nearest(r).to_bits())
+        }
+        for a in 0..2i32 {
+            let c = if a == 0 { cx } else { cz }
+            let offset = double_at(lay, q + usize.wrap(a) * 16)
+            for i in 0..g.across {
+                let v = wrapped(f64(c * 16 + i * g.xz) * xs) + offset
+                let f = v.floor()
+                put_u32(mut cxz, u32.wrap(i32.saturate(f)))
+                put_u32(mut fxz, f32.nearest(v - f).to_bits())
+            }
+        }
+    }
+    cy.extend(fy)
+    cy.extend(cxz)
+    cy.extend(fxz)
+    return cy
+}
+
+pub fn main() {
+    let argv = args()
+    assert(argv.len() == 1 or (argv.len() == 2 and argv[1] == "axes"), "expected verified local vanilla server jar [axes]")
+    let axes = argv.len() == 2
+    let zip = Data.of_zip(vanilla_jar(argv[0].copy())!)
+    let states = BlockStates.new([], [], 64u32)
+    for name in ["overworld", "large_biomes", "amplified", "nether", "end", "caves", "floating_islands"] {
+        let Json.Object(members) = data_json(zip, "minecraft:{name}", String("noise_settings"))! else panic("{name} has no settings")
+        let legacy = members.any(|m| m.key == "legacy_random_source" and m.value == Json.Bool(true))
+        var functions = Functions.new(legacy, 3070)
+        var shape = read_shape(mut functions, zip, members, StateCodec.new(blocks()), states)!
+        precompile_shape(mut functions, mut shape)
+        let root = shape.density_root() ?? panic("{name}'s density isn't compiled")
+        match translate(functions.program, root, shape.min_y, shape.height, shape.fill_facts(states)) {
+            ok(made) => {
+                let f = made.fill ?? panic("the card leaves blocks of {name}")
+                if axes {
+                    // Ordinary signed and near wrapping world-edge chunks.
+                    write(axis_words(made, -3, 5))
+                    write(axis_words(made, -1874999, 1874998))
+                    continue
+                }
+                var plan = List<u8>()
+                made.plan.write(mut plan)
+                var out = List<u8>()
+                put_text(mut out, String(name))
+                put_u32(mut out, u32.wrap(made.low))
+                put_u32(mut out, u32.wrap(made.height))
+                put_u32(mut out, u32.wrap(made.xz))
+                put_u32(mut out, u32.wrap(made.ys))
+                put_u32(mut out, u32.wrap(made.across))
+                put_u32(mut out, u32.wrap(made.up))
+                put_count(mut out, made.ids.len())
+                for id in made.ids { put_count(mut out, id) }
+                for n in [f.states, f.marks, f.mark_words, f.heights, f.cells, f.cell_count] { put_count(mut out, n) }
+                put_count(mut out, plan.len())
+                out.extend(plan)
+                write(out)
+            },
+            err(e) => panic("the card won't do {name}: {e}"),
+        }
+    }
+    flush()
+}

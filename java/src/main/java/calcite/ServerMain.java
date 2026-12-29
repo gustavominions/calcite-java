@@ -50,6 +50,7 @@ public final class ServerMain {
         Cold managed level-34 chunk: --stage-managed-chunk or --finish-managed-chunk WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z
         Local directory structural preflight: --inspect-plugin-upload LOCAL_CALCITE
         Native build metadata: --inspect-plugin-builds LOCAL_CALCITE
+        Local typed manifest metadata: --inspect-plugin-metadata LOCAL_CALCITE
         Creates a new bounded local ZIP, never overwrites or automatically serves it.
         Saved map: java -jar calcite-java.jar --render WORLD [--view blocks|biomes|heights]
             [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2 [--y LOW,HIGH]]
@@ -223,6 +224,7 @@ public final class ServerMain {
         if(args.length>0&&args[0].equals("--pack-plugin"))return calcite.world.LocalPluginBundleBuilder.run(args);
         if(args.length>0&&args[0].equals("--inspect-plugin-upload"))return calcite.world.LocalDirectoryBundlePreflight.run(args);
         if(args.length>0&&args[0].equals("--inspect-plugin-builds"))return calcite.world.LocalDirectoryBundlePreflight.runBuilds(args);
+        if(args.length>0&&args[0].equals("--inspect-plugin-metadata"))return calcite.world.LocalDirectoryBundlePreflight.runMetadata(args);
         if(args.length>0&&args[0].equals("--inspect-plugin-datapacks"))return calcite.pack.ServerDataPacks.inspectBundlesCli(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);
         if(args.length>0&&args[0].equals("--render-generator"))return GeneratorRenderCommand.run(args);

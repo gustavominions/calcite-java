@@ -120,6 +120,11 @@ public final class StockWeatherCycle {
 
     public SavedWorldWeather.Banks snapshot(){check();return new SavedWorldWeather.Banks(shared,local);}
 
+    /** One current effective weather, not a copied snapshot of every bank. */
+    public Optional<Weather> current(String dimension){
+        check();return start.weathered().contains(dimension)?Optional.of(local.getOrDefault(dimension,shared)):Optional.empty();
+    }
+
     public Optional<Levels> levels(String dimension){check();return Optional.ofNullable(levels.get(dimension));}
 
     public Map<String,List<byte[]>> drain() {

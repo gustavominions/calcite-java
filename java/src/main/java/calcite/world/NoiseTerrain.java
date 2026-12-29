@@ -141,6 +141,8 @@ public final class NoiseTerrain {
         var given=high>low?density.cpuCornerReference(chunkX,chunkZ,low,high-low):null;
         return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
     }
+    NativeNoiseLayers.Inventory nativeNoiseLayers(){return density.nativeNoiseLayers(settings.localAquifer);}
+
     /** CPU producer of the stock, unblended D2619 packed fill. No device or disk input. */
     NativeTerrainFill cpuFillReference(int cx,int cz,Level level) {
         int low=Math.max(level.minY,settings.minY),high=Math.min(level.topExclusive(),settings.minY+settings.height);

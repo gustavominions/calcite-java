@@ -1828,9 +1828,13 @@ final class LiveResidentMobs {
         if(fluid.waterEyes()){
             if(--m.air<=-20){
                 m.air=0;m.drownSequence++;
-                long before=m.hurtSequence;
+                long before=m.hurtSequence;float healthBefore=m.health;
                 m.breathingStriking=true;
                 try{owner.mobAirDrowned(targetRow(m));}finally{m.breathingStriking=false;}
+                // Living.actuallyHurt posts only after nonzero damage,
+                // immediately asking the dispatcher chunks before later body
+                // reads. A bubble67 or invulnerable hit is not itself damage.
+                if(m.health>0&&m.health==healthBefore-2F)world.askNativeResidentDamage(m.uuid,m.pos);
                 if(m.hurtSequence!=before){
                     m.drownDamageSequence++;
                     var sound=m.breathingAmbient.hurt(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
