@@ -631,13 +631,19 @@ public final class StockScoreboardCommands {
         fields.put("hover_event",new CompoundTag(hover));fields.put("insertion",new StringTag(name));
         return new CompoundTag(fields);
     }
-    private Map<String,Tag> staticAutoDisplays(String token,List<String> selected,List<PreparedCohortService.Player> players){
+    private Map<String,Tag> staticAutoDisplays(String token,List<String> selected,String objective,List<PreparedCohortService.Player> players){
         // Native wildcard always yields named_holder even for a live name,
         // and named fake/offline holders never provide shown_of.
-        if(!ordinaryOperationTarget(token))return null;
+        boolean selector=token.startsWith("@");
+        if(!ordinaryOperationTarget(token)){
+            // The existing player selector already resolved its actual
+            // admitted roster. Accept those *existing* score rows, not
+            // new missing dynamic keys, UUIDs or entity lookup authority.
+            if(!selector)return null;
+            for(String holder:selected)if(!scores.containsKey(new ScoreKey(holder,objective)))return null;
+        }
         if(token.equals("*")||token.startsWith("#"))return Map.of();
         var names=new HashMap<String,Tag>();
-        boolean selector=token.equals("@a")||token.equals("@s");
         var admitted=new HashMap<String,PreparedCohortService.Player>();
         for(var player:players){
             if(admitted.putIfAbsent(player.name(),player)!=null)return null; // ambiguous view stays on old route
@@ -841,6 +847,10 @@ public final class StockScoreboardCommands {
         // Ordinary static holders now have the source-native component
         // shape; keep the previous dynamic listing projection otherwise.
         if(ordinaryOperationTarget(target))return scoreFeedbackHolder(target,holder,players);
+        if(target.startsWith("@")){
+            var exact=scoreFeedbackHolder(target,holder,players);
+            if(exact.value() instanceof CompoundTag)return exact;
+        }
         if(!target.startsWith("#"))for(var p:players)if(p.name().equals(holder)){
             var names=StockChatNames.context(chatData(),players,ignored->Optional.empty());
             var shown=names.player(p);
@@ -851,9 +861,10 @@ public final class StockScoreboardCommands {
     private TranslatableText.Text scoreFeedbackHolder(String target,String holder,List<PreparedCohortService.Player> players){
         // Native HolderFound.feedback: an already selected live static
         // player gets their shown name with feedback hover, whereas * and
-        // literal fake/offline holders always remain plain. Unsupported
-        // dynamic shapes retain their previous literal presentation.
-        if(target.equals("*")||target.startsWith("#")||!ordinaryOperationTarget(target)||teams==null)return text(holder);
+        // literal fake/offline holders always remain plain. The caller has
+        // already resolved selectors against only the admitted player roster.
+        if(target.equals("*")||target.startsWith("#")||
+                !ordinaryOperationTarget(target)&&!target.startsWith("@")||teams==null)return text(holder);
         PreparedCohortService.Player picked=null;
         for(var player:players)if(player.name().equals(holder)){
             if(picked!=null)return text(holder);
@@ -1450,10 +1461,9 @@ public final class StockScoreboardCommands {
                 boolean swap=op.equals("><");
                 // A source that is only read never runs set_value, hence
                 // does not resolve or update its auto-display.
-                Map<String,Tag> targetDisplays=autoUpdate(obj)?staticAutoDisplays(target,who,players):Map.of();
-                Map<String,Tag> sourceDisplays=swap&&autoUpdate(fromObj)?staticAutoDisplays(from,sources,players):Map.of();
-                boolean delta=admittedKeys&&targetDisplays!=null&&sourceDisplays!=null
-                        &&(!autoUpdate(fromObj)||ordinaryOperationTarget(from));
+                Map<String,Tag> targetDisplays=autoUpdate(obj)?staticAutoDisplays(target,who,name,players):Map.of();
+                Map<String,Tag> sourceDisplays=swap&&autoUpdate(fromObj)?staticAutoDisplays(from,sources,fromName,players):Map.of();
+                boolean delta=admittedKeys&&targetDisplays!=null&&sourceDisplays!=null;
                 if(delta){
                     var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
                     var packets=new ArrayList<byte[]>();
@@ -1486,18 +1496,22 @@ public final class StockScoreboardCommands {
                     if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
                     if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
                 }else{
-                    for(String h:who)for(String s:sources) {
-                        var targetKey=new ScoreKey(h,name);var sourceKey=new ScoreKey(s,fromName);
-                        var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
-                        var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
-                        int a=value(targetScore),b=value(sourceScore);
-                        if((op.equals("/=")||op.equals("%="))&&b==0){
-                            restoreCommitted();
-                            return reply(true,true,"arguments.operation.div0");
+                    for(String h:who){
+                        var targetKey=new ScoreKey(h,name);
+                        for(String s:sources) {
+                            var sourceKey=new ScoreKey(s,fromName);
+                            var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
+                            var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
+                            int a=value(targetScore),b=value(sourceScore);
+                            if((op.equals("/=")||op.equals("%="))&&b==0){
+                                restoreCommitted();
+                                return reply(true,true,"arguments.operation.div0");
+                            }
+                            int after=operated(op,a,b);
+                            if(op.equals("><"))putScore(sourceKey,with(sourceScore,"Score",new IntTag(a)));
+                            putScore(targetKey,with(targetScore,"Score",new IntTag(after)));
                         }
-                        int after=operated(op,a,b);
-                        if(op.equals("><"))putScore(sourceKey,with(sourceScore,"Score",new IntTag(a)));
-                        putScore(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
+                        total+=value(scores.get(targetKey));
                     }
                     publish(previous,access);
                 }
@@ -1511,7 +1525,7 @@ public final class StockScoreboardCommands {
             // value, including a changed followed display at equal value.
             // Unsupported dynamic holders/team visuals retain old behavior.
             boolean follows=autoUpdate(obj);
-            Map<String,Tag> displays=follows?staticAutoDisplays(target,who,players):Map.of();
+            Map<String,Tag> displays=follows?staticAutoDisplays(target,who,name,players):Map.of();
             boolean delta=displays!=null,shownScore=previous.contains(name);
             var edits=delta?new LinkedHashMap<ScoreKey,CompoundTag>():null;
             var packets=delta&&shownScore?new ArrayList<byte[]>():null;

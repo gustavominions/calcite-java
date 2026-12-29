@@ -1,0 +1,239 @@
+/// Actual native Scoreboard.touch/set_value and protocol component/score
+/// output with a supplied, already-admitted three-player directory.
+module stock_score_qualified_fixture
+import nbt.tag.{Tag}
+import chat.component.{Component,Argument,ClickEvent,HoverEvent,EntityTooltip}
+import auth.profile.{GameProfile}
+import java.uuid.{Uuid}
+import resources.identifier.{Identifier}
+import world.scoreboard.{Scoreboard,Objective,Team,Change,color_name}
+import command.reader.{Reader}
+import command.selector.{Sorting,Test,read_selector}
+import registry.builtin.{builtin_names}
+import registry.registries.{builtin_registries}
+import registry.registry.{Registry}
+import protocol.play.{ClientboundSetScore,ScoreValue}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+// Verbatim pinned server/play.calx name/decorated/component helpers.
+pub fn display_name(profile: GameProfile) -> Component {
+    return decorated(Component.literal(profile.name), profile)
+}
+
+/// A player's name as vanilla shows it, in `team` where they're in one, `formatNameForTeam`
+/// (CAL-164): the team's prefix, their name and its suffix, in its color where it has one, then
+/// clicked, hovered and shift-clicked as `display_name` has it.
+pub fn team_display_name(profile: GameProfile, team: Team?) -> Component {
+    let t = team else return display_name(profile)
+    var name = Component.empty()
+    name.extra.push(component_of(t.prefix))
+    name.extra.push(Component.literal(profile.name))
+    name.extra.push(component_of(t.suffix))
+    if let c = t.color {
+        name = name.colored(String(color_name(c)))
+    }
+    return decorated(name, profile)
+}
+
+// `decorateDisplayNameComponent`: the name's style with the click, the hover and the insertion.
+fn decorated(name: own Component, profile: GameProfile) -> Component {
+    let tooltip = EntityTooltip { kind: Identifier { namespace: "minecraft", path: "player" }, uuid: profile.id, name: some(Box(Component.literal(profile.name))) }
+    var out = name
+    out.style.click_event = some(ClickEvent.SuggestCommand("/tell {profile.name} "))
+    out.style.hover_event = some(HoverEvent.ShowEntity(tooltip))
+    out.style.insertion = some(profile.name.copy())
+    return out
+}
+
+/// A component saved as NBT, or empty text where it can't be read.
+pub fn component_of(tag: Tag) -> Component {
+    return match Component.from_nbt(tag.copy()) {
+        ok(c) => c,
+        err(_) => Component.empty(),
+    }
+}
+
+// Verbatim pinned server/network.calx CommandResponseTracker.
+fn tracked(found: List<(Component, i32)>, any: bool) -> (Component?, i32, i32) {
+    var total: i32 = 0
+    var count: i32 = 0
+    var only: Component? = none
+    for (who, value) in found {
+        total = total.wrapping_add(value)
+        if any or value != 0 {
+            count += 1
+            only = if count == 1 { some(who.copy()) } else { none }
+        }
+    }
+    return (only, count, total)
+}
+
+fn peer_profile(i:usize)->GameProfile{
+    return GameProfile{id:Uuid.new(0,i64.wrap(i+1)),name:[String("Alice"),String("Bob"),String("Carol")][i].copy(),properties:[]}
+}
+fn feedback(b:Scoreboard,p:GameProfile)->Component{
+    var shown=team_display_name(p.copy(),b.team_alone(p.name.copy()))
+    shown.style.hover_event=some(HoverEvent.ShowText(Box(Component.literal(p.name.copy()))))
+    return shown
+}
+fn objective(b:Scoreboard,n:String)->Component{
+    let o=b.objective(n)!
+    var inner=component_of(o.display_name.copy())
+    inner.style.hover_event=some(HoverEvent.ShowText(Box(Component.literal(o.name.copy()))))
+    return Component.translatable("chat.square_brackets",[inner])
+}
+fn selected(types:Registry,token:String)->List<GameProfile>{
+    var r=Reader.new(token)
+    let s=read_selector(mut r,types)!
+    assert(s.order==Sorting.Arbitrary and not s.world_limited)
+    var out=List<GameProfile>()
+    for i in 0usize..3usize{
+        let p=peer_profile(i)
+        var pass=true
+        for test in s.tests{
+            match test{
+                Test.Name(n,inverted)=>{if (p.name==n)==inverted{pass=false;break}},
+                _=>panic("unexpected selector predicate")
+            }
+        }
+        if not pass{continue}
+        out.push(p.copy())
+        if out.len()>=usize.wrap(s.most){break}
+    }
+    return out
+}
+fn bytes(t:Tag)->String{
+    var raw=List<u8>();t.write_any(mut raw)!;return hex(raw)
+}
+fn packet_hex(changes:List<Change>)->String{
+    var out=List<String>()
+    for ch in changes{
+        let Change.Score(sc)=ch else panic("unexpected non-score delta")
+        var w=Writer.new()
+        write_packet(ClientboundSetScore{owner:sc.owner.copy(),objective:sc.objective.copy(),
+            value:ScoreValue{value:sc.value,display:sc.display.copy(),format:none}},State.Play,mut w)
+        assert(w.problem()==none)
+        out.push(hex(w.into_bytes()))
+    }
+    return out.join(",")
+}
+fn state(b:Scoreboard)->String{
+    var raw=List<String>()
+    for i in 0usize..3usize{
+        let p=peer_profile(i)
+        for name in ["auto","fromauto","health","plain"]{
+            let s=b.score(p.name.copy(),String(name))!
+            let shown=if let d=s.display{bytes(d.copy())}else{String("-")}
+            raw.push("{p.name}/{name}/{s.value}/{shown}")
+        }
+    }
+    return hex(sha256(raw.join("\n").to_bytes()))
+}
+fn show(b:Scoreboard,cmd:String,changed:List<Change>,message:Component){
+    println("{cmd}\t{packet_hex(changed)}\t{bytes(message.to_nbt())}\t{state(b)}")
+}
+fn change(b:mut Scoreboard,types:Registry,word:String,token:String,name:String,value:i32){
+    let who=selected(types,token.copy())
+    var found=List<(Component,i32)>()
+    var packets=List<Change>()
+    for p in who{
+        let fresh=b.touch(p.name.copy(),name.copy())
+        let before=b.score(p.name.copy(),name.copy())!.value
+        let after=if word=="set"{value}else if word=="add"{before.wrapping_add(value)}else{before.wrapping_sub(value)}
+        let shown=team_display_name(p.copy(),b.team_alone(p.name.copy())).to_nbt()
+        let (changes,_)=b.set_value(p.name.copy(),name.copy(),after,some(shown),fresh)
+        packets.extend(changes)
+        found.push((feedback(b,p.copy()),after))
+    }
+    let shown=objective(b,name.copy())
+    let (one,count,total)=tracked(found,word!="set")
+    var message=Component.empty()
+    if word=="set"{
+        message=match one{
+            some(f)=>Component.translatable_args(String("commands.scoreboard.players.set.success.single"),[Argument.Text(shown),Argument.Text(f),Argument.Number(Tag.Int(value))]),
+            none=>Component.translatable_args(String("commands.scoreboard.players.set.success.multiple"),[Argument.Text(shown),Argument.Number(Tag.Int(count)),Argument.Number(Tag.Int(value))]),
+        }
+    }else{
+        message=match one{
+            some(f)=>Component.translatable_args("commands.scoreboard.players.{word}.success.single",[Argument.Number(Tag.Int(value)),Argument.Text(shown),Argument.Text(f),Argument.Number(Tag.Int(total))]),
+            none=>Component.translatable_args("commands.scoreboard.players.{word}.success.multiple",[Argument.Number(Tag.Int(value)),Argument.Text(shown),Argument.Number(Tag.Int(count))]),
+        }
+    }
+    show(b,"scoreboard players {word} {token} {name} {value}",packets,message)
+}
+fn operate(b:mut Scoreboard,types:Registry,token:String,name:String,op:String,from:String,from_name:String){
+    let who=selected(types,token.copy())
+    let sources=selected(types,from.copy())
+    var found=List<(Component,i32)>()
+    var packets=List<Change>()
+    for h in who{
+        var fresh=b.touch(h.name.copy(),name.copy())
+        for f in sources{
+            let from_fresh=b.touch(f.name.copy(),from_name.copy())
+            let a=b.score(h.name.copy(),name.copy())!.value
+            let v=b.score(f.name.copy(),from_name.copy())!.value
+            let next=if op=="+="{a.wrapping_add(v)}else{v}
+            let shown=team_display_name(h.copy(),b.team_alone(h.name.copy())).to_nbt()
+            let (changes,sent)=b.set_value(h.name.copy(),name.copy(),next,some(shown),fresh)
+            packets.extend(changes)
+            fresh=fresh and not sent
+            if op=="><"{
+                let more=team_display_name(f.copy(),b.team_alone(f.name.copy())).to_nbt()
+                let (other,_)=b.set_value(f.name.copy(),from_name.copy(),a,some(more),from_fresh)
+                packets.extend(other)
+            }
+        }
+        found.push((feedback(b,h.copy()),b.score(h.name.copy(),name.copy())!.value))
+    }
+    let (one,count,total)=tracked(found,true)
+    let shown=objective(b,name.copy())
+    let message=match one{
+        some(f)=>Component.translatable_args(String("commands.scoreboard.players.operation.success.single"),[Argument.Text(shown),Argument.Text(f),Argument.Number(Tag.Int(total))]),
+        none=>Component.translatable_args(String("commands.scoreboard.players.operation.success.multiple"),[Argument.Text(shown),Argument.Number(Tag.Int(count))]),
+    }
+    show(b,"scoreboard players operation {token} {name} {op} {from} {from_name}",packets,message)
+}
+pub fn main(){
+    let names=builtin_names()
+    var all=builtin_registries()
+    var at:usize=0
+    while names[at]!="entity_type"{at+=1}
+    let types=all.swap_remove(at)
+    var b=Scoreboard.fresh()
+    for name in ["auto","fromauto","health","plain"]{
+        b.create(Objective{name:String(name),criteria:if name=="health"{String("health")}else{String("dummy")},
+            display_name:Tag.Str(String(name)),hearts:name=="health",auto_update:name!="plain"})
+    }
+    b.add_team(String("red"))
+    var team=b.team_called(String("red"))!
+    team.color=some(12);team.prefix=Tag.Str(String("[R]"))
+    var suffix=Component.literal(String("!"));suffix.style.italic=some(true);team.suffix=suffix.to_nbt()
+    b.change_team(team)
+    _=b.join_team(String("Alice"),String("red"))
+    for i in 0usize..3usize{
+        let p=peer_profile(i)
+        for (name,n) in [("auto",4+i32.wrap(i)*2),("fromauto",[2,4,5][i]),("health",[20,3,2][i]),("plain",i32.wrap(i)+1)]{
+            let fresh=b.touch(p.name.copy(),String(name))
+            let shown:Tag?=if name=="plain"{none}else{some(Tag.Str("stale {name}"))}
+            _=b.set_value(p.name.copy(),String(name),n,shown,fresh)
+        }
+    }
+    _=b.set_display(1,some(String("auto")));_=b.set_display(0,some(String("fromauto")));_=b.set_display(2,some(String("health")))
+    println("initial\t{bytes(b.pack())}\t{state(b)}")
+    change(mut b,types,String("add"),String("@a[limit=1]"),String("auto"),0)
+    change(mut b,types,String("add"),String("@a[limit=1]"),String("auto"),0)
+    change(mut b,types,String("add"),String("@a[name=!Alice]"),String("auto"),2)
+    operate(mut b,types,String("@a[name=Alice]"),String("auto"),String("+="),String("@a[name=!Alice]"),String("fromauto"))
+    operate(mut b,types,String("@a[name=Alice]"),String("auto"),String("+="),String("@a[name=!Alice]"),String("health"))
+    operate(mut b,types,String("@a[name=Alice]"),String("auto"),String("><"),String("@a[name=Bob]"),String("fromauto"))
+    operate(mut b,types,String("@a[name=Alice]"),String("auto"),String("><"),String("@a[name=Alice]"),String("auto"))
+    change(mut b,types,String("set"),String("@a[name=Alice]"),String("auto"),0)
+    operate(mut b,types,String("@a[name=Bob]"),String("plain"),String("="),String("@a[name=!Bob]"),String("fromauto"))
+    change(mut b,types,String("add"),String("@a[name=Bob]"),String("auto"),0)
+    let p=peer_profile(0)
+    show(b,String("scoreboard players get @a[name=Alice,limit=1] auto"),[],
+        Component.translatable_args(String("commands.scoreboard.players.get.success"),[Argument.Text(feedback(b,p.copy())),Argument.Number(Tag.Int(b.score(p.name.copy(),String("auto"))!.value)),Argument.Text(objective(b,String("auto")))]))
+}

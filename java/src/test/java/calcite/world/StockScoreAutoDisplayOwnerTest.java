@@ -177,16 +177,12 @@ public final class StockScoreAutoDisplayOwnerTest {
                 eq(owner.scoreReader().score("Alice","auto"),OptionalInt.of(2));
                 eq(r.board.execute("scoreboard players set Bob auto 5",1,true,ALICE,PLAYERS,r.access).isEmpty(),true);
                 finalBytes=Files.readAllBytes(file);
-                // Out-of-scope dynamic qualifier keeps the old route:
-                // no new live name projection or durable edit.
-                var previous=r.board.snapshot();var oldShape=new ArrayList<byte[]>();
-                for(byte[] raw:previous)if(PlayScoreboardPackets.decode(raw) instanceof SetObjective o)
-                    oldShape.add(new SetObjective(o.objective(),Remove.INSTANCE).encode());
-                oldShape.addAll(previous);
+                // A qualified selector of an already existing actual player
+                // score now follows the same native no-op path as bare @a.
+                // Neither a packet nor a durable edit when value/display match.
                 r.board.execute("scoreboard players add @a[limit=1] auto 0",2,true,ALICE,PLAYERS,r.access).orElseThrow();
-                eq(r.access.packets.size(),oldShape.size());
-                for(int i=0;i<oldShape.size();i++)eq(Arrays.equals(r.access.packets.get(i),oldShape.get(i)),true);
-                r.access.packets.clear();eq(Arrays.equals(finalBytes,Files.readAllBytes(file)),true);
+                eq(r.access.packets.size(),0);
+                eq(Arrays.equals(finalBytes,Files.readAllBytes(file)),true);
                 // Explicit auto display is stable across physical restart.
                 StockStorageLootJournalWitness.verifyKey(logs,file,KEY,r.writes);
                 eq(r.writes,12);eq(r.packets,11);

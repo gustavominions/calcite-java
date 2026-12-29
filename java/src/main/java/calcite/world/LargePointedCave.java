@@ -25,7 +25,7 @@ final class LargePointedCave {
         }
         int height(float distance) {
             double rr=Math.max(distance,blunt)/radius*.384;
-            double h=scale*(.75*Math.pow(rr,4.0/3.0)-Math.pow(rr,2.0/3.0)-Math.log(rr)/3.0);
+            double h=scale*(.75*Math.pow(rr,4.0/3.0)-Math.pow(rr,2.0/3.0)-(1.0/3.0)*Math.log(rr));
             return (int)(Math.max(0,h)/.384*radius);
         }
     }
@@ -92,6 +92,12 @@ final class LargePointedCave {
         }
         return true;
     }
+    /** Native float_between(0.8f, 1.0f): preserve the subtraction in f32.
+     * A rounded decimal .2f can leave a full block too many at a boundary. */
+    static int shortenedHeight(int height,float draw) {
+        return (int)(height*(draw*(1f-.8f)+.8f));
+    }
+
     private void drip(FeatureRegion w,WorldgenRandom r,Drip d,Wind wind) {
         String stone="minecraft:base_stone_overworld";
         Set<String> stones=w.facts().hasTag("block",stone)?Set.copyOf(w.facts().resolve("block","#"+stone)):Set.of();
@@ -100,7 +106,7 @@ final class LargePointedCave {
             if(distance>d.radius)continue;
             int height=d.height(distance);
             if(height<=0)continue;
-            if(r.nextFloat()<.2)height=(int)(height*(.8f+r.nextFloat()*.2f));
+            if(r.nextFloat()<.2)height=shortenedHeight(height,r.nextFloat());
             int x=d.x+dx,y=d.y,z=d.z+dz;
             int max=d.up?w.height(WorldChunk.Heightmap.WORLD_SURFACE_WG,x,z):Integer.MAX_VALUE;
             boolean out=false;
