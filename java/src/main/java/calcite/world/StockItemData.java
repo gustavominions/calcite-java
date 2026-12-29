@@ -787,6 +787,44 @@ public final class StockItemData {
                     if(entries!=null&&entries.size()<=StockItemLabel.MAX_LORE_LINES) decoded=readPassiveLore(entries,true);
                 }
                 case CUSTOM_MODEL_DATA -> decoded=new Utility(readModelData(input,true,true),null);
+                // Bounded item-independent saved values only: no live stack
+                // or custom component/wire admission follows from these.
+                case ATTACK_ANIMATION,INTERACT_ANIMATION,ATTRIBUTE_MODIFIERS -> decoded=readAttributes(type,input,true);
+                case TOOLTIP_DISPLAY -> {
+                    if(input instanceof CompoundTag fields&&Set.of("split_lines","hide_tooltip","hidden_components").containsAll(fields.children().keySet()))
+                        decoded=readUtility(type,input,true);
+                }
+                case USE_EFFECTS -> {
+                    var fields=record(input);
+                    if(fields!=null&&Set.of("can_sprint","interact_vibrations","speed_multiplier").containsAll(fields.keySet())) {
+                        Boolean sprint=booleanField(fields,"can_sprint",true,false);
+                        Boolean vibration=booleanField(fields,"interact_vibrations",true,true);
+                        Float speed=fields.containsKey("speed_multiplier")?floatValue(fields.get("speed_multiplier"),true):Float.valueOf(0.2F);
+                        if(sprint!=null&&vibration!=null&&speed!=null&&speed>=0&&speed<=1)
+                            decoded=new Utility(new StockItemTuning.UseEffects(sprint,vibration,speed),null);
+                    }
+                }
+                case BREAK_SOUND -> {
+                    String sound=string(input);
+                    int id=sound==null?-1:REGISTRY.stockBreakSoundId(whole(sound));
+                    if(id>=0) decoded=new Utility(new BreakSound(id),null);
+                }
+                case TOOLTIP_STYLE,NOTE_BLOCK_SOUND -> decoded=new Utility(PresentationId.parse(string(input)),null);
+                case DYE,BASE_COLOR -> {
+                    String nameValue=string(input);
+                    if(nameValue!=null) decoded=new Utility(DyeColor.fromSaved(nameValue),null);
+                }
+                case DYED_COLOR -> {
+                    var color=readDyedColor(input,true,true);
+                    if(color!=null) decoded=new Utility(color.value(),color.error());
+                }
+                case UNBREAKABLE,WAXED -> {
+                    if(input instanceof CompoundTag) decoded=new Utility(UnitValue.INSTANCE,null);
+                }
+                case GLINT_OVERRIDE -> {
+                    Double value=nbtNumber(input);
+                    if(value!=null) decoded=new Utility(new FlagValue(value!=0),null);
+                }
                 default -> { }
             }
             if(decoded!=null&&decoded.error()==null&&decoded.value()!=null)

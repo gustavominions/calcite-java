@@ -1,0 +1,56 @@
+/// Actual native declared named stack codec (CAL-2676, #1746).
+/// Declares two passive local fixture names in the native registry and
+/// binds the ordinary item defaults; no guest callbacks or wire admission.
+module test.declared_shared_item_probe
+import nbt.snbt.{parse}
+import registry.components.{bind_item_views,ItemCodecs}
+import registry.registries.{ItemExtensions}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import server.log.{Entry}
+import std.env.{args}
+
+pub fn main() {
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    var regs=load_registries(resources,none,mut logs) ?? panic("native registries")
+    let at=regs.find_builtin(String("item")) ?? panic("native item registry")
+    regs.builtin[at].add(Identifier.parse(String("probe:token"))!,none)
+    regs.builtin[at].add(Identifier.parse(String("probe:tool"))!,none)
+    var ext=ItemExtensions{}
+    ext.defaults.insert(String("probe:token"),parse(String(#"{"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default"}"#))!)
+    ext.defaults.insert(String("probe:tool"),parse(String(#"{"minecraft:max_stack_size":1,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default","minecraft:attack_animation":{duration:12},"minecraft:interact_animation":{type:"stab"},"minecraft:attribute_modifiers":[{type:"minecraft:attack_damage",id:"probe:boost",amount:2.0d,operation:"add_value"}],"minecraft:break_sound":"minecraft:entity.player.levelup","minecraft:tooltip_display":{hide_tooltip:1b},"minecraft:use_effects":{can_sprint:1b,speed_multiplier:0.7f},"minecraft:unbreakable":{},"minecraft:enchantment_glint_override":1b,"minecraft:dyed_color":1234,"minecraft:base_color":"blue"}"#))!)
+    regs.item_extensions=some(Shared(ext))
+    let bound=bind_item_views(regs)!
+    let codecs=ItemCodecs.new(Shared(bound))
+    let fixtures:List<(str,str)>=[
+        ("shared-all",#" {id:"probe:token",count:1,components:{"minecraft:attack_animation":{},"minecraft:interact_animation":{},"minecraft:attribute_modifiers":[],"minecraft:break_sound":"minecraft:entity.item.break","minecraft:tooltip_display":{},"minecraft:use_effects":{},"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default","minecraft:lore":[],"minecraft:rarity":"common"}} "#),
+        ("shared-explicit",#"{id:"probe:token",components:{attack_animation:{type:"whack",duration:6},interact_animation:{type:"whack",duration:6},attribute_modifiers:[],break_sound:"entity.item.break",tooltip_display:{split_lines:1b,hide_tooltip:0b,hidden_components:[]},use_effects:{can_sprint:0b,interact_vibrations:1b,speed_multiplier:0.2f}}}"#),
+        ("shared-remove",#"{id:"probe:token",components:{"!attack_animation":{},"!interact_animation":{},"!attribute_modifiers":{},"!break_sound":{},"!tooltip_display":{},"!use_effects":{},"!max_stack_size":{},"!enchantments":{},"!repair_cost":{},"!dispense_behavior":{},"!lore":{},"!rarity":{}}}"#),
+        ("absent-remove",#"{id:"probe:token",components:{"!unbreakable":{},"!waxed":{},"!enchantment_glint_override":{},"!dye":{},"!base_color":{},"!dyed_color":{},"!tooltip_style":{},"!note_block_sound":{}}}"#),
+        ("own-equal",#"{id:"probe:tool",components:{attack_animation:{duration:12,type:"whack"},interact_animation:{type:"stab"},attribute_modifiers:[{type:"attack_damage",id:"probe:boost",amount:2,operation:"add_value",slot:"any",display:{type:"default"}}],break_sound:"entity.player.levelup",tooltip_display:{hide_tooltip:1b,split_lines:1b},use_effects:{can_sprint:1b,speed_multiplier:0.7f,interact_vibrations:1b},unbreakable:{},enchantment_glint_override:1b,dyed_color:1234,base_color:"blue"}}"#),
+        ("own-change-to-shared",#"{id:"probe:tool",components:{attack_animation:{},interact_animation:{},attribute_modifiers:[],break_sound:"entity.item.break",tooltip_display:{},use_effects:{}}}"#),
+        ("own-removals",#"{id:"probe:tool",components:{"!unbreakable":{},"!enchantment_glint_override":{},"!dyed_color":{},"!base_color":{},"!waxed":{},"!use_effects":{}}}"#),
+        ("animation",#"{id:"probe:token",components:{attack_animation:{type:"none",duration:0},interact_animation:{type:"stab",duration:14}}}"#),
+        ("attributes",#"{id:"probe:token",components:{attribute_modifiers:[{type:"attack_damage",id:"probe:damage",amount:3.125d,operation:"add_value",slot:"mainhand"},{type:"movement_speed",id:"probe:speed",amount:0.25d,operation:"add_multiplied_total",slot:"feet",display:{type:"hidden"}}]}}"#),
+        ("break",#"{id:"probe:token",components:{break_sound:"entity.player.levelup"}}"#),
+        ("tooltip",#"{id:"probe:token",components:{tooltip_display:{split_lines:0b,hide_tooltip:1b,hidden_components:["enchantments","attribute_modifiers","minecraft:enchantments"]}}}"#),
+        ("use",#"{id:"probe:token",components:{use_effects:{can_sprint:1b,interact_vibrations:0b,speed_multiplier:0.75f}}}"#),
+        ("use-zero",#"{id:"probe:token",components:{use_effects:{speed_multiplier:0f}}}"#),
+        ("units",#"{id:"probe:token",components:{unbreakable:{},waxed:{},enchantment_glint_override:1b}}"#),
+        ("false-flag",#"{id:"probe:tool",components:{enchantment_glint_override:0b}}"#),
+        ("dyes",#"{id:"probe:token",components:{dye:"red",base_color:"yellow",dyed_color:-12345}}"#),
+        ("rgb",#"{id:"probe:token",components:{dyed_color:[0.4f,0.25f,1.0f]}}"#),
+        ("ids",#"{id:"probe:token",components:{tooltip_style:"probe:skin",note_block_sound:"block.note_block.harp"}}"#),
+        ("all",#"{id:"probe:token",count:12,components:{attack_animation:{duration:22},interact_animation:{type:"none"},attribute_modifiers:[{type:"attack_damage",id:"probe:boost",amount:2.0d,operation:"add_value"}],break_sound:"entity.player.levelup",tooltip_display:{hide_tooltip:1b},use_effects:{can_sprint:1b},unbreakable:{},waxed:{},enchantment_glint_override:1b,dye:"black",base_color:"cyan",dyed_color:23567,tooltip_style:"probe:skin",note_block_sound:"probe:chime"}}"#)
+    ]
+    for (name,raw) in fixtures {
+        let t=parse(String(raw))!
+        let (saved,error)=codecs.stack_reporting(t)
+        if let why=error {panic("{name}: {why}")}
+        let result=saved ?? panic("missing named stack: {name}")
+        println("{name}\t{t.to_snbt()}\t{result.to_snbt()}")
+    }
+}

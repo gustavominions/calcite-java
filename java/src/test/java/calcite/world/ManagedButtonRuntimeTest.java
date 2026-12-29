@@ -287,10 +287,82 @@ public final class ManagedButtonRuntimeTest {
         check(Arrays.equals(terrain,raw(bad,AT))&&Arrays.equals(clock,Files.readAllBytes(clock(bad)))&&storage.read(AT).digest().equals(bodies),"refused plate changed physical sources");
         System.out.println("17 stock saved plate families, physical cow/loose-item/orb count, living-only and weighted strength, expiry->release, attached support lamp, native 10/20 continuation, old terrain before compound cut; 25 turns and physical cold recovery; invalid support refused before turn");
     }
+    private static final String[] BULBS={"copper_bulb","exposed_copper_bulb","weathered_copper_bulb","oxidized_copper_bulb",
+            "waxed_copper_bulb","waxed_exposed_copper_bulb","waxed_weathered_copper_bulb","waxed_oxidized_copper_bulb"};
+    private static final LightStates BULB_LIGHT=LightStates.vanilla26_4_1();
+    private static BlockPos bulbPos(int i){return new BlockPos(40,8+i*18,40);}
+    private static int bulbState(int i,boolean lit,boolean on){return state(BULBS[i],Map.of("lit",Boolean.toString(lit),"powered",Boolean.toString(on)));}
+    private static int pulse(boolean east,boolean on){return state("observer",Map.of("facing",east?"east":"west","powered",Boolean.toString(on)));}
+    private static void authorBulbs(Path root)throws Exception{
+        var area=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();for(var at:HALO)area.put(at,SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw(root,at)),BOUNDS));
+        var writes=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();var blocks=new LinkedHashMap<BlockPos,Integer>();var drivers=new ArrayList<Saved>();
+        for(int i=0;i<BULBS.length;i++){
+            var p=bulbPos(i);blocks.put(p,bulbState(i,(i&1)!=0,false));
+            for(boolean east:List.of(false,true)){
+                var source=new BlockPos(p.x()+(east?1:-1),p.y(),p.z());blocks.put(source,pulse(east,false));
+                drivers.add(new Saved(id("observer"),new calcite.game.BlockPos(source.x(),source.y(),source.z()),east?5:1,0));
+            }
+        }
+        for(var row:blocks.entrySet()){
+            var edit=LiveChunkEditor.replace(area,row.getKey(),row.getValue(),true).orElseThrow();
+            for(var changed:edit.changes()){area.put(changed.position(),SavedChunkFeed.decodeStock(changed.document(),BOUNDS));writes.put(changed.position(),changed.document());}
+        }
+        var doc=area.get(AT).originalDocument();var old=CODEC.read(AT,doc.tag());var bt=new ArrayList<Saved>(old.blocks());bt.addAll(drivers);
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.putAll(CODEC.pack(100,new SavedChunkTicks.Queues(bt,old.fluids())).children());writes.put(AT,doc.withTag(new CompoundTag(fields)));
+        try(var file=AnvilRegionFile.open(folder(root).resolve("region"),0,0,false)){
+            for(var row:writes.entrySet())file.writePreflightCompressed(row.getKey(),AnvilCompression.DEFLATE.compress(row.getValue().bytes()),AnvilCompression.DEFLATE,1);
+            file.force();
+        }
+    }
+    private static void bulbState(Path root,int elapsed)throws Exception{
+        var doc=ChunkNbtDocument.read(raw(root,AT));var loaded=SavedChunkFeed.decodeStock(doc,BOUNDS);var world=loaded.world();var q=CODEC.read(AT,doc.tag());
+        var expected=new HashSet<Saved>();
+        for(int i=0;i<BULBS.length;i++){
+            var p=bulbPos(i);boolean lit=((i&1)!=0)^(elapsed>=1&&elapsed<5);boolean powered=elapsed>=1&&elapsed<3||elapsed>=5&&elapsed<7;
+            int actual=world.block(p.x()&15,p.y(),p.z()&15),wanted=bulbState(i,lit,powered);
+            check(actual==wanted,"physical copper bulb "+i+" "+elapsed+" actual "+R.commandText(actual)+" expected "+R.commandText(wanted));
+            var light=loaded.block().get((p.y()>>4)-(BOUNDS.minY()>>4)+1);int emission=light==null?0:light.get(p.x()&15,p.y()&15,p.z()&15);
+            check(emission==BULB_LIGHT.emission(wanted),"physical copper bulb emission "+i+" "+elapsed+" "+emission);
+            for(boolean east:List.of(false,true)){
+                int due=east?5:1;var source=new BlockPos(p.x()+(east?1:-1),p.y(),p.z());
+                boolean pulsed=elapsed>=due&&elapsed<due+2;
+                check(world.block(source.x()&15,source.y(),source.z()&15)==pulse(east,pulsed),"actual pulse "+i+" "+elapsed+" "+east);
+                int delay=elapsed<due?due-elapsed:pulsed?due+2-elapsed:0;
+                if(delay>0)expected.add(new Saved(id("observer"),new calcite.game.BlockPos(source.x(),source.y(),source.z()),delay,0));
+            }
+        }
+        check(new HashSet<>(q.blocks().stream().filter(t->t.position().y()>=0).toList()).equals(expected),"wrong bulb continuation "+q.blocks());
+        check(q.blocks().stream().filter(t->t.position().y()<0).count()==2&&q.blocks().stream().filter(t->t.position().y()<0).allMatch(t->t.delay()==90-elapsed)&&
+                q.fluids().size()==2&&q.fluids().stream().allMatch(t->t.delay()==90-elapsed)&&doc.tag().children().get("LastUpdate").equals(new LongTag(100+elapsed)),"unrelated rows changed");
+        var want=clocks();for(int i=0;i<elapsed;i++)want=want.tick(true,true);
+        check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(want.clocks())&&
+                COW.equals(new ItemEntityAnvil(folder(root).resolve("entities")).read(AT).entities().getFirst().children().get("UUID")),"actual clock/resident changed");
+    }
+    private static void bulbs(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture,List.of());authorBulbs(root);bulbState(root,0);byte[] old=raw(root,AT);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);h.residentTick();h.residentTick();
+            lease.residentWitness(()->{throw new IOException("controlled copper bulb cut");});
+        }catch(IOException failure){check(failure.toString().contains("controlled copper bulb")||failure.toString().contains("retained"),failure.toString());}
+        check(Arrays.equals(old,raw(root,AT)),"managed copper bulb changed physical file before journal recovery");bulbState(root,0);
+        for(int checkpoint:List.of(4,6,8)){
+            try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+                bulbState(root,checkpoint-2);await(world,h);h.residentTick();h.residentTick();
+            }
+            bulbState(root,checkpoint);
+        }
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
+        System.out.println("eight copper bulb stock kinds, actual 16 rising and 16 falling edges from 16 saved observer drivers; native on/off packet ordering, constant pitch, silent falls, all physical emissions, compound cut and 3 cold readmissions across 8 turns");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-button"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("bulbs")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
+                bulbs(root,assets,fixture,journal);return;
+            }
             if(args.length>=1&&args[0].equals("plates")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});

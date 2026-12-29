@@ -19,8 +19,16 @@ public final class DeclaredItemSave {
             STORED_ENCHANT="minecraft:stored_enchantments",CUSTOM_NAME="minecraft:custom_name",
             ITEM_NAME="minecraft:item_name",ITEM_MODEL="minecraft:item_model",LORE="minecraft:lore",
             RARITY="minecraft:rarity",MODEL_DATA="minecraft:custom_model_data";
+    private static final String ATTACK_ANIMATION="minecraft:attack_animation",INTERACT_ANIMATION="minecraft:interact_animation",
+            ATTRIBUTE_MODIFIERS="minecraft:attribute_modifiers",BREAK_SOUND="minecraft:break_sound",
+            TOOLTIP_DISPLAY="minecraft:tooltip_display",USE_EFFECTS="minecraft:use_effects",
+            UNBREAKABLE="minecraft:unbreakable",WAXED="minecraft:waxed",GLINT="minecraft:enchantment_glint_override",
+            DYE="minecraft:dye",BASE_COLOR="minecraft:base_color",DYED_COLOR="minecraft:dyed_color",
+            TOOLTIP_STYLE="minecraft:tooltip_style",NOTE_BLOCK_SOUND="minecraft:note_block_sound";
     private static final Set<String> COMPONENTS=Set.of(MAX,MAX_DAMAGE,DAMAGE,REPAIR,CUSTOM,ENCHANT,DISPENSE,
-            STORED_ENCHANT,CUSTOM_NAME,ITEM_NAME,ITEM_MODEL,LORE,RARITY,MODEL_DATA);
+            STORED_ENCHANT,CUSTOM_NAME,ITEM_NAME,ITEM_MODEL,LORE,RARITY,MODEL_DATA,
+            ATTACK_ANIMATION,INTERACT_ANIMATION,ATTRIBUTE_MODIFIERS,BREAK_SOUND,TOOLTIP_DISPLAY,USE_EFFECTS,
+            UNBREAKABLE,WAXED,GLINT,DYE,BASE_COLOR,DYED_COLOR,TOOLTIP_STYLE,NOTE_BLOCK_SOUND);
     private static final Set<String> FIELDS=Set.of("Slot","id","count","components");
     private static final CompoundTag EMPTY=new CompoundTag(Map.of());
     private final TypedItemEntityRegistry registry;
@@ -34,10 +42,18 @@ public final class DeclaredItemSave {
         for(int id=STOCK;id<registry.itemCount();id++){
             try {
                 var values=new LinkedHashMap<String,Tag>();
-                // bind_item_views overlays each declaration on shared_components;
-                // these two values are shared among the now-supported codecs.
+                // Native bind_item_views overlays each declaration on all
+                // twelve shared_components. extend_items already supplies
+                // max-stack, enchantments, repair-cost and dispense defaults.
+                // The remaining eight are canonical native saved values.
                 values.put(LORE,new ListTag(0,List.of()));
                 values.put(RARITY,new StringTag("common"));
+                values.put(ATTACK_ANIMATION,EMPTY);
+                values.put(INTERACT_ANIMATION,EMPTY);
+                values.put(ATTRIBUTE_MODIFIERS,new ListTag(0,List.of()));
+                values.put(BREAK_SOUND,new StringTag("minecraft:entity.item.break"));
+                values.put(TOOLTIP_DISPLAY,EMPTY);
+                values.put(USE_EFFECTS,EMPTY);
                 for(var row:registry.customItem(id).defaults().children().entrySet())
                     values.put(row.getKey(),component(row.getKey(),row.getValue()));
                 supported.put(id,new CompoundTag(values));
@@ -144,7 +160,9 @@ public final class DeclaredItemSave {
                 } catch(IllegalArgumentException invalid) { /* same bounded stock metadata subset */ }
                 throw new ProtocolException("unsupported or reserved declared custom_data");
             }
-            case ENCHANT,STORED_ENCHANT,CUSTOM_NAME,ITEM_NAME,ITEM_MODEL,LORE,RARITY,MODEL_DATA -> {
+            case ENCHANT,STORED_ENCHANT,CUSTOM_NAME,ITEM_NAME,ITEM_MODEL,LORE,RARITY,MODEL_DATA,
+                    ATTACK_ANIMATION,INTERACT_ANIMATION,ATTRIBUTE_MODIFIERS,BREAK_SOUND,TOOLTIP_DISPLAY,USE_EFFECTS,
+                    UNBREAKABLE,WAXED,GLINT,DYE,BASE_COLOR,DYED_COLOR,TOOLTIP_STYLE,NOTE_BLOCK_SOUND -> {
                 return StockItemData.namedPersistentComponent(name,value);
             }
             case DISPENSE -> {

@@ -575,7 +575,7 @@ public final class ClimateRouter {
     NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Bound bound) {
         if(bulkFinal==null||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
             throw new IllegalArgumentException("not a stock corner compiler root");
-        return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),index->noises[index],endNoise);
+        return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),index->noises[index],endNoise,fields);
     }
     List<String> nativeAquiferNoiseText(NativeNoiseLayers.Bound bound) {
         if(fields.length<14)throw new IllegalArgumentException("stock root has no layered aquifer");

@@ -1813,7 +1813,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(powered){
             boolean lit=!flag(s,"lit");
             next=with(next,"lit",Boolean.toString(lit));
-            sound=()->fluids.stockSound(pos,lit?"minecraft:block.copper_bulb.turn_on":"minecraft:block.copper_bulb.turn_off",1f,1f);
+            sound=()->fluids.stockSound(pos,lit?"minecraft:block.copper_bulb.turn_on":"minecraft:block.copper_bulb.turn_off",1f,1f,-1);
         }
         try{world.replaceCopperBulbPower(pos,s,next,sound);}
         catch(IOException failure){throw new UncheckedIOException(failure);}

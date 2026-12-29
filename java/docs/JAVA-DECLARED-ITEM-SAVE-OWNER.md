@@ -66,3 +66,33 @@ and physical Java owner proofs, not a newly executed native custom-item fixture.
 No custom stack stream codec/marker view, reverse client mapping, new guest
 registration, inventory gameplay, typed entity lifecycle, ABI/permission changes
 or live custom admission claimed.
+
+## All twelve native shared item defaults
+
+The explicitly bound named persistence lane now reads the missing
+attack/interact animation, attribute-modifier list, break sound,
+tooltip display and use effects codecs using the existing bounded
+item-independent stock representation. Together with its previous
+six, this covers all twelve `shared_components` after native
+`extend_items` initializers and `bind_item_views`' shared overlay.
+A declaration can override each shared value; explicit equal values
+are elided and explicit removals of a present shared or own default
+are retained. Eight additional existing saved codecs (unbreakable,
+waxed, glint override, dye/base/dyed color, tooltip style and note
+block sound) are available in the same explicit detached named-data
+owner, never a live item effect, attribute application or wire stack.
+
+The pinned `declared_shared_item_fixture.calx` actually loads vanilla's
+verified registries, binds two native named item defaults in a local
+fixture, and runs ordinary native `ItemCodecs.stack_reporting` on 19
+values. The Java test compares the complete typed saved outputs twice
+for every row, including all twelve shared additions/removals, own
+defaults, non-default explicit values and canonical aliases. Actual
+`PlayerSaveFiles` checkpoint/reopen writes nineteen named slots and
+one stock slot, preserves the prior gzip bytes and unrelated root
+fields, resolves new registry-local IDs on cold reorder and refuses
+cross-holder/cross-registry writes. Twenty malformed/unsupported input
+controls remain refused. Six stock/declared regression suites pass;
+the previous fixed stock named NBT hash remains exact, and the stock
+wire owner is unchanged. No custom component registration, arbitrary
+registry lookup, live inventory authority or gameplay effect added.

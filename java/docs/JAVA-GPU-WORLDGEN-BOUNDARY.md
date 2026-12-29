@@ -114,7 +114,7 @@ and `lavas` are also emitted from the actual stock graph and verified
 native layer spans for Overworld, Large Biomes and Amplified:
 2,751 bytes, SHA-256
 `2cd82bf967ac08c25fb6e94df3ba4efa9688142900cc8f4a097c9e386160c914`.
-The spline-heavy exclusion / surface compiler still remains separate. The Java text is never sent to
+The stock-specific exclusion / surface compiler is covered below. The Java text is never sent to
 a driver, compiled as a shader or used to select a device.
 
 
@@ -132,6 +132,24 @@ All native curve declarations in the three Overworld plans also match:
 source bytes, SHA-256
 `a6a890bd34051315b929412d32ce447e40a8d391e27ca1b4f3ec385de3d97007`.
 The combined test also rechecks the old single-grid bodies and direct
-aquifer functions. This is still inert stock source lowering only;
-aquifer exclusion and surface function bodies, general data packs,
-device execution and admission remain separate.
+aquifer functions.
+
+The final stock-specific emitter lowers all five aquifer point functions
+and the `FindTop` surface function using the actual selected graph.
+It preserves point-versus-volume rounding, the exact lazy branch names,
+first-use flat-column hoisting, the upper bound and the native descending
+surface scan. Exclusion and surface functions total 10,953 matching
+source bytes, SHA-256
+`da78785b95b6830a1f66f28ae3be3018a5f0f0ad2ad2d9ec27d8aa2998b34e42`.
+The retained native arithmetic templates and independently derived stock
+extent/material facts are combined with the existing spline, column,
+corner and fill lowering. All seven complete source texts from native
+`translate` match, 267,384 bytes SHA-256
+`88378cf5b7adab36071495209b406bcfdfab9719db7a6c6140e252f49f0554f1`.
+This covers the complete emitted text for the seven verified stock
+presets at the pinned fixture, with distinct checks for each selected
+source and its full stock material/layout facts. It still requires the
+bound native layer/table data; general data-pack translation, independent
+layer ordering and plan construction, actual device proof and execution,
+and live admission remain separate. No shader execution or compilation
+is invoked by this source comparison.

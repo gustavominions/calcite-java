@@ -33,6 +33,8 @@ public final class NativeWorldgenPlanTest {
         var names=List.of("overworld","large_biomes","amplified","nether","end","caves","floating_islands");
         var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
         var axisBytes=new ByteArrayOutputStream();var cornerBytes=new ByteArrayOutputStream();
+        var surfaceText=new ByteArrayOutputStream();
+        var programText=new ByteArrayOutputStream();
         var blockText=new ByteArrayOutputStream();
         var cornerText=new ByteArrayOutputStream();var splineText=new ByteArrayOutputStream();var aquiferText=new ByteArrayOutputStream();
         for(String name:names){
@@ -65,6 +67,9 @@ public final class NativeWorldgenPlanTest {
             var noise=plan.bindStockNoise(owner);
             check(noise.layers()==stock.permutationLayers()&&noise.tableCount()==stock.tableLayers(),"actual stock noise/layer binding "+name);
             var generated=owner.nativeCornerText(cut,-3,5,level,noise);
+            String program=owner.nativeProgramText(cut,-3,5,level,noise);
+            check(plan.stockProgramTextMatches(program),"all actual native stock source "+name);
+            programText.writeBytes(program.getBytes(StandardCharsets.UTF_8));
             check(plan.stockCornerTextMatches(generated.kernels()),"native column/corner compiler bytes "+name);
             check(plan.stockSplineTextMatches(generated.curves()),"native spline compiler bytes "+name);
             cornerText.writeBytes(generated.kernels().getBytes(StandardCharsets.UTF_8));
@@ -78,7 +83,11 @@ public final class NativeWorldgenPlanTest {
                 }
             }else {
                 var functions=owner.nativeAquiferNoiseText(noise);
-                check(functions.size()==4,"direct aquifer functions");
+                check(functions.size()==4&&generated.aquifer().size()==6&&generated.aquifer().subList(0,4).equals(functions),"aquifer functions and surface");
+                for(String f:generated.aquifer().subList(4,6)){
+                    check(plan.stockAquiferFunctionMatches(f),"actual native exclusion/surface "+name);
+                    surfaceText.writeBytes(f.getBytes(StandardCharsets.UTF_8));
+                }
                 for(String function:functions){
                     check(plan.stockAquiferFunctionMatches(function),"actual native aquifer function "+name);
                     aquiferText.writeBytes(function.getBytes(StandardCharsets.UTF_8));
@@ -104,6 +113,8 @@ public final class NativeWorldgenPlanTest {
                 refuses(()->owner.nativeBlockText(cut,-2,5,level));
                 refuses(()->new NoiseTerrain(name,3070).nativeBlockText(cut,-3,5,level));
                 check(!plan.stockBlockTextMatches(lowered+" "),"changed block text");
+                check(!plan.stockProgramTextMatches(program.replace("#define SEA (63)","#define SEA (62)")),"changed assembled stock facts");
+                refuses(()->owner.nativeProgramText(cut,-2,5,level,noise));
             }
             if(layout.cellCount()==0)check(cut.nativeWords()[layout.cells()]==0,"unused CPU carrier word");
             layers+=stock.permutationLayers();tables+=stock.tableLayers();passes+=stock.passes();total+=stock.resultBytes();bytes+=raw.length;
@@ -123,6 +134,11 @@ public final class NativeWorldgenPlanTest {
         check(ct.length==51230&&sha(ct).equals("2e35ca9b6bb2ba0d6130d622f70ff15188afc08d26f4d270e15defc4706cc2be"),"native stock column/corner source SHA");
         check(sp.length==131524&&sha(sp).equals("a6a890bd34051315b929412d32ce447e40a8d391e27ca1b4f3ec385de3d97007"),"native stock spline source SHA");
         check(aq.length==2751&&sha(aq).equals("2cd82bf967ac08c25fb6e94df3ba4efa9688142900cc8f4a097c9e386160c914"),"native direct aquifer source SHA");
+        byte[] sx=surfaceText.toByteArray(),full=programText.toByteArray();
+        check(sx.length==10953&&sha(sx).equals("da78785b95b6830a1f66f28ae3be3018a5f0f0ad2ad2d9ec27d8aa2998b34e42"),"native exclusion/surface source SHA");
+        check(full.length==267384&&sha(full).equals("88378cf5b7adab36071495209b406bcfdfab9719db7a6c6140e252f49f0554f1"),"complete native stock source SHA");
+        System.out.printf("complete inert native source: %d bytes SHA %s%n",full.length,sha(full));
+        System.out.printf("native exclusion/FindTop source: %d bytes SHA %s%n",sx.length,sha(sx));
         System.out.printf("native compiler: %d all-stock columns/corners bytes, %d spline bytes, %d direct aquifer function bytes%n",ct.length,sp.length,aq.length);
         System.out.printf("native stock axes: %d exact i32/f32 words; real layer/scale binding of all seven presets%n",axes.length/4);
         System.out.printf("native stock plans: %d exact serialized bytes, %d layers, %d table bindings, %d passes, %d CPU result bytes, seven presets%n",

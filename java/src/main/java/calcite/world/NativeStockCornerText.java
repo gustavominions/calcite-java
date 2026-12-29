@@ -15,7 +15,8 @@ import static calcite.world.NativeStockBlockText.literal;
 /** Inert native Writer corner/column lowering for the pinned stock DAGs.
  * It reuses only independently verified owner/layer table spans. */
 final class NativeStockCornerText {
-    record Generated(String curves,String kernels){}
+    record Generated(String curves,String kernels,List<String> aquifer){}
+    private enum Place { ANYWHERE, CORNERS, UP_COLUMN }
     private static IllegalArgumentException unsupported(String why){return new IllegalArgumentException("stock corner text: "+why);}
     private static float number(List<?> n,int i){return ((Number)n.get(i)).floatValue();}
     private static double decimal(List<?> n,int i){return ((Number)n.get(i)).doubleValue();}
@@ -38,8 +39,9 @@ final class NativeStockCornerText {
     private final IntFunction<TerrainNoise> noises;
     private final TerrainNoise islands;
     private final NativeStockSplineText splines;
-    private final boolean corners;
-    private final String by;
+    private final Place place;
+    private final boolean points;
+    private String by;
     private final Boolean[] flat,noisy;
     private final TerrainNoise.Range[] ranges;
     private final String[] known;
@@ -49,9 +51,9 @@ final class NativeStockCornerText {
     private int names,indent=1,tableWords;
     private NativeStockCornerText(List<?> nodes,NativeNoiseLayers.Bound bound,
                 IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,
-                NativeStockSplineText splines,boolean corners){
-        this.nodes=nodes;this.bound=bound;this.old=old;this.noises=noises;this.islands=islands;this.splines=splines;this.corners=corners;
-        by=corners?"by":"(0)";flat=new Boolean[nodes.size()];noisy=new Boolean[nodes.size()];ranges=new TerrainNoise.Range[nodes.size()];known=new String[nodes.size()];
+                NativeStockSplineText splines,Place place,boolean points,String by){
+        this.nodes=nodes;this.bound=bound;this.old=old;this.noises=noises;this.islands=islands;this.splines=splines;this.place=place;this.points=points;
+        this.by=by;flat=new Boolean[nodes.size()];noisy=new Boolean[nodes.size()];ranges=new TerrainNoise.Range[nodes.size()];known=new String[nodes.size()];
     }
     private List<?> node(int i){return list(nodes.get(i));}
     private boolean constant(int i){return node(i).getFirst().equals("v");}
@@ -93,7 +95,7 @@ final class NativeStockCornerText {
         };
     }
     private boolean noisy(int id){
-        if(corners&&flat(id))return false;
+        if(place!=Place.ANYWHERE&&flat(id))return false;
         if(noisy[id]!=null)return noisy[id];
         var n=node(id);String op=(String)n.getFirst();
         boolean result=switch(op){case "old","end","a","b","n","n0" -> true;default -> false;};
@@ -106,10 +108,10 @@ final class NativeStockCornerText {
         var n=node(id);String op=(String)n.getFirst();
         if(op.equals("v"))return literal(number(n,1));
         String v;
-        if(corners&&flat(id)){
+        if(place!=Place.ANYWHERE&&flat(id)){
             int at=columns.indexOf(id);
             if(at<0){at=columns.size();columns.add(id);}
-            v=let("col["+at+"*NX*NX+iz*NX+ix]");
+            v=place==Place.CORNERS?let("col["+at+"*NX*NX+iz*NX+ix]"):"f"+at;
         }else v=work(id,n,op);
         known[id]=v;named.add(id);return v;
     }
@@ -119,9 +121,14 @@ final class NativeStockCornerText {
             case "bo" -> literal(0f);
             case "bd" -> value(integer(n.get(1)));
             case "slice" -> {
-                if(integer(n.get(1))!=1||!by.equals("("+integer(n.get(2))+")"))
-                    throw unsupported("slice outside precomputed Y");
-                yield value(integer(n.get(3)));
+                if(integer(n.get(1))!=1)throw unsupported("not a Y slice");
+                int input=integer(n.get(3));String there="("+integer(n.get(2))+")";
+                if(flat(input)||by.equals(there))yield value(input);
+                String before=by;String[] previous=known.clone();var saved=new ArrayList<>(named);
+                java.util.Arrays.fill(known,null);named.clear();by=there;
+                String result=value(input);by=before;
+                System.arraycopy(previous,0,known,0,known.length);named.clear();named.addAll(saved);
+                yield result;
             }
             case "old" -> blended(id,old.apply(id));
             case "a" -> {
@@ -264,7 +271,8 @@ final class NativeStockCornerText {
     }
     private String noise(int id,int role,TerrainNoise noise,double xz,double y){
         int count=noise.nativeLayerCount();
-        if(!corners)return let("nbl(perm,lay,"+bound.layerStart(noise)+","+count+",bx,"+by+",bz,"+d64(xz)+","+d64(y)+")");
+        if(points)return let("npt(perm,lay,"+bound.layerStart(noise)+","+count+",(double)bx*"+d64(xz)+",(double)"+by+"*"+d64(y)+",(double)bz*"+d64(xz)+")");
+        if(place!=Place.CORNERS)return let("nbl(perm,lay,"+bound.layerStart(noise)+","+count+",bx,"+by+",bz,"+d64(xz)+","+d64(y)+")");
         int key=id*4+role;
         Integer start=tableStarts.get(key);
         if(start==null){
@@ -363,15 +371,41 @@ final class NativeStockCornerText {
         return new TerrainNoise.Range(Math.min(a.min(),b.min()),Math.max(a.max(),b.max()));
     }
 
+    private String function(String name,int root){
+        String v=value(root);
+        return "float "+name+"(global const uchar*perm,global const double*lay,int bx,int by,int bz){\n"
+                +(body.isEmpty()?"\n":body.toString())+"  return "+v+";\n}";
+    }
+    private String surface(int root){
+        var n=node(root);int at=0;
+        while(n.getFirst().equals("slice")){
+            if(integer(n.get(1))!=1)throw unsupported("non-Y surface slice");
+            at=integer(n.get(2));n=node(integer(n.get(3)));
+        }
+        if(!n.getFirst().equals("top"))throw unsupported("not the stock FindTop surface owner");
+        int density=integer(n.get(1)),upper=integer(n.get(2)),lower=integer(n.get(3)),cell=integer(n.get(4));
+        var r=range(upper);
+        if(cell<=0||Math.abs((long)lower)>1_000_000||r==null||!(Math.abs(r.max())<1_000_000f)
+                ||(double)r.max()-lower>4096.0*cell)throw unsupported("unbounded stock FindTop");
+        indent=2;String v=value(density);
+        var first=new NativeStockCornerText(nodes,bound,old,noises,islands,splines,Place.ANYWHERE,true,"("+at+")");
+        for(int i=0;i<columns.size();i++)first.line("float f"+i+"="+first.value(columns.get(i))+";");
+        String top=first.value(upper);first.line("float first="+top+";");
+        return "int surface_level(global const uchar*perm,global const double*lay,int bx,int bz){\n"
+                +first.body+"  int top=down((double)(first/"+literal((float)cell)+"))*("+cell+");\n"
+                +"  for(int by=top;by>=("+lower+");by-=("+cell+")){\n"+body+"    if("+v+">0.0f) return by;\n"
+                +"  }\n  return ("+lower+");\n}";
+    }
+
     static Generated emit(List<?> nodes,NativeTerrainCorners.Layout grid,NativeNoiseLayers.Bound bound,
-                        IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands){
+                        IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,int[] fields){
         if(grid.grids().size()!=1&&grid.grids().size()!=5)throw unsupported("not a pinned stock interpolation root");
         var curves=new NativeStockSplineText(nodes);
-        var corner=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,true);
+        var corner=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.CORNERS,false,"by");
         var cornerValues=new ArrayList<String>();
         for(var binding:grid.grids())cornerValues.add(corner.value(binding.source()));
         if(corner.tableWords!=bound.tableCount())throw unsupported("table coverage differs");
-        var column=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,false);
+        var column=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.ANYWHERE,false,"(0)");
         var values=new ArrayList<String>();
         for(int id:corner.columns)values.add(column.value(id));
         int flatPoints=grid.across()*grid.across(),columnWords=flatPoints*values.size();
@@ -387,6 +421,16 @@ final class NativeStockCornerText {
         int points=flatPoints*grid.up();
         for(int i=0;i<cornerValues.size();i++)out.append("  o[").append(i*points).append("+i]=").append(cornerValues.get(i)).append(";\n");
         out.append("}\n");
-        return new Generated(curves.text(),out.toString());
+        var aq=new ArrayList<String>();
+        if(fields.length>=14&&grid.grids().size()==5){
+            String[] names={"wall","flooded","spread","lavas","exclusion"};
+            for(int i=0;i<names.length;i++){
+                var point=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.ANYWHERE,true,"by");
+                aq.add(point.function(names[i],fields[8+i]));
+            }
+            var surface=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.UP_COLUMN,true,"by");
+            aq.add(surface.surface(fields[13]));
+        }
+        return new Generated(curves.text(),out.toString(),List.copyOf(aq));
     }
 }

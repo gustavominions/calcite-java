@@ -151,6 +151,17 @@ public final class NoiseTerrain {
         return density.nativeAquiferNoiseText(bound);
     }
 
+    /** Complete inert selected-stock source; still bound to the real CPU
+     * receipt and verified immutable layer table, not an executable plan. */
+    String nativeProgramText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Bound bound){
+        cut.verify(this,cx,cz,level);
+        if(level.minY()!=settings.minY||level.height()!=settings.height)
+            throw new IllegalArgumentException("not a complete stock program extent");
+        return NativeStockProgramText.emit(cut.corners(),cut.layout(),bound,
+                nativeCornerText(cut,cx,cz,level,bound),nativeBlockText(cut,cx,cz,level),
+                settings.sea,fluid==LAVA,settings.fluid.equals("water"),fluid==AIR,density.legacyRandom(),settings==Setting.END);
+    }
+
     String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){
         cut.verify(this,cx,cz,level);
         var facts=ChunkProperties.vanilla26_4_1();
