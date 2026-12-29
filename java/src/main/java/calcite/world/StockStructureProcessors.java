@@ -86,7 +86,7 @@ final class StockStructureProcessors {
                 yield out;
             }
             case "minecraft:lava_submerged_block" -> FeatureFacts.block(here).equals("minecraft:lava")
-                    &&!facts.collisionFull(b.state)
+                    &&!StockOutlineFacts.full(facts,b.state)
                     ?new Block(b.x,b.y,b.z,SurfaceAssets.state("minecraft:lava"),b.data):b;
             case "minecraft:jigsaw_replacement" -> {
                 if(!FeatureFacts.block(b.state).equals("minecraft:jigsaw")||b.data==null)yield b;

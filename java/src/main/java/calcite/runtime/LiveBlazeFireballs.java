@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.EntityNumbers;
+import calcite.game.Aabb;
+import calcite.game.BlockPos;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlaySoundPackets;
@@ -36,12 +38,18 @@ final class LiveBlazeFireballs {
         float yaw,pitch;
         boolean leftOwner,inWater,shot,nativeFluidCandidate,privateSplashSeed;
         boolean nativeRainCandidate,fireShown=true;
+        boolean nativePushCandidate,pushObserved,ground,pendingLidMove;
+        double fallDistance,pendingLidDy;
+        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        double pistonDy;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
             selectorTags=StockSelectorTags.read(original);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
+            ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
+            fallDistance=original.children().get("fall_distance") instanceof DoubleTag f?f.value():0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,yaw,pitch,fireShown);}
@@ -55,6 +63,7 @@ final class LiveBlazeFireballs {
             fields.put("Pos",vector(pos));fields.put("Motion",vector(velocity));
             fields.put("Rotation",new ResidentRotation(yaw,pitch).save());
             fields.put("acceleration_power",new DoubleTag(power));
+            if(pushObserved){fields.put("fall_distance",new DoubleTag(fallDistance));fields.put("OnGround",new ByteTag((byte)(ground?1:0)));}
             return new CompoundTag(fields);
         }
     }
@@ -71,6 +80,83 @@ final class LiveBlazeFireballs {
     private long shotSerial;
     private java.util.function.IntToLongFunction bodySeeds;
     private java.util.function.IntFunction<java.util.OptionalLong> savedSplashSeeds;
+    private long localPushAdmission;
+    private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
+    private void admit(Ball b){b.pushAdmission=pushAdmission.getAsLong();balls.put(b.uuid,b);}
+    private void relocate(Ball b,Vec3 at){
+        if(!b.column().equals(ChunkPos.containing(at.x(),at.z()))||ResidentTurns.section(b.pos.y())!=ResidentTurns.section(at.y()))
+            b.pushAdmission=pushAdmission.getAsLong();
+        b.pos=at;
+    }
+    private static Aabb box(Vec3 feet){return new Aabb(feet.x()-.15625,feet.y(),feet.z()-.15625,feet.x()+.15625,feet.y()+.3125,feet.z()+.15625);}
+    private static boolean zero(Vec3 v){return v.x()==0&&v.y()==0&&v.z()==0;}
+    private static boolean canonical(CompoundTag row,double power)throws IOException{
+        var f=row.children();
+        if(power!=.1||!new ShortTag((short)20).equals(f.get("Fire"))
+                ||!StockSavedProjectileFluid.common(row,Set.of("acceleration_power","Item"),true))return false;
+        if(!f.containsKey("Item"))return true;
+        var charge=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:fire_charge"),1,List.of());
+        return f.get("Item").equals(calcite.world.StockItemData.toSavedPlay(charge));
+    }
+    private static boolean canonicalPush(CompoundTag row,double power,Vec3 motion)throws IOException{
+        var f=row.children();
+        if(f.containsKey("Owner")||f.containsKey("NoGravity")||!zero(motion)
+                ||!(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0
+                ||!(f.get("OnGround") instanceof ByteTag ground)||(ground.value()!=0&&ground.value()!=1))return false;
+        var normalized=new LinkedHashMap<>(f);normalized.put("fall_distance",new DoubleTag(0));normalized.put("OnGround",new ByteTag((byte)0));
+        return canonical(new CompoundTag(normalized),power);
+    }
+    record PushCandidate(int entity,long order,Vec3 feet,boolean eligible){}
+    List<PushCandidate> nativePushCandidates(Aabb area){
+        var out=new ArrayList<PushCandidate>();
+        for(var b:balls.values())if(box(b.pos).intersects(area))out.add(new PushCandidate(b.id,b.pushAdmission,b.pos,b.nativePushCandidate));
+        return out;
+    }
+    private Ball pushBall(int id){for(var b:balls.values())if(b.id==id&&b.nativePushCandidate)return b;return null;}
+    private void applyPush(Ball b,LiveItemEntities.Move moved){
+        relocate(b,moved.position());b.velocity=moved.velocity();b.ground=moved.onGround();b.pushObserved=true;
+        // A new geometric body cut cannot continue a saved uninterrupted rain/splash receipt.
+        b.nativeFluidCandidate=false;b.nativeRainCandidate=false;dirty.add(b.column());
+    }
+    boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int id,Vec3 wanted){
+        var b=pushBall(id);if(b==null||wanted.x()!=0||wanted.z()!=0||wanted.y()>=0||!owner.simpleCarryResidents(box(b.pos),wanted))return false;
+        var old=b.pos;var from=b.column();var moved=world.moveResidentByLid(source,old,b.velocity,wanted,.3125,.3125);
+        if(moved==null||!moved.onGround()||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z()))
+                ||!world.nativeSmallFireballGrounded(moved.position(),source))return false;
+        applyPush(b,moved);b.pendingLidDy+=b.pos.y()-old.y();b.pendingLidMove=true;dirty.add(from);return true;
+    }
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int id,int axis,int sign,long now){
+        var b=pushBall(id);if(b==null||axis!=1||sign!=-1||b.pendingLidMove)return false;
+        var body=box(b.pos);double delta=0;
+        for(var face:faces)if(face.intersects(body))delta=Math.max(delta,body.maxY()-face.minY());
+        if(delta<=0)return false;
+        double amount=-Math.min(delta,.5)-.01,prior=b.pistonTime==now?b.pistonDy:0;
+        double most=Math.clamp(prior+amount,-.51,.51),limited=most-prior;
+        if(Math.abs(limited)<=(double)1e-5F){b.pistonTime=now;b.pistonDy=most;return false;}
+        var wanted=new Vec3(0,limited,0);var old=b.pos;var from=b.column();
+        if(!owner.simpleCarryResidents(body,wanted))return false;
+        var moved=world.moveResidentByPiston(source,piston,old,b.velocity,wanted,.3125,.3125);
+        if(moved==null||!moved.onGround()||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z()))
+                ||!world.nativeSmallFireballGrounded(moved.position(),source))return false;
+        b.pistonTime=now;b.pistonDy=most;applyPush(b,moved);
+        settlePushFall(b,old,wanted,false);world.finishNativeHitGround();dirty.add(from);return true;
+    }
+    private void settlePushFall(Ball b,Vec3 old,Vec3 wanted,boolean own){
+        var delta=new Vec3(b.pos.x()-old.x(),b.pos.y()-old.y(),b.pos.z()-old.z());
+        boolean queued=own&&b.pendingLidMove;
+        if(b.fallDistance==0&&delta.y()>=0&&!queued)return;
+        var body=box(old);
+        var fall=queued?world.itemFallWithLid(body,wanted,delta,b.fallDistance,b.ground,b.pendingLidDy,true)
+                :world.residentFall(body,wanted,delta,b.fallDistance,b.ground);
+        if(queued){b.pendingLidMove=false;b.pendingLidDy=0;}
+        b.fallDistance=fall.pendingDistance();b.pushObserved=true;
+        if(fall.landedDistance().isPresent()){
+            world.askNativeHitGround(b.uuid,box(b.pos),b.pos,delta,.3125F,true);
+            world.smallFireballLanded(box(b.pos),b.pos,delta);
+        }
+    }
+
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("fireball body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
@@ -101,23 +187,20 @@ final class LiveBlazeFireballs {
         int id=ids.getAsInt();
         if(id<0||balls.containsKey(uuid))throw new IOException("duplicate small fireball identity");
         var body=madeBody(id);
-        boolean splash=power==.1&&new ShortTag((short)20).equals(f.get("Fire"))&&StockSavedProjectileFluid.common(root,Set.of("acceleration_power","Item"),true);
-        if(splash&&f.containsKey("Item")){
-            var item=f.get("Item");var charge=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:fire_charge"),1,List.of());
-            splash=item.equals(calcite.world.StockItemData.toSavedPlay(charge));
-        }
+        boolean splash=canonical(root,power),push=canonicalPush(root,power,velocity);
         boolean selected=false;
         if(body==null&&splash&&savedSplashSeeds!=null){var seed=savedSplashSeeds.apply(id);
             if(seed.isPresent()){body=new Legacy(seed.getAsLong());selected=true;}}
         if(body!=null)ResidentBodyRandom.uuid(body);
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power,body);
         ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
+        ball.nativePushCandidate=push;
         // The existing private native saved constructor owns the complete
         // positive Fire=20 row; no player/blaze launch source is added.
         ball.nativeRainCandidate=ball.nativeFluidCandidate&&!f.containsKey("Owner")
                 &&world.headlessFrameAudienceFree()&&world.stockSlimeRainSupported();
         if(ball.nativeRainCandidate)ball.fireShown=false; // native load_onto has not yet set the shared fire flag
-        ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
+        ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();admit(ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
         var unit=unit(unit(direction));
@@ -127,7 +210,7 @@ final class LiveBlazeFireballs {
         var body=madeBody(id);if(body!=null)uuid=ResidentBodyRandom.uuid(body);
         if(uuid==null||balls.containsKey(uuid))throw new IOException("invalid small fireball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),pos,velocity,.1,body);
-        ball.yaw=yaw;ball.pitch=pitch;balls.put(uuid,ball);dirty.add(ball.column());
+        ball.yaw=yaw;ball.pitch=pitch;admit(ball);dirty.add(ball.column());
         if(audible){
             var sound=new PlaySoundPackets.At(new PlaySoundPackets.Direct("minecraft:entity.blaze.shoot",Optional.empty()),
                     PlaySoundPackets.Source.HOSTILE,PlaySoundPackets.Position.fromBlocks(pos.x(),pos.y(),pos.z()),
@@ -154,6 +237,12 @@ final class LiveBlazeFireballs {
             var shooter=owner.projectilePlayers.get(ball.owner);
             owner.projectilePlayers.trace(ray,ball.leftOwner?null:ball.owner);
             var hit=ray.hit();
+            // A grounded zero-motion fireball's own Go has no ray
+            // displacement. Piston effects were consumed in the callback;
+            // lid movement (or its positive cold fall row) belongs here.
+            boolean groundReceipt=ball.nativePushCandidate&&ball.ground&&zero(velocity)&&hit==null&&!solid
+                    &&owner.simpleCarryResidents(box(ball.pos),velocity)&&world.nativeSmallFireballGrounded(ball.pos,null);
+            if(ball.pendingLidMove&&!groundReceipt){ball.age--;continue;}
             if(hit!=null||solid){
                 // Actual accepted native impact pose precedes Projectile.tick
                 // and the later damage/ignite effect in this owner.
@@ -161,7 +250,7 @@ final class LiveBlazeFireballs {
                 var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,true):null;
                 var damageWitness=alreadyShot&&hit!=null&&bodyWitness==null?
                         owner.damagingFireballLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner):null;
-                ball.pos=hit==null?block.point():hit.point();
+                relocate(ball,hit==null?block.point():hit.point());
                 firstShot(ball);
                 world.finishNativeHitGround();
                 if(hit!=null&&hit.player()){
@@ -198,7 +287,9 @@ final class LiveBlazeFireballs {
                 dirty.add(from);if(end.y()<world.minY()-64)destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
             }
             if(!from.equals(to))activate.at(to);
-            ball.pos=end;ball.velocity=velocity;
+            relocate(ball,end);ball.velocity=velocity;
+            if(groundReceipt)settlePushFall(ball,before,velocity,true);
+            else if(!zero(velocity))ball.nativePushCandidate=false;
             double vx=velocity.x(),vy=velocity.y(),vz=velocity.z();
             if(vx*vx+vy*vy+vz*vz!=0){
                 double horizontal=Math.sqrt(vx*vx+vz*vz);

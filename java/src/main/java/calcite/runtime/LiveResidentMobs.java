@@ -528,7 +528,7 @@ final class LiveResidentMobs {
     }
     private long localPushAdmission;
     private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
-    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);fireballs.bindPushAdmission(source);}
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
         this.fireballs=new LiveBlazeFireballs(world,ids,uuids,dirty,this);
@@ -711,6 +711,11 @@ final class LiveResidentMobs {
     java.util.OptionalLong selectorFireballs(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){return fireballs.selectorCount(accessible,tests,area);}
     int count(){return mobs.size();}
     int fireballCount(){return fireballs.count();}
+    List<LiveBlazeFireballs.PushCandidate> nativeFireballPushCandidates(Aabb area){return fireballs.nativePushCandidates(area);}
+    boolean pushNativeFireballLid(LiveItemEntities owner,BlockPos source,int id,Vec3 wanted){return fireballs.pushNativeLid(owner,source,id,wanted);}
+    boolean pushNativeFireballPiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape moving,List<Aabb> faces,int id,int axis,int sign,long now){
+        return fireballs.pushNativePiston(owner,source,moving,faces,id,axis,sign,now);
+    }
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
     boolean physicalFireballGoneContact(UUID source,UUID owner,Vec3 point,long gameTime,boolean entityOnly){

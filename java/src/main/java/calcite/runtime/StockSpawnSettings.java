@@ -31,12 +31,16 @@ public final class StockSpawnSettings {
     private final Map<String,Map<String,List<Entry>>> biomes;
     private final Map<String,String> categories;
     private final Set<String> explicitGenerationProbability;
+    // Only verified stock scalar biome overrides are admitted by the normal
+    // generation owner. The managed negative-only admission keeps its
+    // previous default-only predicate, and dimension modifiers stay fenced.
+    private final Map<String,Float> stockBiomeGenerationProbability;
     private final Map<String,Climate> climates;
     private final Map<String,MonsterLight> dimensionLights;
     private final Map<String,Map<String,SpawnCost>> costs;
     private final Map<String,Map<String,SpawnOverride>> structures;
-    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights,Set<String> explicitGenerationProbability){
-        this.explicitGenerationProbability=Set.copyOf(explicitGenerationProbability);this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
+    private StockSpawnSettings(Map<String,Map<String,List<Entry>>> biomes,Map<String,String> categories,Map<String,Climate> climates,Map<String,Map<String,SpawnOverride>> structures,Map<String,Map<String,SpawnCost>> costs,Map<String,MonsterLight> dimensionLights,Set<String> explicitGenerationProbability,Map<String,Float> stockBiomeGenerationProbability){
+        this.explicitGenerationProbability=Set.copyOf(explicitGenerationProbability);this.stockBiomeGenerationProbability=Map.copyOf(stockBiomeGenerationProbability);this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
         return load(VerifiedVanillaBundle.open(bundle));
@@ -49,6 +53,7 @@ public final class StockSpawnSettings {
         var costs=new HashMap<String,Map<String,SpawnCost>>();
         var dimensionLights=new HashMap<String,MonsterLight>();
         var explicitGenerationProbability=new HashSet<String>();
+        var stockBiomeGenerationProbability=new HashMap<String,Float>();
         String prefix="data/minecraft/worldgen/biome/";
         try(var zip=bundle.serverEntries()){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
@@ -130,8 +135,17 @@ public final class StockSpawnSettings {
                         groups.put(category,List.copyOf(list));
                     }
                     String biome="minecraft:"+name.substring(prefix.length(),name.length()-5);
-                    if(map.get("attributes") instanceof Map<?,?> attrs&&attrs.containsKey("minecraft:gameplay/creature_world_gen_spawn_probability"))
+                    if(map.get("attributes") instanceof Map<?,?> attrs&&attrs.containsKey("minecraft:gameplay/creature_world_gen_spawn_probability")){
                         explicitGenerationProbability.add(biome);
+                        // The pinned stock biome rows are static scalar
+                        // overrides. Preserve FloatModifier's native f32
+                        // sanitization, not double threshold arithmetic.
+                        Object rawChance=attrs.get("minecraft:gameplay/creature_world_gen_spawn_probability");
+                        if(rawChance instanceof JsonReader.NumberToken number){
+                            float chance=Float.parseFloat(number.text());
+                            if(Float.isFinite(chance))stockBiomeGenerationProbability.put(biome,Math.max(0f,Math.min(chance,.9999999f)));
+                        }
+                    }
                     biomes.put(biome,Map.copyOf(groups));
                     if(!(map.get("has_precipitation") instanceof Boolean precipitation)
                             || !(map.get("temperature") instanceof JsonReader.NumberToken temperature))
@@ -144,7 +158,7 @@ public final class StockSpawnSettings {
         structures.values().forEach(groups->groups.forEach((category,rule)->
                 rule.entries().forEach(entry->categories.putIfAbsent(entry.type(),category))));
         if(biomes.isEmpty())throw new IOException("no biome spawn settings");
-        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights,explicitGenerationProbability);
+        return new StockSpawnSettings(biomes,categories,climates,structures,costs,dimensionLights,explicitGenerationProbability,stockBiomeGenerationProbability);
     }
     /** Exact negative source branch: the stock NoiseBasedChunkGenerator
      * uses the top corner biome and the decoration stream. No geometry,
@@ -166,6 +180,13 @@ public final class StockSpawnSettings {
     boolean defaultGenerationProbability(String dimensionType,String biome){
         return dimensionLights.containsKey(dimensionType)&&biomes.containsKey(biome)
                 &&!explicitGenerationProbability.contains("dimension:"+dimensionType)&&!explicitGenerationProbability.contains(biome);
+    }
+    /** Native static generation chance, in the pinned full stock owner only.
+     * A non-scalar biome or dimension change is not implicitly defaulted. */
+    Optional<Float> stockGenerationProbability(String dimensionType,String biome){
+        if(!dimensionLights.containsKey(dimensionType)||!biomes.containsKey(biome)||
+                explicitGenerationProbability.contains("dimension:"+dimensionType))return Optional.empty();
+        return explicitGenerationProbability.contains(biome)?Optional.ofNullable(stockBiomeGenerationProbability.get(biome)):Optional.of(.1f);
     }
     MonsterLight monsterLight(String dimensionType){
         var light=dimensionLights.get(dimensionType);

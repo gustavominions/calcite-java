@@ -40,9 +40,10 @@ public final class StockGenerationFarmTest {
 """;
     private static void check(boolean yes,String detail){if(!yes)throw new AssertionError(detail);}
     private static Map<ChunkPos,FreshStockDecoration.Column> columns(long seed){return columns(seed,AT);}
-    private static Map<ChunkPos,FreshStockDecoration.Column> columns(long seed,ChunkPos center){
+    private static Map<ChunkPos,FreshStockDecoration.Column> columns(long seed,ChunkPos center){return columns(seed,center,"minecraft:plains");}
+    private static Map<ChunkPos,FreshStockDecoration.Column> columns(long seed,ChunkPos center,String biome){
         var props=ChunkProperties.vanilla26_4_1();
-        var plains=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,props.biomeCount(),props.plainsBiome());
+        var plains=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,props.biomeCount(),REG.biomes().decode(new StringTag(biome)));
         var quart=new HashMap<ChunkPos,List<RuntimePalette>>();
         for(int z=-2;z<=2;z++)for(int x=-2;x<=2;x++)quart.put(new ChunkPos(center.x()+x,center.z()+z),Collections.nCopies(24,plains));
         var columns=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
@@ -186,10 +187,118 @@ public final class StockGenerationFarmTest {
         provePhysical(seed,at,columns,plan,assets);
         System.out.println("actual stock normal noise seed12 chunk 2,2: "+steps+" real generator/decorator steps, four native positive sheep at y71/72, actual FULL entities and cold admission");
     }
+    private static final String NATIVE_PROBABILITY="""
+0|chance|1022739087,1023487616
+1|chance|1022739087,1023487616
+2|chance|1025758986,1032696088
+3|chance|1032805417,1034445704
+4|chance|1032805417,1034445704
+5|chance|1022739087,996859904
+5|1|4632374429215621120,13852509503838224384,1133679211,2,2,false,4582625290328956899,false
+5|1|4632515166703976448,13851383603931381760,1110834448,2,1,false,4579213805310475567,false
+5|1|4632937379169042432,13850820653977960448,1118871873,2,1,false,13794343923160261150,false
+5|1|4632796641680687104,13850820653977960448,1121170476,2,2,false,4586332747426719591,false
+6|chance|1022739087,1014265792
+6|2|4632655904192331776,13851946553884803072,1132277938,2,0,false,13804047482390492493,true
+6|2|4633218854145753088,13850820653977960448,1127398399,2,0,false,4576309457011943705,false
+6|2|4633218854145753088,13851946553884803072,1127714367,2,0,false,13810402101528754624,false
+6|2|4633359591634108416,13852228028861513728,1119498881,2,1,false,4591100492688199534,false
+7|chance|1025758986,1025550064
+7|3|4632233691727265792,13849694754071117824,1122964488,2,0,false,4585044077936038178,false
+7|3|4632515166703976448,13849694754071117824,1135196276,2,0,false,13809042914766206736,false
+7|3|4633078116657397760,13849976229047828480,1119242381,2,0,false,13810120327865054423,false
+7|3|4633500329122463744,13849413279094407168,1120736580,2,1,false,4582583325869428953,false
+8|chance|1025758986,1025550064
+8|3|4632233691727265792,13849694754071117824,1122964488,1,0,false,4585044077936038178,false
+8|3|4632515166703976448,13849694754071117824,1135196276,1,0,false,13809042914766206736,false
+8|3|4633078116657397760,13849976229047828480,1119242381,1,0,false,13810120327865054423,false
+8|3|4633500329122463744,13849413279094407168,1120736580,1,1,false,4582583325869428953,false
+9|chance|1022739087,1010807232
+9|unknown|4
+10|chance|1032805417,992234240
+10|unknown|6
+11|chance|1025758986,1019453888
+11|1|4632092954238910464,13852509503838224384,1119731036,2,1,false,4567408233221951343,false
+11|1|4632233691727265792,13852228028861513728,1119897693,2,0,false,13814854162248047304,false
+11|1|4632092954238910464,13851946553884803072,1119163040,2,0,false,4585421507337345118,false
+11|1|4632515166703976448,13852790978814935040,1125156443,2,1,false,13796558410663545958,false
+12|chance|1025758986,1008722432
+12|2|4633078116657397760,13852790978814935040,1116694869,2,0,false,13813734811536417212,false
+12|2|4632937379169042432,13852959863799283712,1126082876,2,1,false,4589792631536055340,false
+12|2|4632796641680687104,13852790978814935040,1133313748,2,1,false,13810406518351280194,false
+12|2|4632655904192331776,13851665078908092416,1131341656,2,1,false,13812917814566384952,false
+12|3|4633078116657397760,13852228028861513728,1134477663,2,1,false,4585879586974139212,false
+12|3|4632515166703976448,13852790978814935040,1127887625,2,0,false,4572996968079036313,false
+12|3|4632655904192331776,13852228028861513728,1120436563,2,0,false,4585232216347054139,false
+12|3|4632515166703976448,13851383603931381760,1119501131,2,0,false,4585633713085067564,false
+""";
+    private static String probabilityRow(int mode,StockGenerationFarm.Animal a){
+        var t=a.traits();
+        int type=switch(a.type()){case "minecraft:pig"->1;case "minecraft:chicken"->2;case "minecraft:cow"->3;default->-1;};
+        int variant=List.of("minecraft:cold","minecraft:temperate","minecraft:warm").indexOf(t.variant());
+        int sound=(type==1?List.of("minecraft:big","minecraft:classic","minecraft:mini"):
+                List.of("minecraft:classic",type==2?"minecraft:picky":"minecraft:moody")).indexOf(t.sound());
+        check(a.position().y()==64&&type>0&&variant>=0&&sound>=0,"native stock chance trait family");
+        return mode+"|"+type+"|"+Long.toUnsignedString(Double.doubleToRawLongBits(a.position().x()))+","+
+                Long.toUnsignedString(Double.doubleToRawLongBits(a.position().z()))+","+Integer.toUnsignedString(Float.floatToRawIntBits(a.yaw()))+
+                ","+variant+","+sound+","+t.baby()+","+Long.toUnsignedString(Double.doubleToRawLongBits(t.followBonus()))+","+t.leftHanded();
+    }
+    private static void probability(StockSpawnSettings settings,Path assets)throws Exception{
+        var out=new ArrayList<String>();
+        String[] biomes={"badlands","eroded_badlands","wooded_badlands","ice_spikes","snowy_plains","badlands","eroded_badlands",
+                "wooded_badlands","wooded_badlands","badlands","snowy_plains","wooded_badlands","wooded_badlands"};
+        long[] seeds={20,20,81,153,153,17,80,152,152,519,2,318,336};
+        check(settings.stockGenerationProbability(HOME,"minecraft:plains").orElseThrow()==.1f,"default stock chance");
+        check(settings.stockGenerationProbability(HOME,"example:unknown").isEmpty()&&
+                settings.stockGenerationProbability("example:unknown","minecraft:plains").isEmpty(),"unknown attributes not defaulted");
+        for(int mode=0;mode<biomes.length;mode++){
+            String biome="minecraft:"+biomes[mode];long seed=seeds[mode];
+            var decorated=columns(seed,AT,mode==8?"minecraft:plains":biome);
+            var world=decorated.get(AT).terrain().column();
+            // Exact corner-at-top query chooses the pack from one biome;
+            // the body below it independently gets its own variant biome.
+            if(mode==8){
+                int corner=REG.biomes().decode(new StringTag(biome));
+                int top=world.maxYExclusive()-1;
+                for(int y=top-15;y<=top;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)world.setBiome(x,y,z,corner);
+            }
+            float chance=settings.stockGenerationProbability(HOME,biome).orElseThrow();
+            var probe=WorldgenRandom.legacy(0);probe.setDecorationSeed(seed,AT.x()*16,AT.z()*16);
+            float first=probe.nextFloat();
+            out.add(mode+"|chance|"+Integer.toUnsignedString(Float.floatToRawIntBits(chance))+","+
+                    Integer.toUnsignedString(Float.floatToRawIntBits(first)));
+            // The private managed/negative-only gate must NOT inherit this
+            // scope. It remains the stock default-only receipt predicate.
+            check(!settings.provesNoInitialFarm(seed,AT,world),"managed chance boundary changed");
+            var plan=StockGenerationFarm.plan(seed,settings,AT,decorated);
+            if(mode<5){
+                check(first>=chance&&first<.1f&&plan.orElseThrow().isEmpty(),"actual overridden negative branch "+biome);
+            }else if(mode<=8||mode>=11){
+                check(first<chance&&plan.orElseThrow().size()==(mode==12?8:4),"positive overridden stock branch "+biome);
+                for(var animal:plan.orElseThrow())out.add(probabilityRow(mode,animal));
+                if(mode==12){
+                    var bodies=plan.orElseThrow();
+                    check(bodies.subList(0,4).stream().allMatch(a->a.type().equals("minecraft:chicken"))&&
+                            bodies.subList(4,8).stream().allMatch(a->a.type().equals("minecraft:cow"))&&
+                            !bodies.get(4).traits().baby(),"the second native pack gets a fresh ageable group");
+                }
+                if(mode!=8)provePhysical(seed,AT,decorated,plan.orElseThrow(),assets);
+            }else{
+                check(first<chance&&plan.isEmpty(),"unknown stock species must remain unproved");
+                var entries=settings.entries(biome,"creature");int pick=probe.nextInt(entries.stream().mapToInt(StockSpawnSettings.Entry::weight).sum());
+                String selected=null;for(var row:entries){pick-=row.weight();if(pick<0){selected=row.type();break;}}
+                check(Objects.equals(selected,mode==9?"minecraft:armadillo":"minecraft:rabbit"),"unproved native selected species");
+                out.add(mode+"|unknown|"+(mode==9?4:6));
+            }
+        }
+        check(String.join("\n",out).equals(NATIVE_PROBABILITY.strip()),"native chance/pack/trait rows differ: "+out);
+        System.out.println("five non-default stock scalar probabilities; five exact negative own seed rolls, 24 positive pig/chicken/cow native rows with physical FULL/cold sidecars, four independent corner/body biome rows, second-roll cutoff and two-pack reset, two unknown species refusals; managed gate unchanged");
+    }
     public static void main(String[] args)throws Exception{
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(bundle==null)StandaloneSkip.missing("stock server bundle");
         var settings=StockSpawnSettings.load(Path.of(bundle));
+        if(args.length==1&&args[0].equals("probability")){probability(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("noise")){generatedNoise(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("retries")){retries(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         var output=new ArrayList<String>();var first=new HashSet<UUID>();

@@ -383,6 +383,8 @@ public final class LiveItemEntities {
         // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
         default boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         default boolean nativeSnowballGroundImpact(Vec3 feet,Vec3 wanted,calcite.game.BlockRaycast.Hit hit){return false;}
+        default boolean nativeSmallFireballGrounded(Vec3 feet,BlockPos pushing){return false;}
+        default void smallFireballLanded(Aabb body,Vec3 feet,Vec3 moved){}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();
@@ -2163,7 +2165,7 @@ public final class LiveItemEntities {
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
     /** Shared native found-section receipt. The current admitted one-column
      * body owner uses its signed packed Y section then actual entry order. */
-    private record PushTurn(int section,long order,Item item,int mob,int orb,int rocket,int snowball){}
+    private record PushTurn(int section,long order,Item item,int mob,int orb,int rocket,int snowball,int fireball){}
     private List<PushTurn> nativePushTurns(BlockPos source,Aabb area){
         var turns=new ArrayList<PushTurn>();
         var column=new ChunkPos(source.x()>>4,source.z()>>4);
@@ -2171,33 +2173,38 @@ public final class LiveItemEntities {
         for(var item:inRectangle(area.minX()-.125,area.minZ()-.125,area.maxX()+.125,area.maxZ()+.125,true)){
             if(item.data.removed()||!box(item.position).intersects(area))continue;
             if(!item.nativeLidCandidate||item.portalCooldown!=0||!column.equals(item.column()))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(item.position.y()),item.pushAdmission,item,-1,-1,-1,-1));
+            turns.add(new PushTurn(ResidentTurns.section(item.position.y()),item.pushAdmission,item,-1,-1,-1,-1,-1));
         }
         var residents=mobs.nativePushCandidates(area);
         if(residents.size()>1)return List.of(); // unresolved living peer effects remain outside the receipt
         var experience=orbs.nativePushCandidates(area);
         var rockets=fireworks.nativePushCandidates(area);
         var thrown=snowballs.nativePushCandidates(area);
-        int families=(turns.isEmpty()?0:1)+(residents.isEmpty()?0:1)+(experience.isEmpty()?0:1)+(rockets.isEmpty()?0:1)+(thrown.isEmpty()?0:1);
-        if(!thrown.isEmpty()&&!world.headlessFrameAudienceFree())return List.of();
+        var accelerating=mobs.nativeFireballPushCandidates(area);
+        int families=(turns.isEmpty()?0:1)+(residents.isEmpty()?0:1)+(experience.isEmpty()?0:1)+(rockets.isEmpty()?0:1)+(thrown.isEmpty()?0:1)+(accelerating.isEmpty()?0:1);
+        if((!thrown.isEmpty()||!accelerating.isEmpty())&&!world.headlessFrameAudienceFree())return List.of();
         if(families>1&&(!world.headlessFrameAudienceFree()
                 ||snowballs.count()!=thrown.size()
-                ||arrows.count()!=0||!mobs.fireballViews().isEmpty()))return List.of();
+                ||arrows.count()!=0||mobs.fireballCount()!=accelerating.size()))return List.of();
         for(var orb:experience){
             if(!orb.eligible()||!column.equals(columnOf(orb.feet())))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(orb.feet().y()),orb.order(),null,-1,orb.entity(),-1,-1));
+            turns.add(new PushTurn(ResidentTurns.section(orb.feet().y()),orb.order(),null,-1,orb.entity(),-1,-1,-1));
         }
         for(var mob:residents){
             if(!column.equals(columnOf(mob.feet()))||!mobs.nativePushEligible(this,source,mob.entity()))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(mob.feet().y()),mob.order(),null,mob.entity(),-1,-1,-1));
+            turns.add(new PushTurn(ResidentTurns.section(mob.feet().y()),mob.order(),null,mob.entity(),-1,-1,-1,-1));
         }
         for(var rocket:rockets){
             if(!rocket.eligible()||!column.equals(columnOf(rocket.feet())))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(rocket.feet().y()),rocket.order(),null,-1,-1,rocket.entity(),-1));
+            turns.add(new PushTurn(ResidentTurns.section(rocket.feet().y()),rocket.order(),null,-1,-1,rocket.entity(),-1,-1));
         }
         for(var snowball:thrown){
             if(!snowball.eligible()||!column.equals(columnOf(snowball.feet())))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(snowball.feet().y()),snowball.order(),null,-1,-1,-1,snowball.entity()));
+            turns.add(new PushTurn(ResidentTurns.section(snowball.feet().y()),snowball.order(),null,-1,-1,-1,snowball.entity(),-1));
+        }
+        for(var fireball:accelerating){
+            if(!fireball.eligible()||!column.equals(columnOf(fireball.feet())))return List.of();
+            turns.add(new PushTurn(ResidentTurns.section(fireball.feet().y()),fireball.order(),null,-1,-1,-1,-1,fireball.entity()));
         }
         turns.sort(java.util.Comparator.comparingInt(PushTurn::section).thenComparingLong(PushTurn::order));
         return turns;
@@ -2207,6 +2214,7 @@ public final class LiveItemEntities {
         check();
         for(var turn:nativePushTurns(source,sweep)){
             var item=turn.item();
+            if(turn.fireball()>=0){if(mobs.pushNativeFireballLid(this,source,turn.fireball(),wanted))pendingTransfers=true;continue;}
             if(turn.snowball()>=0){if(snowballs.pushNativeLid(this,source,turn.snowball(),wanted))pendingTransfers=true;continue;}
             if(turn.rocket()>=0){if(fireworks.pushNativeLid(this,source,turn.rocket(),wanted))pendingTransfers=true;continue;}
             if(turn.orb()>=0){if(orbs.pushNativeLid(this,source,turn.orb(),wanted))pendingTransfers=true;continue;}
@@ -2241,6 +2249,7 @@ public final class LiveItemEntities {
         }
         for(var turn:nativePushTurns(source,area)){
             var item=turn.item();
+            if(turn.fireball()>=0){if(mobs.pushNativeFireballPiston(this,source,piston,faces,turn.fireball(),axis,sign,now))pendingTransfers=true;continue;}
             if(turn.snowball()>=0){if(snowballs.pushNativePiston(this,source,piston,faces,turn.snowball(),axis,sign,now))pendingTransfers=true;continue;}
             if(turn.rocket()>=0){if(fireworks.pushNativePiston(this,source,piston,faces,turn.rocket(),axis,sign,now))pendingTransfers=true;continue;}
             if(turn.orb()>=0){if(orbs.pushNativePiston(this,source,piston,faces,turn.orb(),axis,sign,now))pendingTransfers=true;continue;}

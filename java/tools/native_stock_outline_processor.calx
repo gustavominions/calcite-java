@@ -1,0 +1,37 @@
+/// Native stock outline fullness and the LavaSubmerged processor decision.
+/// The decision mirrors the branch in worldgen/template.calx, with the
+/// actual native Facts.shape_full_block and default lava state.
+module test.native_stock_outline_processor
+
+import registry.registries.{Registries, builtin_registries}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import std.io.{write, flush}
+
+fn word(out: mut List<u8>, v: u32) {
+    for i in 0..4u32 { out.push(u8.wrap(v >> (i * 8))) }
+}
+
+pub fn main() {
+    let r = Registries { synced: [], builtin: builtin_registries() }
+    let blocks = r.builtin[r.find_builtin(String("block"))!].copy()
+    let fluids = with_fluid_tags(r.builtin[r.find_builtin(String("fluid"))!].copy())
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    let lava = f.default_state(f.ids.lava)
+    let flowing = f.with_int(lava, String("level"), 7)!
+    let stone = f.default_state(f.block_named(String("minecraft:stone"))!)
+    var out = List<u8>()
+    word(mut out, f.codec.total())
+    for state in 0u32..f.codec.total() {
+        let outline = f.shape_full_block(state)
+        let collision = f.collision_full_block(state)
+        out.push(if collision { 1u8 } else { 0u8 })
+        out.push(if outline { 1u8 } else { 0u8 })
+        for here in [lava,flowing,stone] {
+            word(mut out, if f.is(here,f.ids.lava) and not outline { lava } else { state })
+        }
+    }
+    write(out)
+    flush()
+}

@@ -472,6 +472,39 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
+    @Override public boolean nativeSmallFireballGrounded(Vec3 feet,BlockPos pushing){
+        if(!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean())return false;
+        var body=new Aabb(feet.x()-.15625,feet.y(),feet.z()-.15625,feet.x()+.15625,feet.y()+.3125,feet.z()+.15625);
+        var support=BodyKinematics.support(this::blocks,body,feet,0,0,false).orElse(null);
+        if(support==null)return false;
+        int state=level.block(support).orElse(-1);
+        if(!inertEscapeCube(state)&&!(state>=0&&registry.blockType(state)==FARMLAND))return false;
+        double top=registry.blockType(state)==FARMLAND?.9375:1;
+        if(feet.y()!=support.y()+top)return false;
+        // Only neutral stock full support and the actual held dry body
+        // volume; a matched piston source is already checked by the mover.
+        var cut=body.deflate((double)1e-5F);
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=floor(cut.minZ());z<=floor(cut.maxZ());z++)for(int y=floor(cut.minY());y<=floor(cut.maxY());y++)for(int x=floor(cut.minX());x<=floor(cut.maxX());x++){
+                var at=new BlockPos(x,y,z);int cell=reads.state(at).orElse(-1);
+                if(ResidentPistonShape.moving(cell)){
+                    var m=piston(at);
+                    if(m!=null&&!m.source()&&m.extending()&&m.facing()==0&&inertEscapeCube(m.moved())
+                            &&(at.equals(pushing)||m.whole()))continue;
+                    return false;
+                }
+                if(cell!=0&&!inertEscapeCube(cell)&&!(at.equals(support)&&cell>=0&&registry.blockType(cell)==FARMLAND))return false;
+            }
+        }
+        return true;
+    }
+    @Override public void smallFireballLanded(Aabb body,Vec3 feet,Vec3 moved){
+        // The actual .3125 body support, not the .25 loose-item box.
+        var support=BodyKinematics.support(this::blocks,body,feet,moved.x(),moved.z(),false).orElse(null);
+        var on=StockLanding.onBlock(level,feet,support);
+        int state=level.block(on).orElse(-1);
+        if(state>=0&&registry.blockType(state)==FARMLAND)farmlandDraw.run();
+    }
     private java.util.function.Consumer<Vec3> rocketHoneySound=at->{};
     void rocketHoneySound(java.util.function.Consumer<Vec3> sink){rocketHoneySound=Objects.requireNonNull(sink);}
     @Override public boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){

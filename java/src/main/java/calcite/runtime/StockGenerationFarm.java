@@ -94,7 +94,9 @@ final class StockGenerationFarm {
         var world=center.terrain().column();
         int top=world.maxYExclusive()-1;
         String corner=biome(world,0,top,0);
-        if(!settings.defaultGenerationProbability("minecraft:overworld",corner))return Optional.empty();
+        var probability=settings.stockGenerationProbability("minecraft:overworld",corner);
+        if(probability.isEmpty())return Optional.empty();
+        final float chance=probability.get();
         var entries=settings.entries(corner,"creature");
         if(entries.isEmpty())return Optional.of(List.of());
         int xo=at.x()*16,zo=at.z()*16;
@@ -102,7 +104,7 @@ final class StockGenerationFarm {
         selection.setDecorationSeed(seed,xo,zo);
         // A negative initial roll has no observable regional random draw
         // and needs neither the named positional hash nor a pack allocation.
-        if(selection.nextFloat()>=.1f)return Optional.of(List.of());
+        if(!(selection.nextFloat()<chance))return Optional.of(List.of());
         int total=entries.stream().mapToInt(StockSpawnSettings.Entry::weight).sum();
         if(total==0)return Optional.of(List.of());
         var regional=new WorldgenRandom.Xoroshiro(seed).forkPositional()
@@ -163,7 +165,7 @@ final class StockGenerationFarm {
                     }
                 }
             }
-        }while(selection.nextFloat()<.1f);
+        }while(selection.nextFloat()<chance);
         return Optional.of(List.copyOf(animals));
     }
     private static String biome(WorldChunk world,int x,int y,int z){
