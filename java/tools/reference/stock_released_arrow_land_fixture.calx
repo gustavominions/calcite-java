@@ -1,0 +1,110 @@
+module test.stock_released_arrow_land_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.arrow.{Arrow}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.clip.{widest_border}
+import world.collision.{CollisionBlocks}
+import world.inside.{Acted, GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.uuids.{uuid_tag}
+import world.vibrations.{Vibration}
+import world.game_events.{received_power}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub stone:u32; pub floor_y:i32 }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    return some(if x==8 and z==8 and y==self.floor_y {self.stone} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f)
+ let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+ for floor_y in [3,6,8] {for owned in [false,true] {for cold in [false,true] {
+   var data=compound(snbt("\{Pos:[8.5d,10.25d,8.5d],Motion:[0d,0d,0d],Rotation:[135.0f,25.0f],inGround:1b,life:50s,shake:7b,HasBeenShot:1b,LeftOwner:1b,inBlockState:\{id:\"minecraft:stone\"\}\}"))
+   data.insert(String("UUID"),uuid_tag((7i64,1i64)))
+   if owned {data.insert(String("Owner"),uuid_tag((1i64,2i64)))}
+   var lines=List<Entry>()
+   var a=Arrow.loaded(1,2811729812990449635i64,data,none,none,some(stone),mut lines) ?? panic("arrow load failed")
+   var sounds=List<EntitySound>()
+   let shaft=Shaft{stone:stone,floor_y:floor_y}
+   for tick in 1..=21 {
+      if cold and tick==4 {
+         let Tag.Compound(saved)=a.saved() else panic("saved shape")
+         a=Arrow.loaded(1,2811729812990449635i64,saved,none,none,some(stone),mut lines) ?? panic("cold load failed")
+      }
+      let from=(a.body.x,a.body.y,a.body.z)
+      if a.tick_start(f,m,t,shaft,0,false,none,widest_border(),mut sounds) {
+          a.body.x=a.way.x;a.body.y=a.way.y;a.body.z=a.way.z
+          a.step_acts(f,t,shaft,from,mut sounds)
+          if not a.way.missed {a.hit_block(stone,snbt(String("\{id:\"minecraft:stone\"\}")),mut sounds);a.landed(stone,sounds.len())}
+          a.tick_end(f,t,shaft,0,false,mut sounds)
+      }
+      if a.in_ground() and a.life==0 {
+          for act in a.acted {
+              if let Acted.GameEventBy((name,at,state,by,asked))=act {
+                  if name=="minecraft:projectile_land" {
+                      let source=by.uuid ?? panic("missing source")
+                      let owner=by.owner ?? (0i64,0i64)
+                      if state!=some(stone) or asked or by.responsible!=none {panic("invalid native landing")}
+                      let v=Vibration{event:name.copy(),distance:3.0f32,x:at.0,y:at.1,z:at.2,source:by.uuid,owner:by.owner,responsible:by.responsible}
+                      println("{floor_y} {owned} {cold} {tick} {name} {at.0.to_bits()} {at.1.to_bits()} {at.2.to_bits()} {source.0} {source.1} {owner.0} {owner.1} {received_power(v,11,floor_y,8,false)} {sounds[sounds.len()-1usize].pitch.to_bits()}")
+                  }
+              }
+          }
+      }
+   }
+ }}}
+}

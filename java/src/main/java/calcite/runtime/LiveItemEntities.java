@@ -167,9 +167,10 @@ public final class LiveItemEntities {
          * admission or an instruction to load/advance a column. */
         default boolean residentSearchKnownClosed(ChunkPos column){return false;}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
-        /** Ownerless retained stone arrow's actual bounded dry vertical corridor.
+        /** Retained stone arrow's actual bounded dry vertical corridor, headless only.
          * A missed ray is an admitted air turn, null an unsupported cut. */
         default calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 position,Vec3 motion,boolean release){return null;}
+        default boolean releasedArrowAdmission(Vec3 position,Vec3 motion,boolean release){return releasedArrowStep(position,motion,release)!=null;}
         default boolean embeddedArrowContact(Vec3 position){return false;}
         default boolean embeddedArrowContact(Vec3 position,Tag state){
             return LiveEmbeddedArrows.stoneState(state)&&embeddedArrowContact(position);
@@ -185,6 +186,9 @@ public final class LiveItemEntities {
         }
         default Optional<ArrowLandPost> prepareArrowLand(calcite.game.BlockRaycast.Hit hit,UUID source,UUID owner,long time){
             return prepareArrowLand(hit.block(),source,owner,time);
+        }
+        default Optional<ArrowLandPost> prepareReleasedArrowLand(calcite.game.BlockRaycast.Hit hit,UUID source,UUID owner,long time){
+            return prepareArrowLand(hit,source,owner,time);
         }
         default boolean commitArrowLand(ArrowLandPost post)throws IOException{return false;}
         Move move(Vec3 position, Vec3 velocity);
@@ -982,8 +986,11 @@ public final class LiveItemEntities {
     private final LiveFireworks fireworks;
     private final LiveSnowballs snowballs;
     private final LiveEmbeddedArrows arrows;
-    private boolean arrowFlightEmptyRoster;
-    void arrowFlightPlayers(java.util.Set<UUID> online){check();arrowFlightEmptyRoster=online.isEmpty();}
+    private boolean arrowFlightEmptyRoster,arrowReleaseEmptyRoster;
+    void arrowFlightPlayers(java.util.Set<UUID> online){check();arrowFlightEmptyRoster=arrowReleaseEmptyRoster=online.isEmpty();}
+    /** Complete production roster authorizes only the narrow support-loss
+     * continuation, never the separate full-fixture arbitrary-flight gate. */
+    void arrowReleasePlayers(java.util.Set<UUID> online){check();arrowReleaseEmptyRoster=online.isEmpty();}
     final ResidentProjectilePlayers projectilePlayers=new ResidentProjectilePlayers();
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
@@ -3638,7 +3645,7 @@ public final class LiveItemEntities {
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
-        arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,ordinaryProjectileImpact);
+        arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,this::isolatedArrowRelease,ordinaryProjectileImpact);
         finishDestroyedScoreHolders();
         projectilePlayers.clear();
     }
@@ -3658,8 +3665,10 @@ public final class LiveItemEntities {
     /** Entire native projectile-land notification footprint has no
      * other entity owner rows and the current active roster is empty.
      * Refuse unknown sidecars; never load chunks to make a ray succeed. */
-    private boolean isolatedArrowFlight(calcite.game.BlockPos hit){
-        if(!arrowFlightEmptyRoster||arrows.count()!=1||!items.isEmpty()||!mobs.views().isEmpty()||
+    private boolean isolatedArrowFlight(calcite.game.BlockPos hit){return arrowFlightEmptyRoster&&isolatedArrowOwners(hit);}
+    private boolean isolatedArrowRelease(calcite.game.BlockPos hit){return arrowReleaseEmptyRoster&&isolatedArrowOwners(hit);}
+    private boolean isolatedArrowOwners(calcite.game.BlockPos hit){
+        if(arrows.count()!=1||!items.isEmpty()||!mobs.views().isEmpty()||
                 !mobs.fireballViews().isEmpty()||!orbs.views().isEmpty()||!fireworks.views().isEmpty()||
                 !snowballs.views().isEmpty())return false;
         for(int x=(hit.x()-16)>>4;x<=(hit.x()+16)>>4;x++)for(int z=(hit.z()-16)>>4;z<=(hit.z()+16)>>4;z++){

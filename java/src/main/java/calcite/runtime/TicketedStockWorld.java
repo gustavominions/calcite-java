@@ -1831,7 +1831,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();if(items!=null)items.arrowFlightPlayers(online);liveHooks().ifPresent(h->h.arrowVibrationSources(items,online));
     }
     private void productionArrowVibrationPlayers(java.util.Set<java.util.UUID> online){
-        check();liveHooks().ifPresent(h->h.productionArrowVibrationSources(items,online));
+        check();if(items!=null)items.arrowReleasePlayers(online);liveHooks().ifPresent(h->h.productionArrowVibrationSources(items,online));
     }
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();

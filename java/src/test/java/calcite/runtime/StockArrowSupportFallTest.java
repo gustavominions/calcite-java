@@ -29,8 +29,9 @@ public final class StockArrowSupportFallTest {
     static long bits(double d){return Double.doubleToRawLongBits(d);}
     static ListTag vec(Vec3 v){return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));}
     static CompoundTag arrow(int angle,String control){
-        var f=new LinkedHashMap<>(StockEmbeddedArrowSourceTest.row(1,"owned".equals(control)?OWNER:null,POS,50,7).children());
+        var f=new LinkedHashMap<>(StockEmbeddedArrowSourceTest.row(1,"ownedNotLeft".equals(control)?OWNER:null,POS,50,7).children());
         f.put("Rotation",new ListTag(5,List.of(new FloatTag(angle),new FloatTag(25F))));
+        if("ownedNotLeft".equals(control))f.remove("LeftOwner");
         // The retained state is a genuine native row, not a Java-only flag.
         return new CompoundTag(f);
     }
@@ -114,7 +115,7 @@ public final class StockArrowSupportFallTest {
             var wanted=rows.stream().filter(r->Integer.parseInt(r[0])==floor&&Integer.parseInt(r[1])==angle&&Boolean.parseBoolean(r[2])==cold).toList();
             eq(wanted.size(),21);run(floor,angle,cold,wanted,null);
         }
-        for(String control:List.of("owned","wet","noFloor","online","unlisted"))run(6,0,false,List.of(),control);
+        for(String control:List.of("ownedNotLeft","wet","noFloor","online","unlisted"))run(6,0,false,List.of(),control);
         System.out.println("18 actual ordinary ownerless retained arrow falls, 378 exact native release/air/land/life/rotation/RNG poses, 9 physical cold airborne re-admissions, 18 real impacts/hit pitches and five refusals");
     }
     private static final class Columns implements TicketedStockChunks.Storage{

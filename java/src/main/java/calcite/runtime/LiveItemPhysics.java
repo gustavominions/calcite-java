@@ -627,17 +627,49 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return count;
     }
-    /** Native shouldFall/startFalling and ordinary dry gravity after an
-     * ownerless stone arrow loses its support. Prove the whole short shaft,
+    /** The release lane retains the exact offline projectile UUID and its
+     * saved owner, not a new responsible player. It can accept one ordinary
+     * sensor or the existing complete headless sensor/shrieker structure;
+     * other callers retain their original listener count/authority gates. */
+    private int releasedArrowReceivers(BlockPos hit){
+        int sensors=arrowLandSensors(hit);
+        if(sensors==0)return 0;
+        if(arrowLandPrepare==null)return -1;
+        if(sensors==1)return 1;
+        var center=new Vec3(hit.x()+.5,hit.y()+.5,hit.z()+.5);
+        return slimeEventReceiver!=null&&slimeEventReceiver.test(center)?1:-1;
+    }
+    @Override public java.util.Optional<LiveItemEntities.ArrowLandPost> prepareReleasedArrowLand(calcite.game.BlockRaycast.Hit hit,
+            java.util.UUID source,java.util.UUID owner,long time){
+        if(hit==null||hit.missed()||hit.border()||!headlessFrameAudienceFree()||hit.face()!=calcite.game.FlowingFluid.Direction.UP
+                ||level.block(hit.block()).orElse(-1)!=EMBEDDED_STONE)return java.util.Optional.empty();
+        int listeners=releasedArrowReceivers(hit.block());
+        if(listeners<0)return java.util.Optional.empty();
+        if(listeners==0)return java.util.Optional.of(new LiveItemEntities.ArrowLandPost(null));
+        var candidate=arrowLandPrepare.prepare(hit.block(),source,owner,time);
+        return candidate==null?java.util.Optional.empty():java.util.Optional.of(new LiveItemEntities.ArrowLandPost(candidate));
+    }
+    /** Native shouldFall/startFalling and ordinary dry gravity after a
+     * retained stone arrow loses its support. Prove the whole short shaft,
      * not only the endpoint ray; the existing resident roster gates still
      * own all possible entity hits and notifications. */
+    @Override public boolean releasedArrowAdmission(Vec3 p,Vec3 motion,boolean release){
+        // An airborne native saved root remains nonpresenting until the
+        // complete roster and neighboring listener owner have arrived.
+        // Admission needs the real local shaft but must not require a
+        // future block-ticking/listener cut before this column may load.
+        return releasedArrowStep(p,motion,release,true)!=null;
+    }
     @Override public calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 p,Vec3 motion,boolean release){
+        return releasedArrowStep(p,motion,release,false);
+    }
+    private calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 p,Vec3 motion,boolean release,boolean admission){
         if(!headlessFrameAudienceFree()||ordinaryArrowSound==null||motion.x()!=0||motion.z()!=0
                 ||!Double.isFinite(motion.y())||motion.y()>0||motion.y()<-4
                 ||!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())
                 ||p.y()<minY||p.y()>=maxY-2)return null;
         var col=ChunkPos.containing(p.x(),p.z());
-        if(!level.fullResident(col)||!level.blocksTicking(col))return null;
+        if(!level.fullResident(col)||!admission&&!level.blocksTicking(col))return null;
         int x=floor(p.x()),z=floor(p.z()),by=floor(p.y());
         if(!interior(p.x()-x)||!interior(p.z()-z)||level.block(new BlockPos(x,by,z)).orElse(-1)!=0)return null;
         var shell=new Aabb(p.x()-1.25,p.y()-12,p.z()-1.25,p.x()+1.25,p.y()+1.5,p.z()+1.25);
@@ -662,7 +694,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             }
         }
         var floorPos=new BlockPos(x,floorY,z);
-        if(arrowLandSensors(floorPos)!=0)return null;
+        if(!admission&&releasedArrowReceivers(floorPos)<0)return null;
         var to=new Vec3(p.x(),p.y()+motion.y(),p.z());
         var hit=traceProjectile(p,to);
         if(hit==null||hit.border()||!hit.missed()&&(!hit.block().equals(floorPos)||hit.face()!=calcite.game.FlowingFluid.Direction.UP))return null;

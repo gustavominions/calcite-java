@@ -1,0 +1,40 @@
+/// Local ordinary data-pack biome codec network projection; no server or plugin is started.
+module stock_biome_passive_codec_fixture
+
+import json.tree.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import registry.codec.{Codecs,Refs}
+import registry.codecs.{registry_codec}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+fn emit(codecs: Codecs, codec: usize, registries: Registries, label: String, fields: String) {
+    let json = #"{"has_precipitation":true,"temperature":-0.0,"temperature_modifier":"none","downfall":0.25,#{fields},"carvers":[],"features":[]}"#
+    var refs=Refs.new()
+    let read=codecs.read(codec,parse(json)!,registries,mut refs)
+    if let why=read.error { panic("{label}: {why}") }
+    let value=read.value!
+    var writer=Writer.new()
+    writer.nbt(value)
+    if let why=writer.problem() { panic(why) }
+    println("{label}\t{hex(json.to_bytes())}\t{hex(writer.into_bytes())}")
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let zip=vanilla_jar(args()[0].copy())!
+    let lang=vanilla_language(zip,mut logs)!
+    let resources=vanilla_only(zip)
+    let registries=load_registries(resources,some(lang),mut logs)!
+    var codecs=Codecs.new()
+    let codec=registry_codec(mut codecs,String("worldgen/biome"))!
+    emit(codecs,codec,registries,String("effect-colors"), #""effects":{"water_color":-1,"grass_color":[0.1,0.5,1],"foliage_color":16711936,"dry_foliage_color":[1.5,-0.5,0.125],"grass_color_modifier":"swamp"}"#)
+    emit(codecs,codec,registries,String("rgb-and-argb"), #""effects":{"water_color":0},"attributes":{"visual/fog_color":[0.1,0.5,1],"visual/sky_color":-65536,"visual/sunrise_sunset_color":[0.5,0.25,1,0.75],"visual/cloud_color":-16776961,"visual/night_vision_color":255,"visual/ambient_light_color":[1.5,-0.5,0.1]}"#)
+    emit(codecs,codec,registries,String("visual-ranges"), #""effects":{"water_color":1},"attributes":{"visual/fog_start_distance":-0.0,"visual/fog_end_distance":0,"visual/sky_fog_end_distance":32,"visual/cloud_fog_end_distance":256,"visual/water_fog_start_distance":-9.5,"visual/water_fog_end_distance":16,"visual/cloud_height":-12.5,"visual/moon_angle":720.25,"visual/star_angle":127.5,"visual/star_brightness":1,"visual/sky_light_factor":0.5,"audio/music_volume":-0.0}"#)
+    emit(codecs,codec,registries,String("bool-overrides"), #""effects":{"water_color":2},"attributes":{"visual/has_sky_occluder":false,"visual/star_brightness":{"modifier":"override","argument":0.25},"visual/cloud_color":{"modifier":"override","argument":[0,0.5,1,1]},"visual/sky_color":{"modifier":"override","argument":255}}"#)
+    emit(codecs,codec,registries,String("mixed"), #""effects":{"water_color":[0,0.5,1],"grass_color_modifier":"dark_forest"},"attributes":{"visual/water_fog_color":100,"visual/block_light_tint":[0,0,1],"visual/sky_light_color":-1,"visual/ambient_light_color":-16711936,"visual/has_sky_occluder":true,"visual/fog_start_distance":-0.0}"#)
+}

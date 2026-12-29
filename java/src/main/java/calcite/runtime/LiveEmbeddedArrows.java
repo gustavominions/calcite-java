@@ -92,7 +92,7 @@ final class LiveEmbeddedArrows {
         var state=f.get("inBlockState");
         boolean flying=byteValue(f,"inGround",0);
         boolean stone=stoneState(state);
-        boolean released=flying&&stone&&!f.containsKey("Owner");
+        boolean released=flying&&stone;
         if(flying?state!=null&&!released:state==null||!stone&&f.containsKey("Owner"))return false;
         if(!(f.get("Pos") instanceof ListTag pv)||pv.elementType()!=6||pv.elements().size()!=3||
                 !(f.get("Motion") instanceof ListTag mv)||mv.elementType()!=6||mv.elements().size()!=3||
@@ -108,14 +108,14 @@ final class LiveEmbeddedArrows {
                 pos.y()<world.minY()||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         boolean releaseSeed=seedOwned&&(seeds!=null||stationarySeeds!=null);
         if(released){
-            if(!soleRoot||!releaseSeed||life.value()!=0||Byte.toUnsignedInt(shake.value())>7||world.releasedArrowStep(pos,motion,false)==null)return false;
+            if(!soleRoot||!releaseSeed||life.value()!=0||Byte.toUnsignedInt(shake.value())>7||owner!=null&&!byteValue(f,"LeftOwner",1)||!world.releasedArrowAdmission(pos,motion,false))return false;
         }else if(flying){
             if(!soleRoot||seeds==null||life.value()!=0||shake.value()!=0||!byteValue(f,"LeftOwner",1)||
                     pitch.value()!=ResidentRotation.direction(motion.y(),Math.sqrt(motion.x()*motion.x()+motion.z()*motion.z()))||
                     yaw.value()!=ResidentRotation.direction(motion.x(),motion.z())||
                     world.firstArrowBlockHit(pos,motion,owner==null)==null)return false;
         }else if(motion.x()!=0.||motion.y()!=0.||motion.z()!=0.||!world.embeddedArrowContact(pos,state)
-                &&!(stone&&owner==null&&soleRoot&&releaseSeed&&Byte.toUnsignedInt(shake.value())<=7&&world.releasedArrowStep(pos,motion,true)!=null))return false;
+                &&!(stone&&(owner==null||byteValue(f,"LeftOwner",1))&&soleRoot&&releaseSeed&&Byte.toUnsignedInt(shake.value())<=7&&world.releasedArrowAdmission(pos,motion,true)))return false;
         int entity=ids.getAsInt();if(entity<0||rows.containsKey(uuid))throw new IOException("duplicate arrow identity");
         var seed=seeds!=null?OptionalLong.of(seeds.applyAsLong(entity)):
                 (!flying||released)&&stationarySeeds!=null?stationarySeeds.apply(entity):OptionalLong.empty();
@@ -127,12 +127,13 @@ final class LiveEmbeddedArrows {
     }
     void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long time,
               java.util.function.Predicate<calcite.game.BlockPos> clear,
+              java.util.function.Predicate<calcite.game.BlockPos> releaseClear,
               java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate){
         if(rows.isEmpty())return;
         for(var arrow:turns.snapshot(rows,relisted,Arrow::column,a->ResidentTurns.section(a.pos.y()))){
             if(!ticking.contains(arrow.column()))continue;
             if(arrow.flying){
-                if(arrow.released){tickReleased(arrow,time,clear,impactGate);continue;}
+                if(arrow.released){tickReleased(arrow,time,releaseClear,impactGate);continue;}
                 var hit=world.firstArrowBlockHit(arrow.pos,arrow.motion,arrow.owner==null);
                 if(hit==null||!clear.test(hit.block()))continue;
                 var p=hit.point();double back=(double).05F;
@@ -165,8 +166,8 @@ final class LiveEmbeddedArrows {
                 // Native in-ground branch: shake counts down before
                 // shouldFall; startFalling consumes three draws, resets life,
                 // and returns without drag/gravity until the following tick.
-                if(arrow.owner==null&&arrow.body!=null&&arrow.shake<=7&&stoneState(arrow.original.children().get("inBlockState"))
-                        &&clear.test(at(arrow.pos))&&world.releasedArrowStep(arrow.pos,arrow.motion,true)!=null){
+                if((arrow.owner==null||byteValue(arrow.original.children(),"LeftOwner",1))&&arrow.body!=null&&arrow.shake<=7&&stoneState(arrow.original.children().get("inBlockState"))
+                        &&releaseClear.test(at(arrow.pos))&&world.releasedArrowStep(arrow.pos,arrow.motion,true)!=null){
                     if(arrow.shake>0)arrow.shake--;
                     var v=arrow.motion;arrow.motion=new Vec3(v.x()*(double)(arrow.body.nextFloat()*.2F),
                             v.y()*(double)(arrow.body.nextFloat()*.2F),v.z()*(double)(arrow.body.nextFloat()*.2F));
@@ -206,7 +207,7 @@ final class LiveEmbeddedArrows {
     }
     private void tickReleased(Arrow arrow,long time,java.util.function.Predicate<calcite.game.BlockPos> clear,
                               java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate){
-        if(arrow.owner!=null||arrow.body==null||!clear.test(at(arrow.pos)))return;
+        if(arrow.body==null||arrow.owner!=null&&!byteValue(arrow.original.children(),"LeftOwner",1)||!clear.test(at(arrow.pos)))return;
         var hit=world.releasedArrowStep(arrow.pos,arrow.motion,false);
         if(hit==null)return;
         LiveItemEntities.ArrowLandPost post=null;
@@ -215,11 +216,11 @@ final class LiveEmbeddedArrows {
         Vec3 next=hit.point();
         if(!hit.missed()){
             next=new Vec3(next.x()-Math.signum(v.x())*(double).05F,next.y()-Math.signum(v.y())*(double).05F,next.z()-Math.signum(v.z())*(double).05F);
-            var receipt=world.prepareArrowLand(hit,arrow.uuid,null,time);
-            if(receipt.isEmpty()||receipt.get().needsCommit()||!world.embeddedArrowContact(next,receipt.get().struckState())
+            var receipt=world.prepareReleasedArrowLand(hit,arrow.uuid,arrow.owner,time);
+            if(receipt.isEmpty()||receipt.get().target()!=null||!world.embeddedArrowContact(next,receipt.get().struckState())
                     ||!impactGate.test(new LiveItemEntities.ProjectileImpact(arrow.entity,arrow.uuid,null,hit.block())))return;
             if(!clear.test(hit.block())||!hit.equals(world.releasedArrowStep(arrow.pos,v,false))
-                    ||!world.embeddedArrowContact(next,receipt.get().struckState())||!world.prepareArrowLand(hit,arrow.uuid,null,time).equals(receipt))return;
+                    ||!world.embeddedArrowContact(next,receipt.get().struckState())||!world.prepareReleasedArrowLand(hit,arrow.uuid,arrow.owner,time).equals(receipt))return;
             post=receipt.get();
         }
         if(arrow.shake>0)arrow.shake--;
@@ -229,7 +230,11 @@ final class LiveEmbeddedArrows {
             var f=new LinkedHashMap<>(arrow.original.children());f.put("inBlockState",post.struckState());arrow.original=new CompoundTag(f);
         }else arrow.motion=new Vec3(v.x()*(double).99F,v.y()*(double).99F-.05,v.z()*(double).99F);
         storePose(arrow,post!=null);dirty.add(arrow.column());arrow.trackerTurns++;arrow.updates++;
-        if(post!=null)world.ordinaryArrowHitSound(next,1.2F/(arrow.body.nextFloat()*.2F+.9F));
+        if(post!=null){
+            float pitch=1.2F/(arrow.body.nextFloat()*.2F+.9F);
+            if(post.needsCommit())pendingLand.addLast(new Land(arrow.uuid,next,pitch,post));
+            else world.ordinaryArrowHitSound(next,pitch);
+        }
     }
     boolean pendingLands(){return !pendingLand.isEmpty();}
     void publishLands()throws IOException{
