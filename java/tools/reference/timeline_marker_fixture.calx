@@ -1,0 +1,45 @@
+/// Real native load_registries / check_markers over selected local packs; no server or plugin.
+module timeline_marker_fixture
+import pack.resources.{Pack,Resources,KnownPack}
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    let root=args()[1].copy()
+    var language_logs=List<Entry>()
+    let lang=vanilla_language(jar,mut language_logs)!
+    let cases:List<(String,bool)>=[
+        ("distinct_clock",true),("distinct_marker",true),("winner",true),("stock_other_clock",true),
+        ("same_clock",false),("stock",false),("stock_early",false),("multiple",false),("same_path_namespace",false),
+        ("replacement_conflict",false)
+    ]
+    for (name,valid) in cases{
+        var logs=List<Entry>()
+        let low=Pack.folder("file/lower",["{root}/{name}/lower"],none,[])
+        let high=Pack.folder("file/upper",["{root}/{name}/upper"],none,[])
+        let vanilla=Pack.builtin("vanilla",some(KnownPack {namespace:"minecraft",id:"core",version:"26.4.1"}),0,jar)
+        let resources=Resources.new([jar.copy()],[vanilla,low,high],mut logs)
+        let got=load_registries(resources,some(lang.copy()),mut logs)
+        if valid{
+            let messages=logs.map(|e|e.message.copy()).join("\n")
+            let r=got ?? panic("native positive {name}: {messages}")
+            let timeline=r.synced[r.find("timeline")!].copy()
+            for i in 0..timeline.entries.len(){
+                let id=timeline.entries[i].copy()
+                if id.namespace!="minecraft" {
+                    println("entry\t{name}\t{id.to_string()}\t{hex(timeline.contents[i])}")
+                }
+            }
+            println("result\t{name}\tok\t-")
+        }else{
+            assert(got==none,"native unexpectedly accepts {name}")
+            let error=logs.find(|e|e.message.starts_with("Registry loading errors:")) ?? panic("missing loading diagnostic {name}")
+            assert(error.message.contains("was defined multiple times"),"not a marker conflict {name}: {error.message}")
+            println("result\t{name}\trefused\t{hex(error.message.to_bytes())}")
+        }
+    }
+}

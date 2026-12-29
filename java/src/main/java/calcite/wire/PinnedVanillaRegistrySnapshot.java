@@ -121,6 +121,23 @@ public final class PinnedVanillaRegistrySnapshot {
         }
         return Map.copyOf(out);
     }
+    /** Exact effective timeline compounds in their synchronized numeric order.
+     * Used by the ordinary selected-pack registry validator, not a new clock
+     * evaluator, mutable registry API, or client projection. */
+    public Map<String,NbtCodec.CompoundTag> timelineData()throws IOException{
+        String name="minecraft:timeline";
+        var data=ConfigurationPackets.readRegistry(complete.get(REGISTRY_ORDER.indexOf(name)));
+        if(!data.id().equals(name))throw new ProtocolException("timeline registry differs from bound table");
+        var out=new LinkedHashMap<String,NbtCodec.CompoundTag>();
+        for(var entry:data.entries()){
+            if(!(entry.data() instanceof NbtCodec.CompoundTag compound)||out.put(entry.id(),compound)!=null)
+                throw new ProtocolException("invalid effective timeline compound: "+entry.id());
+        }
+        if(!List.copyOf(out.keySet()).equals(entryNamesById(name)))
+            throw new ProtocolException("effective timeline order differs from bound table");
+        return java.util.Collections.unmodifiableMap(out);
+    }
+
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
     byte[] offerPacket() { return offer.clone(); }
     public byte[] tagPacket() { return tags.clone(); }

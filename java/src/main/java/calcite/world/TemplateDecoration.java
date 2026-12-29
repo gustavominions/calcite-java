@@ -116,7 +116,7 @@ final class TemplateDecoration {
     private boolean place(Template t,FeatureRegion w,WorldgenRandom random,int x,int y,int z,int turn,
                           List<Map<?,?>> processors,int flags,Bounds bounds) {
         if(t.palettes().isEmpty()||t.sizeX()<1||t.sizeY()<1||t.sizeZ()<1)return false;
-        var palette=t.palettes().get(random.nextInt(t.palettes().size()));
+        var palette=t.placementPalette(random.nextInt(t.palettes().size()),facts);
         if(palette.isEmpty()&&!t.entities())return false;
         var processing=new StockStructureProcessors(facts,w);
         var result=new ArrayList<Entry>();

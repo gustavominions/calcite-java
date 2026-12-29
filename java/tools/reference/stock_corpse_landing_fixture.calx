@@ -1,0 +1,72 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_corpse_landing_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_corpse_landing_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{Living,LivingFacts}
+import world.entity_data.{cow_data,mooshroom_data,pig_data,sheep_data,mob_data}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {stone:u32}
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if y==63 {return some(self.stone)}
+        return some(0)
+    }
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    for (kind_name,width,height,eyes) in [("cow",0.9f32,1.4f32,1.3f32),("pig",0.9f32,0.9f32,0.9f32*0.85f32),("sheep",0.9f32,1.3f32,1.235f32),("mooshroom",0.9f32,1.4f32,1.3f32),("zombie",0.6f32,1.95f32,1.74f32)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let stone=block(f,"minecraft:stone")
+        let w=Floor{stone:stone}
+        let data=if kind_name=="cow" {cow_data(0,0)} else if kind_name=="pig" {pig_data(0,0)} else if kind_name=="sheep" {sheep_data()} else if kind_name=="mooshroom" {mooshroom_data()} else {mob_data()}
+        for prior in [0.0,1.0,2.75] {for no_gravity in [false,true] {
+            var l=Living.made(lf,kind,1,2811729812990449635i64,8.5,64.25,8.5,width,height,eyes,data.copy())
+            l.set_health(lf,0.0f32)
+            l.body.vx=0.25;l.body.vy=-0.5;l.body.vz=-0.125
+            l.body.fall=prior;l.body.no_gravity=no_gravity
+            var sounds=List<EntitySound>()
+            for tick in 1..=2 {
+                let old=l.body.y
+                _=l.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                _=l.ai_start_as(true,true)
+                l.ai_rest(lf,f,m,t,w,false,true,mut sounds)
+                let dy=l.body.y-old
+                l.shown.clear(); l.shown_after.clear()
+                l.check_fall_dy(lf,f,m,t,w,dy,mut sounds)
+                let posts=l.take_game_events()
+                if posts.len()!=(if tick==1 {1usize} else {0usize}) {panic("post count")}
+                for (name,at,state,by,asked) in posts {
+                    if name!="minecraft:hit_ground" or at!=(l.body.x,l.body.y,l.body.z) or state!=some(stone) or not by.untargetable or not asked {panic("non-native post")}
+                }
+                if not sounds.is_empty() or not l.shown.is_empty() {panic("fall made a sound or dust")}
+                l.body.first_tick=false
+                println("{kind_name} {bits(prior)} {no_gravity} {tick} {bits(l.body.x)} {bits(l.body.y)} {bits(l.body.z)} {bits(l.body.vx)} {bits(l.body.vy)} {bits(l.body.vz)} {bits(l.body.fall)} {l.body.on_ground} {posts.len()}")
+            }
+        }}
+    }
+}

@@ -90,6 +90,11 @@ final class StockGenerationFarm {
         return 0;
     }
     static Optional<List<Animal>> plan(long seed,StockSpawnSettings settings,ChunkPos at,Map<ChunkPos,FreshStockDecoration.Column> columns){
+        return plan(seed,settings,at,columns,null);
+    }
+    static Optional<List<Animal>> plan(long seed,StockSpawnSettings settings,ChunkPos at,Map<ChunkPos,FreshStockDecoration.Column> columns,
+                                       FreshStockLighting.CenterLight light){
+        if(light!=null&&!light.owns(at,columns))return Optional.empty();
         var center=columns.get(at);if(center==null)return Optional.empty();
         var world=center.terrain().column();
         int top=world.maxYExclusive()-1;
@@ -151,7 +156,15 @@ final class StockGenerationFarm {
                         if(room!=0)continue; // native collision: no yaw or wander
                         int floor=type.equals("minecraft:mooshroom")?MYCELIUM:GRASS;
                         if(REG.blockType(world.block(bx,y-1,bz))!=floor)continue; // native spawn rule: no wander
-                        if(!openSky(world,bx,y,bz))return Optional.empty();
+                        // Native raw_brightness_gt(...,0,8) returns 15 outside the world limit
+                        // and short-circuits on sky. The level lookup itself spends no randomness.
+                        int wx=xo+bx,wz=zo+bz;
+                        if(wx>=-30000000&&wz>=-30000000&&wx<30000000&&wz<30000000){
+                            int sky=light==null?-1:light.level(true,wx,y,wz);
+                            if(sky<0){
+                                if(!openSky(world,bx,y,bz))return Optional.empty();
+                            }else if(sky<=8&&light.level(false,wx,y,wz)<=8)continue;
+                        }
                         float yaw=selection.nextFloat()*360.0f;
                         animals.add(new Animal(type,new Vec3(xo+fx,y,zo+fz),yaw,StockFarmSpawn.draw(type,biome(world,bx,y,bz),group++,region)));
                         success=true;

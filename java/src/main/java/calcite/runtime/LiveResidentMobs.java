@@ -1898,6 +1898,7 @@ final class LiveResidentMobs {
             boolean entryGround=m.ground;
             var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;
             if(collision==null)collision=world.simpleDryFloor(m.pos,m.width(),m.height(),ask,entryGround);
+            boolean flatFloor=collision!=null&&collision.onGround();
             boolean neutralCollision=false;
             if(collision==null&&!entryGround&&knownCarryPeer(m)){
                 collision=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),ask);
@@ -1908,9 +1909,14 @@ final class LiveResidentMobs {
             }
             if(collision==null)return;
             double dy=collision.position().y()-m.pos.y();
-            // Positive-fall landing events/sounds need the full living fallOn
-            // owner even for a dying body. Do not extend that branch here.
-            if(collision.onGround()&&(m.fallDistance!=0||dy<0))return;
+            double fall=m.fallDistance;
+            if(dy<0)fall-=dy;
+            boolean landed=collision.onGround()&&fall>0;
+            // check_fall_dy uses actual clipped displacement, not requested
+            // velocity. On this neutral full floor the unmodified stock adult
+            // has no fall dust, damage or sound up to its safe distance.
+            if(landed&&(!ownReads||entryGround||!flatFloor||fall>3||m.pendingLidMove
+                    ||!from.equals(ChunkPos.containing(collision.position().x(),collision.position().z()))))return;
             float friction=entryGround?1F-(1F-.6F)*1F:1F;
             float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
             double gravity=m.noGravity?0:.08;
@@ -1920,13 +1926,14 @@ final class LiveResidentMobs {
             // Dead Mob.inside_walk passes an empty contact list, but still runs
             // check_fall_dy. Pure dry air, neutral support or these empty-shape
             // sticky cells cannot reset its fall. Accumulate actual displacement.
-            double fall=m.fallDistance;
-            if(dy<0)fall-=dy;
             if(collision.onGround())fall=0;
             boolean accepted=ownReads&&world.available(ChunkPos.containing(collision.position().x(),collision.position().z()))
-                    &&world.acceptNativeResidentReads(collision,m.pos,(float)m.width(),(float)m.height(),ask,corpseDisplacement(m,collision));
+                    &&(landed?world.acceptNativeCorpseLanding(m.uuid,collision,m.pos,(float)m.width(),(float)m.height(),ask):
+                       world.acceptNativeResidentReads(collision,m.pos,(float)m.width(),(float)m.height(),ask,corpseDisplacement(m,collision)));
+            if(landed&&!accepted)return;
             finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(collision.position(),carried,collision.onGround()),fall);
             finishOrdinaryBodyRain(m,accepted);
+            if(landed)world.finishNativeHitGround();
         }finally{if(ownReads)world.discardNativeResidentReads();}
     }
     private static Vec3 corpseDisplacement(Mob m,LiveItemEntities.Move move){

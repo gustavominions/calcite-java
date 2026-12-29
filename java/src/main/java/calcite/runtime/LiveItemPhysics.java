@@ -207,12 +207,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
     private final class OrdinaryStockFluidReads implements calcite.game.FluidCurrents.Blocks{
         final LiveFluidCurrents delegate;final NativeResidentChunkReads.Plan plan;boolean valid=true;
-        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this.delegate=delegate;this.plan=plan;}
+        final boolean allowFlowingWater;
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this(delegate,plan,false);}
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing){this.delegate=delegate;this.plan=plan;allowFlowingWater=flowing;}
         public int state(BlockPos pos){
             var state=level.block(pos);
             if(state.isEmpty()){valid=false;return 0;}
             int value=state.getAsInt();
-            if(value!=0&&value!=SOURCE_WATER&&!inertEscapeCube(value))valid=false;
+            if(value!=0&&value!=SOURCE_WATER&&!(allowFlowingWater&&registry.blockType(value)==WATER_TYPE)&&!inertEscapeCube(value))valid=false;
             plan.load(pos);return value;
         }
         public boolean loaded(int x,int z,int y){
@@ -1165,6 +1167,40 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return heldAirRows(bounds)&&(reads==null||reads.rememberAirSweep(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1));
     }
     private static final int SOURCE_LAVA=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:lava"));
+    /** ExperienceOrb.tick_start asks Body.update_fluids before eye buoyancy. The orb
+     * intentionally never splashes or advances its body RNG when entering water. */
+    @Override public LiveItemEntities.NativeProjectileFluid nativeOrbWater(Vec3 at,Vec3 v,boolean admission){
+        if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
+                ||!(residentFluids instanceof LiveFluidCurrents delegate)
+                ||!Double.isFinite(at.x())||!Double.isFinite(at.y())||!Double.isFinite(at.z())
+                ||!(Math.abs(v.x())<=.25&&Math.abs(v.y())<=.25&&Math.abs(v.z())<=.25))return null;
+        var column=ChunkPos.containing(at.x(),at.z());
+        if(!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
+        // The new owner covers feet in ordinary stock water only. Skip the
+        // shell walk altogether for every dry or non-stock admission.
+        int stateAtFeet=level.block(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()))).orElse(-1);
+        if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE)return null;
+        var body=new Aabb(at.x()-.25,at.y(),at.z()-.25,at.x()+.25,at.y()+.5,at.z()+.25);
+        // 0.25 incoming + 0.014 current or minimum boost, then 0.03 gravity:
+        // this enclosure covers the entire one-tick movement whichever way it goes.
+        var sweep=body.inflate(.30,.30,.30);var shell=sweep.inflate(1,1,1);
+        var border=growthBorder.get();
+        if(!column.equals(ChunkPos.containing(shell.minX(),shell.minZ()))||!column.equals(ChunkPos.containing(shell.maxX(),shell.maxZ()))
+                ||shell.minY()<minY||shell.maxY()>=maxY||border==null||!border.contains(sweep)||border.close(at.x(),at.z(),sweep))return null;
+        try(var proof=new HeldCollisionReads(level)){
+            for(int y=floor(shell.minY());y<=floor(shell.maxY());y++)for(int z=floor(shell.minZ());z<=floor(shell.maxZ());z++)
+                for(int x=floor(shell.minX());x<=floor(shell.maxX());x++){
+                    int state=proof.state(new BlockPos(x,y,z)).orElse(-1);
+                    if(state<0)return null;
+                    if(state==0||registry.blockType(state)==WATER_TYPE)continue;
+                    if(!inertEscapeCube(state)||new Aabb(x,y,z,x+1,y+1,z+1).intersects(sweep))return null;
+                }
+        }
+        var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
+        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)calcite.game.ExperienceOrb.EYES,floor(at.z())));
+        if(!reads.valid||fluid.waterDepth()<=0||fluid.lavaDepth()>0||!admission&&!level.acceptResidentReads(plan))return null;
+        return new LiveItemEntities.NativeProjectileFluid(true,fluid.waterEyes(),fluid.waterCurrent().push(.014,false,v));
+    }
     @Override public boolean nativeOrbLavaShell(Vec3 feet,boolean admission){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)||nativeRainActive.getAsBoolean()
                 ||!Double.isFinite(feet.x())||!Double.isFinite(feet.y())||!Double.isFinite(feet.z()))return false;
@@ -1832,6 +1868,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,false,false)&&level.acceptResidentReads(plan);
     }
     @Override public boolean acceptNativeNeutralMovementEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){
+        return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,step,landed,true);
+    }
+    @Override public boolean acceptNativeCorpseLanding(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted){
+        return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,false,true,false);
+    }
+    private boolean acceptNeutralMovementEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed,boolean alive){
         if(groundPost==null||!headlessFrameAudienceFree()||!move.onGround()||(!step&&!landed))return false;
         var end=move.position();
         if(!noSlimeReceivers(end)&&(slimeEventReceiver==null||!slimeEventReceiver.test(end)))return false;
@@ -1843,11 +1885,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // The existing neutral stock locomotion admits only a neutral full cube;
         // require identical actual standing/effect before its one STEP.
         if(!inertEscapeCube(state)||step&&!effect.equals(standing))return false;
+        if(!alive&&support!=null&&!support.equals(effect))return false;
         var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
-        if(!(captureResidentReads||frozenResidentReads)||plan==null||geometry==null||!readAlive||!readTravel)return false;
+        if(!(captureResidentReads||frozenResidentReads)||plan==null||geometry==null||readAlive!=alive||!readTravel)return false;
         var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
         plan.append(geometry);
-        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,true,height,wanted,actual,step,landed)||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
+        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,alive,height,wanted,actual,step,landed)||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
         discardNativeResidentReads();
         if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,height,"minecraft:step"));
         if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,height));

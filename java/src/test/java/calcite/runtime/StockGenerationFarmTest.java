@@ -106,7 +106,10 @@ public final class StockGenerationFarmTest {
         fields.put("dimensions",new CompoundTag(dims));return new CompoundTag(fields);
     }
     private static void provePhysical(long seed,ChunkPos at,Map<ChunkPos,FreshStockDecoration.Column> decorated,List<StockGenerationFarm.Animal> plan,Path assets)throws Exception{
-        var body=FreshStockLighting.finish(at,decorated,true,TICKS,0);Path root=Files.createTempDirectory("stock-generation-farm-retry");
+        provePhysical(seed,at,plan,assets,FreshStockLighting.finish(at,decorated,true,TICKS,0));
+    }
+    private static void provePhysical(long seed,ChunkPos at,List<StockGenerationFarm.Animal> plan,Path assets,FreshStockLighting.Generated body)throws Exception{
+        Path root=Files.createTempDirectory("stock-generation-farm-retry");
         try{
             SavedWorldStartTest.setUp(root);
             var settingsFile=root.resolve("data/minecraft/world_gen_settings.dat");CompoundTag saved;CompoundTag metadata;
@@ -294,11 +297,57 @@ public final class StockGenerationFarmTest {
         check(String.join("\n",out).equals(NATIVE_PROBABILITY.strip()),"native chance/pack/trait rows differ: "+out);
         System.out.println("five non-default stock scalar probabilities; five exact negative own seed rolls, 24 positive pig/chicken/cow native rows with physical FULL/cold sidecars, four independent corner/body biome rows, second-roll cutoff and two-pack reset, two unknown species refusals; managed gate unchanged");
     }
+    private static final String NATIVE_LIGHT="""
+4|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+4|12|4631389266797133824,4630263366890291200,1108668170,0,false,4557486384172380720,false
+4|12|4631530004285489152,4630544841867001856,1128370468,0,false,4578187035332584588,false
+4|12|4631670741773844480,4630122629401935872,1134480119,0,false,4585935271155528185,false
+7|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+7|12|4631389266797133824,4630263366890291200,1108668170,0,false,4557486384172380720,false
+7|12|4631530004285489152,4630544841867001856,1128370468,0,false,4578187035332584588,false
+7|12|4631670741773844480,4630122629401935872,1134480119,0,false,4585935271155528185,false
+8|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+""";
+    private static void light(StockSpawnSettings settings,Path assets)throws Exception{
+        var at=new ChunkPos(2,2);long seed=12;
+        int leaves=id("oak_leaves"),lamp=id("light");
+        var out=new ArrayList<String>();
+        for(int mode=4;mode<=8;mode++){
+            var cols=columns(seed,at);
+            int roof=mode==4?69:mode==5?70:73;
+            for(var e:cols.entrySet()){
+                var w=e.getValue().terrain().column();
+                for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                    w.setBlock(x,roof,z,leaves);
+                    if(mode==6||mode==7)w.setBlock(x,mode==6?71:70,z,lamp);
+                }
+            }
+            if(mode==8)cols.get(at).terrain().column().setBlock(14,70,1,lamp);
+            var body=FreshStockLighting.finishWithCenterLight(at,cols,true,TICKS,0);
+            var owned=body.centerLight();var w=cols.get(at).terrain().column();
+            for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                int wx=32+x,wz=32+z;
+                check(w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x,z)==64,"roof altered spawn height");
+                check(owned.level(true,wx,64,wz)==(mode==4?9:mode==5?8:5),"sky threshold witness "+mode+"/"+x+","+z);
+                int block=mode==6?8:mode==7?9:mode==8?Math.max(0,9-Math.abs(wx-46)-Math.abs(wz-33)):0;
+                check(owned.level(false,wx,64,wz)==block,"block light witness "+mode+"/"+x+","+z);
+            }
+            check(StockGenerationFarm.plan(seed,settings,at,cols).isEmpty(),"shaded detached fixture has no light owner");
+            check(StockGenerationFarm.plan(seed,settings,at,new LinkedHashMap<>(cols),owned).isEmpty(),"mismatched neighborhood receipt");
+            var plan=StockGenerationFarm.plan(seed,settings,at,cols,owned).orElseThrow();
+            check(plan.size()==(mode==4||mode==7?4:mode==8?1:0),"shade/native retry population "+mode);
+            for(var a:plan)out.add(retryRow(mode,seed,a));
+            provePhysical(seed,at,plan,assets,body.generated());
+        }
+        check(String.join("\n",out).equals(NATIVE_LIGHT.strip()),"native brightness packs/positions/traits differed: "+out);
+        System.out.println("post-light generation: 1280 ground cells, sky 8/9 and block 8/9 plus mixed point-light retries; 9 native rows; five FULL/Anvil cold admissions; mismatched and detached shaded inputs refused");
+    }
     public static void main(String[] args)throws Exception{
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(bundle==null)StandaloneSkip.missing("stock server bundle");
         var settings=StockSpawnSettings.load(Path.of(bundle));
         if(args.length==1&&args[0].equals("probability")){probability(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
+        if(args.length==1&&args[0].equals("light")){light(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("noise")){generatedNoise(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("retries")){retries(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         var output=new ArrayList<String>();var first=new HashSet<UUID>();

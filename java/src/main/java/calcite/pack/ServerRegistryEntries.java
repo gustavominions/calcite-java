@@ -45,7 +45,19 @@ public final class ServerRegistryEntries {
         var references=new ArrayList<>(decoded.references());
         references.addAll(dimensionRefs);
         verifyFrozen(references,bound);
+        // Stock's exact authenticated timeline table is already consistent.
+        // Once selected timelines change it, validate the effective (winning
+        // entries only) final table before returning any bound snapshot.
+        if(entries.containsKey("minecraft:timeline")||!base.pristineVerifiedExport())validateTimelineMarkers(bound);
         return bound;
+    }
+
+    /** The same final validator applies when a nonpristine base is returned without pack changes. */
+    public static void validateTimelineMarkers(PinnedVanillaRegistrySnapshot bound)throws IOException{
+        var timelines=new LinkedHashMap<PackResourceStacks.Id,NbtCodec.Tag>();
+        bound.timelineData().forEach((id,data)->timelines.put(key(id),data));
+        var conflicts=TimelineMarkerValidation.check(timelines);
+        if(!conflicts.isEmpty())throw new IOException(TimelineMarkerValidation.diagnostic(conflicts));
     }
 
     private static void verifyFrozen(List<SavedDimensions.Reference> references,PinnedVanillaRegistrySnapshot bound)throws IOException{

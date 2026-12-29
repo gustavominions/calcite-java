@@ -461,18 +461,8 @@ public final class DirectoryPackProbe {
         var entries=new TreeMap<PackResourceStacks.Id,NbtCodec.Tag>();
         stock.entryData("minecraft:timeline").forEach((id,tag)->entries.put(key(id),tag));
         for(var entry:custom.entrySet())entries.put(entry.getKey(),NbtCodec.readNetwork(entry.getValue()));
-        var seen=new HashSet<List<String>>();
-        for(var entry:entries.entrySet()){
-            if(!(entry.getValue() instanceof NbtCodec.CompoundTag compound)
-                    ||!(compound.children().get("clock") instanceof NbtCodec.StringTag clock)
-                    ||!(compound.children().get("time_markers") instanceof NbtCodec.CompoundTag markers))continue;
-            String duplicate=null;
-            for(var marker:markers.children().keySet())
-                if(!seen.add(List.of(clock.value(),marker)))duplicate=marker;
-            if(duplicate!=null)problems.add(new RegistryProblem(key("timeline"),entry.getKey(),
-                    "java.lang.IllegalStateException: ResourceKey[minecraft:clock_time_marker / "+duplicate
-                            +"] was defined multiple times in "+clock.value()));
-        }
+        for(var conflict:TimelineMarkerValidation.check(entries))
+            problems.add(new RegistryProblem(key("timeline"),conflict.timeline(),conflict.exception()));
     }
 
     private static RegistryTags.Binding bindTags(String group,List<PackResourceStacks.Pack<byte[]>> packs,

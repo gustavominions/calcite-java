@@ -1418,7 +1418,10 @@ public final class SavedWorldStart implements AutoCloseable {
     /** The same registry view must be used for configuration, join and dimension transfers. */
     public synchronized PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
         active();requireOrdinaryRegistry();ordinaryRegistryUsed=true;
-        if(!dataPacks.hasWorldChanges())return base;
+        if(!dataPacks.hasWorldChanges()){
+            if(!base.pristineVerifiedExport())ServerRegistryEntries.validateTimelineMarkers(base);
+            return base;
+        }
         var bound=ServerRegistryEntries.bind(dataPacks,base,dimensionTypes);
         biomeBindings=new ServerBiomeBindings(bound,dataPacks);
         return bound;

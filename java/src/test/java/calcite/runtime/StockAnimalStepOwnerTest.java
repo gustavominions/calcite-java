@@ -14,13 +14,14 @@ import static calcite.runtime.StockSavedSlimeOwnerTest.*;
 
 public final class StockAnimalStepOwnerTest {
     private static final ChunkPos COL=new ChunkPos(0,0);
-    private static final BlockPos LID=new BlockPos(10,64,15),SHRIEKER=new BlockPos(13,64,15);
+    // Shared physical sensor/terrain fixture for short corpse landings.
+    static final BlockPos LID=new BlockPos(10,64,15),SHRIEKER=new BlockPos(13,64,15);
     private static final UUID ID=new UUID(1785,71);
-    private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
-    private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
-    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
-    private static final CompoundTag EMPTY=new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0)));
-    private static int sensor(String phase,int power){
+    static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
+    static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
+    static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    static final CompoundTag EMPTY=new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0)));
+    static int sensor(String phase,int power){
         return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_sensor"),"properties",
                 new CompoundTag(Map.of("sculk_sensor_phase",new StringTag(phase),"power",new StringTag(""+power),"waterlogged",new StringTag("false"))))));
     }
@@ -32,7 +33,7 @@ public final class StockAnimalStepOwnerTest {
         return new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_shrieker"),"x",new IntTag(13),"y",new IntTag(64),
                 "z",new IntTag(15),"listener",EMPTY,"warning_level",new IntTag(3)));
     }
-    private static final class Store implements TicketedStockChunks.Storage{
+    static final class Store implements TicketedStockChunks.Storage{
         final Path dir;final boolean pair;Store(Path dir,boolean pair)throws IOException{this.dir=Files.createDirectories(dir);this.pair=pair;}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var region=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(region,p);}
@@ -73,7 +74,7 @@ public final class StockAnimalStepOwnerTest {
             throw new AssertionError("unrequested generation");
         }
     }
-    private static final class Immediate extends java.util.concurrent.AbstractExecutorService{
+    static final class Immediate extends java.util.concurrent.AbstractExecutorService{
         public void execute(Runnable job){job.run();}public void shutdown(){}
         public List<Runnable> shutdownNow(){return List.of();}public boolean isShutdown(){return false;}
         public boolean isTerminated(){return false;}public boolean awaitTermination(long t,java.util.concurrent.TimeUnit u){return false;}
@@ -81,7 +82,7 @@ public final class StockAnimalStepOwnerTest {
     private static long bits(double d){return Double.doubleToRawLongBits(d);}
     private static List<Long> slots(TicketedStockLevel level){return level.residentReadSlots();}
     private static List<Long> nativeSlots(String row){return Arrays.stream(row.split(" ")).skip(1).map(x->Long.parseLong(x.split(":")[0])).toList();}
-    private static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(LID).orElseThrow().children().get("listener");}
+    static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(LID).orElseThrow().children().get("listener");}
     private static void run(String species,String variant,String stepSound,boolean silent,boolean pair)throws Exception{
         var root=Files.createTempDirectory("stock-animal-steps");
         var age=new AtomicLong();var posts=new ArrayList<String>();var sounds=new ArrayList<ResidentIdleAmbient.Sound>();

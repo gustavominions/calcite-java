@@ -70,8 +70,43 @@ public final class FreshStockLighting {
 
     public static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,
                                    SavedChunkTicks tickCodec,long gameTime) {
+        return finish(center,decorated,tickCodec,gameTime,settle(center,decorated,sky,GeneratedBlockRegistry.stock()));
+    }
+
+    /** Borrow the native post-LIGHT center only on the original-mob path. The
+     * worker drops the loan before publishing. Neither FULL nor its cache keeps
+     * the 3x3 engine or terrain alive for a later ticket. */
+    public record LitGeneration(Generated generated,CenterLight centerLight) {}
+    public static LitGeneration finishWithCenterLight(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,
+                                                      boolean sky,SavedChunkTicks tickCodec,long gameTime){
+        var light=settle(center,decorated,sky,GeneratedBlockRegistry.stock());
+        return new LitGeneration(finish(center,decorated,tickCodec,gameTime,light),new CenterLight(center,decorated,light));
+    }
+    public static final class CenterLight {
+        private final ChunkPos center;
+        private final Map<ChunkPos,FreshStockDecoration.Column> columns;
+        private final SettledLight source;
+        private final int minY,maxY;
+        private CenterLight(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> columns,SettledLight source){
+            this.center=center;this.columns=columns;this.source=source;
+            var world=columns.get(center).terrain().column();minY=world.minY();maxY=world.maxYExclusive();
+        }
+        public boolean owns(ChunkPos at,Map<ChunkPos,FreshStockDecoration.Column> columns){
+            return this.center.equals(at)&&this.columns==columns;
+        }
+        /** The actual visible center level. A flat template without an
+         * exact horizontal-row proof supplies no new light evidence. */
+        public int level(boolean sky,int x,int y,int z){
+            if((x>>4)!=center.x()||(z>>4)!=center.z()||y<minY||y>=maxY)throw new IllegalArgumentException("outside settled fresh center");
+            if(source instanceof EngineLight actual)return actual.engine.lightValue(sky,new BlockPos(x,y,z));
+            var rows=((FlatLight)source).rows;
+            return rows==null?-1:rows.value(sky,y-minY);
+        }
+    }
+
+    private static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,
+                                    SavedChunkTicks tickCodec,long gameTime,SettledLight light){
         var registry=GeneratedBlockRegistry.stock();
-        var light=settle(center,decorated,sky,registry);
         var column=decorated.get(center);
         var projected=new ArrayList<ChunkPacket.BlockEntity>();
         for(var entity:column.blockEntities()) {

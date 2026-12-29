@@ -50,3 +50,23 @@ geometry/species, not treated as successful generation.
 This is the already admitted ordinary stock generation owner, not the
 private managed positive-farm gate or the missing dynamic plugin CREATE,
 slime-spawn or trial-spawner runtime. Those remain separate.
+
+## post-light original mob rule
+
+On the ordinary, enabled fresh-generation path, the center's already settled
+light now feeds Calx's Animal/Mushroom raw-brightness threshold. Sky >8
+succeeds without reading block light; otherwise block light must exceed 8.
+A dark attempt repeats at the same location without consuming yaw, constructor
+or wander randomness. No extra terrain read, light propagation or ticket is
+needed. Detached shaded layouts still supply no proof. This does not admit
+positive managed generation, a new species, an unknown shape or a saved FULL.
+
+Run the fixture with `calcite.runtime.StockGenerationFarmTest light` and
+reproduce its native rows with
+`reproduce-stock-generation-farm-retries.sh <calx-checkout> <compiler> light`.
+Five physical 3×3 grass/leaves/lamp neighborhoods pin both light levels at all
+256 candidate cells and publish/reopen their FULL and entity sidecars. They
+cover sky 9/8, block 8/9, and a single point lamp where only the first sheep
+succeeds. The nine successful placement/yaw/trait rows come from the original
+pinned Calx choice/attempt loop and raw-brightness predicate using the
+controlled light fields, not a claim that a second full native server ran.

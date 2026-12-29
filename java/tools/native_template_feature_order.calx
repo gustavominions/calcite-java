@@ -1,0 +1,102 @@
+/// Native stock template load order and seeded feature/fossil placement. Reads
+/// the usual oracle/jars/server-26.4.1.jar. Output: little-endian u32 words.
+module native_template_feature_order
+
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar, vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.io.{write, flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region, RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Fossil, Processor, TemplateEntry, TemplateFeature, Templates, place_fossil, place_template_feature}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>, v: u32) {
+    for i in 0..4u32 { out.push(u8.wrap(v >> (i * 8))) }
+}
+
+fn blank(f: Facts) -> Region {
+    var chunks = List<RegionChunk>()
+    var biomes = List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked = List<List<u16>>()
+        for _ in 0..4 { marked.push(List<u16>()) }
+        let filled = Filled { min_y: 0, height: 64, states: [u16.wrap(f.ids.air_state); 16384],
+            ocean_floor: [0; 256], world_surface: [0; 256], marked: marked }
+        chunks.push(RegionChunk.live(f, filled))
+        biomes.push(Shared([0; 256]))
+    }
+    let zoom = Zoom { chunk_x: 0, chunk_z: 0, min_y: 0, height: 64, seed: 1, chunks: biomes }
+    return Region.around(0, 0, chunks, zoom, 1, 63, AnyRandom.of(true, 99999i64))
+}
+
+pub fn main() {
+    var logs = List<Entry>()
+    let resources = vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg = load_registries(resources, none, mut logs)!
+    let blocks = reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids = reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    let data = Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let e = Env { facts: f.copy(), ctx: GenContext { min_y: 0, depth: 64, sea: 63 }, sky_light: true, gen_depth: 64 }
+    var ts = Templates.new()
+    var ids = List<usize>()
+    var out = List<u8>()
+    for name in ["desert_well/well", "desert_well/suspicious_sand", "spring/sulfur_spring_small_1", "fossil/skull_1", "fossil/skull_1_coal"] {
+        let id = ts.get_or_create(data, f, "minecraft:{name}")!
+        ids.push(id)
+        if ts.list[id].value.palettes.is_empty() { panic("missing stock palette") }
+        for p in ts.list[id].value.palettes {
+            word(mut out, u32.wrap(p.len()))
+            for b in p {
+                word(mut out,u32.wrap(b.x))
+                word(mut out,u32.wrap(b.y))
+                word(mut out,u32.wrap(b.z))
+                word(mut out,b.state)
+                word(mut out,if b.data != 0 { 1u32 } else { 0u32 })
+            }
+        }
+    }
+    for kind in 0..4 {
+        for seed in [3i64,19i64] {
+            var region = blank(f)
+            var rng = WorldgenRandom.new(XoroshiroRandom.new(seed))
+            let rot = Processor.Rot { blocks: none, integrity: 0.625f32 }
+            let placed = if kind < 3 {
+                let def = TemplateFeature { entries: [TemplateEntry {template: ids[usize.wrap(kind)], rotations: [0,1,2,3]}],
+                    weights: [1], total: 1, processors: [rot] }
+                place_template_feature(e, mut region, ts, mut rng, def, 8, 16, 8)!
+            } else {
+                let def = Fossil { fossils: [ids[3]], overlays: [ids[4]], fossil_processors: [rot.copy()],
+                    overlay_processors: [rot], max_empty_corners: 8 }
+                place_fossil(e, mut region, ts, mut rng, def, 8, 16, 8)!
+            }
+            word(mut out, if placed { 1u32 } else { 0u32 })
+            word(mut out,u32.wrap(rng.next_int()))
+            for y in 0..64 {
+                for z in -16..32 {
+                    for x in -16..32 {
+                        let s = region.state(f,x,y,z)!
+                        if s != f.ids.air_state {
+                            word(mut out,u32.wrap(x))
+                            word(mut out,u32.wrap(y))
+                            word(mut out,u32.wrap(z))
+                            word(mut out,s)
+                        }
+                    }
+                }
+            }
+            word(mut out,0x80000000u32)
+        }
+    }
+    write(out)
+    flush()
+}

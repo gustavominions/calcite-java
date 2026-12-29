@@ -41,6 +41,8 @@ final class LiveExperienceOrbs {
         double pendingLidDy;
         boolean savedEscapeSeed,savedEscapeRetired,lavaOwner,lavaTurn,lavaObserved;
         int lavaFire;
+        boolean waterOwner,waterObserved;
+        LiveItemEntities.NativeProjectileFluid waterTurn;
         void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
         double fallDistance;
         Resident(ExperienceOrb orb,CompoundTag original,float pitch){
@@ -58,6 +60,7 @@ final class LiveExperienceOrbs {
             fields.put("Rotation",new ResidentRotation(orb.spin(),pitch).save());
             fields.put("OnGround",new ByteTag((byte)(orb.onGround()?1:0)));
             fields.put("fall_distance",new DoubleTag(fallDistance));
+            if(waterObserved)fields.put("Fire",new ShortTag((short)0));
             if(lavaObserved)fields.put("Fire",new ShortTag((short)lavaFire));
             return new CompoundTag(fields);
         }
@@ -184,8 +187,10 @@ final class LiveExperienceOrbs {
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         var resident=new Resident(orb,tag,rotation.pitch());
         resident.lavaOwner=lavaCandidate&&seed.isPresent();
-        resident.nativePushCandidate=canonical&&!resident.lavaOwner;
-        resident.savedEscapeSeed=!resident.lavaOwner&&seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
+        resident.waterOwner=canonical&&savedBodySeeds!=null&&seed.isPresent()&&!resident.lavaOwner&&!orb.onGround()
+                &&terrain.nativeOrbWater(p,v,true)!=null;
+        resident.nativePushCandidate=canonical&&!resident.lavaOwner&&!resident.waterOwner;
+        resident.savedEscapeSeed=!resident.waterOwner&&!resident.lavaOwner&&seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
         admit(resident);return true;
     }
     static boolean nativeRejectedPosition(Tag pos){
@@ -340,6 +345,7 @@ final class LiveExperienceOrbs {
             public List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){return physics.blocks(area);}
             public int minimumY(){return physics.minimumY();}
             public boolean underwaterEyes(ExperienceOrb o){
+                var water=orbs.get(o.uuid()).waterTurn;if(water!=null)return water.waterEyes();
                 boolean wet=physics.underwaterEyes(o);if(wet){var r=orbs.get(o.uuid());if(r!=null)r.nativePushCandidate=false;}return wet;
             }
             public boolean inLavaBlock(ExperienceOrb o){
@@ -376,6 +382,12 @@ final class LiveExperienceOrbs {
                     var pitch=o.nativeLavaHurt(silent);
                     if(pitch.isPresent())lavaBurnSound.accept(new ResidentIdleAmbient.Sound(LAVA_BURN,o.position(),pitch.get()));
                 }
+                if(resident.waterTurn!=null){
+                    // The proof covers only a free sweep; Body.land's water multiplier
+                    // clears even this turn's downward displacement. No splash, fire or hit.
+                    if(o.onGround()||resident.pendingLidMove)throw new IllegalStateException("changed orb water sweep");
+                    resident.fallDistance=0;resident.waterObserved=true;return;
+                }
                 // Own turn consumes any prior lid recording; piston never adds one.
                 settleFall(resident,old,requested,true);
             }
@@ -383,6 +395,15 @@ final class LiveExperienceOrbs {
         };
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
+            r.waterTurn=null;
+            if(r.waterOwner){
+                if(players.isEmpty()&&o.following()==null&&!o.onGround()&&!r.pendingLidMove&&savedEscapeOwnerGate.test(o)&&isolatedSavedEscape(o))
+                    r.waterTurn=terrain.nativeOrbWater(o.position(),o.velocity(),false);
+                // Losing the proof retires only this supplemental owner, never
+                // the already-admitted ordinary orb, its merge, or player tracking.
+                if(r.waterTurn==null)r.waterOwner=false;
+                else{r.fallDistance=0;o.setVelocity(r.waterTurn.velocity());}
+            }
             r.lavaTurn=false;
             if(r.lavaOwner){
                 // No general lava, air/fire or peer transition is inferred

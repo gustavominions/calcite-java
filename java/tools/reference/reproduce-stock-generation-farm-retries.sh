@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: bash reproduce-stock-generation-farm-retries.sh <native checkout> <calx compiler>
+# usage: bash reproduce-stock-generation-farm-retries.sh <native checkout> <calx compiler> [light]
 set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2")
 revision=0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0
@@ -10,7 +10,7 @@ for path in random/source random/legacy random/worldgen random/xoroshiro java/te
 done
 git -C "$repo" show "$revision:src/world/natural.calx" > "$work/natural.calx"
 git -C "$repo" show "$revision:src/world/mob.calx" > "$work/mob.calx"
-python3 - "$work" <<'PY'
+python3 - "$work" "${3:-retries}" <<'PY'
 import sys,re
 from pathlib import Path
 p=Path(sys.argv[1]);s=(p/'natural.calx').read_text();m=(p/'mob.calx').read_text()
@@ -81,6 +81,32 @@ pub fn main(){
     fixture(3,12,2,2)
 }
 '''
+if sys.argv[2]=='light':
+    # Reuse the pinned, unmodified choice/wander/success loop. Feed the
+    # native raw_brightness_gt the actual sky/block values of the Java
+    # roof/point-lamp witnesses (independently checked at every ground cell).
+    raw=helper('raw_brightness_gt',s).replace('<L: SpawnLevel>(level: L,','(level: Field,')
+    field='''pub struct Field { mode:i32 }
+impl Field {
+    fn light(self, sky:bool, x:i32, y:i32, z:i32) -> i32 {
+        assert(y==64)
+        if sky { return if self.mode==4 {9} else if self.mode==5 {8} else {5} }
+        if self.mode==6 {return 8}
+        if self.mode==7 {return 9}
+        if self.mode==8 {return (9-(x-46).abs()-(z-33).abs()).max(0)}
+        return 0
+    }
+}
+'''
+    source=source.replace('fn fixture(',field+raw+'\nfn fixture(')
+    source=source.replace('if mode==1 and bx==xo+12 and bz==zo+4 {',
+                          'if not raw_brightness_gt(Field{mode:mode},bx,y,bz,0,8) {')
+    source=source[:source.index('pub fn main(){')]+'''pub fn main(){
+        for mode in 4..9 {fixture(mode,12,2,2)}
+    }
+'''
+elif sys.argv[2]!='retries':
+    raise ValueError('unknown stock farm fixture')
 (p/'src/stock_generation_farm_retries_fixture.calx').write_text(source)
 PY
 cd "$work"
