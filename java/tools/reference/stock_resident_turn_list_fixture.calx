@@ -1,0 +1,96 @@
+module test.stock_resident_turn_list_fixture
+
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.entities.{Entities}
+import world.item_entity.{ItemEntity}
+import world.movement.{MovementStates}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+fn full(name:String)->Identifier{
+    if let c=name.find(":"){return Identifier{namespace:name[..c],path:name[c+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:str)->Registry{
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+fn facts()->Facts{
+    return match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)){
+        ok(f)=>f,err(e)=>panic("facts: {e}"),
+    }
+}
+struct Air{}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self;_=x+y+z;return some(0u32)
+    }
+}
+fn col(index:i32)->ChunkPos{
+    return match index{
+        0=>ChunkPos{x:-1,z:0},
+        1=>ChunkPos{x:0,z:0},
+        2=>ChunkPos{x:0,z:1},
+        _=>ChunkPos{x:1,z:0},
+    }
+}
+fn add(es:mut Entities,id:i32,c:i32,y:f64){
+    let p=col(c)
+    var item=JavaHashMap<String,Tag>()
+    item.insert(String("id"),Tag.Str(String("minecraft:stone")))
+    item.insert(String("count"),Tag.Int(64))
+    es.add(ItemEntity.moving(id,i64(id),f64(p.x*16)+0.5,y,f64(p.z*16)+0.5,Tag.Compound(item),0.0,0.0,0.0))
+}
+fn relist(es:mut Entities,index:i32,seq:mut u64){
+    for id in es.in_chunk(col(index)){
+        seq+=1u64
+        es.tick_again(id,seq)
+    }
+}
+fn move(es:mut Entities,id:i32,c:i32,y:f64,f:Facts,m:MovementStates){
+    let p=col(c)
+    _=es.command_take(id,f64(p.x*16)+0.5,y,f64(p.z*16)+0.5,0,0.0f32,0.0f32,none,f,m,Air{}) ?? panic("native move")
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f)
+    for stage in 0..6{
+        var es=Entities.new();var seq=100u64
+        for id in 1..=12{
+            let y=if id%3==0{-8.0}else if id%3==1{20.0}else{35.0}
+            add(mut es,id,(id-1)%4,y)
+        }
+        if stage>=1{relist(mut es,0,mut seq);relist(mut es,2,mut seq)}
+        if stage>=2{
+            es.remove(2);es.remove(6)
+            add(mut es,13,0,20.0);add(mut es,14,1,-8.0)
+        }
+        if stage>=3{
+            move(mut es,1,0,17.0,f,m)
+            move(mut es,12,2,17.0,f,m)
+            relist(mut es,0,mut seq)
+        }
+        if stage>=4{relist(mut es,1,mut seq);relist(mut es,0,mut seq);relist(mut es,1,mut seq)}
+        if stage>=5{
+            for id in 1..=14{if id!=3 and id!=7 and id!=11{es.remove(id)}}
+            relist(mut es,3,mut seq)
+        }
+        es.begin_tick()
+        print("{stage}")
+        // Destructively read this independent fixture's real native schedule.
+        // Removing each returned entity advances to the next live tick slot;
+        // no synthetic sort reconstructs the expected order.
+        while let id=es.next_up(u64.MAX){
+            print(" {id}")
+            es.remove(id)
+        }
+        println("")
+        es.end_tick()
+    }
+}

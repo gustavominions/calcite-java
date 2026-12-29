@@ -258,8 +258,9 @@ final class LiveResidentMobs {
         // or any of the existing unproved legacy body random consumers.
         WorldgenRandom.Legacy savedAmbientRandom;
         StockFloatGoal.State floatGoal;
+        StockDryStroll.State dryStroll;
         void retireSavedAmbient(){
-            floatGoal=null;
+            floatGoal=null;dryStroll=null;
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -544,6 +545,7 @@ final class LiveResidentMobs {
         var mob=mobs.get(uuid);if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
         if(mob!=null&&mob.freezeRandom!=null)return Optional.of(mob.freezeRandom.snapshot());
+        if(mob!=null&&mob.dryStroll!=null)return Optional.of(mob.dryStroll.random());
         if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
@@ -1005,6 +1007,11 @@ final class LiveResidentMobs {
         }else if(savedAmbientSeeds!=null&&canonicalSavedFloat(mob)&&world.residentInWater(mob.box())){
             var seed=savedAmbientSeeds.apply(id);
             if(seed.isPresent())mob.floatGoal=new StockFloatGoal.State(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state(),false,0);
+        }else if(savedAmbientSeeds!=null&&canonicalSavedFloat(mob)&&mob.noGravity&&mob.frozenTicks==0
+                &&Math.abs(mob.velocity.y())<=.025&&!world.residentInLava(mob.box())
+                &&world.headlessFrameAudienceFree()&&world.simpleDryAir(mob.pos,mob.width(),mob.height(),new Vec3(0,0,0))!=null){
+            var seed=savedAmbientSeeds.apply(id);
+            if(seed.isPresent())mob.dryStroll=new StockDryStroll.State(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state(),0,null,false,null);
         }
         add(mob);return true;
     }
@@ -1452,6 +1459,12 @@ final class LiveResidentMobs {
             // The complete owned native zero-input float turn is a
             // separate route. No approximate wandering/float random is
             // consumed if its actual held physical candidate succeeds.
+            if(m.dryStroll!=null){
+                if(tickNativeDryStroll(m,owner)){
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.dryStroll=null;
+            }
             if(m.floatGoal!=null){
                 if(tickNativeFloatGoal(m,owner)){
                     tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);
@@ -1889,6 +1902,29 @@ final class LiveResidentMobs {
             world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
             return true;
         }finally{world.discardNativeResidentReads();}
+    }
+    private boolean tickNativeDryStroll(Mob m,LiveItemEntities owner){
+        if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||ambientSounds==null||m.ground||m.noAi()||!m.noGravity||m.health!=m.type.health()||m.fireTicks!=0||m.air!=300
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
+                ||!m.path.isEmpty()||m.target!=null||m.mate!=null||m.nativeBodyRandom||m.yaw!=0||!Float.isFinite(m.pitch)
+                ||m.look==null||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column()))return false;
+        var snapped=new Vec3(snapSmall(m.velocity.x())+0.0,snapSmall(m.velocity.y())+0.0,snapSmall(m.velocity.z())+0.0);
+        if(snapped.x()!=0||snapped.z()!=0||!isolatedDryCarry(m,snapped)||!owner.simpleCarryResidents(m.box(),snapped))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+        if(voice==null)return false;
+        var turn=world.nativeDryStroll(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),snapped,m.fallDistance,
+                search->StockDryStroll.step(m.dryStroll,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),search));
+        if(turn==null)return false;
+        if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
+        m.noAction++;
+        var look=turn.goal().next().look();
+        if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+        m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);
+        m.look.body(m.pos,turn.move().position(),m.yaw);
+        relocate(m,turn.move().position());m.velocity=turn.velocity();m.ground=false;m.fallDistance=turn.fall();
+        m.dryStroll=turn.goal().next();
+        finishOrdinaryBodyRain(m,true);return true;
     }
     private boolean tickNativeFloatGoal(Mob m,LiveItemEntities owner){
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()

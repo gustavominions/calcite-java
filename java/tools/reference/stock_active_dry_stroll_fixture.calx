@@ -1,0 +1,242 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_active_dry_stroll_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_active_dry_stroll_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.navigation.{NavLevel,SentBlock}
+import world.paths.{PathTypeCache}
+import world.goals.{Goal}
+import world.attributes.{Wearing}
+import world.entities.{StackSizes}
+import world.inside.{Rain,Gateways,GatewayExit}
+import world.loot.{LootParams}
+import world.experience_orb.{Follower}
+import random.source.{RandomSource}
+import random.xoroshiro.{mix_stafford13}
+import nbt.tag.{Tag}
+import world.living.{LivingFacts,Warding}
+import world.mob.{Mob,COW,PIG,MOOSHROOM,MobLight,WakeCtx}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+
+struct Floor {grass:u32,reads:ChunkReads}
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        return some(if y==63{self.grass}else{0})
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+}
+impl Rain for Floor {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Floor {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Floor {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return true
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Floor {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Floor {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct NoItems {}
+
+impl StackSizes for NoItems {
+    fn stack_most(self, stack: Tag) -> i32 {
+        return if stack == Tag.End { 0 } else { 64 }
+    }
+}
+
+impl Wearing for NoItems {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+fn bits(v:f64)->u64{return v.to_bits()}
+pub fn main(){
+    let f=match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)){ok(v)=>v,err(e)=>panic(e)}
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let mf=MobFacts.vanilla(4,[1],[2]);let names=builtin_entries(7)
+    for (name,species) in [("cow",COW),("pig",PIG),("mooshroom",MOOSHROOM)]{
+        var kind=0u32
+        for i in 0..names.len(){if names[i]==name{kind=u32.wrap(i);break}}
+        for base in [13i64,155i64,312i64,372i64,5i64,19i64,29i64,31i64,37i64,41i64,43i64,47i64]{
+            var y=68.5
+            var vy=0.0
+            var w=Floor{grass:block(f,"minecraft:grass_block"),reads:ChunkReads.new()}
+            for segment in 0..2{
+                var mob=Mob.made(lf,mf,species,kind,1,mix_stafford13(base^1i64),8.5,y,8.5)
+                mob.living.body.y_rot=0.0f32;mob.living.body.x_rot=0.0f32
+                mob.living.y_head_rot=0.0f32;mob.living.y_body_rot=0.0f32
+                mob.living.body.no_gravity=true;mob.living.body.vy=vy
+                var rows=false
+                var wake=WakeCtx<Floor,bool>{cache:PathTypeCache(),destroy_on_leave:false,leave_bed:none}
+                let count=if segment==0{100}else{8}
+                for tick in 1..=count{
+                    w.reads.clear();w.reads.taken()
+                    var sounds=List<EntitySound>()
+                    _=mob.living.entity_tick_portal(lf)
+                    _=mob.living.entity_tick_on(f,t,w,false,mut sounds)
+                    mob.living.entity_tick_end()
+                    _=mob.living.breathe(f,t,w,lf,false,true,sounds.len())
+                    mob.living.living_tick_end(sounds.len(),List<Follower>())
+                    let due=mob.living.body.random.next_int_below(1000)<mob.ambient_sound_time
+                    mob.ambient_sound_time+=1
+                    if due{mob.ambient_sound_time=-mob.ambient_interval;mob.play_ambient(mut sounds)}
+                    let entered=mob.tick_thinking_on(lf,f,m,mut w,NoItems{},[],-64,mut sounds,mut rows,mut wake)
+                    _=mob.tick_rest(entered,lf,f,m,t,mut w,NoItems{},[],-64,false,mut sounds,mut rows,mut wake)
+                    if not mob.live_navigation().is_done(){panic("unexpected path")}
+                    var strolling=false;var xt=0.0;var yt=0.0;var zt=0.0
+                    var looking=false;var lx=0.0;var lz=0.0;var time=-999
+                    for (_,running,entry) in mob.live_goals().debug_entries(){
+                        let e=entry else continue
+                        match e{
+                            Goal.Stroll(g)=>{strolling=running;xt=g.wanted_x;yt=g.wanted_y;zt=g.wanted_z},
+                            Goal.LookAround(g)=>{if running{looking=true;lx=g.rel_x;lz=g.rel_z;time=g.look_time}},
+                            _=>{},
+                        }
+                    }
+                    let events=mob.living.take_game_events()
+                    if not events.is_empty(){panic("unexpected emission")}
+                    y=mob.living.body.y;vy=mob.living.body.vy
+                    print("{name} {base} {segment} {tick} {strolling} {bits(xt)} {bits(yt)} {bits(zt)} {looking} {bits(lx)} {bits(lz)} {time} {mob.living.y_head_rot.to_bits()} {mob.living.y_body_rot.to_bits()} {mob.living.body.x_rot.to_bits()} {bits(y)} {bits(vy)} {mob.no_action_time} {mob.living.body.random.raw_seed()} {sounds.len()}")
+                    for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+                    print(" |")
+                    for i in 0usize..4{if let (packed,_)=w.reads.slot(i){print(" {packed}")}}
+                    println("")
+                    mob.living.shown.clear();mob.living.shown_after.clear()
+                }
+            }
+        }
+    }
+}

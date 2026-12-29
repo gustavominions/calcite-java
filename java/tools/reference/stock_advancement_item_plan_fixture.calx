@@ -1,0 +1,53 @@
+/// Actual native ItemPredicate codec + advancement's item_holds on stock criteria.
+module stock_advancement_item_plan_fixture
+import json.tree.{parse}
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.codec.{Codecs,Refs}
+import registry.predicates.{item}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.loot.{Loot,item_holds}
+import std.env.{args}
+import std.fs.{read}
+import std.hash.{sha256}
+import std.bytes.{hex}
+pub fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs)!
+    let loot=Loot.new(Shared(regs.copy()))
+    var codecs=Codecs.new()
+    let codec=item(mut codecs)
+    let text=String.from_utf8(read(a[1].copy())!)!
+    var rows=0
+    var checks=0
+    var result=String()
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("\t")
+        assert(row.len()==2,"predicate fixture")
+        var refs=Refs.new()
+        let decoded=codecs.read(codec,parse(row[1].copy())!,regs,mut refs)
+        if let why=decoded.error{panic("{row[0]}: {why}")}
+        let predicate=decoded.value!
+        var bits=String()
+        for name in ["oak_log","birch_log","spruce_log","diamond","emerald","coal","iron_ingot","gold_ingot","redstone","stone","dirt",
+                     "copper_ingot","bread","cooked_beef","honey_bottle","water_bucket","leather_boots","netherite_boots","spyglass","brush",
+                     "mace","poppy","wheat","oak_planks"]{
+            for count in [1,2,16,64]{
+                var fields=JavaHashMap<String,Tag>()
+                fields.insert("id",Tag.Str("minecraft:{name}"))
+                fields.insert("count",Tag.Int(count))
+                var missing=List<String>()
+                let yes=item_holds(loot,predicate,some(Tag.Compound(fields)),mut missing)
+                assert(missing.is_empty(),"{row[0]}: unexpected missing native predicate")
+                bits.push_str(if yes{"1"}else{"0"})
+                checks+=1
+            }
+        }
+        result.push_str("{row[0]}\t{bits}\n")
+        rows+=1
+    }
+    println("{rows}\t{checks}\t{hex(sha256(result.to_bytes()))}")
+}

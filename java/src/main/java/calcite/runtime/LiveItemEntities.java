@@ -156,6 +156,7 @@ public final class LiveItemEntities {
     public record NativeLivingHoney(Move move,Vec3 velocity,double fall,boolean slid){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
+    record NativeDryStroll(Move move,Vec3 velocity,double fall,StockDryStroll.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
     public record DryInside(Move move,LivingFall contact){}
@@ -329,6 +330,8 @@ public final class LiveItemEntities {
                 boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){return null;}
         /** Immobile/dead body: source-water current before native snap; no
          * FloatGoal, oxygen or living inside-effect owner is introduced. */
+        default NativeDryStroll nativeDryStroll(Vec3 feet,float width,float height,float eyes,Vec3 snapped,double fall,
+                java.util.function.Function<StockDryStroll.Search,StockDryStroll.Turn> selector){return null;}
         default NativeLivingWater nativeCorpseWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         default NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,

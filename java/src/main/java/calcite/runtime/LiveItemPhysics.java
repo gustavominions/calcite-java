@@ -312,6 +312,66 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var water=nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated,goals,selected);
         return water==null?null:new LiveItemEntities.NativeFloatTravel(water,selected[0]);
     }
+    /** Exact active dry selector with the native path refusal, not a
+     * pretend stroll that moved through an unproved path. Every candidate
+     * can observe only held air or neutral full grass under a safe interior
+     * cell. The native grass score is exactly 10, first highest wins. */
+    @Override public LiveItemEntities.NativeDryStroll nativeDryStroll(Vec3 feet,float width,float height,float eyes,
+            Vec3 snapped,double fall,java.util.function.Function<StockDryStroll.Search,StockDryStroll.Turn> selector){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||snapped.x()!=0||snapped.z()!=0
+                ||!Double.isFinite(fall)||fall<0)return null;
+        beginNativeResidentReads(feet,width,height,eyes,true,false,true);
+        try{
+            if(!captureResidentReads)return null;
+            var turn=selector.apply(this::searchDryStroll);
+            if(turn==null)return null;
+            var move=simpleDryAir(feet,width,height,snapped);
+            if(move==null||move.onGround())return null;
+            var actual=new Vec3(move.position().x()-feet.x(),move.position().y()-feet.y(),move.position().z()-feet.z());
+            if(!acceptNativeResidentReads(move,feet,width,height,snapped,actual))return null;
+            var velocity=new Vec3(0,snapped.y()*(double)(1F-(1F-.98F)*1F),0);
+            return new LiveItemEntities.NativeDryStroll(move,velocity,actual.y()<0?fall-actual.y():fall,turn);
+        }finally{discardNativeResidentReads();}
+    }
+    private static final int STROLL_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
+    private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land){
+        if(attempts.size()!=10||baseResidentReads==null)return null;
+        var choices=new ArrayList<BlockPos>();
+        try(var reads=new HeldCollisionReads(level)){
+            for(var p:attempts){
+                if(p.y()<=minY||p.y()>=maxY-1)return null;
+                var below=p.offset(0,-1,0);var state=reads.state(below);
+                if(state.isEmpty())return null;
+                baseResidentReads.load(below);
+                int s=state.getAsInt();
+                // stable_within's solid-render test precedes path type,
+                // and an air support rejects before any other block read.
+                if(climbExitAir(s))continue;
+                if(s!=STROLL_GRASS||!ResidentSpawnPosition.fullCollision(s))return null;
+                // The three-by-three native PathTypeStatic neighborhood
+                // is all one FULL column here, so cache hit/miss changes no
+                // source chunk keys. Any seam malus probe stays unproved.
+                if((p.x()&15)==0||(p.x()&15)==15||(p.z()&15)==0||(p.z()&15)==15)return null;
+                for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++){
+                    int sample=reads.state(p.offset(dx,dy,dz)).orElse(-1);
+                    if(dy==-1?sample!=STROLL_GRASS:!climbExitAir(sample))return null;
+                }
+                // Both LandRandomPos (no solid rise, no water) and
+                // DefaultRandomPos now have native WALKABLE, malus zero.
+                choices.add(p);
+            }
+        }
+        // best_place visits all accepted trials, including ties, after
+        // their generation. It reads grass below each in its own order.
+        for(var p:choices)baseResidentReads.load(p.offset(0,-1,0));
+        if(choices.isEmpty())return new StockDryStroll.Selection(true,null);
+        var target=choices.getFirst();
+        // GroundPathNavigation.createPath asks now_at and normalizes the
+        // grass surface, then create_paths rejects this airborne, nonriding
+        // dry walker before any path search or random draw.
+        baseResidentReads.peek(target);baseResidentReads.load(target);
+        return new StockDryStroll.Selection(true,target);
+    }
     @Override public LiveItemEntities.NativeLivingWater nativeCorpseWaterTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){
         return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,true,noAi,movedDistance,isolated,null,null);

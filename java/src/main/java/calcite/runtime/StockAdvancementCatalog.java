@@ -3,7 +3,6 @@ package calcite.runtime;
 import calcite.world.VerifiedVanillaBundle;
 import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
-import calcite.wire.ConfigurationPackets;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.world.StockItemData;
 import java.io.IOException;
@@ -28,6 +27,7 @@ public final class StockAdvancementCatalog {
     }
     private final Map<String,Definition> definitions;
     private final Map<String,Set<String>> itemTags;
+    private final Map<Object,ItemPlanSlot> itemPlans;
     record Listener(Definition definition,Criterion criterion) {}
     private final Map<String,List<Listener>> triggers;
     private final Map<String,List<Listener>> insertion;
@@ -69,6 +69,7 @@ public final class StockAdvancementCatalog {
         }
         unlocks.replaceAll((k,v)->List.copyOf(v));recipes=Map.copyOf(unlocks);
         locationPlan=new PlayerAdvancementLedger.LocationPlan(insertion.getOrDefault("minecraft:location",List.of()));
+        itemPlans=verifiedBundle?ownedItemPlans(source):Map.of();
     }
     private static List<Listener> bucketOrder(List<Listener> source){
         var ordered=new ArrayList<>(source);
@@ -128,7 +129,8 @@ public final class StockAdvancementCatalog {
                 var cs=new ArrayList<Criterion>();
                 criteria.forEach((name,raw)->{
                     if(raw instanceof Map<?,?> c && c.get("trigger") instanceof String trigger)
-                        cs.add(new Criterion((String)name,trigger,c.get("conditions") instanceof Map<?,?> m?m:Map.of()));
+                        cs.add(new Criterion((String)name,trigger,c.get("conditions") instanceof Map<?,?> m?
+                                (Map<?,?>)freezeCondition(m):Map.of()));
                 });
                 var requirements=new ArrayList<List<String>>();
                 if(root.get("requirements") instanceof List<?> groups){
@@ -144,7 +146,7 @@ public final class StockAdvancementCatalog {
         }
         if(defs.size()!=1919)throw new IOException("unexpected stock advancement count");
         var tags=new HashMap<String,Set<String>>();
-        for(var group:ConfigurationPackets.readTags(registry.tagPacket()))if(group.registry().equals("minecraft:item"))
+        for(var group:registry.tagGroups())if(group.registry().equals("minecraft:item"))
             for(var tag:group.tags()){
                 var names=new HashSet<String>();
                 for(int id:tag.ids())names.add(StockItemData.name(id));
@@ -152,6 +154,105 @@ public final class StockAdvancementCatalog {
             }
         return new StockAdvancementCatalog(defs,tags,true);
     }
+    // These maps/lists came solely from the verified local JSON capture.
+    // Wrap private parsed containers in place; package callers never acquire
+    // mutable source predicates, and synthetic caller-owned maps stay untouched.
+    @SuppressWarnings("unchecked")
+    private static Object freezeCondition(Object value){
+        if(value instanceof Map<?,?> raw){
+            var map=(Map<String,Object>)raw;map.replaceAll((name,child)->freezeCondition(child));
+            return java.util.Collections.unmodifiableMap(map);
+        }
+        if(value instanceof List<?> raw){
+            var list=(List<Object>)raw;list.replaceAll(StockAdvancementCatalog::freezeCondition);
+            return java.util.Collections.unmodifiableList(list);
+        }
+        return value;
+    }
+
+    private Map<Object,ItemPlanSlot> ownedItemPlans(List<Definition> source){
+        var owned=new java.util.IdentityHashMap<Object,ItemPlanSlot>();
+        for(var d:source)for(var c:d.criteria()){
+            var cond=c.conditions();
+            switch(c.trigger()){
+                case "minecraft:inventory_changed" -> {
+                    if(cond.get("items") instanceof List<?> items)for(var p:items)addPlan(owned,p);
+                }
+                case "minecraft:consume_item" -> addPlan(owned,cond.get("item"));
+                case "minecraft:location" -> {
+                    Object player=cond.get("player");
+                    if(player instanceof List<?> list&&list.size()==1)player=list.getFirst();
+                    if(player instanceof Map<?,?> row&&row.get("predicate") instanceof Map<?,?> entity
+                            &&entity.get("minecraft:equipment") instanceof Map<?,?> equipment)
+                        addPlan(owned,equipment.get("feet"));
+                }
+                default -> { }
+            }
+        }
+        return java.util.Collections.unmodifiableMap(owned);
+    }
+    private static void addPlan(Map<Object,ItemPlanSlot> owned,Object value){
+        if(value instanceof Map<?,?> map)owned.computeIfAbsent(map,ignored->new ItemPlanSlot(map));
+    }
+
+    // Native ItemPredicate retains its typed holder set and count range.
+    // Build lazily only for exact verified-source predicates, never for a
+    // mutable/synthetic caller map or an unsupported feature.
+    private static final class ItemPlanSlot {
+        private final Map<?,?> source;
+        private volatile ItemPlan compiled;
+        ItemPlanSlot(Map<?,?> source){this.source=source;}
+        ItemPlan get(StockAdvancementCatalog owner){
+            var current=compiled;
+            if(current!=null)return current;
+            synchronized(this){
+                if(compiled==null)compiled=owner.compileItem(source);
+                return compiled;
+            }
+        }
+    }
+    private record ItemPlan(boolean valid,int min,int max,boolean any,int single,long[] members){
+        boolean matches(Stack stack){
+            if(!valid||stack.count()<min||stack.count()>max)return false;
+            if(any)return true;
+            int id=stack.item();
+            if(single>=0)return id==single;
+            int word=id>>>6;
+            return word<members.length&&(members[word]&(1L<<(id&63)))!=0;
+        }
+    }
+    private static final ItemPlan NO_ITEM=new ItemPlan(false,0,0,false,-1,new long[0]);
+    private ItemPlan compileItem(Map<?,?> p){
+        if(!Set.of("items","count").containsAll(p.keySet()))return NO_ITEM;
+        int min=Integer.MIN_VALUE,max=Integer.MAX_VALUE;
+        Object count=p.get("count");
+        if(count instanceof NumberToken)min=max=integer(count,Integer.MIN_VALUE);
+        else if(count!=null){
+            if(!(count instanceof Map<?,?> r)||!Set.of("min","max").containsAll(r.keySet()))return NO_ITEM;
+            min=integer(r.get("min"),Integer.MIN_VALUE);max=integer(r.get("max"),Integer.MAX_VALUE);
+        }
+        Object names=p.get("items");
+        if(names==null)return new ItemPlan(true,min,max,true,-1,new long[0]);
+        var bits=new java.util.BitSet();
+        if(names instanceof List<?> list)for(Object id:list){if(id instanceof String name)addItems(bits,name);}
+        else if(names instanceof String name)addItems(bits,name);
+        int single=bits.cardinality()==1?bits.nextSetBit(0):-1;
+        return new ItemPlan(true,min,max,false,single,single<0?bits.toLongArray():new long[0]);
+    }
+    private void addItems(java.util.BitSet bits,String id){
+        boolean tag=id.startsWith("#");
+        String key=canonicalItem(tag?id.substring(1):id);
+        if(tag){for(String item:itemTags.getOrDefault("#"+key,Set.of()))addItem(bits,item);}
+        else addItem(bits,key);
+    }
+    private static void addItem(java.util.BitSet bits,String name){
+        try{int value=StockItemData.id(name);if(value>=0&&value<ScalarItemStacks.builtin().itemCount())bits.set(value);}
+        catch(IllegalArgumentException absent){/* The old name test could not match it either. */}
+    }
+    private static String canonicalItem(String raw){
+        return raw.indexOf(':')<0?"minecraft:"+raw:raw.startsWith(":")?"minecraft"+raw:raw;
+    }
+
     Definition definition(String id){return definitions.get(id);}
     List<String> registryOrder(){return registryOrder;}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
@@ -167,7 +268,10 @@ public final class StockAdvancementCatalog {
         return actual>=integer(r.get("min"),Integer.MIN_VALUE)&&actual<=integer(r.get("max"),Integer.MAX_VALUE);
     }
     boolean item(Object predicate,Stack stack){
-        if(stack==null||!(predicate instanceof Map<?,?> p)||!Set.of("items","count").containsAll(p.keySet()))return false;
+        if(stack==null||predicate==null)return false;
+        var plan=itemPlans.get(predicate);
+        if(plan!=null)return plan.get(this).matches(stack);
+        if(!(predicate instanceof Map<?,?> p)||!Set.of("items","count").containsAll(p.keySet()))return false;
         if(!range(p.get("count"),stack.count()))return false;
         Object names=p.get("items");
         if(names==null)return true;
@@ -180,7 +284,7 @@ public final class StockAdvancementCatalog {
     private boolean hasItem(String id,String item){
         boolean tag=id.startsWith("#");
         String raw=tag?id.substring(1):id;
-        String key=raw.indexOf(':')<0?"minecraft:"+raw:raw.startsWith(":")?"minecraft"+raw:raw;
+        String key=canonicalItem(raw);
         return tag?itemTags.getOrDefault("#"+key,Set.of()).contains(item):key.equals(item);
     }
     List<Listener> inventoryCandidates(Stack changed){
