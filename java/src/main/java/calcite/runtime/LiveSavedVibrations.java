@@ -379,8 +379,8 @@ final class LiveSavedVibrations {
             // A real item/stone projectile can either resolve its player or
             // prove the complete empty roster. Native GameEventDispatcher
             // excludes shriekers from its listener mask without responsible.
-            if(!completeHeadless()&&("minecraft:projectile_land".equals(eventName)?
-                    ordinaryProjectileOwner(source)==null:!ownedItemSource(source)))return null;
+            if(!completeHeadless()&&("minecraft:projectile_land".equals(eventName)?ordinaryProjectileOwner(source)==null:
+                    "minecraft:entity_damage".equals(eventName)?!ordinaryDamageSource(source):!ownedItemSource(source)))return null;
             var pair=arrowPair(target,receiver);
             if(pair==null||!pair.row.equals(shrieker)||!readyShrieker(pair))return null;
         }
@@ -527,6 +527,31 @@ final class LiveSavedVibrations {
         var e=data.candidate;var raw=new LinkedHashMap<>(e.raw.children());
         if(owner!=null)raw.put("projectile_owner",LiveItemEntities.uuidTag(owner));
         return new Candidate(prepared.target(),prepared.expected(),tag(null,0,new Event(new CompoundTag(raw),e.from,e.distance,2),time));
+    }
+    private boolean ordinaryDamageSource(UUID source){
+        return source!=null&&arrowItems!=null&&!level.hasRegisteredPlayers()&&arrowItems.ordinaryResidentDamageSource(source);
+    }
+    /** Both native posts have their own physical source footprint. Only
+     * admit the same known listener cut for both; ENTITY_DAMAGE's victim
+     * source and PROJECTILE_LAND's projectile source compete in native order. */
+    LiveItemEntities.OrderedProjectileLand prepareDamagingFireballLand(Vec3 hit,Vec3 victim,UUID source,UUID owner,UUID damaged,long time){
+        if(particle==null||source==null||source.equals(damaged)||time!=world.gameTime()||!ordinaryDamageSource(damaged))return null;
+        var at=new BlockPos(floor(victim.x()),floor(victim.y()),floor(victim.z()));
+        var damage=prepareEvent(at,victim,"minecraft:entity_damage",damaged,false,true);
+        var land=prepareEntityProjectileLand(hit,source,owner,time);
+        if(damage==null||land==null||!damage.target().equals(land.target())||!damage.expected().equals(land.expected()))return null;
+        var d=carried(damage.listener(),8);var l=carried(land.listener(),8);
+        if(d==null||l==null||d.current!=null||l.current!=null||d.candidate==null||l.candidate==null||
+                d.candidate.frequency!=7||l.candidate.frequency!=2||d.chosenAt!=time||l.chosenAt!=time)return null;
+        var first=new LiveItemEntities.ArrowLandPost(damage);
+        if(!takesCandidate(d.chosenAt,time,d.candidate.distance,d.candidate.frequency,l.candidate.distance,l.candidate.frequency))
+            return new LiveItemEntities.OrderedProjectileLand(first,null);
+        // The second write's expected row is the actual first write, not
+        // the pre-impact image. On refusal the source retains that exact
+        // ordered continuation instead of running damage or either post again.
+        var afterDamage=new LinkedHashMap<>(damage.expected().children());afterDamage.put("listener",damage.listener());
+        return new LiveItemEntities.OrderedProjectileLand(first,new LiveItemEntities.ArrowLandPost(
+                new Candidate(land.target(),new CompoundTag(afterDamage),land.listener())));
     }
     boolean commitArrowLand(Candidate candidate)throws IOException{
         var p=candidate.target();int state=world.state(p).orElse(-1);
@@ -718,9 +743,14 @@ final class LiveSavedVibrations {
 
     private boolean completeHeadless(){return completeOrdinaryRoster&&arrowOnline.isEmpty()&&!level.hasRegisteredPlayers();}
     private boolean quietPhysicalPair(BlockPos sensor,CompoundTag row,Event event){
-        if(!completeHeadless()||event.frequency!=2||!event.raw.children().containsKey("source"))return false;
+        if(!event.raw.children().containsKey("source"))return false;
         var type=event.raw.children().get("game_event");
-        if(!new StringTag("minecraft:bounce").equals(type)&&!new StringTag("minecraft:hit_ground").equals(type)
+        if(event.frequency==7&&new StringTag("minecraft:entity_damage").equals(type)){
+            // The actual damaged stock animal is not its projectile's owner
+            // and has no mounted player. Native source.responsible is none.
+            if(!completeHeadless()&&!ordinaryDamageSource(calcite.game.EntityUuids.read(event.raw.children().get("source"))))return false;
+        }else if(!completeHeadless()||event.frequency!=2||
+                !new StringTag("minecraft:bounce").equals(type)&&!new StringTag("minecraft:hit_ground").equals(type)
                 &&!new StringTag("minecraft:projectile_land").equals(type))return false;
         var pair=arrowPair(sensor,row);
         return pair!=null&&readyShrieker(pair);

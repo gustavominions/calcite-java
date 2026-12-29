@@ -343,12 +343,20 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         if(!freshInfluence&&!savedLoaderAllowed)
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
         var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
+        // Active gap work still requires every terrain/decoration input as
+        // an actual FULL imposter, with unchanged strict write/refusal rules.
+        // Outside that closure the native 17x17 cut only needs the physical
+        // starts. A modern unmarked, unblended LIGHT/SPAWN body is terminal
+        // there, not a request to run terrain or acquire its own mob step.
+        var activeTerrain=stage==2?FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1)):Set.<ChunkPos>of();
         for(int z=at.z()-8;z<=at.z()+8;z++)for(int x=at.x()-8;x<=at.x()+8;x++){
             var pos=new ChunkPos(x,z);var doc=docs.get(pos);
             if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
                     .equals(doc.tag().children().get("DataVersion"))
                     ||(pos.equals(at)?!Objects.equals(doc.tag().children().get("structures"),center.tag().children().get("structures"))
-                        :!SavedTerrainColumns.full(doc)&&(stage==2||!LegacyProtoCompletion.structuredTerminalLightingDependency(doc,bounds)))
+                        :!SavedTerrainColumns.full(doc)&&((stage==2&&(activeTerrain.contains(pos)
+                            ||List.of("retrogen","blending_data","UpgradeData").stream().anyMatch(doc.tag().children()::containsKey)))
+                            ||!LegacyProtoCompletion.structuredTerminalLightingDependency(doc,bounds)))
                     ||!LegacyProtoCompletion.structuredFields(doc.tag().children().get("structures")))
                 throw new UnsupportedOperationException(prefix+" needs a complete physical 17x17 slot at "+pos);
             var stored=(CompoundTag)((CompoundTag)doc.tag().children().get("structures")).children().get("starts");

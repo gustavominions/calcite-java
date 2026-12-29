@@ -275,11 +275,70 @@ public final class ManagedAdoptedOverworldRuntimeTest {
         catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
         System.out.println("actual managed own native border v2→v3 CAS; static→shrink→same-size cancel→grow, center mid-lerp; 8 actual turns with resident cow and future queues, compound cold recovery, actual CLI, external geometry refused, root untouched");
     }
+    private static void localReadCuts(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture);
+        var initial=ManagedResidentBank.local(Files.readAllBytes(clock(root)));var bank=initial.clocks().withTime(TYPE,-1,true).withPause(TYPE,true);
+        WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),initial.with(bank),unused->{});
+        byte[] rootRules=Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat")),oldClock=Files.readAllBytes(clock(root)),oldTerrain=raw(root,AT);
+        var env=EnvironmentOracle.open(assets.resolve("server-26.4.1.jar"));
+        final int clockFlags=calcite.plugin.StockWorldState.HAS_CLOCK|calcite.plugin.StockWorldState.HAS_WEATHER;
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var shared=world.clocks();
+            var negative=h.localWorldState();check(negative.time()==-1&&negative.day()==-1&&negative.dayLength()==24000&&negative.dimensionType().equals(TYPE)&&
+                    negative.moonPhase()==env.moonPhase(TYPE,-1)&&negative.difficulty()==1&&negative.flags()==(clockFlags|calcite.plugin.StockWorldState.PVP),
+                    "native paused signed saved world_state projection differs");
+            check(h.localGameRule("spawn_mobs").orElseThrow().equals("false")&&h.localState().rules().values().get("spawn_mobs")==1&&
+                    h.localGameRule("minecraft:spawn_mobs").orElseThrow().equals("false")&&h.localGameRule(":pvp").orElseThrow().equals("true")&&
+                    h.localGameRule("advance_time").orElseThrow().equals("true")&&h.localGameRule("random_tick_speed").orElseThrow().equals("0"),
+                    "native local versus shared rules differ");
+            for(String refused:List.of("foreign:pvp","minecraft:unknown_rule","minecraft:max_minecart_speed","minecraft:","pvp:",""))check(h.localGameRule(refused).isEmpty(),"unknown rule admitted "+refused);
+            check(h.drainLocalNotices().isEmpty(),"read-only state generated a notice");
+            h.setLocalPvp(false);h.setLocalDifficulty(calcite.wire.PlayJoinPackets.Difficulty.NORMAL);
+            for(int day=0;day<8;day++){
+                h.setLocalTime(day*24000);
+                var current=h.localWorldState();
+                // Native authenticated minecraft:day / minecraft:moon track;
+                // the eight period boundaries are the actual moon ordinals.
+                check(current.day()==day&&current.time()==day*24000L&&current.dayLength()==24000&&current.moonPhase()==day&&current.difficulty()==2&&
+                        current.flags()==clockFlags&&h.localGameRule("pvp").orElseThrow().equals("false")&&current.equals(h.localWorldState()),
+                        "wrong local full world_state at moon day "+day+": "+current);
+            }
+            var events=h.drainLocalNotices();check(events.size()==3,"pure reads altered coalesced state notice count");
+            var time=events.stream().map(calcite.plugin.PluginEvent::fields).filter(f->little(f.get("what"))==0).findFirst().orElseThrow();
+            check(little(time.get("before"))==-1&&little(time.get("after"))==168000&&little(time.get("cause"))==0,"native signed time endpoints differ");
+            for(int i=0;i<3;i++)h.residentTick();
+            check(h.localWorldState().time()==168000&&h.localWorldState().day()==7&&h.drainLocalNotices().isEmpty()&&world.clocks().equals(shared),
+                    "paused local clock, root clock or read-only notifications differ");
+            lease.residentWitness(()->{throw new IOException("controlled full typed read cut");});
+        }catch(IOException cut){check(cut.toString().contains("controlled full typed read cut")||cut.toString().contains("retained"),cut.toString());}
+        check(Arrays.equals(oldClock,Files.readAllBytes(clock(root)))&&Arrays.equals(oldTerrain,raw(root,AT)),"premature physical read owner publication");
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var recovered=h.localWorldState();
+            check(recovered.time()==168000&&recovered.day()==7&&recovered.moonPhase()==7&&recovered.flags()==clockFlags&&recovered.difficulty()==2&&
+                    h.localGameRule("minecraft:pvp").orElseThrow().equals("false")&&h.drainLocalNotices().isEmpty(),"cold native world_state projection differs");
+            var doc=ChunkNbtDocument.read(raw(root,AT));check(doc.tag().children().get("LastUpdate").equals(new LongTag(103))&&
+                    CODEC.read(AT,doc.tag()).blocks().getFirst().delay()==6&&COW.equals(entities(root).read(AT).entities().getFirst().children().get("UUID")),
+                    "cold native read cut lost terrain or resident");
+            check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().get(1).totalTicks()==3,"unrelated local clock did not tick independently");
+        }
+        String[] cli={"--run-managed-world",root.toString(),NAME,TYPE,TYPE,"0",assets.toString(),"2","2",journal.toString(),"1","ordinary=0:0","query=world-state,rule:pvp,rule:minecraft:spawn_mobs,rule:random_tick_speed,rule:no_such_rule"};
+        check(ManagedLocalRuntime.cli(cli)==0,"native full state/read-only rule CLI failed");
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0&&Arrays.equals(rootRules,Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"))),"root changed by local reads");}
+        var cold=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        check(cold.clocks().clocks().getFirst().totalTicks()==168000&&cold.clocks().clocks().getFirst().paused()&&cold.clocks().clocks().get(1).totalTicks()==4,
+                "native read-only CLI changed local clock semantics");
+        System.out.println("native private full world_state / world_game_rule read owner: negative floor day; paused local clock, eight native moon phases, exact flags and override/shared strings, actual coalesced mutations, four physical turns/cold journal, root rules unchanged");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         if(args.length==2&&args[0].equals("prepare")){existingFixture(Path.of(args[1]),assets);return;}
         Path tmp=Files.createTempDirectory("adopted-overworld"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("local-read")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)existingFixture(fixture,assets);
+                localReadCuts(root,assets,fixture,journal);return;
+            }
             if(args.length>=1&&args[0].equals("local-border")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)existingFixture(fixture,assets);

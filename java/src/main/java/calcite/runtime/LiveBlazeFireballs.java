@@ -60,7 +60,7 @@ final class LiveBlazeFireballs {
     private final Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final LiveResidentMobs mobs;
-    private record PendingPhysicalLand(Ball ball,ChunkPos column,long time,Vec3 at,boolean entityContact,LiveItemEntities.ArrowLandPost post){}
+    private record PendingPhysicalLand(Ball ball,ChunkPos column,long time,Vec3 at,boolean entityContact,LiveItemEntities.OrderedProjectileLand post){}
     private PendingPhysicalLand pendingPhysicalLand;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
@@ -151,6 +151,8 @@ final class LiveBlazeFireballs {
                 // and the later damage/ignite effect in this owner.
                 var start=ball.pos;boolean alreadyShot=ball.shot;
                 var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,true):null;
+                var damageWitness=alreadyShot&&hit!=null&&bodyWitness==null?
+                        owner.damagingFireballLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner):null;
                 ball.pos=hit==null?block.point():hit.point();
                 firstShot(ball);
                 world.finishNativeHitGround();
@@ -160,17 +162,24 @@ final class LiveBlazeFireballs {
                             shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
+                if(damageWitness!=null&&owner.confirmedFireballDamage(damageWitness)){
+                    var ordered=world.prepareDamagingFireballLand(hit,start,damageWitness.position(),ball.uuid,ball.owner,damageWitness.uuid(),gameTime);
+                    if(ordered!=null){
+                        pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,ordered);
+                        finishPendingPhysicalLand();continue;
+                    }
+                }
                 if(bodyWitness!=null&&bodyWitness.equals(owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,true))){
                     var post=world.prepareEntityProjectileLand(hit,start,ball.uuid,ball.owner,gameTime);
                     if(post!=null){
-                        pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,post);
+                        pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,new LiveItemEntities.OrderedProjectileLand(post,null));
                         finishPendingPhysicalLand();continue;
                     }
                 }
                 if(hit==null&&alreadyShot){
                     var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
                     if(post!=null){
-                        var at=block.block();pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),false,post);
+                        var at=block.block();pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),false,new LiveItemEntities.OrderedProjectileLand(post,null));
                         finishPendingPhysicalLand();continue;
                     }
                 }
@@ -215,7 +224,7 @@ final class LiveBlazeFireballs {
     boolean pendingPhysicalLandAt(ChunkPos col){return pendingPhysicalLand!=null&&pendingPhysicalLand.column.equals(col);}
     void finishPendingPhysicalLand()throws IOException{
         var pending=pendingPhysicalLand;if(pending==null)return;
-        if(balls.get(pending.ball.uuid)!=pending.ball||!world.commitArrowLand(pending.post))
+        if(balls.get(pending.ball.uuid)!=pending.ball||!pending.post.commit(world))
             throw new IOException("pending small fireball physical-land source lost its checked listener");
         pendingPhysicalLand=null;finishImpact(pending.ball,pending.column,pending.time,pending.at,pending.entityContact);
     }

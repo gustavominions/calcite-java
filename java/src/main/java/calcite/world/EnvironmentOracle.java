@@ -90,7 +90,10 @@ public final class EnvironmentOracle {
         return calcite.game.LocalDifficulty.moonBrightness(moonPhase(type,overworldTicks));
     }
     /** Native phase number, with the same authenticated stock environment sampler. */
-    public int moonPhase(String type,long overworldTicks){
+    public int moonPhase(String type,long overworldTicks){return moonPhase(type,overworldTicks,0,0);}
+    /** Native world_row peeks the effective clock and current local weather
+     * levels, without populating another caller's environment observation. */
+    public int moonPhase(String type,long overworldTicks,float rain,float thunder){
         var sampler=moonSamplers.computeIfAbsent(type,key->{
             var dimension=assets.dimension(key);
             for(var timeline:dimension.timelines())
@@ -100,7 +103,7 @@ public final class EnvironmentOracle {
                     throw new IllegalArgumentException("unsupported stock moon clock");
             return EnvironmentAttributes.compile("minecraft:visual/moon_phase",dimension.attributes(),dimension.timelines(),true,assets::validClock);
         });
-        return (int)sampler.at(overworldTicks,0,0).number();
+        return (int)sampler.at(overworldTicks,rain,thunder).number();
     }
 
     public BundledJsonTree componentJson() { return assets.componentJson(); }

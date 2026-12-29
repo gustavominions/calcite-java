@@ -148,6 +148,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     LiveSavedVibrations.Candidate prepareOrdinaryEntityLand(calcite.game.Vec3 at,java.util.UUID source,java.util.UUID owner,long time){
         return vibrations.prepareEntityProjectileLand(at,source,owner,time);
     }
+    LiveItemEntities.OrderedProjectileLand prepareOrdinaryDamagingLand(calcite.game.Vec3 hit,calcite.game.Vec3 victim,java.util.UUID source,java.util.UUID owner,java.util.UUID damaged,long time){
+        return vibrations.prepareDamagingFireballLand(hit,victim,source,owner,damaged,time);
+    }
     boolean commitOrdinaryArrowLand(LiveSavedVibrations.Candidate candidate)throws IOException{
         return vibrations.commitArrowLand(candidate);
     }

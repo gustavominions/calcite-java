@@ -2913,6 +2913,25 @@ final class LiveResidentMobs {
     private static boolean ordinaryHarmlessProjectileAnimal(String name){
         return switch(name){case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep"->true;default->false;};
     }
+    private boolean ordinaryDamageBody(Mob m){
+        return m!=null&&m.health>0&&m.noAi()&&m.noGravity&&knownCarryPeer(m)
+                &&m.growth!=null&&m.growth.age()==0&&!m.pendingLidMove&&ordinaryHarmlessProjectileAnimal(m.name);
+    }
+    boolean ordinaryDamageSource(UUID source){return ordinaryDamageBody(mobs.get(source));}
+    Target damagingFireballTarget(ResidentProjectileRay.Hit hit,boolean creative){
+        if(hit==null||hit.player()||creative)return null;
+        var m=byId.get(hit.entity());
+        // Exact existing ordinary nonlethal five-point small-fireball path.
+        // Do not acquire equipment, effects, lethality or another damage owner.
+        if(!ordinaryDamageBody(m)||!m.uuid.equals(hit.uuid())||m.invulnerable||m.fireTicks!=0||m.health<=5F
+                ||m.protection!=null||m.absorption!=null&&m.absorption.amount!=0||m.damageCooldown!=0)return null;
+        return targetRow(m);
+    }
+    boolean confirmedFireballDamage(Target before){
+        var m=mobs.get(before.uuid());
+        return ordinaryDamageBody(m)&&m.id==before.entity()&&m.pos.equals(before.position())&&m.box().equals(before.box())
+                &&m.health==before.health()-5F&&m.fireTicks==100&&m.hurtTime==10;
+    }
     Target harmlessProjectileTarget(ResidentProjectileRay.Hit hit,boolean fireball,boolean creative){
         if(hit==null||hit.player())return null;
         var m=byId.get(hit.entity());
@@ -2920,9 +2939,7 @@ final class LiveResidentMobs {
         // snowball's zero damage does not post ENTITY_DAMAGE. A small
         // fireball must actually be refused by permanent invulnerability
         // (never a temporary hurt cooldown or a creative attack).
-        if(m==null||!m.uuid.equals(hit.uuid())||m.health<=0||!m.noAi()||!m.noGravity||!knownCarryPeer(m)
-                ||m.growth==null||m.growth.age()!=0||m.fireTicks!=0||m.pendingLidMove
-                ||!ordinaryHarmlessProjectileAnimal(m.name)
+        if(!ordinaryDamageBody(m)||!m.uuid.equals(hit.uuid())||m.fireTicks!=0
                 ||fireball&&(!m.invulnerable||creative))return null;
         return targetRow(m);
     }

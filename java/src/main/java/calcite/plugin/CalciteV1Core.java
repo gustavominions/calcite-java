@@ -162,8 +162,14 @@ public final class CalciteV1Core implements AutoCloseable {
     private long managedCallStartNanos;
     private long managedCallCpuStartNanos=-1;
 
+    /** Host-only diagnostic receipt of completed real raw tick calls. No
+     * guest import exposes this and it never controls admission or a deadline. */
+    public record RawTickTiming(long wallNanos,long cpuNanos,long budgetNanos,long backstopNanos){}
+    private RawTickTiming rawTickTiming;
     private long rawTickBackstop;
-    void bindRawTickBackstop(long ns){requireActive();rawTickBackstop=ns;}
+    void bindRawTickBackstop(long ns,RawTickTiming timing){requireActive();rawTickBackstop=ns;rawTickTiming=timing;}
+    /** Current real shared clock's prior settled calls, null for unshared or set clocks. */
+    public RawTickTiming rawTickTiming(){requireActive();return rawTickTiming;}
     /** Host-only anchor limit for the explicitly selected shared raw profile. Zero elsewhere. */
     public long rawTickBackstopNanos(){requireActive();return rawTickBackstop;}
     // Only the existing owner guard can bind a start; no guest import exposes it.
@@ -1892,6 +1898,7 @@ public final class CalciteV1Core implements AutoCloseable {
         if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
         active = false;
         managedCallStarted=false;managedCallStartNanos=0;managedCallCpuStartNanos=-1;
+        rawTickBackstop=0;rawTickTiming=null;
         storageHandle = 0;
         connectionWrite = null;
         payloadSends = null;

@@ -1,0 +1,16 @@
+/// Inspect the supplied genuine local plugin library without loading it.
+module local_native_build_inspection_fixture
+
+import plugin.directory_inspect.{native_check, target_entry}
+import std.env.{args}
+import std.fs.{read}
+
+pub fn main(){
+    let path = args()[0].copy()
+    let lib = read(path)!
+    for key in ["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "macos-x64", "macos-arm64"] {
+        let entry = target_entry(String(key))!
+        let (badge, problems, note) = native_check(entry, String(key), lib)
+        println("{key}\t{badge}\t{problems.join("|")}\t{note ?? String("")}")
+    }
+}

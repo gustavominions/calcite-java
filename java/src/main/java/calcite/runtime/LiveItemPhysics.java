@@ -410,6 +410,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @FunctionalInterface interface EntityLandPrepare {
         LiveSavedVibrations.Candidate prepare(Vec3 hit,java.util.UUID source,java.util.UUID owner,long time);
     }
+    @FunctionalInterface interface DamagingLandPrepare {
+        LiveItemEntities.OrderedProjectileLand prepare(Vec3 hit,Vec3 victim,java.util.UUID source,java.util.UUID owner,java.util.UUID damaged,long time);
+    }
+    private DamagingLandPrepare damagingLandPrepare;
+    void ordinaryDamagingProjectileLand(DamagingLandPrepare prepare){damagingLandPrepare=Objects.requireNonNull(prepare);}
     private EntityLandPrepare entityLandPrepare;
     void ordinaryEntityLand(EntityLandPrepare prepare){entityLandPrepare=Objects.requireNonNull(prepare);}
     private ArrowLandPrepare arrowLandPrepare;
@@ -419,11 +424,21 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public LiveItemEntities.ArrowLandPost prepareEntityProjectileLand(ResidentProjectileRay.Hit hit,Vec3 from,
             java.util.UUID source,java.util.UUID owner,long time){
-        if(entityLandPrepare==null||hit==null||hit.player()||source==null||!headlessFrameAudienceFree())return null;
+        if(entityLandPrepare==null||source==null||!knownEntityLandPrefix(hit,from))return null;
+        var candidate=entityLandPrepare.prepare(hit.point(),source,owner,time);
+        return candidate==null?null:new LiveItemEntities.ArrowLandPost(candidate);
+    }
+    @Override public LiveItemEntities.OrderedProjectileLand prepareDamagingFireballLand(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 victim,
+            java.util.UUID source,java.util.UUID owner,java.util.UUID damaged,long time){
+        if(damagingLandPrepare==null||source==null||damaged==null||!knownEntityLandPrefix(hit,from)||!damaged.equals(hit.uuid()))return null;
+        return damagingLandPrepare.prepare(hit.point(),victim,source,owner,damaged,time);
+    }
+    private boolean knownEntityLandPrefix(ResidentProjectileRay.Hit hit,Vec3 from){
+        if(hit==null||hit.player()||!headlessFrameAudienceFree())return false;
         var point=hit.point();double length=Math.abs(point.x()-from.x())+Math.abs(point.y()-from.y())+Math.abs(point.z()-from.z());
         var col=ChunkPos.containing(from.x(),from.z());
         if(!Double.isFinite(length)||length<=0||length>4||!col.equals(ChunkPos.containing(point.x(),point.z()))
-                ||!level.fullResident(col)||!level.blocksTicking(col))return null;
+                ||!level.fullResident(col)||!level.blocksTicking(col))return false;
         // Prefix of the actual accepted resident ray, through known ordinary
         // air. Unlike a block landing, the Native Landing carries no state.
         var known=new boolean[]{true};
@@ -433,9 +448,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 return List.of();
             }
         },from,point,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
-        if(!known[0]||!checked.missed())return null;
-        var candidate=entityLandPrepare.prepare(point,source,owner,time);
-        return candidate==null?null:new LiveItemEntities.ArrowLandPost(candidate);
+        if(!known[0]||!checked.missed())return false;
+        return true;
     }
     /** Real accepted same-column stock block ray, after the existing
      * projectile's block effects. No new owner/ticket or fabricated impact. */

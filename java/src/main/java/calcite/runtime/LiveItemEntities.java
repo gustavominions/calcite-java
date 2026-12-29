@@ -109,6 +109,17 @@ public final class LiveItemEntities {
         Tag struckState(){return target==null?LiveEmbeddedArrows.STONE:calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().encode(target.before);}
         boolean needsCommit(){return candidate!=null||target!=null;}
     }
+    /** Native order: a positive living hit posts ENTITY_DAMAGE before
+     * Projectile.onHit posts PROJECTILE_LAND. Either candidate may win.
+     * A known refusal after the first physical write resumes only the second. */
+    static final class OrderedProjectileLand{
+        final ArrowLandPost first,second;boolean firstCommitted;
+        OrderedProjectileLand(ArrowLandPost first,ArrowLandPost second){this.first=Objects.requireNonNull(first);this.second=second;}
+        boolean commit(World world)throws IOException{
+            if(!firstCommitted){if(!world.commitArrowLand(first))return false;firstCommitted=true;}
+            return second==null||world.commitArrowLand(second);
+        }
+    }
     record DripleafLandPlan(BlockPos pos,int before,int next,long due,LiveSavedVibrations.Candidate receiver){}
     static final class DripleafLandPost {
         final DripleafLandPlan plan;boolean completed;
@@ -253,6 +264,7 @@ public final class LiveItemEntities {
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
+        default OrderedProjectileLand prepareDamagingFireballLand(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 victim,UUID source,UUID owner,UUID damaged,long time){return null;}
         default ArrowLandPost prepareEntityProjectileLand(ResidentProjectileRay.Hit hit,Vec3 from,UUID source,UUID owner,long time){return null;}
         default ArrowLandPost prepareStoneProjectileLand(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,UUID source,UUID owner,long time){return null;}
         /** Existing ownerless projectile's canonical bell candidate only. */
@@ -2490,17 +2502,27 @@ public final class LiveItemEntities {
         if(effect!=null)effect.run();
     }
     LiveResidentMobs.Target harmlessProjectileLandWitness(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 clippedEnd,int age,UUID shooter,boolean fireball){
+        return ordinaryProjectileLandWitness(hit,from,clippedEnd,age,shooter,fireball,false);
+    }
+    LiveResidentMobs.Target damagingFireballLandWitness(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 clippedEnd,int age,UUID shooter){
+        return ordinaryProjectileLandWitness(hit,from,clippedEnd,age,shooter,true,true);
+    }
+    boolean confirmedFireballDamage(LiveResidentMobs.Target before){return world.headlessFrameAudienceFree()&&mobs.confirmedFireballDamage(before);}
+    boolean ordinaryResidentDamageSource(UUID source){return world.headlessFrameAudienceFree()&&mobs.ordinaryDamageSource(source);}
+    private LiveResidentMobs.Target ordinaryProjectileLandWitness(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 clippedEnd,int age,UUID shooter,boolean fireball,boolean damage){
         if(hit==null||hit.player()||damageListener!=null||!world.headlessFrameAudienceFree()
                 ||!items.isEmpty()||!orbs.views().isEmpty()||!fireworks.views().isEmpty()||!arrows.views().isEmpty()
                 ||snowballs.count()+mobs.fireballCount()!=1||mobs.count()!=1)return null;
         var player=projectilePlayers.get(shooter);
-        var target=mobs.harmlessProjectileTarget(hit,fireball,player!=null&&player.creative());
+        boolean creative=player!=null&&player.creative();
+        var target=damage?mobs.damagingFireballTarget(hit,creative):mobs.harmlessProjectileTarget(hit,fireball,creative);
         if(target==null)return null;
         var col=columnOf(from);if(!col.equals(columnOf(hit.point()))||!col.equals(columnOf(target.position())))return null;
         var p=hit.point();int x=(int)Math.floor(p.x()),z=(int)Math.floor(p.z());
         // Every resident sidecar in the dispatch cube is known, with no
         // unprojected living listener, vehicle, or colliding opaque body.
-        for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++){
+        int vx=damage?(int)Math.floor(target.position().x()):x,vz=damage?(int)Math.floor(target.position().z()):z;
+        for(int cx=(Math.min(x,vx)-16)>>4;cx<=(Math.max(x,vx)+16)>>4;cx++)for(int cz=(Math.min(z,vz)-16)>>4;cz<=(Math.max(z,vz)+16)>>4;cz++){
             var at=new ChunkPos(cx,cz);var held=columns.get(at);
             if(held==null||!held.untouched.isEmpty()||!world.residentSearchAccessible(at))return null;
         }

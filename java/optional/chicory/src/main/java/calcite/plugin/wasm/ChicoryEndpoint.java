@@ -50,6 +50,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
     // backstop. It is invocation-owned, not an ABI value or an instance floor.
     private long rawStartedNanos,rawLimitNanos,rawBudgetNanos;
     private long rawCpuStartedNanos=-1;
+    private CalciteV1Core.RawTickTiming rawTickTiming;
     private CalciteV1Core active;
     private CalciteV1.ContextToken token;
     private long stockWorldStateRequestedGrants;
@@ -510,6 +511,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
                 // ordinary native 10ms budget has a 50ms minimum backstop;
                 // load/unload 5000ms have 4x room. Existing fuel is untouched.
                 rawStartedNanos=core.managedCallStartNanos();rawCpuStartedNanos=core.managedCallCpuStartNanos();
+                rawTickTiming=core.rawTickTiming();
                 rawBudgetNanos=call.phase()==CalciteV1EndpointSession.Phase.CALL?10_000_000L:5_000_000_000L;
                 rawLimitNanos=Math.max(4*rawBudgetNanos,50_000_000L);
                 if(core.rawTickBackstopNanos()>0)rawLimitNanos=Math.min(rawLimitNanos,core.rawTickBackstopNanos());
@@ -521,7 +523,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
             int status=(int)instance.export(export).apply(args)[0];
             checkRawDeadline();
             return status;
-        } finally { rawLimitNanos=0;rawStartedNanos=0;rawBudgetNanos=0;rawCpuStartedNanos=-1;active = null; token = null; }
+        } finally { rawLimitNanos=0;rawStartedNanos=0;rawBudgetNanos=0;rawCpuStartedNanos=-1;rawTickTiming=null;active = null; token = null; }
     }
 
     private void checkRawDeadline(){
@@ -529,10 +531,21 @@ public final class ChicoryEndpoint implements AutoCloseable {
         long elapsed=System.nanoTime()-rawStartedNanos;
         if(elapsed<rawLimitNanos)return;
         long cpu=rawCpuStartedNanos<0?-1:CalciteV1Core.currentThreadCpuNanos();
-        String words=cpu<0||cpu<rawCpuStartedNanos?"plugin call wall budget exceeded":
-                rawStoppedWords(cpu-rawCpuStartedNanos,rawBudgetNanos,elapsed,rawLimitNanos);
+        String words="plugin call wall budget exceeded";
+        if(cpu>=0&&cpu>=rawCpuStartedNanos){
+            long spent=cpu-rawCpuStartedNanos;
+            if(rawTickTiming==null)words=rawStoppedWords(spent,rawBudgetNanos,elapsed,rawLimitNanos);
+            else if(rawTickTiming.cpuNanos()>=0){
+                // Native Guard.stopped_words describes the full shared tick,
+                // not a new budget or only the remaining raw backstop.
+                words=rawStoppedWords(saturating(spent,rawTickTiming.cpuNanos()),rawTickTiming.budgetNanos(),
+                        saturating(elapsed,rawTickTiming.wallNanos()),rawTickTiming.backstopNanos());
+            }
+        }
         throw new IllegalStateException(words);
     }
+
+    private static long saturating(long a,long b){return a+Math.min(Long.MAX_VALUE-a,b);}
 
     // Native Guard.stopped_words for ordinary raw-clock measurements only.
     // No CPU deadline or CPU fuel ratio is inferred from this diagnostic.

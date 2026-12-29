@@ -171,7 +171,16 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     }
 
     private int settleCallback(CalciteV1RawTickMeter meter,long began,int kind,int status,CalciteV1Core core){
-        if(meter!=null&&meter.finish(began,System.nanoTime())){
+        boolean over=false;
+        if(meter!=null){
+            // Take the original raw end first, then measure the separate CPU
+            // diagnostic. CPU sampling cannot reduce or restart the guard.
+            long ended=System.nanoTime();
+            long cpuBegan=core.managedCallCpuStartNanos();
+            long cpuEnded=meter.realDiagnostics()&&cpuBegan>=0?CalciteV1Core.currentThreadCpuNanos():-1;
+            over=meter.finish(began,ended,cpuBegan,cpuEnded);
+        }
+        if(over){
             // Native Guard.settle chooses CLOCK_OVER before interpreting a returned
             // status. Keep the existing hard limit even if the backend also failed.
             // Report just this verdict, before the service transactions settle.
@@ -337,7 +346,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             var core=CalciteV1Core.serviceLoan(invocation,plugin,input,targets,null,
                     permissions==null?null:permissions.records(),null,null,worldView,players,admission,false,null)){
             core.bindManagedCallStart(beganNanos,cpuBegan);
-            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop());
+            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop(),meter.diagnostics());
             core.bindReadOnlySuggestion();
             if(services!=null)core.bindLanguage(services.language());
             if(registryView!=null)core.bindRegistry(registryView);
@@ -850,7 +859,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
             core.bindManagedCallStart(beganNanos,cpuBegan);
-            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop());
+            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop(),meter.diagnostics());
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
             if(phase==Phase.CALL&&guestMail!=null)core.bindGuestMail(guestMail.stage(plugin));

@@ -147,6 +147,7 @@ public final class ChicoryEndpointTest {
         liveManifestNegotiation();
         if(args.length==1&&args[0].equals("--abi-negotiation-only"))return;
         ChicoryCallStartFixture.run(module);
+        ChicorySharedRawDiagnosticFixture.run(module);
         ChicoryLazyErrorWordsFixture.run();
         byte[] input = utf("déterministe");
         try (var ep = new ChicoryEndpoint("plug", module)) {

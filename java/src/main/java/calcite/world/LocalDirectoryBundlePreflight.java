@@ -23,6 +23,9 @@ public final class LocalDirectoryBundlePreflight {
     public static final int ENTRIES_MAX=8192,DIRECTORY_MAX=2097152,METADATA_MAX=16384,PROBLEMS_MAX=100;
     private static final int PIECE=65536;
     public record Inspection(int files,long packed,long raw,String sha256,List<String> problems,int omittedProblems) {}
+    public record BuildInspection(Inspection archive,List<LocalNativeBuildInspection.Report> nativeBuilds,boolean wasmPresent){
+        public BuildInspection{nativeBuilds=List.copyOf(nativeBuilds);}
+    }
     private record Entry(String name,LocalPluginBundleBuilder.Row row,long data) {}
     private static final class Problems {
         final List<String> found=new ArrayList<>();int omitted;
@@ -120,7 +123,8 @@ public final class LocalDirectoryBundlePreflight {
     /** Validate exactly the associated packed extent and inflated count/CRC.
      * Stream compressed bytes into the same overall checked SHA-256 in
      * physical file order. No payload is extracted or executed. */
-    private static void contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems)throws IOException{
+    private static void contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems,
+            LocalNativeBuildInspection.Reader build)throws IOException{
         var row=e.row;
         var local=at(file,row.offset(),30+row.name().length);
         equal(local,LocalPluginBundleBuilder.local(row),"local header read: "+e.name);
@@ -133,6 +137,7 @@ public final class LocalDirectoryBundlePreflight {
                 int n=(int)Math.min(input.length,row.packed()-consumed);
                 read(file,e.data+consumed,ByteBuffer.wrap(input,0,n));consumed+=n;inflated+=n;
                 archive.update(input,0,n);crc.update(input,0,n);if(kept!=null)kept.write(input,0,n);
+                if(build!=null)build.bytes(input,0,n);
             }
         }else{
             var zip=new Inflater(true);
@@ -147,6 +152,7 @@ public final class LocalDirectoryBundlePreflight {
                     int n=zip.inflate(plain);
                     if(n>row.size()-inflated)throw new IOException("entry inflates past declared size: "+e.name);
                     inflated+=n;crc.update(plain,0,n);if(kept!=null)kept.write(plain,0,n);
+                    if(build!=null)build.bytes(plain,0,n);
                     if(n==0&&!zip.finished()&&(zip.needsDictionary()||!zip.needsInput()))
                         throw new IOException("broken deflate stream: "+e.name);
                 }
@@ -165,6 +171,15 @@ public final class LocalDirectoryBundlePreflight {
     }
 
     public static Inspection inspect(Path archive)throws IOException {
+        return inspect(archive,false).archive;
+    }
+
+    /** Explicit native format/descriptor inspection, on the same canonical verified
+     * stream as the structural check. No executable mapping, dynamic linker or trust. */
+    public static BuildInspection inspectBuilds(Path archive)throws IOException{
+        return inspect(archive,true);
+    }
+    private static BuildInspection inspect(Path archive,boolean checkBuilds)throws IOException{
         Path path=Objects.requireNonNull(archive).toAbsolutePath().normalize();
         if(path.getFileName()==null||!path.getFileName().toString().endsWith(".calcite"))throw new IOException("expected a local .calcite file");
         parents(path.getParent());var before=attrs(path);
@@ -182,15 +197,51 @@ public final class LocalDirectoryBundlePreflight {
             var central=at(file,directory,(int)directoryBytes);
             var entries=layout(file,central,count,directory,problems);
             byte[] input=new byte[PIECE],plain=new byte[PIECE];long raw=0;
-            for(var entry:entries){contents(file,entry,digest,input,plain,problems);raw+=entry.row.size();}
+            var builds=new ArrayList<LocalNativeBuildInspection.Report>();boolean wasm=false,anyBuild=false;
+            for(var entry:entries){
+                LocalNativeBuildInspection.Reader reader=null;
+                if(checkBuilds){
+                    if(entry.name.equals("plugin.wasm")){wasm=true;anyBuild=true;}
+                    if(entry.name.startsWith("native/")){
+                        anyBuild=true;var key=LocalNativeBuildInspection.key(entry.name);
+                        if(key.isEmpty())problems.add("targets: `"+entry.name+"` isn't a build the directory lists, such as native/linux-x64.so");
+                        else reader=new LocalNativeBuildInspection.Reader(key.orElseThrow(),entry.name);
+                    }
+                }
+                contents(file,entry,digest,input,plain,problems,reader);raw+=entry.row.size();
+                if(reader!=null){
+                    var report=reader.finish();builds.add(report);
+                    for(var problem:report.problems())problems.add(problem);
+                }
+            }
+            if(checkBuilds&&!anyBuild)problems.add("targets: the bundle has neither plugin.wasm nor a native library");
             equal(at(file,directory,(int)directoryBytes),central,"central directory reread");
             equal(at(file,endAt,22),end,"end record reread");
             digest.update(central);digest.update(end);
             parents(path.getParent());
             if(file.size()!=size||!same(before,attrs(path)))throw new IOException("local bundle changed during inspection");
-            return new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted);
+            return new BuildInspection(new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted),builds,wasm);
         }
     }
+    public static int runBuilds(String[] args){
+        if(args.length!=2){System.err.println("Usage: --inspect-plugin-builds LOCAL_CALCITE");return 2;}
+        try{
+            var result=inspectBuilds(Path.of(args[1]));var archive=result.archive;
+            System.out.printf(Locale.ROOT,"Local native build inspection: %d files / %d raw bytes / %d ZIP bytes / SHA-256 %s%n",
+                    archive.files,archive.raw,archive.packed,archive.sha256);
+            for(var build:result.nativeBuilds){
+                System.out.println(build.entry()+": native descriptor classification '"+build.reportedBadge()+"' (self-reported only; every native plugin still needs trust)");
+                build.claim().ifPresent(claim->System.out.println("  ABI "+claim.abiVersion()+"; size "+claim.structSize()+"; claims trusted_required="+claim.trustedRequired()+" fuel="+claim.fuel()));
+                build.note().ifPresent(System.out::println);
+            }
+            if(result.wasmPresent)System.out.println("plugin.wasm present; Wasm imports and engine validation are not checked by this native-build inspection.");
+            for(var problem:archive.problems)System.out.println("Directory problem: "+problem);
+            if(archive.omittedProblems>0)System.out.println("More directory problems: "+archive.omittedProblems);
+            System.out.println("Read-only local format and descriptor claims; not code safety, loader acceptance or directory approval. No upload.");
+            return archive.problems.isEmpty()?0:1;
+        }catch(IOException|IllegalArgumentException invalid){System.err.println("Local native build inspection refused: "+invalid.getMessage());return 1;}
+    }
+
     public static int run(String[] args){
         if(args.length!=2){System.err.println("Usage: --inspect-plugin-upload LOCAL_CALCITE");return 2;}
         try{

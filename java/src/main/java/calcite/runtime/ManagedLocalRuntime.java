@@ -15,8 +15,9 @@ public final class ManagedLocalRuntime {
             List<String> queries=List.of();
             if(args.length>10&&args[args.length-1].startsWith("query=")){
                 queries=List.of(args[args.length-1].substring(6).split(",",-1));
-                if(queries.size()>7||queries.stream().distinct().count()!=queries.size()||
-                        !Set.of("seed","difficulty","time","gametime","slime","state","border").containsAll(queries))throw new IOException("invalid private read-only queries");
+                if(queries.size()>16||queries.stream().distinct().count()!=queries.size()||
+                        queries.stream().anyMatch(q->!Set.of("seed","difficulty","time","gametime","slime","state","border","world-state").contains(q)&&
+                                !(q.startsWith("rule:")&&q.length()>5&&q.length()<=133)))throw new IOException("invalid private read-only queries");
                 args=Arrays.copyOf(args,args.length-1);
             }
             var changes=new LinkedHashMap<String,String>();
@@ -47,7 +48,7 @@ public final class ManagedLocalRuntime {
                 };
                 accepted.put(key,typed);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [border-size=DIAMETER:TICKS] [border-center=X:Z] [query=seed,difficulty,time,gametime,slime,state,border]");return 2;}
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [border-size=DIAMETER:TICKS] [border-center=X:Z] [query=seed,difficulty,time,gametime,slime,state,border,world-state,rule:NAME]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
@@ -93,6 +94,8 @@ public final class ManagedLocalRuntime {
                     for(String wanted:queries){
                         if(wanted.equals("state")){System.out.println("Private managed state: "+managed.localState());continue;}
                         if(wanted.equals("border")){System.out.println("Private managed border: "+managed.localBorder());continue;}
+                        if(wanted.equals("world-state")){System.out.println("Private managed world state: "+managed.localWorldState());continue;}
+                        if(wanted.startsWith("rule:")){System.out.println("Private managed "+wanted+" = "+managed.localGameRule(wanted.substring(5)).orElse("(not found)"));continue;}
                         if(wanted.equals("slime")){System.out.println("Private managed slime chunk: "+managed.slimeChunk());continue;}
                         String command=switch(wanted){case "time"->"time query time";case "gametime"->"time query gametime";default->wanted;};
                         var reply=managed.query(command);

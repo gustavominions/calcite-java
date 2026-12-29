@@ -139,6 +139,9 @@ public final class ManagedDaylightRuntimeTest {
                 check(observed.weatherLevels().equals(levels)&&observed.weather().rainTime()==200&&observed.weather().thunderTime()==200&&observed.clock().totalTicks()==6001+i,
                         "native fade/rain timer/local clock differs at "+i);
             }
+            var wet=h.localWorldState();check(wet.has(calcite.plugin.StockWorldState.HAS_WEATHER)&&wet.has(calcite.plugin.StockWorldState.RAINING)&&
+                    !wet.has(calcite.plugin.StockWorldState.THUNDERING)&&wet.time()==6040&&wet.dayLength()==24000&&wet.moonPhase()==0,
+                    "full typed projection lost local rainy state");
             check(h.drainLocalNotices().isEmpty(),"ordinary fade generated a state notice");
             lease.residentWitness(()->{throw new IOException("controlled rainy sky cut");});
         }catch(IOException cut){check(cut.toString().contains("controlled rainy sky cut")||cut.toString().contains("retained"),cut.toString());}

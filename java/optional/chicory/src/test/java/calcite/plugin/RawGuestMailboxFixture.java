@@ -22,6 +22,7 @@ public final class RawGuestMailboxFixture {
                 public int onLoad(CalciteV1.ContextToken t,CalciteV1Core core)throws Exception{return guest.onLoad(t,core);}
                 public int onCall(CalciteV1.ContextToken t,int kind,long target,int length,CalciteV1Core core)throws Exception{
                     check(core.rawTickBackstopNanos()>0&&System.nanoTime()-core.managedCallStartNanos()>=0,"actual live raw anchor");
+                    check(core.rawTickTiming()==null,"set clock cannot supply measured diagnostic receipt");
                     int status=guest.onCall(t,kind,target,length,core);
                     check(status==0,"guest callback actually ran");
                     if(kind==3){observed.add(target);clock.addAndGet(130_000);}

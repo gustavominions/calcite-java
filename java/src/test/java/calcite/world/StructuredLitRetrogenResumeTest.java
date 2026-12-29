@@ -1170,6 +1170,131 @@ public final class StructuredLitRetrogenResumeTest {
         System.out.println("positive terminal neighbors: stale physical source, invalid light, foreign start geometry and own positive-mob refusals");
     }
 
+    private static ChunkNbtDocument authoredTerminalStart(ChunkPos at){
+        // Same physical empty-start, stock authored solid ground as the
+        // existing positive-gap halo. Settle its real light before the
+        // FULL/terminal status experiments.
+        var bases=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+        for(var p:FeatureDependencyPlan.window(at,1)){
+            var input=oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+            var quart=SavedTerrainColumns.quarts(input,LEVEL);
+            var neighborhood=new HashMap<ChunkPos,List<RuntimePalette>>();
+            for(var near:FeatureDependencyPlan.window(p,1))neighborhood.put(near,quart);
+            var body=TerrainHandoff.assemble(p,SavedTerrainColumns.terrain(input,LEVEL),43L,neighborhood);
+            bases.put(p,new FreshStockDecoration.Column(body,new SavedChunkTicks.Queues(List.of(),List.of()),EMPTY_STRUCTURE));
+        }
+        var doc=FreshStockLighting.finish(at,bases,true,TICKS,0).document();
+        return with(doc,"PostProcessing",new ListTag(0,List.of()));
+    }
+
+    private static void positiveGapTerminalStarts(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain oldWorld)throws Exception{
+        var at=new ChunkPos(6,7);var root=Files.createTempDirectory("positive-gap-terminal-starts");
+        try{
+            SavedWorldStartTest.setUp(root);settings(root);var folder=root.resolve("dimensions/minecraft/overworld/region");
+            var raw=oldWorld.savedStarts(CENTER).children().get("minecraft:village_plains");
+            var ownerStruct=new CompoundTag(Map.of("starts",new CompoundTag(Map.of("minecraft:village_plains",raw)),
+                    "References",new CompoundTag(Map.of("minecraft:village_plains",new LongArrayTag(new long[]{CENTER.pack()})))));
+            var ownerDoc=oldGapSource(CENTER,false,"minecraft:plains",ownerStruct);
+            SavedTemplateGeometry geom;
+            try(var old=SavedWorldStart.open(root)){
+                geom=new SavedTemplateGeometry(assets.assets(),old.dataPacks(),root.resolve("generated"));
+                ownerDoc=SavedTemplateStarts.reload(ownerDoc,geom,OptionalLong.of(SEED));
+            }
+            var actualStarts=(CompoundTag)((CompoundTag)ownerDoc.tag().children().get("structures")).children().get("starts");
+            var current=FreshWorldTerrain.withStructures(DIM,43,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+            var starts=new LinkedHashMap<ChunkPos,CompoundTag>();
+            for(var p:FeatureDependencyPlan.window(at,8))starts.put(p,p.equals(CENTER)?actualStarts:(CompoundTag)EMPTY_STRUCTURE.children().get("starts"));
+            var retained=current.retainedSavedJigsawView(at,starts,geom,assets.templates(),FeatureFacts.open(facts));
+            check(retained.proof().adapted()&&retained.world().noPlacementVillageGap(at),"native old village positive gap");
+            settings(root,43);
+            var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1));
+            var outskirts=List.of(new ChunkPos(6,14),new ChunkPos(7,14));
+            check(required.size()==225&&outskirts.stream().noneMatch(required::contains),"outer slots are not active terrain dependencies");
+            var outerFull=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+            var outerTerminal=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+            for(var p:outskirts){
+                var full=authoredTerminalStart(p);outerFull.put(p,full);
+                var terminal=with(full,"status",new StringTag(p.equals(outskirts.getFirst())?"minecraft:light":"minecraft:spawn"));
+                check(LegacyProtoCompletion.structuredTerminalLightingDependency(terminal,BOUNDS),"actual unmarked terminal outer shape");
+                outerTerminal.put(p,terminal);
+            }
+            // Exact extracted native saved_of/has_light marker-free status
+            // witness, not a local reimplementation of the stage ordering.
+            try(var in=Objects.requireNonNull(StructuredLitRetrogenResumeTest.class.getResourceAsStream("retrogen-terminal-status.tsv"))){
+                var rows=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList();
+                check(rows.size()==11,"complete native status witness");
+                for(var row:rows){
+                    var fields=row.split("\\|");
+                    var shape=with(outerFull.get(outskirts.getFirst()),"status",new StringTag("minecraft:"+fields[0]));
+                    check(LegacyProtoCompletion.structuredTerminalLightingDependency(shape,BOUNDS)==Boolean.parseBoolean(fields[1]),
+                            "native terminal status mismatch "+row);
+                }
+            }
+            var original=oldGapSource(at,true,"minecraft:plains",retained.proof().structures());
+            var terrain=markOldGapTerrain(original);
+            for(var center:List.of(original,terrain)){
+                var halo=new LinkedHashMap<ChunkPos,byte[]>();
+                for(var p:FeatureDependencyPlan.window(at,8)){
+                    var doc=p.equals(at)?center:p.equals(CENTER)?ownerDoc:outerFull.containsKey(p)?outerFull.get(p)
+                            :oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+                    write(folder,doc);if(!p.equals(at))halo.put(p,doc.bytes());
+                }
+                FreshStockLighting.Full expected;
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                    var r=(TicketedStockChunks.SavedRead.Resume)disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);
+                    expected=r.finish().save(drainGap(at,r)).orElseThrow();
+                }
+                write(folder,center);
+                for(var p:outskirts){write(folder,outerTerminal.get(p));halo.put(p,outerTerminal.get(p).bytes());}
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                    var r=(TicketedStockChunks.SavedRead.Resume)disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);
+                    compareFull(r.finish().save(drainGap(at,r)).orElseThrow(),expected);
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                    compareFull(disk(owner,gen).load(at).orElseThrow(),expected);
+                }
+                for(var row:halo.entrySet())check(Arrays.equals(read(folder,row.getKey()),row.getValue()),"active gap changed outer start slot");
+                System.out.println("positive active "+center.status().orElseThrow()+" outer terminals: 1 true feature pass, 225 active terrain slots, "
+                        +"64 outer start-only positions (2 actual LIGHT/SPAWN), 288 unchanged raw physical neighbours, "
+                        +expected.document().bytes().length+"/"+expected.packet().encode().length+" exact FULL/packet");
+            }
+            // The same shape in an active terrain position must still refuse.
+            var inner=new ChunkPos(at.x()+1,at.z());check(required.contains(inner),"inner active terrain control");
+            var innerRaw=read(folder,inner);var innerTerminal=with(authoredTerminalStart(inner),"status",new StringTag("minecraft:light"));
+            write(folder,original);write(folder,innerTerminal);
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                try{disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("inner terminal admitted to active feature");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("complete physical 17x17 slot"),refused.toString());}
+            }
+            check(Arrays.equals(original.bytes(),read(folder,at))&&Arrays.equals(innerTerminal.bytes(),read(folder,inner)),"inner refusal changed source");
+            write(folder,ChunkNbtDocument.read(innerRaw));
+            var outer=outskirts.getFirst();var marked=litStage(outerFull.get(outer),"light","full");write(folder,marked);
+            check(LegacyProtoCompletion.structuredTerminalLightingDependency(marked,BOUNDS),"outer marked shape control");
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                try{disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("marked outer terminal bypassed active ownership");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("complete physical 17x17 slot"),refused.toString());}
+            }
+            check(Arrays.equals(original.bytes(),read(folder,at))&&Arrays.equals(marked.bytes(),read(folder,outer)),"marked refusal changed source");
+            write(folder,outerTerminal.get(outer));
+            // Actual post-feature physical proof CAS still owns outer starts.
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var r=(TicketedStockChunks.SavedRead.Resume)disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);
+                var columns=drainGap(at,r);var newer=with(outerTerminal.get(outer),"fixture:stale_outer",new IntTag(3243));write(folder,newer);
+                try{r.finish().save(columns);throw new AssertionError("active gap stale outer source committed");}
+                catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+                check(Arrays.equals(original.bytes(),read(folder,at))&&Arrays.equals(newer.bytes(),read(folder,outer)),"stale outer proof overwritten");
+            }
+            System.out.println("positive active gap outer terminal start proof: inner terrain, marked outer and stale physical refusals");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -1180,6 +1305,9 @@ public final class StructuredLitRetrogenResumeTest {
                 JigsawPools.openStock(verified),StockStructureTemplates.open(verified));
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"));
         var world=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+        if(args.length==1&&args[0].equals("gap_terminal_starts")){
+            positiveGapTerminalStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;
+        }
         if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("empty_start")){emptyRetainedStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("positive_border")){

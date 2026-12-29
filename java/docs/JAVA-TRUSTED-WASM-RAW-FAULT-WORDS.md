@@ -70,3 +70,39 @@ second ordinary trusted plugin remains unmetered. The old Java source
 classifies both overrun-plus-negative cases as the backend return instead.
 This is a raw trusted host diagnostic gate, not proof of native CPU/held
 time or optional interpreter deadline parity.
+
+## cumulative real shared stop words
+
+On the opt-in **real raw-clock** cohort, every successful or failed
+returned callback contributes its existing raw measured wall interval and,
+where available, its separately measured CPU interval to a diagnostic
+receipt. The latter is clipped to that interval (as the native source clips
+CPU to wall); invalid or disabled CPU sampling marks the aggregate
+unknown. The end wall timestamp is taken before this extra CPU diagnostic
+sample. The original raw wall charge, 10 ms threshold, 50 ms backstop,
+remaining hard deadline, fuel, default backend, and fault window are
+unchanged: no CPU credit, native grouped/held-clock exemption or new
+guest capability.
+
+The existing Chicory hard guard still stops on its original host anchor
+and residual limit. When it formats a stop inside the actual shared tick,
+it now uses the previous measured wall/CPU intervals and current measured
+interval against the **whole** 10/50 ms tick limits, rather than issuing
+an incorrect per-call warning against the remaining wall threshold. The
+immutable host-only receipt is unavailable on a controlled/set clock;
+unavailable real CPU measurements retain the generic fallback. The
+invocation getter refuses after close and the backend discards its
+diagnostic receipt after each call.
+
+`ChicorySharedRawDiagnosticFixture` runs the actual pinned harmless
+Chicory echo module through two admitted ordinary cohort events. After
+warmup, the first callback returns normally and the host deliberately
+delays the second before its guest store. The old backend reports, for
+example, `60.202724 ms on the wall clock / 47 ms, 5.325438 ms on the CPU`;
+the corrected measured run reports
+`63.473601 ms on the wall clock / 50 ms, 5.122396 ms on the CPU`.
+The fixture independently measures both durations and checks the exact
+unchanged residual backstop, no guest entry/output/log after the cut and
+stale receipt refusal. The previous standalone delayed-clock fixture,
+700-message actual raw controlled-clock regression (no measured receipt),
+shared fault settlement and global task-budget gates all pass.

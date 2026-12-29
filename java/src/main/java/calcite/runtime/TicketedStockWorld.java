@@ -1638,6 +1638,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.ordinaryArrowLandBound()){
                 physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
                 physics.ordinaryEntityLand(live::prepareOrdinaryEntityLand);
+                physics.ordinaryDamagingProjectileLand(live::prepareOrdinaryDamagingLand);
                 physics.nativeGroundPosts(live::postBodyGround);
                 physics.nativeProjectileSplashSound(live::residentIdleAmbient);
                 physics.nativeSlimeReceiver(live::stockSlimeReceiver);
@@ -2324,6 +2325,35 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var row=new StockStateNotices.Row(clock.totalTicks(),(own.raining()?1:0)|(own.thundering()?2:0),world.difficulty(dim).orElseThrow().difficulty().ordinal(),
                         world.border.pvp(rules.flag("pvp")),world.border.spawning(rules.flag("spawn_mobs")),world.timeline.advanceTime()&&!clock.paused());
                 return new LocalState(lease.generator().seed(),clock,row,rules.snapshot(),own,localWeather.levels(dim).orElseThrow());
+            }
+            /** Native host world_state's full typed read from the actual
+             * local held realm. Named stock dimension type, not a guest ABI
+             * handle; the verified asset supplies the day and moon tracks. */
+            public calcite.plugin.StockWorldState localWorldState()throws IOException{
+                var held=localState();var clock=held.clock();var row=held.state();
+                var env=lease.stockEnvironment();String type=lease.generator().dimensionType();
+                // overworld_day_of resolves the authenticated minecraft:day
+                // timeline and matching registered clock, never a root clock.
+                int dayLength=env.clockTimelines().stream().filter(t->t.name().equals("minecraft:day")&&
+                        t.clock().equals(clock.name())&&t.period()!=null).mapToInt(calcite.world.StockClockTimeline::period).findFirst().orElse(0);
+                long time=clock.totalTicks();var levels=held.weatherLevels();
+                int flags=calcite.plugin.StockWorldState.HAS_CLOCK|calcite.plugin.StockWorldState.HAS_WEATHER|row.weather();
+                if(row.timeRunning())flags|=calcite.plugin.StockWorldState.TIME_RUNNING;
+                if(world.timeline.hardcore)flags|=calcite.plugin.StockWorldState.HARDCORE;
+                if(row.pvp())flags|=calcite.plugin.StockWorldState.PVP;
+                if(row.spawning())flags|=calcite.plugin.StockWorldState.SPAWNING;
+                return new calcite.plugin.StockWorldState(time,dayLength==0?0:Math.floorDiv(time,dayLength),type,dayLength,
+                        env.moonPhase(type,time,levels.rainLevel(),levels.thunderLevel()),row.difficulty(),flags);
+            }
+            /** Native host world_game_rule returns the local effective PVP
+             * and spawn_mobs flags, other enabled minecraft rules read-only
+             * from the already verified shared bank. */
+            public Optional<String> localGameRule(String rule)throws IOException{
+                var held=localState();if(rule==null)return Optional.empty();
+                String name=rule.startsWith("minecraft:")?rule.substring(10):rule.startsWith(":")?rule.substring(1):rule;
+                var rules=world.timeline.rules;if(!rules.known(name))return Optional.empty();
+                return Optional.of(switch(name){case "pvp"->Boolean.toString(held.state().pvp());
+                    case "spawn_mobs"->Boolean.toString(held.state().spawning());default->rules.shown(name);});
             }
             public void setLocalTime(int ticks)throws IOException{
                 if(localContext!=null)throw new IOException("private local pose owns this cut");
