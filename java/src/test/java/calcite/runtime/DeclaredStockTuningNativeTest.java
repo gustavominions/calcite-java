@@ -81,7 +81,7 @@ public final class DeclaredStockTuningNativeTest {
                 "{potion_duration_scale:-1f}","{suspicious_stew_effects:[{id:'probe:unknown'}]}",
                 "{ominous_bottle_amplifier:5}","{can_break:{blocks:'#probe:unknown'}}",
                 "{can_place_on:{blocks:'stone',nbt:{arbitrary:1}}}",
-                "{entity_data:{id:'minecraft:player'}}")){
+                "{entity_data:{id:'minecraft:player',Health:20f}}")){
             var patch=parse(invalid);
             refuse(()->codec.read(new CompoundTag(Map.of("id",new StringTag(TOKEN),"components",patch))));
             invalidCount++;

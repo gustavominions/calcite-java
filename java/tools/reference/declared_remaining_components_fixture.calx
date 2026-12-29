@@ -1,0 +1,130 @@
+/// Complete native stock persistent component-name inventory, plus the
+/// remaining detached named saved value families. No custom guest code.
+module test.declared_remaining_components_probe
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.components.{bind_item_views,ItemCodecs}
+import registry.registries.{Registries,ItemExtensions}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import server.log.{Entry}
+import std.env.{args}
+
+fn stack(key:String,value:Tag)->Tag {
+    var components=JavaHashMap<String,Tag>()
+    components.insert(key.copy(),value.copy())
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert(String("id"),Tag.Str(String("probe:token")))
+    fields.insert(String("components"),Tag.Compound(components))
+    return Tag.Compound(fields)
+}
+fn emit(codecs:ItemCodecs,kind:str,label:str,name:String,input:Tag) {
+    let (saved,error)=codecs.stack_reporting(input)
+    if let why=error {panic("{kind} {label} {name}: {why}")}
+    let result=saved ?? panic("missing named saved value {label}")
+    println("{kind}\t{label}\t{name}\t{input.to_snbt()}\t{result.to_snbt()}")
+}
+fn variants(codecs:ItemCodecs,component:str,values:List<String>) {
+    for name in values {
+        let key="minecraft:{component}"
+        emit(codecs,"V",component,name.copy(),stack(key,Tag.Str(name.copy())))
+    }
+}
+fn registry_values(regs:Registries,name:str)->List<String> {
+    var names=List<String>()
+    if let at=regs.find(String(name)) {
+        for id in regs.synced[at].entries {names.push(id.to_string())}
+    } else if let at=regs.find_builtin(String(name)) {
+        for id in regs.builtin[at].entries {names.push(id.to_string())}
+    } else {panic("missing native registry {name}")}
+    return names
+}
+
+pub fn main() {
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    var regs=load_registries(resources,none,mut logs) ?? panic("native registries")
+    let keys=registry_values(regs,"data_component_type")
+    let at=regs.find_builtin(String("item")) ?? panic("native item registry")
+    regs.builtin[at].add(Identifier.parse(String("probe:token"))!,none)
+    var ext=ItemExtensions{}
+    ext.defaults.insert(String("probe:token"),parse(String(#"{"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default"}"#))!)
+    regs.item_extensions=some(Shared(ext))
+    let bound=bind_item_views(regs)!
+    let codecs=ItemCodecs.new(Shared(bound.copy()))
+    for key in keys {
+        let raw=stack("!{key}",Tag.Compound(JavaHashMap<String,Tag>()))
+        let (saved,error)=codecs.stack_reporting(raw)
+        if let why=error {
+            println("I\t{key}\treject\t{raw.to_snbt()}\t{why}")
+        } else {
+            let got=saved ?? panic("component inventory lost result {key}")
+            println("I\t{key}\taccept\t{raw.to_snbt()}\t{got.to_snbt()}")
+        }
+    }
+    let colors:List<String>=["white","orange","magenta","light_blue","yellow","lime","pink","gray","light_gray","cyan","purple","blue","brown","green","red","black"]
+    for component in ["wolf/collar","tropical_fish/base_color","tropical_fish/pattern_color","cat/collar","sheep/color","shulker/color","cushion/color"] {
+        variants(codecs,component,colors.copy())
+    }
+    let enums:List<(str,List<String>)>=[
+        ("fox/variant",["red","snow"]),("salmon/size",["small","medium","large"]),
+        ("parrot/variant",["red_blue","blue","green","yellow_blue","gray"]),
+        ("tropical_fish/pattern",["kob","sunstreak","snooper","dasher","brinely","spotty","flopper","stripey","glitter","blockfish","betty","clayfish"]),
+        ("mooshroom/variant",["red","brown"]),("rabbit/variant",["brown","white","black","white_splotched","gold","salt","evil"]),
+        ("horse/variant",["white","creamy","chestnut","brown","black","gray","dark_brown"]),
+        ("llama/variant",["creamy","white","brown","gray"]),("axolotl/variant",["lucy","wild","gold","cyan","blue"])
+    ]
+    for (component,values) in enums {
+        variants(codecs,component,values)
+    }
+    for (component,registry) in [
+        ("villager/variant","villager_type"),("wolf/variant","wolf_variant"),("wolf/sound_variant","wolf_sound_variant"),
+        ("pig/variant","pig_variant"),("pig/sound_variant","pig_sound_variant"),("cow/variant","cow_variant"),
+        ("cow/sound_variant","cow_sound_variant"),("chicken/variant","chicken_variant"),("chicken/sound_variant","chicken_sound_variant"),
+        ("zombie_nautilus/variant","zombie_nautilus_variant"),("frog/variant","frog_variant"),("painting/variant","painting_variant"),
+        ("cat/variant","cat_variant"),("cat/sound_variant","cat_sound_variant"),("provides_pottery_pattern","decorated_pot_pattern")
+    ] {
+        variants(codecs,component,registry_values(bound,registry))
+    }
+    let data:List<(str,str,str)>=[
+        ("profile-name","profile",#"{id:"probe:token",components:{profile:"ProbeSkin"}}"#),
+        ("profile-full","profile",#"{id:"probe:token",components:{profile:{name:"ProbeSkin",id:[I;1,2,3,4],properties:[{name:"textures",value:"synthetic",signature:"fixture"}]}}}"#),
+        ("lock-exact","lock",#"{id:"probe:token",components:{lock:{items:["paper","book"],count:{min:1,max:5},components:{custom_name:"key"}}}}"#),
+        ("lock-tag","lock",#"{id:"probe:token",components:{lock:{items:'#minecraft:planks'}}}"#),
+        ("lock-empty","lock",#"{id:"probe:token",components:{lock:{}}}"#),
+        ("bees","bees",#"{id:"probe:token",components:{bees:[{entity_data:{id:"bee"},ticks_in_hive:76,min_ticks_in_hive:600},{entity_data:{id:"minecraft:bee",Age:7,HasNectar:1b},ticks_in_hive:200,min_ticks_in_hive:600}]}}"#),
+        ("writable","writable_book_content",#"{id:"probe:token",components:{writable_book_content:{pages:["first",{raw:"raw",filtered:"safe"}]}}}"#),
+        ("written","written_book_content",#"{id:"probe:token",components:{written_book_content:{title:"Book",author:"Probe",generation:1,pages:[{text:"hello"},{raw:{text:"styled",bold:1b},filtered:"filtered"}],resolved:1b}}}"#),
+        ("map-id","map_id",#"{id:"probe:token",components:{map_id:42}}"#),
+        ("explosion","firework_explosion",#"{id:"probe:token",components:{firework_explosion:{shape:"star",colors:[I;123456,654321],fade_colors:[I;777],has_trail:1b,has_twinkle:1b}}}"#),
+        ("fireworks","fireworks",#"{id:"probe:token",components:{fireworks:{flight_duration:3b,explosions:[{shape:"small_ball",colors:[I;12]},{shape:"burst",has_twinkle:1b}]}}}"#),
+        ("bucket","bucket_entity_data",#"{id:"probe:token",components:{bucket_entity_data:{Age:42,CustomFlag:1b}}}"#),
+        ("block-state","block_state",#"{id:"probe:token",components:{block_state:{axis:"x",waterlogged:"false"}}}"#),
+        ("lodestone","lodestone_tracker",#"{id:"probe:token",components:{lodestone_tracker:{target:{dimension:"overworld",pos:[I;1,64,3]},tracked:0b}}}"#),
+        ("debug","debug_stick_state",#"{id:"probe:token",components:{debug_stick_state:{"minecraft:oak_log":"axis"}}}"#),
+        ("trim","trim",#"{id:"probe:token",components:{trim:{material:"gold",pattern:"sentry"}}}"#),
+        ("trim-inline","trim",#"{id:"probe:token",components:{trim:{material:{palette_id:"probe:palette",description:"Material"},pattern:{asset_id:"probe:pattern",description:"Pattern",decal:1b}}}}"#),
+        ("provides-trim","provides_trim_material",#"{id:"probe:token",components:{provides_trim_material:"iron"}}"#),
+        ("instrument","instrument",#"{id:"probe:token",components:{instrument:"ponder_goat_horn"}}"#),
+        ("instrument-inline","instrument",#"{id:"probe:token",components:{instrument:{sound_event:"entity.player.levelup",use_duration:3.0f,range:10.0f,durability_damage:1,description:"Probe"}}}"#),
+        ("jukebox","jukebox_playable",#"{id:"probe:token",components:{jukebox_playable:"cat"}}"#),
+        ("banner","banner_patterns",#"{id:"probe:token",components:{banner_patterns:[{pattern:"creeper",color:"red"},{pattern:{asset_id:"probe:pattern",translation_key:"probe.pattern"},color:"blue"}]}}"#),
+        ("provides-banner","provides_banner_patterns",#"{id:"probe:token",components:{provides_banner_patterns:["creeper","globe"]}}"#),
+        ("provides-banner-tag","provides_banner_patterns",#"{id:"probe:token",components:{provides_banner_patterns:'#minecraft:pattern_item/globe'}}"#),
+        ("map-marks","map_decorations",#"{id:"probe:token",components:{map_decorations:{mark:{type:"player",x:2.5d,z:-3.25d,rotation:90f}}}}"#),
+        ("sign-front","sign_text_front",#"{id:"probe:token",components:{sign_text_front:{messages:["one","two",{text:"three",bold:1b},"four"],color:"red",has_glowing_text:1b}}}"#),
+        ("sign-back","sign_text_back",#"{id:"probe:token",components:{sign_text_back:{messages:["one","two","three","four"],filtered_messages:["first","second","third","fourth"],color:"blue"}}}"#),
+        ("entity-data","entity_data",#"{id:"probe:token",components:{entity_data:{id:"pig",Health:7.5f,Age:-120,Tags:["Probe"]}}}"#),
+        ("block-entity-data","block_entity_data",#"{id:"probe:token",components:{block_entity_data:{id:"chest",Items:[],Lock:{}}}}"#)
+    ]
+    for (label,component,text) in data {
+        emit(codecs,"D",label,String(component),parse(String(text))!)
+    }
+    // Native broader data can read, while the existing bounded Java
+    // detached stock representations intentionally refuse these shapes.
+    emit(codecs,"X","entity-rich",String("entity_data"),parse(String(#"{id:"probe:token",components:{entity_data:{id:"pig",Health:7.5f,CustomName:"Probe"}}}"#))!)
+    emit(codecs,"X","block-rich",String("block_entity_data"),parse(String(#"{id:"probe:token",components:{block_entity_data:{id:"chest",CustomName:"Probe",LootTable:"probe:table"}}}"#))!)
+    emit(codecs,"X","partial-lock",String("lock"),parse(String(#"{id:"probe:token",components:{lock:{predicates:{damage:{}}}}}"#))!)
+}

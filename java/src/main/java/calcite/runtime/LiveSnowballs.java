@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.BlockPos;
 import calcite.game.EntityNumbers;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.Vec3;
@@ -39,6 +40,10 @@ final class LiveSnowballs {
         final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age;
         boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
+        double fallDistance,pendingLidDy;
+        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        Vec3 pistonDeltas=new Vec3(0,0,0);
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
@@ -48,6 +53,8 @@ final class LiveSnowballs {
             frozenTicks=EntityNumbers.intOr(original.children().get("TicksFrozen"),0);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
+            ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
+            fallDistance=original.children().get("fall_distance") instanceof DoubleTag f?f.value():0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks);}
@@ -62,6 +69,7 @@ final class LiveSnowballs {
             f.put("Item",StockItemData.toSavedPlay(stack));f.remove("life");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             if(frozenTicks>0)f.put("TicksFrozen",new IntTag(frozenTicks));else f.remove("TicksFrozen");
+            if(pushObserved){f.put("fall_distance",new DoubleTag(fallDistance));f.put("OnGround",new ByteTag((byte)(ground?1:0)));}
             return new CompoundTag(f);
         }
     }
@@ -73,6 +81,81 @@ final class LiveSnowballs {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
+    private long localPushAdmission;
+    private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
+    private void relocate(Ball ball,Vec3 next){
+        if(!ball.column().equals(ChunkPos.containing(next.x(),next.z()))||ResidentTurns.section(ball.pos.y())!=ResidentTurns.section(next.y()))
+            ball.pushAdmission=pushAdmission.getAsLong();
+        ball.pos=next;cachedViews=null;
+    }
+    private void admit(Ball ball){ball.pushAdmission=pushAdmission.getAsLong();balls.put(ball.uuid,ball);cachedViews=null;}
+    private static Aabb box(Ball b){var p=b.pos;return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
+    private static boolean zero(Vec3 v){return v.x()==0&&v.y()==0&&v.z()==0;}
+    private static boolean canonicalSavedPush(CompoundTag tag,Stack stack,Vec3 motion)throws IOException{
+        var f=tag.children();
+        if(f.containsKey("Owner")||f.containsKey("NoGravity")||!zero(motion)
+                ||!(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0
+                ||!(f.get("OnGround") instanceof ByteTag ground)||(ground.value()!=0&&ground.value()!=1))return false;
+        var normalized=new LinkedHashMap<>(f);normalized.put("fall_distance",new DoubleTag(0));normalized.put("OnGround",new ByteTag((byte)0));
+        return canonicalSavedSplash(new CompoundTag(normalized),stack);
+    }
+    record PushCandidate(int entity,long order,Vec3 feet,boolean eligible){}
+    List<PushCandidate> nativePushCandidates(Aabb area){
+        var out=new ArrayList<PushCandidate>();
+        for(var ball:balls.values())if(box(ball).intersects(area))out.add(new PushCandidate(ball.id,ball.pushAdmission,ball.pos,ball.nativePushCandidate));
+        return out;
+    }
+    private Ball nativePushBall(int id){for(var b:balls.values())if(b.id==id&&b.nativePushCandidate)return b;return null;}
+    private void applyPush(Ball b,LiveItemEntities.Move moved){
+        relocate(b,moved.position());b.velocity=moved.velocity();b.ground=moved.onGround();b.pushObserved=true;
+        // New physical geometry invalidates the old uninterrupted splash receipt.
+        b.nativeFluidCandidate=false;dirty.add(b.column());
+    }
+    boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int id,Vec3 wanted){
+        var b=nativePushBall(id);if(b==null||wanted.x()!=0||wanted.z()!=0||wanted.y()>=0||!owner.simpleCarryResidents(box(b),wanted))return false;
+        var old=b.pos;var from=b.column();var moved=world.moveItemByLid(source,old,b.velocity,wanted);
+        if(moved==null||!moved.onGround()||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        // Admit the direct native downward-to-support family only. Its
+        // recorded displacement belongs exclusively to the next Thrown.go.
+        applyPush(b,moved);b.pendingLidDy+=b.pos.y()-old.y();b.pendingLidMove=true;dirty.add(from);return true;
+    }
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int id,int axis,int sign,long now){
+        var b=nativePushBall(id);if(b==null||axis!=1||sign!=-1||b.pendingLidMove)return false;
+        var body=box(b);double delta=0;
+        for(var face:faces)if(face.intersects(body))delta=Math.max(delta,body.maxY()-face.minY());
+        if(delta<=0)return false;
+        double amount=-Math.min(delta,.5)-.01;
+        var prior=b.pistonTime==now?b.pistonDeltas:new Vec3(0,0,0);
+        double most=Math.clamp(prior.y()+amount,-.51,.51),limited=most-prior.y();
+        var wanted=new Vec3(0,limited,0);var old=b.pos;var from=b.column();
+        if(!owner.simpleCarryResidents(body,wanted))return false;
+        var moved=world.moveItemByPiston(source,piston,old,b.velocity,wanted);
+        if(moved==null||!moved.onGround()||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        b.pistonTime=now;b.pistonDeltas=new Vec3(0,most,0);
+        boolean noMove=Math.abs(limited)<=(double)1e-5F;
+        if(!noMove)applyPush(b,moved);
+        settlePushFall(b,old,noMove?new Vec3(0,0,0):wanted,b.pos,b.ground,false);
+        world.finishNativeHitGround();dirty.add(from);return true;
+    }
+    private void settlePushFall(Ball b,Vec3 old,Vec3 wanted,Vec3 at,boolean ground,boolean own){
+        var delta=new Vec3(at.x()-old.x(),at.y()-old.y(),at.z()-old.z());
+        boolean queued=own&&b.pendingLidMove;
+        if(b.fallDistance!=0||delta.y()<0||queued){
+            var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
+            var fall=queued?world.itemFallWithLid(body,wanted,delta,b.fallDistance,ground,b.pendingLidDy,true)
+                    :world.residentFall(body,wanted,delta,b.fallDistance,ground);
+            if(queued){b.pendingLidMove=false;b.pendingLidDy=0;}
+            b.fallDistance=fall.pendingDistance();b.pushObserved=true;
+            if(fall.landedDistance().isPresent()){
+                world.askNativeHitGround(b.uuid,body.move(delta.x(),delta.y(),delta.z()),at,delta,.25F,true);
+                // Ordinary stone/soil support only: nonliving farmland draws
+                // the real dimension float, never tramples (CAL-3046).
+                world.itemLanded(at,delta,EntityNumbers.intOr(b.original.children().get("Silent"),0)!=0);
+            }
+        }
+    }
+
     private final ResidentProjectilePlayers players;
     private final LiveResidentMobs mobs;
     private java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate=ignored->true;
@@ -126,7 +209,7 @@ final class LiveSnowballs {
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel,body);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
-        balls.put(uuid,ball);cachedViews=null;return true;
+        ball.nativePushCandidate=canonicalSavedPush(root,stack,vel);admit(ball);return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
         var p=player.position();var b=player.profile().body();
@@ -158,7 +241,7 @@ final class LiveSnowballs {
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,body);
         ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
-        balls.put(uuid,ball);cachedViews=null;dirty.add(column);
+        admit(ball);dirty.add(column);
         event(id,p,false,soundPitch);
         return true;
     }
@@ -196,6 +279,14 @@ final class LiveSnowballs {
             mobs.trace(ray,ball.leftOwner?null:ball.owner);
             players.trace(ray,ball.leftOwner?null:ball.owner);
             var hit=ray.hit();
+            // After real lid moves Native Thrown.go finishes those moves
+            // before Projectile.tick and the block hit. Ground/fall can
+            // also arrive cold as a saved physically landed row. Only a
+            // real neutral floor ray and complete held body cut qualify.
+            boolean deferred=ball.nativePushCandidate&&(ball.pendingLidMove||ball.ground);
+            boolean groundReceipt=deferred&&ball.ground&&hit==null&&solid&&owner.simpleCarryResidents(box(ball),v)
+                    &&world.nativeSnowballGroundImpact(ball.pos,v,block);
+            if(ball.pendingLidMove&&!groundReceipt){ball.age--;continue;}
             if(hit!=null||solid){
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 boolean ownerless=hit==null&&ball.owner==null&&!ball.original.children().containsKey("Owner");
@@ -205,7 +296,9 @@ final class LiveSnowballs {
                 if(impactGate.test(event)){
                     cachedViews=null;var start=ball.pos;boolean alreadyShot=ball.shot;
                     var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,false):null;
-                    ball.pos=hit==null?block.point():hit.point();
+                    if(groundReceipt&&!world.nativeSnowballGroundImpact(start,v,block)){ball.age--;continue;}
+                    relocate(ball,hit==null?block.point():hit.point());
+                    if(groundReceipt)settlePushFall(ball,start,v,ball.pos,true,true);
                     firstShot(ball);
                     world.finishNativeHitGround();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
@@ -234,6 +327,7 @@ final class LiveSnowballs {
                 // Native Projectile.tick is reached even where a later
                 // hit callback cancels. That temporary native hit pose
                 // is not represented by this Java cancellation path.
+                if(ball.pendingLidMove){ball.age--;continue;}
                 ball.shot=true;ball.nativeFluidCandidate=false;
             }
             var to=ChunkPos.containing(end.x(),end.z());
@@ -241,7 +335,7 @@ final class LiveSnowballs {
             if(!from.equals(to))activate.at(to);
             cachedViews=null;
             var old=ball.pos;
-            ball.pos=end;
+            relocate(ball,end);ball.nativePushCandidate=false;
             double pushed=world.snowballBubbleY(old,end,v.y(),false);
             ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());
             if(pushed!=v.y())ball.nativeFluidCandidate=false;

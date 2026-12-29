@@ -33,8 +33,8 @@ public final class DeclaredItemSave {
             ATTACK_ANIMATION,INTERACT_ANIMATION,ATTRIBUTE_MODIFIERS,BREAK_SOUND,TOOLTIP_DISPLAY,USE_EFFECTS,
             UNBREAKABLE,WAXED,GLINT,DYE,BASE_COLOR,DYED_COLOR,TOOLTIP_STYLE,NOTE_BLOCK_SOUND,
             BUNDLE,CONTAINER,CHARGED,REMAINDER,SULFUR,POT,RECIPES,LOOT);
-    private static boolean supportedComponent(String name){
-        return COMPONENTS.contains(name)||StockItemData.namedGameplayComponent(name);
+    static boolean supportedComponent(String name){
+        return COMPONENTS.contains(name)||StockItemData.namedAdditionalComponent(name);
     }
     private static final Set<String> FIELDS=Set.of("Slot","id","count","components");
     private static final Set<String> TEMPLATE_FIELDS=Set.of("id","count","components");
@@ -264,7 +264,7 @@ public final class DeclaredItemSave {
                 throw new ProtocolException("declared dispense behavior is not the supported default");
             }
             default -> {
-                if(StockItemData.namedGameplayComponent(name))return StockItemData.namedPersistentComponent(name,value);
+                if(StockItemData.namedAdditionalComponent(name))return StockItemData.namedPersistentComponent(name,value);
                 throw new ProtocolException("unsupported declared component "+name);
             }
         }

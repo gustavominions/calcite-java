@@ -423,6 +423,39 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!silent)honeySound.accept(feet);
         return true;
     }
+    @Override public boolean nativeSnowballGroundImpact(Vec3 feet,Vec3 wanted,calcite.game.BlockRaycast.Hit hit){
+        if(!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()||wanted.x()!=0||wanted.z()!=0||wanted.y()>=0
+                ||hit==null||hit.missed()||hit.border()||hit.face()!=Direction.UP)return false;
+        // The stock clip begins on the ground surface, hence the 0.001
+        // inside-ray point is a real additional tiny downward move. Native
+        // Thrown.go can land again here after a piston has already reset
+        // fall to zero; do not collapse it into the original push.
+        double down=(feet.y()+wanted.y()-feet.y())*.001;
+        if(hit.point().x()!=feet.x()||hit.point().z()!=feet.z()||hit.point().y()!=feet.y()+down)return false;
+        var support=calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,0,0,false).orElse(null);
+        if(support==null||!support.equals(hit.block()))return false;
+        int state=level.block(support).orElse(-1);
+        if(!inertEscapeCube(state)&&!(state>=0&&registry.blockType(state)==FARMLAND))return false;
+        // The tiny-displacement projectile go still visits its current
+        // dry volume. Refuse any nonneutral fluid or inside effect; the
+        // actual supporting shape and block ray prove the landing.
+        var body=box(feet).sweep(0,down,0).deflate((double)1e-5F);
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=floor(body.minZ());z<=floor(body.maxZ());z++)for(int y=floor(body.minY());y<=floor(body.maxY());y++)for(int x=floor(body.minX());x<=floor(body.maxX());x++){
+                var at=new BlockPos(x,y,z);int s=reads.state(at).orElse(-1);
+                if(ResidentPistonShape.moving(s)){
+                    // The actual downward stock source may still have its
+                    // progress=1 moving row until the next block tick.
+                    var motion=piston(at);
+                    if(motion!=null&&motion.progress()==1F&&motion.extending()&&motion.facing()==0
+                            &&!motion.source()&&motion.whole()&&inertEscapeCube(motion.moved()))continue;
+                    return false;
+                }
+                if(s!=0&&!inertEscapeCube(s)&&!(s>=0&&registry.blockType(s)==FARMLAND))return false;
+            }
+        }
+        return true;
+    }
     private java.util.function.Consumer<Vec3> rocketHoneySound=at->{};
     void rocketHoneySound(java.util.function.Consumer<Vec3> sink){rocketHoneySound=Objects.requireNonNull(sink);}
     @Override public boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){

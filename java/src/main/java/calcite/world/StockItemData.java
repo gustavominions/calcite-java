@@ -774,16 +774,62 @@ public final class StockItemData {
             Component.GLIDER,Component.INTANGIBLE_PROJECTILE,Component.COMPOSTABLE,Component.COOKING_FUEL,Component.BREWING_FUEL,
             Component.FOOD,Component.POTION_CONTENTS,Component.POTION_DURATION_SCALE,Component.SUSPICIOUS_STEW_EFFECTS,
             Component.OMINOUS_BOTTLE_AMPLIFIER,Component.CAN_BREAK,Component.CAN_PLACE_ON);
-    static boolean namedGameplayComponent(String name){
+    private static final Set<Component> NAMED_REMAINING_COMPONENTS=Set.of(
+            Component.PROFILE,Component.LOCK,Component.BEES,Component.WRITABLE_BOOK,Component.WRITTEN_BOOK,
+            Component.MAP_ID,Component.FIREWORK_EXPLOSION,Component.FIREWORKS,Component.BUCKET_ENTITY_DATA,
+            Component.BLOCK_STATE,Component.LODESTONE_TRACKER,Component.DEBUG_STICK_STATE,Component.TRIM,
+            Component.PROVIDES_TRIM_MATERIAL,Component.INSTRUMENT,Component.JUKEBOX_PLAYABLE,Component.BANNER_PATTERNS,
+            Component.PROVIDES_BANNER_PATTERNS,Component.MAP_DECORATIONS,Component.SIGN_TEXT_FRONT,Component.SIGN_TEXT_BACK,
+            Component.ENTITY_DATA,Component.BLOCK_ENTITY_DATA);
+    static boolean namedAdditionalComponent(String name){
         Component type=COMPONENTS.get(name);
-        return type!=null&&NAMED_GAMEPLAY_COMPONENTS.contains(type);
+        return type!=null&&(type.variant()!=null||NAMED_GAMEPLAY_COMPONENTS.contains(type)||NAMED_REMAINING_COMPONENTS.contains(type));
+    }
+
+    // Native ItemPredicate saved representation, never evaluated here.
+    // The existing strict stock saved predicate owner normalizes the
+    // bounded literal/exact subset. A non-empty partial predicate, which
+    // that owner cannot fully retain, must not be silently dropped.
+    private static Utility namedSavedLock(Tag input) {
+        if(!(input instanceof CompoundTag map)||!Set.of("items","count","components","predicates").containsAll(map.children().keySet()))return null;
+        if(map.children().containsKey("predicates")&&!(map.children().get("predicates") instanceof CompoundTag empty&&empty.children().isEmpty()))return null;
+        if(map.children().get("count") instanceof CompoundTag range&&!Set.of("min","max").containsAll(range.children().keySet()))return null;
+        // Retain the bounded saved metadata gate before recursing through
+        // any exact component values. No account/registry lookup or effect.
+        new StockItemMetadata(map);
+        if(reservedNamedMarker(map))return null;
+        Set<String> tags=Set.of();
+        if(map.children().get("items") instanceof StringTag filter&&filter.value().startsWith("#")){
+            String id=BlockEntitySaveOracle.parseId(filter.value().substring(1)).id();
+            if(id==null)return null;
+            new StockItemUseData.References(StockItemUseData.Registry.ITEMS,id,List.of());
+            tags=Set.of(id);
+        }
+        Set<String> known=tags;
+        try {
+            var parsed=BlockSavedItems.lock(map,registry->registry.equals("minecraft:item_tag")?known:null);
+            if(parsed.error()!=null||!(parsed.value() instanceof CompoundTag normal))return null;
+            return new Utility(StockItemLock.fromFields(normal.children()),null);
+        }catch(UnsupportedOperationException unsupported){return null;}
+    }
+    private static boolean reservedNamedMarker(Tag t){
+        if(t instanceof CompoundTag c){
+            if(c.children().containsKey("calcite:item"))return true;
+            for(Tag child:c.children().values())if(reservedNamedMarker(child))return true;
+        }else if(t instanceof ListTag list){
+            for(Tag child:list.elements())if(reservedNamedMarker(child))return true;
+        }
+        return false;
     }
 
     static Tag namedPersistentComponent(String name,Tag input)throws ProtocolException {
         var type=COMPONENTS.get(name);
         Utility decoded=null;
         try {
-            if (type!=null) switch(type) {
+            if(type!=null&&type.variant()!=null){
+                String variant=string(input);
+                if(variant!=null)decoded=new Utility(type.variant().fromSaved(variant),null);
+            }else if (type!=null) switch(type) {
                 case ENCHANTMENTS,STORED_ENCHANTMENTS -> {
                     var enchantments=readEnchantments(input,true,true);
                     if(enchantments!=null) decoded=new Utility(enchantments.value(),enchantments.error());
@@ -877,11 +923,62 @@ public final class StockItemData {
                     if(amplifier!=null&&amplifier>=0&&amplifier<=4)decoded=new Utility(new NumberValue(amplifier),null);
                 }
                 case CAN_BREAK,CAN_PLACE_ON -> decoded=readStoredBlockFilter(input,true);
+                case PROFILE -> {
+                    var profile=parseDisplayProfile(input,true,true);
+                    if(profile!=null)decoded=new Utility(profile,null);
+                    else {
+                        var read=StockDisplayFields.read(input,true);
+                        if(read!=null)decoded=new Utility(read.value(),read.error());
+                    }
+                }
+                case LOCK -> decoded=namedSavedLock(input);
+                case BEES -> {
+                    var hive=readHive(input,true);
+                    if(hive!=null)decoded=new Utility(hive,null);
+                    else decoded=readStoredHive(input,true);
+                }
+                case WRITABLE_BOOK,WRITTEN_BOOK -> {
+                    var read=StockBooks.read(input,true,type==Component.WRITTEN_BOOK);
+                    if(read==null&&type==Component.WRITTEN_BOOK)read=StockBooks.readStyled(input,true);
+                    if(read!=null)decoded=new Utility(read.book(),read.error());
+                }
+                case MAP_ID -> {
+                    Integer id=intValue(input,true);
+                    if(id!=null)decoded=new Utility(new NumberValue(id),null);
+                }
+                case FIREWORK_EXPLOSION -> decoded=new Utility(parseExplosion(input,true,false),null);
+                case FIREWORKS -> decoded=new Utility(parseFireworks(input,true,false),null);
+                case BUCKET_ENTITY_DATA -> {
+                    var data=readMetadata(input,true);
+                    if(data!=null&&!reservedNamedMarker(data.saved()))decoded=new Utility(data,null);
+                }
+                case BLOCK_STATE -> {
+                    var fields=record(input);
+                    if(fields!=null){
+                        var props=new LinkedHashMap<String,String>();
+                        for(var entry:fields.entrySet()){
+                            String value=string(entry.getValue());
+                            if(!(entry.getKey() instanceof String key)||value==null){props=null;break;}
+                            props.put(key,value);
+                        }
+                        if(props!=null)decoded=new Utility(new StockItemMetadata.Properties(props),null);
+                    }
+                }
+                case LODESTONE_TRACKER,DEBUG_STICK_STATE -> decoded=readUtility(type,input,true);
+                case TRIM,PROVIDES_TRIM_MATERIAL,INSTRUMENT,JUKEBOX_PLAYABLE,BANNER_PATTERNS,PROVIDES_BANNER_PATTERNS,MAP_DECORATIONS ->
+                        decoded=readOrnament(type,input,true);
+                case SIGN_TEXT_FRONT,SIGN_TEXT_BACK -> decoded=readSign(input,true);
+                case ENTITY_DATA,BLOCK_ENTITY_DATA -> decoded=readWorldData(type,input,true);
                 default -> { }
             }
-            if(decoded!=null&&decoded.error()==null&&decoded.value()!=null)
-                return savedComponent(decoded.value(),true);
-        } catch(IllegalArgumentException unsupported) { /* same bounded passive codec subset */ }
+            if(decoded!=null&&decoded.error()==null&&decoded.value()!=null){
+                Tag saved=savedComponent(decoded.value(),true);
+                if(type==Component.LOCK||type==Component.ENTITY_DATA||type==Component.BLOCK_ENTITY_DATA||type==Component.BEES){
+                    if(reservedNamedMarker(saved))throw new ProtocolException("reserved named carrier marker");
+                }
+                return saved;
+            }
+        } catch(IllegalArgumentException|UnsupportedOperationException unsupported) { /* same bounded detached codec subset */ }
         throw new ProtocolException("unsupported or invalid declared component "+name);
     }
 

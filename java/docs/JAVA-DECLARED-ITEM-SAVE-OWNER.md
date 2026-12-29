@@ -187,3 +187,56 @@ and zero result blobs already matched Java. The test assertions now
 require that complete native result (never accept a lossy success or
 any bytes), and both full legacy suites pass all eight/seven existing
 wire/NBT/hash vectors. No stock production diagnostic was changed.
+
+## Complete registered stock persistent type inventory (bounded data)
+
+The explicit detached named-item owner now binds every one of the
+120 registered **persistent stock component types** in the pinned
+native 26.4.1 registry. The three remaining registered component IDs,
+`creative_slot_lock`, `additional_trade_cost` and
+`map_post_processing`, are transient; both explicit additions and
+removals are refused by saved data. This is type-name coverage of
+the bounded existing stock representations, not a claim to accept
+every valid value of each native codec.
+
+The last 54 types comprise 31 pinned named stock appearance/color
+families, plus 23 passive data families: display profile, lock,
+saved bees, writable/written books, map ID and markers, firework
+data, bucket data, block state, lodestone/debug state, trim/material/
+instrument/banner/song descriptors, both sign sides, and typed
+stock entity/block-entity metadata. The existing pinned registry
+lists, item-independent codecs and size/shape/refusal limits are
+reused. They do not create entities or blocks, gather account
+information, read maps, resolve locks, play an instrument or effect,
+evaluate predicates, alter registrations, or obtain live item
+authority. Exact/simple stock lock predicates are retained with
+known stock references; a nonempty partial predicate is refused.
+The normal bounded typed stock world metadata restrictions remain
+in place; rich arbitrary NBT and custom holder/component declarations
+remain unsupported. The reserved client-carrier marker is explicitly
+refused throughout the added typed metadata lane.
+
+`declared_remaining_components_fixture.calx` executes the actual
+native item codec against its registered data component inventory:
+123 IDs, 120 successful persistent-type removals, and all three
+exact native transient errors. It independently emits all 290 named
+values from the 31 stock enum/registry appearance families and 29
+saved values from the other 23 codecs. Java matches every positive
+typed NBT result and its second read, checks the complete component
+name set and every named stock appearance value against the pinned
+Java catalog, and refuses all three transient types. All 439 native
+positive row inputs (including the successful inventory removals)
+are persisted in 14 real `PlayerSaveFiles` players with one ordinary
+stock slot each: prior gzip backups, unrelated fields, canonical
+named rows and cold reordered registry-local IDs are exact. Sixty-three
+malformed/unknown controls and three native-valid broader values
+(rich entity/BE data and nonempty partial locks) remain refused.
+The 290 named values are exhaustive for these pinned stock families,
+not inline or arbitrary custom holders.
+
+This closes the registered-stock-type inventory for the explicitly
+bound detached saved item owner only. The full #1746 native mod
+server lifecycle, guest and custom component codecs, arbitrary
+custom registry or holder data, plugin callbacks, custom stack wire
+projection, live player/inventory admission, gameplay, and broader
+value shapes remain separate unimplemented ownership boundaries.
