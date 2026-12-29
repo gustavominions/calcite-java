@@ -21,7 +21,6 @@ import java.util.function.Consumer;
 
 /** One player's base-game statistics. The session owner serializes access and sends dirty entries. */
 public final class PlayerStatistics {
-    private static final String CUSTOM = "minecraft:custom";
     private final StatisticRegistry registry = StatisticRegistry.VANILLA_26_4_1;
     private final OpenCounts counts = new OpenCounts();
     private final HashSet<String> dirty = new HashSet<>();
@@ -38,29 +37,34 @@ public final class PlayerStatistics {
     private record Decoded(Map<String, Count> values, String error) {}
 
     public int value(String type, String value) {
-        Count existing = counts.get(StatisticRegistry.name(type, value));
-        return existing == null ? 0 : existing.count;
+        var key=registry.stockKey(type,value);
+        // Read of an unfamiliar/aliased textual key retains the previous name lookup.
+        var existing=counts.get(key==null?StatisticRegistry.name(type,value):key.name());
+        return existing==null?0:existing.count;
     }
 
     public void set(String type, String value, int count) {
-        requireStat(type, value);
-        store(new Count(type, value, count));
+        store(requireStat(type,value),count);
     }
 
     public void award(String type, String value, int increment) {
-        requireStat(type, value);
-        long sum = (long) value(type, value) + increment;
-        var updated = new Count(type, value, (int) Math.min(sum, Integer.MAX_VALUE));
-        if (scoring) scored.add(new ScoreChange(updated.name(), Optional.of(increment)));
-        store(updated);
+        award(requireStat(type,value),increment);
+    }
+    private void award(StatisticRegistry.StatKey key,int increment){
+        var cell=counts.cell(key);
+        long sum=(long)cell.count+increment;
+        // Like the native Counted cell, upper saturation and signed low wrapping.
+        cell.count=(int)Math.min(sum,Integer.MAX_VALUE);
+        if(scoring)scored.add(new ScoreChange(key.name(),Optional.of(increment)));
+        dirty.add(key.name());
     }
 
-    public void awardCustom(String path, int increment) { award(CUSTOM, registry.customValue(path), increment); }
+    public void awardCustom(String path, int increment) { award(registry.customKey(path),increment); }
 
     public void resetCustom(String path) {
-        var updated = new Count(CUSTOM, registry.customValue(path), 0);
-        if (scoring) scored.add(new ScoreChange(updated.name(), Optional.empty()));
-        store(updated);
+        var key=registry.customKey(path);
+        if(scoring)scored.add(new ScoreChange(key.name(),Optional.empty()));
+        store(key,0);
     }
 
     public List<ScoreChange> takeScored() {
@@ -69,17 +73,16 @@ public final class PlayerStatistics {
         return out;
     }
 
-    private void requireStat(String type, String value) {
-        if (registry.find(type, value).isEmpty()) throw new IllegalArgumentException("no stat `" + type + "` `" + value + "`");
+    private StatisticRegistry.StatKey requireStat(String type,String value){
+        var key=registry.stockKey(type,value);
+        if(key==null)throw new IllegalArgumentException("no stat `" + type + "` `" + value + "`");
+        return key;
     }
-
-    private void store(Count count) {
-        String name = count.name();
-        counts.put(name, count);
-        dirty.add(name);
+    private void store(StatisticRegistry.StatKey key,int count){
+        counts.cell(key).count=count;
+        dirty.add(key.name());
     }
-
-    public void markAllDirty() { counts.visit(true, c -> dirty.add(c.name())); }
+    public void markAllDirty(){counts.visit(true,c->dirty.add(c.key.name()));}
 
     public List<Count> takeDirty() {
         var copied = new HashSet<String>((Math.max(12, dirty.size()) * 4 + 2) / 3);
@@ -88,29 +91,29 @@ public final class PlayerStatistics {
         var sent = new OpenCounts();
         for (String stat : copied) sent.put(stat, Objects.requireNonNull(counts.get(stat)));
         var output = new ArrayList<Count>();
-        sent.visit(true, output::add);
+        sent.visit(true,c->output.add(c.snapshot()));
         return List.copyOf(output);
     }
 
     PlayStatsPackets.Award takeAward() {
         var sent = new ArrayList<PlayStatsPackets.Stat>();
         for (Count c : takeDirty()) {
-            var id = registry.find(c.type(),c.value()).orElseThrow();
-            sent.add(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.values()[id.type()],id.value(),c.count()));
+            var key=Objects.requireNonNull(registry.stockKey(c.type(),c.value()));
+            sent.add(new PlayStatsPackets.Stat(PlayStatsPackets.Kind.values()[key.typeId()],key.valueId(),c.count()));
         }
         return new PlayStatsPackets.Award(sent);
     }
 
     /** Deterministic Calcite statistics JSON: registry-ordered groups, Java buckets within one group. */
     public String saveJson() {
-        var buckets = new HashMap<String, HashMap<String,Count>>();
-        counts.visit(false, c -> buckets.computeIfAbsent(c.type, ignored -> new HashMap<>()).put(c.name(), c));
+        var buckets = new HashMap<String,HashMap<String,Cell>>();
+        counts.visit(false,c->buckets.computeIfAbsent(c.key.type(),ignored->new HashMap<>()).put(c.key.name(),c));
         var types = new LinkedHashMap<String,Object>();
         for (String type : registry.types()) {
             var group = buckets.get(type);
             if (group == null) continue;
             var values = new LinkedHashMap<String,Integer>();
-            for (Count c : group.values()) values.put(c.value, c.count);
+            for(Cell c:group.values())values.put(c.key.value(),c.count);
             types.put(type, values);
         }
         var root = new LinkedHashMap<String,Object>();
@@ -159,7 +162,8 @@ public final class PlayerStatistics {
             }
         }
         stats.counts.reserve(all.size());
-        all.forEach(stats.counts::put);
+        all.forEach((name,count)->stats.counts.put(name,
+                new Cell(stats.requireStat(count.type,count.value),count.count)));
         String error = missed(errors, failed);
         return new Loaded(stats, error == null ? List.of() : List.of("ERROR Failed to parse statistics for " + label + ": " + error));
     }
@@ -290,10 +294,18 @@ public final class PlayerStatistics {
         out.append('"');
     }
 
+    /** Mutable cells never escape the session owner. Count remains an immutable public
+     * snapshot so a later award cannot overwrite a queued packet or prior observed result. */
+    private static final class Cell {
+        final StatisticRegistry.StatKey key;
+        int count;
+        Cell(StatisticRegistry.StatKey key,int count){this.key=key;this.count=count;}
+        Count snapshot(){return new Count(key.type(),key.value(),count);}
+    }
     /** Stats never delete keys; preserve the open table's iterator, spliterator and resize order. */
     private static final class OpenCounts {
         private String[] keys = new String[32];
-        private Count[] values = new Count[32];
+        private Cell[] values = new Cell[32];
         private int size;
 
         private static int slot(String name, String[] entries) {
@@ -304,9 +316,18 @@ public final class PlayerStatistics {
             return index;
         }
 
-        Count get(String name) { return values[slot(name, keys)]; }
+        Cell get(String name){return values[slot(name,keys)];}
+        Cell cell(StatisticRegistry.StatKey key){
+            int i=slot(key.name(),keys);
+            var found=values[i];
+            if(found!=null)return found;
+            var made=new Cell(key,0);
+            keys[i]=key.name();values[i]=made;
+            if(size++>=keys.length*3/4)reserve(size+1);
+            return made;
+        }
 
-        void put(String name, Count count) {
+        void put(String name,Cell count){
             int index = slot(name, keys);
             boolean fresh = keys[index] == null;
             keys[index] = name;
@@ -319,7 +340,7 @@ public final class PlayerStatistics {
             while (capacity > slots * 3 / 4) slots <<= 1;
             if (slots == keys.length) return;
             var nextKeys = new String[slots];
-            var nextValues = new Count[slots];
+            var nextValues = new Cell[slots];
             for (int i = keys.length - 1; i >= 0; i--) {
                 if (keys[i] == null) continue;
                 int to = slot(keys[i], nextKeys);
@@ -330,7 +351,7 @@ public final class PlayerStatistics {
             values = nextValues;
         }
 
-        void visit(boolean descending, Consumer<Count> visitor) {
+        void visit(boolean descending, Consumer<Cell> visitor) {
             for (int i = 0; i < keys.length; i++) {
                 int slot = descending ? keys.length - i - 1 : i;
                 if (values[slot] != null) visitor.accept(values[slot]);

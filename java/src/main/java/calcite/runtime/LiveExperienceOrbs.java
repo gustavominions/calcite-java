@@ -32,10 +32,10 @@ final class LiveExperienceOrbs {
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity,
                 long honeyLandings) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
-    private static final class Resident {
+    static final class Resident {
         final ExperienceOrb orb;final CompoundTag original;final float pitch;
         final StockSelectorTags selectorTags;
-        long admission,honeyLandings,pushAdmission,pistonTime=Long.MIN_VALUE;
+        long admission,honeyLandings,pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         boolean nativePushCandidate,pendingLidMove;
         double pendingLidDy;
@@ -102,7 +102,7 @@ final class LiveExperienceOrbs {
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var r=orbs.get(uuid);return r==null||r.savedEscapeRetired?Optional.empty():r.orb.bodyRandomState();
     }
-    private void admit(Resident r){r.admission=++admission;r.pushAdmission=pushAdmission.getAsLong();orbs.put(r.orb.uuid(),r);enter(r,r.column());}
+    private void admit(Resident r){r.admission=++admission;r.pushAdmission=pushAdmission.getAsLong();r.tickOrder=r.pushAdmission;orbs.put(r.orb.uuid(),r);enter(r,r.column());}
     private void enter(Resident r,ChunkPos column){byColumn.computeIfAbsent(column,k->new TreeMap<>()).put(r.admission,r);}
     private void leave(Resident r,ChunkPos column){
         var group=byColumn.get(column);if(group==null||group.remove(r.admission)!=r)throw new IllegalStateException("orb column index changed");
@@ -339,11 +339,23 @@ final class LiveExperienceOrbs {
     void viewer(ExperienceOrb.Player player){roster.put(realm,player);}
     void forgetPlayer(int entity){roster.remove(realm,entity);}
     @FunctionalInterface interface Activate { void at(ChunkPos pos)throws IOException; }
-    void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,Activate activate)throws IOException {
-        var active=java.util.Set.copyOf(ticking);
-        if(orbs.isEmpty())return;
-        var players=roster.in(realm);
-        var world=new ExperienceOrb.World(){
+    boolean hasResidents(){return !orbs.isEmpty();}
+    Collection<Resident> residents(){return orbs.values();}
+    Collection<Resident> residents(ChunkPos column){
+        var rows=byColumn.get(column);return rows==null?List.of():rows.values();
+    }
+    // Both dispatch paths retain precisely the same captured player roster,
+    // physics adapter and activation owner for one ordinary world turn.
+    final class BodyTurn{
+        final Set<ChunkPos> active;
+        final Activate activate;
+        final long gameTime;
+        final List<ExperienceOrb.Player> players;
+        final ExperienceOrb.World world;
+        private BodyTurn(Set<ChunkPos> active,long gameTime,Activate activate){
+            this.active=active;this.gameTime=gameTime;this.activate=activate;
+        players=roster.in(realm);
+        world=new ExperienceOrb.World(){
             public List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){return physics.blocks(area);}
             public int minimumY(){return physics.minimumY();}
             public boolean underwaterEyes(ExperienceOrb o){
@@ -395,8 +407,9 @@ final class LiveExperienceOrbs {
             }
             public void matchMerges(ExperienceOrb o){merge(o);}
         };
-        for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
-            var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
+        }
+        void tick(Resident r)throws IOException{
+            var o=r.orb;if(o.removed()||!active.contains(r.column()))return;
             r.waterTurn=null;
             if(r.waterOwner){
                 if(players.isEmpty()&&o.following()==null&&!o.onGround()&&!r.pendingLidMove&&savedEscapeOwnerGate.test(o)&&isolatedSavedEscape(o))
@@ -411,7 +424,7 @@ final class LiveExperienceOrbs {
                 // No general lava, air/fire or peer transition is inferred
                 // if the physical cut changes after the last certified row.
                 if(lavaBurnSound==null||!players.isEmpty()||o.following()!=null||o.onGround()||o.bodyRandomState().isEmpty()
-                        ||!savedEscapeOwnerGate.test(o)||!isolatedSavedEscape(o)||!terrain.nativeOrbLavaShell(o.position(),false))continue;
+                        ||!savedEscapeOwnerGate.test(o)||!isolatedSavedEscape(o)||!terrain.nativeOrbLavaShell(o.position(),false))return;
                 // Native baseTick observes source lava before fire_tick,
                 // which counts down without the out-of-lava burn pulse.
                 if(r.lavaFire>0)r.lavaFire--;
@@ -427,6 +440,20 @@ final class LiveExperienceOrbs {
             }
             dirty.add(from);dirty.add(to);
         }
+    }
+    List<Resident> captureTurns(List<ChunkPos> relisted){
+        return turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()));
+    }
+    BodyTurn prepareBodyTurn(Set<ChunkPos> active,long gameTime,Activate activate){
+        return new BodyTurn(active,gameTime,activate);
+    }
+    void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long gameTime,Activate activate)throws IOException {
+        if(orbs.isEmpty())return;
+        var turn=prepareBodyTurn(Set.copyOf(ticking),gameTime,activate);
+        for(var r:captureTurns(relisted))turn.tick(r);
+        retireRemoved();
+    }
+    void retireRemoved(){
         // During an orb's turn, taking one in only marks it removed. Retire after iteration.
         var retired=orbs.values().iterator();
         while(retired.hasNext()){var r=retired.next();if(r.orb.removed()){destroyed.accept(r.orb.uuid());leave(r,r.column());retired.remove();}}

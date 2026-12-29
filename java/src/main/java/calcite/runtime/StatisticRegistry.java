@@ -29,6 +29,8 @@ public final class StatisticRegistry {
     private final Map<String, Map<String, Integer>> ids;
     private final Map<String, List<String>> names;
     private final List<String> types;
+    private final Map<String,Map<String,StatKey>> statKeys;
+    private final Map<String,StatKey> customKeys;
 
     private StatisticRegistry() {
         var tables = new LinkedHashMap<String, Map<String,Integer>>();
@@ -64,9 +66,37 @@ public final class StatisticRegistry {
             namesByRegistry.put(key, List.copyOf(entries.keySet()));
         });
         names = Map.copyOf(namesByRegistry);
+        // The stock registry is immutable. Format each typed statistic's persistent key
+        // once instead of allocating/validating it on every player award.
+        var typed=new HashMap<String,Map<String,StatKey>>();
+        var custom=new HashMap<String,StatKey>();
+        for(int t=0;t<types.size();t++){
+            String type=types.get(t);
+            var values=names.get(TYPE_REGISTRIES.get(t));
+            var keys=new HashMap<String,StatKey>((values.size()*4+2)/3);
+            for(int v=0;v<values.size();v++){
+                String value=values.get(v);
+                var key=new StatKey(type,value,name(type,value),t,v);
+                keys.put(value,key);
+                if(type.equals(CUSTOM_TYPE)&&value.startsWith("minecraft:"))custom.put(value.substring(10),key);
+            }
+            typed.put(type,Map.copyOf(keys));
+        }
+        statKeys=Map.copyOf(typed);
+        customKeys=Map.copyOf(custom);
     }
 
     public record Ids(int type, int value) {}
+    record StatKey(String type,String value,String name,int typeId,int valueId) {}
+    StatKey stockKey(String type,String value){
+        var keys=statKeys.get(type);
+        return keys==null?null:keys.get(value);
+    }
+    StatKey customKey(String path){
+        var key=path==null?null:customKeys.get(path);
+        if(key==null)throw new IllegalArgumentException("unknown custom statistic " + path);
+        return key;
+    }
 
     public int entityTypeId(String name){
         int id=lookup("entity_type",identifier(name,':'));

@@ -65,13 +65,18 @@ final class EnvironmentAssets {
     static EnvironmentAssets load(VerifiedVanillaBundle bundle,boolean language,boolean density,boolean packedLanguage)throws IOException {
         var result = new EnvironmentAssets();
         String english = null, deprecated = null;
+        // Only the independently verified native language part of a held
+        // boot can bypass the source JSON. Detached/packed candidates are
+        // unchanged, and a missing/stale part falls back to the pinned JAR.
+        var cachedLanguage=language&&!packedLanguage?bundle.readBootLanguage():null;
+        boolean sourceLanguage=language&&cachedLanguage==null;
         var functions=new HashMap<String,Object>();
         var routers=new HashMap<String,Object>();
         try (var zip = bundle.serverEntries()) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
-                if (language && name.equals(LANG + "en_us.json")) english = utf8(zip, 2 << 20);
-                if (language && name.equals(LANG + "deprecated.json")) deprecated = utf8(zip, MAX_JSON);
+                if (sourceLanguage && name.equals(LANG + "en_us.json")) english = utf8(zip, 2 << 20);
+                if (sourceLanguage && name.equals(LANG + "deprecated.json")) deprecated = utf8(zip, MAX_JSON);
                 if (!(name.startsWith(DATA) && name.endsWith(".json"))) continue;
                 name = name.substring(DATA.length(),name.length()-5);
                 result.addCommandName(name);
@@ -92,7 +97,8 @@ final class EnvironmentAssets {
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
         if (language) {
-            result.language=readLanguage(english,deprecated,packedLanguage);
+            result.language=cachedLanguage!=null?cachedLanguage:readLanguage(english,deprecated,packedLanguage);
+            if(cachedLanguage==null&&!packedLanguage)bundle.keepBootLanguage(result.language);
             result.componentJson=BundledJsonTree.open(bundle.gsonBytes());
         }
         if(density) {

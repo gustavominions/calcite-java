@@ -1,0 +1,250 @@
+module test.stock_mixed_loose_turn_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.item_entity.{ItemEntity}
+import nbt.snbt.{parse}
+import world.pos.{ChunkPos}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower,ExperienceOrb}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{MobLight}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub stone:u32;pub split:bool;pub active:bool}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=x+z
+        let high=if self.split and x<5{-32}else{64}
+        return some(if y<high{self.stone}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.active and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{_=self.active;return chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+
+
+fn apple()->Tag{
+    return match parse(String(#"{id:"minecraft:apple",count:1}"#)){
+        ok(v)=>v,
+        err(e)=>panic("{e}")
+    }
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    for mode in 0..6{
+        let air=Air{stone:stone,split:mode>=3,active:true}
+        var es=Entities.new()
+        let admission=match mode%3{0=>[1,2,3],1=>[2,3,1],_=>[3,1,2]}
+        for id in admission{
+            let x=f64(id*3)+0.5
+            let y=if mode>=3 and id==1{-31.87}else{64.13}
+            if id==2{
+                var o=ExperienceOrb.new(id,7,x,y,8.5,7)
+                o.age=20;o.count=2;o.body.vx=0.0;o.body.vy=-0.3;o.body.vz=0.0;o.body.fall=2.0
+                es.add_orb(o)
+            }else{
+                var e=ItemEntity.moving(id,7,x,y,8.5,apple(),0.0,-0.3,0.0)
+                e.age=20;e.pickup_delay=8;e.body.fall=2.0
+                es.add(e)
+            }
+        }
+        // Real global engine; no detached imitation of the loop.
+        for id in es.in_chunk(ChunkPos{x:0,z:0}){es.tick_again(id,0u64)}
+        // Listing itself is not an own turn.
+        var sounds=List<EntitySound>()
+        es.begin_tick()
+        let paused=Air{stone:stone,split:mode>=3,active:false}
+        while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},paused,-64,false,List<Follower>(),mut sounds){
+            assert(es.take_shown().is_empty(),"paused body posted")
+        }
+        es.end_tick()
+        es.begin_tick()
+        while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){
+            let who=es.shown_by.copy();let shown=es.take_shown()
+            for i in 0usize..shown.len(){
+                if let Shown.GameEvent((event,_,_,_,_))=shown[i]{
+                    if event=="minecraft:hit_ground"{println("hit {mode} {who[i]}")}
+                }
+            }
+        }
+        es.end_tick()
+        for id in es.in_chunk(ChunkPos{x:0,z:0}){
+            let b=es.body_at(id)!
+            let (age,delay,count)=if id==2{
+                let o=es.orb(id);(o.age,0,o.count)
+            }else{
+                let e=es.item(id);(e.age,e.pickup_delay,e.count())
+            }
+            println("save {mode} {id} {b.y.to_bits()} {b.vy.to_bits()} {b.fall.to_bits()} {b.on_ground} {age} {delay} {count}")
+        }
+    }
+}

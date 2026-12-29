@@ -1,0 +1,119 @@
+/// Native mutable statistics cells, actual stock IDs, score/dirty output and saved JSON.
+module stock_statistics_cells_fixture
+import world.stats.{PlayerStats,stat_types,stat_ids}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import protocol.wire.{Writer,write_packet}
+import protocol.play.{ClientboundAwardStats,SentStat}
+import protocol.state.{State}
+import storage.progress.{Kind,ProgressFiles}
+import json.strict.{parse_strict}
+import server.log.{Entry}
+import std.bytes.{hex}
+
+fn set(s:mut PlayerStats,kind:String,value:String,count:i32){
+    s.set(kind.copy(),value.copy(),count)
+    println("s\t{kind}\t{value}\t{count}")
+}
+fn award(s:mut PlayerStats,kind:String,value:String,by:i32){
+    s.award(kind.copy(),value.copy(),by)
+    println("a\t{kind}\t{value}\t{by}\t{s.value(kind,value)}")
+}
+fn custom(s:mut PlayerStats,path:String,by:i32){
+    let value="minecraft:{path}"
+    if path=="jump" {s.award_custom_key("jump","minecraft.custom:minecraft.jump",by)}
+    else if path=="drop"{s.award_custom_key("drop","minecraft.custom:minecraft.drop",by)}
+    else{s.award(String("minecraft:custom"),value.copy(),by)}
+    println("u\t{path}\t{by}\t{s.value(String("minecraft:custom"),value)}")
+}
+fn reset(s:mut PlayerStats){s.reset_custom("jump");println("r\tjump")}
+fn score(s:mut PlayerStats){
+    var values=List<String>()
+    for (name,by) in s.take_scored(){
+        if let n=by {values.push("{name}={n}")}else{values.push("{name}=-")}
+    }
+    let shown=if values.is_empty(){String("-")}else{values.join(",")}
+    println("c\t{shown}")
+}
+fn packet(s:mut PlayerStats,codecs:ItemCodecs){
+    var sent=List<SentStat>()
+    for c in s.take_dirty(){
+        let (kind,value)=stat_ids(codecs,c.kind.copy(),c.value.copy())!
+        sent.push(SentStat{kind:kind,value:value,count:c.count})
+    }
+    var w=Writer.new()
+    write_packet(ClientboundAwardStats{stats:sent},State.Play,mut w)
+    assert(w.problem()==none)
+    println("p\t{hex(w.into_bytes())}")
+}
+fn detached(s:mut PlayerStats){
+    var out=List<String>()
+    for c in s.take_dirty(){out.push("{c.kind}={c.value}={c.count}")}
+    println("x\t{out.join(",")}")
+}
+fn json(s:PlayerStats)->String{
+    let files=ProgressFiles.at(Kind.Stats,String("players/stats"))
+    return files.text(s.to_json())
+}
+fn save(s:PlayerStats){println("j\t{hex(json(s).to_bytes())}")}
+fn rejoin(s:mut PlayerStats){s.mark_all_dirty();println("m")}
+fn exercise(codecs:ItemCodecs,scoring:bool){
+    var s=PlayerStats{scoring:scoring}
+    println("n\t{scoring}")
+    packet(mut s,codecs)
+    custom(mut s,String("jump"),1)
+    award(mut s,String("minecraft:mined"),String("minecraft:stone"),1)
+    award(mut s,String("minecraft:used"),String("minecraft:stick"),1)
+    award(mut s,String("minecraft:picked_up"),String("minecraft:paper"),7)
+    custom(mut s,String("drop"),1)
+    award(mut s,String("minecraft:dropped"),String("minecraft:paper"),2)
+    custom(mut s,String("jump"),3)
+    detached(mut s)
+    custom(mut s,String("jump"),1)
+    score(mut s)
+    packet(mut s,codecs)
+    set(mut s,String("minecraft:custom"),String("minecraft:jump"),i32.MIN)
+    custom(mut s,String("jump"),-1)
+    custom(mut s,String("jump"),12)
+    reset(mut s)
+    custom(mut s,String("jump"),-12)
+    packet(mut s,codecs)
+    score(mut s)
+    // Every stock custom key, then many ordinary registry keys and table resizes.
+    for i in 0..78 {
+        let value=codecs.builtin_name("custom_stat",i)!
+        set(mut s,String("minecraft:custom"),value.copy(),i*97-321)
+        custom(mut s,value[10..],i%11-5)
+    }
+    packet(mut s,codecs)
+    score(mut s)
+    let types=stat_types()
+    for t in 0usize..8 {
+        let (kind,_)=types[t].copy()
+        for i in 0..40 {
+            let value=if t==0{codecs.builtin_name("block",i)!}else if t<6{codecs.builtin_name("item",i)!}else{codecs.builtin_name("entity_type",i)!}
+            set(mut s,kind.copy(),value.copy(),i*127-151)
+            let by=if i%13==0{i32.MAX}else{i%13-6}
+            award(mut s,kind.copy(),value,by)
+        }
+        packet(mut s,codecs)
+        score(mut s)
+    }
+    rejoin(mut s)
+    packet(mut s,codecs)
+    save(s)
+    let serialized=json(s)
+    var logs=List<Entry>()
+    var cold=PlayerStats.loaded(codecs,some(parse_strict(serialized.to_bytes())!),String("players/stats/player.json"),mut logs)
+    assert(logs.is_empty())
+    println("l\t{hex(json(cold).to_bytes())}")
+    rejoin(mut cold)
+    packet(mut cold,codecs)
+    score(mut cold)
+    packet(mut cold,codecs)
+}
+pub fn main(){
+    let codecs=ItemCodecs.new(Shared(Registries{synced:[],builtin:builtin_registries()}))
+    exercise(codecs.copy(),false)
+    exercise(codecs,true)
+}

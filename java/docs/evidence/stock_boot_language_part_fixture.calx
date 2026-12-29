@@ -1,0 +1,20 @@
+/// Exact independent CAL-1819 native LANGUAGE part, using the pinned local archive.
+module stock_boot_language_part_fixture
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zlib.{crc32}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let language=vanilla_language(jar,mut logs)!
+    let (ends,texts)=language.to_bytes()
+    var writer=Writer.new()
+    writer.byte_array(ends)
+    writer.byte_array(texts)
+    let part=writer.into_bytes()
+    println("{ends.len()}\t{texts.len()}\t{part.len()}\t{hex(sha256(part))}\t{crc32(part)}")
+}

@@ -15,6 +15,7 @@ final class StockBootFiles {
     private static final String SERVER="vanilla-26.4.1-server.jar";
     private static final String GSON="vanilla-26.4.1-gson.jar";
     private static final String PLACES="vanilla-26.4.1-boot-places.bin";
+    private static final String LANGUAGE="vanilla-26.4.1-boot-language.bin";
     private final Path cache;
     record Cached(byte[] server,byte[] gson,DiskView disk) {}
     StockBootFiles(Path cache){this.cache=cache.toAbsolutePath().normalize();}
@@ -62,6 +63,22 @@ final class StockBootFiles {
             System.err.println("Couldn't save vanilla boot locations: "+refused.getMessage());
         }
         disk.bind(selected);
+    }
+
+    /** Optional native language part, from this same fixed checked cache. */
+    java.util.Map<String,String> readLanguage(){
+        try{
+            checkDirectory();byte[] bytes=readOwned(cache.resolve(LANGUAGE),StockBootLanguage.FILE_BYTES);
+            return bytes==null?null:StockBootLanguage.decode(bytes);
+        }catch(IOException invalid){return null;}
+    }
+
+    void keepLanguage(java.util.Map<String,String> words){
+        try{
+            checkDirectory();writeOwned(cache.resolve(LANGUAGE),StockBootLanguage.encode(words));
+        }catch(IOException|IllegalArgumentException refused){
+            System.err.println("Couldn't keep vanilla boot language: "+refused.getMessage());
+        }
     }
 
     private byte[] readOwned(Path path,int limit)throws IOException{

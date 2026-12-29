@@ -27,14 +27,16 @@ public final class VerifiedVanillaBundle {
     private final StockZipIndex index;
     private final StockZipIndex worldIndex;
     private final StockZipIndex.DiskRead disk;
+    private final StockBootFiles bootCache;
 
     private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed)throws IOException {
-        this(server,gson,indexed,false,null);
+        this(server,gson,indexed,false,null,null);
     }
 
-    private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed,boolean boot,StockZipIndex.DiskRead disk)throws IOException {
+    private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed,boolean boot,StockZipIndex.DiskRead disk,StockBootFiles bootCache)throws IOException {
         this.server=server;this.gson=gson;this.index=indexed?new StockZipIndex(server):null;
         this.worldIndex=boot?(index!=null?index:new StockZipIndex(server)):null;this.disk=disk;
+        this.bootCache=boot&&disk!=null?bootCache:null;
     }
 
     /** The actual server boot obtains both the Zip readers and the world's
@@ -44,7 +46,7 @@ public final class VerifiedVanillaBundle {
         try{
             var cached=kept.read();
             if(cached!=null&&INNER_SHA.equals(sha(cached.server()))&&GSON_SHA.equals(sha(cached.gson()))){
-                var bundle=new VerifiedVanillaBundle(cached.server(),cached.gson(),false,true,cached.disk());
+                var bundle=new VerifiedVanillaBundle(cached.server(),cached.gson(),false,true,cached.disk(),kept);
                 kept.saveLocations(bundle,cached.disk());
                 System.out.println("Reading cached pinned vanilla data from "+cache);
                 return bundle;
@@ -55,7 +57,7 @@ public final class VerifiedVanillaBundle {
         StockBootFiles.DiskView disk=null;
         try{disk=kept.keep(acquired.server,acquired.gson);}
         catch(IOException refused){System.err.println("Couldn't keep vanilla data in "+cache+": "+refused.getMessage());}
-        var boot=new VerifiedVanillaBundle(acquired.server,acquired.gson,false,true,disk);
+        var boot=new VerifiedVanillaBundle(acquired.server,acquired.gson,false,true,disk,kept);
         if(disk!=null)kept.saveLocations(boot,disk);
         return boot;
     }
@@ -121,6 +123,9 @@ public final class VerifiedVanillaBundle {
         var indexed=index!=null?index:worldIndex;
         return indexed==null?new ZipInputStream(new ByteArrayInputStream(server)):indexed.cursor();
     }
+
+    java.util.Map<String,String> readBootLanguage(){return bootCache==null?null:bootCache.readLanguage();}
+    void keepBootLanguage(java.util.Map<String,String> words){if(bootCache!=null)bootCache.keepLanguage(words);}
 
     byte[] gsonBytes(){return gson.clone();}
 
