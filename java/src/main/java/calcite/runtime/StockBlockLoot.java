@@ -601,9 +601,12 @@ public final class StockBlockLoot {
     }
 
     private CommandModifier compileCommandModifier(Object raw){
+        return compileCommandModifier(raw,null);
+    }
+    private CommandModifier compileCommandModifier(Object raw,StockLootItemFacts.Smelting selectedSmelt){
         var holder=Map.of("modifier",raw);
         commandModifiers(holder);
-        var compiled=functions(raw);
+        var compiled=functions(raw,selectedSmelt);
         return (original,random)->{
             // Native modify_asking invokes the modifier even for ItemStack.EMPTY.
             var start=original==null?new Loot(0,0):new Loot(original.item(),original.count(),original.patch());
@@ -625,6 +628,7 @@ public final class StockBlockLoot {
         private final calcite.pack.ServerDataPacks packs;
         private final StockBlockLoot compiler;
         private final boolean stockFacts;
+        private Optional<StockLootItemFacts.Smelting> selectedSmelt;
         private List<String> captured;
         private List<String> admitted;
         private final Map<String,Optional<CommandModifier>> compiled=new HashMap<>();
@@ -666,15 +670,21 @@ public final class StockBlockLoot {
                 if(depth!=0||quoted)return Optional.empty();
                 Object value=modifierJsonValue(JsonReader.parseTree(text),null,0);
                 if(!(value instanceof Map<?,?>)&&!(value instanceof List<?>))return Optional.empty();
+                StockLootItemFacts.Smelting smelt=null;
                 if(!stockFacts) {
                     for(Object row:value instanceof List<?> entries?entries:List.of(value)){
                         var f=map(row);
                         String type=string(f.containsKey("function")?f.get("function"):f.get("type"));
-                        if(type.equals("minecraft:enchant_randomly")||type.equals("minecraft:furnace_smelt"))
-                            return Optional.empty();
+                        if(type.equals("minecraft:enchant_randomly"))return Optional.empty();
+                        if(type.equals("minecraft:furnace_smelt")){
+                            if(compiler.itemFunctions==null)return Optional.empty();
+                            if(selectedSmelt==null)selectedSmelt=compiler.itemFunctions.selectedSmelting(packs);
+                            if(selectedSmelt.isEmpty())return Optional.empty();
+                            smelt=selectedSmelt.get();
+                        }
                     }
                 }
-                return Optional.of(compiler.compileCommandModifier(value));
+                return Optional.of(compiler.compileCommandModifier(value,smelt));
             }catch(java.nio.charset.CharacterCodingException|UnsupportedLoot|IllegalArgumentException refused){
                 return Optional.empty();
             }
@@ -1122,7 +1132,8 @@ public final class StockBlockLoot {
         if(fields.containsKey("functions")&&fields.containsKey("modifier"))throw bad("ambiguous loot modifiers");
         return functions(fields.containsKey("modifier")?fields.get("modifier"):fields.get("functions"));
     }
-    private List<Function> functions(Object raw){
+    private List<Function> functions(Object raw){return functions(raw,null);}
+    private List<Function> functions(Object raw,StockLootItemFacts.Smelting selectedSmelt){
         if(raw==null)return List.of();
         var out=new ArrayList<Function>();
         for(var one:raw instanceof List<?> entries?entries:List.of(raw)){
@@ -1153,7 +1164,8 @@ public final class StockBlockLoot {
                     checkKeys(f,Set.of("type","function","conditions","condition","use_input_count"));
                     if(itemFunctions==null)throw bad("missing smelting loot facts");
                     boolean each=bool(f.getOrDefault("use_input_count",Boolean.TRUE));
-                    yield (in,c)->in.stream().map(s->smelt(s,each)).toList();
+                    var recipes=selectedSmelt==null?(StockLootItemFacts.Smelting)itemFunctions::smelting:selectedSmelt;
+                    yield (in,c)->in.stream().map(s->smelt(s,each,recipes)).toList();
                 }
                 case "minecraft:copy_components" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","source","include","exclude"));
@@ -1277,9 +1289,9 @@ public final class StockBlockLoot {
         LOG.log(System.Logger.Level.WARNING,"Couldn't set damage of loot item "+s.told());
         return s;
     }
-    private Loot smelt(Loot s,boolean each){
+    private Loot smelt(Loot s,boolean each,StockLootItemFacts.Smelting recipes){
         if(s.empty())return s;
-        var result=itemFunctions.smelting(s.item());
+        var result=recipes.get(s.item());
         if(result==null){
             LOG.log(System.Logger.Level.WARNING,"Couldn't smelt "+s.told()+" because there is no smelting recipe");
             return s;

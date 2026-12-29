@@ -126,7 +126,8 @@ public final class LiveItemEntities {
         DripleafLandPost(DripleafLandPlan plan){this.plan=Objects.requireNonNull(plan);}
     }
     public enum Fluid { NONE, WATER, LAVA }
-    public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
+    public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown,boolean horizontalCollision) {
+        public Move(Vec3 position,Vec3 velocity,boolean onGround,BlockPos support,boolean supportKnown){this(position,velocity,onGround,support,supportKnown,false);}
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
     enum NativeItemReads { NONE,FAST,NORMAL }
@@ -159,6 +160,7 @@ public final class LiveItemEntities {
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
         default boolean acceptNativeNeutralMovementEvents(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){return false;}
+        default boolean acceptNativeCorpseStep(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted){return false;}
         default boolean acceptNativeCorpseLanding(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted){return false;}
         /** Null means this ray cannot be resolved by the held stock cut. */
         default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}

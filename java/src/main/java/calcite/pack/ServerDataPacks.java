@@ -322,6 +322,15 @@ public final class ServerDataPacks {
         });
     }
 
+    /** Selected recipe headers are usable only against unchanged item identities/tags and
+     * unfiltered lower packs. Return no partial catalogue on budget/authority failure. */
+    public Optional<List<String>> selectedCookingRecipeNames() {
+        if(enabled.isEmpty()||!enabled.getFirst().equals("vanilla")||!bundleReceipts.isEmpty()
+                ||filters.stream().anyMatch(rules->!rules.isEmpty())||overrides.keySet().stream()
+                .anyMatch(id->id.path().startsWith("tags/item/")))return Optional.empty();
+        return selectedNames("recipe/",256,1L<<20);
+    }
+
     private Optional<List<String>> selectedNames(String prefix,int maxNames,long maxBytes) {
         if(maxNames<0||maxBytes<0)throw new IllegalArgumentException("selected catalogue bounds");
         var names=new ArrayList<String>();long bytes=0;

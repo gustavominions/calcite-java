@@ -278,6 +278,26 @@ public final class StockBlockItemCommandTest {
         var changedPacks=calcite.pack.ServerDataPacks.open(changed,Optional.empty(),LevelData.VANILLA_FEATURES);
         var guarded=loot.withSelectedStorageBlockLoot(changedPacks,(ns,path)->{throw new AssertionError("storage read");});
         assert guarded.selectedItemModifierNames().equals(List.of("p:count"));
+        String valid="{\"type\":\"minecraft:smelting\",\"ingredient\":[\"minecraft:stick\",\"minecraft:paper\"],"
+                +"\"cookingtime\":7,\"experience\":0.25,\"category\":\"misc\",\"result\":{\"id\":\"minecraft:diamond\"}}";
+        for(String invalid:List.of(valid.replace("minecraft:paper","minecraft:air"),
+                valid.replace("minecraft:stick","unknown:stick"),valid.replace("minecraft:stick","#minecraft:logs"),
+                valid.replace("minecraft:diamond","unknown:diamond"),valid.replace("misc","unrecognised"),
+                valid.replace("minecraft:smelting","unknown:smelting"),valid.replace("7,","7,\"cookingtime\":8,"),
+                valid.replace("\"id\":","\"components\":{},\"id\":"))){
+            put(changed,"datapacks/p/data/p/recipe/changed.json",invalid);
+            var v=loot.withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks.open(changed,Optional.empty(),LevelData.VANILLA_FEATURES),
+                    (ns,path)->{throw new AssertionError();});
+            assert v.selectedItemModifierNames().equals(List.of("p:count")):invalid;
+        }
+        put(changed,"datapacks/p/data/p/recipe/changed.json",valid);
+        var accepted=loot.withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks.open(changed,Optional.empty(),LevelData.VANILLA_FEATURES),
+                (ns,path)->{throw new AssertionError();});
+        for(String in:List.of("stick","paper"))assert accepted.selectedCommandModifier("p:smelt")
+                .apply(item(in,3),new Draws()).equals(item("diamond",3));
+        put(changed,"datapacks/p/data/p/tags/item/any.json","{\"values\":[]}");
+        assert loot.withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks.open(changed,Optional.empty(),LevelData.VANILLA_FEATURES),
+                (ns,path)->{throw new AssertionError();}).selectedItemModifierNames().equals(List.of("p:count"));
         // Source-native 1000 suggestions cap from a real selected resource
         // catalogue, with no filesystem reopen or slot access during hints.
         var bulk=changed.resolve("bulk");
@@ -515,6 +535,69 @@ public final class StockBlockItemCommandTest {
     private static CommandTreePacket.Node child(CommandTreePacket.Tree tree,CommandTreePacket.Node parent,String name){
         return parent.children().stream().map(tree.nodes()::get).filter(n->n.kind().equals(new CommandTreePacket.Literal(name))).findFirst().orElseThrow();
     }
+    /** Same folder stack/input names as selected_smelting_recipe_fixture.calx.
+     * No active plugin or station. The op2 detached modifier and physical barrel
+     * use the captured world pack, including after a cold reopen. */
+    private static void selectedCooking(Path world,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+        StockWorldInitializer.createFlat(world,assets,42);
+        seed(world,B,BARREL,"barrel","cooking witness");
+        var lower=world.resolve("datapacks/lower");var upper=world.resolve("datapacks/higher");
+        put(lower,"pack.mcmeta",META);put(upper,"pack.mcmeta",META);
+        var packs=new LevelData.DataPacks(List.of("vanilla","file/lower","file/higher"),List.of());
+        var old=LevelDatFile.readCurrent(world);
+        LevelDatFile.saveCurrent(world,new LevelData(old.name(),old.gameType(),old.difficulty(),old.allowCommands(),old.time(),
+            old.spawn(),old.initialized(),old.brands(),old.modded(),old.removedFeatures(),old.versionHistory(),old.player(),
+            Optional.of(packs),old.features()),System.currentTimeMillis());
+        String first=null,last=null;
+        try(var reader=new java.io.BufferedReader(new java.io.InputStreamReader(java.util.Objects.requireNonNull(
+            StockBlockItemCommandTest.class.getResourceAsStream("/calcite/runtime/selected-cooking-probe.tsv"))))){
+            for(String line;(line=reader.readLine())!=null;){
+                var row=line.split("\t");var id=row[1].split(":");
+                String path="data/"+id[0]+"/recipe/"+id[1]+".json",raw=row[3];
+                String input=(raw.startsWith("#")?"#minecraft:"+raw.substring(1):"minecraft:"+raw);
+                String doc="{\"type\":\"minecraft:%s\",\"ingredient\":\"%s\",\"cookingtime\":40,\"result\":{\"id\":\"minecraft:%s\",\"count\":%s}}"
+                    .formatted(row[2],input,row[4],row[5]);
+                put(row[0].equals("lower")?lower:upper,path,doc);
+                if(row[0].equals("higher")&&row[1].equals("a:first")){first=path;last=doc;}
+            }
+        }
+        put(upper,"data/probe/item_modifier/smelt.json","{\"function\":\"minecraft:furnace_smelt\"}");
+        put(upper,"data/probe/item_modifier/one.json","{\"function\":\"minecraft:furnace_smelt\",\"use_input_count\":false}");
+        for(int epoch=0;epoch<2;epoch++){
+            try(var save=SavedWorldStart.open(world)){
+                save.registry(registry);
+                try(var owner=calcite.LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate()).open(save)){
+                    owner.bindEntityIds(new AtomicInteger()::incrementAndGet);
+                    var level=owner.level(WORLD);
+                    try(var hold=level.holdSpawn(B)){
+                        load(level,B);var f=new Fixture(owner);var loot=owner.blockLoot().orElseThrow();
+                        assert loot.selectedItemModifierNames().equals(List.of("probe:one","probe:smelt"));
+                        // Editing after capture changes only the next cold epoch.
+                        if(epoch==0)put(upper,first,last.replace("minecraft:diamond","minecraft:emerald"));
+                        String input=epoch==0?"diamond":"emerald";
+                        var md=loot.selectedCommandModifier("probe:smelt");java.util.random.RandomGenerator r=()->{throw new AssertionError("smelt drew rng");};
+                        for(var row:List.of(new Object[]{"beef","book",9},new Object[]{"cobblestone","cobblestone",3},
+                            new Object[]{"gold_nugget",input,6},new Object[]{"iron_nugget","iron_ingot",6},
+                            new Object[]{"oak_log","stick",6},new Object[]{"potato","baked_potato",3}))
+                            assert md.apply(item((String)row[0],3),r).equals(item((String)row[1],(int)row[2])):java.util.Arrays.toString(row);
+                        assert loot.selectedCommandModifier("probe:one").apply(item("gold_nugget",41),r).equals(item(input,2));
+                        assert md.apply(item("gold_nugget",41),r).equals(item(input,64));
+                        // The selected named projection does not replace the normal stock table.
+                        assert loot.commandModifier("{type:furnace_smelt}").apply(item("beef",3),r).equals(item("cooked_beef",3));
+                        if(epoch==1)assert f.store(BARREL).slot(0).equals(item("diamond",6));
+                        reply(f.execute("item replace block 1026 -60 2 container.0 with gold_nugget 3"),WITH,1,1026,-60,2);
+                        assert f.execute("item modify block 1026 -60 2 container.0 probe:smelt",1,true).isEmpty();
+                        assert f.store(BARREL).slot(0).equals(item("gold_nugget",3));
+                        reply(f.execute("item modify block 1026 -60 2 container.0 probe:smelt"),MODIFY,1,1026,-60,2);
+                        assert f.store(BARREL).slot(0).equals(item(input,6));
+                    }
+                }
+            }
+        }
+        var cold=(ListTag)reopened(world,B,BARREL).children().get("Items");
+        assert cold.elements().stream().filter(v->v instanceof CompoundTag c&&c.children().get("Slot").equals(new ByteTag((byte)0)))
+            .map(v->StockItemData.fromSavedPlay((CompoundTag)v).stack()).findFirst().orElseThrow().equals(item("emerald",6));
+    }
     public static void main(String[] args)throws Exception{
         String config=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(config==null){calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");return;}
@@ -576,6 +659,7 @@ public final class StockBlockItemCommandTest {
             assert coldItems.elements().stream().filter(v->v instanceof CompoundTag c&&c.children().get("Slot").equals(new ByteTag((byte)1)))
                     .map(v->StockItemData.fromSavedPlay((CompoundTag)v).stack()).findFirst().orElseThrow().equals(item("cooked_beef",9));
             namedCopies(temp.resolve("copies"),assets,registry);
+            selectedCooking(temp.resolve("selected-cooking"),assets,registry);
             tree();
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
         System.out.println("native chest/barrel item commands: two real regions, duplicate-free viewer deltas, slot provider and live inline and named modifiers, exact selected suggestion bodies, cold pack replacement, source cuts, refusal/loot guards and persisted reopen");

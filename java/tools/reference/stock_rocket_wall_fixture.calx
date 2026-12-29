@@ -1,0 +1,92 @@
+module test.stock_rocket_wall_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.thrown.{ThrownItem}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub stone:u32; pub axis:i32 }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    return some(if (y>=64 and y<(if self.axis>=3 {65} else {68})) and (((self.axis==0 or self.axis==3) and x==9) or ((self.axis==1 or self.axis==4) and z==9)) {self.stone} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f)
+ let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+ for axis in [0,1,2,3,4] {for cold in [false,true] {for wrap in [false,true] {
+   let shaft=Shaft{stone:stone,axis:axis}
+   var data=compound(snbt("\{Pos:[8.70d,64.2d,8.70d],Motion:[0.20d,0.01d,0.18d],Rotation:[0.0f,0.0f],HasBeenShot:1b,Life:1,LifeTime:30,Fire:0s,Air:300s,fall_distance:0.0d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+   if wrap {data.insert(String("Rotation"),Tag.List([Tag.Float(-300.0f32),Tag.Float(-80.0f32)]))}
+   data.insert(String("UUID"),uuid_tag((3053i64,1i64)))
+   var lines=List<Entry>()
+   var o=ThrownItem.loaded_rocket(1,2811729812990449635i64,data,none,0,mut lines) ?? panic("rocket load failed")
+   var sounds=List<EntitySound>()
+   for tick in 1..=8 {
+      if cold and tick==3 {
+         let Tag.Compound(saved)=o.saved() else panic("saved shape")
+         o=ThrownItem.loaded_rocket(1,2811729812990449635i64,saved,none,0,mut lines) ?? panic("cold load failed")
+      }
+      _=o.rocket_start(f,m,t,shaft,-64,false,none,(-3.0e7,-3.0e7,3.0e7,3.0e7),none,mut sounds)
+      o.rocket_move(f,m,t,shaft,mut sounds)
+      let burst=o.rocket_end(mut sounds)
+      println("{axis} {cold} {wrap} {tick} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.y_rot.to_bits()} {o.body.x_rot.to_bits()} {o.body.horizontal_collision} {o.body.fall.to_bits()} {o.life} {o.lifetime} {o.body.random.raw_seed()} {burst}")
+   }
+ }}}
+}

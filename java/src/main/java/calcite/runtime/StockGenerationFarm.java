@@ -19,11 +19,14 @@ final class StockGenerationFarm {
     private static final Set<Integer> AIR=Set.of(REG.blockTypeId("minecraft:air"),
             REG.blockTypeId("minecraft:cave_air"),REG.blockTypeId("minecraft:void_air"));
     /** The pinned stock animals/mooshrooms tags contain only grass/mycelium.
-     * For the exact no-context solid floor lane, top_non_colliding does not
-     * move down. All listed block types have the stock full solid shape. */
+     * These ordinary full blocks are cell-contained regardless of context. */
     private static final Set<Integer> FLOORS=types("grass_block","mycelium","stone","dirt","coarse_dirt","podzol",
             "andesite","diorite","granite","deepslate","tuff","calcite","sand","red_sand","gravel",
             "terracotta","snow_block","packed_ice","ice","bedrock","glass");
+    private static final Set<Integer> FLUIDS=types("water","lava");
+    // No offset, context-dependent or overhanging shapes in this lane:
+    // the native spawn and movement tables use the same static box IDs.
+    private static final Set<Integer> PARTIAL=types("snow","farmland","dirt_path","moss_carpet","lily_pad");
     private static final Set<Integer> PLANTS=types("short_grass","tall_grass","fern","large_fern","dead_bush","bush",
             "dandelion","poppy","blue_orchid","allium","azure_bluet","red_tulip","orange_tulip","white_tulip","pink_tulip",
             "oxeye_daisy","cornflower","lily_of_the_valley","sunflower","lilac","rose_bush","peony");
@@ -38,13 +41,28 @@ final class StockGenerationFarm {
         var ids=new HashSet<Integer>();for(String name:names){int id=REG.blockTypeId("minecraft:"+name);if(id<0)throw new IllegalStateException("unknown stock farm block "+name);ids.add(id);}return Set.copyOf(ids);
     }
     private static boolean known(int state){return state>=0&&state<REG.blockStates().size();}
-    private static boolean floor(int state){return known(state)&&FLOORS.contains(REG.blockType(state))&&ResidentSpawnPosition.fullCollision(state);}
-    /** Immutable ordinary shape facts only. -1 is unproved geometry. No
-     * unknown/conditional collision is substituted by an empty shape. */
+    private static final class Land {
+        private static final byte[] STOCK=load();
+        private static byte[] load(){
+            var resource=StockGenerationFarm.class.getResourceAsStream("/calcite/world/stock-land-paths-26.4.1.bin.gz");
+            if(resource==null)throw new IllegalStateException("missing stock land path facts");
+            try(var in=new java.util.zip.GZIPInputStream(resource)){
+                var b=in.readNBytes(4731);
+                if(b.length!=4730||REG.blockStates().size()!=37840)throw new java.io.IOException("stock land path fact count");
+                return b;
+            }catch(java.io.IOException failure){throw new ExceptionInInitializerError(failure);}
+        }
+        private static boolean pathfindable(int state){return (STOCK[state>>>3]&(1<<(state&7)))!=0;}
+    }
+    /** Immutable ordinary shape facts only: empty (0), full (1), pinned
+     * partial (2), pure liquid (3). -1 is unproved geometry. No unknown
+     * or conditional collision is substituted by an empty shape. */
     private static int body(int state){
         if(!known(state))return -1;
         int kind=REG.blockType(state);
         if(AIR.contains(kind))return 0;
+        if(FLUIDS.contains(kind))return 3;
+        if(PARTIAL.contains(kind)&&!ChunkProperties.vanilla26_4_1().fluid(state))return 2;
         if(FLOORS.contains(kind)&&ResidentSpawnPosition.fullCollision(state))return 1;
         if(PLANTS.contains(kind)&&Shapes.CATALOG.byState(state).boxes().isEmpty()&&LightStates.vanilla26_4_1().dampening(state)==0)return 0;
         String name=REG.blockName(kind);
@@ -72,7 +90,7 @@ final class StockGenerationFarm {
         // Native CollisionStates queries a one-cell shell to include blocks
         // whose context/offset collision can project outside their own cell.
         // The already generated 3x3 column cut covers it, including edges.
-        // Only static cell-contained full/empty cases below are proved.
+        // Only static cell-contained shapes and pure liquids below are proved.
         for(int dz=z0;dz<=z1;dz++)for(int dx=x0;dx<=x1;dx++){
             WorldChunk source=world;
             if(dx<0||dx>=16||dz<0||dz>=16){
@@ -82,9 +100,24 @@ final class StockGenerationFarm {
             }
             for(int by=y0;by<=y1;by++){
                 if(by<source.minY()||by>=source.maxYExclusive())continue; // outside vertical world, no blocks
-                int known=body(source.block(dx&15,by,dz&15));
+                int state=source.block(dx&15,by,dz&15),known=body(state);
                 if(known<0)return -1;
-                if(known>0&&dx>=minX&&dx<maxX&&dz>=minZ&&dz<maxZ&&by>=y&&by<maxY)return 1;
+                if(known==1&&dx>=minX&&dx<maxX&&dz>=minZ&&dz<maxZ&&by>=y&&by<maxY)return 1;
+                if(known==2){
+                    // Native non-full Shapes.joinIsNotEmpty requires >1e-7 on each axis.
+                    for(var box:Shapes.CATALOG.byState(state).boxes()){
+                        if(Math.min(fx+half,dx+box.maxX())-Math.max(fx-half,dx+box.minX())>1e-7&&
+                                Math.min(y+(double)height,by+box.maxY())-Math.max(y,by+box.minY())>1e-7&&
+                                Math.min(fz+half,dz+box.maxZ())-Math.max(fz-half,dz+box.minZ())>1e-7)return 1;
+                    }
+                }
+                if(known==3&&dx>=minX&&dx<=(int)Math.floor(fx+half)&&dz>=minZ&&dz<=(int)Math.floor(fz+half)&&
+                        by>=y&&by<=(int)Math.floor(y+(double)height)){
+                    // Pure liquids do not collide before construction. A later
+                    // species obstruction failure would consume constructor
+                    // state; that path is not yet representable by this plan.
+                    return -1;
+                }
             }
         }
         return 0;
@@ -143,10 +176,15 @@ final class StockGenerationFarm {
                 for(int attempts=0;!success&&attempts<4;attempts++){
                     int y=world.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,x,z);
                     if(y<=world.minY()||y+1>top)return Optional.empty();
+                    // Native top_non_colliding selects the motion-blocking
+                    // no-leaves height, then adjusts down one for LAND
+                    // pathfindable states (including water, unlike lava).
+                    int surface=world.block(x,y-1,z);
+                    if(body(surface)<0)return Optional.empty();
+                    if(Land.pathfindable(surface))y--;
+                    if(y<=world.minY())return Optional.empty();
                     int support=world.block(x,y-1,z),feet=world.block(x,y,z),head=world.block(x,y+1,z);
-                    // For these static full floors the native top_non_colliding
-                    // y is the heightmap, never the land-pathfindable lower cell.
-                    if(!floor(support)||body(feet)<0||body(head)<0)return Optional.empty();
+                    if(body(support)<0||body(feet)<0||body(head)<0)return Optional.empty();
                     if(ResidentSpawnPosition.allows(type,support,feet,head)){
                         double width=half*2.0f;
                         double fx=Math.max(width,Math.min(x,16-width)),fz=Math.max(width,Math.min(z,16-width));

@@ -1488,8 +1488,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         var moved=ShapeCollision.clipBoxes(colliders,body,asked);
         boolean vertical=asked.y()!=moved.y(),ground=asked.y()<0&&vertical;
-        double vx=Math.abs(asked.x()-moved.x())>=1e-5F?-velocity.x()*0.0:velocity.x();
-        double vz=Math.abs(asked.z()-moved.z())>=1e-5F?-velocity.z()*0.0:velocity.z();
+        boolean hitX=Math.abs(asked.x()-moved.x())>=1e-5F,hitZ=Math.abs(asked.z()-moved.z())>=1e-5F;
+        double vx=hitX?-velocity.x()*0.0:velocity.x();
+        double vz=hitZ?-velocity.z()*0.0:velocity.z();
         double vy=vertical?(0.0-velocity.y())*1.0*0.0:velocity.y();
         double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
         double requested=asked.x()*asked.x()+asked.y()*asked.y()+asked.z()*asked.z();
@@ -1500,7 +1501,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             var landed=body.move(next.x()-feet.x(),next.y()-feet.y(),next.z()-feet.z());
             support=calcite.game.BodyKinematics.support(probe->blocks(probe,false),landed,next,moved.x(),moved.z(),false).orElse(null);
         }
-        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,ground);
+        return new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,ground,hitX||hitZ);
     }
     /** Actual existing collision engine, with source shove displacement
      * kept distinct from the item's own pre-push motion. */
@@ -1533,7 +1534,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double vx=Math.abs(requested.x()-dx)>=1e-5F?-velocity.x()*0.0:velocity.x();
         double vz=Math.abs(requested.z()-dz)>=1e-5F?-velocity.z()*0.0:velocity.z();
         double vy=resolved.onGround()||(requested.y()>0&&Math.abs(requested.y()-dy)>1e-7)?(0.0-velocity.y())*1.0*0.0:velocity.y();
-        return new LiveItemEntities.Move(p,new Vec3(vx,vy,vz),resolved.onGround(),resolved.support(),resolved.supportKnown());
+        return new LiveItemEntities.Move(p,new Vec3(vx,vy,vz),resolved.onGround(),resolved.support(),resolved.supportKnown(),resolved.horizontalCollision());
     }
     @Override public calcite.game.BodyKinematics.Fall itemFallWithLid(Aabb body,Vec3 asked,Vec3 actual,double prior,
             boolean ground,double preceding,boolean queued){
@@ -1869,6 +1870,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean acceptNativeNeutralMovementEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){
         return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,step,landed,true);
+    }
+    @Override public boolean acceptNativeCorpseStep(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted){
+        return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,true,false,false);
     }
     @Override public boolean acceptNativeCorpseLanding(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted){
         return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,false,true,false);
@@ -2397,7 +2401,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 double drag=1+portion*((double).98F-1);
                 vy=(compensation-velocity.y())*drag*restitution;
             }
-            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground),plan);
+            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground,hitX||hitZ),plan);
         }
     }
     private static final double PRECISE_DISTANCE=0.9999900000002526;

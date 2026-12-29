@@ -1,0 +1,33 @@
+/// Native selected resource ordering and cooking recipe matching. Pass the pinned server jar,
+/// then the lower and higher folder packs used by StockBlockItemCommandTest.
+module selected_smelting_recipe_fixture
+import pack.resources.{Pack,Resources}
+import pack.vanilla.{vanilla_jar}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import world.recipes.{cooking_of}
+
+pub fn main(){
+    let a=args()
+    let zip=vanilla_jar(a[0].copy())!
+    let base=Pack.builtin(String("vanilla"),none,0,zip)
+    let low=Pack.folder(String("low"),[a[1].copy()],none,[])
+    let high=Pack.folder(String("high"),[a[2].copy()],none,[])
+    var logs=List<Entry>()
+    let resources=Resources.new([zip],[base,low,high],mut logs)
+    let regs=load_registries(resources,none,mut logs) ?? panic("selected registries")
+    let cooks=cooking_of(regs)
+    for raw in ["beef","cobblestone","gold_nugget","iron_nugget","oak_log","potato"]{
+        let name="minecraft:{raw}"
+        var found=false
+        for r in cooks{
+            if r.kind=="minecraft:smelting" and r.input.items.contains(name){
+                println("{name}\t{r.id}\t{r.result.to_snbt()}")
+                found=true
+                break
+            }
+        }
+        if not found {println("{name}\t-")}
+    }
+}

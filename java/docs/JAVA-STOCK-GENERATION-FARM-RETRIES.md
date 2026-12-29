@@ -70,3 +70,34 @@ cover sky 9/8, block 8/9, and a single point lamp where only the first sheep
 succeeds. The nine successful placement/yaw/trait rows come from the original
 pinned Calx choice/attempt loop and raw-brightness predicate using the
 controlled light fields, not a claim that a second full native server ran.
+
+## real stock surfaces
+
+The normal Overworld generation worker also uses the stock native
+`top_non_colliding` LAND adjustment. The 37,840-state bitset is regenerated
+by `java/tools/extract-stock-land-paths.py` from the pinned Calx revision,
+with the same stock state IDs. In that revision LAND is entirely static:
+no conditional fluid-dependent values. Water lowers the candidate to its
+surface block, whereas lava does not. Both fail the existing ground
+placement predicate and spend the native wandering draw. Dirt path and
+farmland have their ordinary stock placement flags; thin snow and other
+supported static partial shapes use the actual pinned native collision boxes
+(verified equal to movement geometry, with epsilon for non-full boxes).
+
+Pure water/lava in the collision collar do not become artificial solid
+blocks. A liquid overlapping the inclusive species obstruction volume still
+withdraws the entire plan: the native *after-construction* failure path
+would own constructor IDs/randomness not represented by this bounded plan.
+Dynamic or projecting shapes, wet/waterlogged shape lanes and positive
+managed generation are not enabled.
+
+`calcite.runtime.StockGenerationFarmTest surface` compares 21 exact native
+positions/yaw/traits for six physical neighborhoods, including both fluid
+heights, ordinary dirt-path placement, snow layer 1 versus 2, and a dry
+animal body beside water. Every successful plan is published to ordinary
+stock FULL storage and reopened cold, and the intersecting-water control
+remains refused. Reproduce the native fixture with
+`reproduce-stock-generation-farm-retries.sh <calx-checkout> <compiler> surface`.
+The native fixture compiles the actual stock `state_path_facts`,
+`top_non_colliding`, `overlap_by`, and selection/retry loop against
+controlled fields; it does not run a second full native server.

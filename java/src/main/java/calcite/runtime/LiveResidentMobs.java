@@ -1850,13 +1850,41 @@ final class LiveResidentMobs {
             if(m.ground&&!m.noGravity&&!m.noAi()){
                 var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
                 if(old!=null){
-                    boolean accepted=ownReads&&world.available(ChunkPos.containing(old.position().x(),old.position().z()))
-                            &&world.acceptNativeResidentReads(old,m.pos,(float)m.width(),(float)m.height(),clipped,corpseDisplacement(m,old));
+                    boolean ready=ownReads&&world.available(ChunkPos.containing(old.position().x(),old.position().z()));
+                    boolean stepAsked=false;
+                    if(!m.movementEmissionLost){
+                        // Living.move_self emits before the speed-factor and
+                        // deferred inside walk, even if health is zero. Keep
+                        // the ordinary body's existing nonpersisted f32 clock.
+                        var sound=neutralAdultStep(m,old.position());
+                        boolean plain=ready&&sound!=null&&m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0
+                                &&!m.baby()&&m.fallDistance==0&&m.impulse==null&&!m.pendingLidMove
+                                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&ambientSounds!=null&&world.headlessFrameAudienceFree()
+                                &&isolatedDryCarry(m,clipped)&&owner.simpleCarryResidents(m.box(),clipped);
+                        if(!plain)m.movementEmissionLost=true;
+                        else {
+                            float gone=(float)(Math.sqrt(clipped.x()*clipped.x()+clipped.z()*clipped.z())*(double).6F);
+                            m.moveEmissionDistance+=gone;
+                            if(m.moveEmissionDistance>m.nextEmissionStep){
+                                if(owner.noSlimeReceivers(old.position())&&world.acceptNativeCorpseStep(m.uuid,old,m.pos,
+                                        (float)m.width(),(float)m.height(),clipped)){
+                                    stepAsked=true;m.nextEmissionStep=(float)((int)m.moveEmissionDistance+1L);
+                                    if(!m.presentation.silent())ambientSounds.accept(sound);
+                                }else m.movementEmissionLost=true;
+                            }
+                        }
+                    }
+                    boolean accepted=stepAsked||ready&&world.acceptNativeResidentReads(old,m.pos,(float)m.width(),(float)m.height(),clipped,corpseDisplacement(m,old));
                     finishCorpseTravel(m,from,activate,old,0);
                     finishOrdinaryBodyRain(m,accepted);
+                    if(stepAsked)world.finishNativeHitGround();
                     return;
                 }
             }
+            // Other retained travel modes do not yet own their movement
+            // emission clock, so don't infer a later step from an incomplete
+            // sequence. NoAI doesn't emit or change that clock.
+            if(!m.noAi())m.movementEmissionLost=true;
             if(owner==null)return; // no held peer/column proof for the extended lane
             // CAL-3051: immobile suppresses all AI inputs, not travel. The
             // unmodified adult zombie has these same default carry factors;

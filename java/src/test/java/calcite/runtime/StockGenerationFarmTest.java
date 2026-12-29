@@ -342,11 +342,69 @@ public final class StockGenerationFarmTest {
         check(String.join("\n",out).equals(NATIVE_LIGHT.strip()),"native brightness packs/positions/traits differed: "+out);
         System.out.println("post-light generation: 1280 ground cells, sky 8/9 and block 8/9 plus mixed point-light retries; 9 native rows; five FULL/Anvil cold admissions; mismatched and detached shaded inputs refused");
     }
+    private static final String NATIVE_SURFACE="""
+9|5|4631248529308778496,4642964925214359552,1128327364,0,false,4584384613215848922,false
+9|5|4630685579355357184,4642964925214359552,1130350478,0,false,4577253665529176036,false
+9|5|4630544841867001856,4643105662702714880,1133951741,8,false,4587870023544202139,false
+9|5|4630826316843712512,4643140847074803712,1135008191,8,false,4589415420479620175,false
+10|5|4631248529308778496,4642964925214359552,1128327364,0,false,4584384613215848922,false
+10|5|4630685579355357184,4642964925214359552,1130350478,0,false,4577253665529176036,false
+10|5|4630544841867001856,4643105662702714880,1133951741,8,false,4587870023544202139,false
+10|5|4630826316843712512,4643140847074803712,1135008191,8,false,4589415420479620175,false
+11|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+11|12|4631389266797133824,4630263366890291200,1108668170,0,false,4557486384172380720,false
+11|12|4631530004285489152,4630544841867001856,1128370468,0,false,4578187035332584588,false
+11|12|4631670741773844480,4630122629401935872,1134480119,0,false,4585935271155528185,false
+12|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+13|5|4631248529308778496,4642964925214359552,1128327364,0,false,4584384613215848922,false
+13|5|4630685579355357184,4642964925214359552,1130350478,0,false,4577253665529176036,false
+13|5|4630544841867001856,4643105662702714880,1133951741,8,false,4587870023544202139,false
+13|5|4630826316843712512,4643140847074803712,1135008191,8,false,4589415420479620175,false
+14|12|4631670741773844480,4629841154425225216,1130280835,0,false,13804741181595855758,false
+14|12|4631389266797133824,4630263366890291200,1108668170,0,false,4557486384172380720,false
+14|12|4631530004285489152,4630544841867001856,1128370468,0,false,4578187035332584588,false
+14|12|4631670741773844480,4630122629401935872,1134480119,0,false,4585935271155528185,false
+""";
+    private static void surface(StockSpawnSettings settings,Path assets)throws Exception{
+        var out=new ArrayList<String>();
+        int snowOne=REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:snow"),"properties",new CompoundTag(Map.of("layers",new StringTag("1"))))));
+        int snowTwo=REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:snow"),"properties",new CompoundTag(Map.of("layers",new StringTag("2"))))));
+        for(int mode=9;mode<=15;mode++){
+            boolean firstFailure=mode==9||mode==10||mode==13;
+            long seed=firstFailure?5:12;var at=firstFailure?new ChunkPos(2,15):new ChunkPos(2,2);
+            var cols=columns(seed,at);var w=cols.get(at).terrain().column();
+            if(mode==9)w.setBlock(11,64,13,id("water"));
+            if(mode==10)w.setBlock(11,64,13,id("lava"));
+            if(mode==11)for(var c:cols.values())for(int z=0;z<16;z++)for(int x=0;x<16;x++)c.terrain().column().setBlock(x,64,z,snowOne);
+            if(mode==12)w.setBlock(12,64,4,snowTwo);
+            if(mode==13)w.setBlock(11,64,13,id("dirt_path"));
+            if(mode==14)w.setBlock(15,64,1,id("water"));
+            if(mode==15)w.setBlock(13,64,1,id("water"));
+            var lit=FreshStockLighting.finishWithCenterLight(at,cols,true,TICKS,0);
+            if(firstFailure)check(w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,11,13)==65,"native raw surface height "+mode);
+            if(mode==11||mode==12)check(w.height(WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,12,4)==64,"snow must not raise heightmap");
+            var plan=StockGenerationFarm.plan(seed,settings,at,cols,lit.centerLight());
+            if(mode==15){
+                check(plan.isEmpty(),"post-construction liquid obstruction must refuse without spending owners");
+                continue;
+            }
+            var rows=plan.orElseThrow(()->new AssertionError("surface withdrew ordinary native witness"));
+            check(rows.size()==(mode==12?1:4),"native ordinary surface population "+mode+": "+rows.size());
+            for(var row:rows){
+                check(row.position().y()==64,"native adjusted arrival y");
+                out.add(retryRow(mode,seed,row));
+            }
+            provePhysical(seed,at,rows,assets,lit.generated());
+        }
+        check(String.join("\n",out).equals(NATIVE_SURFACE.strip()),"native path/snow/water/dirt rows differ: "+out);
+        System.out.println("native surface/placement: 21 exact sheep rows, water-down/lava-no-down, dirt path wandering, thin snow no collision / layered snow no-draw rejection, external water collar; six FULL and cold reopens, fluid overlap retains constructor gate");
+    }
     public static void main(String[] args)throws Exception{
         var bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(bundle==null)StandaloneSkip.missing("stock server bundle");
         var settings=StockSpawnSettings.load(Path.of(bundle));
         if(args.length==1&&args[0].equals("probability")){probability(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
+        if(args.length==1&&args[0].equals("surface")){surface(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("light")){light(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("noise")){generatedNoise(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("retries")){retries(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
@@ -362,7 +420,7 @@ public final class StockGenerationFarmTest {
             }
             // An unproved fluid/top-noncolliding placement still withdraws the plan.
             var firstAnimal=plan.getFirst().position();
-            world.setBlock((int)Math.floor(firstAnimal.x())-48,64,(int)Math.floor(firstAnimal.z())+32,id("water"));
+            world.setBlock((int)Math.floor(firstAnimal.x())-48,64,(int)Math.floor(firstAnimal.z())+32,id("powder_snow"));
             check(StockGenerationFarm.plan(seed,settings,AT,decorated).isEmpty(),"unsupported body was materialized");
             world.setBlock((int)Math.floor(firstAnimal.x())-48,64,(int)Math.floor(firstAnimal.z())+32,0);
             var generated=FreshStockLighting.finish(AT,decorated,true,TICKS,0);

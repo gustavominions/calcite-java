@@ -49,7 +49,7 @@ final class LiveFireworks {
         final StockSelectorTags selectorTags;
         int life, lifetime;
         double fallDistance,pendingLidDy;
-        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision;
         boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
         long pushAdmission,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -205,7 +205,7 @@ final class LiveFireworks {
         var r=nativePushRocket(entity);if(r==null||!owner.simpleCarryResidents(box(r),wanted))return false;
         var old=r.position;var from=r.column();var moved=world.moveItemByLid(source,old,r.velocity,wanted);
         if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
-        relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();
+        relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();r.horizontalCollision=moved.horizontalCollision();
         r.pendingLidDy+=r.position.y()-old.y();r.pendingLidMove=true;r.pushObserved=true;dirty.add(from);return true;
     }
     boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int entity,int axis,int sign,long now){
@@ -224,7 +224,7 @@ final class LiveFireworks {
         if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
         r.pistonTime=now;r.pistonDeltas=next;
         boolean noMove=Math.abs(limited)<=(double)1e-5F;
-        if(!noMove){relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();r.pushObserved=true;}
+        if(!noMove){relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();r.horizontalCollision=moved.horizontalCollision();r.pushObserved=true;}
         settleFall(r,old,asked,r.position,r.ground,false);world.finishNativeHitGround();dirty.add(from);return true;
     }
     private void settleFall(Rocket r,Vec3 old,Vec3 asked,Vec3 feet,boolean grounded,boolean own){
@@ -282,7 +282,10 @@ final class LiveFireworks {
                 }
             }
             r.firstFluidTick=false;
-            var next=new Vec3(v.x()*1.15,v.y()+.04,v.z()*1.15);
+            // Body.horizontalCollision belongs to the last movement, not
+            // the preserved requested rocket motion. Native load resets it.
+            double acceleration=r.horizontalCollision?1.0:1.15;
+            var next=new Vec3(v.x()*acceleration+0.0,v.y()+.04,v.z()*acceleration+0.0);
             // Bound collision scans for unusually long flight durations or edited saves.
             double speed=Math.hypot(Math.hypot(next.x(),next.z()),next.y());
             if(speed>16){double scale=16/speed;next=new Vec3(next.x()*scale,next.y()*scale,next.z()*scale);}
@@ -302,8 +305,13 @@ final class LiveFireworks {
             if(accepted)settleFall(r,r.position,next,move.position(),move.onGround(),true);
             if(r.nativeFluidCandidate&&!world.finishNativeRocketTravel(r.position,next,move))r.nativeFluidCandidate=false;
             relocatePush(r,move.position());r.velocity=next;
-            if(accepted)r.ground=move.onGround();
-            else r.nativePushCandidate=false;
+            if(accepted){
+                r.ground=move.onGround();
+                // Actual clipping, before position rounding and restoration
+                // of the requested motion, as in Body.collide_move.
+                r.horizontalCollision=move.horizontalCollision();
+            }
+            else{r.nativePushCandidate=false;r.horizontalCollision=false;}
             if(r.nativeFluidCandidate){
                 r.wetMovementDistance+=(float)(Math.sqrt(next.x()*next.x()+next.z()*next.z())*(double).6F);
                 // A later native rocket step/swim can draw on this same
@@ -311,9 +319,9 @@ final class LiveFireworks {
                 // reason to reuse an RNG state beyond that boundary.
                 if(hit||!accepted||speed>16||r.wetMovementDistance>1F)r.nativeFluidCandidate=false;
             }
-            double across=Math.hypot(next.x(),next.z());
-            r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));
-            r.pitch=turn(r.pitch,(float)Math.toDegrees(Math.atan2(next.y(),across)));
+            double across=Math.sqrt(next.x()*next.x()+next.z()*next.z());
+            r.yaw=turn(r.yaw,ResidentRotation.direction(next.x(),next.z()));
+            r.pitch=turn(r.pitch,ResidentRotation.direction(next.y(),across));
             // Native rocket_end hears the first free flight after rocket_move's
             // block effects, at the new position, never where Silent is set.
             if(r.life==0&&EntityNumbers.intOr(r.original.children().get("Silent"),0)==0)event(r,false);
@@ -346,8 +354,11 @@ final class LiveFireworks {
         return List.copyOf(out);
     }
     private static float turn(float old,float target){
-        float delta=(target-old)%360; if(delta>=180)delta-=360;if(delta< -180)delta+=360;
-        return old+delta*.2f;
+        // Native lerp_rotation brings the prior angle (not delta) into
+        // the target's half-turn before performing the f32 interpolation.
+        while(target-old< -180F)old-=360F;
+        while(target-old>=180F)old+=360F;
+        return old+.2F*(target-old);
     }
     private static int explosions(Rocket r){
         return ScalarItemStacks.builtin().effective(r.stack,Component.FIREWORKS) instanceof Fireworks fw?fw.explosions().size():0;

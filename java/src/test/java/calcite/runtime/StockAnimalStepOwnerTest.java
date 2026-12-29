@@ -34,7 +34,9 @@ public final class StockAnimalStepOwnerTest {
                 "z",new IntTag(15),"listener",EMPTY,"warning_level",new IntTag(3)));
     }
     static final class Store implements TicketedStockChunks.Storage{
-        final Path dir;final boolean pair;Store(Path dir,boolean pair)throws IOException{this.dir=Files.createDirectories(dir);this.pair=pair;}
+        final Path dir;final boolean pair,sensor;
+        Store(Path dir,boolean pair)throws IOException{this(dir,pair,true);}
+        Store(Path dir,boolean pair,boolean sensor)throws IOException{this.dir=Files.createDirectories(dir);this.pair=pair;this.sensor=sensor;}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var region=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(region,p);}
             catch(NoSuchFileException e){return Optional.empty();}
@@ -52,7 +54,7 @@ public final class StockAnimalStepOwnerTest {
                 for(int x=0;x<16;x++)for(int z=0;z<16;z++)floor.set(x,15,z,stone);
                 doc=doc.withSection(ChunkSectionNbt.create(3).withPalette(floor.kind(),REG.blockStates(),floor));
                 f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
-                if(p.equals(COL)){
+                if(sensor&&p.equals(COL)){
                     var lid=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
                     lid.set(10,0,15,sensor("inactive",0));if(pair)lid.set(13,0,15,shrieker());
                     doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(lid.kind(),REG.blockStates(),lid));

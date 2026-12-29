@@ -1,0 +1,11 @@
+lower	z:first	smelting	gold_nugget	emerald	2
+lower	a:first	smelting	gold_nugget	coal	3
+lower	z:a-early	smelting	iron_nugget	iron_ingot	2
+lower	a:a	smelting	iron_nugget	bone	3
+higher	a:first	smelting	gold_nugget	diamond	2
+higher	minecraft:stone	blasting	cobblestone	iron_ingot	1
+higher	z:zz_beef	smelting	beef	emerald	1
+higher	minecraft:cooked_beef	smelting	beef	book	3
+higher	z:0_logs	smelting	#logs_that_burn	stick	2
+higher	z:0_potato	smoking	potato	paper	1
+higher	z:0_pot	campfire_cooking	potato	paper	1
