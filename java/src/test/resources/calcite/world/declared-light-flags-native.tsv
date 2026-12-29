@@ -1,0 +1,32 @@
+definition	probe:slab	{template:"oak_slab",opacity:0,properties:{mode:[inherit,no_occlude,no_shape,both_off,both_on,restore,overlap],type:[bottom,top]},states:[{when:{mode:no_occlude},occludes:false},{when:{mode:no_shape},shape_occludes:false},{when:{mode:both_off},occludes:false,shape_occludes:false},{when:{mode:both_on},occludes:true,shape_occludes:true},{when:{mode:restore},occludes:false,shape_occludes:false},{when:{mode:overlap},occludes:false,shape_occludes:true},{when:{mode:restore},occludes:true,shape_occludes:true},{when:{mode:overlap,type:top},occludes:true,shape_occludes:false}]}
+definition	probe:surface	{template:"oak_stairs",shape_occludes:false,opacity:0,properties:{half:[bottom,top],facing:[north,east],mode:[inherit,enabled,collision_only]},states:[{when:{mode:enabled},shape_occludes:true,occludes:true},{when:{mode:collision_only},occludes:false,shape_occludes:true}]}
+definition	probe:lamp	{template:"stone",opacity:4,light:13,properties:{mode:[inherit,enabled,disabled]},states:[{when:{mode:enabled},shape_occludes:true,occludes:true},{when:{mode:disabled},shape_occludes:false,occludes:false}]}
+state	37840	0	0	1	492297	7213b7eb9e52abe396a6d1ee091a5866ac5bb9de37d5cf188357a5790e6b57c7
+state	37841	0	0	1	492297	f8edb407544fd48aee13d1d1b283c8580806107c0d4a84d7c058ef65eeccc051
+state	37842	0	0	1	492297	957010078e8a3ce951dbf5e1c6e2f3ac28c840ae1ee7ae15ca30706be7481a8f
+state	37843	0	0	1	492297	b8a9e905e5d4063781a9daeb333137ad47b5eefb82db2422e9c75c005399e509
+state	37844	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37845	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37846	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37847	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37848	0	0	1	492297	23135e211746612fe59e1b1bd91e81fd77c1edf4f1317716568e503b5fa37eee
+state	37849	0	0	1	492297	6580b31bee6f2ca72543a1b9e9effd01cfc493ffb009804858c10bd0a9cbb7ab
+state	37850	0	0	1	492297	1efe0feb4c520c80d1eb680315e42294b964299574327b28616610bc741206af
+state	37851	0	0	1	492297	2309d56975d3540e6a08c956d1e4827c42732ae81129637ecb0c59320f09642f
+state	37852	0	0	1	492297	862e34ee9c0a479cebba585123cb55762b91a4d5d55a1dde34f0c2a347192863
+state	37853	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37854	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37855	0	0	1	492297	21b15c78526d45632cd1536522874222a048b3a475146273cde132334381a68b
+state	37856	0	0	1	492297	aecee44ac7c55eb4eb1ee93544b79b307c43a07cdeb6dc47f3ee675d59694c68
+state	37857	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37858	0	0	1	492297	8f6142bec2ef27a373ae1a189be63f0ceacf5f4493524c99f06dcb924b1f2a0a
+state	37859	0	0	1	492297	9b7e5dbe5d0acfba19f97853a6e381eaf9fa81597669ff4ea6f1d991934e5479
+state	37860	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37861	0	0	1	492297	f109ea8ba8596ae1e22ab6059995c0aca577b8ab84311ace463f9edcb12286e7
+state	37862	0	0	1	492297	c068f1a131e3847469ab484d1f8da5aab19002082ef762c296844adc1b916b48
+state	37863	0	0	0	492297	7466eeb18e4aee735d17354f83c5cc367414af706c65eb5ff1bec943fe7f017e
+state	37864	0	0	1	492297	c49dfb26ad845d9c0e0c2b9420bdf81ff45b3b8968cf9d2d94ae9294710bb6e5
+state	37865	0	0	1	492297	6dbea5d465fa3a391e56542f26d3c51e9b76d7f1f678cf5c3c25503278ec045f
+state	37866	4	13	0	492297	aeebb5d8b5d8321afe3ab352a9ccbc050a1b221402e779b3e5458a508a2e6338
+state	37867	4	13	1	492297	3ae1abd8ebfa55c9d4115439ae2179da35e5b898e2d56e4a2cf7a188fcdde89c
+state	37868	4	13	0	492297	aeebb5d8b5d8321afe3ab352a9ccbc050a1b221402e779b3e5458a508a2e6338

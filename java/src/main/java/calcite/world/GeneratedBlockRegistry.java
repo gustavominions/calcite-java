@@ -69,17 +69,22 @@ public final class GeneratedBlockRegistry {
                         !settings.collision.isEmpty():base.height(template,WorldChunk.Heightmap.OCEAN_FLOOR.mask()));
             var shape=CustomBlockShape.derive(settings.collision,settings.support,settings.solid);
             return new State(name,new ChunkProperties.CustomState(air,ticking,fluid,tickingFluid,motion),
-                    new LightStates.CustomState(template,settings.opacity,settings.emission),shape);
+                    new LightStates.CustomState(template,settings.opacity,settings.emission,settings.occludes,settings.shapeOccludes),shape);
         }
     }
 
     /** Null settings inherit, including collision/support; empty shape explicitly replaces it.
      * Fluid represents presence of the resolved fluid, not registration of its numeric ID.
-     * The existing light table supports inherited template faces and explicit opacity/emission. */
+     * The explicit detached light table supports inherited template faces, opacity/emission, and native shape flags. */
     public record TemplateSettings(Boolean air,Boolean randomTicks,Boolean fluid,Boolean solid,
                                    Boolean replaceable,List<CustomBlockShape.Box> collision,
                                    List<CustomBlockShape.Box> support,Integer opacity,Integer emission,
-                                   boolean randomTickCallback,boolean weathers) {
+                                   boolean randomTickCallback,boolean weathers,Boolean occludes,Boolean shapeOccludes) {
+        public TemplateSettings(Boolean air,Boolean randomTicks,Boolean fluid,Boolean solid,
+                                Boolean replaceable,List<CustomBlockShape.Box> collision,List<CustomBlockShape.Box> support,
+                                Integer opacity,Integer emission,boolean randomTickCallback,boolean weathers){
+            this(air,randomTicks,fluid,solid,replaceable,collision,support,opacity,emission,randomTickCallback,weathers,null,null);
+        }
         public TemplateSettings {
             if(collision!=null) collision=List.copyOf(collision);
             if(support!=null) support=List.copyOf(support);

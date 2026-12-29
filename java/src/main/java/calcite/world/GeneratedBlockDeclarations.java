@@ -13,7 +13,7 @@ public final class GeneratedBlockDeclarations {
     private static final VanillaWorldRegistries STOCK=VanillaWorldRegistries.v26_4_1();
     private static final int BASE=STOCK.blockStates().size();
     private static final Set<String> STATE_FIELDS=Set.of("air","random_ticks","fluid","solid","replaceable",
-            "collision","support","opacity","light","shown");
+            "collision","support","opacity","light","shown","occludes","shape_occludes");
     private static final Set<String> BLOCK_FIELDS=Set.of("template","properties","default","states","turned",
             "left_right","front_back","callbacks","weathers","item","block_entity");
     private static final List<String> CALLBACKS=List.of("neighbor","tick","random_tick","use","break","place","remove",
@@ -47,15 +47,16 @@ public final class GeneratedBlockDeclarations {
 
     private record Settings(Boolean air,Boolean randomTicks,Boolean fluid,Boolean solid,Boolean replaceable,
                             List<CustomBlockShape.Box> collision,List<CustomBlockShape.Box> support,Integer opacity,Integer light,
-                            String shown) {
+                            String shown,Boolean occludes,Boolean shapeOccludes) {
         Settings merge(Settings over) {
             return new Settings(prefer(over.air,air),prefer(over.randomTicks,randomTicks),prefer(over.fluid,fluid),
                     prefer(over.solid,solid),prefer(over.replaceable,replaceable),prefer(over.collision,collision),
-                    prefer(over.support,support),prefer(over.opacity,opacity),prefer(over.light,light),prefer(over.shown,shown));
+                    prefer(over.support,support),prefer(over.opacity,opacity),prefer(over.light,light),prefer(over.shown,shown),
+                    prefer(over.occludes,occludes),prefer(over.shapeOccludes,shapeOccludes));
         }
         GeneratedBlockRegistry.TemplateSettings effective(boolean callback,boolean weather) {
             return new GeneratedBlockRegistry.TemplateSettings(air,randomTicks,fluid,solid,replaceable,collision,support,
-                    opacity,light,callback,weather);
+                    opacity,light,callback,weather,occludes,shapeOccludes);
         }
     }
     private record Override(Map<String,Tag> when,Settings settings) {}
@@ -178,7 +179,7 @@ public final class GeneratedBlockDeclarations {
         }
         return new Settings(bool(fields,"air"),bool(fields,"random_ticks"),fluid,bool(fields,"solid"),
                 bool(fields,"replaceable"),boxes(fields,"collision"),boxes(fields,"support"),
-                level(fields,"opacity"),level(fields,"light"),shown);
+                level(fields,"opacity"),level(fields,"light"),shown,bool(fields,"occludes"),bool(fields,"shape_occludes"));
     }
 
     private static Number number(Tag t) {

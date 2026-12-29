@@ -1,0 +1,95 @@
+/// Pure native stock inside shapes and swept-geometry CPU oracle.
+module test.native_inside_contact_geometry
+
+import registry.registries.{Registries, builtin_registries}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb}
+import world.inside.{box_clip, inside_shape, swept_into}
+import worldgen.facts.{Facts}
+import random.legacy.{LegacyRandom}
+import std.io.{write, flush}
+
+fn word(out: mut List<u8>, v: i32) {
+    for i in 0..4u32 { out.push(u8.wrap(u32.wrap(v) >> (i * 8))) }
+}
+fn double(out: mut List<u8>, v: f64) {
+    for i in 0..8u64 { out.push(u8.wrap(v.to_bits() >> (i * 8))) }
+}
+fn shape(out: mut List<u8>, given: List<Aabb>?) {
+    if let boxes = given {
+        word(mut out, i32.wrap(boxes.len()))
+        for b in boxes {
+            for p in [b.min_x,b.min_y,b.min_z,b.max_x,b.max_y,b.max_z] { double(mut out,p) }
+        }
+    } else { word(mut out,-1) }
+}
+fn some_way(r: mut LegacyRandom) -> f64 { return r.next_double() * 3.0 - 1.5 }
+
+fn scene(f: Facts,state: u32,fall: f64,at: (i32,i32,i32),from: (f64,f64,f64),delta: (f64,f64,f64),width: f32,high: f32) {
+    let half = f64(width / 2.0f32)
+    let start = Aabb { min_x: from.0-half,min_y: from.1,min_z: from.2-half,max_x: from.0+half,max_y: from.1+f64(high),max_z: from.2+half }
+    let to = (from.0+delta.0,from.1+delta.1,from.2+delta.2)
+    let full: List<Aabb> = [Aabb { min_x:0.0,min_y:0.0,min_z:0.0,max_x:1.0,max_y:1.0,max_z:1.0 }]
+    let boxes = inside_shape(f,state,fall) ?? full
+    let hit = swept_into(start,delta.0,delta.1,delta.2,boxes,at.0,at.1,at.2)
+    var buf = List<u8>()
+    word(mut buf,if hit { 1 } else { 0 })
+    word(mut buf,i32.wrap(boxes.len()))
+    for b in boxes {
+        let (x0,y0,z0,x1,y1,z1) = (b.min_x+f64(at.0),b.min_y+f64(at.1),b.min_z+f64(at.2),b.max_x+f64(at.0),b.max_y+f64(at.1),b.max_z+f64(at.2))
+        // center_hits_box's inclusive origin; actual exported native
+        // box_clip supplies the strict segment-face result.
+        let clip = box_clip(x0,y0,z0,x1,y1,z1,from,to)
+        let center = (from.0>=x0 and from.0<=x1 and from.1>=y0 and from.1<=y1 and from.2>=z0 and from.2<=z1) or clip != none
+        word(mut buf,if center { 1 } else { 0 })
+        if let p = clip {
+            word(mut buf,1)
+            double(mut buf,p.0);double(mut buf,p.1);double(mut buf,p.2)
+        } else { word(mut buf,0) }
+    }
+    write(buf)
+}
+
+pub fn main() {
+    let r = Registries { synced: [], builtin: builtin_registries() }
+    let blocks = r.builtin[r.find_builtin(String("block"))!].copy()
+    let fluids = with_fluid_tags(r.builtin[r.find_builtin(String("fluid"))!].copy())
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    var states = List<u32>()
+    var buf = List<u8>()
+    word(mut buf,i32.wrap(f.codec.total()))
+    for state in 0u32..f.codec.total() {
+        for fall in [0.0,2.5,2.5000000000000004] { shape(mut buf,inside_shape(f,state,fall)) }
+        if inside_shape(f,state,3.0) != none { states.push(state) }
+    }
+    for name in ["minecraft:air","minecraft:stone","minecraft:cauldron","minecraft:water"] {
+        states.push(f.default_state(f.block_named(String(name))!))
+    }
+    word(mut buf,i32.wrap(states.len()))
+    write(buf)
+    var random = LegacyRandom.new(1785i64)
+    for i in 0..8192 {
+        let state = states[usize.wrap(random.next_int_below(i32.wrap(states.len())))]
+        let fall = [0.0,2.5,3.0][usize.wrap(random.next_int_below(3))]
+        let x = [0,-16,16,-29999984,29999983,12,-12,0][usize.wrap(i % 8)]
+        let y = [-50,0,319,-2032,2016][usize.wrap(i % 5)]
+        let z = [0,16,-16,29999983,-29999984,12,-12,0][usize.wrap(i % 8)]
+        let from = (f64(x)+some_way(mut random), f64(y)+some_way(mut random), f64(z)+some_way(mut random))
+        let delta = (some_way(mut random),some_way(mut random),some_way(mut random))
+        let width = [0.25f32,0.98f32,2.04f32,0.0000001f32][usize.wrap(random.next_int_below(4))]
+        let high = [0.25f32,1.4f32,2.04f32,0.0000001f32][usize.wrap(random.next_int_below(4))]
+        scene(f,state,fall,(x,y,z),from,delta,width,high)
+    }
+    // Exact face touches at native cauldron foot/fill, portal, snow and
+    // attached tripwire; zero-size bodies exercise raw, unsorted inflation.
+    for name in ["minecraft:water_cauldron","minecraft:powder_snow_cauldron","minecraft:lava_cauldron",
+                  "minecraft:tripwire","minecraft:end_portal","minecraft:powder_snow"] {
+        let state = f.default_state(f.block_named(String(name))!)
+        for y in [0.0,0.1875,0.25,0.375,0.75,0.9,1.0] {
+            scene(f,state,3.0,(0,0,0),(0.5,y,-0.25),(0.0,0.0,1.25),0.25f32,0.25f32)
+            scene(f,state,3.0,(0,0,0),(0.5,y,0.5),(0.0,0.0,0.0),0.0f32,0.0f32)
+        }
+    }
+    flush()
+}

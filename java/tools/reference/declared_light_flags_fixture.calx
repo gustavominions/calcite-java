@@ -1,0 +1,49 @@
+/// Offline CAL-2676 metadata declarations; no plugin binary, callbacks, or server admission.
+module declared_light_flags_fixture
+
+import nbt.snbt.{parse}
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.registries.{PluginRegistries}
+import registry.registries.{Registries,builtin_registries}
+import world.block_flags.{SHAPE_FOR_LIGHT_OCCLUSION}
+import world.blocks.{STATE_COUNT}
+import world.chunk.{BlockStates}
+import world.light.{LightStates}
+import world.states.{StateCodec}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+pub fn main() {
+    let regs=Registries { synced:[], builtin:builtin_registries() }
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let stock=StateCodec.new(blocks)
+    var declared=PluginRegistries.of(regs,STATE_COUNT)
+    let definitions:List<(String,String)>=[
+        (String("probe:slab"),String(#"{template:"oak_slab",opacity:0,properties:{mode:[inherit,no_occlude,no_shape,both_off,both_on,restore,overlap],type:[bottom,top]},states:[{when:{mode:no_occlude},occludes:false},{when:{mode:no_shape},shape_occludes:false},{when:{mode:both_off},occludes:false,shape_occludes:false},{when:{mode:both_on},occludes:true,shape_occludes:true},{when:{mode:restore},occludes:false,shape_occludes:false},{when:{mode:overlap},occludes:false,shape_occludes:true},{when:{mode:restore},occludes:true,shape_occludes:true},{when:{mode:overlap,type:top},occludes:true,shape_occludes:false}]}"#)),
+        (String("probe:surface"),String(#"{template:"oak_stairs",shape_occludes:false,opacity:0,properties:{half:[bottom,top],facing:[north,east],mode:[inherit,enabled,collision_only]},states:[{when:{mode:enabled},shape_occludes:true,occludes:true},{when:{mode:collision_only},occludes:false,shape_occludes:true}]}"#)),
+        (String("probe:lamp"),String(#"{template:"stone",opacity:4,light:13,properties:{mode:[inherit,enabled,disabled]},states:[{when:{mode:enabled},shape_occludes:true,occludes:true},{when:{mode:disabled},shape_occludes:false,occludes:false}]}"#)),
+    ]
+    for (name,text) in definitions {
+        var bytes=List<u8>()
+        parse(text.copy())!.write_any(mut bytes)!
+        let (status,_)=declared.register(7,"probe",REGISTRY_BLOCK,name.copy(),bytes)
+        if status!=0 {panic("{name}: {declared.last_error}")}
+        println("definition\t{name}\t{text}")
+    }
+    declared.freeze()
+    let codec=declared.states_codec(stock)
+    let table=declared.states_table(BlockStates.new([],[],2),codec)
+    let lights=LightStates.with_table(some(table.copy()))
+    for state in STATE_COUNT..codec.total() {
+        var pairs=List<u8>()
+        for other in 0..codec.total() {
+            for dir in 0..6 {
+                pairs.push(u8.wrap(lights.dampening_into(state,other,dir)))
+                pairs.push(u8.wrap(lights.dampening_into(other,state,dir)))
+            }
+            pairs.push(if lights.differ(state,other) {1u8}else{0u8})
+        }
+        let shape=if table.flags(state)&SHAPE_FOR_LIGHT_OCCLUSION!=0 {1}else{0}
+        println("state\t{state}\t{lights.dampening(state)}\t{lights.emission(state)}\t{shape}\t{pairs.len()}\t{hex(sha256(pairs))}")
+    }
+}

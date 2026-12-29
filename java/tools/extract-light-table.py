@@ -41,6 +41,11 @@ def main():
         raise ValueError('Unexpected 26.4.1 table sizes')
     if len(occludes) != 55:
         raise ValueError('Unexpected 26.4.1 face count')
+    # Detached declaration overrides can re-enable CAN_OCCLUDE / SHAPE_FOR_LIGHT_OCCLUSION.
+    # The original face index must already be zero where stock masks out either flag;
+    # otherwise the compact effective table cannot serve as the template's original face row.
+    if any(idx and f & 96 != 96 for f, idx in zip(flags, indices)):
+        raise ValueError('Unrepresented raw template face row under a disabled light flag')
     entries = [
         ((f >> 16) & 15) | (((f >> 12) & 15) << 4) | ((idx if f & 96 == 96 else 0) << 8)
         for f, idx in zip(flags, indices)

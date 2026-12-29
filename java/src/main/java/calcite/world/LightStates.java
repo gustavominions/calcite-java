@@ -46,8 +46,10 @@ public final class LightStates {
 
     public static LightStates vanilla26_4_1() { return VanillaHolder.INSTANCE; }
 
-    /** One appended registry row with inherited template faces and optional light overrides. */
-    public record CustomState(int template, Integer opacity, Integer emission) {
+    /** One detached appended row with inherited template faces and optional native light/shape flags. */
+    public record CustomState(int template, Integer opacity, Integer emission,
+                              Boolean occludes, Boolean shapeOccludes) {
+        public CustomState(int template,Integer opacity,Integer emission){this(template,opacity,emission,null,null);}
         public CustomState {
             Objects.checkIndex(template, STOCK);
             if ((opacity != null && (opacity < 0 || opacity > 15))
@@ -66,8 +68,16 @@ public final class LightStates {
             int template = properties(row.template());
             int opacity = row.opacity() == null ? template & 15 : row.opacity();
             int emission = row.emission() == null ? template >>> 4 & 15 : row.emission();
-            next[at] = (short) ((template & ~255) | (emission << 4) | opacity);
-            shapes[at - STOCK] = usesShape(row.template());
+            // Native LightStates.with_table uses the template's original face row,
+            // then masks it out unless CAN_OCCLUDE and SHAPE_FOR_LIGHT_OCCLUSION.
+            // In the pinned 26.4.1 export, every face row suppressed by either
+            // stock flag is already zero (the generator verifies that invariant).
+            // Therefore enabling a previously disabled flag cannot reveal a
+            // hidden nonzero template face row in this version.
+            int face = (Boolean.FALSE.equals(row.occludes()) || Boolean.FALSE.equals(row.shapeOccludes()))
+                    ? 0 : template & ~255;
+            next[at] = (short) (face | (emission << 4) | opacity);
+            shapes[at - STOCK] = row.shapeOccludes() == null ? usesShape(row.template()) : row.shapeOccludes();
             at++;
         }
         return new LightStates(next, facePaletteSize, occlusionByFacePair, shapes);

@@ -158,14 +158,19 @@ public final class InsideTraversal {
     }
 
     private static Vec3 boxClip(Aabb b,Vec3 from,Vec3 to){
+        return boxClip(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ(),from,to);
+    }
+    // Raw extents are intentional: native swept_into inflates even a
+    // degenerate body without re-sorting the resulting bounds.
+    static Vec3 boxClip(double x0,double y0,double z0,double x1,double y1,double z1,Vec3 from,Vec3 to){
         double fx=from.x(),fy=from.y(),fz=from.z(),dx=to.x()-fx,dy=to.y()-fy,dz=to.z()-fz;
         double scale=1.0;
-        if(dx>EPS)scale=clipPoint(scale,dx,dy,dz,b.minX(),b.minY(),b.maxY(),b.minZ(),b.maxZ(),fx,fy,fz);
-        else if(dx<-EPS)scale=clipPoint(scale,dx,dy,dz,b.maxX(),b.minY(),b.maxY(),b.minZ(),b.maxZ(),fx,fy,fz);
-        if(dy>EPS)scale=clipPoint(scale,dy,dz,dx,b.minY(),b.minZ(),b.maxZ(),b.minX(),b.maxX(),fy,fz,fx);
-        else if(dy<-EPS)scale=clipPoint(scale,dy,dz,dx,b.maxY(),b.minZ(),b.maxZ(),b.minX(),b.maxX(),fy,fz,fx);
-        if(dz>EPS)scale=clipPoint(scale,dz,dx,dy,b.minZ(),b.minX(),b.maxX(),b.minY(),b.maxY(),fz,fx,fy);
-        else if(dz<-EPS)scale=clipPoint(scale,dz,dx,dy,b.maxZ(),b.minX(),b.maxX(),b.minY(),b.maxY(),fz,fx,fy);
+        if(dx>EPS)scale=clipPoint(scale,dx,dy,dz,x0,y0,y1,z0,z1,fx,fy,fz);
+        else if(dx<-EPS)scale=clipPoint(scale,dx,dy,dz,x1,y0,y1,z0,z1,fx,fy,fz);
+        if(dy>EPS)scale=clipPoint(scale,dy,dz,dx,y0,z0,z1,x0,x1,fy,fz,fx);
+        else if(dy<-EPS)scale=clipPoint(scale,dy,dz,dx,y1,z0,z1,x0,x1,fy,fz,fx);
+        if(dz>EPS)scale=clipPoint(scale,dz,dx,dy,z0,x0,x1,y0,y1,fz,fx,fy);
+        else if(dz<-EPS)scale=clipPoint(scale,dz,dx,dy,z1,x0,x1,y0,y1,fz,fx,fy);
         return scale<1.0?new Vec3(fx+scale*dx,fy+scale*dy,fz+scale*dz):null;
     }
     private static double clipPoint(double scale,double da,double db,double dc,double point,

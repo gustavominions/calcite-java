@@ -794,7 +794,15 @@ final class LiveResidentMobs {
                     // not an alert recipient once its holder withdraws.
                     &&world.residentSearchAccessible(ally.column())){
                 boolean unowned=!ally.retaliating&&(ally.target==null||ally.externallyAlerted);
+                // Native alertOther sets a replacement for an invalid
+                // target, not a replacement goal. An already-running
+                // ordinary zombie NearestAttackableTargetGoal owns its
+                // own accumulated sight clock (even if the new target
+                // is a resident instead of the player it selected).
+                boolean nearest=ally.name.equals("minecraft:zombie")&&ally.nearestPlayerGoal&&!ally.retaliating;
+                int unseen=ally.unseen;
                 retarget(ally,mob.alert);ally.externallyAlerted=unowned;
+                if(nearest){ally.nearestPlayerGoal=true;ally.externallyAlerted=false;ally.unseen=unseen;}
             }
         mob.alert=null;mob.alertAt=null;
     }
@@ -2912,7 +2920,7 @@ final class LiveResidentMobs {
         boolean holdExternal=resident!=null&&mob.externallyAlerted&&!mob.retaliating&&stationary
                 &&distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange
                 &&!mob.meleeReach.meets(mob.box(),resident.box())&&mayTarget(mob,mob.target,null);
-        boolean nearest=target!=null&&mob.nearestPlayerGoal&&!mob.retaliating&&!mob.externallyAlerted;
+        boolean nearest=mob.nearestPlayerGoal&&!mob.retaliating&&!mob.externallyAlerted;
         if(target!=null){
             // Keep the existing immediate player-presence/team gates.
             // Only the already selected ordinary nearest-player goal's
@@ -2931,10 +2939,16 @@ final class LiveResidentMobs {
             // recipient has no Targeting continuation to expire this ID
             // by its personal range or unseen memory.
             if(!mayTarget(mob,mob.target,null)){resident=null;assigned=false;}
-        }else if(resident!=null&&!holdExternal&&(!mob.retaliating||full)){
-            if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
-            else if(canSee(mob,resident))mob.unseen=0;
-            else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
+        }else if(resident!=null&&!holdExternal){
+            // Maintain the immediate current same-team eligibility
+            // fence, but the nearest goal's own range and sight tests
+            // remain full-pass only after an alert replaces its target.
+            if(nearest&&!mayTarget(mob,mob.target,null))resident=null;
+            else if(nearest?full:!mob.retaliating||full){
+                if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
+                else if(canSee(mob,resident))mob.unseen=0;
+                else if(++mob.unseen>(mob.retaliating?150:nearest?30:60))resident=null;
+            }
         }
         if(target==null&&resident==null){
             mob.retaliating=false;mob.externallyAlerted=false;mob.nearestPlayerGoal=false;
