@@ -424,7 +424,25 @@ final class LiveExperienceOrbs {
                 // No general lava, air/fire or peer transition is inferred
                 // if the physical cut changes after the last certified row.
                 if(lavaBurnSound==null||!players.isEmpty()||o.following()!=null||o.onGround()||o.bodyRandomState().isEmpty()
-                        ||!savedEscapeOwnerGate.test(o)||!isolatedSavedEscape(o)||!terrain.nativeOrbLavaShell(o.position(),false))return;
+                        ||!savedEscapeOwnerGate.test(o)||!isolatedSavedEscape(o))return;
+                if(!terrain.nativeOrbLavaShell(o.position(),false)){
+                    // The already admitted lava owner can have exactly
+                    // Health1/Fire300, including a genuine cold re-open
+                    // admitted while lava is still present. What it sees
+                    // now is Body.update_fluids BEFORE fire_tick and
+                    // before inside effects could extinguish it. A
+                    // proved non-lava shell makes this existing body
+                    // expire from one on_fire pulse, never a LavaHurt
+                    // or an independently admitted air/water body.
+                    if(r.lavaFire==300&&o.health()==1&&r.unhurt==0&&r.portalCooldown==0&&!r.pendingLidMove
+                            &&terrain.nativeOrbBurnDeparture(o.position(),o.velocity())){
+                        r.lavaFire--;
+                        o.nativeTerminalBurnDeparture();
+                        dirty.add(r.column());
+                        terrain.finishNativeHitGround();
+                    }
+                    return;
+                }
                 // Native baseTick observes source lava before fire_tick,
                 // which counts down without the out-of-lava burn pulse.
                 if(r.lavaFire>0)r.lavaFire--;

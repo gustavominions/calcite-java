@@ -298,6 +298,19 @@ public final class ExperienceOrb {
         return true;
     }
 
+    /** Terminal native baseTick fire damage after a qualified current
+     * no-lava observation of an already admitted one-health orb. There
+     * is no splash, burn voice, damage event, follower or merge target.
+     * Removed bodies cannot publish a surviving pose. */
+    public void nativeTerminalBurnDeparture(){
+        if(removed||health!=1)throw new IllegalStateException("unproved terminal orb burn");
+        ++ticks;
+        if(!hurt(1F,false,false,false)||!removed)throw new IllegalStateException("orb terminal burn changed");
+        // Native tick_rest still advances age on the retiring body; its
+        // final pose is never exposed or persisted by this owner.
+        ++age;
+    }
+
     /** The native inside-lava receipt owns exactly one LavaHurt and the
      * orb's own burn voice draw, even when that hurt removes the orb. */
     public java.util.Optional<Float> nativeLavaHurt(boolean silent){

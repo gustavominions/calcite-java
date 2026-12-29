@@ -106,7 +106,7 @@ final class StockContextProviders {
             catch(IllegalArgumentException bad){throw new IOException("invalid verified stock context provider "+path,bad);}
             if(path.equals(PREDICATE)){
                 require(predicate==null,"duplicate fast cooking predicate");
-                predicate=block(input,false);return;
+                predicate=fastCookingPredicate(input);return;
             }
             boolean floating=path.startsWith(DATA+FLOAT+"/");
             String group=floating?FLOAT:INT;
@@ -184,6 +184,8 @@ final class StockContextProviders {
         var weighted=compound("distribution",new ListTag(10,out),"type",new StringTag("minecraft:weighted_list"));
         return compound("cases",new ListTag(10,List.of(when)),"default",weighted,"type",new StringTag("minecraft:number_dispatcher"));
     }
+    /** The same verified stock predicate is also an actual loot registry row. */
+    static CompoundTag fastCookingPredicate(Object input)throws IOException{return block(input,false);}
     private static CompoundTag block(Object input,boolean empty)throws IOException{
         var m=empty?map(input,"type","blocks","state"):map(input,"type","blocks");
         require("minecraft:match_block".equals(m.get("type")),"stock block predicate");

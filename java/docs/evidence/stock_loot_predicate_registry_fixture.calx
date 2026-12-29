@@ -1,0 +1,88 @@
+/// Native complete stock predicate registry, with actual item and block conditions.
+module stock_loot_predicate_registry_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import world.loot.{Loot,item_holds,state_holds}
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zlib.{crc32}
+
+fn check_item(loot: Loot,shear: Tag,silk: Tag,stack: Tag?,w: mut Writer){
+    var missing=List<String>()
+    w.bool(item_holds(loot,shear,stack,mut missing))
+    w.bool(item_holds(loot,silk,stack,mut missing))
+    assert(missing.is_empty())
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("predicate"))!].copy()
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    let Tag.Compound(shears)=reg.server_tag(usize.wrap(reg.id_named(String("minecraft:tool/can_shear"))!))! else panic("predicate")
+    let Tag.Compound(silk_touch)=reg.server_tag(usize.wrap(reg.id_named(String("minecraft:tool/can_silk_touch"))!))! else panic("predicate")
+    let Tag.Compound(fast)=reg.server_tag(usize.wrap(reg.id_named(String("minecraft:block/fast_cooking"))!))! else panic("predicate")
+    let shear=shears["predicate"].copy()
+    let silk=silk_touch["predicate"].copy()
+    var w=Writer.new()
+    w.raw_string(reg.name.namespace)
+    w.raw_string(reg.name.path)
+    w.bool(reg.synced)
+    w.count(reg.entries.len())
+    for i in 0..reg.entries.len(){
+        w.raw_string(reg.entries[i].namespace)
+        w.raw_string(reg.entries[i].path)
+        w.varint(if let p=reg.packs[i] { i32.wrap(p) } else {-1})
+    }
+    w.count(reg.tags.len())
+    assert(reg.tags.is_empty())
+    w.count(reg.contents.len())
+    for i in 0..reg.contents.len(){
+        w.byte_array(reg.contents[i])
+        println("R\t{reg.entries[i].to_string()}\t{reg.contents[i].len()}\t{hex(sha256(reg.contents[i]))}")
+    }
+    w.count(reg.full.len())
+    assert(reg.full.is_empty())
+    let bytes=w.into_bytes()
+    println("S\t{reg.entries.len()}\t{bytes.len()}\t{hex(sha256(bytes))}\t{crc32(bytes)}")
+    let r=regs.builtin[regs.find_builtin(String("item"))!].copy()
+    var tests=Writer.new()
+    for id in r.entries{
+        var stack=JavaHashMap<String,Tag>()
+        stack.insert(String("id"),Tag.Str(id.to_string()))
+        stack.insert(String("count"),Tag.Int(1))
+        let got=loot.items.stack(Tag.Compound(stack),false)
+        check_item(loot,shear,silk,got,mut tests)
+    }
+    let item_bytes=tests.into_bytes()
+    println("I\t{r.entries.len()}\t{item_bytes.len()}\t{hex(sha256(item_bytes))}")
+    var patched=Writer.new()
+    check_item(loot,shear,silk,none,mut patched)
+    for text in [
+        #"{id:"minecraft:diamond_pickaxe",count:1,components:{"minecraft:enchantments":{"minecraft:silk_touch":1}}}"#,
+        #"{id:"minecraft:diamond_pickaxe",count:1,components:{"minecraft:enchantments":{"minecraft:fortune":3}}}"#,
+        #"{id:"minecraft:shears",count:1,components:{"minecraft:enchantments":{"minecraft:silk_touch":2}}}"#,
+        #"{id:"minecraft:enchanted_book",count:1,components:{"minecraft:stored_enchantments":{"minecraft:silk_touch":1}}}"#,
+        #"{id:"minecraft:diamond_pickaxe",count:1,components:{"!minecraft:enchantments":{}}}"#,
+        #"{id:"minecraft:diamond_pickaxe",count:1,components:{"minecraft:enchantments":{"minecraft:silk_touch":1,"minecraft:efficiency":5}}}"#
+    ] {
+        let stack=loot.items.stack(parse(String(text))!,false)
+        assert(stack!=none)
+        check_item(loot,shear,silk,stack,mut patched)
+    }
+    let patch=patched.into_bytes()
+    println("C\t{patch.len()}\t{hex(patch)}")
+    var b=Writer.new()
+    for state in 0u32..facts.codec.total(){b.bool(state_holds(facts,fast["blocks"],Tag.End,state))}
+    let bits=b.into_bytes()
+    println("B\t{facts.codec.total()}\t{hex(sha256(bits))}")
+}

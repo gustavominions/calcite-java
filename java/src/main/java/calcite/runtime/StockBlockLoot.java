@@ -57,6 +57,8 @@ public final class StockBlockLoot {
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing, slimeDeath;
     private final Map<String,Object> documents, predicates;
+    private final StockLootPredicatePlans stockPredicateSource;
+    private final Map<String,Condition> stockPredicatePlans;
     private final List<String> commandLootTableNames;
     private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
     private final StockLootItemFacts itemFunctions;
@@ -72,7 +74,16 @@ public final class StockBlockLoot {
     private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
             Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments,
             StockLootItemFacts itemFunctions) {
+        this(documents,predicates,items,blocks,enchantments,itemFunctions,null);
+    }
+    private StockBlockLoot(Map<String,Object> documents,Map<String,Object> predicates,
+            Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments,
+            StockLootItemFacts itemFunctions,StockLootPredicatePlans stockPredicateSource) {
         this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        this.stockPredicateSource=stockPredicateSource;
+        var named=new HashMap<String,Condition>();
+        if(stockPredicateSource!=null)stockPredicateSource.plans().forEach((id,plan)->named.put(id,c->plan.test(c.state,c.tool)));
+        this.stockPredicatePlans=Map.copyOf(named);
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
@@ -133,6 +144,7 @@ public final class StockBlockLoot {
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences,
                            Map<String,Table> storageTables,Map<String,String> rejectedStorage,LensSource lenses,ModifierSource modifiers) {
         documents=base.documents;predicates=base.predicates;
+        stockPredicateSource=base.stockPredicateSource;stockPredicatePlans=base.stockPredicatePlans;
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
@@ -468,7 +480,7 @@ public final class StockBlockLoot {
         }
         try{
             var facts=new StockLootItemFacts(enchantDocs,smeltingDocs,itemLists,enchantLists);
-            return new StockBlockLoot(tables,predicates,items,blocks,enchantments,facts);
+            return new StockBlockLoot(tables,predicates,items,blocks,enchantments,facts,StockLootPredicatePlans.load(predicates));
         }catch(StockCraftingRecipes.Unsupported|IllegalArgumentException invalid){
             throw new IOException("invalid stock loot item facts",invalid);
         }
@@ -1122,9 +1134,17 @@ public final class StockBlockLoot {
     }
     private Condition predicate(String ref,Set<String> visiting){
         String key=local(ref);
+        var stock=stockPredicatePlans.get(key);
+        if(stock!=null)return stock;
         if(!visiting.add("predicate:"+key))throw bad("recursive predicate "+key);
         try{return condition(predicates.get(key),visiting);}
         finally{visiting.remove("predicate:"+key);}
+    }
+    StockLootPredicatePlans stockPredicateSource(){return stockPredicateSource;}
+    boolean stockPredicate(String id,int state,Stack tool){
+        var plan=stockPredicatePlans.get(local(id));
+        if(plan==null)throw bad("unknown verified stock predicate "+id);
+        return plan.test(new Context(state,tool,null,DETACHED));
     }
     private Condition toolPredicate(Object raw){
         var f=map(raw);checkKeys(f,Set.of("items","predicates","components"));

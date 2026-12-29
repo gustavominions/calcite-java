@@ -325,6 +325,9 @@ public final class LiveItemEntities {
         default boolean nativeItemRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){return false;}
         default NativeProjectileFluid nativeOrbWater(Vec3 feet,Vec3 velocity,boolean admission){return null;}
         default boolean nativeOrbLavaShell(Vec3 feet,boolean admission){return false;}
+        /** Existing physically admitted lava body's terminal no-lava
+         * baseTick. This is a fluid observation, never a new admission. */
+        default boolean nativeOrbBurnDeparture(Vec3 feet,Vec3 velocity){return false;}
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}

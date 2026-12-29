@@ -1343,16 +1343,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int SOURCE_LAVA=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:lava"));
     private Aabb stockWaterSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission){
+        return stockNonLavaSweep(at,v,half,height,reach,admission,true);
+    }
+    private Aabb stockNonLavaSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission,boolean requireWater){
         if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
                 ||!(residentFluids instanceof LiveFluidCurrents)
                 ||!Double.isFinite(at.x())||!Double.isFinite(at.y())||!Double.isFinite(at.z())
                 ||!(Math.abs(v.x())<=.25&&Math.abs(v.y())<=.25&&Math.abs(v.z())<=.25))return null;
         var column=ChunkPos.containing(at.x(),at.z());
         if(!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
-        // The new owner covers feet in ordinary stock water only. Skip the
-        // shell walk altogether for every dry or non-stock admission.
+        // The active water owner still covers ordinary water feet only.
+        // A terminal already-admitted burn may also prove actual air,
+        // without activating a dry or water movement owner.
         int stateAtFeet=level.block(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()))).orElse(-1);
-        if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE)return null;
+        if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE&&(requireWater||stateAtFeet!=0))return null;
         var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);
         // 0.25 incoming + 0.014 current or minimum boost, then up to 0.04 gravity:
         // this enclosure covers the entire one-tick movement whichever way it goes.
@@ -1370,6 +1374,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
         }
         return body;
+    }
+    @Override public boolean nativeOrbBurnDeparture(Vec3 at,Vec3 v){
+        // Same already-held neutral air/water sweep and body/eyes as the
+        // ordinary orb's water owner. Only this terminal observation can
+        // accept dry feet; the active water owner still requires positive
+        // ordinary water at entry and never crosses an unproved boundary.
+        var body=stockNonLavaSweep(at,v,.25,.5,.30,false,false);if(body==null)return false;
+        var delegate=(LiveFluidCurrents)residentFluids;
+        var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
+        var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(
+                floor(at.x()),at.y()+(double)calcite.game.ExperienceOrb.EYES,floor(at.z())));
+        // No splash, no movement or actual new water/current owner is
+        // returned. Native out-of-lava fire_tick retires the old body.
+        return reads.valid&&fluid.lavaDepth()==0&&level.acceptResidentReads(plan);
     }
     /** ExperienceOrb.tick_start asks Body.update_fluids before eye buoyancy. The orb
      * intentionally never splashes or advances its body RNG when entering water. */
