@@ -500,9 +500,32 @@ public final class StockBlockLoot {
     @FunctionalInterface private interface FloatValue { float get(Context c); }
     @FunctionalInterface private interface Function { List<Loot> apply(List<Loot> in,Context c); }
     @FunctionalInterface private interface Table { List<Loot> generate(Context c); }
-    @FunctionalInterface private interface Entry { Expansion expand(Context c); }
+    @FunctionalInterface private interface Entry { boolean expand(Context c,Pick choices); }
     private record Candidate(int weight,Table output) {}
-    private record Expansion(boolean success,List<Candidate> choices) {}
+    /** Per-roll native output sink. Keep the first positive choice without a
+     * list; materialize further candidates only where a weighted draw is needed.
+     * A failed composite can already have expanded entries into the sink. */
+    private static final class Pick {
+        private Candidate first;
+        private ArrayList<Candidate> many;
+        private int count;
+        void reset(){first=null;count=0;if(many!=null)many.clear();}
+        void add(Candidate candidate){
+            if(candidate.weight<=0)return;
+            if(count++==0){first=candidate;return;}
+            if(count==2){if(many==null)many=new ArrayList<>(4);many.add(first);}
+            many.add(candidate);
+        }
+        Candidate choose(Context c){
+            if(count<=1)return first;
+            // Same checked sum after all conditions have been visited.
+            int total=0;
+            for(var choice:many)total=Math.addExact(total,choice.weight);
+            int pick=c.random.nextInt(total);
+            for(var choice:many)if((pick-=choice.weight)<0)return choice;
+            throw new IllegalStateException("invalid weighted loot draw");
+        }
+    }
     private record Pool(IntValue rolls,Condition condition,List<Entry> entries,List<Function> functions) {}
 
     /** Returns immutable stacks. An unsupported or absent table throws before any world mutation. */
@@ -822,7 +845,7 @@ public final class StockBlockLoot {
             var sample=part.sample();
             int max=ScalarItemStacks.builtin().effective(sample,Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
             for(int left=part.count();left>0;left-=max){
-                out.add(new Stack(part.item(),Math.min(left,max),part.patch()));
+                out.add(left==1?sample:new Stack(part.item(),Math.min(left,max),part.patch()));
                 if(out.size()>4096)throw bad("loot output limit");
             }
         }
@@ -879,31 +902,21 @@ public final class StockBlockLoot {
             var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","condition","entries","functions","modifier"));
             if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
             var entries=new ArrayList<Entry>();
-            for(var e:list(p.get("entries")))entries.add(entry(e,visiting));
+            for(var e:list(p.get("entries")))entries.add(entry(e,visiting,List.of()));
             pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
                     combinedConditions(p,visiting),List.copyOf(entries),modifiers(p)));
         }
         var functions=modifiers(doc);
         return c->{
             var out=new ArrayList<Loot>();
+            var choices=new Pick();
             for(var p:pools)if(p.condition.test(c)){
                 int rolls=p.rolls.get(c);if(rolls<0||rolls>1024)throw bad("loot roll limit");
                 for(int i=0;i<rolls;i++){
-                    var choices=new ArrayList<Candidate>();
-                    for(var e:p.entries)choices.addAll(e.expand(c).choices);
-                    int total=0,positive=0;
-                    Candidate only=null;
-                    for(var choice:choices)if(choice.weight>0){
-                        total=Math.addExact(total,choice.weight);positive++;only=choice;
-                    }
-                    if(positive==0)continue;
-                    Candidate selected=only;
-                    if(positive>1) {
-                        int pick=c.random.nextInt(total);
-                        for(var choice:choices)if(choice.weight>0&&(pick-=choice.weight)<0){
-                            selected=choice;break;
-                        }
-                    }
+                    choices.reset();
+                    for(var e:p.entries)e.expand(c,choices);
+                    var selected=choices.choose(c);
+                    if(selected==null)continue;
                     var rolled=apply(selected.output.generate(c),p.functions,c);
                     // Every admitted inline candidate emits at most one stack. Native adjusts
                     // its output with the outer table modifier before making the next roll.
@@ -915,12 +928,26 @@ public final class StockBlockLoot {
         };
     }
 
-    private Entry entry(Object raw,Set<String> visiting){
+    // Compose the immutable modifier wrappers once in native inner-to-outer
+    // order, not a new closure and candidate for every expanded entry.
+    private static List<Function> chained(List<Function> inner,List<Function> outer){
+        if(inner.isEmpty())return outer;
+        if(outer.isEmpty())return inner;
+        var all=new ArrayList<Function>(inner.size()+outer.size());all.addAll(inner);all.addAll(outer);
+        return List.copyOf(all);
+    }
+    private static Candidate candidate(int weight,Table output,List<Function> functions){
+        return new Candidate(weight,functions.isEmpty()?output:c->apply(output.generate(c),functions,c));
+    }
+    private static Entry leaf(Candidate candidate){
+        return (c,out)->{out.add(candidate);return true;};
+    }
+    private Entry entry(Object raw,Set<String> visiting,List<Function> outer){
         var f=map(raw);
         checkKeys(f,Set.of("type","name","value","children","conditions","condition","functions","modifier","function","weight","quality","expand"));
         String type=string(f.get("type"));
         Condition condition=combinedConditions(f,visiting);
-        var functions=modifiers(f);
+        var functions=chained(modifiers(f),outer);
         if(f.containsKey("function"))throw bad("singular entry function");
         int weight=integer(f.getOrDefault("weight",new JsonReader.NumberToken("1")));
         if(weight<0||integer(f.getOrDefault("quality",new JsonReader.NumberToken("0")))!=0)throw bad("entry weight or quality");
@@ -929,59 +956,59 @@ public final class StockBlockLoot {
             case "minecraft:item" -> {
                 int id=itemId(string(f.get("name")));
                 var result=List.of(stack(id,1));
-                var expansion=new Expansion(true,List.of(new Candidate(weight,x->result)));
-                body=c->expansion;
+                body=leaf(candidate(weight,x->result,functions));
             }
             case "minecraft:dynamic" -> {
                 if(!"minecraft:sherds".equals(string(f.get("name"))))throw bad("unsupported dynamic loot");
-                var expansion=new Expansion(true,List.of(new Candidate(weight,StockBlockLoot::dynamicSherds)));
-                body=c->expansion;
+                body=leaf(candidate(weight,StockBlockLoot::dynamicSherds,functions));
             }
-            case "minecraft:empty" -> {
-                var expansion=new Expansion(true,List.of(new Candidate(weight,x->List.of())));
-                body=c->expansion;
-            }
+            case "minecraft:empty" -> body=leaf(candidate(weight,x->List.of(),functions));
             case "minecraft:tag" -> {
                 var ids=tag(itemTags,string(f.get("name")));
                 boolean expand=bool(f.getOrDefault("expand",Boolean.FALSE));
                 var sorted=ids.stream().sorted().toList();
-                if(expand)body=c->new Expansion(true,sorted.stream().map(id->new Candidate(weight,x->List.of(stack(id,1)))).toList());
-                else body=c->new Expansion(true,List.of(new Candidate(weight,x->sorted.stream().map(id->stack(id,1)).toList())));
+                if(expand){
+                    var expanded=new Candidate[sorted.size()];
+                    for(int i=0;i<expanded.length;i++){
+                        var result=List.of(stack(sorted.get(i),1));
+                        expanded[i]=candidate(weight,x->result,functions);
+                    }
+                    body=(c,out)->{for(var choice:expanded)out.add(choice);return true;};
+                }else{
+                    var result=sorted.stream().map(id->stack(id,1)).toList();
+                    body=leaf(candidate(weight,x->result,functions));
+                }
             }
             case "minecraft:loot_table" -> {
                 String key=local(string(f.containsKey("value")?f.get("value"):f.get("name")));
                 Table nested=table(key,visiting);
-                var expansion=new Expansion(true,List.of(new Candidate(weight,nested)));
-                body=c->expansion;
+                body=leaf(candidate(weight,nested,functions));
             }
             case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
-                var children=new ArrayList<Entry>();
-                for(var child:list(f.get("children")))children.add(entry(child,visiting));
-                body=c->{
-                    var out=new ArrayList<Candidate>();
-                    for(var child:children){
-                        var e=child.expand(c);
-                        if(type.equals("minecraft:alternatives")){
-                            if(e.success)return e;
-                        }else{
-                            out.addAll(e.choices);
-                            if((type.equals("minecraft:sequence")||children.size()==1)&&!e.success)
-                                return new Expansion(false,out);
-                        }
-                    }
-                    return new Expansion(!type.equals("minecraft:alternatives"),out);
+                var rawChildren=list(f.get("children"));
+                var children=new Entry[rawChildren.size()];
+                for(int i=0;i<children.length;i++)children[i]=entry(rawChildren.get(i),visiting,functions);
+                body=switch(type){
+                    case "minecraft:alternatives" -> (c,out)->{
+                        // Native alternatives stop at the first successful child, but
+                        // retain any candidates already expanded by a failed sequence.
+                        for(var child:children)if(child.expand(c,out))return true;
+                        return false;
+                    };
+                    case "minecraft:sequence" -> (c,out)->{
+                        for(var child:children)if(!child.expand(c,out))return false;
+                        return true;
+                    };
+                    default -> (c,out)->{
+                        if(children.length==1)return children[0].expand(c,out);
+                        for(var child:children)child.expand(c,out);
+                        return true;
+                    };
                 };
             }
             default -> throw bad("entry type "+type);
         }
-        var gate=condition;
-        return c->{
-            if(!gate.test(c))return new Expansion(false,List.of());
-            var e=body.expand(c);
-            if(functions.isEmpty())return e;
-            return new Expansion(e.success,e.choices.stream().map(v->new Candidate(v.weight,
-                    x->apply(v.output.generate(x),functions,x))).toList());
-        };
+        return (c,out)->condition.test(c)&&body.expand(c,out);
     }
 
     private Condition combinedConditions(Map<String,Object> fields,Set<String> visiting){
@@ -994,7 +1021,8 @@ public final class StockBlockLoot {
         if(raw==null)return c->true;
         var terms=new ArrayList<Condition>();
         for(var one:list(raw))terms.add(condition(one,visiting));
-        return c->terms.stream().allMatch(t->t.test(c));
+        var compiled=terms.toArray(Condition[]::new);
+        return c->{for(var term:compiled)if(!term.test(c))return false;return true;};
     }
     private Condition condition(Object raw,Set<String> visiting){
         if(raw instanceof String ref)return predicate(ref,visiting);
@@ -1010,8 +1038,9 @@ public final class StockBlockLoot {
             case "minecraft:any_of","minecraft:all_of" -> {
                 var terms=new ArrayList<Condition>();
                 for(var term:list(f.get("terms")))terms.add(condition(term,visiting));
-                yield type.equals("minecraft:any_of")?c->terms.stream().anyMatch(t->t.test(c)):
-                        c->terms.stream().allMatch(t->t.test(c));
+                var compiled=terms.toArray(Condition[]::new);
+                yield type.equals("minecraft:any_of")?c->{for(var term:compiled)if(term.test(c))return true;return false;}:
+                        c->{for(var term:compiled)if(!term.test(c))return false;return true;};
             }
             case "minecraft:random_chance" -> {
                 float chance=(float)number(f.get("chance"));if(chance<0||chance>1)throw bad("chance");

@@ -1,0 +1,49 @@
+/// Existing inline loot command codec and native expand/pool_items/create.
+module stock_loot_expansion_fixture
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.loot_tables.{LootCodecs}
+import registry.codecs.{field}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,roll_given}
+import world.menu.{count_of}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.fs.{read}
+
+pub fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let r=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs) ?? panic("registries")
+    let blocks=r.find_builtin(String("block"))!
+    let fluids=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[blocks].copy(),r.builtin[fluids].copy(),BlockStates.new([1],[1],1))!
+    let codecs=LootCodecs.new(Shared(r.copy()))
+    let loot=Loot.new(Shared(r))
+    let level=EmptyLevel{}
+    let text=String.from_utf8(read(a[1].copy())!)!
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("\t")
+        let table=codecs.read(String("minecraft:loot_table"),parse(row[1].copy())!)!
+        for seed in 0i64..16i64{
+            var rng=LegacyRandom.new(seed)
+            var missing=List<String>()
+            let stacks=roll_given(loot,f,level,mut rng,LootParams(),table.copy(),none,mut missing)
+            assert(missing.is_empty(),"{row[0]}: {missing}")
+            var made=List<String>()
+            for stack in stacks{
+                if let t=stack{
+                    let Tag.Str(id)=field(t,"id") else panic("result ID")
+                    made.push("{id}={count_of(some(t.copy()))}")
+                }
+            }
+            println("{row[0]}\t{seed}\t{made.join(",")}\t{rng.next_int()}")
+        }
+    }
+}

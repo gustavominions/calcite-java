@@ -112,6 +112,14 @@ final class NativeResidentChunkReads {
         apply(plan,byKey);
         return true;
     }
+    /** Native look_about's one FULL column: the exact effect of accepting
+     * a single positive peek step. A missing holder is refused before
+     * cleaning or touching the four-slot cache, as with a refused Plan. */
+    boolean acceptSingleFullPeek(long key,LongUnaryOperator current){
+        long stamp=current.applyAsLong(key);
+        if(stamp==0)return false;
+        clean(current);read(key,stamp,false);return true;
+    }
     boolean acceptFlatSlime(Plan about,Plan replay,LongUnaryOperator current){
         var near=about.qualify(current);
         if(near==null)return false;

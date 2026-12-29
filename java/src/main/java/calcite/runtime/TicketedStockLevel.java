@@ -52,6 +52,17 @@ public final class TicketedStockLevel implements AutoCloseable {
         if(accepted)nativeFlatSlimeReceipts++;
         return accepted;
     }
+    private long nativeItemSingleLookReceipts;
+    long nativeItemSingleLookReceipts(){check();return nativeItemSingleLookReceipts;}
+    boolean acceptNativeItemSingleLook(int x,int z){
+        check();
+        long bx=16L*x,bz=16L*z;
+        if(bx< -30_000_000L||bx>=30_000_000L||bz< -30_000_000L||bz>=30_000_000L
+                ||!residentReadWhole||closing||!chunks.permitsOrdinaryResidentReads())return false;
+        boolean accepted=residentReads.acceptSingleFullPeek(new ChunkPos(x,z).pack(),key->chunks.readyOrder(ChunkPos.unpack(key)));
+        if(accepted)nativeItemSingleLookReceipts++;
+        return accepted;
+    }
     boolean acceptNativeItemLook(NativeResidentChunkReads.Plan about){
         check();return residentReadWhole&&!closing&&chunks.permitsOrdinaryResidentReads()
                 &&residentReads.acceptFlatSlime(about,null,key->chunks.readyOrder(ChunkPos.unpack(key)));

@@ -625,6 +625,39 @@ final class TreeDecoration {
     }
 
     private void finish(FeatureRegion world,Set<Pos> trunks,Set<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
+        var shape=TreeVoxelShape.bounded(List.of(trunks,leaves,roots,decorations));
+        if(shape==null){finishSparse(world,trunks,leaves,roots,decorations);return;}
+        // Native TreeFeature.finish starts with trunks, decorations and
+        // roots full, but leaves are not full until distance propagation.
+        for(var p:trunks)shape.fill(p);
+        for(var p:roots)shape.fill(p);
+        for(var p:decorations)shape.fill(p);
+        var current=new ArrayList<>(trunks);var next=new ArrayList<Pos>();
+        for(int distance=1;distance<7&&!current.isEmpty();distance++){
+            for(int i=current.size()-1;i>=0;i--){
+                var pos=current.get(i);
+                for(var d:NetherDecoration.SIDES){
+                    int x=pos.x()+d[0],y=pos.y()+d[1],z=pos.z()+d[2];
+                    if(!shape.inside(x,y,z)||shape.occupied(x,y,z))continue;
+                    var at=new Pos(x,y,z);
+                    int state=world.state(at),prior=world.facts().optionalLeafDistance(state);
+                    if(prior>=distance){
+                        int translated=world.facts().withLeafDistance(state,distance);
+                        if(translated>=0)world.set(at,translated,FLAGS);
+                        shape.fill(x,y,z);
+                        if(distance+1<7)next.add(at);
+                    }
+                }
+            }
+            current.clear();var swap=current;current=next;next=swap;
+        }
+        for(var p:leaves)shape.fill(p);
+        shape.faces(StockTemplateJoins.treeEdges(world)::face);
+    }
+
+    /** Retain the existing safe path for unusual detached oversized
+     * shapes instead of imposing an allocation or admission change. */
+    private void finishSparse(FeatureRegion world,Set<Pos> trunks,Set<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
         var shape=new HashSet<>(trunks); shape.addAll(roots); shape.addAll(decorations);
         var extent=new HashSet<>(shape); extent.addAll(leaves);
         int minX=extent.stream().mapToInt(Pos::x).min().orElseThrow(),maxX=extent.stream().mapToInt(Pos::x).max().orElseThrow(),

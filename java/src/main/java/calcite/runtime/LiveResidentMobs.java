@@ -51,7 +51,7 @@ final class LiveResidentMobs {
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
                 Appearance appearance,Presentation presentation,boolean charged,int mushroomType,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
                 ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
-                List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence) {}
+                List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence,int frozenTicks) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -116,8 +116,8 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, CACTUS, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
-        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==CACTUS||this==MAGIC||this==WITHER;}
+    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, CACTUS, FREEZE, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==CACTUS||this==FREEZE||this==MAGIC||this==WITHER;}
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -217,6 +217,12 @@ final class LiveResidentMobs {
         float cactusExpectedHealth;
         boolean cactusStriking;
         void retireCactus(){cactusRandom=null;}
+        int frozenTicks;boolean frozenObserved;
+        WorldgenRandom.Legacy freezeRandom;
+        ResidentIdleAmbient freezeAmbient;ResidentIdleAmbient.Kind freezeKind;
+        float freezeExpectedHealth;
+        boolean freezeStriking;
+        void retireFreeze(){freezeRandom=null;}
 
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
@@ -326,6 +332,7 @@ final class LiveResidentMobs {
             invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
             fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
+            frozenTicks=fields.get("TicksFrozen") instanceof IntTag ft&&ft.value()>=0&&ft.value()<=140?ft.value():0;
             wards=ResidentDamageEffects.read(fields.get("active_effects"));
             motionEffects=ResidentMotionEffects.read(fields.get("active_effects"));
             if(wards!=null)effects=wards.effectView();
@@ -402,7 +409,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(sunHeadChanged)writeHead(f,sunHeadSaved);
@@ -416,6 +423,7 @@ final class LiveResidentMobs {
             f.put("current_impulse_context_reset_grace_time",new IntTag(impulse==null?0:impulse.grace));
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
             if(airObserved)f.put("Air",new ShortTag((short)air));
+            if(frozenObserved){if(frozenTicks>0)f.put("TicksFrozen",new IntTag(frozenTicks));else f.remove("TicksFrozen");}
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(wards!=null)wards.save(f);
@@ -535,6 +543,7 @@ final class LiveResidentMobs {
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         var mob=mobs.get(uuid);if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
+        if(mob!=null&&mob.freezeRandom!=null)return Optional.of(mob.freezeRandom.snapshot());
         if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
@@ -954,7 +963,20 @@ final class LiveResidentMobs {
         boolean breathing=canonicalBreathing&&(mob.air<300||world.residentInWater(mob.box()));
         boolean cactus=savedAmbientSeeds!=null&&canonicalBreathing&&!breathing&&mob.noGravity&&mob.air==300&&!mob.ground
                 &&world.nativeStillCactus(mob.box(),mob.pos,(float)mob.width(),(float)mob.height(),true)>0;
-        if(savedAmbientSeeds!=null&&cactus){
+        boolean freezing=false;
+        if(savedAmbientSeeds!=null&&canonicalSavedBreathing(mob,true)&&mob.noGravity&&mob.air==300&&!mob.ground
+                &&Math.abs(mob.velocity.x())<.003&&Math.abs(mob.velocity.z())<.003){
+            var contact=world.nativeStillPowderSnow(mob.box(),mob.pos,(float)mob.width(),(float)mob.height(),mob.fallDistance,true);
+            freezing=contact!=null&&(contact!=LiveItemEntities.PowderSnowContact.AIR||mob.frozenTicks>0);
+        }
+        if(savedAmbientSeeds!=null&&freezing){
+            var seed=savedAmbientSeeds.apply(id);
+            if(seed.isPresent()){
+                mob.freezeRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+                mob.freezeAmbient=new ResidentIdleAmbient();mob.freezeKind=ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound());
+                mob.freezeExpectedHealth=mob.health;
+            }
+        }else if(savedAmbientSeeds!=null&&cactus){
             var seed=savedAmbientSeeds.apply(id);
             if(seed.isPresent()){
                 mob.cactusRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
@@ -994,12 +1016,15 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
-    private static boolean canonicalSavedBreathing(Mob mob){
+    private static boolean canonicalSavedBreathing(Mob mob){return canonicalSavedBreathing(mob,false);}
+    private static boolean canonicalSavedBreathing(Mob mob,boolean freezing){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep"))
                 ||!mob.noAi()||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked()
                 ||mob.health<=2||mob.health>mob.type.health()||!knownCarryPeer(mob))return false;
         var f=mob.original.children();
-        if(!SAVED_AMBIENT_FIELDS.containsAll(f.keySet())||!(f.get("Air") instanceof ShortTag air)||air.value()<-19||air.value()>300
+        if(freezing&&f.containsKey("TicksFrozen")&&(!(f.get("TicksFrozen") instanceof IntTag t)||t.value()<0||t.value()>140))return false;
+        if(!f.keySet().stream().allMatch(k->SAVED_AMBIENT_FIELDS.contains(k)||freezing&&k.equals("TicksFrozen"))
+                ||!(f.get("Air") instanceof ShortTag air)||air.value()<-19||air.value()>300
                 ||!(f.get("Health") instanceof FloatTag)||LiveItemEntities.strictSavedVector(f.get("Pos"))==null
                 ||LiveItemEntities.strictSavedVector(f.get("Motion"))==null||!LiveItemEntities.boundedDryCarry(mob.velocity)
                 ||!(f.get("Rotation") instanceof ListTag r)||r.elementType()!=5||r.elements().size()!=2
@@ -1438,8 +1463,12 @@ final class LiveResidentMobs {
             // later burn roll. Only the continuously witnessed seeded idle
             // body subset opts in; legacy and unsupported turns keep their
             // previous random streams.
+            var freezeContact=nativeFreezeContact(m,owner);
             int cactusContacts=nativeCactusContacts(m,owner);
-            if(cactusContacts>0){
+            if(freezeContact!=null){
+                var sound=m.freezeAmbient.tick(m.freezeKind,m.pos,m.freezeRandom,m.presentation.silent());
+                if(sound!=null)ambientSounds.accept(sound);
+            }else if(cactusContacts>0){
                 var sound=m.cactusAmbient.tick(m.cactusKind,m.pos,m.cactusRandom,m.presentation.silent());
                 if(sound!=null)ambientSounds.accept(sound);
             }else if(m.breathingTurn){
@@ -1484,6 +1513,10 @@ final class LiveResidentMobs {
                 var v=m.velocity;
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                if(freezeContact!=null){
+                    finishNativeFreeze(m,owner,freezeContact);
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
                 if(cactusContacts>0){
                     finishNativeCactus(m,owner,cactusContacts);
                     tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
@@ -2162,6 +2195,48 @@ final class LiveResidentMobs {
                 !m.appearance.sound().equals(Appearance.key(m.original.children().get("sound_variant"),"")))return null;
         return new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:"+sound,
                 calcite.wire.PlaySoundPackets.Source.NEUTRAL,.15F,0),at,1F);
+    }
+    private LiveItemEntities.PowderSnowContact nativeFreezeContact(Mob m,LiveItemEntities owner){
+        if(m.freezeRandom==null)return null;
+        var still=new Vec3(0,0,0);
+        if(owner==null||ambientSounds==null||m.freezeKind==null||!ordinaryDamageBody(m)||m.ground||m.health<=1
+                ||m.health!=m.freezeExpectedHealth||m.air!=300||m.fireTicks!=0||m.impulse!=null||m.wards!=null||m.protection!=null
+                ||m.growth.inLove()!=0||!m.equipment.isEmpty()||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE&&m.stuck!=LiveItemEntities.ResidentStuck.POWDER_SNOW
+                ||snapSmall(m.velocity.x())!=0||snapSmall(m.velocity.z())!=0
+                ||!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still)){
+            m.retireFreeze();return null;
+        }
+        var contact=world.nativeStillPowderSnow(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance,false);
+        if(contact==null||!world.acceptNativeLocalFreeze(m.pos)){m.retireFreeze();return null;}
+        return contact;
+    }
+    private void finishNativeFreeze(Mob m,LiveItemEntities owner,LiveItemEntities.PowderSnowContact contact)throws IOException{
+        // Native Collector applies FREEZE once per still movement group even
+        // where several cells touch; in_snow's sticky effect is feet-only.
+        if(contact==LiveItemEntities.PowderSnowContact.FEET){
+            m.stuck=LiveItemEntities.ResidentStuck.POWDER_SNOW;m.fallDistance=0;
+        }
+        m.frozenTicks=contact==LiveItemEntities.PowderSnowContact.AIR?Math.max(0,m.frozenTicks-2):Math.min(140,m.frozenTicks+1);
+        m.frozenObserved=true;
+        // NoAI skips travel, so the native transient movement-speed
+        // penalty does no work in this lane. General active snow AI and
+        // its attribute owner deliberately remain unadmitted.
+        finishOrdinaryBodyRain(m,true);
+        // Living.ai_end after inside effects, on body tickCount (not
+        // global time). A cold load restarts that transient counter.
+        if(m.frozenTicks==140&&(m.age+1)%40==0){
+            float before=m.health;long sequence=m.hurtSequence;
+            m.freezeStriking=true;
+            try{owner.mobFrozen(targetRow(m));}finally{m.freezeStriking=false;}
+            if(m.health==before-1F){
+                world.askNativeResidentDamage(m.uuid,m.pos);m.freezeExpectedHealth=m.health;
+                if(m.hurtSequence!=sequence){
+                    var sound=m.freezeAmbient.hurt(m.freezeKind,m.pos,m.freezeRandom,m.presentation.silent());
+                    if(sound!=null)ambientSounds.accept(sound);
+                }
+            }
+        }
     }
     private int nativeCactusContacts(Mob m,LiveItemEntities owner){
         if(m.cactusRandom==null)return 0;
@@ -2875,7 +2950,7 @@ final class LiveResidentMobs {
         if(species.empty())kinSections.remove(mob.name);
     }
     private void relocate(Mob mob,Vec3 at){
-        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();}
+        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();}
         long before=kinKey(mob.pos),after=kinKey(at);
         if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
         mob.pos=at;
@@ -3713,6 +3788,7 @@ final class LiveResidentMobs {
         mob.ambientUnproved=true;mob.retireSavedAmbient();
         if(!mob.breathingStriking)mob.retireBreathing();
         if(!mob.cactusStriking)mob.retireCactus();
+        if(!mob.freezeStriking)mob.retireFreeze();
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
         if(panics&&mob.growth!=null&&dealt>0){

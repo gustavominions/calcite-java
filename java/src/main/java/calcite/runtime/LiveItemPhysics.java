@@ -1719,9 +1719,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double reach=.125+1e-5,nx=before.x()+vx,nz=before.z()+vz;
         int x0=floor(Math.min(before.x(),nx)-reach)-1,x1=floor(Math.max(before.x(),nx)+reach)+1;
         int z0=floor(Math.min(before.z(),nz)-reach)-1,z1=floor(Math.max(before.z(),nz)+reach)+1;
-        var about=residentReadPlan();
-        for(int cz=z0>>4;cz<=z1>>4;cz++)for(int cx=x0>>4;cx<=x1>>4;cx++)about.peek(new BlockPos(cx*16,by,cz*16));
-        boolean fast=!first&&level.acceptNativeItemLook(about);
+        boolean fast=false;
+        if(!first){
+            int cx0=x0>>4,cx1=x1>>4,cz0=z0>>4,cz1=z1>>4;
+            // Common one-column native look_about can do its positive FULL
+            // peek directly. No detached plan/map/list or second qualification;
+            // multiple held columns keep the existing exact cache plan.
+            if(cx0==cx1&&cz0==cz1)fast=level.acceptNativeItemSingleLook(cx0,cz0);
+            else{
+                var about=residentReadPlan();
+                for(int cz=cz0;cz<=cz1;cz++)for(int cx=cx0;cx<=cx1;cx++)about.peek(new BlockPos(cx*16,by,cz*16));
+                fast=level.acceptNativeItemLook(about);
+            }
+        }
         if(!fast){
             // The ordinary dry air path is exact even when the short
             // look_along starts cold at four columns. Its pre-move fluids,
@@ -2273,6 +2283,40 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * physically empty native game-event receiver footprint. */
     /** Real stationary ordinary living cactus contact; its damage comes
      * from the existing living combat owner, not ItemEntity.hurt's rules. */
+    /** Existing stationary ordinary frozen animal: the full native inside
+     * shell is dry air or stock powder snow. A one-group stationary walk
+     * freezes once regardless of touched cells; only powder at the feet
+     * applies the sticky multiplier/reset. The special >2.5 fall contact
+     * outline, flow/fire, other actors, and nonlocal reads stay excluded. */
+    @Override public LiveItemEntities.PowderSnowContact nativeStillPowderSnow(Aabb body,Vec3 feet,float width,float height,
+            double fall,boolean admission){
+        if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean()
+                ||!Double.isFinite(fall)||fall<0||fall>2.5)return null;
+        var still=new Vec3(0,0,0);var cover=simpleDryCover(feet,width,height,still);
+        var col=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)||!level.fullResident(col)
+                ||!admission&&!level.blocksTicking(col))return null;
+        if(!noSlimeReceivers(feet)&&(slimeEventReceiver==null||!slimeEventReceiver.test(feet)))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(state<0||registry.blockType(state)!=POWDER_SNOW||residentFluids.fluid(state).id()!=residentFluids.emptyFluid())return null;
+                // Entity-dependent powder-shape walkability/landing is not
+                // used by these stationary adult non-wearing bodies.
+            }
+        }
+        var contacts=ResidentFallContact.fullCellContacts(residentFluids,feet,width,height,still,still,POWDER_SNOW);
+        if(contacts.isEmpty())return LiveItemEntities.PowderSnowContact.AIR;
+        int center=level.block(readBlock(feet,0)).orElse(-1);
+        return center>=0&&registry.blockType(center)==POWDER_SNOW?LiveItemEntities.PowderSnowContact.FEET:LiveItemEntities.PowderSnowContact.SIDE;
+    }
+    @Override public boolean acceptNativeLocalFreeze(Vec3 feet){
+        if(!headlessFrameAudienceFree()||!level.blocksTicking(ChunkPos.containing(feet.x(),feet.z())))return false;
+        // All actual base, eye, inside, and final fall keys of this local
+        // witness are the same held column, before the later freeze damage.
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));return level.acceptResidentReads(plan);
+    }
     @Override public int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){
         if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean())return 0;
         boolean possible=false;

@@ -138,10 +138,11 @@ public final class LiveItemEntities {
         public DryFloor(Move move,float friction,float speed){this(move,friction,speed,false);}
     }
     /** Actual dry living restitution, later stepOn damping, and accepted native posts. */
+    enum PowderSnowContact { AIR, SIDE, FEET }
     public record NativeLivingRebound(Move move,Vec3 velocity,double fall,float distance,boolean stepped) {}
     /** Ordinary supported resident inside effects, consumed by its next self move. */
     public enum ResidentStuck {
-        NONE(1,1,1), WEB(.25,(double).05F,.25), YOUNG_BERRY((double).8F,.75,(double).8F);
+        NONE(1,1,1), WEB(.25,(double).05F,.25), YOUNG_BERRY((double).8F,.75,(double).8F), POWDER_SNOW((double).9F,1.5,(double).9F);
         private final double x,y,z;
         ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
@@ -248,6 +249,8 @@ public final class LiveItemEntities {
         default boolean acceptNativeCorpseClimb(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){return false;}
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        default PowderSnowContact nativeStillPowderSnow(Aabb body,Vec3 feet,float width,float height,double fall,boolean admission){return null;}
+        default boolean acceptNativeLocalFreeze(Vec3 feet){return false;}
         default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}
         default boolean acceptStillCactusLocal(Vec3 feet){return false;}
         default NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){return null;}
@@ -2553,6 +2556,10 @@ public final class LiveItemEntities {
     }
     void mobDrowned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
+    void mobFrozen(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.FREEZE),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     void mobCactusHurt(LiveResidentMobs.Target target)throws IOException{

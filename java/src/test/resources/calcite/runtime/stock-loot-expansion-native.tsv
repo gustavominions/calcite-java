@@ -1,0 +1,144 @@
+partial-alternative	0	minecraft:diamond=1,minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1	-1728529858
+partial-alternative	1	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	-138487339
+partial-alternative	2	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	-613647601
+partial-alternative	3	minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	976394918
+partial-alternative	4	minecraft:diamond=1,minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1	336672924
+partial-alternative	5	minecraft:stone=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	1926715444
+partial-alternative	6	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	1451555181
+partial-alternative	7	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	-1253369595
+partial-alternative	8	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1893091589
+partial-alternative	9	minecraft:stone=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	-303049070
+partial-alternative	10	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	-778209333
+partial-alternative	11	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	811833187
+partial-alternative	12	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	172111193
+partial-alternative	13	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	1762153713
+partial-alternative	14	minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	1286993450
+partial-alternative	15	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1417931327
+partial-alternative-chain	0	minecraft:diamond=6,minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9	-1728529858
+partial-alternative-chain	1	minecraft:stone=9,minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6	-138487339
+partial-alternative-chain	2	minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6,minecraft:stone=9	-613647601
+partial-alternative-chain	3	minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6	976394918
+partial-alternative-chain	4	minecraft:diamond=6,minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9	336672924
+partial-alternative-chain	5	minecraft:stone=9,minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6	1926715444
+partial-alternative-chain	6	minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6,minecraft:stone=9	1451555181
+partial-alternative-chain	7	minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6	-1253369595
+partial-alternative-chain	8	minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9,minecraft:stone=9	-1893091589
+partial-alternative-chain	9	minecraft:stone=9,minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6	-303049070
+partial-alternative-chain	10	minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6,minecraft:stone=9	-778209333
+partial-alternative-chain	11	minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6	811833187
+partial-alternative-chain	12	minecraft:stone=9,minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6	172111193
+partial-alternative-chain	13	minecraft:stone=9,minecraft:stone=9,minecraft:diamond=6,minecraft:stone=9	1762153713
+partial-alternative-chain	14	minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6,minecraft:diamond=6	1286993450
+partial-alternative-chain	15	minecraft:diamond=6,minecraft:stone=9,minecraft:stone=9,minecraft:stone=9	-1417931327
+partial-sequence	0	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1557280266
+partial-sequence	1	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	892128508
+partial-sequence	2	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2133836778
+partial-sequence	3	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	288278256
+partial-sequence	4	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-349579761
+partial-sequence	5	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2099829013
+partial-sequence	6	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-953430013
+partial-sequence	7	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1495978761
+partial-sequence	8	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	858120744
+partial-sequence	9	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-987437778
+partial-sequence	10	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	254270492
+partial-sequence	11	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1591288030
+partial-sequence	12	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2065821249
+partial-sequence	13	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	220262727
+partial-sequence	14	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1461970997
+partial-sequence	15	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-383587525
+all-alternatives-fail	0	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1728529858
+all-alternatives-fail	1	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-138487339
+all-alternatives-fail	2	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-613647601
+all-alternatives-fail	3	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	976394918
+all-alternatives-fail	4	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	336672924
+all-alternatives-fail	5	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1926715444
+all-alternatives-fail	6	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1451555181
+all-alternatives-fail	7	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1253369595
+all-alternatives-fail	8	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1893091589
+all-alternatives-fail	9	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-303049070
+all-alternatives-fail	10	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-778209333
+all-alternatives-fail	11	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	811833187
+all-alternatives-fail	12	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	172111193
+all-alternatives-fail	13	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1762153713
+all-alternatives-fail	14	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1286993450
+all-alternatives-fail	15	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1417931327
+single-group-fail	0	minecraft:diamond=1,minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1	-1728529858
+single-group-fail	1	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	-138487339
+single-group-fail	2	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	-613647601
+single-group-fail	3	minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	976394918
+single-group-fail	4	minecraft:diamond=1,minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1	336672924
+single-group-fail	5	minecraft:stone=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	1926715444
+single-group-fail	6	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	1451555181
+single-group-fail	7	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	-1253369595
+single-group-fail	8	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1893091589
+single-group-fail	9	minecraft:stone=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	-303049070
+single-group-fail	10	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	-778209333
+single-group-fail	11	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	811833187
+single-group-fail	12	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1	172111193
+single-group-fail	13	minecraft:stone=1,minecraft:stone=1,minecraft:diamond=1,minecraft:stone=1	1762153713
+single-group-fail	14	minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1,minecraft:diamond=1	1286993450
+single-group-fail	15	minecraft:diamond=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1417931327
+group-success	0	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1557280266
+group-success	1	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	892128508
+group-success	2	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2133836778
+group-success	3	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	288278256
+group-success	4	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-349579761
+group-success	5	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2099829013
+group-success	6	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-953430013
+group-success	7	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1495978761
+group-success	8	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	858120744
+group-success	9	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-987437778
+group-success	10	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	254270492
+group-success	11	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-1591288030
+group-success	12	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	2065821249
+group-success	13	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	220262727
+group-success	14	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	1461970997
+group-success	15	minecraft:stone=1,minecraft:stone=1,minecraft:stone=1,minecraft:stone=1	-383587525
+zero-weight-stops	0		-1155484576
+zero-weight-stops	1		-1155869325
+zero-weight-stops	2		-1154715079
+zero-weight-stops	3		-1155099828
+zero-weight-stops	4		-1157023572
+zero-weight-stops	5		-1157408321
+zero-weight-stops	6		-1156254074
+zero-weight-stops	7		-1156638823
+zero-weight-stops	8		-1158562568
+zero-weight-stops	9		-1158947317
+zero-weight-stops	10		-1157793070
+zero-weight-stops	11		-1158177819
+zero-weight-stops	12		-1160101563
+zero-weight-stops	13		-1160486312
+zero-weight-stops	14		-1159332065
+zero-weight-stops	15		-1159716814
+multiple-pools	0	minecraft:stone=3,minecraft:diamond=4,minecraft:diamond=2,minecraft:gold_ingot=3,minecraft:gold_ingot=5	1431162155
+multiple-pools	1	minecraft:stone=3,minecraft:stone=4,minecraft:diamond=3,minecraft:gold_ingot=4,minecraft:gold_ingot=4	26273138
+multiple-pools	2	minecraft:stone=2,minecraft:stone=3,minecraft:stone=2,minecraft:gold_ingot=3,minecraft:gold_ingot=4	-330177159
+multiple-pools	3	minecraft:stone=4,minecraft:stone=2,minecraft:stone=2,minecraft:gold_ingot=4,minecraft:gold_ingot=4	-634239373
+multiple-pools	4	minecraft:stone=3,minecraft:stone=3,minecraft:stone=2,minecraft:gold_ingot=4,minecraft:gold_ingot=4	336672924
+multiple-pools	5	minecraft:stone=3,minecraft:diamond=2,minecraft:stone=3,minecraft:gold_ingot=5,minecraft:gold_ingot=5	1836354642
+multiple-pools	6	minecraft:stone=2,minecraft:stone=2,minecraft:stone=4,minecraft:gold_ingot=5,minecraft:gold_ingot=4	1451555181
+multiple-pools	7	minecraft:stone=4,minecraft:stone=3,minecraft:stone=3,minecraft:gold_ingot=5,minecraft:gold_ingot=3	-1850488227
+multiple-pools	8	minecraft:stone=3,minecraft:stone=3,minecraft:diamond=2,minecraft:gold_ingot=5,minecraft:gold_ingot=5	924168001
+multiple-pools	9	minecraft:stone=3,minecraft:stone=3,minecraft:stone=2,minecraft:gold_ingot=5,minecraft:gold_ingot=3	-303049070
+multiple-pools	10	minecraft:stone=2,minecraft:stone=3,minecraft:stone=3,minecraft:gold_ingot=4,minecraft:gold_ingot=3	1532292428
+multiple-pools	11	minecraft:stone=4,minecraft:stone=2,minecraft:stone=4,minecraft:gold_ingot=3,minecraft:gold_ingot=5	186873629
+multiple-pools	12	minecraft:stone=4,minecraft:stone=3,minecraft:stone=4,minecraft:gold_ingot=5,minecraft:gold_ingot=4	1752363137
+multiple-pools	13	minecraft:stone=3,minecraft:stone=3,minecraft:stone=3,minecraft:gold_ingot=5,minecraft:gold_ingot=4	-596143067
+multiple-pools	14	minecraft:stone=2,minecraft:stone=4,minecraft:diamond=4,minecraft:gold_ingot=5,minecraft:gold_ingot=4	316043574
+multiple-pools	15	minecraft:stone=4,minecraft:stone=3,minecraft:diamond=3,minecraft:gold_ingot=5,minecraft:gold_ingot=4	-1137715142
+conditional-group	0	minecraft:gold_ingot=2,minecraft:gold_ingot=2,minecraft:stone=2,minecraft:diamond=2,minecraft:gold_ingot=2	-73789608
+conditional-group	1	minecraft:stone=2,minecraft:stone=2,minecraft:gold_ingot=2,minecraft:stone=2,minecraft:stone=2	-1915244828
+conditional-group	2	minecraft:diamond=2,minecraft:diamond=2,minecraft:stone=2,minecraft:stone=2,minecraft:stick=2	-685846464
+conditional-group	3	minecraft:stone=2,minecraft:stone=2,minecraft:gold_ingot=2,minecraft:gold_ingot=2,minecraft:stone=2	1767665612
+conditional-group	4	minecraft:gold_ingot=2,minecraft:stone=2,minecraft:stone=2,minecraft:diamond=2,minecraft:gold_ingot=2	1150324104
+conditional-group	5	minecraft:diamond=2,minecraft:diamond=2,minecraft:stick=2,minecraft:gold_ingot=2,minecraft:diamond=2	-691131116
+conditional-group	6	minecraft:diamond=2,minecraft:gold_ingot=2,minecraft:stone=2,minecraft:gold_ingot=2,minecraft:gold_ingot=2	538267248
+conditional-group	7	minecraft:stone=2,minecraft:stone=2,minecraft:stone=2,minecraft:stone=2,minecraft:diamond=2	-1303187972
+conditional-group	8	minecraft:stone=2,minecraft:stone=2,minecraft:diamond=2,minecraft:stick=2,minecraft:gold_ingot=2	-1920529480
+conditional-group	9	minecraft:stone=2,minecraft:gold_ingot=2,minecraft:gold_ingot=2,minecraft:stone=2,minecraft:stone=2	532982596
+conditional-group	10	minecraft:stone=2,minecraft:stick=2,minecraft:diamond=2,minecraft:stick=2,minecraft:stone=2	1762380960
+conditional-group	11	minecraft:stone=2,minecraft:gold_ingot=2,minecraft:gold_ingot=2,minecraft:stick=2,minecraft:stick=2	-79074260
+conditional-group	12	minecraft:stone=2,minecraft:stone=2,minecraft:stone=2,minecraft:diamond=2,minecraft:stone=2	-696415768
+conditional-group	13	minecraft:diamond=2,minecraft:diamond=2,minecraft:stone=2,minecraft:stone=2,minecraft:gold_ingot=2	1757096308
+conditional-group	14	minecraft:gold_ingot=2,minecraft:diamond=2,minecraft:stone=2,minecraft:stone=2,minecraft:stick=2	-1308472624
+conditional-group	15	minecraft:gold_ingot=2,minecraft:stick=2,minecraft:stick=2,minecraft:stone=2,minecraft:gold_ingot=2	1145039452

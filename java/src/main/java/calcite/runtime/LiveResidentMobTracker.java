@@ -82,6 +82,7 @@ final class LiveResidentMobTracker {
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
                         ||!Objects.equals(old.appearance(),mob.appearance());
                 boolean airChanged=old.air()!=mob.air();
+                boolean frozenChanged=old.frozenTicks()!=mob.frozenTicks();
                 if(drownDamage&&!ordinaryMeta&&old.health()!=mob.health()){
                     // The native dirty slots for this admitted baseTick
                     // are the changed air and health, after its damage packet.
@@ -94,11 +95,12 @@ final class LiveResidentMobTracker {
                 boolean nameChanged=!Objects.equals(old.presentation().name(),mob.presentation().name());
                 boolean particlesChanged=!old.effects().particles().equals(mob.effects().particles());
                 boolean ambienceChanged=old.effects().ambient()!=mob.effects().ambient();
-                if(flagsChanged||airChanged||nameChanged||particlesChanged||ambienceChanged){
+                if(flagsChanged||airChanged||frozenChanged||nameChanged||particlesChanged||ambienceChanged){
                     var fields=new ArrayList<PlayEntityMetadata.Field>(4);
                     if(flagsChanged)fields.add(sharedFlags(mob));
                     if(airChanged)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,mob.air())));
                     if(nameChanged)fields.add(name(mob));
+                    if(frozenChanged)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,mob.frozenTicks())));
                     if(particlesChanged)fields.add(effectParticles(mob));
                     if(ambienceChanged)fields.add(effectAmbience(mob));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
@@ -172,6 +174,7 @@ final class LiveResidentMobTracker {
             if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
             if(mob.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,
                     new PlayEntityMetadata.Flag(true)));
+            if(mob.frozenTicks()!=0)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,mob.frozenTicks())));
         }
         if(mob.slimeSize()==0||!pairing||mob.health()!=1F)
             fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));

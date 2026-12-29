@@ -140,6 +140,12 @@ public final class StockLootBlockOwnerTest {
                         eq(roll("loot replace block "+pos(CHEST)+" container.0 2 loot "+table("stone",1,1),pose,world).result(),2);
                         eq(menu(live,CHEST,StockStorageMenu.Kind.CHEST).slot(0),item("stone",1));
                         eq(menu(live,CHEST,StockStorageMenu.Kind.CHEST).slot(1),null);
+                        // Both alternatives fail, but the sequence already expanded its first leaf.
+                        // Native pool_items still selects it (all-alternatives-fail source fixture).
+                        String partialLoot=StockLootExpansionTest.cases().get("all-alternatives-fail").replace("\"rolls\":4","\"rolls\":1");
+                        var partialResult=roll("loot replace block "+pos(CHEST)+" container.25 loot "+partialLoot,pose,world);
+                        eq(partialResult.success(),true);eq(partialResult.result(),1);
+                        eq(menu(live,CHEST,StockStorageMenu.Kind.CHEST).slot(25),item("stone",1));
                     }finally{for(var h:holds)h.close();}
                 }
             }
@@ -162,7 +168,7 @@ public final class StockLootBlockOwnerTest {
                     }else if(x==10&&z==8)eq(savedSlot(row,0),slot(item("diamond",2),0));
                     else if(x==13&&z==8)eq(savedSlot(row,0),slot(item("iron_ingot",2),0));
                     else if(x==2&&z==2){eq(savedSlot(row,0),slot(item("stone",1),0));eq(savedSlot(row,1),null);
-                        eq(savedSlot(row,2),slot(item("stone",1),2));eq(savedSlot(row,26),slot(item("diamond",1),26));}
+                        eq(savedSlot(row,2),slot(item("stone",1),2));eq(savedSlot(row,25),slot(item("stone",1),25));eq(savedSlot(row,26),slot(item("diamond",1),26));}
                     else throw new AssertionError(row);
                 }
             }
