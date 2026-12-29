@@ -40,7 +40,7 @@ final class LiveFireworks {
     private record GoneSource(ResponsibleSource source,long at) {}
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
-    private static final class Rocket {
+    static final class Rocket {
         final int id;
         final UUID uuid,owner;
         final CompoundTag original;
@@ -51,7 +51,7 @@ final class LiveFireworks {
         double fallDistance,pendingLidDy;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision,nativeRayCandidate,nativeRayObserved;
         boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
-        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         Integer attached;
         Vec3 position, velocity;
@@ -106,7 +106,7 @@ final class LiveFireworks {
                 ||ResidentTurns.section(before.y())!=ResidentTurns.section(at.y()))r.pushAdmission=pushAdmission.getAsLong();
         r.position=at;
     }
-    private void admit(Rocket r){r.pushAdmission=pushAdmission.getAsLong();rockets.put(r.uuid,r);}
+    private void admit(Rocket r){r.pushAdmission=pushAdmission.getAsLong();r.tickOrder=r.pushAdmission;rockets.put(r.uuid,r);}
     private java.util.function.BiPredicate<Vec3,Vec3> ordinaryRayGate=(a,b)->false;
     void bindOrdinaryRayGate(java.util.function.BiPredicate<Vec3,Vec3> gate){ordinaryRayGate=java.util.Objects.requireNonNull(gate);}
     private static boolean ordinaryRayRoot(Rocket r,CompoundTag item)throws IOException{
@@ -256,13 +256,27 @@ final class LiveFireworks {
             }
         }
     }
-    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
-        var ticking=Set.copyOf(active);
+    Collection<Rocket> residents(){return rockets.values();}
+    boolean mixedOrderKnown(){
+        if(!followers.isEmpty())return false;
+        for(var r:rockets.values())if(!r.nativePushCandidate||!r.shot||r.attached!=null||r.owner!=null)return false;
+        return true;
+    }
+    List<Rocket> captureTurns(List<ChunkPos> relisted){
+        return turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()));
+    }
+    final class BodyTurn{
+        final Set<ChunkPos> ticking;
+        final LiveExperienceOrbs.Activate activate;
+        final long gameTime;
         // Do not turn a multi-rocket wave into a new isolated receipt
         // just because an earlier legacy rocket retired this same turn.
-        boolean isolatedRound=rockets.size()==1;
-        for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
-            var from=r.column();if(!ticking.contains(from))continue;
+        final boolean isolatedRound=rockets.size()==1;
+        BodyTurn(Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,long gameTime){
+            this.ticking=ticking;this.activate=activate;this.gameTime=gameTime;
+        }
+        void tick(Rocket r)throws IOException{
+            var from=r.column();if(!ticking.contains(from))return;
             // Native rocket_start runs commonTick and baseTick before moving.
             if(r.unhurt>0)r.unhurt--;if(r.portalCooldown>0)r.portalCooldown--;
             if(!r.shot){
@@ -284,7 +298,7 @@ final class LiveFireworks {
                 }
                 dirty.add(from);r.life++;
                 if(r.life>r.lifetime){event(r,true);remove(r,gameTime);}
-                continue;
+                return;
             }
             var v=r.velocity;
             if(r.nativeFluidCandidate){
@@ -358,7 +372,15 @@ final class LiveFireworks {
             if(r.life>r.lifetime||hit&&colored){event(r,true);remove(r,gameTime);}
             world.finishNativeHitGround();
         }
-        followers.clear();
+        void finish(){followers.clear();}
+    }
+    BodyTurn prepareBodyTurn(Set<ChunkPos> active,LiveExperienceOrbs.Activate activate,long time){
+        return new BodyTurn(active,activate,time);
+    }
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
+        var turn=prepareBodyTurn(Set.copyOf(active),activate,gameTime);
+        for(var r:captureTurns(relisted))turn.tick(r);
+        turn.finish();
     }
     private static ResponsibleSource source(Rocket r){return new ResponsibleSource(r.id,r.uuid,r.owner,r.owner);}
     private void remove(Rocket r,long gameTime){

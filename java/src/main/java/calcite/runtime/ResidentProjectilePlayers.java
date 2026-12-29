@@ -25,5 +25,6 @@ final class ResidentProjectilePlayers {
             if(p.pickable()&&!entry.getKey().equals(excluded))ray.consider(p.entity(),entry.getKey(),true,p.box());
         }
     }
+    boolean empty(){return players.isEmpty();}
     void clear(){players.clear();}
 }

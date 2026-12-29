@@ -3674,30 +3674,57 @@ public final class LiveItemEntities {
      * native Entities.tick_list is shared. The section index orders only a
      * relisting, not each ordinary turn; use the already shared section
      * arrival ordinal rather than sorting by entity type or global ID. */
-    private record LooseTurn(Item item,LiveExperienceOrbs.Resident orb){
-        long order(){return item!=null?item.tickOrder:orb.tickOrder;}
-        long arrival(){return item!=null?item.pushAdmission:orb.pushAdmission;}
-        int section(){return ResidentTurns.section(item!=null?item.position.y():orb.orb.position().y());}
-        void append(long ordinal){if(item!=null)item.tickOrder=ordinal;else orb.tickOrder=ordinal;}
+    private record LooseTurn(Item item,LiveExperienceOrbs.Resident orb,LiveFireworks.Rocket rocket,LiveSnowballs.Ball snowball){
+        LooseTurn(Item item,LiveExperienceOrbs.Resident orb){this(item,orb,null,null);}
+        LooseTurn(LiveFireworks.Rocket rocket){this(null,null,rocket,null);}
+        LooseTurn(LiveSnowballs.Ball snowball){this(null,null,null,snowball);}
+        long order(){return item!=null?item.tickOrder:orb!=null?orb.tickOrder:rocket!=null?rocket.tickOrder:snowball.tickOrder;}
+        long arrival(){return item!=null?item.pushAdmission:orb!=null?orb.pushAdmission:rocket!=null?rocket.pushAdmission:snowball.pushAdmission;}
+        int section(){return ResidentTurns.section(item!=null?item.position.y():orb!=null?orb.orb.position().y():rocket!=null?rocket.position.y():snowball.pos.y());}
+        void append(long ordinal){
+            if(item!=null)item.tickOrder=ordinal;else if(orb!=null)orb.tickOrder=ordinal;
+            else if(rocket!=null)rocket.tickOrder=ordinal;else snowball.tickOrder=ordinal;
+        }
+        CompoundTag save()throws IOException{
+            if(item!=null)return item.save();if(orb!=null)return orb.save();
+            return rocket!=null?rocket.save():snowball.save();
+        }
     }
     private void relistLooseTurns(List<ChunkPos> relisted){
+        if(relisted.isEmpty())return;
+        // Build the projectile part of the existing owned section cut once,
+        // never scan all projectiles independently for every relisted column.
+        Map<ChunkPos,List<LooseTurn>> projectiles=Map.of();
+        if(!fireworks.residents().isEmpty()||!snowballs.residents().isEmpty()){
+            var grouped=new HashMap<ChunkPos,List<LooseTurn>>();
+            var pending=Set.copyOf(relisted);
+            for(var r:fireworks.residents())if(pending.contains(r.column()))
+                grouped.computeIfAbsent(r.column(),k->new ArrayList<>()).add(new LooseTurn(r));
+            for(var b:snowballs.residents())if(pending.contains(b.column()))
+                grouped.computeIfAbsent(b.column(),k->new ArrayList<>()).add(new LooseTurn(b));
+            projectiles=grouped;
+        }
         for(var at:relisted){
-            var group=itemColumns.get(at);var xp=orbs.residents(at);
-            if(group==null&&xp.isEmpty())continue;
-            var rows=new ArrayList<LooseTurn>((group==null?0:group.size())+xp.size());
+            var group=itemColumns.get(at);var xp=orbs.residents(at);var thrown=projectiles.get(at);
+            if(group==null&&xp.isEmpty()&&thrown==null)continue;
+            var rows=new ArrayList<LooseTurn>((group==null?0:group.size())+xp.size()+(thrown==null?0:thrown.size()));
             if(group!=null)for(var item:group.values())rows.add(new LooseTurn(item,null));
             for(var orb:xp)rows.add(new LooseTurn(null,orb));
+            if(thrown!=null)rows.addAll(thrown);
             rows.sort(java.util.Comparator.comparingInt(LooseTurn::section).thenComparingLong(LooseTurn::arrival));
             for(var row:rows)row.append(nextPushAdmission());
         }
     }
-    private boolean mixedLooseOrderKnown(){
-        if(items.isEmpty()||!orbs.hasResidents()||!nativeSavedRootSource()||!world.headlessFrameAudienceFree()
-                ||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||!fireworks.views().isEmpty()
-                ||!snowballs.views().isEmpty()||arrows.count()!=0)return false;
-        // No other actor or opaque lifetime can participate in this shared
-        // local cut. The existing ordinary item and orb gates still own
-        // every individual move, landing, merge and physical save.
+    private boolean mixedLooseOrderKnown(boolean allowProjectiles){
+        boolean rocket=!fireworks.residents().isEmpty(),ball=!snowballs.residents().isEmpty();
+        int families=(items.isEmpty()?0:1)+(orbs.hasResidents()?1:0)+(rocket?1:0)+(ball?1:0);
+        if(families<2||!nativeSavedRootSource()||!world.headlessFrameAudienceFree()
+                ||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||arrows.count()!=0)return false;
+        // The already-supported free uncolored, ownerless, shot rocket and
+        // ownerless shot grounded snowball may join this schedule. Keep
+        // the actual ray/target/splash/impact gates in their own tick;
+        // no colored, flying unknown, attached or pending-hit owner enters.
+        if((rocket||ball)&&(!allowProjectiles||!projectilePlayers.empty()||!fireworks.mixedOrderKnown()||!snowballs.mixedOrderKnown()))return false;
         for(var col:columns.values())if(!col.untouched.isEmpty())return false;
         for(var item:items.values())if(!item.nativeLidCandidate||item.data.removed())return false;
         for(var orb:orbs.residents())if(!orb.nativePushCandidate||orb.orb.removed()||orb.orb.following()!=null)return false;
@@ -3860,26 +3887,38 @@ public final class LiveItemEntities {
         var active=cut.active;
         relistLooseTurns(relisted);
         var turn=turns.snapshot(items,relisted,Item::column,i->ResidentTurns.section(i.position.y()));
-        boolean mixed=mixedLooseOrderKnown();
+        boolean mixed=mixedLooseOrderKnown(!includeNatural||spawning==null);
+        boolean mixedOrbs=mixed&&orbs.hasResidents();
+        boolean mixedRockets=mixed&&!fireworks.residents().isEmpty();
+        boolean mixedBalls=mixed&&!snowballs.residents().isEmpty();
         if(mixed){
-            var ordered=new ArrayList<LooseTurn>(items.size()+orbs.residents().size());
+            var ordered=new ArrayList<LooseTurn>(items.size()+orbs.residents().size()+fireworks.residents().size()+snowballs.residents().size());
             for(var i:turn)ordered.add(new LooseTurn(i,null));
-            for(var o:orbs.captureTurns(relisted))ordered.add(new LooseTurn(null,o));
+            if(mixedOrbs)for(var o:orbs.captureTurns(relisted))ordered.add(new LooseTurn(null,o));
+            if(mixedRockets)for(var r:fireworks.captureTurns(relisted))ordered.add(new LooseTurn(r));
+            if(mixedBalls)for(var b:snowballs.captureTurns(relisted))ordered.add(new LooseTurn(b));
             ordered.sort(java.util.Comparator.comparingLong(LooseTurn::order));
-            var xp=orbs.prepareBodyTurn(active,gameTime,this::activate);
+            var xp=mixedOrbs?orbs.prepareBodyTurn(active,gameTime,this::activate):null;
+            var rockets=mixedRockets?fireworks.prepareBodyTurn(active,this::activate,gameTime):null;
+            var balls=mixedBalls?snowballs.prepareBodyTurn(active,this::activate,this,gameTime):null;
             for(var body:ordered){
                 if(body.item()!=null)tickItemBody(body.item(),active,gameTime);
-                else xp.tick(body.orb());
+                else if(body.orb()!=null)xp.tick(body.orb());
+                else if(body.rocket()!=null)rockets.tick(body.rocket());
+                else balls.tick(body.snowball());
             }
+            if(rockets!=null)rockets.finish();
         }else for(var i:turn)tickItemBody(i,active,gameTime);
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i,gameTime);
         }
-        if(mixed)orbs.retireRemoved();else orbs.tick(ticking,relisted,gameTime,this::activate);
-        fireworks.tick(ticking,relisted,this::activate,gameTime);
+        if(mixedOrbs)orbs.retireRemoved();else orbs.tick(ticking,relisted,gameTime,this::activate);
+        // A family not included in the captured cut retains its original
+        // phase, including later native births in another existing owner.
+        if(!mixedRockets)fireworks.tick(ticking,relisted,this::activate,gameTime);
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
-        snowballs.tick(ticking,relisted,this::activate,this,gameTime);
+        if(!mixedBalls)snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,this::isolatedArrowRelease,ordinaryProjectileImpact);
         finishDestroyedScoreHolders();
         projectilePlayers.clear();
@@ -4263,7 +4302,7 @@ public final class LiveItemEntities {
         if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
-        boolean mixedOrder=mixedLooseOrderKnown();
+        boolean mixedOrder=mixedLooseOrderKnown(true);
         for (var pos : dirty) {
             var col=columns.get(pos);
             if (col==null) throw new IOException("dirty item column is not held");
@@ -4273,14 +4312,16 @@ public final class LiveItemEntities {
                 var ordered=new ArrayList<LooseTurn>();
                 for(var item:inColumn(pos))if(!item.data.removed())ordered.add(new LooseTurn(item,null));
                 for(var orb:orbs.residents(pos))if(!orb.orb.removed())ordered.add(new LooseTurn(null,orb));
+                for(var r:fireworks.residents())if(r.column().equals(pos))ordered.add(new LooseTurn(r));
+                for(var b:snowballs.residents())if(b.column().equals(pos))ordered.add(new LooseTurn(b));
                 ordered.sort(java.util.Comparator.comparingInt(LooseTurn::section).thenComparingLong(LooseTurn::arrival));
-                for(var row:ordered)rows.add(row.item()!=null?row.item().save():row.orb().save());
+                for(var row:ordered)rows.add(row.save());
             }else{
                 for(var item:inColumn(pos))if(!item.data.removed())rows.add(item.save());
                 rows.addAll(orbs.save(pos));
+                rows.addAll(fireworks.save(pos));
+                rows.addAll(snowballs.save(pos));
             }
-            rows.addAll(fireworks.save(pos));
-            rows.addAll(snowballs.save(pos));
             rows.addAll(arrows.save(pos));
             rows.addAll(mobs.save(pos));
             after.put(pos,List.copyOf(rows));

@@ -706,19 +706,6 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:dispenser",fields);
     }
 
-    void templateChest(Pos p,CompoundTag data,long seed) {
-        var fields=new HashMap<String,Tag>(data==null?Map.of():data.children());
-        fields.remove("id"); fields.remove("x"); fields.remove("y"); fields.remove("z");
-        if(fields.containsKey("LootTable")) {
-            fields.remove("Items");
-            if(seed!=0) fields.put("LootTableSeed",new LongTag(seed));
-            else fields.remove("LootTableSeed");
-        } else {
-            fields.remove("LootTableSeed");
-            fields.putIfAbsent("Items",new ListTag(0,List.of()));
-        }
-        setBlockEntity(p,"minecraft:chest",fields);
-    }
     /** Install a template's saved block entity after its rotated state has been placed. */
     void templateEntity(Pos p,int state,CompoundTag data,WorldgenRandom random) {
         if(data==null)return;

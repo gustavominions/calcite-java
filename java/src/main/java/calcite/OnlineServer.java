@@ -682,6 +682,11 @@ final class OnlineServer {
                         return continuePlaying(tick,players,registryPending,before->false);
                     }
                     public boolean wantsLocalCheckpointCut(){return opts.localHangSeconds>0;}
+                    public boolean wantsCompletedOwnerBeat(){return opts.localHangSeconds>0;}
+                    @Override public void completedOwnerTurn(long tick)throws IOException{
+                        if(opts.localHangSeconds>0)holder.beat(false);
+                    }
+
                     public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending,
                             PreparedCohortService.LocalCheckpoint checkpoint)throws IOException {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
@@ -722,12 +727,10 @@ final class OnlineServer {
                             if(holder.takeCheckpoint()){
                                 if(registryPending||!checkpoint.save(holder::waitingForDisk))
                                     System.err.println("Local checkpoint refused: the stock roster is not settled.");
-                                else{
-                                    holder.beat(true);
-                                    System.out.println("Local stock world checkpoint saved.");
-                                }
+                                else System.out.println("Local stock world checkpoint saved.");
+                                // The real completed owner turn, not return
+                                // from this one disk operation, ends busy.
                             }
-                            holder.beat(false);
                         }
                         if(opts.localIdleSeconds>0){
                             // Native EmptyClock counts absence of players and

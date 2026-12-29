@@ -83,11 +83,12 @@ final class ShipwreckPlacement {
                 if(facts.blockEntity(block.state())&&!kind.equals("minecraft:chest"))
                     throw new UnsupportedOperationException("shipwreck block entity requires handoff: "+kind);
                 int previous=region.state(p),state=StructureTemplatePlacement.rotate(block.state(),turn);
+                // Native place_in_world removes the previous BE before the final state,
+                // even when the chest is already the right block. This is an
+                // observable remove/reinsert in the proto's native save map.
+                if(block.data()!=null)region.set(p,SurfaceAssets.state("minecraft:barrier"),820);
                 if(!region.set(p,state,2)) throw new UnsupportedOperationException("shipwreck write outside region");
-                if(kind.equals("minecraft:chest")&&region.blockEntity(p,kind)) {
-                    long lootSeed=block.data()==null?0:random.nextLong();
-                    region.templateChest(p,block.data(),lootSeed);
-                }
+                if(kind.equals("minecraft:chest"))region.templateEntity(p,state,block.data(),random);
                 liquids.placed(p,state,previous);
                 joins.placed(p);
             }

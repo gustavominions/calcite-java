@@ -39,14 +39,17 @@ public final class LocalSaveHangGuardTest {
             try{
                 check(p.waitFor(90,TimeUnit.SECONDS),"holder timed out "+Files.readString(log));
                 var report=Files.readString(log);
-                check(p.exitValue()==0&&report.contains("actual checkpoint returned")&&
+                check(p.exitValue()==0&&report.contains("actual checkpoint returned")&&report.contains("complete owner tail saved HARD")&&
                         report.contains("Local holder hang guard: owned heartbeat expired"),report);
-                check(report.indexOf("actual checkpoint returned")<report.indexOf("Local holder hang guard"),"busy grace failed "+report);
+                check(report.indexOf("actual checkpoint returned")<report.indexOf("complete owner tail saved HARD")&&
+                        report.indexOf("complete owner tail saved HARD")<report.indexOf("Local holder hang guard"),"busy grace ended within the same tick "+report);
                 check(report.split("Local holder hang guard",-1).length==2,"one expired stall");
-                try(var save=SavedWorldStart.open(root)){check(save.metadata().time()>0,"physical save and cold reopen");}
+                try(var save=SavedWorldStart.open(root)){
+                    check(save.metadata().time()>0&&save.metadata().difficulty().name().equals("easy"),"physical accepted tail and cold final save");
+                }
             }finally{if(p.isAlive()){p.destroy();p.waitFor(45,TimeUnit.SECONDS);}}
         }finally{try(var files=Files.walk(tmp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
-        System.out.println("local save guard: native 150s cap, no stale renewal, real delayed metadata worker checkpoint survives 1s external threshold, next nonbusy stall stops gracefully");
+        System.out.println("local save guard: native 150s cap, no stale renewal, real delayed guarded checkpoint plus same-turn accepted autosave tail survive 1s external threshold; next complete-owner nonbusy stall stops gracefully");
     }
     private static int child(String[] args,LocalServerHolder.ChildControl control){
         try{
@@ -72,12 +75,43 @@ public final class LocalSaveHangGuardTest {
                         (ack,placed)->{throw new AssertionError("no clients");},
                         new PreparedCohortService.AfterTick(){
                             PreparedCohortService.TicketedWorld world;
+                            long checkpointReturnedAt;
                             public void worldOpened(PreparedCohortService.TicketedWorld opened){world=opened;opened.bindFunctionRunner(ignored->{});}
-                            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players)throws IOException{
-                                control.beat(true);
+                            public boolean wantsLocalCheckpointCut(){return true;}
+                            public boolean wantsCompletedOwnerBeat(){return true;}
+                            public void completedOwnerTurn(long tick)throws IOException{
                                 if(tick==1){
-                                    control.waitingForDisk();world.checkpointLocalWorld();control.beat(true);
+                                    // Actual service completedTick has now
+                                    // drained the prior immutable HARD cut.
+                                    // The younger EASY write is still owned.
+                                    check(LevelDatFile.readCurrent(root).difficulty().name().equals("hard"),"accepted metadata tail not physically saved");
+                                    check(!control.stopRequested(),"guard expired during accepted turn tail");
+                                    long tailMillis=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-checkpointReturnedAt);
+                                    check(tailMillis>=1800,"physical accepted turn tail was not actually delayed: "+tailMillis);
+                                    System.out.println("complete owner tail saved HARD in "+tailMillis+" ms");
+                                }
+                                control.beat(false);
+                            }
+                            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players)throws IOException{
+                                throw new AssertionError("local checkpoint cut missing");
+                            }
+                            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending,
+                                    PreparedCohortService.LocalCheckpoint cut)throws IOException{
+                                if(tick==1){
+                                    check(!registryPending&&cut.save(control::waitingForDisk),"actual local guarded checkpoint refused");
+                                    checkpointReturnedAt=System.nanoTime();
                                     System.out.println("actual checkpoint returned");
+                                    // The explicit checkpoint returned, but
+                                    // this same accepted turn is still going.
+                                    // Hand the actual durable metadata lane
+                                    // an immutable earlier difficulty cut,
+                                    // then make the real service's remaining
+                                    // completedTick wait behind that cut.
+                                    world.changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty.HARD);
+                                    world.bringAutosaveForward(1);
+                                    check(world.completedTick(6000),"accepted HARD autosave");
+                                    world.changeDifficulty(calcite.wire.PlayJoinPackets.Difficulty.EASY);
+                                    world.bringAutosaveForward(1);
                                 }
                                 if(tick==2){
                                     long limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);

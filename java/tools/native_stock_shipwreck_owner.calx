@@ -1,0 +1,169 @@
+/// Native stock ShipwreckPiece.postProcess with its original template, settlement,
+/// block entity reload, data markers and repeated overlapping detached placement.
+module native_stock_shipwreck_owner
+
+import json.tree.{Json,Member,parse}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.biome_manager.{Zoom,SourceBiomes}
+import worldgen.biome_source.{ClimateSampler,read_source}
+import worldgen.density.{Functions}
+import worldgen.facts.{Facts}
+import worldgen.pieces.{Piece,PieceData,TemplatePiece,TemplateKind}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Settings,Bounds}
+import worldgen.template_pieces.{template_piece}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled,read_shape}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32,beached: bool) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let stone=u16.wrap(f.default_state(f.named_block(String("stone"))!))
+    let water=u16.wrap(f.default_state(f.ids.water))
+    let air=u16.wrap(f.ids.air_state)
+    for dz in -1..2 {
+        for dx in -1..2 {
+            var marked=List<List<u16>>()
+            for _ in 0..6 {marked.push(List<u16>())}
+            var states=List<u16>()
+            var floor=List<i32>()
+            var surface=List<i32>()
+            for z in 0..16 {
+                for x in 0..16 {
+                    let h=40+((((cx+dx)*16+x)*7+((cz+dz)*16+z)*3)&7)
+                    floor.push(h)
+                    surface.push(if beached {h}else{60})
+                }
+            }
+            for y in 0..96 {
+                for col in 0usize..256 {
+                    states.push(if y<floor[col] {stone}else if not beached and y<60 {water}else{air})
+                }
+            }
+            let fill=Filled {min_y:0,height:96,states:states,ocean_floor:floor,world_surface:surface,marked:marked}
+            chunks.push(RegionChunk.of(f,fill))
+            biomes.push(Shared([biome;384]))
+        }
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:96,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+fn member_of(json: Json) -> List<Member> {
+    match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var templates=Templates.new()
+    let codec=StateCodec.new(blocks.copy())
+    var functions=Functions.new(false,7)
+    let shape_json=String(#"{"noise":{"min_y":0,"height":96},"default_fluid":{"id":"minecraft:water"},"sea_level":63,"noise_router":{"final_density":{"type":"minecraft:constant","value":0.0}}}"#)
+    let shape=read_shape(mut functions,Data.new([],[]),member_of(parse(shape_json)!),codec,BlockStates.new([1],[1],1))!
+    let source=read_source(Data.new([],[]),biomes.copy(),parse(String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#))!)!
+    let climate=ClimateSampler {temperature:0,humidity:0,continentalness:0,erosion:0,depth:0,weirdness:0}
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    var out=List<u8>()
+    for (name,cx,cz,seed,beached) in [("minecraft:shipwreck/with_mast",0,0,1i64,true),("minecraft:shipwreck/rightsideup_full",-17,3,47i64,false),("minecraft:shipwreck/sideways_full_degraded",19,-33,93017i64,false),("minecraft:shipwreck/upsidedown_full",5,-9,1293i64,false)] {
+        let ti=templates.get_or_create(data,f,String(name))!
+        let t=templates.list[ti].value.copy()
+        let sw=StructureWorld {functions:Shared(functions.copy()),shape:shape.copy(),facts:f.copy(),biomes:SourceBiomes.new(source.copy(),climate,seed),templates:templates.copy(),temps:Temperatures.of([],[],[]),level_min:0,level_height:96,seed:seed}
+        for turn in 0..4 {
+            var r=blank(f,biome,seed,cx,cz,beached)
+            let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:96,sea:63},sky_light:true,gen_depth:96,items:some(items.copy())}
+            var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+            var area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:95,max_z:(cz<<4)+15}
+            let x=(cx<<4)+if turn==2 {4}else{0}
+            let z=(cz<<4)+if turn==1 {-8}else{-5}
+            let y=90
+            let s=Settings {rotation:turn,pivot_x:4,pivot_z:15}
+            var piece=Piece {kind:String("minecraft:shipwreck"),bb:t.bounding_box(s,x,y,z),orientation:-1,gen_depth:0,data:PieceData.Template(TemplatePiece {name:String(name),template:ti,x:x,y:y,z:z,rotation:turn,mirror:0,pivot_x:4,pivot_y:0,pivot_z:15,kind:TemplateKind.Shipwreck {beached:beached,adjusted:false}})}
+            // Preexisting, unrelated genuine proto block entities force native open
+            // hash map resize and save ordering while stock chests are overwritten.
+            let chest=f.default_state(f.ids.chest)
+            for i in 0..20 {
+                let px=(cx<<4)+(i*3&15)
+                let py=12+i/16
+                let pz=(cz<<4)+(i*7&15)
+                _=r.set_block(f,px,py,pz,chest,2)
+                let kind=r.block_entity(f,px,py,pz)! else panic("missing initial chest")
+                if kind!="minecraft:chest" {panic("wrong chest")}
+                r.set_loot_table(px,py,pz,String("minecraft:chests/simple_dungeon"),i64(i+1))
+            }
+            for pass in 0..2 {
+                match template_piece(e,sw,mut r,mut placer,mut piece,mut area,x,y,z) {
+                    ok=>{},
+                    err(problem)=>panic("{problem.exception}: {problem.message}"),
+                }
+                w(mut out,piece.bb.min_x);w(mut out,piece.bb.min_y);w(mut out,piece.bb.min_z)
+                w(mut out,piece.bb.max_x);w(mut out,piece.bb.max_y);w(mut out,piece.bb.max_z)
+                let c=r.chunks[4].copy()
+                for i in 0usize..24576 {word(mut out,if i<c.filled.state_len() {c.filled.state_at(i)}else{f.ids.air_state})}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()] {
+                    word(mut out,u32.wrap(ticks.len()))
+                    for tick in ticks {word(mut out,tick.kind);w(mut out,tick.x);w(mut out,tick.y);w(mut out,tick.z);w(mut out,tick.priority)}
+                }
+                for marked in c.filled.marked.copy() {
+                    word(mut out,u32.wrap(marked.len()))
+                    for m in marked {word(mut out,u32(m))}
+                }
+                var saved=List<u8>()
+                Tag.List(c.saved_block_entities(f,mut logs)).write_any(mut saved)!
+                word(mut out,u32.wrap(saved.len()))
+                out.extend(saved)
+                // An unrelated real chest at the same Vec3i hash is inserted
+                // after the just-placed stock chest. On a second placement the
+                // native temporary barrier must remove/reinsert the original.
+                if pass==0 {
+                    var positions=List<(i32,i32,i32)>()
+                    for entity in c.block_entities {positions.push((entity.x,entity.y,entity.z))}
+                    positions.sort()
+                    for (px,ey,ez) in positions {
+                        let py=ey-31
+                        let pz=ez+1
+                        if ey>20 and py>=0 and pz>>4==cz {
+                            _=r.set_block(f,px,py,pz,chest,2)
+                            let kind=r.block_entity(f,px,py,pz)! else panic("missing collision chest")
+                            if kind!="minecraft:chest" {panic("wrong collision chest")}
+                            r.set_loot_table(px,py,pz,String("minecraft:chests/simple_dungeon"),980i64)
+                        }
+                    }
+                }
+            }
+            w(mut out,placer.next_int())
+            w(mut out,r.random.next_int())
+        }
+    }
+    write(out)
+    flush()
+}

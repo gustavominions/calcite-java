@@ -362,6 +362,12 @@ public final class PreparedCohortService {
             return continuePlaying(tick,players);
         }
         default boolean wantsLocalCheckpointCut(){return false;}
+        /** Only an opt-in local supervisor observes accepted complete turns,
+         * after all world, storage and placement phases. A false/failed turn
+         * must not end a disk-saving grace. */
+        default boolean wantsCompletedOwnerBeat(){return false;}
+        default void completedOwnerTurn(long tick)throws IOException{}
+
         /** Existing trusted local owner, not a player command or guest callback. */
         default boolean continuePlaying(long tick,List<Player> players,boolean registryPending,
                 LocalCheckpoint checkpoint)throws IOException{
@@ -2129,10 +2135,15 @@ public final class PreparedCohortService {
                 }
             }
             var regions=new WholeRegions<>(world,new CohortTurn(),stalls,System::nanoTime);
+            // CAL-3232: do not make the normal path allocate another
+            // callback or send a beat inside the half-finished barrier.
+            boolean completedOwnerBeat=afterTick.wantsCompletedOwnerBeat();
             try(var ticks=new TickLoop(policy.rate(),now->{
                 var current=loop.get();
                 try{
-                    return regions.tick(now);
+                    boolean accepted=regions.tick(now);
+                    if(accepted&&completedOwnerBeat)afterTick.completedOwnerTurn(current.completedTicks()+1);
+                    return accepted;
                 }catch(IOException|RuntimeException failure){
                     // This is deliberately a clean-stop conversion only for a known,
                     // exact unchecked stock function fault with no connections. Any

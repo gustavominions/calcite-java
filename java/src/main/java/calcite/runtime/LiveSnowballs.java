@@ -32,7 +32,7 @@ final class LiveSnowballs {
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
 
-    private static final class Ball {
+    static final class Ball {
         final int id;final UUID uuid,owner;final CompoundTag original;final Stack stack;
         final boolean noGravity;
         final int frozenTicks;
@@ -42,7 +42,7 @@ final class LiveSnowballs {
         boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
         double fallDistance,pendingLidDy;
-        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
@@ -92,7 +92,7 @@ final class LiveSnowballs {
             ball.pushAdmission=pushAdmission.getAsLong();
         ball.pos=next;cachedViews=null;
     }
-    private void admit(Ball ball){ball.pushAdmission=pushAdmission.getAsLong();balls.put(ball.uuid,ball);cachedViews=null;}
+    private void admit(Ball ball){ball.pushAdmission=pushAdmission.getAsLong();ball.tickOrder=ball.pushAdmission;balls.put(ball.uuid,ball);cachedViews=null;}
     private static Aabb box(Ball b){var p=b.pos;return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
     private static boolean zero(Vec3 v){return v.x()==0&&v.y()==0&&v.z()==0;}
     private static boolean canonicalSavedPush(CompoundTag tag,Stack stack,Vec3 motion)throws IOException{
@@ -261,11 +261,25 @@ final class LiveSnowballs {
         int step=(int)index&65535;
         return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
     }
-    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
-        finishPendingDripleaf();finishPendingPhysicalLand();
-        var ticking=Set.copyOf(active);
-        for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
-            var from=ball.column();if(!ticking.contains(from))continue;
+    Collection<Ball> residents(){return balls.values();}
+    boolean mixedOrderKnown(){
+        if(pendingDripleaf!=null||pendingPhysicalLand!=null||!players.empty())return false;
+        for(var b:balls.values())if(!b.nativePushCandidate||!b.ground||!b.shot||!b.leftOwner||b.owner!=null||!zero(b.velocity))return false;
+        return true;
+    }
+    List<Ball> captureTurns(List<ChunkPos> relisted){
+        return turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()));
+    }
+    final class BodyTurn{
+        final Set<ChunkPos> ticking;
+        final LiveExperienceOrbs.Activate activate;
+        final LiveItemEntities owner;
+        final long gameTime;
+        BodyTurn(Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime){
+            this.ticking=ticking;this.activate=activate;this.owner=owner;this.gameTime=gameTime;
+        }
+        void tick(Ball ball)throws IOException{
+            var from=ball.column();if(!ticking.contains(from))return;
             double inertia=ball.inWater?.8F:.99F;
             var previous=ball.velocity;
             if(ball.age==0){
@@ -289,7 +303,7 @@ final class LiveSnowballs {
             boolean deferred=ball.nativePushCandidate&&(ball.pendingLidMove||ball.ground);
             boolean groundReceipt=deferred&&ball.ground&&hit==null&&solid&&owner.simpleCarryResidents(box(ball),v)
                     &&world.nativeSnowballGroundImpact(ball.pos,v,block);
-            if(ball.pendingLidMove&&!groundReceipt){ball.age--;continue;}
+            if(ball.pendingLidMove&&!groundReceipt){ball.age--;return;}
             if(hit!=null||solid){
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
                 boolean ownerless=hit==null&&ball.owner==null&&!ball.original.children().containsKey("Owner");
@@ -299,7 +313,7 @@ final class LiveSnowballs {
                 if(impactGate.test(event)){
                     cachedViews=null;var start=ball.pos;boolean alreadyShot=ball.shot;
                     var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,false):null;
-                    if(groundReceipt&&!world.nativeSnowballGroundImpact(start,v,block)){ball.age--;continue;}
+                    if(groundReceipt&&!world.nativeSnowballGroundImpact(start,v,block)){ball.age--;return;}
                     ball.tickTimers();
                     relocate(ball,hit==null?block.point():hit.point());
                     if(groundReceipt)settlePushFall(ball,start,v,ball.pos,true,true);
@@ -309,33 +323,33 @@ final class LiveSnowballs {
                     if(dripleaf!=null&&owner.isolatedDripleafProjectile(block.block())&&
                             dripleaf.equals(world.prepareSnowballDripleaf(block,start,end,gameTime))){
                         pendingDripleaf=new PendingDripleaf(ball,from,gameTime,new LiveItemEntities.DripleafLandPost(dripleaf));
-                        finishPendingDripleaf();continue;
+                        finishPendingDripleaf();return;
                     }
                     if(hit==null)world.snowballBlockHit(block,bell&&owner.isolatedBellProjectile(block.block()),start,end);
                     if(bodyWitness!=null&&bodyWitness.equals(owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,false))){
                         var post=world.prepareEntityProjectileLand(hit,start,ball.uuid,ball.owner,gameTime);
                         if(post!=null){
                             pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,post);
-                            finishPendingPhysicalLand();continue;
+                            finishPendingPhysicalLand();return;
                         }
                     }
                     if(hit==null&&alreadyShot){
                         var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
                         if(post!=null){
                             var at=block.block();pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),false,post);
-                            finishPendingPhysicalLand();continue;
+                            finishPendingPhysicalLand();return;
                         }
                     }
-                    impact(ball,from,gameTime);continue;
+                    impact(ball,from,gameTime);return;
                 }
                 // Native Projectile.tick is reached even where a later
                 // hit callback cancels. That temporary native hit pose
                 // is not represented by this Java cancellation path.
-                if(ball.pendingLidMove){ball.age--;continue;}
+                if(ball.pendingLidMove){ball.age--;return;}
                 ball.shot=true;ball.nativeFluidCandidate=false;
             }
             var to=ChunkPos.containing(end.x(),end.z());
-            if(!world.available(to)){impact(ball,from,gameTime);continue;}
+            if(!world.available(to)){impact(ball,from,gameTime);return;}
             if(!from.equals(to))activate.at(to);
             cachedViews=null;
             var old=ball.pos;
@@ -363,6 +377,14 @@ final class LiveSnowballs {
             world.finishNativeHitGround();
             if(ball.pos.y()<world.minY()-64)impact(ball,from,gameTime);
         }
+    }
+    BodyTurn prepareBodyTurn(Set<ChunkPos> active,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
+        finishPendingDripleaf();finishPendingPhysicalLand();
+        return new BodyTurn(active,activate,owner,gameTime);
+    }
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
+        var turn=prepareBodyTurn(Set.copyOf(active),activate,owner,gameTime);
+        for(var b:captureTurns(relisted))turn.tick(b);
     }
     private void firstShot(Ball ball){
         if(ball.shot)return;
