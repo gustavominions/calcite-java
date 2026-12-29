@@ -479,17 +479,30 @@ public final class ServerDataPacks {
 
     private static Map<String, byte[]> archive(Path path, Budget budget) throws IOException {
         var files = new LinkedHashMap<String, byte[]>();
-        try (var in = Files.newInputStream(path, NOFOLLOW); var zip = new ZipInputStream(in)) {
-            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
-                budget.entry();
-                String key = entry.getName();
-                if (entry.isDirectory()) continue;
-                if (key.startsWith("/") || key.contains("\\") || key.contains(":")
-                        || List.of(key.split("/", -1)).contains(".."))
-                    throw new IOException("unsafe datapack archive entry: " + key);
-                // Drain every entry through the budget, including ignored entries.
-                byte[] bytes = budget.read(zip);
-                if (key.equals("pack.mcmeta") || key.contains("data/")) files.put(key, bytes);
+        // Native pack discovery reads a complete central directory. A
+        // local-header-only stream is not a selected pack: it can appear
+        // complete even when the archive has no valid final directory.
+        try (var channel = java.nio.channels.FileChannel.open(path, java.nio.file.StandardOpenOption.READ, NOFOLLOW)) {
+            var directory = new CapturedPackZip(channel, ENTRY_LIMIT - budget.entries, FILE_LIMIT);
+            channel.position(0);
+            try (var zip = new ZipInputStream(java.nio.channels.Channels.newInputStream(channel))) {
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                    budget.entry();
+                    var member = directory.next();
+                    CapturedPackZip.require(member != null, "extra local member");
+                    String key = entry.getName();
+                    CapturedPackZip.require(member.name().equals(key), "local member order/name");
+                    if (!entry.isDirectory() && (key.startsWith("/") || key.contains("\\") || key.contains(":")
+                            || List.of(key.split("/", -1)).contains("..")))
+                        throw new IOException("unsafe datapack archive entry: " + key);
+                    // Drain every entry through the existing budget, including
+                    // ignored entries, and compare with its central declaration.
+                    byte[] bytes = budget.read(zip);
+                    member.requireLocal(entry, bytes.length);
+                    if (!entry.isDirectory() && (key.equals("pack.mcmeta") || key.contains("data/")))
+                        files.put(key, bytes);
+                }
+                directory.finish();
             }
         }
         return files;

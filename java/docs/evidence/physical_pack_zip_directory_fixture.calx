@@ -1,0 +1,61 @@
+/// Exact ordinary native ZIP readers for physical selected pack capture.
+module physical_pack_zip_directory_fixture
+import pack.resources.{Pack,Resources}
+import pack.meta.{read_meta,read_filter}
+import server.log.{Entry}
+import std.zip.{Zip,Writer}
+import std.bytes.{hex}
+
+fn pack(zip:Zip,name:String,at:usize)->Pack{
+    var logs=List<Entry>()
+    let raw=zip.read_named("pack.mcmeta")!
+    let meta=read_meta(name,some(raw.copy()),mut logs)!
+    var layers=List<String>()
+    var i=meta.overlays.len()
+    while i>0{i-=1;layers.push("{meta.overlays[i]}/")}
+    layers.push("")
+    let filter=read_filter(name,some(raw),mut logs)
+    return Pack.in_archive(name.copy(),none,at,zip,layers,some(name.copy()),filter,logs)
+}
+
+fn winners(zips:List<Zip>,label:String){
+    var logs=List<Entry>()
+    var packs=List<Pack>()
+    for i in 0..zips.len(){
+        let name=if i==0{"file/a.zip"}else{"file/z.zip"}
+        packs.push(pack(zips[i],name,i))
+    }
+    let resources=Resources.new(zips.copy(),packs,mut logs)
+    for group in ["tags/timeline","recipe"]{
+        for r in resources.list(group,String(".json"),mut logs)!{
+            println("winner\t{label}\t{group}\t{r.id.to_string()}\t{hex(resources.read(r)!)}")
+        }
+    }
+}
+pub fn main(){
+    var a=Writer.new()
+    a.add("pack.mcmeta",#"{"pack":{"description":"a","min_format":129,"max_format":129},"overlays":{"entries":[{"directory":"chosen","min_format":129,"max_format":129}]}}"#.to_bytes(),level:0)
+    a.add_dir("data")
+    a.add("data/minecraft/tags/timeline/day.json",#"{"values":[]}"#.to_bytes(),level:0)
+    a.add("data/minecraft/recipe/stick.json",#"{"type":"minecraft:crafting_shaped","pattern":["a","a"],"key":{"a":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#.to_bytes())
+    a.add("data/minecraft/recipe/stick.json",#"{"type":"minecraft:crafting_shaped","pattern":["a","a"],"key":{"a":"minecraft:birch_planks"},"result":{"id":"minecraft:stick","count":4}}"#.to_bytes())
+    a.add("chosen/data/minecraft/tags/timeline/day.json",#"{"replace":true,"values":[]}"#.to_bytes())
+    a.add("readme.txt","local fixture; ignored data".to_bytes())
+    let left=a.finish()
+    var z=Writer.new()
+    z.add("pack.mcmeta",#"{"pack":{"description":"z","min_format":129,"max_format":129},"filter":{"block":[{"namespace":"minecraft","path":"tags/timeline/day.json"}]}}"#.to_bytes())
+    z.add("data/minecraft/tags/timeline/night.json",#"{"values":[]}"#.to_bytes())
+    z.add("data/minecraft/recipe/oak_planks.json",#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:oak_log"],"result":{"id":"minecraft:oak_planks","count":4}}"#.to_bytes())
+    let right=z.finish()
+    println("zip\ta.zip\t{hex(left)}")
+    println("zip\tz.zip\t{hex(right)}")
+    let short=left[..left.len()-22].copy()
+    match Zip.open(short){
+        ok(_) => panic("truncated fixture unexpectedly opened"),
+        err(e) => println("refusal\t{e}"),
+    }
+    let za=Zip.open(left)!
+    let zz=Zip.open(right)!
+    winners([za.copy(),zz],String("both"))
+    winners([za],String("left"))
+}

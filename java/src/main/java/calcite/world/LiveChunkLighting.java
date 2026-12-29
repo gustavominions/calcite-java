@@ -32,7 +32,8 @@ public final class LiveChunkLighting {
     private final Set<ChunkPos> initialized = new HashSet<>();
     private final Set<ChunkPos> awaitingLight = new java.util.LinkedHashSet<>();
     private final Set<ChunkPos> relit = new HashSet<>();
-    private final WorldLighting lighting;
+    private WorldLighting lighting;
+    private long localOwnerHandoffs;
     private java.util.function.ToLongFunction<ChunkPos> sourceOwners;
     private java.util.concurrent.Executor sourceWorkers=java.util.concurrent.ForkJoinPool.commonPool();
 
@@ -40,7 +41,7 @@ public final class LiveChunkLighting {
     public void publishSourceOwners(java.util.function.ToLongFunction<ChunkPos> owners,java.util.concurrent.Executor workers){
         check();sourceOwners=owners;sourceWorkers=Objects.requireNonNull(workers);
     }
-    private final LightUpdateBatch batch;
+    private LightUpdateBatch batch;
     private java.util.function.Supplier<WorldLighting.HorizontalRows> flatRowsSource;
     private WorldLighting.HorizontalRows flatRows;
     private final Map<ChunkPos,Boolean> flatRowsMatch=new HashMap<>();
@@ -67,14 +68,62 @@ public final class LiveChunkLighting {
 
     public LiveChunkLighting(SavedChunkFeed.Dimension dimension) {
         this.dimension = Objects.requireNonNull(dimension);
-        var states = LightStates.vanilla26_4_1();
-        lighting = new WorldLighting(dimension.minY(), dimension.sections(), dimension.hasSky(), states,
-                at -> {var column=columns.get(at);return column==null?null:column.world();}, sources::get,true);
+        lighting = newEngine();
         batch = new LightUpdateBatch(lighting, this::published);
+    }
+    private WorldLighting newEngine(){
+        var states=LightStates.vanilla26_4_1();
+        return new WorldLighting(dimension.minY(),dimension.sections(),dimension.hasSky(),states,
+                at->{var c=columns.get(at);return c==null?null:c.world();},sources::get,true);
     }
 
     /** Only the ticketed server owner determines quiet bulk eligibility. */
     public void quietPregen(boolean enabled){check();lighting.setGoesOn(enabled);}
+
+    /** Bounded local engine cut, considered only on an actual mode edge by
+     * TicketedStockChunks. The facade, body references, source maps and
+     * admission sets are not replaced. Pending ready/propagating work
+     * stays on its original engine. Unlit halo bodies remain unlit. */
+    public List<ChunkPos> ownerHandoffPositions(){
+        check();return columns.keySet().stream().sorted(ORDER).toList();
+    }
+    public boolean boundedOwnerHandoff(){check();return columns.size()<=COLUMNS_PER_STEP;}
+    public boolean settledOwnerHandoff(){
+        check();
+        return boundedOwnerHandoff()&&initialized.size()==columns.size()&&!hasReadyLight()
+                &&!lighting.hasLightWork()&&lightSections.isEmpty()&&blockSections.isEmpty()
+                &&notifications.isEmpty()&&relit.isEmpty();
+    }
+    public long localOwnerHandoffs(){check();return localOwnerHandoffs;}
+
+    /** Native Export -> fresh local engine -> Came, for an already-owned
+     * stock cut. No router, workers, storage or ticket authority here.
+     * Keep the old engine if even one exported saved layer differs after
+     * initializing the successor. This is a real engine replacement,
+     * never a publication from a partially initialized candidate. */
+    public Optional<Map<ChunkPos,ChunkPacket>> replaceSettledOwner(boolean quiet){
+        check();
+        if(columns.isEmpty()||!settledOwnerHandoff())return Optional.empty();
+        var order=ownerHandoffPositions();
+        var exports=order.stream().map(lighting::exportOwnerColumn).toList();
+        var next=newEngine();
+        next.initializeArrivals(exports,order);
+        if(next.hasLightWork())next.runLightUpdates();
+        if(next.hasLightWork()||exports.stream().anyMatch(old->!next.matchesOwnerExport(old)))return Optional.empty();
+        next.setGoesOn(quiet);
+        // Prepare all already-visible packet images before publishing the
+        // new engine. The caller won't discover a failed projection after
+        // replacing only part of its cached FULL rows.
+        var packets=new java.util.LinkedHashMap<ChunkPos,ChunkPacket>();
+        for(var at:order)if(!awaitingLight.contains(at)){
+            var column=columns.get(at);
+            packets.put(at,ChunkPacket.fromWorld(at,column.world(),next.lightData(at),column.projected()));
+        }
+        var ready=Map.copyOf(packets);
+        lighting=next;batch=new LightUpdateBatch(next,this::published);
+        flatRowsMatch.clear();localOwnerHandoffs++;
+        return Optional.of(ready);
+    }
 
     /** Admit a full, saved-lit column. The caller transfers ownership of its mutable body. */
     public void arrive(LoadedChunk column) {

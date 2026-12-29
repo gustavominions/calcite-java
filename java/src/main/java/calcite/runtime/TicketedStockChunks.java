@@ -345,8 +345,56 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final LiveChunkLighting lighting;
     private java.util.function.BooleanSupplier emptyPregenRoster=()->false;
     void bindPregenRoster(java.util.function.BooleanSupplier empty){check();emptyPregenRoster=Objects.requireNonNull(empty);}
+    private boolean localBulkLight,localLightHandoffPending;
     private void refreshPregenLight(){
-        lighting.quietPregen(stockReadyTape==null&&tickets.hasActivePregen()&&emptyPregenRoster.getAsBoolean());
+        boolean pregen=stockReadyTape==null&&tickets.hasActivePregen();
+        boolean empty=(pregen||localBulkLight||localLightHandoffPending)&&emptyPregenRoster.getAsBoolean();
+        boolean quiet=pregen&&empty;
+        if(quiet!=localBulkLight){
+            localBulkLight=quiet;
+            // A player admission never starts a handoff. Keep the original
+            // immediate bulk retention toggle, even while export is fenced.
+            localLightHandoffPending=empty&&stockReadyTape==null;
+        }
+        lighting.quietPregen(quiet);
+        if(!localLightHandoffPending)return;
+        if(!empty||stockReadyTape!=null||stopping||!lighting.boundedOwnerHandoff()){localLightHandoffPending=false;return;}
+        if(!lightWrites.isEmpty()||!lightPublications.isEmpty()||!inhabitedDirty.isEmpty()||pendingInhabited!=null
+                ||!lighting.settledOwnerHandoff())return;
+        var owners=lighting.ownerHandoffPositions();
+        if(owners.isEmpty()){localLightHandoffPending=false;return;}
+        for(var at:owners){
+            var w=work.get(at);
+            if(w==null||w.full==null||w.editable==null||w.full.document()==null||w.pinned||!w.permitted.get()
+                    ||w.demand!=null&&!tickets.fullDemand(at.pack()).filter(w.demand::equals).isPresent()){
+                localLightHandoffPending=false;return;
+            }
+            var live=lighting.column(at).orElse(null);
+            if(live==null||live.world()!=w.editable.world()){localLightHandoffPending=false;return;}
+            // An awaited light halo has never been published FULL. Its
+            // private projected document may be newer than the backing
+            // unlit NBT, because collectLighting intentionally skips its
+            // writes until it can light. Export its actual engine/body,
+            // never that stale disk image, and leave its packet unexposed.
+            if(live.originalDocument()!=w.full.document()&&(w.readyOrder!=0||!lighting.isAwaitingLight(at))){
+                localLightHandoffPending=false;return;
+            }
+        }
+        // One attempt per eligible mode edge. A reseed mismatch is a
+        // refusal, not a retry loop; the old engine remains authoritative.
+        localLightHandoffPending=false;
+        var next=lighting.replaceSettledOwner(quiet);
+        if(next.isEmpty())return;
+        var packets=next.orElseThrow();
+        // Native Export includes retained save-only light as a saved/read
+        // seed. Its queued packet representation can change without any
+        // canonical document write. Refresh only these same held images;
+        // no publication/admission, generation or permit is advanced.
+        for(var at:owners){
+            var packet=packets.get(at);if(packet==null)continue;
+            var w=work.get(at);var full=w.full;
+            w.full=new FreshStockLighting.Full(packet,full.ticks(),full.document(),full.handoff());
+        }
     }
 
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();

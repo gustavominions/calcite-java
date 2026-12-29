@@ -408,6 +408,35 @@ public final class WorldLighting {
         return !forSky?block.dataForSave(section):sky==null?Optional.empty():sky.dataForSave(section);
     }
 
+    /** Native Light.handoff_data: exported like saved_data, not packet
+     * light. Preserve null, implicit empty, explicit 2048-byte zero and
+     * ordinary payloads separately. A prior save-only layer is imported
+     * like a physical read, not reused as an active layer by its old id. */
+    Arrival exportOwnerColumn(ChunkPos at){
+        if(hasLightWork())throw new IllegalStateException("export while light is changing");
+        var blocks=new ArrayList<NibbleLayer>(sections+2);
+        var skies=new ArrayList<NibbleLayer>(sky==null?0:sections+2);
+        for(int i=0;i<sections+2;i++){
+            var section=new Section(at.x(),minSection-1+i,at.z());
+            blocks.add(dataForSave(false,section).orElse(null));
+            if(sky!=null)skies.add(dataForSave(true,section).orElse(null));
+        }
+        return new Arrival(at,lightEnabled(at),blocks,skies);
+    }
+    boolean matchesOwnerExport(Arrival wanted){
+        var got=exportOwnerColumn(wanted.position());
+        return got.savedLit()==wanted.savedLit()&&sameLayers(wanted.block(),got.block())&&sameLayers(wanted.sky(),got.sky());
+    }
+    private static boolean sameLayers(List<NibbleLayer> a,List<NibbleLayer> b){
+        if(a.size()!=b.size())return false;
+        for(int i=0;i<a.size();i++){
+            var x=a.get(i);var y=b.get(i);
+            if(x==null||y==null){if(x!=y)return false;continue;}
+            if(x.isEmpty()!=y.isEmpty()||!x.isEmpty()&&!java.util.Arrays.equals(x.toBytes(),y.toBytes()))return false;
+        }
+        return true;
+    }
+
     public ChunkPacket.Light lightData(ChunkPos pos) {
         List<NibbleLayer> blocks = new ArrayList<>(sections + 2);
         List<NibbleLayer> skies = sky == null ? List.of() : new ArrayList<>(sections + 2);
