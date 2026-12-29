@@ -2189,6 +2189,42 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             STOCK_SAND=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:sand"));
     /** Existing plain item in a side-only stock cactus contact, with a
      * physically empty native game-event receiver footprint. */
+    /** Real stationary ordinary living cactus contact; its damage comes
+     * from the existing living combat owner, not ItemEntity.hurt's rules. */
+    @Override public int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){
+        if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean())return 0;
+        boolean possible=false;
+        findCactus:for(int y=floor(body.minY());y<=floor(body.maxY());y++)
+            for(int z=floor(body.minZ());z<=floor(body.maxZ());z++)for(int x=floor(body.minX());x<=floor(body.maxX());x++)
+                if(level.block(new BlockPos(x,y,z)).orElse(-1)==SOURCE_CACTUS){possible=true;break findCactus;}
+        if(!possible)return 0;
+        var still=new Vec3(0,0,0);var cover=simpleDryCover(feet,width,height,still);
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return 0;
+        if(!noSlimeReceivers(feet)&&(slimeEventReceiver==null||!slimeEventReceiver.test(feet)))return 0;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(state==STOCK_SAND&&!new Aabb(x,y,z,x+1.0,y+1.0,z+1.0).intersects(body))continue;
+                if(state!=SOURCE_CACTUS)return 0;
+                for(var part:shapes.byState(state).boxes())if(ShapeCollision.meets(part.move(x,y,z),body.deflate(1e-7)))return 0;
+            }
+        }
+        // No native fall/standing/slowdown or other living contact branch
+        // may share this box; cactus has the usual full-cell inside shape.
+        if(!climbExitAir(level.block(readBlock(feet,0)).orElse(-1))
+                ||!climbExitAir(level.block(readBlock(feet,.2F)).orElse(-1)))return 0;
+        return ResidentFallContact.fullCellContacts(residentFluids,feet,width,height,still,still,registry.blockType(SOURCE_CACTUS)).size();
+    }
+    @Override public boolean acceptStillCactusLocal(Vec3 feet){
+        if(!headlessFrameAudienceFree()||!level.blocksTicking(ChunkPos.containing(feet.x(),feet.z())))return false;
+        // Every qualified local base/eye/inside and final fall read has
+        // this FULL key. Repeat it after the actual damage dispatcher,
+        // exactly as the native remaining contact/check_fall_dy does.
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));return level.acceptResidentReads(plan);
+    }
     @Override public LiveItemEntities.NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){
         if(health<=0||health>5||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
                 ||!LiveItemEntities.boundedDryCarry(wanted))return null;

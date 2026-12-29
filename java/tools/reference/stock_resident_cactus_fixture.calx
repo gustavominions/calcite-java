@@ -1,0 +1,130 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_resident_cactus_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_resident_cactus_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts,Ward,Warding}
+import world.damage.{Damage,NO_KNOCKBACK}
+import world.loot.{LootParams}
+import random.source.{RandomSource}
+import nbt.tag.{Tag}
+import world.entity_data.{SILENT,Value}
+import world.inside.{inside_blocks,risen}
+import world.vibrations.{post_chunk_reads}
+import world.experience_orb.{Follower}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {sand:u32,cactus:u32,hx:i32,hz:i32,reads:ChunkReads}
+
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if x==self.hx and z==self.hz {
+            if y==63{return some(self.sand)}
+            if y>=64 and y<=66{return some(self.cactus)}
+        }
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+
+}
+impl Warding for Floor {
+    fn post_chunks_now(self,event:String,x:f64,z:f64)->bool{post_chunk_reads(self,event,x,z);return true}
+    fn protection<R:RandomSource,V:RandomSource>(self,worn:List<Tag?>,params:LootParams,random:mut R,theirs:mut V)->(f32,List<String>){
+        _=worn.len();_=params.this_entity;return (0.0f32,List<String>())
+    }
+    fn immune<R:RandomSource>(self,worn:List<Tag?>,params:LootParams,random:mut R)->(bool,List<String>){
+        _=worn.len();_=params.this_entity;return (false,List<String>())
+    }
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let types=lf.damage.copy()
+        let d=Damage.of(types,"cactus")
+        if not types.is(d.kind,NO_KNOCKBACK){panic("cactus tags")}
+        for (side,x,z,hx,hz) in [(0,8.58,8.5,9,8),(1,8.42,8.5,7,8),(2,8.5,8.58,8,9),(3,8.5,8.42,8,7)]{
+            for silent in [false,true]{
+                let w=Floor{sand:block(f,"minecraft:sand"),cactus:block(f,"minecraft:cactus"),hx:hx,hz:hz,reads:ChunkReads.new()}
+                var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,x,64.3,z)
+                mob.living.body.no_gravity=true
+                mob.living.body.vx=0.012;mob.living.body.vy=-0.022;mob.living.body.vz=0.006;mob.living.body.fall=4.25
+                if silent{mob.living.data.set(SILENT,Value.Bool(true))}
+                for tick in 1..=24{
+                    if tick==13{
+                        var cold=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,x,64.3,z)
+                        cold.living.set_health(lf,mob.living.health());cold.living.hurt_time=mob.living.hurt_time
+                        cold.living.body.no_gravity=true;cold.living.body.vx=mob.living.body.vx;cold.living.body.vy=mob.living.body.vy;cold.living.body.vz=mob.living.body.vz
+                        cold.living.body.fall=mob.living.body.fall
+                        if silent{cold.living.data.set(SILENT,Value.Bool(true))}
+                        mob=cold
+                    }
+                    w.reads.clear();w.reads.taken()
+                    var sounds=List<EntitySound>()
+                    var missing=List<String>()
+                    _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                    mob.living.living_tick_end(sounds.len(),List<Follower>())
+                    // Native Mob.base_tick_end's ordinary ambient prefix.
+                    let due=mob.living.body.random.next_int_below(1000)<mob.ambient_sound_time
+                    mob.ambient_sound_time+=1
+                    if due{panic("unexpected ambient voice")}
+                    _=mob.living.ai_start_as(false,true)
+                    mob.living.ai_rest(lf,f,m,t,w,false,false,mut sounds)
+                    mob.living.body.finish_moves()
+                    let moves=mob.living.body.last_moves.copy()
+                    let cells=inside_blocks(f,w,moves,mob.living.body.width,mob.living.body.height,mob.living.body.fall)
+                    var hits=0
+                    for i in cells{
+                        if i.block and i.state==w.cactus{
+                            let hit=mob.hurt(lf,types,d,1.0f32,i64(tick),Ward(),w,mut sounds,mut missing)
+                            if hit.hurt{hits+=1}
+                        }
+                    }
+                    mob.living.check_fall_dy(lf,f,m,t,w,risen(moves),mut sounds)
+                    let events=mob.living.take_game_events()
+                    if events.len()!=usize.wrap(hits) or sounds.len()!=(if silent{0usize}else{usize.wrap(hits)}) or not missing.is_empty(){panic("unexpected hurt outcome")}
+                    for (event,at,state,by,asked) in events{
+                        if event!="minecraft:entity_damage" or at!=(x,64.3,z) or state!=none or by.untargetable or not asked{panic("unexpected damage event {event} {at} {state} {by.untargetable} {asked}")}
+                    }
+                    mob.living.shown.clear();mob.living.shown_after.clear();mob.living.body.first_tick=false
+                    print("{kind_name} {side} {silent} {tick} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)} {mob.living.health().to_bits()} {mob.living.hurt_time} {mob.living.damage_cooldown} {mob.living.body.random.raw_seed()} {hits}")
+                    for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+                    if hits>0{for i in 0usize..4{if let (packed,_)=w.reads.slot(i){print(" {packed}")}}}
+                    println("")
+                }
+            }
+        }
+    }
+}

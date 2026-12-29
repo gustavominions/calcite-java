@@ -183,6 +183,12 @@ public final class InventoryMenu<S> {
         installCrafting(stacks, recipes, PlayerCrafting.Layout.PLAYER);
     }
     public void installCrafting(PlayerCrafting.Stacks<S> stacks, List<PlayerCrafting.Recipe<S>> recipes, PlayerCrafting.Layout layout) {
+        installCrafting(stacks,new PlayerCrafting.Catalog<>(recipes),layout);
+    }
+    public void installCrafting(PlayerCrafting.Stacks<S> stacks,PlayerCrafting.Catalog<S> recipes){
+        installCrafting(stacks,recipes,PlayerCrafting.Layout.PLAYER);
+    }
+    public void installCrafting(PlayerCrafting.Stacks<S> stacks,PlayerCrafting.Catalog<S> recipes,PlayerCrafting.Layout layout) {
         if (synced || crafting != null) throw new IllegalStateException("crafting must be bound before inventory sync");
         crafting = new PlayerCrafting<>(world, stacks, recipes, layout);
         crafting.refresh();

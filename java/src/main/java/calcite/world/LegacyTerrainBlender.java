@@ -25,6 +25,41 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             new TerrainNoise.NormalParameters(1.0,-3,4,TerrainNoise.Normalization.LEGACY,List.of(1.0,1.0,1.0,0.0)),false);
     private static final ChunkProperties BLOCKS=ChunkProperties.vanilla26_4_1();
 
+    /** Native generator.blend_tables_of for the pinned 26.4.1 stock
+     * registry. The names below are the exact leaves/logs tag union plus
+     * the two excluded mushroom blocks; bamboo blocks are NOT logs. */
+    private static final class BlendTables{
+        private static final Set<String> EXCLUDED=Set.of(
+                "acacia_leaves","azalea_leaves","birch_leaves","cherry_leaves","dark_oak_leaves",
+                "flowering_azalea_leaves","jungle_leaves","mangrove_leaves","oak_leaves","orange_poplar_leaves",
+                "pale_oak_leaves","red_poplar_leaves","spruce_leaves","yellow_poplar_leaves","acacia_log",
+                "acacia_wood","birch_log","birch_wood","cherry_log","cherry_wood",
+                "crimson_hyphae","crimson_stem","dark_oak_log","dark_oak_wood","jungle_log",
+                "jungle_wood","mangrove_log","mangrove_wood","oak_log","oak_wood",
+                "pale_oak_log","pale_oak_wood","poplar_log","poplar_wood","spruce_log",
+                "spruce_wood","stripped_acacia_log","stripped_acacia_wood","stripped_birch_log","stripped_birch_wood",
+                "stripped_cherry_log","stripped_cherry_wood","stripped_crimson_hyphae","stripped_crimson_stem","stripped_dark_oak_log",
+                "stripped_dark_oak_wood","stripped_jungle_log","stripped_jungle_wood","stripped_mangrove_log","stripped_mangrove_wood",
+                "stripped_oak_log","stripped_oak_wood","stripped_pale_oak_log","stripped_pale_oak_wood","stripped_poplar_log",
+                "stripped_poplar_wood","stripped_spruce_log","stripped_spruce_wood","stripped_warped_hyphae","stripped_warped_stem",
+                "warped_hyphae","warped_stem","brown_mushroom_block","red_mushroom_block");
+        private static final boolean[] GROUND,SURFACE_BLOCKS;
+        static{
+            var r=VanillaWorldRegistries.v26_4_1();int size=r.blockStates().size();
+            GROUND=new boolean[size];SURFACE_BLOCKS=new boolean[size];
+            for(int state=0;state<size;state++){
+                String name=r.blockName(r.blockType(state)).replace("minecraft:","");
+                SURFACE_BLOCKS[state]=SURFACE.contains(name);
+                // The player spawn shape table treats pure liquids as
+                // solid. Ordinary collision (native isGround) does not.
+                GROUND[state]=!BLOCKS.air(state)&&!EXCLUDED.contains(name)&&!name.equals("water")&&!name.equals("lava")&&
+                        !SpawnTerrain.collisionEmpty(state);
+            }
+        }
+    }
+    static boolean groundState(int state){return BlendTables.GROUND[state];}
+    static boolean surfaceState(int state){return BlendTables.SURFACE_BLOCKS[state];}
+
     /** Read-only neighborhood. Reduced edge data is shared across target chunks. */
     public static final class Region {
         private final Map<ChunkPos,ChunkNbtDocument> old=new HashMap<>();
@@ -56,7 +91,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             var tag=(CompoundTag)doc.tag().children().get("blending_data");
             var range=LegacyCarvingFilter.OldArea.read(pos,tag);
             int[] blocks=SavedTerrainColumns.blocks(doc,world);
-            var quarts=SavedTerrainColumns.quarts(doc,world);
+            var quarts=SavedTerrainColumns.quarts(doc,world,true);
             var data=new Data(pos,range.minSection()*2,range.maxSection()*2);
             int[] surface=primedSurface(doc,world,blocks);
             if(tag.children().get("heights") instanceof ListTag heights) {
@@ -143,10 +178,6 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         }
     }
 
-    private static String blockName(int state) {
-        var registry=VanillaWorldRegistries.v26_4_1();
-        return registry.blockName(registry.blockType(state)).replace("minecraft:","");
-    }
     private static int stateAt(int[] blocks,NoiseTerrain.Level world,int x,int y,int z){
         return y<world.minY()||y>=world.topExclusive()?0:blocks[((y-world.minY())<<8)|(z<<4)|x];
     }
@@ -158,7 +189,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             int high=surface==null?top-1:Math.min(top-1,surface[z*16+x]-1);
             for(int y=high;y>bottom;y--) {
                 int state=stateAt(blocks,world,x,y,z);
-                if(SURFACE.contains(blockName(state))) { h=y; break; }
+                if(surfaceState(state)) { h=y; break; }
             }
             d.heights[index]=h;
         }
@@ -192,15 +223,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     private static float collidable(int[] blocks,NoiseTerrain.Level world,int bottom,int top,int x,int y,int z) {
         if(y<bottom||y>=top) return -1;
         int state=stateAt(blocks,world,x,y,z);
-        if(BLOCKS.air(state)||SpawnTerrain.collisionEmpty(state)) return -1;
-        String name=blockName(state);
-        // SpawnTerrain's table deliberately treats liquid as solid for
-        // player spawn collision. Native BlendingData uses the ordinary
-        // block collision shape, so pure water/lava are not ground.
-        return name.equals("water")||name.equals("lava")||name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")||name.endsWith("_hyphae")
-                ||name.equals("crimson_stem")||name.equals("warped_stem")||name.equals("stripped_crimson_stem")
-                ||name.equals("stripped_warped_stem")||name.equals("bamboo_block")||name.equals("stripped_bamboo_block")
-                ||name.equals("brown_mushroom_block")||name.equals("red_mushroom_block") ? -1 : 1;
+        return groundState(state)?1f:-1f;
     }
 
     private final List<Data> data,close;
@@ -311,7 +334,11 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             }
         }
         if(!Double.isFinite(min)) return input;
-        double t=Math.min(1,min/3); return (float)((1-t)*(sum/weight)+t*input);
+        // Native blendDensity's ordered lerp. The algebraically
+        // equivalent weighted sum rounds differently at cancellation
+        // (including changing zero into a positive density).
+        double average=sum/weight,t=Math.min(1,min/3);
+        return (float)(average+t*((double)input-average));
     }
 
     /** Return the nearest saved edge biome when its noise-adjusted distance is within the blend range. */

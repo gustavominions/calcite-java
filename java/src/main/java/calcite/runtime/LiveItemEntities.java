@@ -243,6 +243,8 @@ public final class LiveItemEntities {
         default boolean acceptNativeCorpseClimb(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){return false;}
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}
+        default boolean acceptStillCactusLocal(Vec3 feet){return false;}
         default NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){return null;}
         default DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){return null;}
@@ -2548,6 +2550,10 @@ public final class LiveItemEntities {
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
+    void mobCactusHurt(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.CACTUS),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
     void mobAirDrowned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,2,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
         if(effect!=null)effect.run();
@@ -3924,10 +3930,38 @@ public final class LiveItemEntities {
             if(other!=item&&!other.data.removed()&&near(pos,other.position,2,2))return false;
         return true;
     }
+    // Entities.found_items_for_merge: signed section X, packed unsigned
+    // Z/Y, then the order of entry into that section (not initial UUID,
+    // global admission, or tick-list order). The existing body relocation
+    // stamp is exactly the section-entry ordering required here.
+    private static final java.util.Comparator<Item> MERGE_ORDER=java.util.Comparator
+            .comparingInt((Item i)->i.column().x())
+            .thenComparingInt(i->i.column().z()&0x3fffff)
+            .thenComparingInt(i->ResidentTurns.section(i.position.y())&0xfffff)
+            .thenComparingLong(i->i.pushAdmission);
+    private List<Item> nativeMergeCandidates(Item item){
+        var query=box(item.position).inflate(.5,0,.5);
+        // The only live body here is the ordinary .25-wide item; we can
+        // narrow native's wider section search to centers whose exact
+        // physical AABB could intersect. Round the search outward, then
+        // retain native's strict face-intersection test, NOT center deltas.
+        var low=ChunkPos.containing(Math.nextDown(query.minX()-.125),Math.nextDown(query.minZ()-.125));
+        var high=ChunkPos.containing(Math.nextUp(query.maxX()+.125),Math.nextUp(query.maxZ()+.125));
+        var found=new ArrayList<Item>();
+        for(int x=low.x();x<=high.x();x++)for(int z=low.z();z<=high.z();z++){
+            var column=new ChunkPos(x,z);var bucket=itemColumns.get(column);
+            if(bucket==null||!world.residentSearchAccessible(column))continue;
+            for(var other:bucket.values())if(other!=item&&!other.data.removed()&&box(other.position).intersects(query))
+                found.add(other);
+        }
+        // Only actual intersections need sorting; no whole-owner snapshot
+        // or sorting of distant stacks, even in a crowded section.
+        if(found.size()>1)found.sort(MERGE_ORDER);
+        return found;
+    }
     private void merge(Item item,long gameTime) {
-        var at=item.position;
-        for (var other : inRectangle(at.x()-.75,at.z()-.75,at.x()+.75,at.z()+.75,true)) {
-            if (other==item || other.data.removed() || !near(item.position,other.position,0.75,0.25)) continue;
+        for (var other : nativeMergeCandidates(item)) {
+            if (other.data.removed()) continue;
             int before=item.data.count();
             var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }

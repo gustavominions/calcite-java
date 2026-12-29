@@ -510,6 +510,32 @@ final class FeatureRegion {
 
     boolean canWrite(Pos p) { return writableY(p.y)&&!outside(p.y)&&chunk(p.x,p.z)!=null; }
 
+    /** The stock native narrow ore kernel borrows only already-held fresh
+     * columns. Do not bypass the existing shared, saved/imposter or
+     * below-zero owner paths, or a declared numerical registry. */
+    Chunk directOreColumn(int x,int z,int from,int to) {
+        if(sharedReadOnly||belowZeroWrites||outside(from)||outside(to))return null;
+        var c=chunk(x,z);
+        return c!=null&&!c.imposter&&!c.savedInput&&!c.wide&&c.properties==PROPERTIES?c:null;
+    }
+
+    /** Section occupancy of the held rectangle inside the sphere's
+     * possible vertical range. All ones is the conservative scalar
+     * fallback for a different owner or a dimension above 64 sections. */
+    long oreSections(int minX,int minZ,int maxX,int maxZ,int from,int to) {
+        if(sharedReadOnly||belowZeroWrites||level.height()>1024)return -1L;
+        int lo=(from-level.minY())>>4,hi=(to-level.minY())>>4;
+        long occupied=0;
+        for(int cz=minZ>>4;cz<=maxZ>>4;cz++)for(int cx=minX>>4;cx<=maxX>>4;cx++){
+            var c=chunk(cx<<4,cz<<4);
+            if(c==null)continue;
+            if(c.imposter||c.savedInput||c.wide||c.properties!=PROPERTIES)return -1L;
+            for(int section=lo;section<=hi;section++)
+                if(c.nonAir[section]!=0)occupied|=1L<<section;
+        }
+        return occupied;
+    }
+
     void direct(Pos p,int state) {
         if(!writableY(p.y))return;
         var c=chunk(p.x,p.z);

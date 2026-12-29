@@ -1,7 +1,6 @@
 package calcite.pack;
 
 import calcite.wire.NbtCodec;
-import calcite.wire.ConfigurationPackets;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.RegistrySnapshotOracle;
@@ -118,7 +117,7 @@ public final class ServerRegistryEntries {
         // outside the synchronized/table profile have no such bound Java owner.
         var tags=new HashMap<String,Set<String>>();
         boolean needsTags=references.stream().anyMatch(SavedDimensions.Reference::tag);
-        if(needsTags)for(var group:ConfigurationPackets.readTags(bound.tagPacket())){
+        if(needsTags)for(var group:bound.tagGroups()){
             var names=new HashSet<String>();
             for(var tag:group.tags())names.add(tag.name());
             tags.put(group.registry(),Set.copyOf(names));

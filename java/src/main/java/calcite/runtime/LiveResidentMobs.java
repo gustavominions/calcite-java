@@ -116,8 +116,8 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
-        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==MAGIC||this==WITHER;}
+    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, CACTUS, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==CACTUS||this==MAGIC||this==WITHER;}
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -211,6 +211,13 @@ final class LiveResidentMobs {
         ResidentIdleAmbient breathingAmbient;ResidentIdleAmbient.Kind breathingKind;
         boolean breathingWet,breathingTurn,breathingStriking,breathingBubble;
         void retireBreathing(){breathingRandom=null;breathingTurn=false;}
+        WorldgenRandom.Legacy cactusRandom;
+        ResidentIdleAmbient cactusAmbient;
+        ResidentIdleAmbient.Kind cactusKind;
+        float cactusExpectedHealth;
+        boolean cactusStriking;
+        void retireCactus(){cactusRandom=null;}
+
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
         boolean pendingLidMove;
@@ -527,6 +534,7 @@ final class LiveResidentMobs {
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         var mob=mobs.get(uuid);if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
+        if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
         if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
@@ -942,8 +950,18 @@ final class LiveResidentMobs {
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
-        boolean breathing=canonicalSavedBreathing(mob)&&(mob.air<300||world.residentInWater(mob.box()));
-        if(savedAmbientSeeds!=null&&breathing){
+        boolean canonicalBreathing=canonicalSavedBreathing(mob);
+        boolean breathing=canonicalBreathing&&(mob.air<300||world.residentInWater(mob.box()));
+        boolean cactus=savedAmbientSeeds!=null&&canonicalBreathing&&!breathing&&mob.noGravity&&mob.air==300&&!mob.ground
+                &&world.nativeStillCactus(mob.box(),mob.pos,(float)mob.width(),(float)mob.height(),true)>0;
+        if(savedAmbientSeeds!=null&&cactus){
+            var seed=savedAmbientSeeds.apply(id);
+            if(seed.isPresent()){
+                mob.cactusRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+                mob.cactusKind=ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound());
+                mob.cactusAmbient=new ResidentIdleAmbient();mob.cactusExpectedHealth=mob.health;
+            }
+        }else if(savedAmbientSeeds!=null&&breathing){
             var seed=savedAmbientSeeds.apply(id);
             if(seed.isPresent()){
                 mob.breathingRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
@@ -1420,7 +1438,11 @@ final class LiveResidentMobs {
             // later burn roll. Only the continuously witnessed seeded idle
             // body subset opts in; legacy and unsupported turns keep their
             // previous random streams.
-            if(m.breathingTurn){
+            int cactusContacts=nativeCactusContacts(m,owner);
+            if(cactusContacts>0){
+                var sound=m.cactusAmbient.tick(m.cactusKind,m.pos,m.cactusRandom,m.presentation.silent());
+                if(sound!=null)ambientSounds.accept(sound);
+            }else if(m.breathingTurn){
                 var sound=m.breathingAmbient.tick(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
                 if(sound!=null)ambientSounds.accept(sound);
             }else if(m.slime!=null)m.slime.ambient(m.aiRandom);else tickIdleAmbient(m,owner,sunDue);
@@ -1462,6 +1484,10 @@ final class LiveResidentMobs {
                 var v=m.velocity;
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                if(cactusContacts>0){
+                    finishNativeCactus(m,owner,cactusContacts);
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
                 if(m.motionEffects!=null&&!m.motionEffectsLost){
                     if(tickNativeMotionEffects(m,from,owner,true)){
                         tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
@@ -2102,6 +2128,38 @@ final class LiveResidentMobs {
                 !m.appearance.sound().equals(Appearance.key(m.original.children().get("sound_variant"),"")))return null;
         return new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:"+sound,
                 calcite.wire.PlaySoundPackets.Source.NEUTRAL,.15F,0),at,1F);
+    }
+    private int nativeCactusContacts(Mob m,LiveItemEntities owner){
+        if(m.cactusRandom==null)return 0;
+        var still=new Vec3(0,0,0);
+        if(owner==null||ambientSounds==null||m.cactusKind==null||!ordinaryDamageBody(m)||m.ground||m.health<=1
+                ||m.health!=m.cactusExpectedHealth||m.air!=300||m.fireTicks!=0||m.impulse!=null||m.wards!=null||m.protection!=null
+                ||m.growth.inLove()!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE||!m.equipment.isEmpty()||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still)||!owner.noSlimeReceivers(m.pos)){
+            m.retireCactus();return 0;
+        }
+        int contacts=world.nativeStillCactus(m.box(),m.pos,(float)m.width(),(float)m.height(),false);
+        if(contacts<=0||!world.acceptStillCactusLocal(m.pos)){m.retireCactus();return 0;}
+        return contacts;
+    }
+    private void finishNativeCactus(Mob m,LiveItemEntities owner,int contacts)throws IOException{
+        for(int i=0;i<contacts;i++){
+            // Equal successive one-point contacts obey the existing 20
+            // tick damage cooldown; no lethal/drop or knockback extension.
+            if(m.health<=1)break;
+            float before=m.health;long sequence=m.hurtSequence;
+            m.cactusStriking=true;
+            try{owner.mobCactusHurt(targetRow(m));}finally{m.cactusStriking=false;}
+            if(m.health==before-1F){
+                world.askNativeResidentDamage(m.uuid,m.pos);m.cactusExpectedHealth=m.health;
+                if(m.hurtSequence!=sequence){
+                    var sound=m.cactusAmbient.hurt(m.cactusKind,m.pos,m.cactusRandom,m.presentation.silent());
+                    if(sound!=null)ambientSounds.accept(sound);
+                }
+            }
+        }
+        if(!world.acceptStillCactusLocal(m.pos))throw new IllegalStateException("lost native cactus contact owner");
+        finishOrdinaryBodyRain(m,true);
     }
     /** NoAI ordinary saved adult's actual base fluid, oxygen and ambient
      * owner. Oxygen bonus is zero and no effects/riders/equipment are
@@ -2783,7 +2841,7 @@ final class LiveResidentMobs {
         if(species.empty())kinSections.remove(mob.name);
     }
     private void relocate(Mob mob,Vec3 at){
-        if(!mob.pos.equals(at))mob.retireSavedAmbient();
+        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();}
         long before=kinKey(mob.pos),after=kinKey(at);
         if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
         mob.pos=at;
@@ -3620,6 +3678,7 @@ final class LiveResidentMobs {
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.ambientUnproved=true;mob.retireSavedAmbient();
         if(!mob.breathingStriking)mob.retireBreathing();
+        if(!mob.cactusStriking)mob.retireCactus();
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
         if(panics&&mob.growth!=null&&dealt>0){

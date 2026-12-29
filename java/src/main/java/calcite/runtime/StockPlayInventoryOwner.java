@@ -48,7 +48,7 @@ public final class StockPlayInventoryOwner {
     private final PlayInventoryIngress ingress;
     private final InventoryMenu<Stack> menu;
     private final CreativeInventory<Stack> creative;
-    private final List<PlayerCrafting.Recipe<Stack>> recipes;
+    private final PlayerCrafting.Catalog<Stack> recipes;
     private final StockCraftingRecipes catalog;
     private final StockMapScaling mapScaling;
     private final java.util.Set<StockLockedMapDelivery.ExplorerTarget> savedExplorerTargets;
@@ -208,7 +208,7 @@ public final class StockPlayInventoryOwner {
         this.ready = Objects.requireNonNull(ready);
         this.catalog = catalog;
         this.mapScaling = mapScaling;
-        this.recipes = catalog == null ? StockPlayerRecipes.recipes() : catalog.recipes();
+        this.recipes = catalog == null ? new PlayerCrafting.Catalog<>(StockPlayerRecipes.recipes()) : catalog.craftingPlan();
         // Reject a stack that cannot be sent by the admitted stock codec before joining Play.
         for (var slot : inventory.snapshot(selected).items()) StockItemData.toSavedPlay(slot.stack());
         var menus = new ArrayList<InventoryMenu<Stack>>(1);

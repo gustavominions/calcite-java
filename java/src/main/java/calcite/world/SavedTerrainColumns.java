@@ -58,6 +58,13 @@ final class SavedTerrainColumns {
     }
 
     static List<RuntimePalette> quarts(ChunkNbtDocument document,NoiseTerrain.Level level) {
+        return quarts(document,level,false);
+    }
+
+    /** Native old_chunk_of ignores a section's biome payload when that
+     * same section has no saved block container. Ordinary biome-only
+     * proto reads elsewhere retain their established separate behavior. */
+    static List<RuntimePalette> quarts(ChunkNbtDocument document,NoiseTerrain.Level level,boolean requireBlocks) {
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         int plains=registry.decode(new StringTag("minecraft:plains"));
         var out=new ArrayList<RuntimePalette>();
@@ -69,6 +76,7 @@ final class SavedTerrainColumns {
             if(i<0||i>=out.size()) continue;
             if(seen.get(i)) throw new IllegalArgumentException("duplicate saved chunk section");
             seen.set(i);
+            if(requireBlocks&&!section.tag().children().containsKey("block_states"))continue;
             var noise=section.palette(RuntimePalette.Kind.NOISE_BIOMES,registry);
             if(noise.isPresent()) { out.set(i,noise.get()); continue; }
             var blocks=section.palette(RuntimePalette.Kind.BIOMES,registry);

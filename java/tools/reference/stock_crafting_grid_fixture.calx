@@ -1,0 +1,47 @@
+/// Actual native positioned crafting grid matching and output owner.
+module stock_crafting_grid_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.codecs.{field}
+import registry.streams.{Streams}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{read}
+import world.crafting.{Input,find,made_by}
+import world.loot.{Loot}
+import world.recipes.{Recipes}
+
+pub fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs) ?? panic("registries")
+    let recipes=Recipes.of(regs,Streams.new(),mut logs)
+    let items=Loot.new(Shared(regs)).items
+    let text=String.from_utf8(read(a[1].copy())!)!
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("\t")
+        let width=usize.parse(row[1])!
+        let height=usize.parse(row[2])!
+        var cells=List<Tag?>()
+        for item in row[3].split(","){
+            if item=="-"{cells.push(none);continue}
+            var fields=JavaHashMap<String,Tag>()
+            fields.insert("id",Tag.Str("minecraft:{item}"))
+            fields.insert("count",Tag.Int(1))
+            cells.push(items.stack(Tag.Compound(fields),false))
+        }
+        assert(cells.len()==width*height)
+        let input=Input.of(width,height,cells)
+        var warnings=List<String>()
+        if let i=find(recipes,input,items,mut warnings){
+            let recipe=recipes.all[recipes.crafting[i].at].id.to_string()
+            let result=made_by(recipes,i,input,items,mut warnings)!
+            let Tag.Str(id)=field(result,"id") else panic("stock result")
+            let count=field(result,"count").number_int() ?? 1
+            assert(warnings.is_empty(),row[0])
+            println("{row[0]}\t{recipe}\t{id}\t{count}")
+        }else{println("{row[0]}\t-\t-\t0")}
+    }
+}

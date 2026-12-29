@@ -1,0 +1,38 @@
+/// Real native rig contents and ordered registry/tag metadata hashes.
+module registry_retained_projection_fixture
+import rig.registries.{load_vanilla,run_registries}
+import rig.frame.{Outcome}
+import json.tree.{Json,Member}
+import server.configuration.{update_tags}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+pub fn main(){
+    let loaded=load_vanilla()!
+    for r in loaded.registries.synced{
+        let name=r.name.to_string()
+        var flags=List<String>()
+        for i in 0..r.entries.len(){
+            let id=r.entries[i].to_string()
+            let has_data=if r.packs[i]==none{"1"}else{"0"}
+            flags.push("{id}={has_data}")
+        }
+        let input:List<Member>=[Member {key:"op",value:Json.Str("contents")},
+                               Member {key:"registry",value:Json.Str(name.copy())}]
+        let Outcome.Done{output:_,blobs}=run_registries(input,loaded) else panic("native registry contents refused {name}")
+        assert(blobs.len()==1,"one native contents blob")
+        println("registry\t{name}\t{r.entries.len()}\t{hex(sha256(flags.join("\n").to_bytes()))}\t{blobs[0].len()}\t{hex(sha256(blobs[0]))}")
+    }
+    let tags=update_tags(loaded.registries)
+    for group in tags.registries{
+        var names=List<(String,usize)>()
+        for i in 0..group.tags.len(){names.push((group.tags[i].name.to_string(),i))}
+        names.sort()
+        var rows=List<String>()
+        for (name,i) in names{
+            let values=group.tags[i].ids.map(|n|"{n}").join(",")
+            rows.push("{name}={values}")
+        }
+        println("tags\t{group.registry.to_string()}\t{rows.len()}\t{hex(sha256(rows.join("\n").to_bytes()))}")
+    }
+}

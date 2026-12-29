@@ -44,14 +44,21 @@ public final class PinnedVanillaRegistrySnapshot {
     private final boolean verified,pristine;
     private final List<byte[]> compact,complete;
     private final Map<String,Map<String,Integer>> index;
+    private final List<ConfigurationPackets.RegistryTags> tagGroups;
+    private final Map<String,List<ConfigurationPackets.TagIds>> tagsByRegistry;
     private final Map<String,List<RegistryTags.Fragment>> passiveTagSources;
 
     private PinnedVanillaRegistrySnapshot(byte[] offer,byte[] tags,List<byte[]> compact,List<byte[]> complete,
                                          Map<String,Map<String,Integer>> index,boolean verified,boolean pristine,
-                                         Map<String,List<RegistryTags.Fragment>> passiveTagSources) {
+                                         Map<String,List<RegistryTags.Fragment>> passiveTagSources,
+                                         List<ConfigurationPackets.RegistryTags> tagGroups) {
         this.offer=offer; this.tags=tags; this.compact=List.copyOf(compact); this.complete=List.copyOf(complete);
         this.index=Map.copyOf(index);this.verified=verified;this.pristine=pristine;
         this.passiveTagSources=Map.copyOf(passiveTagSources);
+        this.tagGroups=List.copyOf(tagGroups);
+        var groups=new LinkedHashMap<String,List<ConfigurationPackets.TagIds>>();
+        for(var group:this.tagGroups)groups.put(group.registry(),group.tags());
+        this.tagsByRegistry=Map.copyOf(groups);
     }
 
     public static PinnedVanillaRegistrySnapshot load(Path local) throws IOException {
@@ -71,7 +78,11 @@ public final class PinnedVanillaRegistrySnapshot {
     }
     public java.util.Set<String> entryNames(String registry) {
         var entries=index.get(registry);
-        return entries==null?java.util.Set.of():java.util.Set.copyOf(entries.keySet());
+        return entries==null?java.util.Set.of():entries.keySet();
+    }
+    java.util.Set<String> knownEntryNames(String registry){
+        var entries=index.get(registry);
+        return entries==null?null:entries.keySet();
     }
     public int entryCount(String registry) {
         var ids=index.get(registry); if(ids==null) throw new IllegalArgumentException("unknown synchronized registry");
@@ -90,15 +101,13 @@ public final class PinnedVanillaRegistrySnapshot {
     public Map<String, List<String>> namedTags(String registry) throws IOException {
         var names = entryNamesById(registry);
         var result = new LinkedHashMap<String, List<String>>();
-        for (var group : ConfigurationPackets.readTags(tags)) if (group.registry().equals(registry)) {
-            for (var tag : group.tags()) {
-                var members = new ArrayList<String>();
-                for (int id : tag.ids()) {
-                    if (id < 0 || id >= names.size()) throw new ProtocolException("tag ID outside " + registry);
-                    members.add(names.get(id));
-                }
-                result.put(tag.name(), List.copyOf(members));
+        for (var tag : tagsIn(registry)) {
+            var members = new ArrayList<String>();
+            for (int id : tag.ids()) {
+                if (id < 0 || id >= names.size()) throw new ProtocolException("tag ID outside " + registry);
+                members.add(names.get(id));
             }
+            result.put(tag.name(), List.copyOf(members));
         }
         return Map.copyOf(result);
     }
@@ -152,6 +161,17 @@ public final class PinnedVanillaRegistrySnapshot {
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
     byte[] offerPacket() { return offer.clone(); }
     public byte[] tagPacket() { return tags.clone(); }
+    /** Immutable decoded metadata from the very same authenticated tag packet. */
+    public List<ConfigurationPackets.RegistryTags> tagGroups(){return tagGroups;}
+    List<ConfigurationPackets.TagIds> tagsIn(String registry){return tagsByRegistry.getOrDefault(registry,List.of());}
+    byte[] fullPacketFor(String registry){
+        int slot=REGISTRY_ORDER.indexOf(registry);
+        return slot<0?null:complete.get(slot).clone();
+    }
+    ConfigurationPackets.RegistryData readFullRegistry(String registry)throws IOException{
+        int slot=REGISTRY_ORDER.indexOf(registry);
+        return slot<0?null:ConfigurationPackets.readRegistry(complete.get(slot));
+    }
     List<byte[]> compactPackets() { return compact.stream().map(byte[]::clone).toList(); }
     List<byte[]> fullPackets() { return complete.stream().map(byte[]::clone).toList(); }
 
@@ -193,7 +213,7 @@ public final class PinnedVanillaRegistrySnapshot {
             small.set(slot, ConfigurationPackets.writeRegistry(new ConfigurationPackets.RegistryData(registry, shortEntries)));
         }
         var rebound = new ArrayList<ConfigurationPackets.RegistryTags>();
-        for (var group : ConfigurationPackets.readTags(tags)) {
+        for (var group : tagGroups) {
             int[] remap = remaps.get(group.registry());
             if (remap == null) { rebound.add(group); continue; }
             var values = new ArrayList<ConfigurationPackets.TagIds>();
@@ -207,7 +227,7 @@ public final class PinnedVanillaRegistrySnapshot {
             }
             rebound.add(new ConfigurationPackets.RegistryTags(group.registry(), values));
         }
-        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound), small, large, indexes, verified,false,passiveTagSources);
+        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound), small, large, indexes, verified,false,passiveTagSources,rebound);
     }
 
     /** Overlay decoded server entries while retaining the IDs of existing entries. */
@@ -241,12 +261,12 @@ public final class PinnedVanillaRegistrySnapshot {
         for (int i = 0; i < values.size(); i++) ids.put(values.get(i).id(), i);
         indexes.put(original.id(), Map.copyOf(ids));
         }
-        return new PinnedVanillaRegistrySnapshot(offer, tags, small, large, indexes, verified,false,passiveTagSources);
+        return new PinnedVanillaRegistrySnapshot(offer, tags, small, large, indexes, verified,false,passiveTagSources,tagGroups);
     }
 
     /** Bind world tag declarations against the same IDs sent in the registry packets. */
     public PinnedVanillaRegistrySnapshot withDataPackTags(ServerDataPacks packs) throws IOException {
-        var original = ConfigurationPackets.readTags(tags);
+        var original = tagGroups;
         var groups = new LinkedHashMap<String, ConfigurationPackets.RegistryTags>();
         for (var group : original) groups.put(group.registry(), group);
         var registryNames = new java.util.LinkedHashSet<>(REGISTRY_ORDER);
@@ -312,8 +332,9 @@ public final class PinnedVanillaRegistrySnapshot {
             groups.put(registry, new ConfigurationPackets.RegistryTags(registry, result));
         }
         if (!changed) return this;
-        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(List.copyOf(groups.values())),
-                compact, complete, index, verified,false,sourceChanges);
+        var rebound=List.copyOf(groups.values());
+        return new PinnedVanillaRegistrySnapshot(offer, ConfigurationPackets.writeTags(rebound),
+                compact, complete, index, verified,false,sourceChanges,rebound);
     }
 
     private Map<String,Map<String,Integer>> index() { return index; }
@@ -374,7 +395,7 @@ public final class PinnedVanillaRegistrySnapshot {
         }
         var sources=verified?StockPassiveTagSources.capture(tagGroups,indexes)
                 :Map.<String,List<RegistryTags.Fragment>>of();
-        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes,verified,verified,sources);
+        return new PinnedVanillaRegistrySnapshot(offer,tags,compact,complete,indexes,verified,verified,sources,tagGroups);
     }
     static String sha256(byte[] bytes) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }

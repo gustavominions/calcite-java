@@ -30,14 +30,31 @@ final class OreFeatures {
     private final List<Target> targets;
     private final int size;
     private final float discard;
+    private final boolean allPure,anyAirTarget;
 
     OreFeatures(Map<?,?> config,FeatureFacts facts) {
         var parsed=new ArrayList<Target>();
+        boolean pure=true;
         for(var item:ClimateRouter.list(config.get("targets"))) {
             var t=SurfaceAssets.map(item);
-            parsed.add(new Target(read(t.get("target"),facts,0),SurfaceAssets.state(t.get("state"))));
+            Object rule=t.get("target");
+            String type=ClimateRouter.qualified(SurfaceAssets.text(SurfaceAssets.map(rule).get("predicate_type")));
+            pure&=switch(type){
+                case "minecraft:always_true","minecraft:block_match","minecraft:blockstate_match","minecraft:tag_match" -> true;
+                default -> false;
+            };
+            parsed.add(new Target(read(rule,facts,0),SurfaceAssets.state(t.get("state"))));
         }
         targets=List.copyOf(parsed);
+        allPure=pure;
+        boolean air=false;
+        if(pure) {
+            int cave=SurfaceAssets.state("minecraft:cave_air"),voidAir=FeatureRegion.VOID;
+            for(var target:targets)
+                air|=target.rule.accepts(FeatureRegion.AIR,0,null)||target.rule.accepts(cave,0,null)
+                        ||target.rule.accepts(voidAir,0,null);
+        }
+        anyAirTarget=air;
         size=config.containsKey("size")?SurfaceAssets.i(config.get("size")):0;
         discard=config.containsKey("discard_chance_on_air_exposure")?(float)SurfaceAssets.number(config.get("discard_chance_on_air_exposure")):0f;
         if(size<0||size>64||discard<0f||discard>1f) throw new IllegalArgumentException("invalid ore configuration");
@@ -122,10 +139,12 @@ final class OreFeatures {
             spheres[index+2]=z0+age*(z1-z0); spheres[index+3]=radius;
             max=Math.max(max,radius);
         }
+        long bounds=occupiedBounds(w,bx,bz,side,y0,y1,max);
+        int lowY=(int)(bounds>>32),highY=(int)bounds;
+        if(lowY>highY)return false;
         double dx=x1-x0,dy=y1-y0,dz=z1-z0,step=Math.sqrt(dx*dx+dy*dy+dz*dz)/size;
         prune(spheres,size,step,max);
         int[] lower=scratch.lower,upper=scratch.upper;
-        int lowY=w.level().minY(),highY=w.level().topExclusive()-1;
         int firstX=side,lastX=-1,firstZ=side,lastZ=-1;
         for(int at=0;at<size*4;at+=4) {
             double radius=spheres[at+3]; if(radius<0) continue;
@@ -162,13 +181,85 @@ final class OreFeatures {
                 }
             }
         }
+        if(allPure&&discard<=0f)
+            return placePureColumns(w,r,bx,bz,side,firstX,lastX,firstZ,lastZ,lower,upper);
+        return placeColumns(w,r,bx,bz,side,firstX,lastX,firstZ,lastZ,lower,upper);
+    }
+
+    /** Native can reject or tighten empty bands only after every sphere
+     * radius draw and only when an air state cannot match a pure rule. */
+    private long occupiedBounds(FeatureRegion w,int bx,int bz,int side,double y0,double y1,double max){
+        int lowY=w.level().minY(),highY=w.level().topExclusive()-1;
+        if(allPure&&!anyAirTarget&&w.level().height()<=1024){
+            int vyLo=Math.max(lowY,(int)Math.floor(Math.min(y0,y1)-max));
+            int vyHi=Math.min(highY,(int)Math.floor(Math.max(y0,y1)+max)+1);
+            if(vyLo>vyHi)return ((long)vyLo<<32)|(vyHi&0xffffffffL);
+            long hit=w.oreSections(bx,bz,bx+side-1,bz+side-1,vyLo,vyHi);
+            if(hit==0L)return 1L<<32;
+            if(hit!=-1L){
+                int bottom=lowY;
+                lowY=Math.max(lowY,bottom+(Long.numberOfTrailingZeros(hit)<<4));
+                highY=Math.min(highY,bottom+((63-Long.numberOfLeadingZeros(hit))<<4)+15);
+            }
+        }
+        return ((long)lowY<<32)|(highY&0xffffffffL);
+    }
+
+    private boolean placeColumns(FeatureRegion w,WorldgenRandom r,int bx,int bz,int side,
+                                 int firstX,int lastX,int firstZ,int lastZ,int[] lower,int[] upper){
         boolean placed=false;
-        for(int x=firstX;x<=lastX;x++) for(int z=firstZ;z<=lastZ;z++) {
+        for(int x=firstX;x<=lastX;x++)for(int z=firstZ;z<=lastZ;z++){
             int i=x*side+z;
-            if(lower[i]==Integer.MAX_VALUE) continue;
-            for(int y=lower[i];y<=upper[i];y++) {
+            if(lower[i]==Integer.MAX_VALUE)continue;
+            for(int y=lower[i];y<=upper[i];y++){
                 var site=new Pos(bx+x,y,bz+z);
-                if(w.canWrite(site)&&at(w,r,site,true)) placed=true;
+                if(w.canWrite(site)&&at(w,r,site,true))placed=true;
+            }
+        }
+        return placed;
+    }
+
+    /** Native narrow pure no-discard column application. Cache the exact
+     * first matching rule and section-count delta on state transitions. */
+    private boolean placePureColumns(FeatureRegion w,WorldgenRandom r,int bx,int bz,int side,
+                                     int firstX,int lastX,int firstZ,int lastZ,int[] lower,int[] upper){
+        boolean placed=false;
+        int lastState=-1,lastTarget=-1,lastDelta=0,bottom=w.level().minY();
+        for(int x=firstX;x<=lastX;x++)for(int z=firstZ;z<=lastZ;z++){
+            int i=x*side+z;
+            if(lower[i]==Integer.MAX_VALUE)continue;
+            int wx=bx+x,wz=bz+z;
+            var column=w.directOreColumn(wx,wz,lower[i],upper[i]);
+            if(column==null){
+                for(int y=lower[i];y<=upper[i];y++){
+                    var site=new Pos(wx,y,wz);
+                    if(w.canWrite(site)&&at(w,r,site,true))placed=true;
+                }
+                continue;
+            }
+            int y=lower[i]-bottom,end=upper[i]-bottom,offset=((wz&15)<<4)|(wx&15);
+            while(y<=end){
+                int section=y>>4,sectionEnd=Math.min(end,(section<<4)+15);
+                int count=column.nonAir[section];
+                if(!anyAirTarget&&count==0){y=sectionEnd+1;continue;}
+                int index=(y<<8)|offset;
+                for(;y<=sectionEnd;y++,index+=256){
+                    int before=column.blocks[index];
+                    if(before!=lastState){
+                        lastState=before;lastTarget=-1;
+                        for(int ti=0;ti<targets.size();ti++){
+                            var target=targets.get(ti);
+                            if(target.rule.accepts(before,0,r)){lastTarget=target.state;break;}
+                        }
+                        if(lastTarget>=0)lastDelta=(PROPERTIES.air(lastTarget)?0:1)-(PROPERTIES.air(before)?0:1);
+                    }
+                    if(lastTarget>=0){
+                        if(before!=lastTarget)column.blocks[index]=lastTarget;
+                        count+=lastDelta;
+                        placed=true;
+                    }
+                }
+                column.nonAir[section]=count;
             }
         }
         return placed;

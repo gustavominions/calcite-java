@@ -1,0 +1,140 @@
+/// Native stock ore placement with dense, empty-band and all-air held
+/// columns, and explicit air-target/no-discard/fallback controls.
+module native_stock_ore_columns
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import random.source.{RandomSource}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(8*i)))}
+}
+
+struct Cells { air:u32; cave:u32; stone:u32; deep:u32; nether:u32; water:u32 }
+
+fn terrain(t: Cells,rel: i32,x: i32,z: i32,kind: i32) -> u32 {
+    let pattern=(x*7+z*3+rel)&15
+    if kind==2 {return if pattern==0 {t.cave}else{t.air}}
+    if kind==1 and rel>=16 and rel<112 {
+        if pattern==0 {return t.cave}
+        return t.air
+    }
+    if pattern==1 {return t.nether}
+    if pattern==2 {return t.deep}
+    if pattern==3 {return t.water}
+    return t.stone
+}
+
+fn blank(f: Facts,t: Cells,kind: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..8 {marked.push(List<u16>())}
+        var states=List<u16>()
+        for rel in 0..128 {
+            for z in 0..16 {
+                for x in 0..16 {states.push(u16.wrap(terrain(t,rel,x,z,kind)))}
+            }
+        }
+        // WG heightmaps are the earlier terrain handoff; ore placement
+        // cannot assume those heights track the current carved/edited rows.
+        let fill=Filled {min_y:-32,height:128,states:states,
+            ocean_floor:[96;256],world_surface:[96;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([0;512]))
+    }
+    let zoom=Zoom {chunk_x:0,chunk_z:0,min_y:-32,height:128,seed:1,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,1,63,AnyRandom.of(true,99999i64))
+}
+
+fn run_one<T: RandomSource>(g: Gen,r: mut Region,rand: mut T,id: usize,x: i32,y: i32,z: i32,out: mut List<u8>) {
+    let placed=place_placed(g,mut r,mut rand,id,x,y,z,false)!
+    word(mut out,if placed {1u32}else{0u32})
+    word(mut out,u32.wrap(rand.next_int()))
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers {blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let t=Cells {air:f.ids.air_state,cave:f.ids.cave_air_state,stone:f.default_state(f.named_block(String("stone"))!),
+        deep:f.default_state(f.named_block(String("deepslate"))!),nether:f.default_state(f.named_block(String("netherrack"))!),
+        water:f.default_state(f.ids.water)}
+    var catalog=Catalog.new()
+    var ids=List<usize>()
+    for definition in [
+        #"{"feature":{"discard_chance_on_air_exposure":0.0,"size":64,"targets":[{"state":"minecraft:andesite","target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:base_stone_overworld"}}],"type":"minecraft:ore"},"placement":[]}"#,
+        #"{"feature":{"discard_chance_on_air_exposure":0.0,"size":64,"targets":[{"state":"minecraft:tuff","target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:base_stone_overworld"}}],"type":"minecraft:ore"},"placement":[]}"#,
+        #"{"feature":{"discard_chance_on_air_exposure":0.0,"size":33,"targets":[{"state":"minecraft:blackstone","target":{"block":"minecraft:netherrack","predicate_type":"minecraft:block_match"}}],"type":"minecraft:ore"},"placement":[]}"#,
+        #"{"feature":{"discard_chance_on_air_exposure":1.0,"size":8,"targets":[{"state":"minecraft:diamond_ore","target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:stone_ore_replaceables"}},{"state":"minecraft:deepslate_diamond_ore","target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:deepslate_ore_replaceables"}},{"state":"minecraft:diamond_ore","target":{"predicate_type":"minecraft:all_of","rules":[{"max_inclusive":2031,"min_inclusive":4,"predicate_type":"minecraft:height_match"},{"predicate_type":"minecraft:tag_match","tag":"minecraft:height_specific_ore_replaceables"}]}},{"state":"minecraft:deepslate_diamond_ore","target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:height_specific_ore_replaceables"}}],"type":"minecraft:ore"},"placement":[]}"#,
+        #"{"feature":{"type":"minecraft:ore","discard_chance_on_air_exposure":0.0,"size":12,"targets":[{"target":{"predicate_type":"minecraft:always_true"},"state":"minecraft:air"}]},"placement":[]}"#,
+        #"{"feature":{"type":"minecraft:ore","discard_chance_on_air_exposure":0.0,"size":16,"targets":[{"target":{"predicate_type":"minecraft:blockstate_match","block_state":"minecraft:cave_air"},"state":"minecraft:stone"}]},"placement":[]}"#,
+        #"{"feature":{"type":"minecraft:ore","discard_chance_on_air_exposure":0.0,"size":12,"targets":[{"target":{"predicate_type":"minecraft:random_block_match","block":"minecraft:stone","probability":0.5},"state":"minecraft:gold_ore"}]},"placement":[]}"#,
+    ]{
+        ids.push(catalog.read_placed(data,f,rd,parse(String(definition))!)!)
+    }
+    let e=Env {facts:f.copy(),ctx:GenContext {min_y:-32,depth:128,sea:63},sky_light:false,gen_depth:128}
+    let g=Gen.new(e,catalog,Decoration.empty(),Temperatures.read(data,biomes,[])!)
+    var out=List<u8>()
+    for kind in 0..3 {
+        for legacy in [false,true] {
+            var r=blank(f,t,kind)
+            for id in ids {
+                for (x,y,z) in [(8,-20,8),(15,16,15),(0,45,0),(7,76,7),(-1,1,-1)] {
+                    let seed=i64.wrap(id)*17+ i64(x)*3+i64(y)*5+i64(z)*7
+                    if legacy {
+                        var rng=WorldgenRandom.new(LegacyRandom.new(seed))
+                        run_one(g,mut r,mut rng,id,x,y,z,mut out)
+                    } else {
+                        var rng=WorldgenRandom.new(XoroshiroRandom.new(seed))
+                        run_one(g,mut r,mut rng,id,x,y,z,mut out)
+                    }
+                }
+            }
+            for c in r.chunks {
+                for n in c.non_air {word(mut out,u32.wrap(n))}
+            }
+            for rel in 0..128 {
+                for z in -16..32 {
+                    for x in -16..32 {
+                        let s=r.section_state(f,x,rel-32,z)!
+                        if s!=terrain(t,rel,x&15,z&15,kind) {
+                            word(mut out,u32.wrap(x));word(mut out,u32.wrap(rel-32));word(mut out,u32.wrap(z));word(mut out,s)
+                        }
+                    }
+                }
+            }
+            word(mut out,0x80000000u32)
+        }
+    }
+    write(out)
+    flush()
+}

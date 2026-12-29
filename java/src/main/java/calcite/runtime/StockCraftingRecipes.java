@@ -40,6 +40,7 @@ import java.util.function.IntFunction;
 public final class StockCraftingRecipes {
     private static final String ROOT = "data/minecraft/recipe/";
     private final List<Recipe<Stack>> recipes;
+    private final calcite.game.PlayerCrafting.Catalog<Stack> craftingPlan;
     private final Map<Recipe<Stack>,String> names;
     private final List<DynamicEntry> dynamic;
     private final int unsupported;
@@ -48,6 +49,7 @@ public final class StockCraftingRecipes {
     private StockCraftingRecipes(List<Recipe<Stack>> recipes, Map<Recipe<Stack>,String> names,
             List<DynamicEntry> dynamic, int unsupported, StockStationRecipes stations) {
         this.recipes = List.copyOf(recipes);
+        craftingPlan=new calcite.game.PlayerCrafting.Catalog<>(this.recipes);
         this.names = Collections.unmodifiableMap(new IdentityHashMap<>(names));
         this.dynamic = List.copyOf(dynamic);
         this.unsupported = unsupported;
@@ -218,6 +220,7 @@ public final class StockCraftingRecipes {
     }
 
     public List<Recipe<Stack>> recipes() { return recipes; }
+    calcite.game.PlayerCrafting.Catalog<Stack> craftingPlan(){return craftingPlan;}
     public StockStationRecipes stations() { return stations; }
     String recipeId(Recipe<Stack> recipe) { return names.get(recipe); }
     public int unsupportedOrdinaryRecipes() { return unsupported; }

@@ -6,13 +6,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static calcite.wire.MinecraftProtocol.State.CONFIGURATION;
 import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
@@ -20,12 +19,15 @@ import static calcite.wire.PacketRegistry.Direction.CLIENTBOUND;
 /** View of real authenticated configuration packets, not a built-in answer or fixture table. */
 public final class RegistrySnapshotOracle {
     private static final int MAX_ID = 32767, MAX_ENTRIES = 65536;
-    private final List<List<String>> knownPacks;
-    private final List<Map<String,Object>> synced;
-    private final List<KnownRegistry> knownRegistries;
-    private final Map<String,List<List<?>>> tags;
-    private final Map<String,RegistryContents> full;
-    private final Map<String,Set<String>> entryNames;
+    private final PinnedVanillaRegistrySnapshot snapshot;
+    // Ordinary physical binding only asks about already validated registry
+    // identities and selected bodies. Do not decode all packet NBT to answer
+    // that metadata query. Oracle raw body offsets are prepared per requested
+    // synchronized group, and never re-encoded for the contents operation.
+    private volatile List<Map<String,Object>> synced;
+    private volatile List<KnownRegistry> knownRegistries;
+    private final Map<String,RegistryContents> full=new HashMap<>();
+    private final Map<String,List<List<?>>> oracleTags=new HashMap<>();
 
     private record EntryRange(String id, int firstByte, int endByte) {}
     private record RegistryContents(String name, List<EntryRange> entries, byte[] packet) {}
@@ -40,63 +42,76 @@ public final class RegistrySnapshotOracle {
     }
 
     public RegistrySnapshotOracle(PinnedVanillaRegistrySnapshot snapshot) throws IOException {
-        knownPacks = ConfigurationPackets.readKnownPacks(CLIENTBOUND,snapshot.offerPacket())
-                .stream().map(p -> List.of(p.namespace(),p.id(),p.version())).toList();
-        var compact = new ArrayList<Map<String,Object>>();
-        var known=new ArrayList<KnownRegistry>();
-        for (byte[] packet : snapshot.compactPackets()) {
-            var data = ConfigurationPackets.readRegistry(packet);
-            var entries = data.entries().stream().map(entry -> List.of(entry.id(), entry.data() != null)).toList();
-            compact.add(Map.of("name",data.id(),"entries",entries));
-            known.add(new KnownRegistry(data.id(),data.entries().stream().map(ConfigurationPackets.RegistryEntry::id).toList()));
-        }
-        synced = List.copyOf(compact);
-        knownRegistries=List.copyOf(known);
-
-        var tagGroups = new LinkedHashMap<String,List<List<?>>>();
-        for (var group : ConfigurationPackets.readTags(snapshot.tagPacket())) {
-            var ordered = new ArrayList<List<?>>();
-            group.tags().stream().sorted(Comparator.comparing(ConfigurationPackets.TagIds::name))
-                    .forEach(named -> ordered.add(List.of(named.name(),named.ids())));
-            tagGroups.put(group.registry(), List.copyOf(ordered));
-        }
-        tags = Map.copyOf(tagGroups);
-
-        var contents = new LinkedHashMap<String,RegistryContents>();
-        for (byte[] packet : snapshot.fullPackets()) {
-            var table = parseFull(packet);
-            contents.put(table.name,table);
-        }
-        full = Map.copyOf(contents);
-        entryNames = full.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,
-                spec -> spec.getValue().entries.stream().map(EntryRange::id).collect(Collectors.toUnmodifiableSet())));
+        this.snapshot=java.util.Objects.requireNonNull(snapshot);
     }
 
-    /** Names after verification of the locally supplied snapshot; null for an absent registry. */
-    public Set<String> entryNames(String registry) { return entryNames.get(registry); }
+    /** Names from the already authenticated ID table; null for an absent registry. */
+    public Set<String> entryNames(String registry) { return snapshot.knownEntryNames(registry); }
 
     /** Network-order keys for the verified stock pack, with no payload NBT. */
-    public List<KnownRegistry> knownRegistries(){return knownRegistries;}
+    public List<KnownRegistry> knownRegistries(){
+        var known=knownRegistries;
+        if(known!=null)return known;
+        synchronized(this){
+            if(knownRegistries==null){
+                var names=new ArrayList<KnownRegistry>();
+                for(String group:PinnedVanillaRegistrySnapshot.REGISTRY_ORDER)
+                    names.add(new KnownRegistry(group,snapshot.entryNamesById(group)));
+                knownRegistries=List.copyOf(names);
+            }
+            return knownRegistries;
+        }
+    }
 
     public boolean containsTag(String registry,String tag){
-        return tags.getOrDefault(registry,List.of()).stream().anyMatch(entry->entry.getFirst().equals(tag));
+        for(var row:snapshot.tagsIn(registry))if(row.name().equals(tag))return true;
+        return false;
     }
 
     public Map<String,NbtCodec.Tag> entryData(String registry)throws IOException{
-        var table=full.get(registry);
+        var table=snapshot.readFullRegistry(registry);
         if(table==null)return Map.of();
         var entries=new LinkedHashMap<String,NbtCodec.Tag>();
-        for(var entry:table.entries)
-            entries.put(entry.id,NbtCodec.readNetwork(Arrays.copyOfRange(table.packet,entry.firstByte,entry.endByte)));
+        for(var entry:table.entries())entries.put(entry.id(),entry.data());
         return entries;
+    }
+
+    private List<Map<String,Object>> synchronizedList()throws IOException{
+        var cached=synced;
+        if(cached!=null)return cached;
+        synchronized(this){
+            if(synced==null){
+                var compact=new ArrayList<Map<String,Object>>();
+                for(byte[] packet:snapshot.compactPackets()){
+                    var data=ConfigurationPackets.readRegistry(packet);
+                    var entries=data.entries().stream().map(entry->List.of(entry.id(),entry.data()!=null)).toList();
+                    compact.add(Map.of("name",data.id(),"entries",entries));
+                }
+                synced=List.copyOf(compact);
+            }
+            return synced;
+        }
+    }
+
+    private synchronized List<List<?>> tagList(String registry){
+        var source=snapshot.tagsIn(registry);
+        if(source.isEmpty())return List.of();
+        var cached=oracleTags.get(registry);
+        if(cached!=null)return cached;
+        var ordered=new ArrayList<List<?>>();
+        source.stream().sorted(Comparator.comparing(ConfigurationPackets.TagIds::name))
+                .forEach(named->ordered.add(List.of(named.name(),named.ids())));
+        var frozen=List.copyOf(ordered);
+        oracleTags.put(registry,frozen);
+        return frozen;
     }
 
     public Result run(Map<String,Object> input) throws IOException {
         String op = input.get("op") instanceof String name ? name : "";
         return switch (op) {
-            case "known_packs" -> new Result(Map.of("packs",knownPacks),List.of());
-            case "synced" -> new Result(Map.of("registries",synced),List.of());
-            case "tags" -> new Result(Map.of("tags",tags.getOrDefault(registry(input),List.of())),List.of());
+            case "known_packs" -> new Result(Map.of("packs",snapshot.knownPacks().stream().map(p->List.of(p.namespace(),p.id(),p.version())).toList()),List.of());
+            case "synced" -> new Result(Map.of("registries",synchronizedList()),List.of());
+            case "tags" -> new Result(Map.of("tags",tagList(registry(input))),List.of());
             case "contents" -> new Result(Map.of(),List.of(contents(registry(input))));
             default -> throw new IllegalArgumentException("unknown `op`: `" + op + "`");
         };
@@ -108,8 +123,7 @@ public final class RegistrySnapshotOracle {
     }
 
     private byte[] contents(String registry) throws IOException {
-        var table = full.get(registry);
-        if (table == null) throw new IllegalArgumentException("no synchronized registry `" + registry + "`");
+        var table=fullContents(registry);
         var bytes = new ByteArrayOutputStream();
         var out = new DataOutputStream(bytes);
         out.writeInt(table.entries.size());
@@ -121,6 +135,16 @@ public final class RegistrySnapshotOracle {
             out.write(table.packet,entry.firstByte,entry.endByte-entry.firstByte);
         }
         return bytes.toByteArray();
+    }
+
+    private synchronized RegistryContents fullContents(String registry)throws IOException{
+        var old=full.get(registry);
+        if(old!=null)return old;
+        byte[] packet=snapshot.fullPacketFor(registry);
+        if(packet==null)throw new IllegalArgumentException("no synchronized registry `"+registry+"`");
+        var table=parseFull(packet);
+        full.put(registry,table);
+        return table;
     }
 
     private static RegistryContents parseFull(byte[] packet) throws IOException {

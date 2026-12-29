@@ -1,0 +1,153 @@
+module test.stock_item_merge_order_fixture
+
+import world.entities.{Entities,StackSizes}
+import world.item_entity.{ItemEntity}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft {}
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    _=y
+    if x< -64 or x>=64 or z< -64 or z>=64 {return none}
+    return some(0u32)
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+fn dirt_stack()->Tag{
+    return match parse(String("\{id:\"minecraft:dirt\",count:32\}")) {
+        ok(v)=>v,
+        err(e)=>panic("{e}")
+    }
+}
+fn positions(case:i32)->List<(f64,f64,f64)> {
+    return match case {
+        0=>[(16.02,64.1,4.0),(16.2,64.1,4.0),(15.8,64.1,4.0)],
+        1=>[(4.0,64.1,-0.02),(4.0,64.1,-0.2),(4.0,64.1,0.2)],
+        2=>[(4.0,-0.02,4.0),(4.0,-0.1,4.0),(4.0,0.1,4.0)],
+        3=>[(4.0,16.02,4.0),(4.0,16.1,4.0),(4.0,15.9,4.0)],
+        4=>[(4.0,64.1,4.0),(4.1,64.1,4.0),(3.9,64.1,4.0)],
+        // Native AABB arithmetic intersects even though |dx| rounds to .75.
+        5=>[(0.3,64.1,4.0),(0.4,64.1,4.0),(-0.44999999999999996,64.1,4.0)],
+        // Exact touching vertical faces: |dy| rounds below .25, but no contact.
+        6=>[(4.0,0.1,4.0),(4.0,0.35,4.0),(4.0,0.2,4.0)],
+        7=>[(4.0,-0.3,4.0),(4.0,-0.049999999999999996,4.0),(4.0,-0.2,4.0)],
+        8=>[(15.5,64.1,4.0),(16.01,64.1,4.0),(15.6,64.1,4.0)],
+        _=>panic("case")
+    }
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla();let shaft=Shaft{}
+    for case in 0..9 {
+        let pts=positions(case)
+        var es=Entities.new()
+        let admission=if case==8 {[2,1,3]}else{[1,2,3]}
+        for id in admission {
+            let (x,y,z)=pts[usize.wrap(id-1)]
+            var e=ItemEntity.moving(id,i64(id),x,y,z,dirt_stack(),0.0,0.0,0.0)
+            // These are the true pre-merge values after 39 stationary turns;
+            // the initiator has decremented pickup once more this turn.
+            e.body.no_gravity=true; e.body.tick_count=39
+            e.age=if id==1 {39}else{(id-1)*100+39}
+            e.pickup_delay=if id==1 {60}else{0}
+            if case==8 and id==2 {
+                e.body.tick_count=0;e.body.vx=-0.02;e.age=100;e.pickup_delay=20
+            }
+            es.add(e)
+        }
+        if case==8 {
+            // B arrives first in +X, but then actually enters A/C's
+            // section later. Its 39th move is before A's 40th merge.
+            for _tick in 1..=39 {
+                var e=es.lend(2)!
+                var sounds=List<EntitySound>()
+                e.tick_moving(f,m,t,types,Sizes{},shaft,-64,false,mut sounds)
+                e.tick_after(f,t,shaft,false,mut sounds)
+                es.give_back(e)
+            }
+        }
+        es.begin_tick()
+        es.merge_item(1,Sizes{})
+        es.end_tick()
+        for id in 1..=3 {
+            if es.contains(id){
+                var e=es.item(id)
+                // Native neighbors complete their real ordinary tick later.
+                var sounds=List<EntitySound>()
+                if case!=8 or id!=2 {
+                    e.tick_moving(f,m,t,types,Sizes{},shaft,-64,false,mut sounds)
+                    e.tick_after(f,t,shaft,false,mut sounds)
+                }
+                println("{case} {id} {e.count()} {e.age} {e.pickup_delay} {e.body.x.to_bits()} {e.body.y.to_bits()} {e.body.z.to_bits()} {e.body.vx.to_bits()} {e.body.vy.to_bits()} {e.body.vz.to_bits()}")
+            }
+        }
+    }
+}
