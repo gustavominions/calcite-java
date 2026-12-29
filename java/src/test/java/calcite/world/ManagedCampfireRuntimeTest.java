@@ -18,7 +18,8 @@ public final class ManagedCampfireRuntimeTest {
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final NoiseTerrain.Level LEVEL=new NoiseTerrain.Level(-64,384);
     private static final SavedChunkTicks CODEC=SavedChunkTicks.stockOwner();
-    private static final CompoundTag DESC=new CompoundTag(Map.of("seed",new LongTag(SEED),"dimension_type",new StringTag(TYPE),"generator",new StringTag(TYPE)));
+    private static CompoundTag descriptor(long seed){return new CompoundTag(Map.of("seed",new LongTag(seed),"dimension_type",new StringTag(TYPE),"generator",new StringTag(TYPE)));}
+    private static final CompoundTag DESC=descriptor(SEED);
     private static final IntArrayTag COW=new IntArrayTag(new int[]{2,4,6,8}),ITEM=new IntArrayTag(new int[]{2,4,6,9});
     private static final Set<ChunkPos> HALO=new LinkedHashSet<>();
     static{for(int z=0;z<=4;z++)for(int x=0;x<=4;x++)HALO.add(new ChunkPos(x,z));}
@@ -86,11 +87,12 @@ public final class ManagedCampfireRuntimeTest {
     private static byte[] raw(Path root,ChunkPos at)throws Exception{
         try(var file=AnvilRegionFile.openReadOnly(folder(root).resolve("region"),0,0)){return file.read(at).orElseThrow();}
     }
-    private static void setup(Path root,Path assets,Path fixture)throws Exception{
+    private static void setup(Path root,Path assets,Path fixture)throws Exception{setup(root,assets,fixture,SEED);}
+    private static void setup(Path root,Path assets,Path fixture,long seed)throws Exception{
         StockWorldInitializer.createFlat(root,assets,77);
         var rules=new StockGameRules(new CompoundTag(Map.of()),false);rules.set("random_tick_speed",0);rules.set("advance_weather",0);rules.set("mob_griefing",0);rules.set("mob_drops",0);
         WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(root.resolve("data/minecraft/game_rules.dat")),rules.snapshot().pack(),unused->{});
-        try(var save=SavedWorldStart.open(root)){save.createManagedRealm("local",NAME,DESC,assets);}
+        try(var save=SavedWorldStart.open(root)){save.createManagedRealm("local",NAME,descriptor(seed),assets);}
         Files.copy(fixture.resolve("r.0.0.mca"),folder(root).resolve("region/r.0.0.mca"));authoredCircuit(root);
         var fields=new LinkedHashMap<>(PreparedWorldBorder.pack(PreparedWorldBorder.Settings.defaults()).children());
         fields.put("calcite:world_settings",new CompoundTag(Map.of("clocks",clocks().pack(),"spawning",new ByteTag((byte)0),"difficulty",new ByteTag((byte)1))));
@@ -121,11 +123,78 @@ public final class ManagedCampfireRuntimeTest {
         check(kinds.equals(elapsed==0?Set.of():elapsed==1?Set.of("minecraft:cooked_cod","minecraft:cooked_salmon"):Set.of("minecraft:cooked_cod","minecraft:cooked_salmon","minecraft:cooked_beef")),"actual cooked outputs differ");
         var wanted=clocks();for(int i=0;i<elapsed;i++)wanted=wanted.tick(true,true);check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(wanted.clocks()),"actual local clock differs");
     }
+    private static final String NATIVE_OWN_SEED="""
+5|7290623622710776197|0|4630237643302823178,4636745515669672055,4630937201313803844,13808685369889606405,4597462554654089352,4575152548957424017
+5|7290623622710776197|1|4630933634102994644,4636741425118173560,4630866713681876549,13790890036720950357,4595012469957081702,13815034467852445951
+12|-8590490343445807669|0|4630160279909063001,4636764053975858853,4630912022072237790,13804012480614652515,4597875942722129608,13804265562131062141
+12|-8590490343445807669|1|4630887820919251137,4636763434957748990,4630914087603747916,4582080511724855622,4594499368887568648,13811094413100295581
+77|-5650013551197871815|0|4630182584468918433,4636774270807594348,4630907533645479807,4568190907609861242,4598089020254467822,13791992415990602239
+77|-5650013551197871815|1|4630922128494557001,4636772640529558850,4630933622827771467,13814092285752660520,4596862126701369743,13799597768033147315
+""";
+    private static String spillBits(Path root,String name)throws Exception{
+        var rows=entities(root).read(AT).entities();
+        for(var row:rows){
+            var f=row.children();var item=(CompoundTag)f.get("Item");
+            if(!new StringTag(name).equals(item.children().get("id")))continue;
+            var bits=new StringJoiner(",");
+            for(String field:List.of("Pos","Motion"))for(var value:((ListTag)f.get(field)).elements())
+                bits.add(Long.toUnsignedString(Double.doubleToRawLongBits(((DoubleTag)value).value())));
+            check(new ShortTag((short)0).equals(f.get("Age")),"new native spilled body did not originate in this owner turn");
+            return bits.toString();
+        }
+        throw new AssertionError("actual native spill missing: "+name);
+    }
+    private static String nativeSpill(long seed,int index){
+        for(String row:NATIVE_OWN_SEED.strip().split("\n")){
+            var fields=row.split("\\|");if(Long.parseLong(fields[0])!=seed||Integer.parseInt(fields[2])!=index)continue;
+            check(Long.parseLong(fields[1])==StockLevelRandom.dimensionSeed(seed,NAME),"native dimension seed mapping "+seed);
+            return fields[3];
+        }
+        throw new AssertionError("native spill reference missing");
+    }
+    private static void seedQuery(TicketedStockWorld.MultiDimension.ManagedHeadless h,long seed)throws IOException{
+        var wanted=StockPlayerCommands.execute("seed",List.of(),1,true,4,new StockPlayerCommands.World(seed,"easy"),0,TYPE,Optional.empty()).orElseThrow().getFirst();
+        var actual=h.query("seed");
+        check(actual.result().orElseThrow()==(int)seed&&Arrays.equals(actual.packet(),wanted)&&h.seed()==seed,"actual own-seed query");
+    }
+    private static String seedRun(Path root,Path assets,Path fixture,Path journal,long seed)throws Exception{
+        setup(root,assets,fixture,seed);state(root,0);byte[] old=raw(root,AT);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,descriptor(seed),assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);seedQuery(h,seed);h.residentTick();
+            lease.residentWitness(()->{throw new IOException("controlled own-level seed spill cut");});
+        }catch(IOException failure){check(failure.toString().contains("controlled own-level seed")||failure.toString().contains("retained"),failure.toString());}
+        check(Arrays.equals(old,raw(root,AT)),"actual own-level spill terrain changed before recovery");state(root,0);
+        String cod;
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,descriptor(seed),assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            state(root,1);cod=spillBits(root,"minecraft:cooked_cod");var salmon=spillBits(root,"minecraft:cooked_salmon");
+            check(cod.equals(nativeSpill(seed,0))&&salmon.equals(nativeSpill(seed,1)),"physical native spill vectors seed "+seed+" cod "+cod+" salmon "+salmon);
+            check(!cod.equals(nativeSpill(77,0)),"global seed supplied the private level stream");
+            await(world,h);seedQuery(h,seed);h.residentTick();
+        }
+        state(root,2);
+        // Native dynamic world publication initializes the level source on
+        // each cold open. The newly cooked beef is its first draw, while
+        // the prior cod/salmon bodies retain their actual physical motion.
+        check(spillBits(root,"minecraft:cooked_beef").equals(nativeSpill(seed,0)),"native cold level source was not initialized from own seed "+seed);
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root seed/time changed");}
+        return cod;
+    }
+    private static void seeds(Path tmp,Path assets,Path fixture)throws Exception{
+        String first=seedRun(tmp.resolve("seed5"),assets,fixture,tmp.resolve("journal5"),5);
+        String second=seedRun(tmp.resolve("seed12"),assets,fixture,tmp.resolve("journal12"),12);
+        String again=seedRun(tmp.resolve("seed5-again"),assets,fixture,tmp.resolve("journal5-again"),5);
+        check(first.equals(again)&&!first.equals(second),"same realm seed reproducibility/different realm seeds were not distinguished");
+        System.out.println("native dynamic Anvil seed5/12/5, same dimension ID, root77 untouched; 9 physical campfire spill rows (54 raw f64), native /seed packets, own seed on cold realm publication, compound cuts and exact local clock");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         if(args.length==2&&args[0].equals("prepare")){existingFixture(Path.of(args[1]),assets);return;}
         Path tmp=Files.createTempDirectory("adopted-overworld"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("seeds")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");if(args.length!=2)existingFixture(fixture,assets);
+                seeds(tmp,assets,fixture);return;
+            }
             Path fixture=args.length==1?Path.of(args[0]):tmp.resolve("fixture");if(args.length==0)existingFixture(fixture,assets);
             setup(root,assets,fixture);state(root,0);byte[] old=raw(root,AT);
             try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var handle=world.openManaged(lease)){

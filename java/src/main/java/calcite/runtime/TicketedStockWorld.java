@@ -2474,7 +2474,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             String name=lease.generator().dimension();
             if(!save.ownsManagedRuntime(lease)||dimensions.containsKey(name)||!managed.isEmpty()||!emptyPregenRoster())
                 throw new IOException("managed runtime requires private unoccupied dimension");
-            var privateRandom=lease.adoptedOverworld()?new StockLevelRandom(System.nanoTime()):null;
+            // Dynamic native Anvil publish_world seeds the live level
+            // with its generator's seed and exact dimension identifier,
+            // not the global world seed or a wall-clock seed.
+            var privateRandom=lease.adoptedOverworld()?new StockLevelRandom(
+                    StockLevelRandom.dimensionSeed(lease.generator().seed(),name)):null;
             var localRules=lease.adoptedOverworld()?save.stockGameRules():null;
             var spec=new Spec(lease.generator(),lease.ticks(),owner->lease.adoptedOverworld()?new ManagedScheduledBlocks(owner,lease,privateRandom,localRules):headlessHooks(lease,owner),2,2,lease.ordinaryMode()?2:1,8,()->false,time->{});
             TicketedStockWorld child=null;
