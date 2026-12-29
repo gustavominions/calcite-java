@@ -174,6 +174,22 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var pushed=wet?fluid.waterCurrent().push(.014,false,velocity):velocity;
         return new LiveItemEntities.NativeProjectileFluid(wet,fluid.waterEyes(),pushed);
     }
+    /** Fireball.go runs the ordinary inside/rain suffix before baseTick.
+     * This one-column dry-air proof retires the separate source receipt
+     * on fluid, opaque geometry, seam or any unsupported audience. */
+    @Override public java.util.Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){
+        if(!headlessFrameAudienceFree()||nativeRainClimate==null||!(residentFluids instanceof LiveFluidCurrents))
+            return java.util.Optional.empty();
+        var wanted=new Vec3(end.x()-from.x(),end.y()-from.y(),end.z()-from.z());
+        var b=simpleDryCover(from,.3125,.3125,wanted);
+        if(b==null||(b.x0>>4)!=(b.x1>>4)||(b.z0>>4)!=(b.z1>>4)||!heldAirRows(b))return java.util.Optional.empty();
+        // Native clip and inside walk share the same already-held FULL
+        // key in this entire air shell. Rain then asks BIOMES before
+        // the same-key fluid reads made by Projectile.tick_end.
+        var inside=residentReadPlan();inside.load(readBlock(from,0));
+        if(!level.acceptResidentReads(inside))return java.util.Optional.empty();
+        return ordinaryNativeBodyRain(end,.3125F);
+    }
     /** Native rocket_move reads its effect/standing and speed after the
      * entry base event. In the unimpeded one-column shell all these real
      * source FULL reads share that one key (no repeated event scan). */

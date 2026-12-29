@@ -1,5 +1,5 @@
 """Native CAL-3171 alert replacement of an already-running nearest target goal.
-Usage: python stock-nearest-alert-trace.py UPSTREAM CALX WORK
+Usage: python stock-nearest-alert-trace.py UPSTREAM CALX WORK [player-alert]
 The fixture supplies actual present player/prey and clear/blocked sensing
 receipts; this is target-goal continuation, not acquisition or navigation.
 """
@@ -71,6 +71,34 @@ pub fn main(){
     if not mob.targeting_continues(mut g,0,players){mob.target=none;running=false}
    }
    println("{scene}:{tick}:{mob.target ?? 0}:{running}:{g.unseen_ticks}")
+  }
+ }
+}
+'''
+if len(sys.argv)>4 and sys.argv[4]=='player-alert':
+ code=code[:code.index('pub fn main(){')]+'''
+pub fn main(){
+ for scene in 0..3{
+  var mob=Mob{living:Living{body:Body{x:5.5,y:64.0,z:5.5},range:1.0},prey:[]}
+  let invalid=if scene==0{71}else{7}
+  for tick in 1..=invalid+1{
+   let player=Follower{label:String("player"),id:100,x:11.5,y:64.0,z:7.5,
+     creative:scene==1 and tick>=invalid,dead:scene==2 and tick>=invalid}
+   var players=List<Follower>()
+   if tick>=3 and (scene!=0 or tick<invalid){players.push(player)}
+   if tick==3{
+    mob.alerted_to(100,players.copy())
+    // The distinct active native goal would refuse this range.
+    var owned=Mob{living:mob.living,target:mob.target,prey:[]}
+    var g=Targeting{must_see:true}
+    if owned.goals_start_at(4) and owned.targeting_continues(mut g,0,players.copy()){panic("not a distant direct alert")}
+   }
+   // Direct setTarget has no running TargetGoal and thus no
+   // targeting_continues invocation. Read current native target_in;
+   // actual personal range and sensing never acquire this player.
+   mob.visible=tick<4
+   let target=if let p=mob.target_in(players){p.id}else{0}
+   println("{scene}:{tick}:{target}")
   }
  }
 }

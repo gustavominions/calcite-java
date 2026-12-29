@@ -2870,7 +2870,19 @@ final class LiveResidentMobs {
         // Do not extend this to general externally assigned movers.
         if(owner==null||!plainStationaryZombieAttributes(m)||!m.noGravity||m.home!=null||m.impulse!=null||m.fireTicks!=0
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.fallDistance!=0
-                ||m.velocity.x()!=0||m.velocity.y()!=0||m.velocity.z()!=0||!players.isEmpty())return false;
+                ||m.velocity.x()!=0||m.velocity.y()!=0||m.velocity.z()!=0)return false;
+        if(!players.isEmpty()){
+            // Same zero-speed observer, but its actual externally
+            // assigned target is the sole present ordinary player.
+            // Check the existing vision multiplier and two-block
+            // minimum: no eligible personal nearest acquisition may
+            // be skipped by this narrow continuation cut.
+            var player=players.get(m.target);
+            if(players.size()!=1||player==null||!player.inLevel()||!m.externallyAlerted||m.retaliating||m.nearestPlayerGoal
+                    ||!world.residentSearchAccessible(m.column())
+                    ||player.sight().score(false,m.pos,m.pos.y()+m.eyeHeight(),player.position(),m.followRange)!=Double.POSITIVE_INFINITY)
+                return false;
+        }
         var zero=new Vec3(0,0,0);
         if(!owner.simpleCarryResidents(m.box(),zero)||world.simpleDryFloor(m.pos,m.width(),m.height(),zero,m.ground)==null)return false;
         // The ordinary peer-size proof normally rejects any attributes.
@@ -2917,9 +2929,11 @@ final class LiveResidentMobs {
         boolean full=fullTargetTurn(tick,mob.id);
         Player target=players.get(mob.target);
         Mob resident=target==null?residentTarget(mob,mob.target):null;
-        boolean holdExternal=resident!=null&&mob.externallyAlerted&&!mob.retaliating&&stationary
-                &&distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange
-                &&!mob.meleeReach.meets(mob.box(),resident.box())&&mayTarget(mob,mob.target,null);
+        boolean holdExternal=mob.externallyAlerted&&!mob.retaliating&&!mob.nearestPlayerGoal&&stationary
+                &&(resident!=null&&distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange
+                    &&!mob.meleeReach.meets(mob.box(),resident.box())&&mayTarget(mob,mob.target,null)
+                ||target!=null&&distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange
+                    &&!mob.meleeReach.meets(mob.box(),target.box())&&mayTarget(mob,mob.target,target));
         boolean nearest=mob.nearestPlayerGoal&&!mob.retaliating&&!mob.externallyAlerted;
         if(target!=null){
             // Keep the existing immediate player-presence/team gates.
@@ -2927,7 +2941,7 @@ final class LiveResidentMobs {
             // native range and sight continuation is a full selector pass.
             // Hurt-by's 300-tick memory was already reduced to 150.
             if((!mob.retaliating||full)&&!mayTarget(mob,mob.target,target))target=null;
-            else if(nearest?full:!mob.retaliating||full){
+            else if(!holdExternal&&(nearest?full:!mob.retaliating||full)){
                 if(distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
                 else if(canSee(mob,target))mob.unseen=0;
                 else if(++mob.unseen>(mob.retaliating?150:nearest?30:60))target=null;
@@ -2990,7 +3004,7 @@ final class LiveResidentMobs {
             }
         }
         if(holdExternal){
-            // alertOther assigned a valid resident target, with no active
+            // alertOther assigned a valid current target, with no active
             // TargetGoal to cancel it for range. This is not new path
             // admission: the witnessed zero-speed observer cannot translate
             // toward an out-of-reach target by ordinary movement input.

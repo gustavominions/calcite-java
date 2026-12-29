@@ -16,7 +16,9 @@ final class LiveBlazeFireballs {
     private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
     void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
 
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch) {}
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean onFire) {
+        View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch){this(entity,uuid,position,velocity,yaw,pitch,true);}
+    }
     record Shot(long serial,Vec3 position,byte[] sound) {}
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
     private record GoneSource(ResponsibleSource source,long at,Vec3 impactAt,boolean entityContact) {}
@@ -33,6 +35,7 @@ final class LiveBlazeFireballs {
         Vec3 pos,velocity;
         float yaw,pitch;
         boolean leftOwner,inWater,shot,nativeFluidCandidate,privateSplashSeed;
+        boolean nativeRainCandidate,fireShown=true;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
@@ -41,7 +44,7 @@ final class LiveBlazeFireballs {
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
-        View view(){return new View(id,uuid,pos,velocity,yaw,pitch);}
+        View view(){return new View(id,uuid,pos,velocity,yaw,pitch,fireShown);}
         CompoundTag save(){
             var fields=new LinkedHashMap<String,Tag>(original.children());
             fields.put("id",new StringTag("minecraft:small_fireball"));
@@ -109,6 +112,11 @@ final class LiveBlazeFireballs {
         if(body!=null)ResidentBodyRandom.uuid(body);
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power,body);
         ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
+        // The existing private native saved constructor owns the complete
+        // positive Fire=20 row; no player/blaze launch source is added.
+        ball.nativeRainCandidate=ball.nativeFluidCandidate&&!f.containsKey("Owner")
+                &&world.headlessFrameAudienceFree()&&world.stockSlimeRainSupported();
+        if(ball.nativeRainCandidate)ball.fireShown=false; // native load_onto has not yet set the shared fire flag
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
@@ -133,7 +141,7 @@ final class LiveBlazeFireballs {
         finishPendingPhysicalLand();
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
-            var old=ball.velocity;
+            var before=ball.pos;var old=ball.velocity;
             var unit=unit(old);
             double inertia=ball.inWater?.8F:.95F;
             var velocity=new Vec3((old.x()+unit.x()*ball.power)*inertia,
@@ -199,6 +207,16 @@ final class LiveBlazeFireballs {
                 ball.yaw=turn(ball.yaw,yTo);
                 ball.pitch=pitch(turn(ball.pitch,xTo));
             }
+            // Body.in_rain is part of Fireball.go, not baseTick. A small
+            // fireball quietly puts its Fire out (no pitch or cooldown),
+            // then tick_end sets the visual flag before ignite_for(20).
+            // The persisted Fire=20 is intentionally unchanged.
+            if(ball.nativeRainCandidate&&owner.simpleCarryResidents(new calcite.game.Aabb(before.x()-.15625,before.y(),before.z()-.15625,
+                    before.x()+.15625,before.y()+.3125,before.z()+.15625),velocity)){
+                var rain=world.nativeSmallFireballRain(before,end);
+                if(rain.isPresent())ball.fireShown=!rain.orElseThrow();
+                else{ball.nativeRainCandidate=false;ball.fireShown=true;}
+            }else{ball.nativeRainCandidate=false;ball.fireShown=true;}
             firstShot(ball);
             var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,end,ball.velocity,.3125F,.3125F,.3125F*.85F,
                     ball.inWater,ball.age==1,EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;

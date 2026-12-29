@@ -25,8 +25,7 @@ final class LiveBlazeFireballTracker {
                 int type=StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:small_fireball");
                 out.add(PlayEntityPackets.write(new PlayEntityPackets.Spawn(ball.entity(),ball.uuid(),type,
                         vec(p),vec(ball.velocity()),angle(ball.pitch()),angle(ball.yaw()),(byte)0,0)));
-                out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(ball.entity(),List.of(
-                        new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)1))))));
+                if(ball.onFire())out.add(fireFlag(ball.entity(),true));
             }else{
                 if(!old.position().equals(p)||old.yaw()!=ball.yaw()||old.pitch()!=ball.pitch())
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(ball.entity(),
@@ -34,6 +33,7 @@ final class LiveBlazeFireballTracker {
                             new PlayEntityPackets.Angles(ball.yaw(),ball.pitch(),0),false)));
                 if(!old.velocity().equals(ball.velocity()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(ball.entity(),false,vec(ball.velocity()))));
+                if(old.onFire()!=ball.onFire())out.add(fireFlag(ball.entity(),ball.onFire()));
             }
         }
         for(var shot:shots){
@@ -48,6 +48,10 @@ final class LiveBlazeFireballTracker {
         for(var old:known.values())if(!visible.containsKey(old.uuid()))removed.add(old.entity());
         if(!removed.isEmpty())out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
         known.clear();known.putAll(visible);return List.copyOf(out);
+    }
+    private static byte[] fireFlag(int entity,boolean burning)throws IOException{
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(
+                new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny((byte)(burning?1:0))))));
     }
     private static PackedVelocity.Vec vec(Vec3 p){return new PackedVelocity.Vec(p.x(),p.y(),p.z());}
     private static byte angle(float n){return (byte)Math.floor(n*256/360);}

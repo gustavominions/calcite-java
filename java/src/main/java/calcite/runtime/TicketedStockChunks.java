@@ -716,7 +716,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     var late=reused!=null?reused.late:cohort.lateDecorations();
                     if(farm&&full.entities().isEmpty()){
                         var planned=StockGenerationFarm.plan(((StockWorldGeneration)generate).seed(),generationFarmSettings,
-                                position,columns.get(position).terrain().column());
+                                position,columns);
                         if(planned.isPresent()&&!planned.orElseThrow().isEmpty())
                             return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),
                                     new GeneratedPending(full,planned.orElseThrow(),late)));
