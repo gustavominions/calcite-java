@@ -113,13 +113,19 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     /** Private dry scheduled circuit power swings reuse the actual old-state
      * trapdoor candidate and new-state fence-gate dispatcher. */
     void bindManagedPoweredReceivers(LiveBlockPublications out,String dimension,
-                                     java.util.function.BiConsumer<BlockPos,Boolean> gate,LiveBlockUpdates.PoweredSwingVibrations trapdoor){
+                                     java.util.function.BiConsumer<BlockPos,Boolean> gate,LiveBlockUpdates.PoweredSwingVibrations oldState){
         vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
         blocks.fenceGateVibrations((pos,opened)->{gate.accept(pos,opened);vibrations.fenceGatePowered(pos,opened);});
         blocks.trapdoorVibrations((pos,before,opened)->{
-            trapdoor.prepare(pos,before,opened);
+            oldState.prepare(pos,before,opened);
             if(vibrations.poweredTrapdoorCandidate(pos,before,opened)!=null)
                 throw new IllegalStateException("private powered receiver acquired an unadmitted listener");
+            return null;
+        });
+        blocks.doorVibrations((pos,before,opened)->{
+            oldState.prepare(pos,before,opened);
+            if(vibrations.poweredDoorCandidate(pos,before,opened)!=null)
+                throw new IllegalStateException("private powered door acquired an unadmitted listener");
             return null;
         });
     }

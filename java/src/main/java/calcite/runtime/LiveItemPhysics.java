@@ -105,14 +105,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * before the splash dispatcher asks the surrounding FULL chunks. */
     @Override public LiveItemEntities.NativeProjectileFluid nativeProjectileFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,
             boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random){
-        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,false,true);
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,false,true,false,0);
     }
     @Override public LiveItemEntities.NativeProjectileFluid nativeNoAiBreathingFluid(java.util.UUID source,Vec3 at,Vec3 velocity,
-            float width,float height,float eyes,boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean mayDrown){
-        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,true,mayDrown);
+            float width,float height,float eyes,boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,true,mayDrown,grounded,fall);
     }
     private LiveItemEntities.NativeProjectileFluid ordinaryStockFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
-            boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean living,boolean mayDrown){
+            boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean living,boolean mayDrown,boolean grounded,double fall){
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
         var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
@@ -120,7 +120,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
         if(!reads.valid||fluid.lavaDepth()>0)return null;
         if(living){
-            if(fluid.waterEyes()&&!mayDrown)return null;
+            if(fluid.waterEyes()&&!mayDrown||!Double.isFinite(fall)||fall<0||grounded&&fluid.waterDepth()<=0&&fall>0)return null;
             var shell=LiveItemEntities.dryCarryShell(body);
             if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
                     ||shell.minY()<minY||shell.maxY()>=maxY)return null;
@@ -132,6 +132,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
                         if(!shallowWaterCell(terrain.state(new BlockPos(x,y,z)).orElse(-1),y,at.y()))return null;
                 }
+                if(grounded){
+                    // Saved OnGround is not support authority. NoAI still
+                    // performs stepOn/checkFall; certify a neutral whole
+                    // support layer directly beneath the true foot box.
+                    if(at.y()!=Math.floor(at.y())||at.y()<=minY)return null;
+                    int y=floor(at.y())-1;
+                    for(int z=floor(body.minZ()+.001);z<=floor(body.maxZ()-.001);z++)
+                        for(int x=floor(body.minX()+.001);x<=floor(body.maxX()-.001);x++)
+                            if(!inertEscapeCube(terrain.state(new BlockPos(x,y,z)).orElse(-1)))return null;
+                }
             }
         }
         boolean wet=fluid.waterDepth()>0,splash=wet&&!wasWet&&!first;
@@ -142,7 +152,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Living.in_wall and Living.breathe's eye block, followed by
         // the stationary inside walk, read the already checked same key;
         // these are after the splash, unlike free projectile baseTick.
-        if(living)plan.load(new BlockPos(floor(at.x()),floor(at.y()+(double)eyes),floor(at.z())));
+        if(living){
+            plan.load(new BlockPos(floor(at.x()),floor(at.y()+(double)eyes),floor(at.z())));
+            if(grounded)plan.load(StockLanding.onBlock(level,at,null));
+        }
         if(!level.acceptResidentReads(plan))return null;
         if(splash){
             // Body.splash_draws_by: the pitch and client-local splash/bubble

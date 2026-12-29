@@ -26,7 +26,7 @@ final class NativeStockBlockText {
 
     private static IllegalArgumentException unsupported(String message){return new IllegalArgumentException("stock block text: "+message);}
     private static float number(List<?> n,int i){return ((Number)n.get(i)).floatValue();}
-    private static String literal(float f){
+    static String literal(float f){
         if(!Float.isFinite(f))throw unsupported("non-finite literal");
         int bits=Float.floatToRawIntBits(f),e=bits>>>23&255,m=(bits&0x7fffff)<<1;
         String sign=bits<0?"-":"",mantissa=String.format(Locale.ROOT,"%06x",m);

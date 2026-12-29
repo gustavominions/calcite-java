@@ -128,9 +128,23 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     static FreshStockDecoration zeroStructureRetrogen(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             StockWorldGeneration.Structures assets,Collection<ChunkNbtDocument> documents)throws IOException{
+        var proof=proveZeroStructureRetrogen(center,name,seed,level,source,surfaces,carvers,assets,documents,false);
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,null,documents,List.of(center),null,Map.of(),false,proof);
+    }
+
+    // Terminal saved sources matter only for a direct already-decorated
+    // light read. Active terrain keeps its original complete FULL proof.
+    static FreshWorldTerrain.StructureProof proveZeroStructureRetrogen(ChunkPos center,String name,long seed,
+            NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
+            StockWorldGeneration.Structures assets,Collection<ChunkNbtDocument> documents,boolean lightOnly)throws IOException{
         var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
         for(var doc:documents)if(byPosition.putIfAbsent(doc.position(),doc)!=null)
             throw new UnsupportedOperationException("duplicate structure proof source");
+        var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,true);
+        if(lightOnly&&(byPosition.get(center)==null||!LegacyProtoCompletion.retainedLegacyLightingCenter(
+                byPosition.get(center),bounds,LegacyProtoCompletion.initialStockSpawnEmpty(seed,center))))
+            throw new UnsupportedOperationException("zero-structure light proof requires an already decorated center");
         int limit=30_000_000>>4;
         if(center.x()<-limit+8||center.x()>=limit-8||center.z()<-limit+8||center.z()>=limit-8)
             throw new UnsupportedOperationException("structure proof crosses world boundary");
@@ -141,7 +155,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     .equals(doc.tag().children().get("DataVersion"))
                     ||!(doc.tag().children().get("structures") instanceof CompoundTag tags)||!LegacyProtoCompletion.emptyStructures(tags)
                     ||(pos.equals(center)?!LegacyProtoCompletion.zeroStructureRetrogenSource(doc,level.minY(),level.height()/16)
-                        :!SavedTerrainColumns.full(doc)))
+                        :!SavedTerrainColumns.full(doc)&&(!lightOnly||!LegacyProtoCompletion.structuredFields(tags)
+                            ||!LegacyProtoCompletion.retainedLightingDependency(doc,bounds))))
                 throw new UnsupportedOperationException("structure proof needs an empty physical 17x17 slot at "+pos);
             explicitEmptyWindow&=LegacyProtoCompletion.structuredFields(tags);
         }
@@ -161,8 +176,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             proof=actual.emptyRetainedRetrogenProof(center).orElseThrow(()->
                     new UnsupportedOperationException("retrogen has nonzero fresh structure influence: native below-zero start requires placement"));
         }
-        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
-                null,null,documents,List.of(center),null,Map.of(),false,proof);
+        return proof;
     }
 
     static FreshStockDecoration positiveGapRetrogen(ChunkPos center,String name,long seed,NoiseTerrain.Level level,

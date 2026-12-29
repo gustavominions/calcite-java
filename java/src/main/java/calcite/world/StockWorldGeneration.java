@@ -296,6 +296,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")
                 ||!sky||!structures||structureAssets==null||!noise.equals("minecraft:overworld"))
             throw new UnsupportedOperationException("zero-structure retrogen requires matching stock structure owner");
+        // A structure-enabled saved center that has already completed
+        // decoration can use the same real retained light dependency owner.
+        // Bind it to the actual generator's independently proved zero
+        // starts/references and all 289 physical source slots before use.
+        var direct=retainedLegacyLighting(pos,neighbors);
+        if(direct!=null){
+            FreshStockDecoration.proveZeroStructureRetrogen(pos,noise,seed,level,source,surfaces,carvers,
+                    structureAssets,neighbors,true);
+            return direct;
+        }
         return FreshStockDecoration.zeroStructureRetrogen(pos,noise,seed,level,source,surfaces,carvers,facts,structureAssets,neighbors);
     }
 

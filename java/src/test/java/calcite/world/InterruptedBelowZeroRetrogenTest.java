@@ -1566,6 +1566,110 @@ public final class InterruptedBelowZeroRetrogenTest {
         assert Arrays.equals(early.bytes(),read(folder,CENTER))&&Arrays.equals(active.bytes(),read(folder,marked));
     }
 
+    /** The saved start/ref proof is independent of the terrain light read.
+     * This also exercises the actual level-34 receipt carried into FULL. */
+    private static void zeroStructureTerminalLighting(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        var archive=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_VANILLA_BUNDLE")));
+        var assets=new StockWorldGeneration.Structures(
+                StructureAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_STRUCTURE_ASSETS"))),archive),
+                JigsawPools.openStock(archive),StockStructureTemplates.open(archive));
+        var biome=new CompoundTag(Map.of("type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:the_void")));
+        var emptyStructures=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),"References",new CompoundTag(Map.of())));
+        var center=new ChunkPos(20,20);long seed=0;
+        while(!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center))seed++;
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var lit=new ChunkPos(21,20);var decorated=new ChunkPos(19,20);
+        var outer=new ChunkPos(28,20);var outerDecorated=new ChunkPos(28,22);
+        var prior=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+        for(int z=12;z<=28;z++)for(int x=12;x<=28;x++){
+            var at=new ChunkPos(x,z);if(at.equals(center))continue;
+            var body=at.equals(lit)?terminalBody(at,"light",true):
+                    at.equals(decorated)?decoratedLightingBody(at,"reached",true):
+                    at.equals(outer)?terminalBody(at,"spawn",false):
+                    at.equals(outerDecorated)?decoratedLightingBody(at,"ordinary",true):
+                    terminalBody(at,"full",false);
+            body=with(body,"structures",emptyStructures);
+            assert LegacyProtoCompletion.retainedLightingDependency(body,BOUNDS):at;
+            prior.put(at,body);write(folder,body);
+        }
+        assert prior.size()==288;
+        for(var mode:List.of("marked","reached")){
+            var own=with(decoratedLightingBody(center,mode,true),"structures",emptyStructures);
+            assert LegacyProtoCompletion.retainedLegacyLightingCenter(own,BOUNDS,true);
+            structuredSettings(root,seed,false,biome);write(folder,own);
+            FreshStockLighting.Full reference;
+            try(var owner=SavedWorldStart.open(root)){
+                var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+                var r=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(center,new AtomicBoolean(true),g,null);
+                while(r.cohort().advance()){}
+                reference=r.finish().save(r.cohort().take().orElseThrow()).orElseThrow();
+            }
+            structuredSettings(root,seed,true,biome);write(folder,own);
+            try(var owner=SavedWorldStart.open(root)){
+                var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+                var r=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(center,new AtomicBoolean(true),g,null);
+                int steps=0;
+                while(r.cohort().advance()){steps++;assert r.cohort().nextDecoration()==null;}
+                assert steps==9:steps;
+                var cols=r.cohort().take().orElseThrow();
+                assert cols.get(lit).terrain().noiseBiomes().isEmpty()&&cols.get(decorated).ticks().blocks().isEmpty();
+                // Even an outer start-only mutation invalidates the complete
+                // physical proof before the real owner publishes FULL.
+                var changed=with(prior.get(outer),"fixture:newer",new IntTag(3243));write(folder,changed);
+                try{r.finish().save(cols);throw new AssertionError("stale zero-structure proof published");}
+                catch(IOException refused){assert refused.getMessage().contains("neighborhood changed");}
+                assert Arrays.equals(own.bytes(),read(folder,center))&&Arrays.equals(changed.bytes(),read(folder,outer));
+                write(folder,prior.get(outer));
+            }
+            // Actual level34 held proof -> level33 FULL; no duplicate
+            // generation, no outer/inner terminal dependency write.
+            directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,own,reference,false,assets);
+            try(var owner=SavedWorldStart.open(root)){
+                var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+                var cold=disk.load(center).orElseThrow();
+                assert Arrays.equals(reference.document().bytes(),cold.document().bytes())
+                        &&Arrays.equals(reference.packet().encode(),cold.packet().encode());
+            }
+            for(var row:prior.entrySet())assert Arrays.equals(row.getValue().bytes(),read(folder,row.getKey())):row.getKey();
+            System.out.println("zero structure "+mode+": 289 physical slots, 9 direct light inputs, one held FULL cut, 288 unchanged, "+
+                    reference.document().bytes().length+"/"+reference.packet().encode().length+" exact native-owner FULL/packet bytes");
+        }
+        var own=with(decoratedLightingBody(center,"marked",true),"structures",emptyStructures);write(folder,own);
+        // An empty saved origin is not enough when the physical reference
+        // window contains even one nonempty structured terminal.
+        var outerBad=with(prior.get(outer),"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),
+                "References",new CompoundTag(Map.of("minecraft:shipwreck",new LongArrayTag(new long[]{outer.pack()}))))));
+        write(folder,outerBad);
+        try(var owner=SavedWorldStart.open(root)){
+            var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(center,new AtomicBoolean(true),g,null);throw new AssertionError("nonempty reference admitted");}
+            catch(UnsupportedOperationException refused){assert refused.getMessage().contains("17x17 slot");}
+            assert Arrays.equals(own.bytes(),read(folder,center))&&Arrays.equals(outerBad.bytes(),read(folder,outer));
+        }
+        write(folder,prior.get(outer));var active=retrogenAt(center,"noise_biomes","light");write(folder,active);
+        try(var owner=SavedWorldStart.open(root)){
+            var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(center,new AtomicBoolean(true),g,null);throw new AssertionError("active terrain admitted terminal halo");}
+            catch(UnsupportedOperationException refused){assert refused.getMessage().contains("17x17 slot");}
+            assert Arrays.equals(active.bytes(),read(folder,center));
+        }
+        // The marked early center still owns its actual original mob draw.
+        while(LegacyProtoCompletion.initialStockSpawnEmpty(seed,center))seed++;
+        structuredSettings(root,seed,true,biome);write(folder,own);
+        try(var owner=SavedWorldStart.open(root)){
+            var g=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var disk=owner.openStockChunkStorage(DIM,g.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(center,new AtomicBoolean(true),g,null);throw new AssertionError("positive original mob admitted");}
+            catch(IOException|UnsupportedOperationException refused){}
+            assert Arrays.equals(own.bytes(),read(folder,center));
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -1580,6 +1684,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("lost_terrain")){lostTerrainFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("legacy_border")){legacyPastSpawnBorder(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("zero_structures")){zeroStructureRetrogenFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("zero_terminal_lighting")){zeroStructureTerminalLighting(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terminal_lighting")){terminalLightingFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("mixed_lighting")){mixedLightingFamily(root,surfaces,carvers,facts);return;}
             settings(root,false);

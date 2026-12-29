@@ -279,7 +279,7 @@ public final class LiveItemEntities {
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
         default NativeProjectileFluid nativeNoAiBreathingFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
-                boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown){return null;}
+                boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){return null;}
         /** Immobile/dead body: source-water current before native snap; no
          * FloatGoal, oxygen or living inside-effect owner is introduced. */
         default NativeLivingWater nativeCorpseWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,

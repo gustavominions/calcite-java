@@ -1,0 +1,77 @@
+/// Native local bundle+source asset snapshot, no plugin code is loaded.
+module local_bundle_assets_merge_fixture
+
+import plugin.bundle.{Artifact, Kind, read_bundle}
+import plugin.resource_assets.{snapshot, merge, Assets}
+import std.env.{args}
+import std.fs.{make_dir_all, write}
+import std.path.{join}
+import std.zip.{Writer}
+
+fn file(root: String, name: str, value: str) {
+    let parts = name.split("/")
+    var at = root.copy()
+    for (i, part) in parts.enumerate() {
+        at = join(at, part)
+        if i+1 < parts.len() { make_dir_all(at.copy())! }
+    }
+    write(at, value.to_bytes())!
+}
+
+fn manifest(id: str) -> String {
+    return "id = \"{id}\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n\n[directory]\ndescription_file = \"assets/demo/page/about.md\"\ntranslations_file = \"assets/demo/page/texts.json\"\n"
+}
+
+fn make_bundle(root: String, id: str, files: List<(String, String)>) -> Artifact {
+    var zip = Writer.new()
+    zip.add(String("plugin.toml"), manifest(id).to_bytes(), level: 0)
+    for (name, bytes) in files { zip.add(name.copy(), bytes.to_bytes(), level: 0) }
+    let path = join(root.copy(), "{id}.calcite")
+    write(path.copy(), zip.finish())!
+    return read_bundle(path)!
+}
+
+fn made(root: String, name: str, inputs: List<(String, Assets)>) {
+    var notes = List<(String, String, String)>()
+    let pack = merge(inputs, mut notes)!!
+    assert(pack.has_item_model("two", "demo:front"), "actual final model owner")
+    for (asset, winner, previous) in notes { println("{name}\t{asset}\t{winner}\t{previous}") }
+    write(join(root.copy(), "{name}.zip"), pack.bytes.value.copy())!
+    println("{name}\tzip\t{pack.hash}")
+}
+pub fn main(){
+    let root=args()[0].copy()
+    make_dir_all(root.copy())!
+    let source=join(root.copy(),"source")
+    make_dir_all(source.copy())!
+    let text=manifest("source")
+    write(join(source.copy(),"plugin.toml"),text.to_bytes())!
+    file(source.copy(),"assets/demo/items/front.json","source model")
+    file(source.copy(),"assets/demo/lang/en_us.json","source lang")
+    file(source.copy(),"assets/demo/textures/source.bin","source texture")
+    file(source.copy(),"assets/demo/page/about.md","not served")
+    let from_source=snapshot(Artifact {kind:Kind.Source,path:source,manifest:some(text)})!!
+    let one=make_bundle(root.copy(),"one",[
+        (String("assets/demo/lang/en_us.json"),String("one lang")),
+        (String("assets/demo/items/front.json"),String("one model")),
+        (String("assets/demo/textures/a.bin"),String("one texture")),
+        (String("assets/demo/page/about.md"),String("not served")),
+        (String("assets/demo/page/texts.json"),String("not served")),
+        (String("assets/about.md"),String("root ignored")),
+    ])
+    let two=make_bundle(root.copy(),"two",[
+        (String("assets/demo/items/front.json"),String("two model")),
+        (String("assets/demo/lang/en_us.json"),String("two lang")),
+        (String("assets/demo/textures/z.bin"),String("two texture")),
+    ])
+    let empty=make_bundle(root.copy(),"empty",[
+        (String("assets/demo/page/about.md"),String("not served")),
+        (String("assets/demo/page/texts.json"),String("not served")),
+        (String("assets/about.md"),String("not served")),
+    ])
+    assert(snapshot(empty)! == none, "page-only bundle offers nothing")
+    let first=snapshot(one)!!
+    let second=snapshot(two)!!
+    made(root.copy(),"bundles",[(String("one"),first.copy()),(String("two"),second.copy())])
+    made(root.copy(),"mixed",[(String("source"),from_source),(String("one"),first),(String("two"),second)])
+}

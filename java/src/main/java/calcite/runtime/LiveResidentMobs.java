@@ -948,18 +948,18 @@ final class LiveResidentMobs {
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
     private static boolean canonicalSavedBreathing(Mob mob){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep"))
-                ||!mob.noAi()||!mob.noGravity||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked()
-                ||mob.ground||mob.health<=2||mob.health>mob.type.health()||!knownCarryPeer(mob))return false;
+                ||!mob.noAi()||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked()
+                ||mob.health<=2||mob.health>mob.type.health()||!knownCarryPeer(mob))return false;
         var f=mob.original.children();
         if(!SAVED_AMBIENT_FIELDS.containsAll(f.keySet())||!(f.get("Air") instanceof ShortTag air)||air.value()<-19||air.value()>300
                 ||!(f.get("Health") instanceof FloatTag)||LiveItemEntities.strictSavedVector(f.get("Pos"))==null
                 ||LiveItemEntities.strictSavedVector(f.get("Motion"))==null||!LiveItemEntities.boundedDryCarry(mob.velocity)
                 ||!(f.get("Rotation") instanceof ListTag r)||r.elementType()!=5||r.elements().size()!=2
-                ||!new ByteTag((byte)1).equals(f.get("NoAI"))||!new ByteTag((byte)1).equals(f.get("NoGravity"))
+                ||!new ByteTag((byte)1).equals(f.get("NoAI"))||!savedAmbientBoolean(f.get("NoGravity"))
                 ||!new ByteTag((byte)1).equals(f.get("PersistenceRequired")))return false;
         for(String key:List.of("Age","ForcedAge","InLove","current_impulse_context_reset_grace_time","PortalCooldown"))
             if(!savedAmbientDefault(f.get(key),new IntTag(0)))return false;
-        for(String key:List.of("AgeLocked","OnGround"))if(!savedAmbientDefault(f.get(key),new ByteTag((byte)0)))return false;
+        if(!savedAmbientDefault(f.get("AgeLocked"),new ByteTag((byte)0))||!savedAmbientBoolean(f.get("OnGround")))return false;
         for(String key:List.of("DeathTime","Fire"))if(!savedAmbientDefault(f.get(key),new ShortTag((short)0)))return false;
         if(f.containsKey("HurtTime")&&(!(f.get("HurtTime") instanceof ShortTag h)||h.value()<0||h.value()>10))return false;
         if(!savedAmbientBoolean(f.get("Silent"))||!savedAmbientBoolean(f.get("Invulnerable")))return false;
@@ -1388,7 +1388,7 @@ final class LiveResidentMobs {
                 boolean lid=m.pendingLidMove;
                 if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
                 if(inside==null&&m.breathingTurn&&m.breathingWet)
-                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
+                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
                 if(inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
@@ -1840,7 +1840,7 @@ final class LiveResidentMobs {
                 ||!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still)){m.retireBreathing();return;}
         boolean mayDrown=m.air>-19||m.health>2||m.invulnerable;
         var fluid=world.nativeNoAiBreathingFluid(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
-                m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown);
+                m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown,m.ground,m.fallDistance);
         if(fluid==null){m.retireBreathing();return;}
         m.breathingTurn=true;m.breathingWet=fluid.wet();m.velocity=fluid.velocity();m.airObserved=true;
         if(fluid.waterEyes()){

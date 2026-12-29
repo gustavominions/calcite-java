@@ -7,3 +7,18 @@ The Java receipt is limited to a fully held and matching same-column intact pair
 Run `calcite.runtime.StockPoweredDoorTest` with assertions enabled. Actual ordinary redstone edits drive all 22 stock door types against both halves, including iron, waxed copper, and both initially manual-open and initially closed states. The witness verifies 92 ordered flag/state half publications, 38 complete registered broadcast bodies and level pitch draws (including silent rising and falling power edges), both-half signal OR with the original source removed while the opposite source still powers, refusal of inconsistent pairs, and same-door-kind source immunity. A forced physical save refusal proves both halves are in the same replacement image yet neither is changed on disk and no feedback is emitted until retry. Anvil reopen validates saved half properties before a second full pass. Reuses the 22-row native door holder fixture from the ordinary manual slice.
 
 Placement, support-loss/orphan removal and loot, wind-charge and copper-pair transformations, custom doors and arbitrary game-event listeners remain outside this paired state/sound scope. Official-client acceptance is not claimed.
+
+### exclusive adopted overworld
+
+The saved private circuit uses the same powered-door owner when both halves
+are present, equal apart from `half`, and stand on proved stone. Both halves
+and the source-less event radius must already be held. The notified half and
+its counterpart are one terrain change, published in that order with flags 2.
+Only the notifying half may sound or post; a power change without an open
+change is silent. A malformed pair refuses the turn before the clock advances.
+This adds no hand interaction, guest authority, or listener ownership.
+
+`calcite.world.ManagedButtonRuntimeTest doors` exercises a saved stone
+button, target, and observer pulses against five door pairs. It cuts the
+journal after turn four, checks both halves and the queued follow-up after
+reopening, then checks the closed pairs at turn eight.

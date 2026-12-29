@@ -142,6 +142,15 @@ public final class NoiseTerrain {
         return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
     }
     NativeNoiseLayers.Inventory nativeNoiseLayers(){return density.nativeNoiseLayers(settings.localAquifer);}
+    String nativeCornerText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Bound bound){
+        cut.verify(this,cx,cz,level);
+        return density.nativeCornerText(cut.corners(),bound);
+    }
+    List<String> nativeAquiferNoiseText(NativeNoiseLayers.Bound bound){
+        if(!settings.localAquifer)throw new IllegalArgumentException("no stock layered aquifer");
+        return density.nativeAquiferNoiseText(bound);
+    }
+
     String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){
         cut.verify(this,cx,cz,level);
         var facts=ChunkProperties.vanilla26_4_1();

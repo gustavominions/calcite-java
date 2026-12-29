@@ -178,6 +178,8 @@ public final class TerrainNoise {
     public Range normalParametersRange() { return parametersRange; }
 
     /** Native Noise.export_flat_pt (simplex carries only x/y offsets). */
+    int nativeLayerCount(){return mode==Mode.STACK?layers.size():1;}
+
     List<NativeNoiseLayers.Layer> nativeLayers() {
         if(mode==Mode.STACK)return layers.stream().map(l->l.lattice.nativeLayer(l.frequency,l.amplitude,l.fudge,false)).toList();
         return List.of(direct.nativeLayer(1.0,1f,fudge,mode==Mode.SIMPLEX));

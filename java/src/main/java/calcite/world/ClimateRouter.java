@@ -572,6 +572,24 @@ public final class ClimateRouter {
 
     /** Offline native layer/axis binding of the actual compiled stock
      * sampler instances, not a new graph or a new source of terrain. */
+    String nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Bound bound) {
+        if(bulkFinal==null||grid.grids().size()!=1||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
+            throw new IllegalArgumentException("not a stock single-grid corner compiler root");
+        return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),endNoise);
+    }
+    List<String> nativeAquiferNoiseText(NativeNoiseLayers.Bound bound) {
+        if(fields.length<14)throw new IllegalArgumentException("stock root has no layered aquifer");
+        var out=new ArrayList<String>();
+        String[] names={"wall","flooded","spread","lavas"};
+        for(int i=0;i<names.length;i++){
+            var raw=list(data.nodes.get(fields[8+i]));
+            if(!raw.getFirst().equals("n0"))throw new IllegalArgumentException("not a stock aquifer noise function");
+            var n=noises[integer(raw.get(1))];
+            out.add(NativeStockCornerText.directNoiseFunction(names[i],bound.layerStart(n),n.nativeLayerCount(),decimal(raw,2),decimal(raw,3)));
+        }
+        return List.copyOf(out);
+    }
+
     String nativeBlockText(NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill,boolean fluidFlows,boolean lavaFlows) {
         if(bulkFinal==null||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
             throw new IllegalArgumentException("stock root/grid text differs");

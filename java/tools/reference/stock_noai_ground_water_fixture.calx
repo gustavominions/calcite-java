@@ -1,0 +1,83 @@
+module test.stock_noai_ground_water_probe
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{Living,LivingFacts}
+import world.entity_data.{cow_data,mooshroom_data,pig_data,sheep_data,mob_data}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Wet {
+    stone: u32
+    water: u32
+    current: bool
+    wet: bool
+}
+impl CollisionBlocks for Wet {
+    fn collision_state(self,x: i32,y:i32,z:i32) -> u32? {
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if y < 64 {
+            if self.current and x == 9 and z == 8 and y == 63 {return some(self.water)}
+            return some(self.stone)
+        }
+        if self.wet and y <= 66 {
+            if self.current and x == 9 and z == 8 and y == 64 {return some(0)}
+            return some(self.water)
+        }
+        return some(0)
+    }
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    for (kind_name,width,height,eyes) in [("cow",0.9f32,1.4f32,1.3f32),("pig",0.9f32,0.9f32,0.9f32*0.85f32),("sheep",0.9f32,1.3f32,1.235f32),("mooshroom",0.9f32,1.4f32,1.3f32)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        for current in [false,true] {for no_gravity in [false,true] {for grounded in [false,true] {
+            let data=if kind_name=="cow" {cow_data(0,0)} else if kind_name=="pig" {pig_data(0,0)} else if kind_name=="sheep" {sheep_data()} else if kind_name=="mooshroom" {mooshroom_data()} else {mob_data()}
+            var l=Living.made(lf,kind,1,2811729812990449635i64,8.5,if grounded {64.0} else {64.3},8.5,width,height,eyes,data.copy())
+            l.set_air(50)
+            l.body.on_ground=grounded
+            l.body.vx=0.012;l.body.vy=-0.022;l.body.vz=0.006
+            l.body.fall=4.25;l.body.no_gravity=no_gravity
+            var sounds=List<EntitySound>()
+            for tick in 1..5 {
+                if tick == 3 {
+                    let cold=Living.made(lf,kind,1,2811729812990449635i64,8.5,l.body.y,8.5,width,height,eyes,data.copy())
+                    l.body.random=cold.body.random
+                    l.body.first_tick=true
+                }
+                let w=Wet{stone:block(f,"minecraft:stone"),water:block(f,"minecraft:water"),current:current,wet:tick<=2}
+                let old=l.body.y
+                _=l.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                if l.body.in_water != (tick<=2) or l.body.in_lava() {panic("unexpected wet {kind_name}")}
+                _=l.breathe(f,t,w,lf,false,true,sounds.len())
+                // Native Mob.base_tick_end ambient draw, threshold < first four.
+                if l.body.random.next_int_below(1000)<(tick-1)%2 {panic("unexpected ambient selection")}
+                _=l.ai_start_as(true,true)
+                l.ai_rest(lf,f,m,t,w,false,false,mut sounds)
+                _=l.step_on_block_fast(lf,f,t,w)
+                let dy=l.body.y-old; l.check_fall_dy(lf,f,m,t,w,dy,mut sounds)
+                l.body.first_tick=false
+                println("{kind_name} {current} {no_gravity} {grounded} {tick} {bits(l.body.x)} {bits(l.body.y)} {bits(l.body.z)} {bits(l.body.vx)} {bits(l.body.vy)} {bits(l.body.vz)} {bits(l.body.fall)} {l.body.on_ground} {l.body.random.raw_seed()} {sounds.len()} {l.air()}")
+            }
+        }}}
+    }
+}

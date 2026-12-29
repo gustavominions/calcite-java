@@ -15,27 +15,34 @@ import java.util.zip.CRC32;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Builds a resource pack from explicitly selected, ordered staging trees or
- * local simple-manifest source trees. Only fixed assets/ and plugin.toml are
- * considered. No executable or plugin code is loaded. This is not a plugin loader. */
+/** Builds a resource pack from explicitly selected, ordered staging trees,
+ * local typed-manifest source trees or pinned local bundle asset snapshots.
+ * No executable or plugin code is loaded. This is not a plugin loader. */
 public final class LocalMergedResourcePack {
     private LocalMergedResourcePack(){}
     private static final int MAX_FILES=16384,MAX_INPUTS=64,MAX_OBSERVATIONS=65536;
     private static final long MAX_BYTES=ResourcePackDownloads.MAX_PACK_BYTES;
     private static final byte[] META="{\"pack\":{\"description\":\"Plugin assets\",\"min_format\":[104,0],\"max_format\":[104,0]}}".getBytes(US_ASCII);
 
-    public record Input(String id,Path root,boolean sourceManifest){
-        public Input(String id,Path root){this(id,root,false);}
+    public record Input(String id,Path root,boolean sourceManifest,String bundleSha256){
+        public Input(String id,Path root){this(id,root,false,null);}
+        public Input(String id,Path root,boolean sourceManifest){this(id,root,sourceManifest,null);}
+        public static Input bundle(String id,Path archive,String pin){return new Input(id,archive,false,Objects.requireNonNull(pin));}
         public Input{
             if(id==null||!id.matches("[a-z][a-z0-9_-]{0,63}"))throw new IllegalArgumentException("invalid selected asset owner");
             root=Objects.requireNonNull(root).toAbsolutePath().normalize();
+            if(bundleSha256!=null&&(sourceManifest||!bundleSha256.matches("[a-f0-9]{64}")))
+                throw new IllegalArgumentException("expected explicit lowercase SHA-256 bundle pin");
         }
     }
     public record Conflict(String name,String winner,String previous){}
     public record Built(LocalResourcePackBuilder.Built archive,List<Conflict> conflicts,Map<String,String> modelOwners){
         public Built{conflicts=List.copyOf(conflicts);modelOwners=Map.copyOf(modelOwners);}
     }
-    private record Source(String owner,String name,Path file,BasicFileAttributes pin){}
+    private record Source(String owner,String name,Path file,BasicFileAttributes pin,long offset,long size,long crc){
+        Source(String owner,String name,Path file,BasicFileAttributes pin){this(owner,name,file,pin,0,pin.size(),-1);}
+        boolean spooled(){return crc>=0;}
+    }
     private record ManifestPin(String sha256,Set<String> excluded){}
     private record Capture(Input input,List<Source> files,ManifestPin manifest){}
 
@@ -121,17 +128,27 @@ public final class LocalMergedResourcePack {
         Path target=Objects.requireNonNull(destination).toAbsolutePath().normalize(),parent=target.getParent();
         if(parent==null||!target.getFileName().toString().endsWith(".zip"))throw new IOException("expected new local ZIP");
         parents(parent);if(!Files.notExists(target,NOFOLLOW_LINKS))throw new IOException("pack output already exists");
+        try(var spools=new LocalBundleAssetSnapshot.Spools()){
         var ids=new HashSet<String>();var roots=new HashSet<Path>();var captures=new ArrayList<Capture>();
         var chosen=new TreeMap<String,Source>();var conflicts=new ArrayList<Conflict>();long raw=0;int observed=0;
         for(Input input:inputs){
             if(!ids.add(input.id)||!roots.add(input.root))throw new IOException("duplicate selected asset owner/root");
             if(target.startsWith(input.root))throw new IOException("pack output must stay outside selected asset trees");
-            var captured=capture(input);captures.add(captured);observed+=captured.files.size();
+            List<Source> selected;
+            if(input.bundleSha256!=null){
+                var snapshot=LocalBundleAssetSnapshot.capture(input.root,input.bundleSha256,input.id,spools);
+                var assets=new ArrayList<Source>(snapshot.assets().size());
+                for(var asset:snapshot.assets())assets.add(new Source(input.id,asset.name(),snapshot.spool(),snapshot.pin(),asset.offset(),asset.size(),asset.crc()));
+                selected=List.copyOf(assets);
+            }else{
+                var captured=capture(input);captures.add(captured);selected=captured.files;
+            }
+            observed+=selected.size();
             if(observed>MAX_OBSERVATIONS)throw new IOException("too many selected asset observations");
-            for(Source source:captured.files){
+            for(Source source:selected){
                 var prior=chosen.put(source.name,source);
-                if(prior!=null){raw-=prior.pin.size();conflicts.add(new Conflict(source.name,source.owner,prior.owner));}
-                raw+=source.pin.size();
+                if(prior!=null){raw-=prior.size;conflicts.add(new Conflict(source.name,source.owner,prior.owner));}
+                raw+=source.size;
             }
         }
         if(chosen.isEmpty())return Optional.empty();
@@ -145,8 +162,7 @@ public final class LocalMergedResourcePack {
         Path stage=Files.createTempFile(parent,".calcite-assets-",".pending");
         try{
             var models=new TreeMap<String,String>();
-            try(var file=FileChannel.open(stage,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
-                var writer=new StoredZip(file);
+            try(var file=FileChannel.open(stage,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);var writer=new StoredZip(file)){
                 writer.entry("pack.mcmeta",META);
                 for(Source source:chosen.values()){
                     writer.entry(source);
@@ -177,15 +193,17 @@ public final class LocalMergedResourcePack {
             Files.delete(stage);RescueFilesystem.syncDirectory(parent);
             return Optional.of(new Built(new LocalResourcePackBuilder.Built(target,packed,raw+META.length,chosen.size()+1,hash),conflicts,models));
         }finally{Files.deleteIfExists(stage);}
+        }
     }
 
-    private static final class StoredZip {
+    private static final class StoredZip implements AutoCloseable {
         private final FileChannel file;
         private final ByteArrayOutputStream central=new ByteArrayOutputStream();
         private final ByteBuffer payload=ByteBuffer.allocate(65536);
+        private final Map<Path,FileChannel> spools=new HashMap<>();
         private int count;
         StoredZip(FileChannel file){this.file=file;}
-        private void write(ByteBuffer b)throws IOException{while(b.hasRemaining())file.write(b);}
+        private void write(ByteBuffer b)throws IOException{while(b.hasRemaining())if(file.write(b)<=0)throw new IOException("short stored asset ZIP write");}
         private static ByteBuffer bytes(int length){return ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);}
         private int start(String name,int size)throws IOException{
             byte[] spelling=name.getBytes(US_ASCII);int offset=Math.toIntExact(file.position());
@@ -210,18 +228,31 @@ public final class LocalMergedResourcePack {
         }
         void entry(Source source)throws IOException{
             parents(source.file.getParent());if(!same(source.pin,attrs(source.file)))throw new IOException("asset changed before read: "+source.name);
-            int size=Math.toIntExact(source.pin.size()),offset=start(source.name,size);var crc=new CRC32();
-            try(var in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS)){
-                int remaining=size;
-                while(remaining>0){
-                    interrupt();payload.clear().limit(Math.min(payload.capacity(),remaining));int n=in.read(payload);
-                    if(n<=0)throw new IOException("truncated asset: "+source.name);
-                    crc.update(payload.array(),0,n);write(payload.flip());remaining-=n;
-                }
+            int size=Math.toIntExact(source.size),offset=start(source.name,size);var crc=new CRC32();
+            if(source.spooled()){
+                var in=spools.get(source.file);
+                if(in==null){in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS);spools.put(source.file,in);}
+                stream(source,in,size,crc);
+                if(crc.getValue()!=source.crc)throw new IOException("private bundle asset CRC differs: "+source.name);
+            }else try(var in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS)){
+                stream(source,in,size,crc);
                 if(in.size()!=size)throw new IOException("asset grew while reading: "+source.name);
             }
             parents(source.file.getParent());if(!same(source.pin,attrs(source.file)))throw new IOException("asset changed while reading: "+source.name);
             close(source.name,size,offset,(int)crc.getValue());
+        }
+        private void stream(Source source,FileChannel in,int size,CRC32 crc)throws IOException{
+            int remaining=size;long at=source.offset;
+            while(remaining>0){
+                interrupt();payload.clear().limit(Math.min(payload.capacity(),remaining));int n=in.read(payload,at);
+                if(n<=0)throw new IOException("truncated asset: "+source.name);
+                crc.update(payload.array(),0,n);write(payload.flip());remaining-=n;at+=n;
+            }
+        }
+        @Override public void close()throws IOException{
+            IOException failure=null;for(var channel:spools.values())try{channel.close();}
+            catch(IOException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
+            spools.clear();if(failure!=null)throw failure;
         }
         void finish()throws IOException{
             int at=Math.toIntExact(file.position());write(ByteBuffer.wrap(central.toByteArray()));
@@ -231,12 +262,18 @@ public final class LocalMergedResourcePack {
     }
 
     public static int run(String[] args){
-        boolean manifests=args[0].equals("--pack-resource-plugin-assets");
-        if(args.length<3){System.err.println("Usage: "+args[0]+" NEW_LOCAL_ZIP ID=LOCAL_DIR ... (last owner wins)");return 2;}
+        boolean manifests=args[0].equals("--pack-resource-plugin-assets"),bundles=args[0].equals("--pack-resource-bundle-assets");
+        if(args.length<3){System.err.println("Usage: "+args[0]+" NEW_LOCAL_ZIP "+(bundles?"ID=SHA256=LOCAL_CALCITE":"ID=LOCAL_DIR")+" ... (last owner wins)");return 2;}
         try{
             var inputs=new ArrayList<Input>();for(int i=2;i<args.length;i++){
-                int eq=args[i].indexOf('=');if(eq<=0||eq==args[i].length()-1)throw new IllegalArgumentException("expected explicit ID=ASSET_ONLY_DIR");
-                inputs.add(new Input(args[i].substring(0,eq),Path.of(args[i].substring(eq+1)),manifests));
+                if(bundles){
+                    String[] row=args[i].split("=",3);
+                    if(row.length!=3||row[2].isBlank())throw new IllegalArgumentException("expected explicit ID=SHA256=LOCAL_CALCITE");
+                    inputs.add(Input.bundle(row[0],Path.of(row[2]),row[1]));
+                }else{
+                    int eq=args[i].indexOf('=');if(eq<=0||eq==args[i].length()-1)throw new IllegalArgumentException("expected explicit ID=ASSET_ONLY_DIR");
+                    inputs.add(new Input(args[i].substring(0,eq),Path.of(args[i].substring(eq+1)),manifests));
+                }
             }
             var result=build(inputs,Path.of(args[1]));
             if(result.isEmpty())System.out.println("No selected client assets; no pack written.");

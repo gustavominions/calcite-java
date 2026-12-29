@@ -34,6 +34,7 @@ public final class NativeWorldgenPlanTest {
         var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
         var axisBytes=new ByteArrayOutputStream();var cornerBytes=new ByteArrayOutputStream();
         var blockText=new ByteArrayOutputStream();
+        var cornerText=new ByteArrayOutputStream();var aquiferText=new ByteArrayOutputStream();
         for(String name:names){
             check(new String(bytes(b),StandardCharsets.UTF_8).equals(name),"native setting order");
             int low=b.getInt(),height=b.getInt(),xz=b.getInt(),ys=b.getInt(),across=b.getInt(),up=b.getInt();
@@ -63,6 +64,28 @@ public final class NativeWorldgenPlanTest {
             blockText.writeBytes(lowered.getBytes(StandardCharsets.UTF_8));
             var noise=plan.bindStockNoise(owner);
             check(noise.layers()==stock.permutationLayers()&&noise.tableCount()==stock.tableLayers(),"actual stock noise/layer binding "+name);
+            if(grids==1){
+                String generated=owner.nativeCornerText(cut,-3,5,level,noise);
+                check(plan.stockCornerTextMatches(generated),"native column/corner compiler bytes "+name);
+                cornerText.writeBytes(generated.getBytes(StandardCharsets.UTF_8));
+                if(name.equals("nether")){
+                    check(!plan.stockCornerTextMatches(generated+" "),"changed corner source");
+                    var foreign=plan.bindStockNoise(new NoiseTerrain(name,3070));
+                    refuses(()->owner.nativeCornerText(cut,-3,5,level,foreign));
+                    refuses(()->owner.nativeAquiferNoiseText(noise));
+                }
+            }else {
+                var functions=owner.nativeAquiferNoiseText(noise);
+                check(functions.size()==4,"direct aquifer functions");
+                for(String generated:functions){
+                    check(plan.stockAquiferFunctionMatches(generated),"actual native aquifer function "+name);
+                    aquiferText.writeBytes(generated.getBytes(StandardCharsets.UTF_8));
+                }
+                if(name.equals("overworld")){
+                    refuses(()->owner.nativeCornerText(cut,-3,5,level,noise)); // multi-grid translator not claimed
+                    check(!plan.stockAquiferFunctionMatches(functions.getFirst()+" "),"changed aquifer text");
+                }
+            }
             var edge=new NativeTerrainCorners.Layout(-1874999,1874998,grid.low(),grid.height(),grid.xz(),grid.ys(),
                     grid.across(),grid.up(),grid.floorY(),grid.grids());
             for(var footprint:List.of(grid,edge)){
@@ -94,6 +117,10 @@ public final class NativeWorldgenPlanTest {
         if(args.length==3)check(Arrays.equals(corners,Files.readAllBytes(Path.of(args[2]))),"native Program corner bytes");
         check(text.length==16241&&sha(text).equals("baf06ee878c168c82fedcd45cf8662910ed0fb95a229a665ad17c5019391013b"),"native block source suffix sha");
         System.out.printf("native Program corners: %d exact raw f32; generated edge/blocks/across: %d exact native source bytes%n",corners.length/4,text.length);
+        byte[] ct=cornerText.toByteArray(),aq=aquiferText.toByteArray();
+        check(ct.length==7343&&sha(ct).equals("7330c030551aa64831f947aff6426859b2bafe222669170d25b079b5fc55e94e"),"native single-grid source SHA");
+        check(aq.length==2751&&sha(aq).equals("2cd82bf967ac08c25fb6e94df3ba4efa9688142900cc8f4a097c9e386160c914"),"native direct aquifer source SHA");
+        System.out.printf("native compiler: %d single-grid columns/corners bytes, %d direct aquifer function bytes; four + three presets%n",ct.length,aq.length);
         System.out.printf("native stock axes: %d exact i32/f32 words; real layer/scale binding of all seven presets%n",axes.length/4);
         System.out.printf("native stock plans: %d exact serialized bytes, %d layers, %d table bindings, %d passes, %d CPU result bytes, seven presets%n",
                 bytes,layers,tables,passes,total);

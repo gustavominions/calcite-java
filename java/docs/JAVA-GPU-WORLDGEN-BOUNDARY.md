@@ -100,3 +100,20 @@ transcript, and the test accepts it as an optional third file argument.
 This is the inert stock post-interpolation lowering subset only: corner,
 aquifer and other source compilation, actual OpenCL execution and device
 admission are not claimed.
+
+The inert lowering of `columns` and `corners` now additionally covers
+the complete stock single-grid DAGs (Nether, End, Caves, Floating Islands),
+using the real clamped gradients, lazy constant-first lerps, three
+blended FBM stacks and End's isolated flat simplex column. Native noise
+spans and table starts bind to the actual compiled Java noise instances;
+foreign instances and ambiguous spans are refused. All 7,343 generated
+UTF-8 bytes equal native `translate` (SHA-256
+`7330c030551aa64831f947aff6426859b2bafe222669170d25b079b5fc55e94e`).
+The four direct aquifer sampler functions `wall`, `flooded`, `spread`
+and `lavas` are also emitted from the actual stock graph and verified
+native layer spans for Overworld, Large Biomes and Amplified:
+2,751 bytes, SHA-256
+`2cd82bf967ac08c25fb6e94df3ba4efa9688142900cc8f4a097c9e386160c914`.
+The multi-grid Overworld corner lowering and spline-heavy exclusion /
+surface compiler still remain separate. The Java text is never sent to
+a driver, compiled as a shader or used to select a device.

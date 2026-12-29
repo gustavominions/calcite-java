@@ -115,6 +115,17 @@ final class NativeWorldgenPlan {
         return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
     }
 
+    boolean stockCornerTextMatches(String generated){
+        int at=source.indexOf("kernel void columns("),end=at<0?-1:source.indexOf("#define UPS ",at);
+        return at>=0&&end>=at&&source.substring(at,end).equals(generated);
+    }
+    boolean stockAquiferFunctionMatches(String generated){
+        int signature=generated.indexOf('{');
+        if(signature<0)return false;
+        int at=source.indexOf(generated.substring(0,signature+1));
+        return at>=0&&at+generated.length()<source.length()&&source.startsWith(generated,at)&&source.charAt(at+generated.length())=='\n';
+    }
+
     boolean stockBlockTextMatches(String generated) {
         int at=source.indexOf("float edge(global const float*g,");
         return at>=0&&source.substring(at).equals(generated);

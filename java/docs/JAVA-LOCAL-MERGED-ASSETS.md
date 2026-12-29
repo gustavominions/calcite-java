@@ -29,8 +29,30 @@ closed before output. See [local manifest metadata](JAVA-LOCAL-TYPED-MANIFEST.md
 `description_file` and `translations_file` page paths are excluded by
 exact name, never opened based on manifest text. The manifest digest
 and selected asset receipts are rechecked before publication. A source
-with page files only makes no ZIP. No executable, bundle, code, remote
-input, plugin loader or guest authority is used.
+with page files only makes no ZIP. No executable, code, remote input,
+plugin loader or guest authority is used.
+A local preselected bundle can also supply its ordinary assets:
+
+```sh
+java -jar calcite.jar --pack-resource-bundle-assets merged.zip one=SHA256=/local/one.calcite two=SHA256=/local/two.calcite
+```
+
+Each archive is explicitly SHA-256 pinned and must have the matching
+typed literal manifest. One private snapshot copy is hashed and checked
+with the existing bounded bundle inspection. Selected namespace asset
+entries (not page references or direct root assets) are inflated exactly
+once into a flat private spool with exact length and CRC. Archive names
+are never extraction paths and code/native libraries are not loaded.
+The original archive copy is retired immediately after capture; the
+immutable spool holds the selected content, independent of the caller's
+mutable bundle. Bundle entries retain native central-directory order for
+conflict reports. The programmatic selected-input owner may mix source,
+staging and bundle inputs in explicit order. A separate 500 MiB local
+aggregate selected-bundle spool ceiling bounds this adapter; native
+per-bundle/entry and merged limits still apply. All private copies are
+retired when building returns or fails. The final stored ZIP still
+flows through the same existing explicit pinned publication worker.
+
 The labels are provenance only. For each exact name, the last explicitly
 selected owner wins and every overwrite is reported in load order. Names
 are portable, case/folder conflicts fail closed, absent assets make no ZIP.
@@ -76,6 +98,18 @@ excludes description/translations and root page files, and calls native
 positive/negative manifest cases, page-only omission and actual pinned
 worker/clean holder successor when full stock assets are present.
 
-#1747 remains partial for dynamic plugin loader ordering, general TOML
-and bundled artifact discovery, and live plugin owner tracking.
-The model-owner map is provenance only, not a rendering grant.
+Independent actual bundle/source snapshot witness:
+`local_bundle_assets_merge_fixture.calx` invokes native
+`read_bundle/snapshot/merge` over two local archives (including
+non-lexical central record order) and one source tree. Native bundle-only
+ZIP SHA-1 `f1eb83490fff88257ab49fe5f573b0284677214c`; mixed ZIP SHA-1
+`3e49bfe51b5f1cd38cf7df31a562fe48ae4dfbd1`.
+`LocalBundleAssetSnapshotTest NATIVE_DIR NATIVE_TSV` checks both byte
+images, actual native input archives, exact conflict order and model
+winner, typed page-only omission, private pin/source mutation and an
+actual 128 MiB selected asset under 150 MiB heap. With stock play
+assets it also drives real local publication and a clean cold restart.
+
+#1747 remains partial for automatic plugin discovery, dynamic loader
+ordering, general TOML and live plugin owner tracking. The model-owner
+map is provenance only, not a rendering grant.

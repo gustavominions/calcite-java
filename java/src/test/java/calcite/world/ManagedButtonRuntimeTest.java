@@ -111,17 +111,34 @@ public final class ManagedButtonRuntimeTest {
             new Receiver("oak_trapdoor",new BlockPos(43,8,35),false,true,-1,2), // already manually closed: silent power edge
             new Receiver("bamboo_trapdoor",new BlockPos(36,8,44),false,false,3,5),
             new Receiver("cherry_fence_gate",new BlockPos(45,8,44),false,false,4,6));
+    private static final List<Receiver> DOORS=List.of(
+            new Receiver("iron_door",new BlockPos(36,8,35),true,true,-1,1),
+            new Receiver("waxed_oxidized_copper_door",new BlockPos(45,7,35),true,true,-1,2),
+            new Receiver("oak_door",new BlockPos(43,8,35),false,true,-1,2), // unchanged open bit: both halves, no feedback
+            new Receiver("bamboo_door",new BlockPos(36,7,44),false,false,3,5),
+            new Receiver("cherry_door",new BlockPos(45,8,44),false,false,4,6));
+    private static boolean paired(Receiver r){return r.name.endsWith("_door");}
+    private static int door(Receiver r,boolean open,boolean powered,String half){
+        return state(r.name,Map.of("facing","east","half",half,"hinge","right","open",Boolean.toString(open),"powered",Boolean.toString(powered)));
+    }
     private static int receiver(Receiver r,boolean open,boolean powered){
+        if(paired(r))return door(r,open,powered,"lower");
         var facts=new LinkedHashMap<String,String>();facts.put("facing","north");facts.put("open",Boolean.toString(open));facts.put("powered",Boolean.toString(powered));
         if(r.name.endsWith("_trapdoor")){facts.put("half","bottom");facts.put("waterlogged","false");}else facts.put("in_wall","false");
         return state(r.name,facts);
     }
-    private static void authorReceivers(Path root,boolean wet)throws Exception{
+    private static void authorReceivers(Path root,List<Receiver> receivers,boolean invalid)throws Exception{
         var area=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();for(var at:HALO)area.put(at,SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw(root,at)),BOUNDS));
         var writes=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();var blocks=new LinkedHashMap<BlockPos,Integer>();
         for(var d:DRIVERS){blocks.put(new BlockPos(d.pos.x(),d.pos.y()-1,d.pos.z()),id("stone"));blocks.put(d.pos,d.start);}
-        for(var r:RECEIVERS){blocks.put(new BlockPos(r.pos.x(),r.pos.y()-1,r.pos.z()),id("stone"));blocks.put(r.pos,receiver(r,r.initialOpen,r.initialPower));}
-        if(wet)blocks.put(RECEIVERS.getFirst().pos,state("oak_trapdoor",Map.of("facing","north","half","bottom","open","true","powered","true","waterlogged","true")));
+        for(var r:receivers){
+            blocks.put(new BlockPos(r.pos.x(),r.pos.y()-1,r.pos.z()),id("stone"));blocks.put(r.pos,receiver(r,r.initialOpen,r.initialPower));
+            if(paired(r))blocks.put(new BlockPos(r.pos.x(),r.pos.y()+1,r.pos.z()),door(r,r.initialOpen,r.initialPower,"upper"));
+        }
+        if(invalid&&paired(receivers.getFirst())){
+            var first=receivers.getFirst();blocks.put(new BlockPos(first.pos.x(),first.pos.y()+1,first.pos.z()),
+                    door(first,!first.initialOpen,first.initialPower,"upper"));
+        }else if(invalid)blocks.put(receivers.getFirst().pos,state("oak_trapdoor",Map.of("facing","north","half","bottom","open","true","powered","true","waterlogged","true")));
         for(var row:blocks.entrySet()){
             var edit=LiveChunkEditor.replace(area,row.getKey(),row.getValue(),true).orElseThrow();
             for(var changed:edit.changes()){area.put(changed.position(),SavedChunkFeed.decodeStock(changed.document(),BOUNDS));writes.put(changed.position(),changed.document());}
@@ -134,12 +151,13 @@ public final class ManagedButtonRuntimeTest {
             file.force();
         }
     }
-    private static void receiverState(Path root,int elapsed)throws Exception{
+    private static void receiverState(Path root,List<Receiver> receivers,int elapsed)throws Exception{
         var doc=ChunkNbtDocument.read(raw(root,AT));var world=SavedChunkFeed.decodeStock(doc,BOUNDS).world();var q=CODEC.read(AT,doc.tag());
-        for(var r:RECEIVERS){
+        for(var r:receivers){
             boolean open=r.openAt<0?r.initialOpen&&elapsed<r.closeAt:elapsed>=r.openAt&&elapsed<r.closeAt;
             boolean power=r.openAt<0?r.initialPower&&elapsed<r.closeAt:open;
             int actual=world.block(r.pos.x()&15,r.pos.y(),r.pos.z()&15);
+            if(paired(r))check(world.block(r.pos.x()&15,r.pos.y()+1,r.pos.z()&15)==door(r,open,power,"upper"),"actual paired upper differs at "+elapsed+": "+r);
             check(actual==receiver(r,open,power),"actual powered receiver differs at "+elapsed+": "+r+" got "+actual);
         }
         var expected=new HashSet<Saved>();
@@ -155,36 +173,37 @@ public final class ManagedButtonRuntimeTest {
         check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(want.clocks())&&
                 COW.equals(new ItemEntityAnvil(folder(root).resolve("entities")).read(AT).entities().getFirst().children().get("UUID")),"actual clock/resident differs");
     }
-    private static void receivers(Path root,Path assets,Path fixture,Path journal)throws Exception{
-        setup(root,assets,fixture,List.of());authorReceivers(root,false);receiverState(root,0);byte[] old=raw(root,AT);
+    private static void receivers(Path root,Path assets,Path fixture,Path journal,List<Receiver> receivers)throws Exception{
+        setup(root,assets,fixture,List.of());authorReceivers(root,receivers,false);receiverState(root,receivers,0);byte[] old=raw(root,AT);
         try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
             await(world,h);for(int i=0;i<4;i++)h.residentTick();
             lease.residentWitness(()->{throw new IOException("controlled dry receiver cut");});
         }catch(IOException failure){check(failure.toString().contains("controlled dry receiver")||failure.toString().contains("retained"),failure.toString());}
-        check(Arrays.equals(old,raw(root,AT)),"receiver changed physical file before journal recovery");receiverState(root,0);
+        check(Arrays.equals(old,raw(root,AT)),"receiver changed physical file before journal recovery");receiverState(root,receivers,0);
         try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
-            receiverState(root,4);await(world,h);for(int i=0;i<4;i++)h.residentTick();
+            receiverState(root,receivers,4);await(world,h);for(int i=0;i<4;i++)h.residentTick();
         }
-        receiverState(root,8);
+        receiverState(root,receivers,8);
         try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
         Path wetRoot=root.resolveSibling("wet-receiver"),wetJournal=journal.resolveSibling("wet-journal");
-        setup(wetRoot,assets,fixture,List.of());authorReceivers(wetRoot,true);byte[] wetTerrain=raw(wetRoot,AT),wetClock=Files.readAllBytes(clock(wetRoot));
+        setup(wetRoot,assets,fixture,List.of());authorReceivers(wetRoot,receivers,true);byte[] wetTerrain=raw(wetRoot,AT),wetClock=Files.readAllBytes(clock(wetRoot));
         try(var save=SavedWorldStart.open(wetRoot);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,wetJournal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
-            await(world,h);try{h.residentTick();throw new AssertionError("waterlogged receiver widened fluid scope");}
+            await(world,h);try{h.residentTick();throw new AssertionError("invalid receiver widened managed scope");}
             catch(IOException refused){check(refused.getMessage().contains("unsupported due block/fluid"),refused.toString());}
             check(h.localState().clock().totalTicks()==600,"refused wet receiver advanced time");
         }
         check(Arrays.equals(wetTerrain,raw(wetRoot,AT))&&Arrays.equals(wetClock,Files.readAllBytes(clock(wetRoot))),"waterlogged receiver changed before refusal");
-        System.out.println("actual dry stock trapdoor/fence gate powered receiver transitions: stone button nested close, iron close + silent oak, bamboo/cherry observer open/cold close; exact source-less state ordering, level pitch and shared native sound seeds; 8 actual turns and compound physical recovery; waterlogged receiver refused before turn");
+        if(paired(receivers.getFirst()))System.out.println("actual intact stock doors, lower/upper power edges, iron and waxed copper close, already closed oak silent, bamboo/cherry open and cold close; 5 pairs, 8 turns with durable journal interruption, exact old-state feedback, two ordered block updates and physical clock/entity/queues; inconsistent halves refused before turn");
+        else System.out.println("actual dry stock trapdoor/fence gate powered receiver transitions: stone button nested close, iron close + silent oak, bamboo/cherry observer open/cold close; exact source-less state ordering, level pitch and shared native sound seeds; 8 actual turns and compound physical recovery; waterlogged receiver refused before turn");
     }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-button"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
-            if(args.length>=1&&args[0].equals("receivers")){
+            if(args.length>=1&&(args[0].equals("receivers")||args[0].equals("doors"))){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
-                receivers(root,assets,fixture,journal);return;
+                receivers(root,assets,fixture,journal,args[0].equals("doors")?DOORS:RECEIVERS);return;
             }
             Path fixture=args.length==1?Path.of(args[0]):tmp.resolve("fixture");
             if(args.length==0)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
