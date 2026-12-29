@@ -1,0 +1,46 @@
+/// Exact final passive tag groups after native selected pack load/freeze.
+module passive_tag_graph_fixture
+import pack.meta.{read_filter}
+import std.fs.{read}
+import pack.resources.{Pack,Resources,KnownPack}
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    let root=args()[1].copy()
+    var language_logs=List<Entry>()
+    let lang=vanilla_language(jar,mut language_logs)!
+    let cases:List<String>=["stock","instrument_replace","instrument_layers","timeline_replace",
+       "timeline_append","timeline_empty","timeline_layer_repair","instrument_filter","instrument_optional_parent","timeline_missing","instrument_missing"]
+    for name in cases{
+        var logs=List<Entry>()
+        var filter_logs=List<Entry>()
+        let upper=read_filter("file/upper",some(read("{root}/{name}/upper/pack.mcmeta")!),mut filter_logs)
+        let low=Pack.folder("file/lower",["{root}/{name}/lower"],none,[])
+        let high=Pack.folder("file/upper",["{root}/{name}/upper"],upper,filter_logs)
+        let vanilla=Pack.builtin("vanilla",some(KnownPack {namespace:"minecraft",id:"core",version:"26.4.1"}),0,jar)
+        let resources=Resources.new([jar.copy()],[vanilla,low,high],mut logs)
+        let got=load_registries(resources,some(lang.copy()),mut logs)
+        let r=got else {
+            let messages=logs.map(|e|e.message.copy()).join("\n")
+            assert(name=="timeline_missing" or name=="instrument_missing",messages)
+            println("result\t{name}\trefused\t{hex(messages.to_bytes())}")
+            continue
+        }
+        for group in ["instrument","timeline"]{
+            let reg=r.synced[r.find(group)!].copy()
+            for t in reg.tags{
+                var values=List<String>()
+                for i in t.values {values.push(reg.entries[usize.wrap(i)].to_string())}
+                let joined=values.join(",")
+                let encoded=if joined.is_empty(){String("-")}else{hex(joined.to_bytes())}
+                println("tag\t{name}\tminecraft:{group}\t{t.name.to_string()}\t{encoded}")
+            }
+        }
+        println("result\t{name}\tok")
+    }
+}

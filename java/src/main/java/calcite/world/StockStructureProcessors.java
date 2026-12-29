@@ -56,15 +56,14 @@ final class StockStructureProcessors {
 
     Block apply(Map<?,?> p,Block b,int templateY,int rx,int ry,int rz,WorldgenRandom placementRandom) {
         String kind=ClimateRouter.qualified(SurfaceAssets.text(p.get("processor_type")));
-        int here=region.state(new FeatureRegion.Pos(b.x,b.y,b.z));
-        var random=WorldgenRandom.legacy(WorldgenRandom.positionSeed(b.x,b.y,b.z));
         return switch(kind) {
             case "minecraft:nop" -> b;
-            case "minecraft:protected_blocks" -> matches(p.get("value"),here)?null:b;
+            case "minecraft:protected_blocks" -> matches(p.get("value"),here(b))?null:b;
             case "minecraft:block_ignore" -> matches(p.get("blocks"),b.state)?null:b;
             case "minecraft:block_rot" -> {
                 if(p.containsKey("rottable_blocks")&&!matches(p.get("rottable_blocks"),b.state))yield b;
-                yield (placementRandom==null?random:placementRandom).nextFloat()<=SurfaceAssets.number(p.get("integrity"))?b:null;
+                yield (placementRandom==null?positional(b):placementRandom).nextFloat()
+                        <=(float)SurfaceAssets.number(p.get("integrity"))?b:null;
             }
             case "minecraft:gravity" -> {
                 String name=p.containsKey("heightmap")?SurfaceAssets.text(p.get("heightmap")):"WORLD_SURFACE_WG";
@@ -73,11 +72,12 @@ final class StockStructureProcessors {
                 yield new Block(b.x,region.height(height,b.x,b.z)+offset+templateY,b.z,b.state,b.data);
             }
             case "minecraft:rule" -> {
+                var random=positional(b);
                 Block out=b;
                 for(Object entry:ClimateRouter.list(p.get("rules"))) {
                     var rule=SurfaceAssets.map(entry);
                     if(!test(rule.get("input_predicate"),b.state,b.y,random)
-                            ||!test(rule.get("location_predicate"),here,b.y,random)
+                            ||!test(rule.get("location_predicate"),here(b),b.y,random)
                             ||!position(rule.get("position_predicate"),b,rx,ry,rz,random))continue;
                     out=new Block(b.x,b.y,b.z,SurfaceAssets.state(rule.get("output_state")),
                             modify(b.data,rule.get("block_entity_modifier"),random));
@@ -85,7 +85,7 @@ final class StockStructureProcessors {
                 }
                 yield out;
             }
-            case "minecraft:lava_submerged_block" -> FeatureFacts.block(here).equals("minecraft:lava")
+            case "minecraft:lava_submerged_block" -> FeatureFacts.block(here(b)).equals("minecraft:lava")
                     &&!StockOutlineFacts.full(facts,b.state)
                     ?new Block(b.x,b.y,b.z,SurfaceAssets.state("minecraft:lava"),b.data):b;
             case "minecraft:jigsaw_replacement" -> {
@@ -100,9 +100,17 @@ final class StockStructureProcessors {
             }
             case "minecraft:blackstone_replace" -> blackstone(b);
             case "minecraft:block_age" -> age(b,(float)SurfaceAssets.number(p.get("mossiness")),
-                    placementRandom==null?random:placementRandom);
+                    placementRandom==null?positional(b):placementRandom);
             default -> throw new UnsupportedOperationException("unsupported structure processor "+kind);
         };
+    }
+
+    private int here(Block block) {
+        return region.state(new FeatureRegion.Pos(block.x,block.y,block.z));
+    }
+
+    private static WorldgenRandom positional(Block block) {
+        return WorldgenRandom.legacy(WorldgenRandom.positionSeed(block.x,block.y,block.z));
     }
 
     private boolean matches(Object holder,int state) {
@@ -124,9 +132,9 @@ final class StockStructureProcessors {
             case "minecraft:blockstate_match" -> SurfaceAssets.state(p.get("block_state"))==state;
             case "minecraft:tag_match" -> matches("#"+SurfaceAssets.text(p.get("tag")),state);
             case "minecraft:random_block_match" -> matches(p.get("block"),state)
-                    &&random.nextFloat()<SurfaceAssets.number(p.get("probability"));
+                    &&random.nextFloat()<(float)SurfaceAssets.number(p.get("probability"));
             case "minecraft:random_blockstate_match" -> SurfaceAssets.state(p.get("block_state"))==state
-                    &&random.nextFloat()<SurfaceAssets.number(p.get("probability"));
+                    &&random.nextFloat()<(float)SurfaceAssets.number(p.get("probability"));
             case "minecraft:height_match" -> y>=SurfaceAssets.i(p.get("min_inclusive"))
                     &&y<=SurfaceAssets.i(p.get("max_inclusive"));
             case "minecraft:all_of" -> {
@@ -164,8 +172,10 @@ final class StockStructureProcessors {
         if(max<=min)return true;
         float lo=p.containsKey("min_chance")?(float)SurfaceAssets.number(p.get("min_chance")):0;
         float hi=p.containsKey("max_chance")?(float)SurfaceAssets.number(p.get("max_chance")):0;
-        float f=Math.clamp((distance-(float)min)/(max-(float)min),0,1);
-        return random.nextFloat()<=lo+f*(hi-lo);
+        float roll=random.nextFloat();
+        float factor=((float)distance-(float)min)/((float)max-(float)min);
+        // Native clampedLerp returns the endpoint directly outside the interval.
+        return roll<=(factor<0f?lo:factor>1f?hi:lo+factor*(hi-lo));
     }
 
     private CompoundTag modify(CompoundTag data,Object value,WorldgenRandom random) {

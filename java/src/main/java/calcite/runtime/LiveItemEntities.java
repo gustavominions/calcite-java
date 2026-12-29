@@ -145,6 +145,7 @@ public final class LiveItemEntities {
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
     public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
+    public record NativeItemWater(Vec3 requested,Vec3 after){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
@@ -292,6 +293,7 @@ public final class LiveItemEntities {
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
         /** Newly loaded ordinary orb's own full-source-lava sweep. A cold
          * holder may read its local FULL shell before a future tick promotes it. */
+        default NativeItemWater nativeItemWater(Vec3 feet,Vec3 velocity,boolean noGravity,boolean admission){return null;}
         default NativeProjectileFluid nativeOrbWater(Vec3 feet,Vec3 velocity,boolean admission){return null;}
         default boolean nativeOrbLavaShell(Vec3 feet,boolean admission){return false;}
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
@@ -427,7 +429,7 @@ public final class LiveItemEntities {
         Vec3 position, velocity;
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
-        boolean savedEscapeSeed;
+        boolean savedEscapeSeed, nativeWaterCandidate;
         boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -3600,7 +3602,14 @@ public final class LiveItemEntities {
             i.data.beforeMove();
             var v=i.velocity;
             var fluid=world.fluid(old);
-            if (fluid!=Fluid.NONE) {
+            NativeItemWater waterTurn=null;
+            if(i.nativeWaterCandidate){
+                if(!i.ground&&!hadLid&&nativePortal==0&&i.bodyRandom!=null&&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
+                    waterTurn=world.nativeItemWater(old,v,i.noGravity,false);
+                if(waterTurn==null){i.nativeWaterCandidate=false;i.retireSavedEscape();}
+            }
+            if(waterTurn!=null){v=waterTurn.requested();i.fallDistance=0;}
+            else if (fluid!=Fluid.NONE) {
                 double drag=fluid==Fluid.LAVA?0.95F:0.99F;
                 double lift=v.y()<0.06F?0.0005F:0;
                 v=new Vec3(v.x()*drag,v.y()+lift,v.z()*drag);
@@ -3608,7 +3617,7 @@ public final class LiveItemEntities {
             // Entity.noCollision/closest_space is before the ordinary four-tick rest decision.
             // Only the seed-backed resident has the native body stream needed for this draw.
             Vec3 escape=null;
-            if(i.bodyRandom!=null){
+            if(i.bodyRandom!=null&&waterTurn==null){
                 if(i.savedEscapeSeed){
                     // This limited production receipt follows only a
                     // continuous, ungrounded local dry escape. No later
@@ -3622,7 +3631,7 @@ public final class LiveItemEntities {
             var destination=from;
             Move nativeMove=null;
             boolean nativeRest=i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0;
-            boolean nativeAccepted=escape==null&&fluid==Fluid.NONE;
+            boolean nativeAccepted=waterTurn==null&&escape==null&&fluid==Fluid.NONE;
             if(nativeRest){
                 i.velocity=v;
                 // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
@@ -3632,7 +3641,17 @@ public final class LiveItemEntities {
                 Move moved=escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
-                if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from;nativeAccepted=false; }
+                if (!world.available(destination)) {
+                    if(waterTurn!=null)throw new IllegalStateException("checked item water owner unavailable");
+                    moved=new Move(old,new Vec3(0,0,0),i.ground);destination=from;nativeAccepted=false;
+                }
+                else if(waterTurn!=null){
+                    // Both native fluid observations were proved on the same
+                    // already-held ordinary water shell. No physical fall or
+                    // collision is possible; preserve the actual requested move.
+                    if(moved.onGround()||!moved.position().equals(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()))||!moved.velocity().equals(v))
+                        throw new IllegalStateException("checked item water sweep changed");
+                }
                 else if(escape==null){
                     // Native emit_moved's restitution event precedes
                     // speed_factor_at and Body.land's paired event.
@@ -3670,6 +3689,9 @@ public final class LiveItemEntities {
             if (!i.data.removed()) {
                 if(nativeReads!=NativeItemReads.NONE)world.finishNativeItemReads(i.position,nativeReads);
                 i.data.finishTick(()->{});
+                // Native tick_after observes the final box after a merge,
+                // and applies its second current impulse after normal drag.
+                if(waterTurn!=null)i.velocity=waterTurn.after();
             }
             if(i.data.removed())rememberItemSource(i,gameTime);
             world.finishNativeItemGround(i.uuid,eventStack);
@@ -4098,18 +4120,20 @@ public final class LiveItemEntities {
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
         // A native load calls made, not new; saved UUID and finite rotation then override the body.
-        boolean savedEscape=false;
+        boolean savedEscape=false,waterCandidate=false;
+        boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         ItemBodyRandom birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
-        if(constructorReservations!=null&&constructorReservations.precise()&&StockSavedItemConstructor.canonical(root,decoded.stack())
-                &&world.savedItemEscapeCandidate(pos)){
-            var seed=takeSelectedConstructor(id);
-            if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;}
+        if(constructorReservations!=null&&constructorReservations.precise()&&StockSavedItemConstructor.canonical(root,decoded.stack())){
+            boolean wet=world.nativeItemWater(pos,vel,gravity,true)!=null;
+            if(wet||world.savedItemEscapeCandidate(pos)){
+                var seed=takeSelectedConstructor(id);
+                if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;waterCandidate=wet;}
+            }
         }
         var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
-        boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
-        loaded.savedEscapeSeed=savedEscape;
+        loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;
         loaded.nativeLidCandidate=StockSavedItemConstructor.canonical(root,decoded.stack());
         loaded.thrownGroundCandidate=loaded.data.thrower()!=null&&StockSavedItemConstructor.thrownGround(root,decoded.stack());
         loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;

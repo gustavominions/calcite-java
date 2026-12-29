@@ -1167,11 +1167,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return heldAirRows(bounds)&&(reads==null||reads.rememberAirSweep(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1));
     }
     private static final int SOURCE_LAVA=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:lava"));
-    /** ExperienceOrb.tick_start asks Body.update_fluids before eye buoyancy. The orb
-     * intentionally never splashes or advances its body RNG when entering water. */
-    @Override public LiveItemEntities.NativeProjectileFluid nativeOrbWater(Vec3 at,Vec3 v,boolean admission){
+    private Aabb stockWaterSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission){
         if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
-                ||!(residentFluids instanceof LiveFluidCurrents delegate)
+                ||!(residentFluids instanceof LiveFluidCurrents)
                 ||!Double.isFinite(at.x())||!Double.isFinite(at.y())||!Double.isFinite(at.z())
                 ||!(Math.abs(v.x())<=.25&&Math.abs(v.y())<=.25&&Math.abs(v.z())<=.25))return null;
         var column=ChunkPos.containing(at.x(),at.z());
@@ -1180,10 +1178,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // shell walk altogether for every dry or non-stock admission.
         int stateAtFeet=level.block(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()))).orElse(-1);
         if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE)return null;
-        var body=new Aabb(at.x()-.25,at.y(),at.z()-.25,at.x()+.25,at.y()+.5,at.z()+.25);
-        // 0.25 incoming + 0.014 current or minimum boost, then 0.03 gravity:
+        var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);
+        // 0.25 incoming + 0.014 current or minimum boost, then up to 0.04 gravity:
         // this enclosure covers the entire one-tick movement whichever way it goes.
-        var sweep=body.inflate(.30,.30,.30);var shell=sweep.inflate(1,1,1);
+        var sweep=body.inflate(reach,reach,reach);var shell=sweep.inflate(1,1,1);
         var border=growthBorder.get();
         if(!column.equals(ChunkPos.containing(shell.minX(),shell.minZ()))||!column.equals(ChunkPos.containing(shell.maxX(),shell.maxZ()))
                 ||shell.minY()<minY||shell.maxY()>=maxY||border==null||!border.contains(sweep)||border.close(at.x(),at.z(),sweep))return null;
@@ -1196,10 +1194,48 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     if(!inertEscapeCube(state)||new Aabb(x,y,z,x+1,y+1,z+1).intersects(sweep))return null;
                 }
         }
+        return body;
+    }
+    /** ExperienceOrb.tick_start asks Body.update_fluids before eye buoyancy. The orb
+     * intentionally never splashes or advances its body RNG when entering water. */
+    @Override public LiveItemEntities.NativeProjectileFluid nativeOrbWater(Vec3 at,Vec3 v,boolean admission){
+        var body=stockWaterSweep(at,v,.25,.5,.30,admission);if(body==null)return null;
+        var delegate=(LiveFluidCurrents)residentFluids;
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)calcite.game.ExperienceOrb.EYES,floor(at.z())));
         if(!reads.valid||fluid.waterDepth()<=0||fluid.lavaDepth()>0||!admission&&!level.acceptResidentReads(plan))return null;
         return new LiveItemEntities.NativeProjectileFluid(true,fluid.waterEyes(),fluid.waterCurrent().push(.014,false,v));
+    }
+    /** ItemEntity.tick_moving and tick_after each apply water current.
+     * The held neutral shell encloses both reads and the complete one-turn
+     * sweep; entering/leaving water, a splash, mixed fluids and effects
+     * are deliberately not part of this ordinary continuously-wet path. */
+    @Override public LiveItemEntities.NativeItemWater nativeItemWater(Vec3 at,Vec3 v,boolean noGravity,boolean admission){
+        var body=stockWaterSweep(at,v,.125,.25,.31,admission);if(body==null)return null;
+        var delegate=(LiveFluidCurrents)residentFluids;
+        var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
+        var eyes=new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double).2125F,floor(at.z()));
+        var first=calcite.game.FluidCurrents.at(reads,body,false,eyes);
+        if(!reads.valid||first.waterDepth()<=0||first.lavaDepth()>0)return null;
+        var requested=first.waterCurrent().push(.014,false,v);
+        if(first.waterDepth()>(double).1F){
+            double lift=requested.y()<(double).06F?(double).0005F:0.0;
+            requested=new Vec3(requested.x()*(double).99F,requested.y()+lift,requested.z()*(double).99F);
+        }else if(!noGravity)requested=new Vec3(requested.x(),requested.y()-.04,requested.z());
+        var to=new Vec3(at.x()+requested.x(),at.y()+requested.y(),at.z()+requested.z());
+        // Resolved move is unchanged in this enclosure; floor/eye math
+        // must rebuild the final box at the new feet, not offset old bounds.
+        int atEnd=level.block(new BlockPos(floor(to.x()),floor(to.y()),floor(to.z()))).orElse(-1);
+        if(atEnd<0||registry.blockType(atEnd)!=WATER_TYPE)return null;
+        var end=new Aabb(to.x()-.125,to.y(),to.z()-.125,to.x()+.125,to.y()+.25,to.z()+.125);
+        var second=calcite.game.FluidCurrents.at(reads,end,false,
+                new calcite.game.FluidCurrents.Eyes(floor(to.x()),to.y()+(double).2125F,floor(to.z())));
+        if(!reads.valid||second.waterDepth()<=0||second.lavaDepth()>0)return null;
+        var dragged=new Vec3(requested.x()*(double).98F,requested.y()*(double).98F,requested.z()*(double).98F);
+        // With a same-column shell every intervening collider/inside read
+        // addresses the same cache key; no neighboring ticket is touched.
+        if(!admission&&!level.acceptResidentReads(plan))return null;
+        return new LiveItemEntities.NativeItemWater(requested,second.waterCurrent().push(.014,false,dragged));
     }
     @Override public boolean nativeOrbLavaShell(Vec3 feet,boolean admission){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)||nativeRainActive.getAsBoolean()

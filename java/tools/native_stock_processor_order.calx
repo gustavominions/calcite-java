@@ -1,0 +1,120 @@
+/// Native f32 stock structure processors and real village meeting point placement.
+/// Run from pinned 0a957126 with oracle/jars/server-26.4.1.jar present.
+module native_stock_processor_order
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar, vanilla_only}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import random.source.{position_seed}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.io.{write, flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{BlockSet, Facts}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region, RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Bounds, Processor, Settings, Templates, place_in_world, read_processor_list, transform}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>, v: u32) {
+    for i in 0..4u32 { out.push(u8.wrap(v >> (i * 8))) }
+}
+fn blank(f: Facts,cx: i32,cz: i32) -> Region {
+    var chunks = List<RegionChunk>()
+    var biomes = List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked = List<List<u16>>()
+        for _ in 0..6 { marked.push(List<u16>()) }
+        let filled = Filled { min_y: 0, height: 96, states: [u16.wrap(f.ids.air_state); 24576],
+            ocean_floor: [0; 256], world_surface: [0; 256], marked: marked }
+        chunks.push(RegionChunk.live(f, filled))
+        biomes.push(Shared([0; 384]))
+    }
+    let zoom = Zoom { chunk_x: cx, chunk_z: cz, min_y: 0, height: 96, seed: 1, chunks: biomes }
+    return Region.around(cx, cz, chunks, zoom, 1, 63, AnyRandom.of(true, 99999i64))
+}
+
+pub fn main() {
+    var logs = List<Entry>()
+    let resources = vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg = load_registries(resources, none, mut logs)!
+    let blocks = reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids = reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes = reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    let rd = Readers { blocks: blocks, fluids: fluids, biomes: biomes }
+    let data = Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let e = Env { facts: f.copy(), ctx: GenContext { min_y: 0, depth: 96, sea: 63 }, sky_light: true, gen_depth: 96 }
+    let target_x = -1824
+    let target_y = 64
+    let target_z = 2079
+    let cx = target_x >> 4
+    let cz = target_z >> 4
+    let cobble = f.named_block(String("cobblestone"))!
+    let mut_state = f.default_state(cobble)
+    let ignored = f.named_block(String("structure_block"))!
+    var rules: List<Processor> = [Processor.JigsawReplacement]
+    for p in read_processor_list(data,f,rd,Json.Str(String("minecraft:mossify_70_percent")))! {
+        rules.push(p.copy())
+    }
+    rules.push(Processor.Ignore(BlockSet.of([i32.wrap(f.ids.air),i32.wrap(ignored)],f.block_count)))
+    var random = LegacyRandom.new(position_seed(target_x,target_y,target_z))
+    var out = List<u8>()
+    word(mut out,u32.wrap(random.next_int() >> 8 & 0xFFFFFF))
+    var ts = Templates.new()
+    for id in ["village/plains/houses/plains_meeting_point_4","village/plains/town_centers/plains_meeting_point_3"] {
+        let index = ts.get_or_create(data,f,"minecraft:{id}")!
+        let t = ts.list[index].value.copy()
+        let candidates = t.palettes[0].copy()
+        var found = false
+        var sx = 0
+        var sy = 0
+        var sz = 0
+        for b in candidates {
+            if b.state == mut_state {
+                sx = b.x
+                sy = b.y
+                sz = b.z
+                found = true
+                break
+            }
+        }
+        if not found { panic("meeting point has no cobblestone") }
+        for turn in 0..4 {
+            var region = blank(f,cx,cz)
+            var rng = WorldgenRandom.new(XoroshiroRandom.new(17))
+            let (dx,dy,dz) = transform(sx,sy,sz,0,turn,0,0)
+            let settings = Settings { rotation: turn, bounds: some(Bounds {min_x:cx*16,min_y:1,min_z:cz*16,
+                max_x:cx*16+15,max_y:95,max_z:cz*16+15}), processors: rules.copy(), known_shape: true,
+                finalize_entities: true }
+            let placed = place_in_world(e,mut region,t,target_x-dx,target_y-dy,target_z-dz,
+                target_x-dx,target_y-dy,target_z-dz,settings,mut rng,18)!
+            word(mut out,if placed {1u32} else {0u32})
+            word(mut out,region.state(f,target_x,target_y,target_z)!)
+            word(mut out,u32.wrap(rng.next_int()))
+            for y in 1..96 {
+                for z in cz*16..cz*16+16 {
+                    for x in cx*16..cx*16+16 {
+                        let s = region.state(f,x,y,z)!
+                        if s != f.ids.air_state {
+                            word(mut out,u32.wrap(x))
+                            word(mut out,u32.wrap(y))
+                            word(mut out,u32.wrap(z))
+                            word(mut out,s)
+                        }
+                    }
+                }
+            }
+            word(mut out,0x80000000u32)
+        }
+    }
+    write(out)
+    flush()
+}

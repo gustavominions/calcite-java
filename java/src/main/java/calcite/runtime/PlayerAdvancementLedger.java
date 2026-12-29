@@ -20,6 +20,10 @@ final class PlayerAdvancementLedger {
     private final LinkedHashMap<String,Object> document=new LinkedHashMap<>();
     private final Map<String,String> savedKeys=new java.util.HashMap<>();
     private final Map<String,List<StockAdvancementCatalog.Listener>> listening=new java.util.HashMap<>();
+    private final Set<String> completed=new java.util.HashSet<>();
+    private final Map<String,List<StockAdvancementCatalog.Listener>> coldOrders;
+    private final Map<StockAdvancementCatalog.Listener,Integer> coldInventoryRanks;
+    private final Map<Integer,List<StockAdvancementCatalog.Listener>> coldInventoryPlans=new java.util.HashMap<>();
     private List<Stack> lastInventory;
     private final List<LocRow> ownLocationOrder;
     private java.util.BitSet activeLocations;
@@ -39,6 +43,19 @@ final class PlayerAdvancementLedger {
             String id=key.indexOf(':')<0?"minecraft:"+key:key.startsWith(":")?"minecraft"+key:key;
             savedKeys.putIfAbsent(id,key);
         }
+        for(String id:savedKeys.keySet()){
+            var d=catalog.definition(id);
+            if(d!=null&&document.get(key(id)) instanceof Map<?,?> fields&&fields.get("criteria") instanceof Map<?,?> criteria
+                    &&d.done(criteria.keySet()))completed.add(id);
+        }
+        coldOrders=document.isEmpty()?Map.of():catalog.coldOrders(savedKeys.keySet(),this::muted);
+        var cold=coldOrders.get("minecraft:inventory_changed");
+        if(cold==null)coldInventoryRanks=null;
+        else{
+            var ranks=new java.util.IdentityHashMap<StockAdvancementCatalog.Listener,Integer>();
+            for(int i=0;i<cold.size();i++)ranks.put(cold.get(i),i);
+            coldInventoryRanks=ranks;
+        }
         // Native retains default ordinals for pre-reads after a cold open, but a
         // smaller player table settles matches in its own (rebuilt) bucket order.
         ownLocationOrder=document.isEmpty()?catalog.locationPlan.defaults:catalog.locationPlan.coldOrder(this);
@@ -50,24 +67,44 @@ final class PlayerAdvancementLedger {
         return saved instanceof Map<?,?> fields&&fields.get("criteria") instanceof Map<?,?> criteria
                 &&criteria.containsKey(row.criterion().name());
     }
+    private boolean muted(StockAdvancementCatalog.Listener row){
+        return completed.contains(row.definition().id())||obtained(row);
+    }
     private List<StockAdvancementCatalog.Listener> eligible(List<StockAdvancementCatalog.Listener> all){
         ArrayList<StockAdvancementCatalog.Listener> left=null;
         for(int i=0;i<all.size();i++){
             var row=all.get(i);
-            if(obtained(row)){if(left==null)left=new ArrayList<>(all.subList(0,i));}
+            if(muted(row)){if(left==null)left=new ArrayList<>(all.subList(0,i));}
             else if(left!=null)left.add(row);
         }
         return left==null?all:List.copyOf(left);
     }
+    private List<StockAdvancementCatalog.Listener> sourceListeners(String trigger){
+        String name="minecraft:"+trigger;
+        return coldOrders.getOrDefault(name,catalog.triggeredBy(name));
+    }
     private List<StockAdvancementCatalog.Listener> listeners(String trigger){
-        return listening.computeIfAbsent(trigger,t->eligible(catalog.triggeredBy("minecraft:"+t)));
+        return listening.computeIfAbsent(trigger,t->eligible(sourceListeners(t)));
+    }
+    private List<StockAdvancementCatalog.Listener> inventoryCandidates(Stack changed){
+        var defaults=catalog.inventoryCandidates(changed);
+        if(coldInventoryRanks==null)return defaults;
+        int item=changed==null?-1:changed.item()<calcite.wire.ScalarItemStacks.builtin().itemCount()?changed.item():-2;
+        return coldInventoryPlans.computeIfAbsent(item,key->{
+            var selected=defaults.stream().filter(coldInventoryRanks::containsKey).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+            selected.sort(java.util.Comparator.comparingInt(coldInventoryRanks::get));
+            return List.copyOf(selected);
+        });
     }
     private List<Reward> event(String trigger,long now,java.util.function.Predicate<Map<?,?>> matches){
         var rows=listeners(trigger);
         if(rows.isEmpty())return List.of();
         var rewards=new ArrayList<Reward>();
         boolean claimed=false;
-        for(var row:rows)if(matches.test(row.criterion().conditions())){
+        // All matches in this invocation are collected before the first award. A
+        // simultaneously matching OR sibling can still be awarded (native award_all).
+        var matchesNow=rows.stream().filter(r->matches.test(r.criterion().conditions())).toList();
+        for(var row:matchesNow){
             award(row.definition(),row.criterion().name(),now,rewards);
             claimed=true;
         }
@@ -197,16 +234,7 @@ final class PlayerAdvancementLedger {
             if(r.query.matches(dim,pos,reads,catalog))hits.set(r.ord);
         }
     }
-    private boolean locationMuted(StockAdvancementCatalog.Listener row){
-        if(obtained(row))return true;
-        Object saved=document.get(key(row.definition().id()));
-        if(saved instanceof Map<?,?> fields&&fields.get("criteria") instanceof Map<?,?> criteria){
-            var names=new java.util.HashSet<String>();
-            for(Object name:criteria.keySet())if(name instanceof String text)names.add(text);
-            return row.definition().done(names);
-        }
-        return false;
-    }
+    private boolean locationMuted(StockAdvancementCatalog.Listener row){return muted(row);}
     private static final class LocationReads {
         final calcite.game.BlockPos at;
         final LocationWorld world;
@@ -400,8 +428,14 @@ final class PlayerAdvancementLedger {
         for(int slot=first;slot<=45;slot++){
             var changed=stacks.get(slot-5);
             if(java.util.Objects.equals(previous==null?null:previous.get(slot-5),changed))continue;
-            for(var row:catalog.inventoryCandidates(changed)){
-                if(obtained(row)||!catalog.inventoryMatches(row.criterion().conditions(),current,changed))continue;
+            ArrayList<StockAdvancementCatalog.Listener> matched=null;
+            for(var row:inventoryCandidates(changed)){
+                if(muted(row)||!catalog.inventoryMatches(row.criterion().conditions(),current,changed))continue;
+                if(matched==null)matched=new ArrayList<>();
+                matched.add(row);
+            }
+            if(matched==null)continue;
+            for(var row:matched){
                 award(row.definition(),row.criterion().name(),now,rewards);
                 claimed=true;
             }
@@ -421,6 +455,9 @@ final class PlayerAdvancementLedger {
         criteria.put(criterion,SavedAdvancementProgress.formatObtained(now,ZoneId.systemDefault()));
         boolean done=d.done(criteria.keySet());
         fields.put("criteria",criteria);fields.put("done",done);document.put(key,fields);changed=true;
+        if(done)completed.add(d.id());
+        // A completed alternative can also remove listeners of other triggers.
+        listening.clear();
         if(activeLocations!=null)for(var r:catalog.locationPlan.defaults)if(r.listener.definition()==d&&(done||r.listener.criterion().name().equals(criterion)))activeLocations.clear(r.ord);
         if(!wasDone&&done)rewards.add(new Reward(d.experience(),d.recipes()));
     }

@@ -1,0 +1,57 @@
+/// Native verified stock listener order, including cold trigger-table rebuild after a
+/// large set of inventory claims. Input: exact stock server bundle only.
+module stock_listener_order_fixture
+import json.tree.{Json}
+import nbt.tag.{Tag}
+import world.loot.{Loot,inventory_may_hold}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import world.advancements.{Advancements,PlayerAdvancements,TimeOffsets}
+
+fn rows(p:PlayerAdvancements,loot:Loot,phase:str){
+    for trigger in ["inventory_changed","recipe_unlocked","consume_item","changed_dimension","placed_block","player_killed_entity","tick","location"]{
+        let list=p.listening("minecraft:{trigger}")
+        var joined=String()
+        for (row,_) in list {joined="{joined}{row.id.to_string()}\t{row.criterion}\n"}
+        println("{phase}\t{trigger}\t{list.len()}\t{hex(sha256(joined.to_bytes()))}")
+    }
+    for item in ["emerald","diamond","coal"]{
+        var fields=JavaHashMap<String,Tag>()
+        fields.insert("id",Tag.Str("minecraft:{item}"))
+        fields.insert("count",Tag.Int(1))
+        let stack=Tag.Compound(fields)
+        let key=loot.item_key(some(stack))
+        var joined=String()
+        var count:usize=0
+        for (row,conditions) in p.listening("minecraft:inventory_changed"){
+            if inventory_may_hold(conditions,key){
+                joined="{joined}{row.id.to_string()}\t{row.criterion}\n"
+                count+=1
+            }
+        }
+        println("{phase}\titem:{item}\t{count}\t{hex(sha256(joined.to_bytes()))}")
+    }
+}
+pub fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs) ?? panic("native registries")
+    let a=Advancements.of_unchecked(regs)
+    var p=PlayerAdvancements.fresh(a)
+    let loot=Loot.new(Shared(regs))
+    rows(p,loot,"fresh")
+    for (row,_) in p.listening("minecraft:inventory_changed"){
+        let id=row.id.to_string()
+        if not id.contains("diamond") and not id.contains("emerald"){
+            _=p.award(a,row.at,row.criterion,1760000000000i64)
+        }
+    }
+    rows(p,loot,"hot")
+    let json=Json.Object(p.to_json(a,TimeOffsets.Fixed(0)))
+    let cold=PlayerAdvancements.loaded(a,some(json),"stock-fixture",mut logs)
+    rows(cold,loot,"cold")
+}

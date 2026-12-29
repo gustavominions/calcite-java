@@ -22,7 +22,7 @@ import calcite.wire.ScalarItemStacks.Stack;
 public final class StockAdvancementCatalog {
     record Criterion(String name,String trigger,Map<?,?> conditions) {}
     record Definition(String id,List<Criterion> criteria,List<List<String>> requirements,int experience,List<String> recipes) {
-        boolean done(Set<String> obtained) {
+        boolean done(Set<?> obtained) {
             return !requirements.isEmpty()&&requirements.stream().allMatch(g->g.stream().anyMatch(obtained::contains));
         }
     }
@@ -30,28 +30,65 @@ public final class StockAdvancementCatalog {
     private final Map<String,Set<String>> itemTags;
     record Listener(Definition definition,Criterion criterion) {}
     private final Map<String,List<Listener>> triggers;
+    private final Map<String,List<Listener>> insertion;
+    private final boolean verifiedBundle;
     final PlayerAdvancementLedger.LocationPlan locationPlan;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
-        definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
+        definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);this.verifiedBundle=verifiedBundle;
         var byTrigger=new HashMap<String,List<Listener>>();
-        for(var d:defs.values())for(var c:d.criteria())
-            byTrigger.computeIfAbsent(c.trigger(),k->new ArrayList<>()).add(new Listener(d,c));
-        byTrigger.replaceAll((k,v)->List.copyOf(v));
-        triggers=Map.copyOf(byTrigger);
-        // Advancements.build reads the registry in identifier order; Advancement.of reads
-        // each criterion compound in JavaHashMap order, not JSON/ZIP member order.
-        var location=new ArrayList<Listener>();
-        for(var d:(verifiedBundle?new java.util.TreeMap<>(defs):defs).values()){
-            if(d.criteria().stream().noneMatch(c->c.trigger().equals("minecraft:location")))continue;
+        var source=new ArrayList<>(defs.values());
+        // Registry resources are ordered by full file path (including .json).
+        if(verifiedBundle)source.sort(java.util.Comparator.comparing(d->d.id()+".json"));
+        for(var d:source){
             var criteria=new ArrayList<>(d.criteria());
-            int mask=tableMask(criteria.size());
-            criteria.sort(java.util.Comparator.comparingInt(c->bin(c.name().hashCode(),mask)));
-            for(var c:criteria)if(c.trigger().equals("minecraft:location")&&d.requirements().stream().anyMatch(g->g.contains(c.name())))
-                location.add(new Listener(d,c));
+            if(verifiedBundle){
+                int mask=tableMask(criteria.size());
+                criteria.sort(java.util.Comparator.comparingInt(c->bin(c.name().hashCode(),mask)));
+            }
+            var required=new HashSet<String>();
+            d.requirements().forEach(required::addAll);
+            for(var c:criteria)if(required.contains(c.name()))
+                byTrigger.computeIfAbsent(c.trigger(),k->new ArrayList<>()).add(new Listener(d,c));
         }
-        locationPlan=new PlayerAdvancementLedger.LocationPlan(List.copyOf(location));
+        byTrigger.replaceAll((k,v)->List.copyOf(v));
+        insertion=Map.copyOf(byTrigger);
+        // Default and rebuilt trigger maps are the real native listener insertion sets;
+        // each trigger's JavaHashMap capacity (not the global criterion count) orders keys.
+        if(verifiedBundle)byTrigger.replaceAll((k,v)->bucketOrder(v));
+        triggers=Map.copyOf(byTrigger);
+        locationPlan=new PlayerAdvancementLedger.LocationPlan(insertion.getOrDefault("minecraft:location",List.of()));
+    }
+    private static List<Listener> bucketOrder(List<Listener> source){
+        var ordered=new ArrayList<>(source);
+        int mask=tableMask(ordered.size());
+        ordered.sort(java.util.Comparator.comparingInt(l->bin(locationHash(l),mask)));
+        return List.copyOf(ordered);
+    }
+    /** Native loaded rebuilds only trigger tables whose capacity changes. Live mutes
+     * do not resize them again, and retained insertion order breaks equal-bin ties. */
+    Map<String,List<Listener>> coldOrders(Set<String> loadedIds,java.util.function.Predicate<Listener> muted){
+        if(!verifiedBundle)return Map.of();
+        var removed=new HashMap<String,Integer>();
+        // Like loaded() in the native owner, only look at advancements actually
+        // named by the save before deciding which complete trigger maps to scan.
+        for(String id:loadedIds){
+            var d=definitions.get(id);
+            if(d==null)continue;
+            var required=new HashSet<String>();d.requirements().forEach(required::addAll);
+            for(var c:d.criteria())if(required.contains(c.name())&&muted.test(new Listener(d,c)))
+                removed.merge(c.trigger(),1,Integer::sum);
+        }
+        var rebuilt=new HashMap<String,List<Listener>>();
+        for(var entry:removed.entrySet()){
+            var rows=insertion.get(entry.getKey());
+            int left=rows.size()-entry.getValue();
+            if(left==0)rebuilt.put(entry.getKey(),List.of());
+            else if(tableMask(left)!=tableMask(rows.size()))
+                rebuilt.put(entry.getKey(),bucketOrder(rows.stream().filter(r->!muted.test(r)).toList()));
+        }
+        return Map.copyOf(rebuilt);
     }
     static int tableMask(int count){int n=16;while(count>n-n/4)n*=2;return n-1;}
     static int bin(int hash,int mask){return (hash^(hash>>>16))&mask;}

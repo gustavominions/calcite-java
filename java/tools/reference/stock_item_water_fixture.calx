@@ -1,0 +1,118 @@
+module test.stock_item_water_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.item_entity.{ItemEntity}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub stone:u32; pub water:u32; pub low:u32; pub shallow:bool }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    return some(if y==64 or (not self.shallow and y==65) {if x>=9 {self.low} else {self.water}} else if y<=63 {self.stone} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+struct Sizes {}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+ let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+ let water=f.default_state(f.block_named(String("minecraft:water"))!)
+ let low=match f.with_int(water,String("level"),5){ok(s)=>s,err(e)=>panic("{e}")}
+ let stack=snbt("\{id:\"minecraft:dirt\",count:1\}")
+ for shallow in [true,false] {for nog in [false,true] {for cold in [false,true] {for thin in [false,true] {
+   if thin and not shallow {continue}
+   let shaft=Shaft{stone:stone,water:water,low:low,shallow:shallow}
+   let start=if thin {64.80} else {64.49}
+   var data=compound(snbt("\{Pos:[8.55d,{start}d,8.5d],Motion:[0.012d,-0.022d,0.006d],Rotation:[0.0f,0.0f],Health:5s,Age:20s,PickupDelay:10s,Fire:0s,Air:300s,fall_distance:4.25d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+   data.insert(String("UUID"),uuid_tag((3053i64,1i64)))
+   if nog {data.insert(String("NoGravity"),Tag.Byte(1i8))}
+   var lines=List<Entry>()
+   var o=ItemEntity.loaded(1,2811729812990449635i64,data,some(stack.copy()),mut lines) ?? panic("item load failed")
+   var sounds=List<EntitySound>()
+   for tick in 1..=4 {
+      if cold and tick==3 {
+         let Tag.Compound(saved)=o.saved() else panic("saved shape")
+         o=ItemEntity.loaded(1,2811729812990449635i64,saved,some(stack.copy()),mut lines) ?? panic("cold load failed")
+      }
+      o.tick_moving(f,m,t,types,Sizes{},shaft,-64,false,mut sounds)
+      let depth=o.body.water
+      o.tick_after(f,t,shaft,false,mut sounds)
+      println("{shallow} {nog} {cold} {thin} {tick} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.fall.to_bits()} {o.health} {o.body.fire} {o.age} {o.pickup_delay} {o.body.random.raw_seed()} {sounds.len()} {o.body.in_water} {depth.to_bits()}")
+   }
+ }}}}
+}
