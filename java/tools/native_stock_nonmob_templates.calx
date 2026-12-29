@@ -1,0 +1,151 @@
+/// Official non-mob template rows: native raw placement and chunk parking.
+/// Blocks are omitted to isolate the actual entity placement owner.
+module native_stock_nonmob_templates
+
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.play.{mob_facts_of}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.difficulty.{LocalDifficulty}
+import world.living.{LivingFacts}
+import world.mob.{Occasion}
+import world.modes.{Difficulty}
+import world.structure_mobs.{WorldgenMobs,Seeding}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.generator.{place_uuid}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Settings,BlockInfo,Bounds,transform,place_in_world}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..4 {marked.push(List<u16>())}
+        let fill=Filled {min_y:0,height:64,states:[u16.wrap(f.ids.air_state);16384],ocean_floor:[0;256],world_surface:[0;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let mf=mob_facts_of(reg)!
+    let lf=LivingFacts.new(f)
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let prefix="data/minecraft/structure/"
+    var templates=Templates.new()
+    var names=List<String>()
+    var anchors=0usize
+    for i in 0..data.len() {
+        let path=data.name(i)
+        if not path.starts_with(prefix) or not path.ends_with(".nbt") {continue}
+        let name=path[prefix.len()..path.len()-4]
+        if not name.starts_with("abandoned_camp/camp/") and name!="village/taiga/houses/taiga_armorer_2" {continue}
+        let id="minecraft:{name}"
+        let ti=templates.get_or_create(data,f,id)!
+        let t=templates.list[ti].value.copy()
+        if t.entities.is_empty() {continue}
+        var all=true
+        for ent in t.entities {
+            let Tag.Str(kind)=ent.nbt["id"] else {all=false;break}
+            if kind!="minecraft:cushion" and kind!="minecraft:armor_stand" {all=false;break}
+        }
+        if all {
+            names.push(id)
+            anchors+=t.entities.len()
+        }
+    }
+    names.sort()
+    var out=List<u8>()
+    word(mut out,u32.wrap(names.len()))
+    word(mut out,u32.wrap(anchors))
+    for name in names {
+        word(mut out,u32.wrap(name.len()))
+        out.extend(name.to_bytes())
+    }
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    for (cx,cz) in [(0,0),(-17,3),(19,-33)] {
+        for turn in 0..4 {
+            let seed=47i64
+            let o=Occasion {local:LocalDifficulty.new(Difficulty.Normal,0,0,0.0f32),natural:false,structure:true}
+            var mobs=WorldgenMobs.new(lf.copy(),mf.copy(),o)
+            mobs.dimension=String("minecraft:overworld")
+            mobs.seeding=some(Seeding.new(seed))
+            var r=blank(f,biome,seed,cx,cz)
+            r.mobs=some(mobs)
+            let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64}
+            var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+            let area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:63,max_z:(cz<<4)+15}
+            for name in names {
+                let at=templates.get_or_create(data,f,name)!
+                var t=templates.list[at].value.copy()
+                var min_x=10000
+                var min_z=10000
+                for ent in t.entities {
+                    let (px,_,pz)=transform(ent.bx,ent.by,ent.bz,0,turn,0,0)
+                    min_x=min_x.min(px)
+                    min_z=min_z.min(pz)
+                }
+                let x=(cx<<4)+2-min_x
+                let z=(cz<<4)+2-min_z
+                t.palettes=[List<BlockInfo>()]
+                let placed=place_in_world(e,mut r,t,x,16,z,x,16,z,Settings {rotation:turn,finalize_entities:true,bounds:some(area)},mut placer,2)!
+                word(mut out,if placed {1u32}else{0u32})
+            }
+            word(mut out,u32.wrap(r.random.next_int()))
+            for i in 0..r.chunks.len() {
+                let c=r.chunks[i].copy()
+                var raw=List<u8>()
+                Tag.List(c.entities.copy()).write_any(mut raw)!
+                word(mut out,u32.wrap(raw.len()))
+                out.extend(raw)
+                let dx=i32.wrap(i%3usize)-1
+                let dz=i32.wrap(i/3usize)-1
+                var parked=List<Tag>()
+                for (n,t) in c.entities.enumerate() {
+                    let Tag.Compound(fields)=t else panic("non compound entity")
+                    if fields.contains("UUID") {panic("non mob template generated UUID")}
+                    var tag=fields.copy()
+                    tag.insert("UUID",place_uuid(cx+dx,cz+dz,n))
+                    parked.push(Tag.Compound(tag))
+                }
+                var saved=List<u8>()
+                Tag.List(parked).write_any(mut saved)!
+                word(mut out,u32.wrap(saved.len()))
+                out.extend(saved)
+            }
+        }
+    }
+    write(out)
+    flush()
+}

@@ -365,7 +365,7 @@ public final class SurfaceTerrain {
                         return overworld.scalarClimateDepth(context,x,y,z);
                     }
                 }
-                var fieldsReader=new OreDensity(assets,this::noise,new DepthReference());
+                var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),settings);
                 var shape=fieldsReader.read(fields.get("density"),recursion+1);
                 var richness=fieldsReader.read(fields.get("richness"),recursion+1);
                 var gap=fieldsReader.read(fields.get("filler_gap"),recursion+1);

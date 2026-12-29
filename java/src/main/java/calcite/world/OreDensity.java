@@ -1,5 +1,7 @@
 package calcite.world;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import static calcite.world.SurfaceAssets.i;
@@ -7,7 +9,7 @@ import static calcite.world.SurfaceAssets.number;
 import static calcite.world.SurfaceAssets.map;
 import static calcite.world.SurfaceAssets.text;
 
-/** The compact ore material density subgraphs, with separate scalar and volume interpolation. */
+/** Material density subgraphs: the same numeric functions used by the terrain compiler. */
 final class OreDensity {
     @FunctionalInterface interface Field {
         float at(int x,int y,int z,boolean volume);
@@ -15,88 +17,130 @@ final class OreDensity {
     private final SurfaceAssets assets;
     private final Function<String,TerrainNoise> noise;
     private final Field overworldDepth;
+    private final SurfaceAssets.Settings settings;
+    private int nodes;
 
-    OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth) {
-        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth;
+    OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth,
+               SurfaceAssets.Settings settings) {
+        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth; this.settings=settings;
     }
 
     Field read(Object raw,int depth) {
-        if(depth>96) throw new IllegalArgumentException("ore density exceeds depth limit");
-        if(raw instanceof Number value) {
-            float v=value.floatValue();
-            if(!Float.isFinite(v)) throw new IllegalArgumentException("density constant too large");
-            return (x,y,z,bulk)->v;
-        }
+        return field(root(raw,depth));
+    }
+
+    private static Field field(DirectDensitySlice.Root root) {
+        return (x,y,z,bulk)->bulk?root.sampler().inVolume(x,y,z):root.sampler().sample(x,y,z);
+    }
+
+    private static DirectDensitySlice.Root fieldRoot(Field f) {
+        return new DirectDensitySlice.Root(7,null,new DirectDensitySlice.Sampler() {
+            @Override public float sample(int x,int y,int z) { return f.at(x,y,z,false); }
+            @Override public float inVolume(int x,int y,int z) { return f.at(x,y,z,true); }
+        });
+    }
+
+    private static Float literal(Object raw) {
+        if(raw instanceof Map<?,?> node && "minecraft:constant".equals(ClimateRouter.qualified(text(node.get("type")))))
+            raw=node.get("value");
+        if(raw instanceof Boolean b) return b?1f:0f;
+        if(!(raw instanceof Number n)) return null;
+        float v=n.floatValue();
+        if(!(v>=-1_000_000f && v<=1_000_000f)) throw new IllegalArgumentException("density constant outside codec range");
+        return v;
+    }
+
+    private static float constant(Object raw) {
+        Float f=literal(raw);
+        if(f==null) throw new IllegalArgumentException("expected a density constant");
+        return f;
+    }
+
+    private static DirectDensitySlice.Root fixed(float n) {
+        return new DirectDensitySlice.Root(0,DensityUnary.bounds(n,n),(x,y,z)->n);
+    }
+
+    private DensityNoise.Offset offset(Map<?,?> node,String key,int depth) {
+        Object v=node.containsKey(key)?node.get(key):0L;
+        Float n=literal(v);
+        return new DensityNoise.Offset(root(v,depth),n!=null&&Float.floatToRawIntBits(n)==0);
+    }
+
+    private DirectDensitySlice.Root root(Object raw,int depth) {
+        if(depth>96||++nodes>16384) throw new IllegalArgumentException("ore density exceeds limit");
+        if(raw instanceof Number || raw instanceof Boolean) return fixed(constant(raw));
         if(raw instanceof String key) {
             String id=ClimateRouter.qualified(key);
-            if(id.equals("minecraft:overworld/depth")) return overworldDepth;
-            return read(assets.densities.get(id),depth+1);
+            if(id.equals("minecraft:overworld/depth")) return fieldRoot(overworldDepth);
+            return root(assets.densities.get(id),depth+1);
         }
         var f=map(raw);
-        return switch(text(f.get("type"))) {
-            case "minecraft:cache" -> read(f.get("input"),depth+1);
-            case "minecraft:constant" -> read(f.get("value"),depth+1);
-            case "minecraft:sub","minecraft:add","minecraft:min","minecraft:max","minecraft:mul" -> {
-                var l=read(f.get("left"),depth+1); var r=read(f.get("right"),depth+1);
-                String op=text(f.get("type"));
-                yield (x,y,z,bulk)->{
-                    float a=l.at(x,y,z,bulk);
-                    if(a==0f&&op.equals("minecraft:mul")) return 0f;
-                    float b=r.at(x,y,z,bulk);
-                    return switch(op) {
-                        case "minecraft:sub" -> a-b;
-                        case "minecraft:add" -> a+b;
-                        case "minecraft:min" -> Math.min(a,b);
-                        case "minecraft:max" -> Math.max(a,b);
-                        default -> a*b;
-                    };
-                };
+        String id=ClimateRouter.qualified(text(f.get("type")));
+        String kind=id.startsWith("minecraft:")?id.substring(10):id;
+        return switch(kind) {
+            case "cache" -> root(f.get("input"),depth+1);
+            case "constant" -> fixed(constant(f.get("value")));
+            case "sub","add","min","max","mul","div" -> {
+                Object l=f.get("left"),r=f.get("right");
+                yield DensityBinary.named(kind).compile(root(l,depth+1),root(r,depth+1),literal(l),literal(r));
             }
-            case "minecraft:abs","minecraft:negate","minecraft:clamp" -> {
-                var in=read(f.get("input"),depth+1);
-                yield switch(text(f.get("type"))) {
-                    case "minecraft:abs" -> (x,y,z,bulk)->Math.abs(in.at(x,y,z,bulk));
-                    case "minecraft:negate" -> (x,y,z,bulk)->-in.at(x,y,z,bulk);
-                    default -> {
-                        float lo=(float)number(f.get("min")),hi=(float)number(f.get("max"));
-                        yield (x,y,z,bulk)->Math.clamp(in.at(x,y,z,bulk),lo,hi);
-                    }
-                };
+            case "abs","negate","square","cube","sqrt","half_negative","quarter_negative","reciprocal","squeeze","log","sign" -> {
+                var in=root(f.get("input"),depth+1);
+                var op=DensityUnary.named(kind);
+                yield new DirectDensitySlice.Root(in.axes(),op.range(in.range()),new DirectDensitySlice.Sampler() {
+                    @Override public float sample(int x,int y,int z) { return op.sample(in.sampler().sample(x,y,z)); }
+                    @Override public float inVolume(int x,int y,int z) { return op.sample(in.sampler().inVolume(x,y,z)); }
+                });
             }
-            case "minecraft:range_choice" -> {
-                var in=read(f.get("input"),depth+1);
-                var yes=read(f.get("when_in_range"),depth+1);
-                var no=read(f.get("when_out_of_range"),depth+1);
-                float lo=(float)number(f.get("min_inclusive")),hi=(float)number(f.get("max_exclusive"));
-                yield (x,y,z,bulk)->{
-                    float d=in.at(x,y,z,bulk);
-                    return (d>=lo&&d<hi?yes:no).at(x,y,z,bulk);
-                };
+            case "clamp" -> DensityBinary.clamp(root(f.get("input"),depth+1),constant(f.get("min")),constant(f.get("max")));
+            case "range_choice" -> DensitySelector.rangeChoice(root(f.get("input"),depth+1),
+                    constant(f.get("min_inclusive")),constant(f.get("max_exclusive")),
+                    root(f.get("when_in_range"),depth+1),root(f.get("when_out_of_range"),depth+1));
+            case "interval_select" -> {
+                List<?> thresholds=ClimateRouter.list(f.get("thresholds")), branches=ClimateRouter.list(f.get("functions"));
+                if(thresholds.isEmpty()||branches.size()!=thresholds.size()+1||branches.size()>64)
+                    throw new IllegalArgumentException("invalid interval density alternatives");
+                float[] limits=new float[thresholds.size()];
+                for(int j=0;j<limits.length;j++) {
+                    if(!(thresholds.get(j) instanceof Number)) throw new IllegalArgumentException("non-numeric interval threshold");
+                    limits[j]=constant(thresholds.get(j));
+                    if(j>0&&limits[j]<limits[j-1]) throw new IllegalArgumentException("unordered interval density thresholds");
+                }
+                var choices=new ArrayList<DirectDensitySlice.Root>();
+                for(Object branch:branches) choices.add(root(branch,depth+1));
+                yield DensitySelector.intervalSelect(root(f.get("input"),depth+1),limits,List.copyOf(choices));
             }
-            case "minecraft:noise" -> {
-                TerrainNoise n=noise.apply(ClimateRouter.qualified(text(f.get("noise"))));
-                double xz=number(f.get("xz_scale")),ys=number(f.get("y_scale"));
-                yield (x,y,z,bulk)->bulk?n.volumePoint(x,y,z,xz,ys,1f):n.sample(x*xz,y*ys,z*xz);
+            case "lerp" -> DensityLerp.compile(root(f.get("alpha"),depth+1),root(f.get("first"),depth+1),root(f.get("second"),depth+1));
+            case "pow" -> {
+                Object b=f.get("base"),e=f.get("exponent");
+                yield DensityPower.compile(root(b,depth+1),root(e,depth+1),literal(b)==null?literal(e):null);
             }
-            case "minecraft:gradient" -> {
-                String axis=text(f.get("axis"));
-                int a=i(f.get("from_coordinate")),b=i(f.get("to_coordinate"));
-                float lo=(float)number(f.get("from_value")),hi=(float)number(f.get("to_value"));
-                yield (x,y,z,bulk)->{
-                    int n=switch(axis) { case "x"->x; case "y"->y; default->z; };
-                    if(n<=a) return lo;
-                    if(n>=b) return hi;
-                    if(lo==a&&hi==b) return n;
-                    return lo+(float)(n-a)/(b-a)*(hi-lo);
-                };
+            case "floor","ceil","round","truncate" -> {
+                Object rawMultiple=f.containsKey("multiple")?f.get("multiple"):1L;
+                Float step=literal(rawMultiple);
+                yield DensityRounding.named(kind).compile(root(f.get("input"),depth+1),
+                        root(rawMultiple,depth+1),step!=null&&step==1f);
             }
-            case "minecraft:upscale" -> {
-                var source=read(f.get("input"),depth+1);
+            case "noise" -> DensityNoise.normal(namedNoise(f),number(f.get("xz_scale")),number(f.get("y_scale")),
+                    offset(f,"shift_x",depth+1),offset(f,"shift_y",depth+1),offset(f,"shift_z",depth+1));
+            case "shift_a","shift_b","shift" -> DensityNoise.shift(namedNoise(f),switch(kind) {
+                case "shift_a"->DensityNoise.Shift.A; case "shift_b"->DensityNoise.Shift.B; default->DensityNoise.Shift.XYZ;
+            });
+            case "gradient" -> {
+                var g=DensityGradient.read(f,settings.minY(),settings.height(),settings.sea());
+                yield new DirectDensitySlice.Root(g.axes(),g.range(),g::sample);
+            }
+            case "upscale" -> {
+                var source=field(root(f.get("input"),depth+1));
                 int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
-                yield (x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk);
+                yield fieldRoot((x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk));
             }
             default -> throw new IllegalArgumentException("unsupported density: "+f.get("type"));
         };
+    }
+
+    private TerrainNoise namedNoise(Map<?,?> f) {
+        return noise.apply(ClimateRouter.qualified(text(f.get("noise"))));
     }
 
     private static int cell(Map<?,?> f) {

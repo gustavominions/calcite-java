@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -34,12 +33,31 @@ public final class SavedScheduledFunctions {
         }
     }
 
-    private record Event(long time, long order, String name, Callback callback) {}
-
-    private static final Comparator<Event> ORDER = Comparator.comparingLong(Event::time)
-            .thenComparing((a, b) -> Long.compareUnsigned(a.order(), b.order()));
-    private final PriorityQueue<Event> queue = new PriorityQueue<>(ORDER);
-    private final Map<String, Set<Long>> names = new HashMap<>();
+    // The native names table and physical heap intentionally differ for overdue events:
+    // next_due(now) removes the *now* key, so a stale key without a physical event and an
+    // event without a key can both exist. Keep both, never use a key as the heap identity.
+    private static final class NameRow {
+        final String name;
+        final Set<Long> times = new HashSet<>();
+        Event head;
+        NameRow(String name) { this.name = name; }
+    }
+    private static final class Event {
+        final long time, order;
+        final NameRow row;
+        final Callback callback;
+        int index;
+        Event previous, next;
+        Event(long time, long order, NameRow row, Callback callback) {
+            this.time = time; this.order = order; this.row = row; this.callback = callback;
+        }
+    }
+    private static final Comparator<Event> ORDER = (a,b) -> a.time != b.time
+            ? Long.compare(a.time,b.time) : Long.compareUnsigned(a.order,b.order);
+    /** Indexed min heap. Exact event identity and one intrusive row link permit selective
+     * clear/replace without traversing unrelated timers or adding tombstones. */
+    private final ArrayList<Event> queue = new ArrayList<>();
+    private final Map<String,NameRow> names = new HashMap<>();
     private long nextOrder;
     private boolean dirty;
 
@@ -121,37 +139,97 @@ public final class SavedScheduledFunctions {
     }
 
     public boolean dirty() { return dirty; }
-    public Set<String> ids() { return Set.copyOf(names.keySet()); }
+    public Set<String> ids() {
+        var active = new HashSet<String>();
+        for (var row : names.values()) if (!row.times.isEmpty()) active.add(row.name);
+        return Set.copyOf(active);
+    }
 
     public void schedule(String name, long time, Callback callback) {
         Objects.requireNonNull(name);
         Objects.requireNonNull(callback);
-        if (names.computeIfAbsent(name, ignored -> new HashSet<>()).add(time)) {
-            queue.add(new Event(time, ++nextOrder, name, callback));
-            dirty = true;
+        var row=names.computeIfAbsent(name,NameRow::new);
+        if (row.times.add(time)) {
+            var event=new Event(time,++nextOrder,row,callback);
+            event.next=row.head;
+            if(row.head!=null)row.head.previous=event;
+            row.head=event;
+            int at=queue.size();
+            queue.add(event);
+            siftUp(at,event);
+            dirty=true;
         }
     }
 
     public int remove(String name) {
-        dirty = true;
-        var times = names.remove(name);
-        if (times == null) return 0;
-        queue.removeIf(event -> event.name().equals(name) && times.contains(event.time()));
-        return times.size();
+        dirty=true;
+        var row=names.get(name);
+        if(row==null||row.times.isEmpty())return 0;
+        int count=row.times.size();
+        // Physical duplicates can exist if an earlier overdue event removed a future
+        // event's name/time key. Every matching physical event, not just one, is removed.
+        for(Event event=row.head;event!=null;){
+            Event next=event.next;
+            if(row.times.contains(event.time))removeEvent(event);
+            event=next;
+        }
+        row.times.clear();
+        retire(row);
+        return count;
     }
 
     public void runDue(long now, Consumer<Callback> run) {
-        for (Event event; (event = queue.peek()) != null && event.time() <= now;) {
-            queue.remove();
-            var times = names.get(event.name());
-            if (times != null) {
-                // Vanilla removes the current time, so the name of an overdue event can linger.
-                times.remove(now);
-                if (times.isEmpty()) names.remove(event.name());
-            }
-            dirty = true;
-            run.accept(event.callback());
+        while(!queue.isEmpty()){
+            Event event=queue.getFirst();
+            if(event.time>now)return;
+            // Vanilla removes the current time, so the name of an overdue event can linger.
+            event.row.times.remove(now);
+            removeEvent(event);
+            retire(event.row);
+            dirty=true;
+            run.accept(event.callback);
         }
+    }
+
+    private void retire(NameRow row){
+        if(row.head==null&&row.times.isEmpty())names.remove(row.name);
+    }
+    private void removeEvent(Event event){
+        if(event.previous==null)event.row.head=event.next;
+        else event.previous.next=event.next;
+        if(event.next!=null)event.next.previous=event.previous;
+        event.previous=event.next=null;
+        int at=event.index;
+        Event last=queue.removeLast();
+        if(at<queue.size()){
+            if(at>0&&ORDER.compare(last,queue.get((at-1)>>>1))<0)siftUp(at,last);
+            else siftDown(at,last);
+        }
+        event.index=-1;
+    }
+    private void put(int at,Event event){queue.set(at,event);event.index=at;}
+    private void siftUp(int at,Event event){
+        while(at>0){
+            int parent=(at-1)>>>1;
+            Event above=queue.get(parent);
+            if(ORDER.compare(above,event)<=0)break;
+            put(at,above);at=parent;
+        }
+        put(at,event);
+    }
+    private void siftDown(int at,Event event){
+        int half=queue.size()>>>1;
+        while(at<half){
+            int child=(at<<1)+1;
+            Event below=queue.get(child);
+            int right=child+1;
+            if(right<queue.size()&&ORDER.compare(below,queue.get(right))>0){
+                below=queue.get(right);child=right;
+            }
+            if(ORDER.compare(event,below)<=0)break;
+            put(at,below);at=child;
+        }
+        put(at,event);
     }
 
     public CompoundTag pack() {
@@ -166,12 +244,12 @@ public final class SavedScheduledFunctions {
 
     private static CompoundTag pack(Event event) {
         var callback = new HashMap<String, Tag>();
-        callback.put("id", new StringTag(event.callback().id()));
-        callback.put("type", new StringTag(event.callback().kind() == Kind.FUNCTION
+        callback.put("id", new StringTag(event.callback.id()));
+        callback.put("type", new StringTag(event.callback.kind() == Kind.FUNCTION
                 ? "minecraft:function" : "minecraft:function_tag"));
         var fields = new HashMap<String, Tag>();
-        fields.put("trigger_time", new LongTag(event.time()));
-        fields.put("id", new StringTag(event.name()));
+        fields.put("trigger_time", new LongTag(event.time));
+        fields.put("id", new StringTag(event.row.name));
         fields.put("callback", new CompoundTag(callback));
         return new CompoundTag(fields);
     }

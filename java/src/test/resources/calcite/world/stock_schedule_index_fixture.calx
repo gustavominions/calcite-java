@@ -1,0 +1,96 @@
+/// Actual native world.scheduled.ScheduledEvents, including stale name keys.
+/// The TSV encodes operations and expected native results, not a Java model.
+module stock_schedule_index_fixture
+import world.scheduled.{ScheduledEvents,Scheduled}
+import resources.identifier.{Identifier}
+
+fn callback(name:String)->Scheduled{
+    if name.starts_with("#") { return Scheduled.Tag(Identifier.parse(name[1..])!) }
+    return Scheduled.Function(Identifier.parse(name)!)
+}
+fn spelled(run:Scheduled)->String{
+    return match run {
+        Scheduled.Function(id)=>id.to_string(),
+        Scheduled.Tag(id)=>"#{id.to_string()}",
+    }
+}
+fn add(q:mut ScheduledEvents,name:String,time:i64,run:String){
+    q.schedule(name.copy(),time,callback(run.copy()))
+    println("s\t{name}\t{time}\t{run}\t{q.dirty}")
+}
+fn remove(q:mut ScheduledEvents,name:String){
+    let count=q.remove(name.copy())
+    println("r\t{name}\t{count}\t{q.dirty}")
+}
+fn state(q:ScheduledEvents){
+    var ids=q.ids()
+    ids.sort()
+    let names=ids.join(",")
+    let packed=q.packed().to_snbt()
+    println("p\t{names}\t{packed}\t{q.dirty}")
+}
+fn clean(q:mut ScheduledEvents){
+    _=q.pack()
+    println("c\t{q.dirty}")
+}
+fn due(q:mut ScheduledEvents,now:i64,mode:i32){
+    var runs=List<String>()
+    var removed=-1
+    while let run=q.next_due(now){
+        let id=spelled(run)
+        runs.push(id.copy())
+        // Callback may reinsert a name/time whose key the overdue first timer took.
+        if id=="fixture:first" and mode!=0 {
+            q.schedule(String("fixture:tie"),now,callback(String("fixture:third")))
+            if mode==2{removed=q.remove(String("fixture:tie"))}
+        }
+    }
+    let delivered=runs.join(",")
+    println("d\t{now}\t{mode}\t{delivered}\t{removed}\t{q.dirty}")
+}
+fn main(){
+    var q=ScheduledEvents.fresh()
+    clean(mut q)
+    add(mut q,String("fixture:tie"),5,String("fixture:first"))
+    add(mut q,String("fixture:tie"),10,String("fixture:second"))
+    add(mut q,String("fixture:tie"),10,String("fixture:duplicate"))
+    add(mut q,String("#fixture:tie"),10,String("#fixture:tag"))
+    state(q)
+    due(mut q,10,1)
+    state(q)
+    remove(mut q,String("fixture:tie"))
+    remove(mut q,String("#fixture:tie"))
+    clean(mut q)
+    add(mut q,String("fixture:tie"),15,String("fixture:first"))
+    add(mut q,String("fixture:tie"),20,String("fixture:second"))
+    add(mut q,String("fixture:other"),20,String("fixture:other"))
+    due(mut q,20,2)
+    state(q)
+    remove(mut q,String("fixture:tie"))
+    clean(mut q)
+    // Broad selected churn, equal times, negative times, duplicates and late dispatch.
+    var i=0
+    while i<320 {
+        let owner=(i*47+7)%61
+        let when=i64((i*37+11)%117)-30
+        let name="fixture:q{owner}"
+        let run=if i%7==0{"#fixture:event{i}"}else{"fixture:event{i}"}
+        add(mut q,name,when,run)
+        if i%5==0{remove(mut q,"fixture:q{(i*19+17)%61}")}
+        if i%19==0{due(mut q,i64(i/5)-21,0)}
+        if i%31==0{state(q); clean(mut q)}
+        i+=1
+    }
+    add(mut q,String("fixture:edge"),i64.MAX,String("fixture:maximum"))
+    add(mut q,String("fixture:edge"),i64.MIN,String("fixture:minimum"))
+    add(mut q,String("fixture:edge"),0,String("fixture:zero"))
+    state(q)
+    due(mut q,i64.MIN,0)
+    due(mut q,500,0)
+    state(q)
+    remove(mut q,String("fixture:edge"))
+    state(q)
+    due(mut q,i64.MAX,0)
+    state(q)
+    clean(mut q)
+}

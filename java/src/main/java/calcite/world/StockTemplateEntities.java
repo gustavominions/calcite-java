@@ -73,10 +73,19 @@ final class StockTemplateEntities {
         tags.put("Pos",new ListTag(6,List.of(new DoubleTag(rx),new DoubleTag(ry),new DoubleTag(rz))));
         tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
         if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch,bastion))return;
+        if(parkedStockAnchor(id.value())){
+            // Native place_entity keeps these raw non-mob rows without UUID;
+            // the detached handoff assigns the native chunk/ordinal placeholder.
+            region.addParkedStockTemplateEntity(at,new CompoundTag(tags));
+            return;
+        }
         UUID uuid=mob&&finalize?StockStructureMobs.finish(id.value(),tags,region,rx,ry,rz):UUID.randomUUID();
         long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
         tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));
         region.addEntity(at,new CompoundTag(tags));
+    }
+    static boolean parkedStockAnchor(String id){
+        return id.equals("minecraft:cushion")||id.equals("minecraft:armor_stand");
     }
     private static int rotate(int dir,int turn) {
         int[] order={2,5,3,4};

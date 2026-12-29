@@ -129,6 +129,9 @@ final class FeatureRegion {
         boolean hasRealBlockEntities(){return blockEntities.values().stream().anyMatch(BlockEntity::real);}
         final TickQueue blocksScheduled=new TickQueue(),fluidsScheduled=new TickQueue();
         final List<Tag> entities=new ArrayList<>();
+        // Only the dedicated official non-mob template insertion records
+        // these rows; no arbitrary saved body is assigned a new identity.
+        java.util.BitSet parkedTemplateRows;
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
             level=base.level(); properties=base.properties; wide=base.wide;
@@ -795,6 +798,15 @@ final class FeatureRegion {
                     ||!Double.isFinite(x.value())||!Double.isFinite(z.value())
                     ||Math.floor(x.value()/16)!=pos.x()||Math.floor(z.value()/16)!=pos.z())
                 throw new IllegalArgumentException("invalid generated entity destination "+pos);
+            int index=result.size();
+            if(chunk.parkedTemplateRows!=null&&chunk.parkedTemplateRows.get(index)){
+                if(chunk.savedInput||chunk.imposter||entity.children().containsKey("UUID")
+                        ||!StockTemplateEntities.parkedStockAnchor(((StringTag)entity.children().get("id")).value()))
+                    throw new IllegalStateException("invalid parked stock template entity "+pos);
+                var fields=new HashMap<String,Tag>(entity.children());
+                fields.put("UUID",ParkedEntityUuids.at(pos,index));
+                entity=new CompoundTag(fields);
+            }
             result.add(entity);
         }
         return List.copyOf(result);
@@ -827,10 +839,25 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:beehive",fields);
     }
 
-    void addEntity(Pos p,Tag nbt) {
+    void addEntity(Pos p,Tag nbt) { addEntity(p,nbt,false); }
+
+    void addParkedStockTemplateEntity(Pos p,CompoundTag nbt){
+        if(!(nbt.children().get("id") instanceof StringTag id)||!StockTemplateEntities.parkedStockAnchor(id.value())
+                ||nbt.children().containsKey("UUID"))throw new IllegalArgumentException("not a stock parked template row");
+        addEntity(p,nbt,true);
+    }
+    private void addEntity(Pos p,Tag nbt,boolean parkedStockTemplate) {
         var chunk=resolve(p.x,p.z);
         if(chunk!=null)refuseImposterWrite(chunk);
-        if(chunk!=null&&!chunk.imposter){refuseSharedWrite();chunk.entities.add(nbt);}
+        if(chunk!=null&&!chunk.imposter){
+            refuseSharedWrite();
+            if(parkedStockTemplate){
+                if(chunk.savedInput)throw new UnsupportedOperationException("saved terrain needs its existing entity owner");
+                if(chunk.parkedTemplateRows==null)chunk.parkedTemplateRows=new java.util.BitSet();
+                chunk.parkedTemplateRows.set(chunk.entities.size());
+            }
+            chunk.entities.add(nbt);
+        }
     }
 
     void mark(Pos at) {
