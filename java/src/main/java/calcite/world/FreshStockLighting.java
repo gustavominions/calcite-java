@@ -19,10 +19,16 @@ public final class FreshStockLighting {
         /** The live light owner can receive the generated engine's implicit
          * empty layers, whereas an ordinary cold load receives only NBT. */
         public SavedChunkFeed.LoadedChunk lightingBody(SavedChunkFeed.Dimension dimension)throws java.io.IOException {
+            // The existing cold reader may transfer its privately decoded
+            // body once, after physical acceptance and packet construction.
+            if(handoff!=null&&handoff.document==document){
+                var prepared=handoff.takePrepared(dimension);
+                if(prepared!=null)return prepared;
+            }
             var light=document.tag().children().get("isLightOn");
             boolean lit=light instanceof ByteTag b && b.value()!=0;
             var body=lit?SavedChunkFeed.decodeStock(document,dimension):SavedChunkFeed.decodeStockForLighting(document,dimension);
-            return lit&&handoff!=null&&handoff.document==document ? handoff.restore(body,dimension) : body;
+            return lit&&handoff!=null&&handoff.document==document&&!handoff.startup ? handoff.restore(body,dimension) : body;
         }
     }
 
@@ -34,11 +40,22 @@ public final class FreshStockLighting {
     public static final class Handoff {
         private final ChunkNbtDocument document;
         private final java.util.BitSet sky,block;
-
+        private final boolean startup;
+        private final SavedChunkFeed.Dimension preparedDimension;
+        private SavedChunkFeed.LoadedChunk prepared;
         private Handoff(ChunkNbtDocument document,ChunkPacket.Light light) {
-            this.document=document;
+            this.document=document;startup=false;preparedDimension=null;
             sky=java.util.BitSet.valueOf(light.emptySkyMask());
             block=java.util.BitSet.valueOf(light.emptyBlockMask());
+        }
+
+        private Handoff(SavedChunkFeed.LoadedChunk body,SavedChunkFeed.Dimension dimension){
+            document=body.originalDocument();startup=true;preparedDimension=dimension;prepared=body;
+            sky=new java.util.BitSet();block=new java.util.BitSet();
+        }
+        private synchronized SavedChunkFeed.LoadedChunk takePrepared(SavedChunkFeed.Dimension dimension){
+            if(!startup||!preparedDimension.equals(dimension))return null;
+            var result=prepared;prepared=null;return result;
         }
 
         private static List<NibbleLayer> restore(List<NibbleLayer> original,java.util.BitSet mask)throws java.io.IOException {
@@ -56,6 +73,15 @@ public final class FreshStockLighting {
             return new SavedChunkFeed.LoadedChunk(body.position(),body.world(),restore(body.sky(),sky),
                     restore(body.block(),block),body.projected(),body.entityPositions(),body.originalDocument(),body.sourceDigest());
         }
+    }
+
+    /** Exact ordinary saved-current read receipt; no generated empty-layer
+     * authority, packet or admission before the physical reader's fence. */
+    static Full preparedFull(SavedChunkFeed.LoadedChunk body,SavedChunkTicks.Queues ticks,
+            ChunkNbtDocument document,SavedChunkFeed.Dimension dimension){
+        if(body.originalDocument()!=document||!body.position().equals(document.position()))
+            throw new IllegalArgumentException("startup body source differs");
+        return new Full(body.packet(),ticks,document,new Handoff(body,dimension));
     }
 
     /** Called by the exact stock publication owner, using its checked

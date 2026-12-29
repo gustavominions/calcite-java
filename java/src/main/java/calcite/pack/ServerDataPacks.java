@@ -294,6 +294,9 @@ public final class ServerDataPacks {
         return filters.stream().noneMatch(rules -> PackResourceStacks.matchesFilter(rules, id));
     }
 
+    /** Holder freeze needs only existence in this already captured winner map. */
+    boolean hasCapturedResource(String namespace,String path){return overrides.containsKey(new Id(namespace,path));}
+
     /** The winning resource from world packs, if any. */
     public Optional<byte[]> resource(String namespace, String path) {
         byte[] bytes = overrides.get(new Id(namespace, path));

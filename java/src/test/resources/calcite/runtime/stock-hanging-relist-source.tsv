@@ -1,0 +1,28 @@
+check 80 0 101 1 true
+check 80 0 101 2 false
+survive 80 0 2
+relist 80 1 2 1
+check 80 1 102 2 true
+check 80 1 102 1 false
+survive 80 1 1
+relist 80 2 2 1
+check 80 2 102 2 true
+check 80 2 102 1 false
+survive 80 2 1
+check 80 3 101 1 true
+check 80 3 101 2 false
+survive 80 3 2
+check 0 0 101 1 true
+check 0 0 101 2 false
+survive 0 0 2
+relist 0 1 1 2
+check 0 1 102 1 true
+check 0 1 102 2 false
+survive 0 1 2
+relist 0 2 2 1
+check 0 2 102 2 true
+check 0 2 102 1 false
+survive 0 2 1
+check 0 3 101 1 true
+check 0 3 101 2 false
+survive 0 3 2

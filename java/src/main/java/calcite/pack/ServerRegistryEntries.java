@@ -51,6 +51,7 @@ public final class ServerRegistryEntries {
         references.addAll(dimensionRefs);
         references.addAll(dimensionHolderReferences(bound));
         verifyFrozen(references,bound);
+        StockWorldgenHolders.validate(packs,base,entries,references);
         // Stock's exact authenticated timeline table is already consistent.
         // Once selected timelines change it, validate the effective (winning
         // entries only) final table before returning any bound snapshot.

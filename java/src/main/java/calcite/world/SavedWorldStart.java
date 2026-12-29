@@ -2023,7 +2023,39 @@ public final class SavedWorldStart implements AutoCloseable {
 
     public record StockTicketInput(CompoundTag data,Optional<StockTicketSave> writable) {}
     private record StartupTicketRead(WorldTimeFiles.Image image,CompoundTag data){}
-    private record StartupChunkRead(byte[] raw,ChunkNbtDocument document){}
+    private record StartupChunkRead(byte[] raw,ChunkNbtDocument document,
+            SavedChunkFeed.LoadedChunk body,long bodyCharge){
+        StartupChunkRead(byte[] raw,ChunkNbtDocument document){this(raw,document,null,0);}
+    }
+    private static final long STARTUP_BODY_BUDGET=32L<<20;
+    private static final int STARTUP_BODY_COUNT=32;
+    private int startupBodyCaptured,startupBodyReused,startupBodyDiscarded;
+    private long startupBodyBytes;
+    public record StartupBodyReadStats(int captured,int reused,int discarded,long retainedCharge){}
+    public synchronized StartupBodyReadStats startupBodyReadStats(){
+        return new StartupBodyReadStats(startupBodyCaptured,startupBodyReused,startupBodyDiscarded,startupBodyBytes);
+    }
+    /** Conservative charge for two palettes, their lookup/storage arrays, section
+     * counters, bounded light layers and heightmaps. The physical NBT has its
+     * separate existing 16 MiB receipt budget. */
+    private static long startupBodyCharge(SavedChunkFeed.Dimension bounds){
+        return 65536L+65536L*bounds.sections();
+    }
+    private boolean canDecodeStartupBody(ChunkNbtDocument doc,Realm realm){
+        if(firstLevel.task==null||firstLevel.ready||firstLevel.recovered!=null||rescue!=null
+                ||declaredRegistryPresent||editableContinuity||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures")))
+            return false;
+        var fields=doc.tag().children();
+        var be=fields.get("block_entities");
+        var flag=fields.get("isLightOn");
+        // Only an exact ordinary stored, lit body; let every native recovery,
+        // packed block entity, template or retrogen path keep its original lane.
+        if(be!=null&&!(be instanceof ListTag rows&&rows.elements().isEmpty())
+                ||!(flag instanceof ByteTag lit&&lit.value()==1)||fields.containsKey("below_zero_retrogen")
+                ||fields.containsKey("blending_data")||fields.containsKey("UpgradeData")
+                ||fields.containsKey("calcite:provider_biomes"))return false;
+        return doc.canonicalStockSectionY(realm.bounds().minSection(),realm.bounds().sections())==doc;
+    }
     private record StartupRealmRead(CompoundTag settings,Map<ChunkPos,StartupChunkRead> slots,
             Map<ChunkPos,StartupChunkRead> protos,Map<ChunkPos,StartupChunkRead> outerFulls){}
     private int startupOuterFullCaptured,startupOuterFullReused,startupOuterFullChanged,startupOuterFullDiscarded;
@@ -2082,7 +2114,8 @@ public final class SavedWorldStart implements AutoCloseable {
         var tickets=new HashMap<String,StartupTicketRead>();
         var reads=new HashMap<String,StartupRealmRead>();
         long total=0,terrainBytes=0,protoBytes=0,outerFullBytes=0;
-        int count=0,protoCount=0,outerFullCount=0,probes=0;
+        int count=0,protoCount=0,outerFullCount=0,probes=0,bodyCount=0;
+        long bodyCharge=0;
         // Existing starts reader refuses protected generation or journal-owned startup.
         var protectedData=root.resolve("data/calcite");
         boolean starts=firstLevel.recovered==null&&(Files.notExists(protectedData,NOFOLLOW_LINKS)||
@@ -2123,7 +2156,18 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))||tags.containsKey("retrogen"))continue;
                     boolean full=doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent();
                     if(demand.full().contains(at)&&full){
-                        slots.put(at,new StartupChunkRead(raw,doc));count++;total+=raw.length;terrainBytes+=raw.length;
+                        // Decode the actual stock column privately while the
+                        // first saver is still outstanding. No packet, owner,
+                        // POI repair or write capability accompanies this body.
+                        SavedChunkFeed.LoadedChunk body=null;
+                        long charge=startupBodyCharge(realm.bounds());
+                        if(starts&&bodyCount<STARTUP_BODY_COUNT&&charge<=STARTUP_BODY_BUDGET-bodyCharge&&canDecodeStartupBody(doc,realm)){
+                            try{body=SavedChunkFeed.decodeStock(doc,realm.bounds());}
+                            catch(IOException|IllegalArgumentException unsuitable){/* ordinary strict/recovery reader owns errors */}
+                            if(body!=null&&firstLevel.ready)body=null;
+                            if(body!=null){bodyCount++;bodyCharge+=charge;}
+                        }
+                        slots.put(at,new StartupChunkRead(raw,doc,body,body==null?0:charge));count++;total+=raw.length;terrainBytes+=raw.length;
                     }else if(starts&&full&&outerFullCount<maxOuterFulls&&!tags.containsKey("below_zero_retrogen")&&tags.get("structures") instanceof CompoundTag){
                         // An outer border/start query may still find a FULL
                         // record. Only its immutable physical read is overlapped;
@@ -2158,7 +2202,8 @@ public final class SavedWorldStart implements AutoCloseable {
         for(var byRealm:poiReads.values())for(var read:byRealm.values())startupPoiStats.capture(read);
         startupRegionCaptured=count;startupRegionBytes=terrainBytes;
         startupProtoCaptured=protoCount;startupProtoBytes=protoBytes;
-        startupOuterFullCaptured=outerFullCount;startupOuterFullBytes=outerFullBytes;preparedStartupRegions=true;
+        startupOuterFullCaptured=outerFullCount;startupOuterFullBytes=outerFullBytes;
+        startupBodyCaptured=bodyCount;startupBodyBytes=bodyCharge;preparedStartupRegions=true;
     }
 
     /** Capture a current ticket file or the native new empty saved-data owner (CAL-709). */
@@ -3006,6 +3051,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 return loaded(at,ChunkNbtDocument.read(raw.orElseThrow()));
             }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at,ChunkNbtDocument original)throws IOException {
+                return loaded(at,original,null);
+            }
+            /** Consume a detached startup body only after the same ordinary
+             * physical reader, permit, and exact canonical source checks. */
+            private Optional<FreshStockLighting.Full> loaded(ChunkPos at,ChunkNbtDocument original,
+                    SavedChunkFeed.LoadedChunk prepared)throws IOException {
                 if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                 // Rebuild supported template starts as the saved-start loader does,
                 // without starting a generator or writing the read. Keep the exact
@@ -3020,8 +3071,20 @@ public final class SavedWorldStart implements AutoCloseable {
                             .canonicalStockUnlitLightTags(realm.bounds().minSection(),realm.bounds().sections());
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
-                FreshStockLighting.Full full;
-                try{full=readExistingFull(document);}
+                FreshStockLighting.Full full=null;
+                if(prepared!=null){
+                    if(document==prepared.originalDocument()&&feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges()
+                            &&StockLoadedBlockEntityFields.canonicalCurrent(document,realm.bounds())==document){
+                        try{
+                            // The ordinary caller's exact tick codec still
+                            // owns its queues. No early recovery/diagnostics.
+                            var queues=ticks.read(at,document.tag());
+                            full=FreshStockLighting.preparedFull(prepared,queues,document,realm.bounds());
+                        }catch(IllegalArgumentException unsuitable){/* original reader handles invalid source */}
+                    }
+                    if(full==null)startupBodyDiscarded++;else startupBodyReused++;
+                }
+                try{if(full==null)full=readExistingFull(document);}
                 catch(IOException invalid){
                     if(!feed.usesVanillaRegistries()||dataPacks.hasWorldChanges())throw invalid;
                     StockPaletteRecovery.Result recovered;
@@ -3115,8 +3178,9 @@ public final class SavedWorldStart implements AutoCloseable {
                         var receipt=startupSlots.remove(at);
                         if(receipt!=null){
                             startupRegionBytes-=receipt.raw().length;
+                            startupBodyBytes-=receipt.bodyCharge();
                             if(bytes.isPresent()&&Arrays.equals(bytes.orElseThrow(),receipt.raw()))startupRegionReused++;
-                            else {startupRegionChanged++;receipt=null;}
+                            else {startupRegionChanged++;if(receipt.body()!=null)startupBodyDiscarded++;receipt=null;}
                         }
                         if(bytes.isEmpty()){
                             takeStartupProto(at,null);return new SavedRead.Loaded(Optional.empty());
@@ -3138,7 +3202,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         // Current FULL is neither a decoration/terrain prefix
                         // nor a promotable saved stage. Keep the same canonical
                         // FULL decoder and exact raw source for later writes.
-                        var body=loaded(at,original);
+                        var body=loaded(at,original,receipt==null?null:receipt.body());
                         return new SavedRead.Loaded(permitted.get()?body:Optional.empty());
                     }
                 });

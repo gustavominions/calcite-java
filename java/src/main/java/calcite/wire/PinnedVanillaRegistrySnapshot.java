@@ -111,6 +111,19 @@ public final class PinnedVanillaRegistrySnapshot {
         }
         return Map.copyOf(result);
     }
+    /** Names still represented by the exact known stock pack, not merely a
+     * replacement whose network NBT happens to equal stock. */
+    public java.util.Set<String> retainedStockEntryNames(String registry)throws IOException{
+        if(!verified)return java.util.Set.of();
+        if(pristine)return entryNames(registry);
+        int slot=REGISTRY_ORDER.indexOf(registry);
+        if(slot<0)return java.util.Set.of();
+        var data=ConfigurationPackets.readRegistry(compact.get(slot));
+        if(!data.id().equals(registry))throw new ProtocolException("registry differs from retained stock table");
+        var stock=new java.util.HashSet<String>();
+        for(var entry:data.entries())if(entry.data()==null)stock.add(entry.id());
+        return java.util.Set.copyOf(stock);
+    }
     public boolean verifiedExport(){return verified;}
     /** Exact pinned export, not a server overlay merely derived from it. */
     public boolean pristineVerifiedExport(){return verified&&pristine;}
@@ -241,15 +254,20 @@ public final class PinnedVanillaRegistrySnapshot {
         int slot = REGISTRY_ORDER.indexOf(registry.getKey());
         if (slot < 0) throw new ProtocolException("unknown synchronized registry " + registry.getKey());
         var original = ConfigurationPackets.readRegistry(complete.get(slot));
+        var priorCompact = ConfigurationPackets.readRegistry(compact.get(slot));
+        if(!original.id().equals(priorCompact.id())||original.entries().size()!=priorCompact.entries().size())
+            throw new ProtocolException("registry differs from prior compact owner");
         var values = new ArrayList<ConfigurationPackets.RegistryEntry>();
         var compactValues = new ArrayList<ConfigurationPackets.RegistryEntry>();
         var remaining = new java.util.TreeMap<>(registry.getValue());
-        for (var entry : original.entries()) {
+        for (int i=0;i<original.entries().size();i++) {
+            var entry=original.entries().get(i); var prior=priorCompact.entries().get(i);
+            if(!entry.id().equals(prior.id()))throw new ProtocolException("registry order differs from prior compact owner");
             var replacement = remaining.remove(entry.id());
             values.add(replacement == null ? entry : new ConfigurationPackets.RegistryEntry(entry.id(), replacement));
-            compactValues.add(replacement == null
-                    ? new ConfigurationPackets.RegistryEntry(entry.id(), null)
-                    : new ConfigurationPackets.RegistryEntry(entry.id(), replacement));
+            // A prior selected replacement still belongs to its original
+            // non-stock pack; an unrelated overlay cannot make it known stock.
+            compactValues.add(replacement == null ? prior : new ConfigurationPackets.RegistryEntry(entry.id(), replacement));
         }
         remaining.forEach((id, data) -> {
             values.add(new ConfigurationPackets.RegistryEntry(id, data));

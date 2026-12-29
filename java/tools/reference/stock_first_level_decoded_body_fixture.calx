@@ -1,0 +1,103 @@
+/// Native stock current FULL reader over the actual Java physical MCA fixture.
+/// The startup saver itself has no different terrain mathematics (D2670).
+module test.stock_first_level_decoded_body_fixture
+
+import nbt.tag.{Accounter, Tag, read_unnamed}
+import registry.builtin.{builtin_entries, builtin_names}
+import registry.registries.{Registries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkData, ChunkFormat, LoadCache}
+import storage.region.{stored_in, index_of, file_name, unpack}
+import std.bytes.{hex}
+import std.env.{args}
+import std.fs.{read}
+import std.hash.{sha256}
+import world.pos.{ChunkPos}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn format() -> ChunkFormat {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) { r.add(full(e), none) }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(Identifier { namespace: "minecraft", path: "worldgen/biome" }, true)
+    biomes.add(Identifier { namespace: "minecraft", path: "plains" }, some(0))
+    biomes.add(Identifier { namespace: "minecraft", path: "desert" }, some(0))
+    return ChunkFormat.new(Registries { synced: [biomes], builtin: builtin })!
+}
+
+fn root(raw: List<u8>) -> JavaHashMap<String, Tag> {
+    var at: usize = 0
+    var acc = Accounter.unlimited()
+    let Tag.Compound(fields) = read_unnamed(raw, mut at, mut acc)! else panic("chunk root")
+    return fields
+}
+
+fn witness(f: ChunkFormat, folder: String, pos: ChunkPos) {
+    let file = read("{folder}/{file_name(pos)}")!
+    let stored = stored_in(file,index_of(pos)) else panic("physical slot absent")
+    var logs = List<Entry>()
+    let raw = unpack(pos, stored, mut logs)! else panic("physical chunk absent")
+    let data = ChunkData.parse(f,-4,24,root(raw),mut logs)! else panic("native FULL read refused")
+    if not logs.is_empty() or data.pos != pos or not data.light_correct or not f.is_full(data.status) or data.sections.len() != 24 {
+        panic("unexpected native read: {logs}")
+    }
+    var states = List<u8>()
+    var biomes = List<u8>()
+    var light = List<u8>()
+    var heights = List<u8>()
+    for i in 0..24usize {
+        let section = data.sections[i].copy()
+        if section.y != i32.wrap(i)-4 { panic("unexpected section order") }
+        let blocks = section.blocks else panic("body blocks absent")
+        let bio = section.biomes else panic("body biomes absent")
+        for j in 0..4096usize {
+            let v = blocks.get_at(j)
+            for shift in [24u32,16u32,8u32,0u32] { states.push(u8.wrap(v >> shift)) }
+            let n = f.biomes.name(bio.get_at(j))
+            if n == "minecraft:desert" { biomes.push(1) }
+            else if n == "minecraft:plains" { biomes.push(0) }
+            else { panic("foreign biome {n}") }
+        }
+        let sky = section.sky_light else panic("saved sky absent")
+        let block = section.block_light else panic("saved block absent")
+        for b in sky { light.push(u8.wrap(b)) }
+        for b in block { light.push(u8.wrap(b)) }
+    }
+    for i in [1usize,3usize,4usize,5usize] {
+        let words = data.heightmaps[i] else panic("heightmap absent")
+        for v in words {
+            for shift in [56u64,48u64,40u64,32u64,24u64,16u64,8u64,0u64] { heights.push(u8.wrap(u64.wrap(v) >> shift)) }
+        }
+    }
+    // Fast native byte reader, if eligible, is checked against the actual
+    // tree reader's standard canonical storage result too.
+    var cache = LoadCache.new()
+    let direct = ChunkData.parse_bytes(f,-4,24,raw,mut cache) else panic("native direct reader refused")
+    var tree_bytes = List<u8>()
+    var direct_bytes = List<u8>()
+    data.write_bytes(f,mut tree_bytes)!
+    direct.write_bytes(f,mut direct_bytes)!
+    if tree_bytes != direct_bytes { panic("native direct/current read differs") }
+    println("{pos.x} {pos.z} {hex(sha256(raw))} {hex(sha256(states))} {hex(sha256(biomes))} {hex(sha256(light))} {hex(sha256(heights))}")
+}
+
+pub fn main() {
+    let argv = args()
+    let f = format()
+    if argv.len() != 1 { panic("expected physical region folder") }
+    for pos in [ChunkPos { x:32,z:32 },ChunkPos { x:31,z:31 },ChunkPos { x:31,z:32 }] {
+        witness(f,argv[0],pos)
+    }
+}

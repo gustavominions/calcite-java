@@ -1,0 +1,258 @@
+module test.stock_hanging_relist_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.hanging.{Hanging,FRAME}
+import world.pos.{ChunkPos}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks,Aabb}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{MobLight}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+import random.taped.{TapedRandom}
+import server.log.{Entry}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub idle:bool;pub stone:u32}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{_=y;return some(if x>=0 and x<16 and z==9{self.stone}else{0u32})}
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return chunk_z==0 and (chunk_x==0 or (self.idle and chunk_x==1))}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticks_entities(chunk_x,chunk_z)}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+
+fn add(es:mut Entities,mode:i32,y:i32){
+    es.add_hanging(Hanging.frame(1,1,FRAME,(8,y,8),2))
+    if mode<2{
+        es.add_hanging(Hanging.painting(2,2,(8,y-2,8),2,(0,String("minecraft:pointer"),4,4)))
+    }else{es.add_hanging(Hanging.frame(2,2,FRAME,(8,y-1,8),2))}
+}
+fn move(es:mut Entities,y:i32){
+    var h=es.lend_hanging(1) ?? panic("native held frame")
+    let Tag.Compound(saved)=h.saved() else panic("frame saved")
+    var row=saved
+    row.insert(String("block_pos"),Tag.IntArray([8,y-1,8]))
+    var lines=List<Entry>();let before=h.since_check
+    if not h.load_onto(row,none,List<u8>(),none,mut lines){panic("native block_pos edit")}
+    if h.since_check!=before or h.at!=(8,y-1,8){panic("frame did not preserve interval")}
+    es.give_back_hanging(h)
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let air=Air{idle:true,stone:stone}
+    for y in [80,0]{for mode in 0..4{
+        var es=Entities.new();es.level_random=some(TapedRandom.new(184))
+        es.entity_drops=false
+        add(mut es,mode,y)
+        var entry=100u64
+        for now in 1..=102{
+            if now==51{
+                if mode>=2{move(mut es,y)}
+                if mode==1 or mode==2{
+                    let col=ChunkPos{x:0,z:0}
+                    print("relist {y} {mode}")
+                    // Exact native network.take_newly_listed dispatch.
+                    for id in es.in_chunk(col){print(" {id}");es.tick_again(id,entry);entry+=1u64}
+                    println("")
+                    // No entity self tick on this wall turn; listing and
+                    // the actual survival interval are separate.
+                    continue
+                }
+            }
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){
+                let who=es.shown_by.copy()
+                let events=es.take_shown()
+                for k in 0usize..events.len(){
+                    if let Shown.Check=events[k]{
+                        let id=who[k]
+                        let h=es.hanging_of(id) ?? panic("missing native due hanging")
+                        let (x0,y0,z0,x1,y1,z1)=h.pop_box()
+                        let pop=Aabb{min_x:x0,min_y:y0,min_z:z0,max_x:x1,max_y:y1,max_z:z1}
+                        // This fixture's one complete stone plane is neutral;
+                        // Native hanging_survives's final entity query is
+                        // the sole deciding branch, using the actual owner.
+                        var overlapping=false
+                        for (kind,dir) in es.hanging_in(pop,id){
+                            if (not h.is_frame() and kind==h.kind) or dir==h.dir{overlapping=true;break}
+                        }
+                        println("check {y} {mode} {now} {id} {overlapping}")
+                        if overlapping{es.remove(id)}
+                    }else{panic("unexpected shown")}
+                }
+            }
+            es.end_tick()
+        }
+        print("survive {y} {mode}")
+        for id in 1..=2{if es.contains(id){print(" {id}")}}
+        println("")
+    }}
+}

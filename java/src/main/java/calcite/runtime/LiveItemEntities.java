@@ -647,7 +647,12 @@ public final class LiveItemEntities {
     }
     private static final class MixedHeadlessHangings {
         final StockMixedHangingIndex index=new StockMixedHangingIndex();
+        // Physical root order, scheduled turns and section-entry order
+        // are independent native indexes. Relisting must not reorder saves.
         final LinkedHashMap<UUID,MixedHanging> order=new LinkedHashMap<>();
+        final LinkedHashSet<UUID> tickOrder=new LinkedHashSet<>();
+        final Map<UUID,Long> sectionArrival=new HashMap<>();
+        long nextArrival;
         MixedHeadlessHangings(Column col){
             var frames=new java.util.IdentityHashMap<CompoundTag,HeadlessFrame>();
             var paintings=new java.util.IdentityHashMap<CompoundTag,HeadlessPainting>();
@@ -660,12 +665,37 @@ public final class LiveItemEntities {
                 if(frame!=null)order.put(frame.body.uuid(),new MixedHanging(frame,null,index.admit(frame.body)));
                 else if(painting!=null)order.put(painting.body.uuid(),new MixedHanging(null,painting,index.admit(painting.body)));
             }
+            for(var id:order.keySet()){tickOrder.add(id);sectionArrival.put(id,++nextArrival);}
         }
-        boolean complete(Column col){return order.size()==col.untouched.size()&&index.size()==order.size();}
-        void retire(UUID uuid){
+        boolean complete(Column col){
+            return order.size()==col.untouched.size()&&index.size()==order.size()&&
+                    tickOrder.size()==order.size()&&sectionArrival.size()==order.size();
+        }
+        void relist(){
+            // Native network.take_newly_listed -> in_chunk -> tick_again:
+            // packed section Y (unsigned low 20 bits), then actual arrivals.
+            var rows=new ArrayList<>(order.values());
+            rows.sort(java.util.Comparator.comparingInt((MixedHanging r)->ResidentTurns.section(r.position().y()))
+                    .thenComparingLong(r->sectionArrival.get(r.uuid())));
+            tickOrder.clear();for(var r:rows)tickOrder.add(r.uuid());
+        }
+        void inheritSchedule(MixedHeadlessHangings old){
+            // Reindex of the same physical body (give_back_hanging) is
+            // not a fresh constructor or a fresh tick list entry.
+            nextArrival=old.nextArrival;tickOrder.clear();sectionArrival.clear();
+            for(var uuid:old.tickOrder)if(order.containsKey(uuid))tickOrder.add(uuid);
+            for(var uuid:order.keySet())tickOrder.add(uuid);
+            for(var uuid:tickOrder){
+                var now=order.get(uuid);var before=old.order.get(uuid);
+                sectionArrival.put(uuid,before!=null&&sameNativeSection(before.position(),now.position())?
+                        old.sectionArrival.get(uuid):++nextArrival);
+            }
+        }
+        void retireRow(UUID uuid){
             var run=order.remove(uuid);if(run==null)throw new IllegalStateException("unindexed hanging source");
-            index.retire(run.entry);
+            index.retire(run.entry);sectionArrival.remove(uuid);
         }
+        void retire(UUID uuid){retireRow(uuid);tickOrder.remove(uuid);}
     }
     private static MixedHeadlessHangings hangingRoster(Column col){
         if(col.hangingRoster==null&&(!col.headlessFrames.isEmpty()||!col.headlessPaintings.isEmpty()))
@@ -795,8 +825,14 @@ public final class LiveItemEntities {
                 copy.sinceCheck=run.painting.sinceCheck;out.headlessPaintings.add(copy);
             }
         }
-        if(needsSectionHangingRoster(pos,out))out.mixedHangings=hangingRoster(out);
+        // A mixed owner that reindexes into one section may still have
+        // distinct section arrivals and tick order. Keep its established
+        // owner until true retirement, never silently switch to save order.
+        if(needsSectionHangingRoster(pos,out)||original.mixedHangings!=null&&!runs.isEmpty())
+            out.mixedHangings=hangingRoster(out);
         else if(original.hangingRoster!=null)hangingRoster(out);
+        if(out.hangingRoster!=null&&original.hangingRoster!=null)
+            out.hangingRoster.inheritSchedule(original.hangingRoster);
         out.frames=FixedFrameSignals.read(pos,out.untouched);return out;
     }
     private void publishHangingColumn(ChunkPos pos,Column next){
@@ -3561,6 +3597,13 @@ public final class LiveItemEntities {
             for(var pos:List.copyOf(mixedHangingColumns)){var col=columns.get(pos);if(col!=null)retireMixedOwner(pos,col);}
             return;
         }
+        // Relisting can precede the actual entity-ticking turn. It
+        // changes only this already-admitted schedule, never the held cut.
+        for(var pos:cut.relisted){
+            var col=columns.get(pos);
+            if(col!=null&&col.mixedHangings!=null&&col.mixedHangings.complete(col))
+                col.mixedHangings.relist();
+        }
         for(var pos:cut.active){
             var col=columns.get(pos);
             if(col==null||col.mixedHangings==null||!world.available(pos))continue;
@@ -3568,17 +3611,18 @@ public final class LiveItemEntities {
             var mixed=col.mixedHangings;var physical=new HangingPhysical(pos,col);
             var retiredFrames=Collections.newSetFromMap(new java.util.IdentityHashMap<HeadlessFrame,Boolean>());
             var retiredPaintings=Collections.newSetFromMap(new java.util.IdentityHashMap<HeadlessPainting,Boolean>());
-            for(var it=mixed.order.values().iterator();it.hasNext();){
+            for(var it=mixed.tickOrder.iterator();it.hasNext();){
                 // An unproved retirement can leave an opaque saved row.
                 // Never infer it vanished from a later candidate query.
                 if(!mixed.complete(col)){retireMixedOwner(pos,col);break;}
-                var run=it.next();
+                var uuid=it.next();var run=mixed.order.get(uuid);
+                if(run==null)throw new IllegalStateException("unindexed hanging turn");
                 boolean retire=run.frame!=null?tickHeadlessFrame(pos,col,run.frame,physical,run.entry):
                         tickHeadlessPainting(pos,col,run.painting,physical,run.entry);
                 if(!retire)continue;
                 if(run.frame!=null){col.headlessFrameIndex.retire(run.frame.spatialKey);retiredFrames.add(run.frame);}
                 else {col.headlessPaintingIndex.retire(run.painting.spatial);retiredPaintings.add(run.painting);}
-                mixed.index.retire(run.entry);it.remove();
+                mixed.retireRow(uuid);it.remove();
             }
             if(col.mixedHangings!=null){
                 col.headlessFrames.removeIf(retiredFrames::contains);col.headlessPaintings.removeIf(retiredPaintings::contains);

@@ -1,0 +1,82 @@
+/// Native actual selected pack freeze for retained worldgen names and passive owners.
+module stock_worldgen_holder_freeze_fixture
+import pack.resources.{Pack,Resources,KnownPack}
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import pack.meta.{read_filter}
+import registry.load.{load_registries}
+import chat.language.{Language}
+import std.fs.{make_dir_all,write}
+import std.zip.{Zip}
+import std.env.{args}
+import std.bytes.{hex}
+import server.log.{Entry}
+import server.configuration.{Configuration}
+import resources.identifier.{Identifier}
+import std.hash.{sha256}
+
+fn file(root:String,label:String,name:String,text:String){
+    let parts=name.split("/")
+    var at="{root}/{label}"
+    make_dir_all(at.copy())!
+    for i in 0..parts.len()-1{
+        at="{at}/{parts[i]}"
+        make_dir_all(at.copy())!
+    }
+    write("{root}/{label}/{name}",text.to_bytes())!
+    println("file\t{label}\t{name}\t{hex(text.to_bytes())}")
+}
+fn biome(carvers:String,features:String)->String{
+    return #"{"has_precipitation":true,"temperature":0.25,"downfall":0.5,"effects":{"water_color":12345},"carvers":#{carvers},"features":#{features}}"#
+}
+fn cat(structures:String)->String{
+    return #"{"asset_id":"fixture:adult","baby_asset_id":"fixture:baby","spawn_conditions":[{"priority":1,"condition":{"type":"minecraft:structure","structures":#{structures}}}]}"#
+}
+fn run(root:String,jar:Zip,lang:Language,label:String,filter:String,rows:List<(String,String)>,group:String,id:String){
+    var logs=List<Entry>()
+    let suffix=if filter.is_empty(){String()}else{#","filter":{"block":[{"namespace":"minecraft","path":"#{filter}"}]}"#}
+    let meta=#"{"pack":{"description":"stock holder fixture","min_format":129,"max_format":129}#{suffix}}"#
+    file(root,label,String("pack.mcmeta"),meta)
+    for (name,value) in rows{file(root,label,name,value)}
+    let hides=read_filter("file/fixture",some(meta.to_bytes()),mut logs)
+    let selected=Pack.folder("file/fixture",["{root}/{label}"],hides,[])
+    let vanilla=Pack.builtin("vanilla",some(KnownPack {namespace:"minecraft",id:"core",version:"26.4.1"}),0,jar)
+    let resources=Resources.new([jar.copy()],[vanilla,selected],mut logs)
+    let got=load_registries(resources,some(lang.copy()),mut logs)
+    if let r=got{
+        let table=r.synced[r.find("minecraft:{group}")!].copy()
+        for i in 0..table.entries.len(){
+            if table.entries[i].to_string()==id{println("result\t{label}\tok\t{group}\t{id}\t{hex(table.contents[i])}")}
+        }
+        if label=="combined_overlays"{
+            let slot=r.find("minecraft:{group}")!
+            let config=Configuration.new("calcite",[],[Identifier.parse("vanilla")!],r,resources.pack_info())
+            println("packet\t{label}\t{config.full[slot].len()}\t{hex(sha256(config.full[slot]))}\t{config.synced[slot].len()}\t{hex(sha256(config.synced[slot]))}")
+        }
+    }else{
+        let messages=logs.map(|e|e.message.copy()).join("\n")
+        println("result\t{label}\trefused\t-\t-\t{hex(messages.to_bytes())}")
+    }
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    let root=args()[1].copy()
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let p=String("data/minecraft/worldgen/biome/plains.json")
+    let c=String("data/minecraft/cat_variant/all_black.json")
+    let t=String("data/minecraft/tags/worldgen/structure/cats_spawn_as_black.json")
+    let s=biome(#"["minecraft:cave"]"#,#"[["minecraft:ore_coal_upper"]]"#)
+    run(root,jar,lang,"selected_biome","",[(p.copy(),s.copy())],"worldgen/biome","minecraft:plains")
+    run(root,jar,lang,"missing_carver","",[(p.copy(),biome(#"["fixture:missing"]"#,"[]"))],"worldgen/biome","minecraft:plains")
+    run(root,jar,lang,"missing_feature","",[(p.copy(),biome("[]",#"[["fixture:missing"]]"#))],"worldgen/biome","minecraft:plains")
+    run(root,jar,lang,"selected_cat","",[(c.copy(),cat("\"#minecraft:cats_spawn_as_black\""))],"cat_variant","minecraft:all_black")
+    run(root,jar,lang,"missing_structure","",[(c.copy(),cat("\"fixture:missing\""))],"cat_variant","minecraft:all_black")
+    run(root,jar,lang,"retained_carver","worldgen/carver/cave.json",[],"worldgen/biome","minecraft:plains")
+    run(root,jar,lang,"retained_feature","worldgen/placed_feature/flower_cherry.json",[],"worldgen/biome","minecraft:cherry_grove")
+    run(root,jar,lang,"replaced_owner_filter","worldgen/placed_feature/flower_cherry.json",[("data/minecraft/worldgen/biome/cherry_grove.json",s.copy())],"worldgen/biome","minecraft:cherry_grove")
+    run(root,jar,lang,"retained_cat_tag","tags/worldgen/structure/cats_spawn_as_black.json",[],"cat_variant","minecraft:all_black")
+    run(root,jar,lang,"empty_stock_tag","",[(t.copy(),#"{"replace":true,"values":[]}"#)],"cat_variant","minecraft:all_black")
+    run(root,jar,lang,"unbound_stock_tag","",[(t.copy(),#"{"replace":true,"values":["fixture:missing"]}"#)],"cat_variant","minecraft:all_black")
+    run(root,jar,lang,"combined_overlays","",[(p.copy(),s.copy()),("data/minecraft/worldgen/biome/cherry_grove.json",s.copy())],"worldgen/biome","minecraft:plains")
+    run(root,jar,lang,"native_new_name","",[(p.copy(),biome(#"["fixture:present"]"#,"[]")),("data/fixture/worldgen/carver/present.json",#"{}"#)],"worldgen/biome","minecraft:plains")
+}

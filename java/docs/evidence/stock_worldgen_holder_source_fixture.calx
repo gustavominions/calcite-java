@@ -1,0 +1,97 @@
+/// Names and authored tag graph of existing non-network stock holder registries, and the
+/// actual deferred named references of the stock synchronized source codecs.
+module stock_worldgen_holder_source_fixture
+import json.tree.{Json,get,as_string}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries,parse_resource_json}
+import registry.codec.{Codecs,Refs}
+import registry.codecs.{full_codec}
+import registry.network.{network_codec}
+import registry.variants.{variant_full}
+import registry.components.{component_patch}
+import registry.registries.{block_states}
+import server.log.{Entry}
+import std.env.{args}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let registries=load_registries(vanilla_only(jar.copy()),some(lang.copy()),mut logs)!
+    let groups:List<String>=["worldgen/carver","worldgen/placed_feature","worldgen/structure"]
+    for group in groups{
+        let registry=registries.world[registries.find_world("minecraft:{group}")!].copy()
+        for id in registry.entries{
+            println("entry\t{group}\t{id.to_string()}")
+        }
+        let prefix="data/minecraft/tags/{group}/"
+        var names=List<String>()
+        for i in 0..jar.len(){
+            let name=jar.name(i)
+            if name.starts_with(prefix) and name.ends_with(".json"){names.push(name.copy())}
+        }
+        names.sort()
+        for name in names{
+            let tag=name[prefix.len()..name.len()-5]
+            let Json.Object(row)=parse_resource_json(jar.read_named(name)!)! else panic("stock tag object")
+            let Json.Array(values)=get(row,String("values"))! else panic("stock tag values")
+            var refs=List<String>()
+            for value in values{
+                match value{
+                    Json.Str(id)=>refs.push("+{id}"),
+                    Json.Object(entry)=>{
+                        let id=as_string(get(entry,String("id"))!)!
+                        let optional=match get(entry,String("required")){some(Json.Bool(false))=>true,_=>false}
+                        refs.push(if optional{"-{id}"}else{"+{id}"})
+                    },
+                    _=>panic("stock tag member"),
+                }
+            }
+            let replace=match get(row,String("replace")){some(Json.Bool(true))=>1,_=>0}
+            println("tag\t{group}\tminecraft:{tag}\t{replace}\t{refs.join(",")}")
+        }
+        for tag in registry.tags{
+            var members=List<String>()
+            for id in tag.values{members.push(registry.entries[usize.wrap(id)].to_string())}
+            println("bound\t{group}\t{tag.name.to_string()}\t{members.join(",")}")
+        }
+    }
+    var codecs=Codecs.new()
+    codecs.states=block_states(registries)
+    codecs.lang=some(lang)
+    _=component_patch(mut codecs)
+    var rows=List<String>()
+    for owner in registries.synced{
+        let group=owner.name.path.copy()
+        let codec=network_codec(mut codecs,group)!
+        let full=full_codec(codecs,group)??variant_full(codecs,group)??codec
+        for id in owner.entries{
+            let filename="data/{id.namespace}/{group}/{id.path}.json"
+            let json=parse_resource_json(jar.read_named(filename)!)!
+            var refs=Refs.new()
+            let read=codecs.read(codec,json,registries,mut refs)
+            if let cause=read.error{panic(cause)}
+            if full!=codec{
+                let fully=codecs.read(full,json,registries,mut refs)
+                if let cause=fully.error{panic(cause)}
+            }
+            for (place,target) in refs.values{
+                if place>=registries.synced.len(){
+                    let world=registries.world[place-registries.synced.len()].name.path.copy()
+                    if groups.contains(world){rows.push("ref\t{group}\t{id.to_string()}\t{world}\t{target.to_string()}")}
+                }
+            }
+            for (place,target) in refs.tags{
+                if place>=registries.synced.len(){
+                    let world=registries.world[place-registries.synced.len()].name.path.copy()
+                    if groups.contains(world){rows.push("ref\t{group}\t{id.to_string()}\t{world}\t#{target.to_string()}")}
+                }
+            }
+        }
+    }
+    rows.sort()
+    var prior=String()
+    for row in rows{
+        if row!=prior{println(row);prior=row.copy()}
+    }
+}
