@@ -184,6 +184,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.soilPushUp(pushUp);
     }
 
+    void stockFarmlandRain(java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> rain){
+        randomBlocks.stockFarmlandRain(rain);
+    }
+
     public void bindNaturalLeafDecay(TicketedStockWorld owner,StockBlockLoot loot){
         randomBlocks.leafDecay((pos,before,next,random)->owner.decayLeaf(pos,before,next,loot,random));
         blocks.naturalPlantRemoval((pos,state,replacement,random)->owner.removeNaturalBlock(pos,state,replacement,loot,random));

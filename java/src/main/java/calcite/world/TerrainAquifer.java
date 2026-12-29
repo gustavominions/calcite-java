@@ -33,6 +33,8 @@ final class TerrainAquifer {
     private final Positions random;
     private final int sea,air,water,lava,solid,skipAbove;
     private final Status globalWater, globalLava;
+    private final int maxSurface;
+    private final boolean preseeded;
     private final Map<Grid,Cell> cells=new HashMap<>();
     private final Map<Long,Integer> pointSurfaces=new HashMap<>();
     private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
@@ -52,6 +54,13 @@ final class TerrainAquifer {
 
     TerrainAquifer(TerrainDensity fields,long seed,int sea,int air,int water,int lava,int solid,
                    int minX,int minY,int minZ,int maxX,int maxY,int maxZ,ClimateRouter.BlendAccess blend) {
+        this(fields,seed,sea,air,water,lava,solid,minX,minY,minZ,maxX,maxY,maxZ,blend,null);
+    }
+
+    TerrainAquifer(TerrainDensity fields,long seed,int sea,int air,int water,int lava,int solid,
+                   int minX,int minY,int minZ,int maxX,int maxY,int maxZ,ClimateRouter.BlendAccess blend,
+                   NativeTerrainFill given) {
+        preseeded=given!=null;
         this.fields=fields; this.sea=sea;
         this.air=air; this.water=water; this.lava=lava; this.solid=solid;
         globalWater=new Status(sea,water); globalLava=new Status(-54,lava);
@@ -73,6 +82,20 @@ final class TerrainAquifer {
         if(qx<=0 || qz<=0) throw new Limit("IllegalArgumentException","Size must be positive, was: "+qx+"x1x"+qz);
         if(qx>64 || qz>64) throw new Limit("OutOfMemoryError","Java heap space");
         surfaceX=minQX; surfaceZ=minQZ; surfaceWidth=qx; surfaceDepth=qz;
+        if (preseeded) {
+            int minGY=Math.floorDiv(minY+1,12)-1;
+            if (blend!=null || sx!=3 || sz!=3 || given.layout().cellCount()!=cells)
+                throw new IllegalArgumentException("incompatible filled aquifer");
+            // Native Aquifer.given consumes the packed levels instead of querying the surface.
+            bulkSurfaces=new int[0];
+            maxSurface=given.maxSurface();
+            skipAbove=(Math.floorDiv(maxSurface+20,12)+1)*12+10;
+            for(int i=0;i<cells;i++) {
+                Cell cell=cell(new Grid(minGX+i%3,minGY+i/9,minGZ+i/3%3));
+                cell.learned=given.cell(i);
+            }
+            return;
+        }
         bulkSurfaces=new int[qx*qz];
         // Only stock, unblended bulk samples are shareable across these aquifers.
         var shared=blend==null ? fields.sharedBulkLevels() : null;
@@ -87,6 +110,7 @@ final class TerrainAquifer {
             bulkSurfaces[iz*qx+ix]=level;
             maxSurface=Math.max(maxSurface,level);
         }
+        this.maxSurface=maxSurface;
         skipAbove=(Math.floorDiv(maxSurface+20,12)+1)*12+10;
     }
 
@@ -178,21 +202,31 @@ final class TerrainAquifer {
         int i=0;
         for(int dx=0;dx<2;dx++) for(int dy=-1;dy<2;dy++) for(int dz=0;dz<2;dz++) {
             Grid p=new Grid(gx+dx,gy+dy,gz+dz);
-            Cell cell=cells.get(p);
-            if(cell==null) {
-                var source=random.at(p.x,p.y,p.z);
-                int x=p.x*16+source.nextInt(10), y=p.y*12+source.nextInt(9), z=p.z*16+source.nextInt(10);
-                // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
-                cell=new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
-                cells.put(p,cell);
-            }
-            nearby[i++]=cell;
+            nearby[i++]=cell(p);
         }
         gridX=gx; gridY=gy; gridZ=gz;horizontalValid=false;
     }
 
+    private Cell cell(Grid p) {
+        Cell cell=cells.get(p);
+        if(cell==null) {
+            var source=random.at(p.x,p.y,p.z);
+            int x=p.x*16+source.nextInt(10), y=p.y*12+source.nextInt(9), z=p.z*16+source.nextInt(10);
+            // The original caches packed BlockPos values: 26 signed horizontal bits, 12 vertical.
+            cell=new Cell((x<<6)>>6,(y<<20)>>20,(z<<6)>>6);
+            cells.put(p,cell);
+        }
+        return cell;
+    }
+
+    int maximumSurface(){ return maxSurface; }
+    Status gridStatus(int gx,int gy,int gz){ return learn(cell(new Grid(gx,gy,gz))); }
+
     private Status learn(Cell p) {
-        if(p.learned==null) p.learned=fluid(p.x,p.y,p.z);
+        if(p.learned==null) {
+            if(preseeded) throw new IllegalArgumentException("aquifer cell outside filled cut");
+            p.learned=fluid(p.x,p.y,p.z);
+        }
         return p.learned;
     }
 

@@ -101,7 +101,7 @@ public final class PreparedVerifiedSpawnTest {
                             (result,saved,joined,pos)->PreparedWorldLifecycleTest.presentation(world,result,saved,joined,pos,registry,false)))),
                     active::set);
             var running = reader.submit(()->{
-                try(var scope = new PreparedScope(checkSingleUse(setup))) {
+                try(var scope = new PreparedScope(checkSingleUse(setup),false)) {
                     scope.prepare(BEFORE);
                     completePlay(scope,pipe,registry!=null);
                     return null;
@@ -266,7 +266,7 @@ public final class PreparedVerifiedSpawnTest {
     /** Test-only access to the ordinary post-verifier phase; this never runs login. */
     public static void runPostVerifierFixture(VerifiedSpawnPreparation setup,Result before,Result after,
             InputStream input,OutputStream output,LoginConfigurationSession.StopPlayRead stop,boolean pinned)throws IOException {
-        try(var scope=new PreparedScope(setup)) {
+        try(var scope=new PreparedScope(setup,false)) {
             scope.prepare(before);
             completePlay(scope,input,output,after,stop,pinned);
         }
@@ -381,7 +381,7 @@ public final class PreparedVerifiedSpawnTest {
             },active::set);
             refuses(()->setup.prepare(BEFORE),"verifier-bound");
             expect(0,reserved.get());
-            try(var scope = new PreparedScope(setup)) {
+            try(var scope = new PreparedScope(setup,false)) {
                 var prep = reader.submit(()->{scope.prepare(BEFORE);return null;});
                 stepUntil(active,prep);
                 prep.get(5,TimeUnit.SECONDS);

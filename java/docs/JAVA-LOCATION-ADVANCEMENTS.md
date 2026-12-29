@@ -49,7 +49,23 @@ an official game client session.
 Regression tests include `AdvancementListenerPlansTest` (its optional
 registry-snapshot integration unavailable), `UnheldStructureSpawnTest`,
 `SavedStartGeometryTest`, and `TicketedStockReadinessTest`. The live Play
-dispatch is compiled against the existing owner. The particular native
-four-entry last-read cache and level-36 read-ticket lifecycle have not
-been established by these Java tests, nor is full location predicate or
-whole-server parity claimed. No ABI expansion or performance change.
+dispatch is compiled against the existing owner. The selected CAL-3051 sweep now shares its compiled default plan per
+source catalog. Reads follow the first still-listened direct biome or
+structure criterion in native bucket order; matching-dimension general
+conditions precede unrestricted general conditions. Grants use the
+player’s own bucket order, including when a smaller table was rebuilt on
+cold load, and stay separate from predicate evaluation. A player's
+completed criteria cannot invalidate another player's plan.
+
+The new focused gate compares the pinned 68 stock criteria plus the two
+upstream high/low fixtures against the physical level owner. Starting
+with high/low completed, it observes BIOMES → STRUCTURES; after the
+upstream seven biome grants it observes STRUCTURES → BIOMES, and after
+the five structure grants it sees only BIOMES. Enabling just high (false
+position) does not reintroduce the read; enabling low does. It also
+checks 33/36 coexisting UNKNOWN tickets on one current FULL holder,
+their expiry, no read for unheld/out-of-height columns, and the reward
+order of the smaller player table. The saved-claim variants are cold
+opens, not new admin commands. This does not add the separate rank-44
+starts protocol, split-region read ownership, or arbitrary predicates,
+nor prove all of #1785 or whole-server parity. No ABI change.

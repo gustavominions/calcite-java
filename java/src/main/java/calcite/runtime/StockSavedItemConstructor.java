@@ -13,6 +13,13 @@ final class StockSavedItemConstructor {
             "fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
     private static final Set<String> OPTIONAL=Set.of("NoGravity","Silent");
     private StockSavedItemConstructor(){}
+    /** An owned item's thrower is immaterial to ground restitution, but
+     * removing it for that comparison must not widen RNG, piston or lid admission. */
+    static boolean thrownGround(CompoundTag row,Stack stack)throws IOException{
+        if(!(row.children().get("Thrower") instanceof IntArrayTag id)||id.value().length!=4)return false;
+        var data=new java.util.LinkedHashMap<>(row.children());data.remove("Thrower");
+        return canonical(new CompoundTag(data),stack);
+    }
     static boolean canonical(CompoundTag row,Stack stack)throws IOException{
         var f=row.children();
         if(!new StringTag("minecraft:item").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED)||

@@ -222,6 +222,9 @@ final class ManagedOrdinaryLedger {
     /** Called at the real storage batch's durable journal boundary. */
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage)throws IOException{begin(compressed,clockImage,Map.of());}
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed)throws IOException{
+        begin(compressed,clockImage,terrainCompressed,null);
+    }
+    void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed,CompoundTag ownedTime)throws IOException{
         if(intent!=null||begun)throw new IOException("ordinary managed owner allows one drained checkpoint per session");
         verifyCommitted();ManagedRealmSnapshot.absent(pending);
         var images=new LinkedHashMap<>(entityImages());
@@ -240,7 +243,14 @@ final class ManagedOrdinaryLedger {
                 throw new IOException("ordinary managed terrain update outside adopted source");
             terrain.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));emitted.add(terrainLabel(row.getKey()));
         }
-        if(clockImage!=null){ManagedResidentBank.forward(ManagedResidentBank.local(oldClock),ManagedResidentBank.local(clockImage),borderMode);emitted.add("clock");}
+        if(clockImage!=null){
+            var beforeClock=ManagedResidentBank.local(oldClock);var afterClock=ManagedResidentBank.local(clockImage);
+            if(ownedTime==null)ManagedResidentBank.forward(beforeClock,afterClock,borderMode);
+            else if(region==null||beforeClock==null||afterClock==null||!afterClock.data().equals(ownedTime)||
+                    !(borderMode?beforeClock.stableBorder().equals(afterClock.stableBorder()):beforeClock.stable().equals(afterClock.stable())))
+                throw new IOException("ordinary managed explicit local clock differs from its staged owner");
+            emitted.add("clock");
+        }
         if(emitted.isEmpty())throw new IOException("empty ordinary managed checkpoint");
         validateRoster(images);var after=state(images,clockImage==null?oldClock:clockImage,terrain);
         Intent next=new Intent(before,after,Set.copyOf(emitted));

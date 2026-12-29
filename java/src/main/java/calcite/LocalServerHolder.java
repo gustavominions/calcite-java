@@ -103,6 +103,18 @@ final class LocalServerHolder {
         }
         boolean shouldStop(){return stopped.get()||restart.get()||localSleep;}
         boolean stopRequested(){return stopped.get();}
+        boolean removedPack()throws IOException{
+            Path marker=dir.resolve("pack-empty");
+            if(Files.notExists(marker,LinkOption.NOFOLLOW_LINKS))return false;
+            if(!matches(marker,nonce))throw new IOException("invalid empty pack continuation");
+            return true;
+        }
+        synchronized void stagePack(calcite.wire.LocalPluginPack pack,String expected)throws IOException{
+            refreshStop();
+            if(expected!=null&&restart.get()&&!localUpdateRequested&&!stopped.get()
+                    &&pack.retainCommitted(expected,dir.resolve("pack-next.zip")))
+                writeMarker(dir.resolve("pack-changed"),nonce+"\n"+expected);
+        }
         /** Only the held child reads local stdin. No command dispatcher or guest ABI
          * is involved; a restart is accepted later on the actual owner boundary. */
         void openConsole(InputStream input,boolean canRestart){openConsole(input,canRestart,false,false);}
@@ -341,6 +353,31 @@ final class LocalServerHolder {
     private final String entryClass;
     private final String[] playArgs;
     private final Path recording;
+    private final String packPlan;
+    private boolean packConsumed;
+    private Path carryDirectory;
+    private void consumePack(Active child)throws IOException{
+        Path marker=child.directory.resolve("pack-changed");
+        if(Files.notExists(marker,LinkOption.NOFOLLOW_LINKS))return;
+        if(packConsumed||packPlan==null||!matches(marker,child.nonce+"\n"+packPlan))throw new IOException("invalid local pack handoff");
+        Path source=child.directory.resolve("pack-next.zip");
+        if(!packPlan.equals("removed")){
+            if(!Files.isRegularFile(source,LinkOption.NOFOLLOW_LINKS))throw new IOException("missing local pack carry");
+            // The parent validates the bounded immutable file once, before retiring the child's directory.
+            long limit=calcite.wire.ResourcePackDownloads.MAX_PACK_BYTES;
+            if(Files.size(source)>limit)throw new IOException("oversized local pack carry");
+            java.security.MessageDigest digest;
+            try{digest=java.security.MessageDigest.getInstance("SHA-1");}catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+            long total=0;byte[] buffer=new byte[65536];
+            try(var in=Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS)){
+                for(int n;(n=in.read(buffer))!=-1;){if((total+=n)>limit)throw new IOException("oversized local pack carry");digest.update(buffer,0,n);}
+            }
+            if(!HexFormat.of().formatHex(digest.digest()).equals(packPlan))throw new IOException("local pack carry differs from configured SHA-1");
+            carryDirectory=Files.createTempDirectory("calcite-pack-carry-");
+            Files.move(source,carryDirectory.resolve("pack.zip"),StandardCopyOption.ATOMIC_MOVE);
+        }else if(!Files.notExists(source,LinkOption.NOFOLLOW_LINKS))throw new IOException("removed local pack carried bytes");
+        packConsumed=true;
+    }
     private final Path pidFile;
     private record ReleaseInput(Path manifest,Path jar,String sha256){}
     private final ReleaseInput releaseInput;
@@ -385,6 +422,7 @@ final class LocalServerHolder {
             releaseInput=new ReleaseInput(Path.of(releaseArgs.get("--local-release-manifest")),Path.of(releaseArgs.get("--local-release-jar")),releaseArgs.get("--local-release-sha256"));
         }
         playArgs=args.clone();
+        packPlan=entry==ServerMain.class?OnlineServer.supervisedPackTarget(playArgs):null;
         recording=entry==ServerMain.class?OnlineServer.supervisedRecording(playArgs).orElse(null):null;
         if(recording!=null&&pidFile!=null&&(pidFile.equals(recording.toAbsolutePath().normalize())
                 ||pidFile.equals(calcite.runtime.ReplayWorldSnapshot.beside(recording).toAbsolutePath().normalize())))
@@ -461,7 +499,7 @@ final class LocalServerHolder {
                         if(!lifecycle.stopping()&&now.child().exitValue()==0&&!stop){
                             Path request=now.directory.resolve("restart");
                             if(Files.exists(request,LinkOption.NOFOLLOW_LINKS)){
-                                if(matches(request,now.nonce))completion=LocalHolderLifecycle.Completion.RESTART;
+                                if(matches(request,now.nonce)){consumePack(now);completion=LocalHolderLifecycle.Completion.RESTART;}
                                 else{
                                     completion=LocalHolderLifecycle.Completion.INVALID;
                                     System.err.println("Local holder failed: invalid local holder restart request");
@@ -514,6 +552,11 @@ final class LocalServerHolder {
             try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException shuttingDown){}
             // Never remove the isolated classpath while a child still owns it
             // (including a failed or timed-out graceful shutdown).
+            if(carryDirectory!=null){
+                boolean alive;synchronized(lock){alive=active!=null&&active.child().isAlive();}
+                if(!alive)try{Files.deleteIfExists(carryDirectory.resolve("pack.zip"));Files.deleteIfExists(carryDirectory);}
+                catch(IOException cleanup){System.err.println("Local pack carry cleanup failed: "+cleanup.getMessage());}
+            }
             if(releaseStaged!=null){
                 boolean alive;synchronized(lock){alive=active!=null&&active.child().isAlive();}
                 if(!alive)try{releaseStaged.close();}catch(IOException cleanup){System.err.println("Local release staging cleanup failed: "+cleanup.getMessage());}
@@ -572,6 +615,7 @@ final class LocalServerHolder {
             writeMarker(dir.resolve("owner"),nonce);
             if(release!=null&&successorJar==null)release.writeOffer(dir,nonce);
             if(successorJar!=null)successorJar=release.verifyForLaunch();
+            if(packConsumed&&packPlan.equals("removed"))writeMarker(dir.resolve("pack-empty"),nonce);
             var command=new ArrayList<String>();
             boolean windows=System.getProperty("os.name","").toLowerCase(Locale.ROOT).startsWith("windows");
             command.add(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString());
@@ -594,6 +638,13 @@ final class LocalServerHolder {
             }
             for(int i=0;i<playArgs.length;i++){
                 String arg=playArgs[i];
+                if(packConsumed){
+                    if(arg.equals("--remove-local-plugin-pack"))continue;
+                    if(Set.of("--next-local-plugin-pack","--next-local-plugin-pack-folder","--next-local-plugin-pack-entries","--next-local-plugin-pack-sha1").contains(arg)){i++;continue;}
+                    if(carryDirectory!=null&&(arg.equals("--local-plugin-pack")||arg.equals("--local-plugin-pack-sha1"))){
+                        command.add(arg);command.add(arg.equals("--local-plugin-pack")?carryDirectory.resolve("pack.zip").toString():packPlan);i++;continue;
+                    }
+                }
                 if(recoveredFunctionOnce&&arg.equals("--recover-function-crashes"))continue;
                 command.add(arg);
                 if(nextRecording!=null&&arg.equals("--record-replay")){
@@ -636,7 +687,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart","sleep","network-ready","network-ready-next","recovered-function","release-update",calcite.world.LocalReleaseHandoff.OFFER_FILE,calcite.world.LocalReleaseHandoff.MANIFEST_FILE,LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep","network-ready","network-ready-next","pack-empty","pack-next.zip","pack-changed","recovered-function","release-update",calcite.world.LocalReleaseHandoff.OFFER_FILE,calcite.world.LocalReleaseHandoff.MANIFEST_FILE,LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

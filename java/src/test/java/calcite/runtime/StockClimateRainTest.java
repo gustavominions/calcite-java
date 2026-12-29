@@ -12,6 +12,8 @@ public final class StockClimateRainTest {
     private static final String DIM="minecraft:overworld", FROZEN="minecraft:frozen_ocean";
     private static final ChunkPos COLUMN=new ChunkPos(-4,-4);
     private static final BlockPos WARM=new BlockPos(-64,-61,-64), COLD=new BlockPos(-64,-61,-58);
+    private static final BlockPos ROOF=new BlockPos(-62,-61,-55), WATERED=new BlockPos(-52,-61,-54);
+    private static final ChunkPos WEST=new ChunkPos(-5,-4), NORTH=new ChunkPos(-4,-5), NW=new ChunkPos(-5,-5);
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static int farm(int moisture){
         return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:farmland"),
@@ -23,7 +25,9 @@ public final class StockClimateRainTest {
         var doc=ChunkNbtDocument.createFull(COLUMN,-4);
         var fields=new LinkedHashMap<>(doc.tag().children());fields.put("isLightOn",new ByteTag((byte)1));
         var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates().size(),0);
-        blocks.set(0,3,0,farm(3));blocks.set(0,3,6,farm(3));
+        for(var p:List.of(WARM,COLD,ROOF,WATERED))blocks.set(p.x()&15,3,p.z()&15,farm(3));
+        blocks.set(2,5,9,R.blockStates().decode(new StringTag("minecraft:stone")));
+        blocks.set(8,4,7,R.blockStates().decode(new StringTag("minecraft:water")));
         int frozen=R.biomes().decode(new StringTag(FROZEN));
         var biomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,R.biomes().size(),frozen);
         var noise=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,R.biomes().size(),frozen);
@@ -34,10 +38,24 @@ public final class StockClimateRainTest {
                 .withLight(true,new NibbleLayer(15)));
         try(var disk=AnvilRegionFile.open(folder,COLUMN.regionX(),COLUMN.regionZ(),true)){
             doc.writeTo(disk,AnvilCompression.DEFLATE,1);
+            for(var at:List.of(WEST,NORTH,NW)){
+                var empty=ChunkNbtDocument.createFull(at,-4);
+                var n=new LinkedHashMap<>(empty.tag().children());n.put("isLightOn",new ByteTag((byte)1));
+                empty.withTag(new CompoundTag(n)).writeTo(disk,AnvilCompression.DEFLATE,1);
+            }
         }
         var weather=new PreparedOverworldEnvironment.Weather(0,6000,6000,true,false,true);
         StockWeatherPersistence.capture(root.resolve("data/minecraft/weather.dat"),Map.of())
                 .checkpoint(new SavedWorldWeather.Banks(weather,Map.of()),()->{});
+    }
+    static void turn(LiveSimulationHooks live,TicketedStockLevel level,BlockPos pos,String... expected){
+        level.clearResidentReadSlots();
+        live.randomTick(pos,new Random(){@Override protected int next(int b){throw new AssertionError("unexpected random draw");}});
+        var slots=level.residentReadStatusSlots().stream().map(s->{
+            var at=ChunkPos.unpack(s.key());
+            return (s.biome()?"b":"f")+(at.x()-COLUMN.x())+","+(at.z()-COLUMN.z());
+        }).toList();
+        equal(slots,List.of(expected));
     }
     public static void main(String[] args)throws Exception {
         var assets=Path.of(System.getenv("CALCITE_TEST_PLAY_ASSETS"));
@@ -78,13 +96,23 @@ public final class StockClimateRainTest {
                             Thread.sleep(1);
                         }
                         var live=owner.liveHooks(DIM).orElseThrow();
+                        equal(level.fullResident(NW),false);
+                        turn(live,level,WARM); // missing north-west: no prefix of a read trace accepted
+                        equal(level.fullResident(NW),false);
+                        for(var at:List.of(WEST,NORTH,NW))StockLocalBlockCommandOwnerTest.load(level,at);
                         for(var p:List.of(WARM,COLD)){
                             var above=p.offset(0,1,0);
                             equal(level.biome(above).orElseThrow(),FROZEN);
                             equal(level.skyExposed(above),true);
                             equal(level.light(above,true),15);
-                            live.randomTick(p,new Random(){@Override protected int next(int b){throw new AssertionError("unexpected random draw");}});
                         }
+                        // Calx near_water scans dx,dy,dz. Hits do not promote.
+                        // rain_top asks FULL, then cloudy/wet/snow reads BIOMES only above an open top.
+                        turn(live,level,WARM,"b0,0","f0,0","f0,-1","f-1,0");
+                        turn(live,level,COLD,"b0,0","f0,0","f-1,0");
+                        equal(level.skyExposed(ROOF.offset(0,1,0)),false);
+                        turn(live,level,ROOF,"f0,0","f-1,0");
+                        turn(live,level,WATERED,"f0,0"); // short-circuits before the unheld eastern column or BIOMES
                         equal(live.world().state(WARM).orElseThrow(),farm(7));
                         equal(live.world().state(COLD).orElseThrow(),farm(2));
                     }
@@ -94,8 +122,9 @@ public final class StockClimateRainTest {
                 var doc=ChunkNbtDocument.read(region.read(COLUMN).orElseThrow());
                 var blocks=doc.section(-4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates()).orElseThrow();
                 equal(blocks.get(0,3,0),farm(7));equal(blocks.get(0,3,6),farm(2));
+                equal(blocks.get(2,3,9),farm(2));equal(blocks.get(12,3,10),farm(7));
             }
-            System.out.println("native climate: 4 exact float witnesses and actual contrasting rain-fed farmland persisted");
+            System.out.println("native climate: 4 float witnesses, 5 real farmland turns, held FULL/BIOMES order and 4 cold Anvil states");
         } finally {
             try(var files=Files.walk(temp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
         }

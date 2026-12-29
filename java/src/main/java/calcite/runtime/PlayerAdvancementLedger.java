@@ -21,6 +21,8 @@ final class PlayerAdvancementLedger {
     private final Map<String,String> savedKeys=new java.util.HashMap<>();
     private final Map<String,List<StockAdvancementCatalog.Listener>> listening=new java.util.HashMap<>();
     private List<Stack> lastInventory;
+    private final List<LocRow> ownLocationOrder;
+    private java.util.BitSet activeLocations;
     private boolean tickChecked;
     private boolean changed;
     PlayerAdvancementLedger(StockAdvancementCatalog catalog,HistoricalPlayerProgress.Loaded loaded)throws IOException {
@@ -37,6 +39,9 @@ final class PlayerAdvancementLedger {
             String id=key.indexOf(':')<0?"minecraft:"+key:key.startsWith(":")?"minecraft"+key:key;
             savedKeys.putIfAbsent(id,key);
         }
+        // Native retains default ordinals for pre-reads after a cold open, but a
+        // smaller player table settles matches in its own (rebuilt) bucket order.
+        ownLocationOrder=document.isEmpty()?catalog.locationPlan.defaults:catalog.locationPlan.coldOrder(this);
     }
     record Reward(int experience,List<String> recipes) {}
     private String key(String id){return document.containsKey(id)?id:savedKeys.getOrDefault(id,id);}
@@ -77,16 +82,16 @@ final class PlayerAdvancementLedger {
     /** CAL-3051: the stock LOCATION trigger is polled on the player's own 20th ticks. */
     List<Reward> location(int ownTicks,String dimension,calcite.game.Vec3 position,TicketedStockLevel level,long now){
         return location(ownTicks,dimension,position,new LocationWorld(){
-            public java.util.Optional<String> biome(calcite.game.BlockPos at){return level.biome(at);}
-            public List<String> references(calcite.game.BlockPos at){return level.structureReferences(at);}
+            public java.util.Optional<String> biome(calcite.game.BlockPos at){return level.locationBiome(at);}
+            public List<String> references(calcite.game.BlockPos at){return level.locationReferences(at);}
             public boolean piece(calcite.game.BlockPos at,String id){return level.structureContains(at,id,true,0);}
         },now);
     }
     List<Reward> location(int ownTicks,String dimension,calcite.game.AuthoritativeMovement.Physics physics,
                           calcite.game.PlayerInventory<Stack> inventory,TicketedStockLevel level,long now){
         return location(ownTicks,dimension,physics.position(),new LocationWorld(){
-            public java.util.Optional<String> biome(calcite.game.BlockPos at){return level.biome(at);}
-            public List<String> references(calcite.game.BlockPos at){return level.structureReferences(at);}
+            public java.util.Optional<String> biome(calcite.game.BlockPos at){return level.locationBiome(at);}
+            public List<String> references(calcite.game.BlockPos at){return level.locationReferences(at);}
             public boolean piece(calcite.game.BlockPos at,String id){return level.structureContains(at,id,true,0);}
             public Stack wornFeet(){return inventory.worn(calcite.game.PlayerInventory.Equipment.FEET);}
             public java.util.Optional<String> steppingOn(){
@@ -107,24 +112,90 @@ final class PlayerAdvancementLedger {
         default Stack wornFeet(){return null;}
         default java.util.Optional<String> steppingOn(){return java.util.Optional.empty();}
     }
-    /** A sweep only reads the stored column where a still-listened criterion asks, in listener order. */
+    private record LocRow(int ord,StockAdvancementCatalog.Listener listener,LocationQuery query,
+                          String directBiome,boolean structurePrecheck,boolean needsStructure,String fastBiome){}
+    /** Shared per source catalog, never per player/tick. Only proved stock predicates enter
+     * the execution lanes; unsupported predicates still occupy their native ordinal. */
+    static final class LocationPlan {
+        final List<LocRow> defaults,insertion,prereads,complexBiomes,general;
+        final Map<String,List<LocRow>> byBiome,byDimension;
+        LocationPlan(List<StockAdvancementCatalog.Listener> source){
+            var ordered=new ArrayList<>(source);
+            int mask=StockAdvancementCatalog.tableMask(ordered.size());
+            ordered.sort(java.util.Comparator.comparingInt(l->StockAdvancementCatalog.bin(StockAdvancementCatalog.locationHash(l),mask)));
+            var ranks=new java.util.IdentityHashMap<StockAdvancementCatalog.Listener,LocRow>();
+            var all=new ArrayList<LocRow>();var pre=new ArrayList<LocRow>();var complex=new ArrayList<LocRow>();var any=new ArrayList<LocRow>();
+            var byB=new java.util.HashMap<String,List<LocRow>>();var byD=new java.util.HashMap<String,List<LocRow>>();
+            for(var l:ordered){
+                var c=l.criterion().conditions();var q=LocationQuery.read(c);
+                Map<?,?> place=Map.of(),entity=Map.of();
+                Object root=c.get("player");
+                if(root instanceof List<?> xs&&xs.size()==1)root=xs.getFirst();
+                if(root instanceof Map<?,?> m&&m.get("predicate") instanceof Map<?,?> e){
+                    entity=e;Object loc=e.containsKey("minecraft:location")?e.get("minecraft:location"):e.get("location");
+                    if(loc instanceof Map<?,?> p)place=p;
+                }
+                String fast=q!=null&&q.biomes!=null&&place.get("biomes") instanceof String?q.biomes.getFirst():null;
+                boolean biomeOnly=q!=null&&entity.size()==1&&place.size()==1&&fast!=null;
+                if(fast!=null){
+                    try{calcite.world.VanillaWorldRegistries.v26_4_1().biomes().decode(new calcite.wire.NbtCodec.StringTag(fast));}
+                    catch(IllegalArgumentException unregistered){fast=null;}
+                }
+                boolean pure=biomeOnly&&fast!=null;
+                boolean str=q!=null&&entity.size()==1&&q.structures!=null&&place.size()==1+(q.dimension!=null?1:0)+(fast!=null?1:0);
+                boolean preStr=str&&q.dimension==null&&fast==null;
+                var row=new LocRow(all.size(),l,q,pure?fast:null,preStr,str,fast);
+                all.add(row);ranks.put(l,row);
+                if(q==null)continue;
+                if(preStr||pure)pre.add(row);
+                if(pure)byB.computeIfAbsent(fast,k->new ArrayList<>()).add(row);
+                else if(biomeOnly)complex.add(row);
+                else if(q.dimension!=null)byD.computeIfAbsent(q.dimension,k->new ArrayList<>()).add(row);
+                else any.add(row);
+            }
+            insertion=source.stream().map(ranks::get).toList();defaults=List.copyOf(all);
+            prereads=List.copyOf(pre);complexBiomes=List.copyOf(complex);general=List.copyOf(any);byBiome=Map.copyOf(byB);byDimension=Map.copyOf(byD);
+        }
+        List<LocRow> coldOrder(PlayerAdvancementLedger owner){
+            var mine=new ArrayList<LocRow>();
+            for(var r:insertion)if(!owner.locationMuted(r.listener))mine.add(r);
+            int mask=StockAdvancementCatalog.tableMask(mine.size());
+            if(mask==StockAdvancementCatalog.tableMask(defaults.size()))return defaults;
+            mine.sort(java.util.Comparator.comparingInt(r->StockAdvancementCatalog.bin(StockAdvancementCatalog.locationHash(r.listener),mask)));
+            return List.copyOf(mine);
+        }
+    }
     List<Reward> location(int ownTicks,String dimension,calcite.game.Vec3 position,LocationWorld world,long now){
         if(ownTicks%20!=0)return List.of();
-        var rows=listeners("location");
-        if(rows.isEmpty())return List.of();
-        var reads=new LocationReads(position,world);
-        var matched=new ArrayList<StockAdvancementCatalog.Listener>();
-        for(var row:rows){
-            if(locationMuted(row))continue;
-            var query=LocationQuery.read(row.criterion().conditions());
-            if(query!=null&&query.matches(dimension,position,reads,catalog))matched.add(row);
+        var plan=catalog.locationPlan;
+        if(activeLocations==null){
+            activeLocations=new java.util.BitSet();
+            for(var r:plan.defaults)if(r.query!=null&&!locationMuted(r.listener))activeLocations.set(r.ord);
         }
-        if(matched.isEmpty())return List.of();
-        // The native trigger settles the matches in criterion order after it has read their conditions.
+        var active=activeLocations;if(active.isEmpty())return List.of();
+        var reads=new LocationReads(position,world);
+        var hits=new java.util.BitSet();
+        for(var r:plan.prereads){
+            if(!active.get(r.ord))continue;
+            if(r.structurePrecheck){reads.references();continue;}
+            var biome=reads.biome();
+            if(biome.isPresent())for(var b:plan.byBiome.getOrDefault(biome.get(),List.of()))if(active.get(b.ord))hits.set(b.ord);
+            break;
+        }
+        evaluateLocation(plan.complexBiomes,active,dimension,position,reads,hits);
+        evaluateLocation(plan.byDimension.getOrDefault(dimension,List.of()),active,dimension,position,reads,hits);
+        evaluateLocation(plan.general,active,dimension,position,reads,hits);
+        if(hits.isEmpty())return List.of();
         var rewards=new ArrayList<Reward>();
-        for(var row:matched)award(row.definition(),row.criterion().name(),now,rewards);
-        listening.put("location",rows.stream().filter(row->!locationMuted(row)).toList());
+        for(var r:ownLocationOrder)if(hits.get(r.ord))award(r.listener.definition(),r.listener.criterion().name(),now,rewards);
         return List.copyOf(rewards);
+    }
+    private void evaluateLocation(List<LocRow> rows,java.util.BitSet active,String dim,calcite.game.Vec3 pos,LocationReads reads,java.util.BitSet hits){
+        for(var r:rows)if(active.get(r.ord)){
+            if(r.fastBiome!=null&&!r.fastBiome.equals(reads.biome().orElse(null)))continue;
+            if(r.needsStructure&&reads.references().isEmpty())continue;
+            if(r.query.matches(dim,pos,reads,catalog))hits.set(r.ord);
+        }
     }
     private boolean locationMuted(StockAdvancementCatalog.Listener row){
         if(obtained(row))return true;
@@ -147,8 +218,10 @@ final class PlayerAdvancementLedger {
             at=new calcite.game.BlockPos((int)Math.floor(position.x()),(int)Math.floor(position.y()),(int)Math.floor(position.z()));
             world=w;
         }
+        java.util.Optional<String> biome(){if(biome==null)biome=world.biome(at);return biome;}
+        List<String> references(){if(references==null)references=world.references(at);return references;}
         boolean biome(List<String> names){
-            if(biome==null)biome=world.biome(at);
+            biome();
             return biome.isPresent()&&names.contains(biome.orElseThrow());
         }
         boolean stepped(List<String> names){
@@ -156,7 +229,7 @@ final class PlayerAdvancementLedger {
             return steppingOn.isPresent()&&names.contains(steppingOn.orElseThrow());
         }
         boolean structure(List<String> names){
-            if(references==null)references=world.references(at);
+            references();
             boolean matched=false;
             // Each relevant reference is examined in the column's order, by piece not whole start bounds.
             for(String id:references)if(names.contains(id))
@@ -348,6 +421,7 @@ final class PlayerAdvancementLedger {
         criteria.put(criterion,SavedAdvancementProgress.formatObtained(now,ZoneId.systemDefault()));
         boolean done=d.done(criteria.keySet());
         fields.put("criteria",criteria);fields.put("done",done);document.put(key,fields);changed=true;
+        if(activeLocations!=null)for(var r:catalog.locationPlan.defaults)if(r.listener.definition()==d&&(done||r.listener.criterion().name().equals(criterion)))activeLocations.clear(r.ord);
         if(!wasDone&&done)rewards.add(new Reward(d.experience(),d.recipes()));
     }
     byte[] snapshot()throws IOException {

@@ -64,10 +64,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     private void takeResidentReads(){
         if(!residentReadWhole||!chunks.permitsOrdinaryResidentReads()){residentReads.discard();return;}
-        residentReads.drain(key->chunks.readyOrder(ChunkPos.unpack(key)),key->{
-            graph.addTicket(key,new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.UNKNOWN,ChunkDistanceManager.FULL_LEVEL));
+        residentReads.drainLevels(key->chunks.readyOrder(ChunkPos.unpack(key)),(key,level)->{
+            graph.addTicket(key,new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.UNKNOWN,level));
             dirty=true;
         });
+    }
+    boolean hasReadTicket(ChunkPos pos,int rank){
+        check();return graph.ticketsAt(pos.pack()).stream().anyMatch(t->t.type()==calcite.game.ChunkTickets.Type.UNKNOWN&&t.level()==rank);
     }
     void clearResidentReadSlots(){check();residentReads.clearSlots();}
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
@@ -575,6 +578,31 @@ public final class TicketedStockLevel implements AutoCloseable {
             return false;
         } catch(IOException failure) { throw new IllegalStateException("could not read fluid sections",failure); }
     }
+    /** CAL-3051: is_loaded precedes either status read; an absent or out-of-height
+     * column never gets a read ticket. A split view cannot modify the whole cache. */
+    private Optional<SavedChunkFeed.LoadedChunk> locationColumn(BlockPos at,boolean structure)throws IOException{
+        check();
+        if(closing||at.x() < -30_000_000||at.x()>=30_000_000||at.z() < -30_000_000||at.z()>=30_000_000)return Optional.empty();
+        var pos=new ChunkPos(at.x()>>4,at.z()>>4);
+        var column=chunks.editable(pos);
+        if(column.isEmpty())return column;
+        var world=column.get().world();
+        if(at.y()<world.minY()||at.y()>=world.maxYExclusive())return Optional.empty();
+        if(residentReadWhole&&chunks.permitsOrdinaryResidentReads())
+            residentReads.location(pos.pack(),structure,k->chunks.readyOrder(ChunkPos.unpack(k)));
+        return column;
+    }
+    Optional<String> locationBiome(BlockPos at){
+        try{return locationColumn(at,false).map(c->biomeName(c.world(),at));}
+        catch(IOException invalid){throw new IllegalStateException("could not read location biome",invalid);}
+    }
+    List<String> locationReferences(BlockPos at){
+        try{
+            var column=locationColumn(at,true);
+            return column.isEmpty()?List.of():chunks.structureIndex(column.get().originalDocument()).referenceNames();
+        }catch(IOException invalid){throw new IllegalStateException("could not read location references",invalid);}
+    }
+
     List<String> structureReferences(BlockPos at) {
         check();
         try {
@@ -625,10 +653,12 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(chunk.isEmpty())return Optional.empty();
             var world=chunk.orElseThrow().world();
             if(at.y()<world.minY()||at.y()>=world.maxYExclusive())return Optional.empty();
-            int id=world.biome(at.x()&15,at.y(),at.z()&15);
-            return Optional.of(((calcite.wire.NbtCodec.StringTag)calcite.world.VanillaWorldRegistries.v26_4_1()
-                    .biomes().encode(id)).value());
+            return Optional.of(biomeName(world,at));
         }catch(IOException invalid){throw new IllegalStateException("could not read biome",invalid);}
+    }
+    private static String biomeName(calcite.world.WorldChunk world,BlockPos at){
+        int id=world.biome(at.x()&15,at.y(),at.z()&15);
+        return ((calcite.wire.NbtCodec.StringTag)calcite.world.VanillaWorldRegistries.v26_4_1().biomes().encode(id)).value();
     }
     OptionalInt surface(int x,int z){
         check();

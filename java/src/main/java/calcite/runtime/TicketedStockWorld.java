@@ -1952,6 +1952,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public final class ManagedHeadless implements AutoCloseable{
             private final calcite.world.ManagedRuntimeLease lease;
             private final TicketedStockWorld world;
+            private final StockStateNotices localNotices=new StockStateNotices();
             private boolean ended;
             private LocalContext localContext;
             private ManagedHeadless(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld world){this.lease=lease;this.world=world;}
@@ -2298,6 +2299,33 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 public LocalQuery{packet=packet.clone();}
                 @Override public byte[] packet(){return packet.clone();}
             }
+            /** Native state fields of the explicitly held private realm. This does not
+             * advertise the realm or install a plugin listener. */
+            public record LocalState(long seed,calcite.world.SavedWorldClocks.Clock clock,StockStateNotices.Row state,calcite.world.StockGameRules.Snapshot rules){}
+            public LocalState localState()throws IOException{
+                requireLocalQuery();
+                String dim=lease.generator().dimension(),name=world.timeline.defaultClock.get(dim);
+                var bank=world.timeline.clocks.overrides().get(dim);
+                if(!lease.adoptedOverworld()||bank==null||world.timeline.rules==null)throw new IOException("private adopted world-state owner absent");
+                var clock=bank.clocks().stream().filter(c->c.name().equals(name)).findFirst().orElseThrow(()->new IOException("private default clock absent"));
+                var rules=world.timeline.rules;
+                // Admission requires physically clear, frozen weather. Do not apply
+                // this field to arbitrary weather or general dimension owners.
+                var row=new StockStateNotices.Row(clock.totalTicks(),0,world.difficulty(dim).orElseThrow().difficulty().ordinal(),
+                        world.border.pvp(rules.flag("pvp")),world.border.spawning(rules.flag("spawn_mobs")),world.timeline.advanceTime()&&!clock.paused());
+                return new LocalState(lease.generator().seed(),clock,row,rules.snapshot());
+            }
+            public void setLocalTime(int ticks)throws IOException{
+                if(localContext!=null)throw new IOException("private local pose owns this cut");
+                var before=localState();String dim=lease.generator().dimension();
+                var banks=world.timeline.clocks;var next=lease.setOwnTime(before.clock().name(),banks.overrides().get(dim),ticks);
+                var overrides=new java.util.HashMap<>(banks.overrides());overrides.put(dim,next);
+                world.timeline.clocks=new WorldClockBanks(banks.global(),overrides);
+                // Trusted console origin (STATE_CAUSE_COMMAND); TIME only. Native
+                // coalescing cancels round trips, and ordinary ticks never enqueue.
+                localNotices.changed(Map.of(dim,before.state()),Map.of(dim,localState().state()),0,1);
+            }
+            public List<calcite.plugin.PluginEvent> drainLocalNotices()throws IOException{requireLocalQuery();return localNotices.drain();}
             public LocalQuery query(String command)throws IOException{
                 requireLocalQuery();
                 if(!java.util.Set.of("seed","difficulty","time query time","time query gametime").contains(command))
@@ -2368,6 +2396,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     save.stockDefaultClock(lease.generator().dimensionType()).ifPresent(clock->privateTimeline.defaultClock.put(name,clock));
                 }
                 if(lease.adoptedOverworld()){
+                    privateTimeline.rules=localRules;
                     privateTimeline.gameTime=Math.max(privateTimeline.gameTime,lease.residentTerrainAge());
                     lease.startResidentAge(privateTimeline.gameTime);
                 }
@@ -2587,12 +2616,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.items.spawnLight(realm.type(),()->weather.levels(realm.name())
                         .map(levels->(double)levels.thunderLevel()>.9).orElse(false));
                 // Rain requires sky light 15, motion-blocking height and local precipitation.
-                java.util.function.Predicate<calcite.game.BlockPos> rains=pos->{
+                java.util.function.BiPredicate<calcite.game.BlockPos,NativeResidentChunkReads.Plan> rainAt=(pos,reads)->{
                     var levels=weather.levels(realm.name()).orElse(null);
-                    if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;
+                    if(levels==null||!levels.raining()||world.level.light(pos,true)<15)return false;
+                    if(reads!=null)reads.load(pos); // rain_top -> ask_column
+                    if(!world.level.skyExposed(pos))return false;
+                    if(reads!=null)reads.biome(pos); // ask_biomes, even for snow
                     var biome=world.level.biome(pos);
                     return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
                 };
+                java.util.function.Predicate<calcite.game.BlockPos> rains=pos->rainAt.test(pos,null);
                 world.items.residentRain(rains);
                 // Same live weather and pinned climate facts as resident
                 // rain. Never infer rain from a test hook or custom pack.
@@ -2627,16 +2660,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     live.bindPrecipitation(biomeWeather,realm.seaLevel(),()->weather.levels(realm.name())
                             .map(calcite.world.PreparedOverworldEnvironment.Levels::raining).orElse(false),
                             ()->timeline.rules==null?1:timeline.rules.value("max_snow_accumulation_height"));
-                    live.randomEnvironment(pos->{
-                        var levels=weather.levels(realm.name()).orElse(null);
-                        if(levels==null||!levels.raining()||world.level.light(pos,true)<15||!world.level.skyExposed(pos))return false;
-                        var biome=world.level.biome(pos);
-                        return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
-                    },skyDarkening,pos->{
+                    live.randomEnvironment(rains,skyDarkening,pos->{
                         world.items.pushResidentMobsUp(pos);
                         world.items.pushUp(pos);
                         playerPushUp.accept(realm.name(),pos);
                     });
+                    if(stockClock)live.stockFarmlandRain(rainAt);
                 }
             }
         }

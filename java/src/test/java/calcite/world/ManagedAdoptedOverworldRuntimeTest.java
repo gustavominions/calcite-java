@@ -90,11 +90,74 @@ public final class ManagedAdoptedOverworldRuntimeTest {
         var wanted=clocks();for(int i=0;i<elapsed;i++)wanted=wanted.tick(true,true);
         check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(wanted.clocks()),"actual local clock differs");
     }
+    private static long little(byte[] bytes){var b=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);return bytes.length==4?b.getInt():b.getLong();}
+    private static void localTimeCuts(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture);
+        var begin=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        var init=begin.clocks().withTime(TYPE,600,false).pack();
+        var entries=new LinkedHashMap<>(init.children());var main=new LinkedHashMap<>(((CompoundTag)entries.get(TYPE)).children());
+        main.put("partial_tick",new FloatTag(.25f));entries.put(TYPE,new CompoundTag(main));
+        var initial=SavedWorldClocks.load(Optional.of(new CompoundTag(entries)));
+        WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),begin.with(initial),unused->{});
+        var oldClock=Files.readAllBytes(clock(root));var oldTerrain=raw(root,AT);
+        var rootRules=Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"));
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var shared=world.clocks();var a=h.localState();
+            check(a.seed()==0&&a.clock().totalTicks()==600&&a.clock().partialTick()==.25f&&a.clock().rate()==1.5f,"unexpected own clock");
+            check(a.state().difficulty()==1&&!a.state().spawning()&&a.state().timeRunning()&&a.state().weather()==0&&
+                    a.state().pvp()==(a.rules().values().get("pvp")!=0)&&a.rules().values().get("random_tick_speed")==0,"adopted state source differs");
+            h.setLocalTime(9000);h.setLocalTime(600);
+            check(h.drainLocalNotices().isEmpty()&&h.localState().clock().partialTick()==0,"typed round trip or fraction reset differs");
+            h.setLocalTime(23999);h.setLocalTime(12000);
+            var events=h.drainLocalNotices();check(events.size()==1&&events.getFirst().name().equals("world_state_change"),"missing coalesced own TIME");
+            var f=events.getFirst().fields();
+            check(new String(f.get("world"),java.nio.charset.StandardCharsets.UTF_8).equals(NAME)&&little(f.get("what"))==0&&little(f.get("cause"))==0&&
+                    little(f.get("before"))==600&&little(f.get("after"))==12000,"incorrect local notice");
+            h.residentTick();h.residentTick();
+            check(h.query("time query time").result().orElseThrow()==12003&&h.drainLocalNotices().isEmpty(),"passage generated notice or lost rate");
+            h.setLocalTime(1000);h.residentTick();h.residentTick();
+            check(h.localState().clock().totalTicks()==1003&&shared.equals(world.clocks()),"backward local write leaked into root");
+            try{h.setLocalTime(-1);throw new AssertionError("negative local set");}catch(IOException expected){}
+            lease.residentWitness(()->{throw new IOException("controlled local time cut");});
+        }catch(IOException cut){check(cut.toString().contains("controlled local time cut")||cut.toString().contains("retained"),cut.toString());}
+        check(Arrays.equals(oldClock,Files.readAllBytes(clock(root)))&&Arrays.equals(oldTerrain,raw(root,AT)),"physical images changed before durable recovery");
+        int batches=0;for(var image:OfflineWorldRecovery.journals(journal).values())for(var batch:RescueJournalFrames.read(image).batches()){
+            var keys=batch.records().stream().map(RescueJournalFrames.Record::key).toList();
+            if(keys.stream().anyMatch(k->k.endsWith("world_border.dat"))){
+                batches++;check(keys.stream().anyMatch(k->k.endsWith("entities/c.2.2.chunk"))&&keys.stream().anyMatch(k->k.endsWith("region/c.2.2.chunk")),"incomplete adopted composite cut");
+            }
+        }
+        check(batches==1,"missing composite clock publication");
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var recovered=h.localState().clock();
+            check(recovered.totalTicks()==1003&&recovered.partialTick()==0&&recovered.rate()==1.5f&&h.drainLocalNotices().isEmpty(),"wrong cold bank or replayed notice");
+            var bank=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+            check(bank.stable().equals(begin.stable())&&bank.clocks().clocks().get(1).totalTicks()==4,"unrelated local settings/other clock changed");
+            var doc=ChunkNbtDocument.read(raw(root,AT));var q=CODEC.read(AT,doc.tag());
+            check(doc.tag().children().get("LastUpdate").equals(new LongTag(104))&&!q.blocks().isEmpty()&&q.blocks().getFirst().delay()==5&&
+                    !q.fluids().isEmpty()&&q.fluids().getFirst().delay()==5&&COW.equals(entities(root).read(AT).entities().getFirst().children().get("UUID")),
+                    "physical cold terrain/queue/roster differs");
+            h.residentTick();
+        }
+        var cli=new String[]{"--run-managed-world",root.toString(),NAME,TYPE,TYPE,"0",assets.toString(),"2","2",journal.toString(),"1","ordinary=0:0","set-time=42","query=time,state"};
+        check(ManagedLocalRuntime.cli(cli)==0,"managed local CLI failed");
+        var end=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        check(end.clocks().clocks().getFirst().totalTicks()==43&&end.clocks().clocks().getFirst().partialTick()==.5f&&
+                end.clocks().clocks().get(1).totalTicks()==6,"real CLI / cold clock mismatch");
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0&&
+                Arrays.equals(rootRules,Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"))),"root state changed");}
+        System.out.println("adopted local set-time: six turns; coalesced and cancelled TIME notices; backward write, compound journal recovery, other clock and physical queues; local CLI exact");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         if(args.length==2&&args[0].equals("prepare")){existingFixture(Path.of(args[1]),assets);return;}
         Path tmp=Files.createTempDirectory("adopted-overworld"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("local-state")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)existingFixture(fixture,assets);
+                localTimeCuts(root,assets,fixture,journal);return;
+            }
             Path fixture=args.length==1?Path.of(args[0]):tmp.resolve("fixture");if(args.length==0)existingFixture(fixture,assets);
             setup(root,assets,fixture);state(root,0);byte[] old=raw(root,AT);
             try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var handle=world.openManaged(lease)){

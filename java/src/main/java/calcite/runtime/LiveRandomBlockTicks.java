@@ -44,6 +44,27 @@ final class LiveRandomBlockTicks {
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     void thermalMelt(LiveThermalMelt melt){thermalMelt=Objects.requireNonNull(melt);}
+    private static final calcite.world.VanillaWorldRegistries STATES=calcite.world.VanillaWorldRegistries.v26_4_1();
+    private static final int FARMLAND=STATES.blockTypeId("minecraft:farmland");
+    private java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> farmlandRain;
+    void stockFarmlandRain(java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> rain){
+        farmlandRain=Objects.requireNonNull(rain);
+    }
+    /** Capture the *actual* near_water/maintains_farmland reads. A missing or
+     * out-of-height block makes the entire receipt ineligible, not just that
+     * lookup. The pre-existing block/air fallback still governs gameplay. */
+    private final class FarmlandReads implements java.util.function.ToIntFunction<calcite.world.BlockPos> {
+        final NativeResidentChunkReads.Plan plan=new NativeResidentChunkReads.Plan(
+                key->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(key)));
+        boolean complete=true;
+        public int applyAsInt(calcite.world.BlockPos pos){
+            var at=new BlockPos(pos.x(),pos.y(),pos.z());
+            var state=world.state(at);
+            if(state.isEmpty())complete=false;
+            if(complete)plan.load(at); // spawn_state -> collision_state -> FULL(true)
+            return state.orElse(0);
+        }
+    }
     private Predicate<BlockPos> rainingAt = pos -> false;
     private IntSupplier skyDarken = () -> 0;
     private Consumer<BlockPos> pushUp = pos -> {};
@@ -60,6 +81,7 @@ final class LiveRandomBlockTicks {
     }
 
     void environment(Predicate<BlockPos> rainingAt, IntSupplier skyDarken, Consumer<BlockPos> pushUp) {
+        farmlandRain=null; // replacement/test weather is not a native source receipt
         this.rainingAt = Objects.requireNonNull(rainingAt);
         this.skyDarken = Objects.requireNonNull(skyDarken);
         this.pushUp = Objects.requireNonNull(pushUp);
@@ -143,12 +165,15 @@ final class LiveRandomBlockTicks {
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             return;
         }
+        var farm=farmlandRain!=null&&STATES.blockType(before)==FARMLAND&&world.stablePassiveSupport()
+                ?new FarmlandReads():null;
         var result = VanillaRandomBlockTick.tick(before, at,
-                p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0),
+                farm!=null?farm:blocks,
                 s -> fluids.liquid(s).id() == fluids.waterFluid(),
-                () -> rainingAt.test(pos.offset(0, 1, 0)),
+                () -> farm!=null&&farm.complete?farmlandRain.test(pos.offset(0,1,0),farm.plan):rainingAt.test(pos.offset(0,1,0)),
                 () -> Math.max(level.light(pos, false), sky ? level.light(pos, true) : 0),
                 random::nextInt);
+        if(farm!=null&&farm.complete)level.acceptResidentReads(farm.plan);
         if (result.flags() == 0) return;
         try {
             if(result.turnToDirt()&&soilDirtVibrations!=null){

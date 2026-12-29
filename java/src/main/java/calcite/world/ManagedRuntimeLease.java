@@ -36,6 +36,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private WorldTimeFiles.Image clockImage;
     private ManagedResidentBank.LocalClock persistedLocal;
     private SavedWorldClocks localClocks;
+    private boolean explicitLocalTime;
     private final boolean borderMode;
     private final PreparedWorldBorder liveBorder;
     private int residentSteps;
@@ -384,11 +385,14 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 if(stages.size()!=1||!stages.getFirst().target().equals(clockImage.path()))throw new IOException("ordinary managed clock stage differs");
                 appendOrdinary(images,Files.readAllBytes(stages.getFirst().temporary()),terrain,compressed);
             });
-            persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;
+            persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;explicitLocalTime=false;
         }else if(!images.isEmpty()||!terrain.isEmpty())appendOrdinary(images,null,terrain,compressed);
     }
     private void appendOrdinary(Map<ChunkPos,byte[]> images,byte[] clock,Map<ChunkPos,StockWorldRescue.TerrainImage> terrain,Map<ChunkPos,byte[]> compressed)throws IOException{
-        ordinaryLedger.begin(images,clock,compressed);
+        // Only a time set accepted by this lease permits a non-forward clock.
+        // localPayload derives every field from the owned bank, persistent source
+        // and (when present) independently stepped native border.
+        ordinaryLedger.begin(images,clock,compressed,explicitLocalTime&&clock!=null?localPayload():null);
         rescue.managedOrdinaryCheckpoint("dimensions/"+name.replace(':','/'),images,clock,terrain,residentTick);appended=true;
         if(residentWitness!=null)residentWitness.appended();
         if(timedTerrain!=null)timedTerrain.publish(residentTick);
@@ -613,6 +617,18 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     public boolean hostileMode(){return hostileMode;}
     public boolean slimeMode(){return slimeMode;}
     public synchronized Optional<SavedWorldClocks> localClocks(){return Optional.ofNullable(localClocks);}
+    /** Native set_plugin_world_time on the already adopted stock Overworld's
+     * named local clock, never a shared bank / arbitrary state replacement. */
+    public synchronized SavedWorldClocks setOwnTime(String defaultClock,SavedWorldClocks before,int ticks)throws IOException{
+        active();
+        if(timedTerrain==null||ordinaryLedger==null||ticks<0||localClocks==null||
+                !"minecraft:overworld".equals(defaultClock)||!generator.dimensionType().equals(defaultClock)||
+                !localClocks.clocks().equals(before.clocks()))
+            throw new IOException("private managed set-time has no current adopted clock owner");
+        clockImage.verify();
+        localClocks=localClocks.withTime(defaultClock,ticks,true);explicitLocalTime=true;
+        return localClocks;
+    }
     /** The actual local timeline has advanced before its body turn. */
     public synchronized void acceptResidentClock(long gameTime,SavedWorldClocks advanced,boolean advanceTime)throws IOException{
         active();if(!resident)throw new IOException("resident clock owner absent");

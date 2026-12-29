@@ -97,6 +97,7 @@ public final class LocationAdvancementOwnerTest {
                     check(level.structureContains(new BlockPos(9,64,4),FORT,false,0),"whole start gap");
                     check(!level.structureContains(new BlockPos(9,64,4),FORT,true,0),"gap isn't a piece");
 
+                    nativeStatusOrder(level);
                     var unsupported=def("unsupported",condition(Map.of("biomes",DESERT,"light",Map.of())),99);
                     var wrong=def("wrong",condition(Map.of("dimension","minecraft:overworld","biomes",DESERT)),99);
                     var tag=def("unbound_tag",condition(Map.of("biomes","#minecraft:is_badlands")),99);
@@ -113,8 +114,8 @@ public final class LocationAdvancementOwnerTest {
                     eq(xp(owner.tick(1)),List.of(17)); // alternative already complete through another trigger.
                     var reader=new Reads(level);
                     eq(xp(owner.location(19,"fixture:deep",INSIDE,reader,2)),List.of());eq(reader.order,List.of());
-                    eq(xp(owner.location(20,"fixture:deep",INSIDE,reader,3)),List.of(5,7,11));
-                    eq(reader.order,List.of("refs",FORT,"biome"));
+                    eq(xp(owner.location(20,"fixture:deep",INSIDE,reader,3)),List.of(11,7,5));
+                    eq(reader.order,List.of("biome","refs",FORT));
                     reader.order.clear();
                     byte[] saved=Objects.requireNonNull(owner.snapshot());
                     var restarted=reload(cat,saved);
@@ -157,8 +158,82 @@ public final class LocationAdvancementOwnerTest {
                 }finally{pool.shutdownNow();}
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+        coldRewardOrder();
         int[] stock=stockConditions();
         System.out.println("location advancements actual held biome/structure-piece/equipment/stepping-on and saved claims, 20 tick cadence, no reread of completed rows; stock conditions "+stock[0]+"/"+stock[1]);
+    }
+    /** Source witness: src/test/cal_3051.calx (seven specific biome criteria,
+     * five structures, then only high/low general position predicates). */
+    private static void nativeStatusOrder(TicketedStockLevel level)throws Exception{
+        String jar=System.getenv("CALCITE_TEST_SERVER_JAR"),registry=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
+        if(jar==null||registry==null)return;
+        var stock=StockAdvancementCatalog.load(Path.of(jar),calcite.wire.PinnedVanillaRegistrySnapshot.load(Path.of(registry)));
+        var defs=new TreeMap<String,StockAdvancementCatalog.Definition>();
+        for(var row:stock.triggeredBy("minecraft:location"))defs.put(row.definition().id(),row.definition());
+        for(String name:List.of("high","low")){
+            var query=condition(Map.of("structures","minecraft:trial_chambers","position",Map.of("y",Map.of(
+                    name.equals("high")?"min":"max",new JsonReader.NumberToken("200")))));
+            String id="test:"+name;defs.put(id,new StockAdvancementCatalog.Definition(id,List.of(
+                    new StockAdvancementCatalog.Criterion("in","minecraft:location",query)),List.of(List.of("in")),0,List.of()));
+        }
+        var cat=new StockAdvancementCatalog(defs,Map.of());eq(cat.triggeredBy("minecraft:location").size(),70);
+        var claims=new LinkedHashMap<String,Set<String>>();
+        claims.put("test:high",Set.of("in"));claims.put("test:low",Set.of("in"));
+        sweep(level,cat,claims,List.of(1,2));
+        claims.put("minecraft:adventure/adventuring_time",new LinkedHashSet<>(List.of("minecraft:ice_caves",
+                "minecraft:ocean","minecraft:snowy_taiga","minecraft:sulfur_caves","minecraft:windswept_savanna",
+                "minecraft:warm_ocean","minecraft:grove")));
+        sweep(level,cat,claims,List.of(2,1));
+        String[][] places={{"adventure/minecraft_trials_edition","minecraft_trials_edition"},{"nether/find_fortress","fortress"},
+                {"story/follow_ender_eye","in_stronghold"},{"nether/find_bastion","bastion"},{"end/find_end_city","in_city"}};
+        for(var pair:places)claims.put("minecraft:"+pair[0],Set.of(pair[1]));
+        sweep(level,cat,claims,List.of(1));
+        claims.remove("test:high");sweep(level,cat,claims,List.of(1)); // position fails before structure read
+        claims.remove("test:low");sweep(level,cat,claims,List.of(1,2));
+        // CAL-525: can have both pending ranks for exactly the same current FULL holder.
+        level.clearResidentReadSlots();level.ageTickets(true);level.ageTickets(true);
+        var full=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+        full.load(new BlockPos(4,64,4));check(level.acceptResidentReads(full),"missing FULL owner");
+        eq(level.locationReferences(new BlockPos(4,64,4)),List.of(FORT));
+        level.settleBetweenTicks();check(level.hasReadTicket(WING,33)&&level.hasReadTicket(WING,36),"separate UNKNOWN ranks");
+        level.clearResidentReadSlots();
+        eq(level.locationBiome(new BlockPos(4,-1,4)),Optional.empty());eq(level.locationReferences(new BlockPos(4,256,4)),List.of());
+        eq(level.locationReferences(new BlockPos(200,64,4)),List.of());eq(level.residentReadStatusSlots(),List.of());
+        check(!level.hasReadTicket(new ChunkPos(12,0),36),"unheld location minted ticket");
+        System.out.println("CAL-3051: 70 criteria, 5 cold masks, native ordered held BIOMES/STRUCTURES, independent UNKNOWN 33/36");
+    }
+    private static void sweep(TicketedStockLevel level,StockAdvancementCatalog cat,Map<String,Set<String>> claims,List<Integer> expected)throws Exception{
+        var saved=new LinkedHashMap<String,Object>();for(var e:claims.entrySet()){
+            var names=new LinkedHashMap<String,String>();for(String k:e.getValue())names.put(k,"2026-01-01 00:00:00 +0000");
+            saved.put(e.getKey(),Map.of("criteria",names));
+        }
+        var ledger=reload(cat,calcite.data.ProgressJson.advancements(saved,MinecraftProtocol.DATA_VERSION,PlayerProgressFiles.BYTES_LIMIT));
+        level.ageTickets(true);level.ageTickets(true);level.clearResidentReadSlots();
+        check(!level.hasReadTicket(WING,36),"previous read survived two age passes");
+        ledger.location(19,"fixture:deep",GAP,level,501);eq(level.residentReadStatusSlots(),List.of());
+        ledger.location(20,"fixture:deep",GAP,level,502);
+        var order=level.residentReadStatusSlots().reversed().stream().filter(s->s.key()==WING.pack()).map(s->(int)s.status()).toList();
+        eq(order,expected);level.settleBetweenTicks();eq(level.hasReadTicket(WING,36),expected.contains(2));
+    }
+    private static void coldRewardOrder()throws Exception{
+        var defs=new LinkedHashMap<String,StockAdvancementCatalog.Definition>();
+        var old=new LinkedHashMap<String,Object>();
+        for(int i=0;i<26;i++){
+            var d=def("cold_"+i,Map.of(),i);defs.put(d.id(),d);
+            if(i>=6)old.put(d.id(),Map.of("criteria",Map.of("here","2026-01-01 00:00:00 +0000")));
+        }
+        var c=new StockAdvancementCatalog(defs,Map.of());
+        var smaller=reload(c,calcite.data.ProgressJson.advancements(old,MinecraftProtocol.DATA_VERSION,PlayerProgressFiles.BYTES_LIMIT));
+        var world=new PlayerAdvancementLedger.LocationWorld(){
+            public Optional<String> biome(BlockPos p){throw new AssertionError("no biome requested");}
+            public List<String> references(BlockPos p){throw new AssertionError("no structure requested");}
+            public boolean piece(BlockPos p,String key){throw new AssertionError();}
+        };
+        // Independently calculated from the native 64-slot default and 16-slot loaded tables.
+        eq(xp(smaller.location(20,"fixture:deep",INSIDE,world,100)),List.of(2,3,4,5,0,1));
+        var fresh=new PlayerAdvancementLedger(c,null);
+        eq(xp(fresh.location(20,"fixture:deep",INSIDE,world,101)).stream().filter(i->i<6).toList(),List.of(3,5,1,2,4,0));
+        eq(xp(reload(c,smaller.snapshot()).location(40,"fixture:deep",INSIDE,world,102)),List.of());
     }
     private static AuthoritativeMovement.Physics physics(Vec3 at,boolean ground,BlockPos support){
         return new AuthoritativeMovement.Physics(at,new Vec3(0,0,0),ground,false,false,ground,support,false);

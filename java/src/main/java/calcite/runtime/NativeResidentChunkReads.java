@@ -4,7 +4,7 @@ import calcite.game.BlockPos;
 import java.util.*;
 import java.util.function.LongUnaryOperator;
 
-/** Native FULL/BIOMES shared four-slot cache and wait queue for accepted stock resident moves only.
+/** Native FULL/BIOMES/STRUCTURES shared four-slot cache for accepted stock level reads.
  * Worker/witness reads are not requests. Every queued key carries its current
  * already-published FULL generation, never a request to admit missing land. */
 final class NativeResidentChunkReads {
@@ -13,9 +13,11 @@ final class NativeResidentChunkReads {
     private static final int SLOTS=4;
     private static long pack(int x,int z){return (x&0xffffffffL)|((long)z<<32);}
     private final long[] keys=new long[SLOTS],stamps=new long[SLOTS];
-    private final boolean[] biomeSlots=new boolean[SLOTS];
+    static final byte FULL=0, BIOMES=1, STRUCTURES=2;
+    private final byte[] statuses=new byte[SLOTS];
     private int size;
-    private final LinkedHashMap<Long,Long> pending=new LinkedHashMap<>();
+    private record Ticket(long key,int level){}
+    private final LinkedHashMap<Ticket,Long> pending=new LinkedHashMap<>();
 
     private sealed interface Step permits Read,Air,Inside {}
     private record Read(long key,boolean load,boolean biome) implements Step {}
@@ -152,29 +154,41 @@ final class NativeResidentChunkReads {
     }
     private void erase(int i){
         int n=size-i-1;
-        if(n>0){System.arraycopy(keys,i+1,keys,i,n);System.arraycopy(stamps,i+1,stamps,i,n);System.arraycopy(biomeSlots,i+1,biomeSlots,i,n);}
+        if(n>0){System.arraycopy(keys,i+1,keys,i,n);System.arraycopy(stamps,i+1,stamps,i,n);System.arraycopy(statuses,i+1,statuses,i,n);}
         size--;
     }
     private int slot(long key){return slot(key,false);}
     private boolean heldFull(long key){int i=slot(key);return i>=0&&stamps[i]!=0;}
-    private int slot(long key,boolean biome){for(int i=0;i<size;i++)if(keys[i]==key&&biomeSlots[i]==biome)return i;return -1;}
+    private int slot(long key,boolean biome){return slot(key,biome?BIOMES:FULL);}
+    private int slot(long key,byte status){for(int i=0;i<size;i++)if(keys[i]==key&&statuses[i]==status)return i;return -1;}
     /** Native misses insert newest; hits never promote. Pending UNKNOWN rows
-     * deduplicate by key and preserve first occurrence until the owner drains. */
+     * deduplicate by (key, rank) and preserve first occurrence until the owner drains. */
     private boolean read(long key,long stamp,boolean load){return read(key,stamp,load,false);}
     private boolean read(long key,long stamp,boolean load,boolean biome){
-        int at=slot(key,biome);
+        return read(key,stamp,load,biome?BIOMES:FULL);
+    }
+    /** LOCATION only records a status for a current, already-published FULL holder. */
+    void location(long key,boolean structure,LongUnaryOperator current){
+        long stamp=current.applyAsLong(key);
+        if(stamp==0)return;
+        clean(current);
+        read(key,stamp,structure,structure?STRUCTURES:BIOMES);
+    }
+    private boolean read(long key,long stamp,boolean load,byte status){
+        int at=slot(key,status);
         if(at>=0&&(stamps[at]==stamp||stamps[at]==0&&!load))return false;
         // A remembered-none FULL(false) is still a native load=true miss.
         // storeInCache inserts a newer slot, without removing the older none.
         if(at>=0&&stamps[at]!=0)erase(at);
         if(load){
-            Long previous=pending.get(key);
-            if(previous!=null&&previous!=stamp)pending.remove(key);
-            if(pending.size()<MAX_PENDING)pending.putIfAbsent(key,stamp);
+            var ticket=new Ticket(key,status==STRUCTURES?36:33);
+            Long previous=pending.get(ticket);
+            if(previous!=null&&previous!=stamp)pending.remove(ticket);
+            if(pending.size()<MAX_PENDING)pending.putIfAbsent(ticket,stamp);
         }
         int n=Math.min(size,SLOTS-1);
-        System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);System.arraycopy(biomeSlots,0,biomeSlots,1,n);
-        keys[0]=key;stamps[0]=stamp;biomeSlots[0]=biome;size=Math.min(size+1,SLOTS);return true;
+        System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);System.arraycopy(statuses,0,statuses,1,n);
+        keys[0]=key;stamps[0]=stamp;statuses[0]=status;size=Math.min(size+1,SLOTS);return true;
     }
     private void air(Air a,Map<Long,Long> byKey){
         int cx0=a.x0>>4,cx1=a.x1>>4,cz0=a.z0>>4,cz1=a.z1>>4;
@@ -196,12 +210,16 @@ final class NativeResidentChunkReads {
     }
     /** A generation changed after capture is dropped, never revived by a read. */
     void drain(LongUnaryOperator current,java.util.function.LongConsumer accept){
-        try{pending.forEach((key,stamp)->{if(current.applyAsLong(key)==stamp)accept.accept(key);});}
+        drainLevels(current,(key,level)->accept.accept(key));
+    }
+    @FunctionalInterface interface TicketSink {void accept(long key,int level);}
+    void drainLevels(LongUnaryOperator current,TicketSink accept){
+        try{pending.forEach((ticket,stamp)->{if(current.applyAsLong(ticket.key)==stamp)accept.accept(ticket.key,ticket.level);});}
         finally{pending.clear();}
     }
     List<Long> readSlots(){var out=new ArrayList<Long>(size);for(int i=0;i<size;i++)out.add(keys[i]);return List.copyOf(out);}
-    record Slot(long key,boolean biome){}
-    List<Slot> statusSlots(){var out=new ArrayList<Slot>(size);for(int i=0;i<size;i++)out.add(new Slot(keys[i],biomeSlots[i]));return List.copyOf(out);}
+    record Slot(long key,byte status){boolean biome(){return status==BIOMES;}}
+    List<Slot> statusSlots(){var out=new ArrayList<Slot>(size);for(int i=0;i<size;i++)out.add(new Slot(keys[i],statuses[i]));return List.copyOf(out);}
     void clearSlots(){size=0;}
     void discard(){clearSlots();pending.clear();}
 }

@@ -252,6 +252,10 @@ final class OnlineServer {
                 &&options.plugins.isEmpty()&&options.wasm.isEmpty()&&options.nativePlugins.isEmpty()
                 &&options.chatKeys==null&&options.rescueJournal==null;
     }
+    static String supervisedPackTarget(String[] args){
+        if(!Arrays.asList(args).contains("--next-local-plugin-pack-sha1")&&!Arrays.asList(args).contains("--remove-local-plugin-pack"))return null;
+        var o=options(args);return o.removePluginPack?"removed":o.nextPluginPackSha1;
+    }
     static Optional<Path> supervisedRecording(String[] args){
         if(!Arrays.asList(args).contains("--record-replay"))return Optional.empty();
         var parsed=options(args);
@@ -311,9 +315,10 @@ final class OnlineServer {
                         releaseChannel==null?null:releaseChannel::submit,localHangingMove(options),options.localNetworkSleep);
                 if(holder.shouldStop())return 0;
             }
-            try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
-                    options.localPluginPack,options.localPluginPackSha1,
-                    new InetSocketAddress(InetAddress.getByName(options.host),options.port))){
+            var packAddress=options.localPluginPack==null?null:new InetSocketAddress(InetAddress.getByName(options.host),options.port);
+            try(var localPack=packAddress==null?null:holder!=null&&holder.removedPack()?
+                    calcite.wire.LocalPluginPack.resumeEmpty(packAddress):
+                    calcite.wire.LocalPluginPack.open(options.localPluginPack,options.localPluginPackSha1,packAddress)){
                 serve(options, stopping,status,holder,localPack,releaseChannel);
             }
             return 0;
@@ -688,7 +693,14 @@ final class OnlineServer {
                             }
                         }
                         if(reloadRound&&!reloadProcessed)System.err.println("Local plugin reload refused: the complete verified stock roster is not ready.");
-                        if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
+                        if(stopping.get())return false;
+                        if(holder!=null&&holder.acceptConsole(registryPending)){
+                            // The cohort's shutdown closes the listener and its pack catalog. Stage now;
+                            // the parent consumes the private receipt only after a clean, durable exit.
+                            if(localPack!=null)holder.stagePack(localPack,opts.removePluginPack?"removed":opts.nextPluginPackSha1);
+                            return false;
+                        }
+                        if(tick>=opts.ticks)return false;
                         if(localMove){
                             for(int commands=0;commands<4;commands++){
                                 var pregen=holder.takePregen();if(pregen==null)break;

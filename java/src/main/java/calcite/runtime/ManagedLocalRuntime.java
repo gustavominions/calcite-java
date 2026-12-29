@@ -15,11 +15,17 @@ public final class ManagedLocalRuntime {
             List<String> queries=List.of();
             if(args.length>10&&args[args.length-1].startsWith("query=")){
                 queries=List.of(args[args.length-1].substring(6).split(",",-1));
-                if(queries.size()>5||queries.stream().distinct().count()!=queries.size()||
-                        !Set.of("seed","difficulty","time","gametime","slime").containsAll(queries))throw new IOException("invalid private read-only queries");
+                if(queries.size()>6||queries.stream().distinct().count()!=queries.size()||
+                        !Set.of("seed","difficulty","time","gametime","slime","state").containsAll(queries))throw new IOException("invalid private read-only queries");
                 args=Arrays.copyOf(args,args.length-1);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [query=seed,difficulty,time,gametime,slime]");return 2;}
+            Integer setTime=null;
+            if(args.length>10&&args[args.length-1].startsWith("set-time=")){
+                setTime=Integer.valueOf(args[args.length-1].substring(9));
+                if(setTime<0)throw new IOException("private set-time must be nonnegative");
+                args=Arrays.copyOf(args,args.length-1);
+            }
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
@@ -49,9 +55,11 @@ public final class ManagedLocalRuntime {
                         if(System.nanoTime()-deadline>=0)throw new IOException("private managed FULL demand timed out");
                         world.tick();Thread.sleep(2);
                     }
+                    if(setTime!=null)managed.setLocalTime(setTime);
                     for(int i=0;i<residentTicks;i++)managed.residentTick();
                     System.out.println("Private managed FULL ready: "+name+" "+center+" seed "+managed.seed()+"; resident ticks "+residentTicks);
                     for(String wanted:queries){
+                        if(wanted.equals("state")){System.out.println("Private managed state: "+managed.localState());continue;}
                         if(wanted.equals("slime")){System.out.println("Private managed slime chunk: "+managed.slimeChunk());continue;}
                         String command=switch(wanted){case "time"->"time query time";case "gametime"->"time query gametime";default->wanted;};
                         var reply=managed.query(command);

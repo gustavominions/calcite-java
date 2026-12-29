@@ -30,14 +30,35 @@ public final class StockAdvancementCatalog {
     private final Map<String,Set<String>> itemTags;
     record Listener(Definition definition,Criterion criterion) {}
     private final Map<String,List<Listener>> triggers;
+    final PlayerAdvancementLedger.LocationPlan locationPlan;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
-    StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {
+    StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
+    private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
         definitions=Map.copyOf(defs);itemTags=Map.copyOf(tags);
         var byTrigger=new HashMap<String,List<Listener>>();
         for(var d:defs.values())for(var c:d.criteria())
             byTrigger.computeIfAbsent(c.trigger(),k->new ArrayList<>()).add(new Listener(d,c));
         byTrigger.replaceAll((k,v)->List.copyOf(v));
         triggers=Map.copyOf(byTrigger);
+        // Advancements.build reads the registry in identifier order; Advancement.of reads
+        // each criterion compound in JavaHashMap order, not JSON/ZIP member order.
+        var location=new ArrayList<Listener>();
+        for(var d:(verifiedBundle?new java.util.TreeMap<>(defs):defs).values()){
+            if(d.criteria().stream().noneMatch(c->c.trigger().equals("minecraft:location")))continue;
+            var criteria=new ArrayList<>(d.criteria());
+            int mask=tableMask(criteria.size());
+            criteria.sort(java.util.Comparator.comparingInt(c->bin(c.name().hashCode(),mask)));
+            for(var c:criteria)if(c.trigger().equals("minecraft:location")&&d.requirements().stream().anyMatch(g->g.contains(c.name())))
+                location.add(new Listener(d,c));
+        }
+        locationPlan=new PlayerAdvancementLedger.LocationPlan(List.copyOf(location));
+    }
+    static int tableMask(int count){int n=16;while(count>n-n/4)n*=2;return n-1;}
+    static int bin(int hash,int mask){return (hash^(hash>>>16))&mask;}
+    static int locationHash(Listener l){
+        String id=l.definition().id();int split=id.indexOf(':');
+        String ns=split<=0?"minecraft":id.substring(0,split),path=id.substring(split+1);
+        return 31*(31*ns.hashCode()+path.hashCode())+l.criterion().name().hashCode();
     }
     public static StockAdvancementCatalog load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
         if(!registry.verifiedExport())throw new IOException("advancements require the verified stock registry");
@@ -82,7 +103,7 @@ public final class StockAdvancementCatalog {
                 for(int id:tag.ids())names.add(StockItemData.name(id));
                 tags.put("#"+tag.name(),Set.copyOf(names));
             }
-        return new StockAdvancementCatalog(defs,tags);
+        return new StockAdvancementCatalog(defs,tags,true);
     }
     Definition definition(String id){return definitions.get(id);}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}

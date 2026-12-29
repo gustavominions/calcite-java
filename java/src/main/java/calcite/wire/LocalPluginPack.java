@@ -27,7 +27,7 @@ public final class LocalPluginPack implements AutoCloseable {
     private final InetSocketAddress address;
     private ConfigurationPackets.ResourcePackOffer offer;
     private final ResourcePackDownloads downloads;
-    private boolean bound,closed,preparing;
+    private boolean bound,closed,preparing,committedChange;
     private Replacement pending;
     private final ArrayList<PeerLease> peers=new ArrayList<>();
     private Path activeBuild;
@@ -58,6 +58,20 @@ public final class LocalPluginPack implements AutoCloseable {
         }catch(IOException|RuntimeException failure){responder.close();throw failure;}
     }
 
+    /** Same supervised numeric-loopback owner after a committed removal; keep HTTP 404 and offer no pack. */
+    public static LocalPluginPack resumeEmpty(InetSocketAddress address)throws IOException{
+        if(address.isUnresolved()||!address.getAddress().isLoopbackAddress()||address.getPort()==0)
+            throw new IOException("invalid local pack successor address");
+        return new LocalPluginPack(address,null,new ResourcePackDownloads("/"));
+    }
+    /** Ordinary cold restart only. An unchanged/unpublished worker input has no carry authority. */
+    public synchronized boolean retainCommitted(String expected,Path target)throws IOException{
+        if(!committedChange)return false;
+        var current=offer==null?"removed":offer.hash();
+        if(closed||!bound||!expected.equals(current))throw new IOException("local pack successor differs from committed change");
+        if(offer!=null)downloads.retainPublished(current,target);
+        return true;
+    }
     private static ConfigurationPackets.ResourcePackOffer offer(InetSocketAddress address,String sha)throws IOException{
         try{
             String url=new URI("http",null,address.getAddress().getHostAddress(),address.getPort(),"/"+sha+".zip",null,null).toASCIIString();
@@ -146,7 +160,7 @@ public final class LocalPluginPack implements AutoCloseable {
             downloads.replaceNamed(SLOT,offer==null?null:offer.hash(),change.candidate);
             // The catalog verifies its publication source before a later replacement. A built
             // ZIP is our private immutable source; retain it as long as this hash is active.
-            var priorBuild=activeBuild;activeBuild=change.privateBuild;offer=change.next;cleanup(priorBuild);return true;
+            var priorBuild=activeBuild;activeBuild=change.privateBuild;offer=change.next;committedChange=true;cleanup(priorBuild);return true;
         }finally{downloads.discard(change.candidate);if(change.privateBuild!=activeBuild)cleanup(change.privateBuild);}
     }
     public synchronized Optional<ConfigurationPackets.ResourcePackOffer> currentOffer(){

@@ -148,7 +148,7 @@ public final class PreparedVerifiedEditTest {
                 }
             }, active::set);
             var running = reader.submit(() -> {
-                try (var scope = new PreparedScope(setup)) {
+                try (var scope = new PreparedScope(setup,false)) {
                     scope.prepare(ADMITTED);
                     completePlay(scope, pipe);
                 }

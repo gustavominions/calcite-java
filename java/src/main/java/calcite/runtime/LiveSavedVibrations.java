@@ -336,10 +336,13 @@ final class LiveSavedVibrations {
         return prepareEvent(from,new Vec3(from.x()+.5,from.y()+.5,from.z()+.5),eventName,null,calibratedBerry);
     }
     private Candidate prepareEvent(BlockPos from,Vec3 origin,String eventName,UUID source,boolean calibratedBerry){
+        return prepareEvent(from,origin,eventName,source,calibratedBerry,false);
+    }
+    private Candidate prepareEvent(BlockPos from,Vec3 origin,String eventName,UUID source,boolean calibratedBerry,boolean physicalItemGround){
         // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_ACTIVATE/DEACTIVATE, BLOCK_PLACE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking. Other sources still require
         // no wool; the actual berry source may prove native rays through held cells.
-        CompoundTag receiver=null;BlockPos target=null;boolean possibleWool=false;
+        CompoundTag receiver=null,shrieker=null;BlockPos target=null;boolean possibleWool=false;
         int minSy=(from.y()-NOTE_POST_RADIUS)>>4,maxSy=(from.y()+NOTE_POST_RADIUS)>>4;
         for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
             var pos=new ChunkPos(cx,cz);
@@ -357,6 +360,11 @@ final class LiveSavedVibrations {
                     // Exactly one saved receiver in the source's own column.
                     // Only the actual berry post opts in to known calibration.
                     var f=row.children();
+                    if(physicalItemGround&&SHRIEKER.equals(f.get("id"))){
+                        if(shrieker!=null||!(f.get("x") instanceof IntTag x)||!(f.get("z") instanceof IntTag z)||
+                                (x.value()>>4)!=cx||(z.value()>>4)!=cz||cx!=(from.x()>>4)||cz!=(from.z()>>4))return null;
+                        shrieker=row;continue;
+                    }
                     if(receiver!=null||(!SENSOR.equals(f.get("id"))&&!(calibratedBerry&&CALIBRATED.equals(f.get("id"))))||
                             !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return null;
                     target=new BlockPos(x.value(),y.value(),z.value());
@@ -365,7 +373,16 @@ final class LiveSavedVibrations {
                 }
             }
         }
-        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return null;
+        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target))return null;
+        if(shrieker==null){if(!isolated(target))return null;}
+        else{
+            // Only a physical loose item with a presently responsible thrower
+            // may add this second listener. It ignores BOUNCE/HIT_GROUND and
+            // hears only the ordinary sensor's subsequent tendrils event.
+            if(!ownedItemSource(source))return null;
+            var pair=arrowPair(target,receiver);
+            if(pair==null||!pair.row.equals(shrieker)||!readyShrieker(pair))return null;
+        }
         boolean calibrated=CALIBRATED.equals(receiver.children().get("id"));
         int radius=calibrated?CALIBRATED_LISTENER_RADIUS:NOTE_LISTENER_RADIUS;
         var st=world.state(target);
@@ -428,7 +445,7 @@ final class LiveSavedVibrations {
     void postItemBounce(LiveItemPhysics.ItemBounce bounce){
         if(particle==null)return;
         var origin=bounce.feet();var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
-        var candidate=prepareEvent(from,origin,"minecraft:bounce",bounce.source(),false);
+        var candidate=prepareEvent(from,origin,"minecraft:bounce",bounce.source(),false,true);
         if(candidate==null)return;
         try{
             if(!commitArrowLand(candidate))throw new IOException("stock item bounce lost its checked listener");
@@ -470,7 +487,7 @@ final class LiveSavedVibrations {
         if(particle==null)return;
         var origin=event.feet();
         var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
-        var candidate=prepareEvent(from,origin,event.event(),event.source(),false);
+        var candidate=prepareEvent(from,origin,event.event(),event.source(),false,"minecraft:hit_ground".equals(event.event()));
         if(candidate==null)return;
         try{
             if(!commitArrowLand(candidate))throw new IOException("stock ground event lost its checked listener");
@@ -598,28 +615,48 @@ final class LiveSavedVibrations {
         return pair;
     }
 
-    private Candidate arrowTendrils(BlockPos sensor,CompoundTag row,Event arrived,int state){
-        if(!blocks.savedOrdinarySensorInactive(state)||arrived.frequency!=2||
-                !new StringTag("minecraft:projectile_land").equals(arrived.raw.children().get("game_event")))return null;
-        var source=arrowSource(arrived);
-        if(source==null||!arrowItems.embeddedArrowSourceContact(source.uuid(),arrived.from,world.gameTime()))return null;
-        var hit=new BlockPos(floor(arrived.from.x()),floor(arrived.from.y()),floor(arrived.from.z()));
-        int hitState=world.state(hit).orElse(-1);
-        if(hitState<0||!R.commandText(hitState).equals("minecraft:stone"))return null;
-        var pair=arrowPair(sensor,row);if(pair==null)return null;
+    private boolean ownedItemSource(UUID source){
+        if(arrowItems==null||source==null||arrowOnline.isEmpty())return false;
+        int n=0;long now=world.gameTime();
+        for(var item:arrowItems.responsibleItemSources(now,arrowOnline))if(source.equals(item.uuid()))n++;
+        if(n!=1)return false;
+        for(var a:arrowItems.responsibleArrowSources(now,arrowOnline))if(source.equals(a.uuid()))return false;
+        for(var p:arrowItems.responsibleSnowballSources(now,arrowOnline))if(source.equals(p.uuid()))return false;
+        for(var p:arrowItems.responsibleFireworkSources(now,arrowOnline))if(source.equals(p.uuid()))return false;
+        for(var p:arrowItems.responsibleSmallFireballSources(now,arrowOnline))if(source.equals(p.uuid()))return false;
+        return true;
+    }
+    private boolean readyShrieker(ArrowPair pair){
+        var f=pair.row.children();int state=world.state(pair.receiver).orElse(-1);
+        if(state<0||!blocks.savedShriekerInactive(state)||!(f.get("warning_level") instanceof IntTag warning)
+                ||warning.value()<0||warning.value()>4)return false;
+        var data=carried(f.get("listener"),8,true);
+        return data!=null&&data.current==null&&data.candidate==null;
+    }
+    private Candidate pairedTendrils(BlockPos sensor,CompoundTag row,Event arrived,int state){
+        if(!blocks.savedOrdinarySensorInactive(state)||arrived.frequency!=2)return null;
+        var fields=arrived.raw.children();var type=fields.get("game_event");
+        UUID source=calcite.game.EntityUuids.read(fields.get("source")),owner=null;
+        if(new StringTag("minecraft:projectile_land").equals(type)){
+            var arrow=arrowSource(arrived);
+            if(arrow==null||!arrowItems.embeddedArrowSourceContact(arrow.uuid(),arrived.from,world.gameTime()))return null;
+            var hit=new BlockPos(floor(arrived.from.x()),floor(arrived.from.y()),floor(arrived.from.z()));
+            int hitState=world.state(hit).orElse(-1);
+            if(hitState<0||!R.commandText(hitState).equals("minecraft:stone"))return null;
+            owner=arrow.owner();
+        }else if(!(new StringTag("minecraft:bounce").equals(type)||new StringTag("minecraft:hit_ground").equals(type))||
+                fields.containsKey("projectile_owner")||!ownedItemSource(source))return null;
+        var pair=arrowPair(sensor,row);if(pair==null||!readyShrieker(pair))return null;
         var target=pair.receiver;var shrieker=pair.row;
-        int st=world.state(target).orElse(-1);
-        if(st<0||!blocks.savedShriekerInactive(st)||!(shrieker.children().get("warning_level") instanceof IntTag warning)||
-                warning.value()<0||warning.value()>4)return null;
-        var data=carried(shrieker.children().get("listener"),8,true);
-        if(data==null||data.current!=null||data.candidate!=null)return null;
         double dx=(double)sensor.x()-target.x(),dy=(double)sensor.y()-target.y(),dz=(double)sensor.z()-target.z();
         float distance=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
         if(distance<1||distance>8)return null;
         var origin=new Vec3(sensor.x()+.5,sensor.y()+.5,sensor.z()+.5);
-        var raw=new CompoundTag(Map.of("game_event",new StringTag(TENDRILS),"distance",new FloatTag(distance),
+        var out=new LinkedHashMap<String,Tag>(Map.of("game_event",new StringTag(TENDRILS),"distance",new FloatTag(distance),
                 "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z()))),
-                "source",LiveItemEntities.uuidTag(source.uuid()),"projectile_owner",LiveItemEntities.uuidTag(source.owner())));
+                "source",LiveItemEntities.uuidTag(source)));
+        if(owner!=null)out.put("projectile_owner",LiveItemEntities.uuidTag(owner));
+        var raw=new CompoundTag(out);
         return new Candidate(target,shrieker,tag(null,0,new Event(raw,origin,distance,0),world.gameTime()));
     }
     /** A cold persisted tendrils event can still identify its exact ordinary
@@ -654,7 +691,8 @@ final class LiveSavedVibrations {
         boolean select=event==null&&candidate!=null&&chosenBy(chosen,world.gameTime());
         if(select){event=candidate;delay=(int)candidate.distance;candidate=null;chosen=-1;}
         if(event==null)return true;
-        boolean responsible=arrowResponsible(event)||isolatedOtherResponsible(event)&&isolated(pos);
+        boolean responsible=arrowResponsible(event)||isolatedOtherResponsible(event)&&(isolated(pos)||
+                !event.raw.children().containsKey("projectile_owner")&&ownedItemSource(calcite.game.EntityUuids.read(event.raw.children().get("source")))&&witnessedTendrilsPair(pos,row,event));
         // Native shriek_heard always completes the vibration/data change;
         // with a complete empty playing roster no responsible source can
         // be found in any dimension. No actual recipient or warning effect
@@ -708,7 +746,7 @@ final class LiveSavedVibrations {
         // Fail closed before the particle, decrement, random or NBT mutation
         // if the unsupported downstream event/resonator path would be needed.
         if(active&&!isolated(pos)){
-            var receiver=arrowTendrils(pos,row,event,currentState.getAsInt());
+            var receiver=pairedTendrils(pos,row,event,currentState.getAsInt());
             if(receiver==null)return true;
             int power=receivedPower(event.from,pos,false);
             var next=tag(null,0,candidate,chosen);

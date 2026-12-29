@@ -68,9 +68,13 @@ before difficulty/abilities. Removal emits no push. The old URL is retired.
 The player's phase, entity, and inventory remain on the old verified session.
 
 This is an in-process stock listener replacement, not native hot
-restart/socket handoff. A cold successor still uses its explicit startup
-arguments; to make the replacement its initial artifact the operator must
-start with the new pin rather than the old one.
+restart/socket handoff. For a clean same-holder restart after a committed
+local refresh, the next child serves the exact published ZIP under its pinned
+hash, independent of the original ZIP/folder/entries. A committed removal
+keeps the existing responder empty (HTTP 404; no offer). The holder consumes
+the one-shot change only after an ordinary clean restart; it does not restore
+peer state, carry a failed or staged update, or persist assets across separate
+holder invocations. Unchanged startup packs must still match their original pin.
 
 `StockLocalPackRefreshTcpTest` exercises real encrypted play, same listener
 HTTP downloads, changed and removed artifacts, wrong SHA/stale candidate

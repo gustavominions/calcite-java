@@ -137,6 +137,54 @@ public final class NoiseTerrain {
         var given=high>low?density.cpuCornerReference(chunkX,chunkZ,low,high-low):null;
         return fill(chunkX,chunkZ,level,null,solid,null,given);
     }
+    /** CPU producer of the stock, unblended D2619 packed fill. No device or disk input. */
+    NativeTerrainFill cpuFillReference(int cx,int cz,Level level) {
+        int low=Math.max(level.minY,settings.minY),high=Math.min(level.topExclusive(),settings.minY+settings.height);
+        if(high<=low) throw new IllegalArgumentException("empty stock fill");
+        var corners=density.cpuCornerReference(cx,cz,low,high-low);
+        var cp=corners.layout();
+        int bx=cx<<4,bz=cz<<4;
+        var aq=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15):null;
+        var writer=new NativeTerrainFill.Writer(this,level,corners,AIR,solid,fluid,LAVA,aq);
+        var context=density.context();
+        for(int y0=low;y0<high;y0+=192) {
+            int n=Math.min(192,high-y0);
+            var volume=new TerrainNoise.Volume(16,n,16,bx,y0,bz,1,1,1);
+            float[] samples=density.densityForBaseTerrain(context,volume,corners);
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) for(int dy=0;dy<n;dy++) {
+                int y=y0+dy;
+                float d=samples[(x*16+z)*n+dy];
+                int id=aq==null?material(y,d,solid):aq.substance(bx+x,y,bz+z,d);
+                writer.block(x,y-cp.low(),z,id,aq!=null&&aq.marksFluid());
+            }
+        }
+        return writer.finish();
+    }
+
+    record GivenFill(Chunk chunk,GivenCarveFluids fluids) {}
+    /** A preseeded cell bank is only valid within its original chunk and clamped Y cut. */
+    static final class GivenCarveFluids {
+        private final NativeTerrainCorners.Layout cut;
+        private final CarveFluids delegate;
+        private GivenCarveFluids(NativeTerrainCorners.Layout cut,CarveFluids delegate) {
+            this.cut=cut;this.delegate=delegate;
+        }
+        int at(int x,int y,int z) {
+            if((x>>4)!=cut.chunkX() || (z>>4)!=cut.chunkZ() || y<cut.low() || y>=cut.low()+cut.height())
+                throw new IllegalArgumentException("carving outside filled cut");
+            return delegate.at(x,y,z);
+        }
+        boolean marks(){return delegate.marks();}
+    }
+    GivenFill consumeCpuFill(NativeTerrainFill given,int cx,int cz,Level level) {
+        given.verify(this,cx,cz,level);
+        var cp=given.corners();
+        int bx=cx<<4,bz=cz<<4;
+        var aq=settings.localAquifer?new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,
+                bx,cp.low(),bz,bx+15,cp.low()+cp.height()-1,bz+15,null,given):null;
+        return new GivenFill(given.decode(),new GivenCarveFluids(cp,new CarveFluids(aq)));
+    }
+
     private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend,
                        NativeTerrainCorners given) {
         int bx=chunkX<<4, bz=chunkZ<<4;
@@ -206,6 +254,7 @@ public final class NoiseTerrain {
 
     final class CarveFluids {
         private final TerrainAquifer local;
+        private CarveFluids(TerrainAquifer local){ this.local=local; }
         CarveFluids(int bx,int low,int bz,int high,ClimateRouter.BlendAccess blend) {
             local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
         }

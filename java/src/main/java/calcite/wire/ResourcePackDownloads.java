@@ -105,6 +105,18 @@ public final class ResourcePackDownloads implements AutoCloseable {
                 throw new IOException("old pinned pack changed during validation");
         }
     }
+    /** Detached from the mutable input; retain only a catalog-owned copy. No network or guest path reaches this method. */
+    synchronized void retainPublished(String hash,Path target)throws IOException{
+        Pack pack=packs.get(hash);
+        if(closed||pack==null||!pack.copied()||!ownedCopies.contains(pack.path)||!same(pack.published,attributes(pack.path)))
+            throw new IOException("published pack copy unavailable");
+        try{Files.createLink(target,pack.path);}
+        catch(UnsupportedOperationException|FileSystemException noLink){
+            // Both paths belong to already bounded private owners. No replacement, symlink traversal or mutable external input.
+            if(!Files.notExists(target,LinkOption.NOFOLLOW_LINKS))throw new IOException("occupied local pack handoff",noLink);
+            Files.copy(pack.path,target,LinkOption.NOFOLLOW_LINKS);
+        }
+    }
     synchronized boolean stillPublished(String hash)throws IOException{
         var pack=packs.get(hash);return pack!=null&&intact(pack);
     }

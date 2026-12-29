@@ -379,7 +379,7 @@ public final class LiveItemEntities {
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed;
-        boolean nativeReadCandidate,nativeLidCandidate,sourceRemembered;
+        boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         double pendingLidDy;
@@ -1521,8 +1521,13 @@ public final class LiveItemEntities {
         initial.put("fall_distance",new DoubleTag(0));
         var motion=birth!=null&&keepConstructorMotion?birth.motion():velocity;
         float yaw=birth!=null?birth.yaw():(float)(Integer.toUnsignedLong((int)uuid.getLeastSignificantBits())*(360.0 / 4294967296.0));
-        return new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
+        var item=new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
                 position,motion,new ResidentRotation(yaw,0),false,false,birth==null?null:birth.random());
+        if(thrower!=null&&owner==null){
+            var stack=StockItemData.fromSavedPlay(saved).stack();
+            item.thrownGroundCandidate=stack!=null&&stack.count()==1&&stack.patch().isEmpty();
+        }
+        return item;
     }
     boolean layEgg(Vec3 at,String name)throws IOException{
         check();
@@ -3532,7 +3537,7 @@ public final class LiveItemEntities {
                 else if(escape==null){
                     // Native emit_moved's restitution event precedes
                     // speed_factor_at and Body.land's paired event.
-                    if(i.nativeLidCandidate&&fluid==Fluid.NONE)world.askNativeItemBounce(i.uuid,old,v,moved,i.noGravity);
+                    if((i.nativeLidCandidate||i.thrownGroundCandidate)&&fluid==Fluid.NONE)world.askNativeItemBounce(i.uuid,old,v,moved,i.noGravity);
                     if(i.fallDistance!=0||moved.position().y()<old.y()||i.pendingLidMove)
                         settleItemFall(i,old,v,moved.position(),moved.onGround(),true);
                 }
@@ -3549,7 +3554,7 @@ public final class LiveItemEntities {
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
             }
             var nativeReads=NativeItemReads.NONE;
-            if(!nativeAccepted||nativePortal!=0)i.nativeLidCandidate=false;
+            if(!nativeAccepted||nativePortal!=0){i.nativeLidCandidate=false;i.thrownGroundCandidate=false;}
             if(i.nativeReadCandidate){
                 if(!nativeAccepted||i.noGravity||nativePortal!=0)i.nativeReadCandidate=false;
                 else if(!hadLid&&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
@@ -3567,8 +3572,8 @@ public final class LiveItemEntities {
                 if(nativeReads!=NativeItemReads.NONE)world.finishNativeItemReads(i.position,nativeReads);
                 i.data.finishTick(()->{});
             }
-            world.finishNativeHitGround();
             if(i.data.removed())rememberItemSource(i,gameTime);
+            world.finishNativeHitGround();
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i,gameTime);
@@ -3617,7 +3622,7 @@ public final class LiveItemEntities {
         if(queued){item.pendingLidMove=false;item.pendingLidDy=0;}
         item.fallDistance=fall.pendingDistance();
         if(fall.landedDistance().isPresent()){
-            if(item.nativeLidCandidate)world.askNativeHitGround(item.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
+            if(item.nativeLidCandidate||item.thrownGroundCandidate)world.askNativeHitGround(item.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
             if(world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
                 item.honeyLandings++;
         }
@@ -4005,6 +4010,7 @@ public final class LiveItemEntities {
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
         loaded.savedEscapeSeed=savedEscape;
         loaded.nativeLidCandidate=StockSavedItemConstructor.canonical(root,decoded.stack());
+        loaded.thrownGroundCandidate=loaded.data.thrower()!=null&&StockSavedItemConstructor.thrownGround(root,decoded.stack());
         loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
         if(target!=null)loaded.explorerOrigin=new ExplorerOriginReceipt(target);
