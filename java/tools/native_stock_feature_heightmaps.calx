@@ -1,0 +1,156 @@
+/// Native detached heightmap owner: a real forest_rock feature, partial
+/// priming, explicit top edits, and cold rectangular columns.
+module native_stock_feature_heightmaps
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v >> (i*8)))}
+}
+
+fn default_named(f: Facts,name: str) -> u32 {
+    return f.default_state(f.named_block(String(name))!)
+}
+
+struct Cells {
+    air: u32
+    cave: u32
+    bedrock: u32
+    stone: u32
+    dirt: u32
+    leaves: u32
+    water: u32
+    lava: u32
+    slab: u32
+    grass: u32
+}
+
+fn terrain(t: Cells,rel: i32,height: i32,x: i32,z: i32,mode: i32) -> u32 {
+    if mode==1 {return t.air}
+    if mode==2 {return if rel<height-5 {t.stone} else if rel==height-5 {t.dirt} else {t.air}}
+    let pattern=(x*13+z*7)&15
+    if rel==0 and pattern!=0 {return t.bedrock}
+    if rel==20 and (pattern!=0 or (x==8 and z==8)) {return t.dirt}
+    if rel==19 and pattern!=0 {return t.stone}
+    if rel==height-10 {
+        if pattern==1 {return t.leaves}
+        if pattern==2 {return t.water}
+        if pattern==3 {return t.lava}
+        if pattern==4 {return t.slab}
+        if pattern==5 {return t.grass}
+    }
+    if rel==height-5 and pattern==6 {return t.cave}
+    if rel==height-20 and pattern==7 {return t.stone}
+    return t.air
+}
+
+fn blank(f: Facts,t: Cells,bottom: i32,height: i32,mode: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let sections=height/16
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..sections {marked.push(List<u16>())}
+        var states=List<u16>()
+        for rel in 0..height {
+            for z in 0..16 {
+                for x in 0..16 {states.push(u16.wrap(terrain(t,rel,height,x,z,mode)))}
+            }
+        }
+        let filled=Filled {min_y:bottom,height:height,states:states,
+            ocean_floor:[bottom;256],world_surface:[bottom;256],marked:marked}
+        chunks.push(RegionChunk.live(f,filled))
+        biomes.push(Shared([0;usize.wrap(sections*64)]))
+    }
+    let zoom=Zoom {chunk_x:0,chunk_z:0,min_y:bottom,height:height,seed:1,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,1,63,AnyRandom.of(true,99999i64))
+}
+
+fn maps(f: Facts,r: mut Region,out: mut List<u8>) {
+    for kind in [WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES] {
+        for z in 0..16 {
+            for x in 0..16 {word(mut out,u32.wrap(r.get_height(f,kind,x,z)!))}
+        }
+    }
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers {blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var catalog=Catalog.new()
+    let def=#"{"feature":{"can_place_on":{"tag":"minecraft:forest_rock_can_place_on","type":"minecraft:matching_block_tag"},"state":"minecraft:mossy_cobblestone","type":"minecraft:block_blob"},"placement":[]}"#
+    let id=catalog.read_placed(data,f,rd,parse(String(def))!)!
+    let t=Cells {air:f.ids.air_state,cave:f.ids.cave_air_state,bedrock:default_named(f,"bedrock"),
+        stone:default_named(f,"stone"),dirt:default_named(f,"dirt"),leaves:default_named(f,"oak_leaves"),
+        water:default_named(f,"water"),lava:default_named(f,"lava"),slab:default_named(f,"oak_slab"),
+        grass:default_named(f,"short_grass")}
+    let temps=Temperatures.read(data,biomes,[])!
+    var out=List<u8>()
+    for (bottom,height,mode,partial) in [(0,128,0,false),(-64,384,0,true),(0,1056,0,true),(0,384,1,false),(0,128,2,false)] {
+        let e=Env {facts:f.copy(),ctx:GenContext {min_y:bottom,depth:height,sea:63},sky_light:true,gen_depth:height}
+        let g=Gen.new(e,catalog.copy(),Decoration.empty(),temps.copy())
+        var r=blank(f,t,bottom,height,mode)
+        // Read without priming, or prime just one map before the first actual write.
+        word(mut out,u32.wrap(r.wg_height(f,MOTION_BLOCKING,1,2)!))
+        if partial {
+            word(mut out,u32.wrap(r.get_height(f,MOTION_BLOCKING,1,2)!))
+        }
+        var rng=WorldgenRandom.new(XoroshiroRandom.new(37))
+        let placed=place_placed(g,mut r,mut rng,id,8,(if mode==2 {bottom+height-4} else {bottom+24}),8,false)!
+        word(mut out,if placed {1u32}else{0u32})
+        word(mut out,u32.wrap(rng.next_int()))
+        maps(f,mut r,mut out)
+        // Every edit reaches the physical detached owner.
+        for (x,y,z,state) in [(3,bottom+height-1,4,t.leaves),
+                (3,bottom+height-1,4,t.water),(3,bottom+height-1,4,t.stone),
+                (3,bottom+height-1,4,t.air),(0,bottom+height-2,0,t.stone),
+                (0,bottom+height-2,0,t.air),(1,bottom+height-10,0,t.air)] {
+            _=r.set_block(f,x,y,z,state,2)
+            maps(f,mut r,mut out)
+        }
+        for rel in 0..height {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let now=r.state(f,x,bottom+rel,z)!
+                    if now!=terrain(t,rel,height,x,z,mode) {
+                        word(mut out,u32.wrap(x))
+                        word(mut out,u32.wrap(bottom+rel))
+                        word(mut out,u32.wrap(z))
+                        word(mut out,now)
+                    }
+                }
+            }
+        }
+        word(mut out,0x80000000u32)
+    }
+    write(out)
+    flush()
+}

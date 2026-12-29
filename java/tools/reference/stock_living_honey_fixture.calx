@@ -1,0 +1,97 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_living_honey_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_living_honey_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts,Shown}
+import world.inside.{inside_blocks,risen}
+import random.legacy.{LegacyRandom}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {honey:u32,hx:i32,hz:i32,reads:ChunkReads}
+
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if x==self.hx and z==self.hz and y>=65 and y<90{return some(self.honey)}
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let honey=block(f,"minecraft:honey_block")
+        for (side,x,z,hx,hz) in [(0,8.58,8.5,9,8),(1,8.42,8.5,7,8),(2,8.5,8.58,8,9),(3,8.5,8.42,8,7)] {
+            for mode in 0..4{
+                let no_ai=mode>=2
+                let no_gravity=mode%2==1
+                let w=Floor{honey:honey,hx:hx,hz:hz,reads:ChunkReads.new()}
+                var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,x,72.5,z)
+                mob.living.set_health(lf,4.0f32)
+                mob.living.body.vy=-0.25
+                mob.living.body.fall=4.25;mob.living.body.no_gravity=no_gravity
+                var r=LegacyRandom.new(7241)
+                for tick in 1..=8{
+                    var sounds=List<EntitySound>()
+                    _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                    _=mob.living.ai_start_as(false,true)
+                    mob.living.ai_rest(lf,f,m,t,w,false,not no_ai,mut sounds)
+                    mob.living.body.finish_moves()
+                    let moves=mob.living.body.last_moves.copy()
+                    let inside=inside_blocks(f,w,moves,mob.living.body.width,mob.living.body.height,mob.living.body.fall)
+                    var count=0
+                    for i in inside{if i.block and i.state==honey{mob.living.honey(i.x,i.y,i.z,sounds.len());count+=1}}
+                    if count==0{panic("fixture lost honey contact")}
+                    mob.living.check_fall_dy(lf,f,m,t,w,risen(moves),mut sounds)
+                    var slide=false;var heard=false;var event=false
+                    for shown in mob.living.shown{
+                        if let Shown.Honey((at,drawn))=shown{
+                            if slide or at==none or drawn!=none{panic("unexpected prepared honey")}
+                            slide=true
+                            // world/entities.calx::honey_draws, exact level stream order.
+                            heard=r.next_int_below(5)==0;event=r.next_int_below(5)==0
+                        }
+                    }
+                    if not mob.living.take_game_events().is_empty() or not sounds.is_empty(){panic("unexpected fall or step presentation")}
+                    mob.living.shown.clear();mob.living.shown_after.clear()
+                    mob.living.body.first_tick=false
+                    println("{kind_name} {side} {mode} {tick} {bits(mob.living.body.x)} {bits(mob.living.body.y)} {bits(mob.living.body.z)} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)} {slide} {heard} {event} {r.raw_seed()}")
+                }
+            }
+        }
+    }
+}

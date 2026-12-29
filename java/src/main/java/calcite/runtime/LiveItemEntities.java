@@ -147,6 +147,7 @@ public final class LiveItemEntities {
     public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
     public record NativeItemWater(Vec3 requested,Vec3 after){}
     public record NativeItemHoney(Move move,Vec3 velocity,double fall){}
+    public record NativeLivingHoney(Move move,Vec3 velocity,double fall,boolean slid){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
@@ -233,6 +234,8 @@ public final class LiveItemEntities {
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
         /** Collision-free stock-air sweep for an otherwise isolated dry adult body. */
         /** Exact unblocked zero-input carry out of a dry stock climbable into air. */
+        default NativeLivingHoney nativeLivingHoney(Aabb body,Vec3 feet,float width,float height,Vec3 snapped,double prior,boolean noGravity,boolean still){return null;}
+        default int drawLivingHoney(){return 0;}
         default Move simpleDryCorpseClimb(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default boolean acceptNativeCorpseClimb(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){return false;}
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}

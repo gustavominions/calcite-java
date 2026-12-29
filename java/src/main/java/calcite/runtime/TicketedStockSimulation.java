@@ -83,6 +83,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
     float nextSunWearFloat(){check();return levelRandom.nextFloat();}
     // Entity fallOn consumes this draw even when a nonliving body cannot trample.
     void drawFarmlandFall(){check();levelRandom.nextFloat();}
+    // Native entities.honey_draws: one sound trial, then one event-53
+    // trial, even for a silent body or an empty audience.
+    int drawLivingHoney(){check();return (levelRandom.nextInt(5)==0?1:0)|(levelRandom.nextInt(5)==0?2:0);}
     boolean mobFarmlandFall(double distance){check();return (double)levelRandom.nextFloat()<distance-0.5;}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         requireIdleTurn();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);

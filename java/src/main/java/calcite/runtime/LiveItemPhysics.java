@@ -401,6 +401,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             else projectilePost.accept((ProjectileShoot)post);
         }
     }
+    private java.util.function.IntSupplier livingHoneyDraws;
+    void livingHoneyDraws(java.util.function.IntSupplier draws){livingHoneyDraws=Objects.requireNonNull(draws);}
+    @Override public int drawLivingHoney(){
+        if(livingHoneyDraws==null||!headlessFrameAudienceFree())throw new IllegalStateException("lost living honey draw owner");
+        return livingHoneyDraws.getAsInt();
+    }
     private Runnable farmlandDraw=()->{};
     private java.util.function.DoublePredicate mobFarmlandDraw=distance->false;
     private java.util.function.Predicate<BlockPos> residentSoilPushUp;
@@ -2157,6 +2163,57 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // event/landing/sound or random draw in ItemEntity's Honey branch.
         var plan=residentReadPlan();plan.load(readBlock(feet,0));
         return admission||level.acceptResidentReads(plan)?new LiveItemEntities.NativeItemHoney(moved,velocity,fall):null;
+    }
+    /** Living inside_walk applies honey after its own movement and air
+     * drag, unlike a loose item. The complete dry vertical side contact
+     * or NoAI still box is already held; no landing, spring or mixed
+     * inside effect is admitted. All level draws use the original owner. */
+    @Override public LiveItemEntities.NativeLivingHoney nativeLivingHoney(Aabb body,Vec3 feet,float width,float height,Vec3 snapped,
+            double prior,boolean noGravity,boolean still){
+        if(livingHoneyDraws==null||residentFluids==null||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
+                ||!Double.isFinite(prior)||prior<0||!LiveItemEntities.boundedDryCarry(snapped)
+                ||!still&&(snapped.x()!=0||snapped.z()!=0||snapped.y()>0||snapped.y()<-.6))return null;
+        var wanted=still?new Vec3(0,0,0):snapped;
+        var swept=body.sweep(wanted.x(),wanted.y(),wanted.z());
+        // Cheap negative: most living turns never approach honey.
+        boolean possible=false;
+        findHoney:for(int y=floor(swept.minY());y<=floor(swept.maxY());y++)
+            for(int z=floor(swept.minZ());z<=floor(swept.maxZ());z++)for(int x=floor(swept.minX());x<=floor(swept.maxX());x++)
+                if(level.block(new BlockPos(x,y,z)).orElse(-1)==HONEY){possible=true;break findHoney;}
+        if(!possible)return null;
+        var cover=simpleDryCover(feet,width,height,wanted);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!level.blocksTicking(column))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(state!=HONEY||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                        ||!shapes.byState(state).boxes().equals(List.of(new Aabb(.0625,0,.0625,.9375,.9375,.9375))))return null;
+                for(var part:shapes.byState(state).boxes())
+                    if(ShapeCollision.meets(part.move(x,y,z),swept.deflate(1e-7)))return null;
+            }
+        }
+        var moved=still?new LiveItemEntities.Move(feet,wanted,false):moveBody(feet,wanted,width,height);
+        var end=moved.position();
+        if(moved.onGround()||!end.equals(new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z()))
+                ||!moved.velocity().equals(wanted))return null;
+        // Center/standing/speed cells are ordinary air at both ends:
+        // no honey top slowdown, standing emission or climb can enter.
+        for(var p:List.of(feet,end))for(float offset:new float[]{0,1.0e-5F,.2F,.500001F})
+            if(!climbExitAir(level.block(readBlock(p,offset)).orElse(-1)))return null;
+        var delta=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        var contacts=ResidentFallContact.honeyContacts(residentFluids,feet,width,height,wanted,delta);
+        if(contacts.isEmpty())return null;
+        var velocity=still?snapped:new Vec3(0,(wanted.y()-(noGravity?0:.08))*(double)(1F-(1F-.98F)*1F),0);
+        boolean slid=false;
+        for(var contact:contacts){
+            var slide=BodyKinematics.honeySlide(contact,end,width,velocity,false);
+            if(slide.isPresent()){velocity=slide.orElseThrow();prior=0;slid=true;}
+        }
+        double fall=BodyKinematics.fall(prior,delta.y(),false,false,false).pendingDistance();
+        if(!acceptNativeResidentReads(still?null:moved,feet,width,height,wanted,delta))return null;
+        return new LiveItemEntities.NativeLivingHoney(moved,velocity,fall,slid);
     }
     private static final int WEB_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:cobweb");
     @Override public LiveItemEntities.DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){

@@ -1464,17 +1464,26 @@ final class LiveResidentMobs {
                 LiveItemEntities.LivingFall inside=null;
                 world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
                 boolean lid=m.pendingLidMove;
+                LiveItemEntities.NativeLivingHoney honey=null;
+                if(!lid&&!m.ground&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&ambientSounds!=null&&simpleStillLivingBody(m,owner,still)&&simpleVerticalBody(m,owner,from)){
+                    honey=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),m.velocity,m.fallDistance,m.noGravity,true);
+                }
+                if(honey!=null){
+                    m.velocity=honey.velocity();m.fallDistance=honey.fall();finishLivingHoney(m,honey);
+                    finishOrdinaryBodyRain(m,true);
+                }
                 if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
-                if(inside==null&&m.breathingTurn&&m.breathingWet)
+                if(honey==null&&inside==null&&m.breathingTurn&&m.breathingWet)
                     inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
-                if(inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
+                if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
                             :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
                 }
                 // Preserve the previously admitted vertical witness on
                 // worlds/owners that cannot certify the expanded still cut.
-                if(inside==null&&!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
+                if(honey==null&&inside==null&&!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
                         &&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
                     inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
                 }
@@ -1541,6 +1550,7 @@ final class LiveResidentMobs {
             LiveItemEntities.Move nativeMove=null;
             LiveItemEntities.DryFloor nativeFloor=null;
             LiveItemEntities.DryInside nativeInside=null;
+            LiveItemEntities.NativeLivingHoney nativeHoney=null;
             boolean nativeClimbExit=false;
             boolean nativeCollision=false;
             boolean entryGround=m.ground;
@@ -1561,6 +1571,15 @@ final class LiveResidentMobs {
                     var climb=world.simpleDryClimbExit(m.pos,m.width(),m.height(),clamped);
                     if(climb!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,clamped)&&owner.simpleCarryResidents(m.box(),clamped)){
                         nativeMove=climb;plainAsk=clamped;nativeClimbExit=true;
+                    }
+                }
+                if(nativeMove==null&&!entryGround&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&ambientSounds!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                    nativeHoney=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),plainAsk,m.fallDistance,m.noGravity,false);
+                    if(nativeHoney!=null){
+                        nativeMove=nativeHoney.move();
+                        nativeInside=new LiveItemEntities.DryInside(nativeMove,new LiveItemEntities.LivingFall(
+                                new calcite.game.BodyKinematics.Fall(nativeHoney.fall(),java.util.OptionalDouble.empty()),LiveItemEntities.ResidentStuck.NONE));
                     }
                 }
                 if(nativeMove==null&&plainAsk.x()==0&&plainAsk.z()==0){
@@ -1654,8 +1673,8 @@ final class LiveResidentMobs {
                     }
                 }
             }
-            boolean acceptedBodyReads=emissionAsked;
-            if(nativeDryCarry&&!emissionAsked)acceptedBodyReads=world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
+            boolean acceptedBodyReads=emissionAsked||nativeHoney!=null;
+            if(nativeDryCarry&&!acceptedBodyReads)acceptedBodyReads=world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
             else world.discardNativeResidentReads();
             m.fallDistance=fall.pendingDistance();
             if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
@@ -1691,6 +1710,7 @@ final class LiveResidentMobs {
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
                         unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+            if(nativeHoney!=null){m.velocity=nativeHoney.velocity();finishLivingHoney(m,nativeHoney);}
             finishLivingLanding(m,owner,fall,landingDelta,emissionAsked);
             if(!lid)finishOrdinaryBodyRain(m,acceptedBodyReads);
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
@@ -2042,6 +2062,15 @@ final class LiveResidentMobs {
                 }
             }
         }else if(m.air<300)m.air=Math.min(300,m.air+4);
+    }
+    private void finishLivingHoney(Mob m,LiveItemEntities.NativeLivingHoney honey){
+        if(!honey.slid())return;
+        int draws=world.drawLivingHoney();
+        if((draws&1)!=0&&!m.presentation.silent())
+            ambientSounds.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:block.honey_block.slide",
+                    calcite.wire.PlaySoundPackets.Source.NEUTRAL,1F,0),m.pos,1F));
+        // Event 53's draw is still consumed. This proof is headless:
+        // no tracked player can see the entity event.
     }
     private void finishLivingLanding(Mob m,LiveItemEntities owner,calcite.game.BodyKinematics.Fall fall,Vec3 delta)throws IOException{
         finishLivingLanding(m,owner,fall,delta,false);

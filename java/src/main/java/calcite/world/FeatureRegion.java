@@ -93,6 +93,10 @@ final class FeatureRegion {
     private String placementName;
 
     static final class Chunk {
+        private static final WorldChunk.Heightmap[] FINAL_MAPS={
+                WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES};
+        private static final int FINAL_MASK=WORLD_SURFACE.mask()|OCEAN_FLOOR.mask()
+                |MOTION_BLOCKING.mask()|MOTION_BLOCKING_NO_LEAVES.mask();
         final NoiseTerrain.Level level;
         final ChunkProperties properties;
         boolean wide;
@@ -225,40 +229,108 @@ final class FeatureRegion {
             return measure(kind,at);
         }
         private int measure(WorldChunk.Heightmap kind,int at) {
-            for(int y=level.height()-1;y>=0;y--) if(properties.height(blocks[(y<<8)|at],kind.mask()))
-                return level.minY()+y+1;
+            return measureBelow(kind.mask(),at,level.height()-1);
+        }
+        private int measureBelow(int mask,int at,int relativeY) {
+            boolean stock=properties.stateCount()==PROPERTIES.stateCount();
+            int y=relativeY;
+            while(y>=0) {
+                int section=y>>4;
+                if(stock&&nonAir[section]==0) {
+                    y=(section<<4)-1;
+                    continue;
+                }
+                int lower=section<<4;
+                for(;y>=lower;y--) if(properties.height(blocks[(y<<8)|at],mask))
+                    return level.minY()+y+1;
+            }
             return level.minY();
         }
+
         private int[] prime(WorldChunk.Heightmap kind) {
-            int i=kind.ordinal();
-            if(finalHeights[i]==null) {
-                int[] result=new int[256];
-                for(int at=0;at<256;at++) result[at]=measure(kind,at);
-                finalHeights[i]=result;
-            }
-            return finalHeights[i];
+            if(finalHeights[kind.ordinal()]==null)primeMissing(kind.mask());
+            return finalHeights[kind.ordinal()];
         }
-        void update(Pos p,int state) {
-            int column=((p.z&15)<<4)|(p.x&15);
-            for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}) {
-                var prior=finalHeights[kind.ordinal()];
-                if(prior==null) { prime(kind);continue; }
-                int first=prior[column];
-                if(p.y<first-1)continue;
-                if(properties.height(state,kind.mask())) {
-                    if(p.y>=first)prior[column]=p.y+1;
-                } else if(p.y==first-1) {
-                    int y=p.y-1;
-                    while(y>=level.minY()&&!properties.height(blocks[((y-level.minY())<<8)|column],kind.mask()))y--;
-                    prior[column]=y+1;
+
+        /** Native prime_missing: each unprimed map gets a value once from
+         * the same downward walk of the held flat rows. Skip air sections,
+         * and retire columns as soon as all their requested maps have hit. */
+        private void primeMissing(int requested) {
+            int selected=0;
+            int bottom=level.minY();
+            boolean stock=properties.stateCount()==PROPERTIES.stateCount();
+            for(var kind:FINAL_MAPS) {
+                int i=kind.ordinal();
+                if((requested&kind.mask())==0||finalHeights[i]!=null)continue;
+                var result=new int[256];
+                finalHeights[i]=result;
+                if(!stock){
+                    for(int col=0;col<256;col++)result[col]=measure(kind,col);
+                } else {
+                    Arrays.fill(result,bottom);
+                    selected|=kind.mask();
                 }
             }
+            if(selected==0)return;
+            int section=nonAir.length-1;
+            while(section>=0&&nonAir[section]==0)section--;
+            if(section<0)return;
+            int[] pending=new int[256];
+            Arrays.fill(pending,selected);
+            long[] active={-1L,-1L,-1L,-1L};
+            int remaining=256;
+            for(;section>=0&&remaining!=0;section--){
+                if(nonAir[section]==0)continue;
+                int lo=section<<4;
+                for(int y=lo+15;y>=lo&&remaining!=0;y--){
+                    int row=y<<8,value=bottom+y+1;
+                    for(int group=0;group<4;group++){
+                        long bits=active[group];
+                        while(bits!=0){
+                            int col=(group<<6)+Long.numberOfTrailingZeros(bits);
+                            long one=Long.lowestOneBit(bits);
+                            bits^=one;
+                            int left=pending[col];
+                            int hit=left&properties.heightMask(blocks[row+col]);
+                            if(hit==0)continue;
+                            left&=~hit;
+                            while(hit!=0){
+                                finalHeights[Integer.numberOfTrailingZeros(hit)][col]=value;
+                                hit&=hit-1;
+                            }
+                            pending[col]=left;
+                            if(left==0){
+                                active[group]&=~one;
+                                remaining--;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        void update(Pos p,int state) {
+            int column=((p.z&15)<<4)|(p.x&15),missing=0;
+            int stateMask=properties.heightMask(state);
+            for(var kind:FINAL_MAPS) {
+                int mask=kind.mask();
+                var prior=finalHeights[kind.ordinal()];
+                if(prior==null) { missing|=mask;continue; }
+                int first=prior[column];
+                if(p.y<first-1)continue;
+                if((stateMask&mask)!=0) {
+                    if(p.y>=first)prior[column]=p.y+1;
+                } else if(p.y==first-1) {
+                    prior[column]=measureBelow(mask,column,p.y-level.minY()-1);
+                }
+            }
+            if(missing!=0)primeMissing(missing);
         }
         void emit(DataOutputStream out,boolean structured) throws IOException {
             int[] states=blocks.clone();
             for(int i=0;i<nonAir.length;i++) if(nonAir[i]==0) Arrays.fill(states,i*4096,(i+1)*4096,AIR);
             TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post,properties,wide),out);
-            for(var kind:new WorldChunk.Heightmap[]{WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES})
+            primeMissing(FINAL_MASK);
+            for(var kind:FINAL_MAPS)
                 for(int z=0;z<16;z++) for(int x=0;x<16;x++) out.writeInt(height(kind,x,z));
             var entries=blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparingInt(Pos::y)
                     .thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();

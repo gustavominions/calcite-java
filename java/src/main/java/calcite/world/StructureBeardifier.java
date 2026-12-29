@@ -5,7 +5,7 @@ import java.util.List;
 /** The scalar terrain adjustment for rigid structure boxes and jigsaw junctions. */
 final class StructureBeardifier {
     static final int BURY=1,THIN=2,BEARD_BOX=3,ENCAPSULATE=4;
-    private static final int RADIUS=12,SIDE=RADIUS*2;
+    private static final int RADIUS=12,SIDE=RADIUS*2,CELLS=SIDE*SIDE*SIDE;
     private static final float[] KERNEL=kernel();
     record Rigid(StructureStarts.Box box,int adjustment,int groundDelta) {}
     record Point(int x,int groundY,int z) {}
@@ -22,10 +22,28 @@ final class StructureBeardifier {
     StructureBeardifier(List<Rigid> pieces,List<Point> junctions) {
         rigids=List.copyOf(pieces); this.junctions=List.copyOf(junctions);
         StructureStarts.Box box=null;
-        for(var piece:pieces) box=enclose(box,piece.box);
-        for(var j:junctions) box=enclose(box,new StructureStarts.Box(j.x,j.groundY,j.z,j.x,j.groundY,j.z));
-        affected=box==null?null:new StructureStarts.Box(box.minX()-24,box.minY()-24,box.minZ()-24,
-                box.maxX()+24,box.maxY()+24,box.maxZ()+24);
+        // Native Gathered.finish bounds the support of each actual kernel,
+        // including ground_level_delta (which may be outside the piece).
+        for(var piece:pieces){
+            int adjust=piece.adjustment;
+            if(adjust<BURY||adjust>ENCAPSULATE)continue;
+            var b=piece.box;
+            int ground=b.minY()+piece.groundDelta,radius=adjust==BURY?5:11;
+            int low=switch(adjust){
+                case BURY,BEARD_BOX -> ground-11;
+                case THIN -> ground-12;
+                default -> b.minY()-11;
+            };
+            int high=switch(adjust){
+                case BURY,THIN -> ground+11;
+                default -> b.maxY()+11;
+            };
+            if(low<=high)box=enclose(box,new StructureStarts.Box(b.minX()-radius,low,b.minZ()-radius,
+                    b.maxX()+radius,high,b.maxZ()+radius));
+        }
+        for(var j:junctions)box=enclose(box,new StructureStarts.Box(j.x-12,j.groundY-12,j.z-12,
+                j.x+11,j.groundY+11,j.z+11));
+        affected=box;
     }
 
     StructureStarts.Box affected() { return affected; }
@@ -73,8 +91,12 @@ final class StructureBeardifier {
     private static float beard(int dx,int dy,int dz,int relativeY) {
         int a=dx+RADIUS,b=dy+RADIUS,c=dz+RADIUS;
         if(a<0||a>=SIDE||b<0||b>=SIDE||c<0||c>=SIDE) return 0f;
+        int index=(c*SIDE+a)*SIDE+b;
+        // Native bulk kernel's second half is the exact scalar contribution
+        // when the kernel offset and ground offset agree (thin/junction).
+        if(relativeY==dy)return KERNEL[CELLS+index];
         float y=relativeY+.5f,x=dx,z=dz,d=x*x+y*y+z*z;
-        return (-y*(float)inverseSqrt(d/2f)/2f)*KERNEL[(c*SIDE+a)*SIDE+b];
+        return (-y*(float)inverseSqrt(d/2f)/2f)*KERNEL[index];
     }
 
     private static double inverseSqrt(double n) {
@@ -83,10 +105,22 @@ final class StructureBeardifier {
     }
 
     private static float[] kernel() {
-        float[] a=new float[SIDE*SIDE*SIDE];
+        float[] a=new float[CELLS*2];
         for(int z=0;z<SIDE;z++) for(int x=0;x<SIDE;x++) for(int y=0;y<SIDE;y++) {
             double dx=x-RADIUS,dy=y-RADIUS+.5,dz=z-RADIUS;
             a[(z*SIDE+x)*SIDE+y]=(float)StrictMath.pow(Math.E,-(dx*dx+dy*dy+dz*dz)/16.0);
+        }
+        for(int z=0;z<SIDE;z++){
+            float dz=z-RADIUS,dz2=dz*dz;
+            for(int x=0;x<SIDE;x++){
+                float dx=x-RADIUS,dx2=dx*dx;
+                for(int y=0;y<SIDE;y++){
+                    float offset=y-RADIUS+.5f,d=dx2+offset*offset+dz2;
+                    float v=-offset*(float)inverseSqrt(d/2f)/2f;
+                    int index=(z*SIDE+x)*SIDE+y;
+                    a[CELLS+index]=v*a[index];
+                }
+            }
         }
         return a;
     }
