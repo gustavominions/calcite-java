@@ -20,6 +20,6 @@ until it relights at 217. The ordinary torch regression separately checks
 the exact age 60 vs 61 boundary. All rows, wire strengths, emissions,
 clock and resident identity remain checked.
 
-A stepped wire feedback fixture exposed incomplete propagation through
-the existing Java vertical wire owner. That geometry is explicitly
-refused before the first turn; no claim is made for it.
+The subsequent native two-ring wire evaluator now admits the same stepped
+feedback circuit. Both floor and wall oscillators burn out together and
+relight at turn 217. See JAVA-STOCK-WIRE-POWER-NOTICES.md.

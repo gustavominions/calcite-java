@@ -1,0 +1,52 @@
+/// Actual passive trim registry and existing visual label network codecs.
+module stock_ornament_registry_fixture
+
+import json.tree.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import registry.codec.{Codecs,Refs}
+import registry.network.{network_codec}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+fn emit(codecs: Codecs, codec: usize, registries: Registries, label: String, group: String, json: String, valid: bool = true) {
+    var refs=Refs.new()
+    let read=codecs.read(codec,parse(json)!,registries,mut refs)
+    if let why=read.error {
+        if valid { panic("{label}: {why}") }
+        println("{label}\t{group}\t{hex(json.to_bytes())}\t-\t{hex(why.to_bytes())}")
+        return
+    }
+    assert(valid,"expected refusal")
+    let value=read.value!
+    var w=Writer.new()
+    w.nbt(value)
+    if let why=w.problem() { panic(why) }
+    println("{label}\t{group}\t{hex(json.to_bytes())}\t{hex(w.into_bytes())}\t-")
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let zip=vanilla_jar(args()[0].copy())!
+    let lang=vanilla_language(zip,mut logs)!
+    let resources=vanilla_only(zip)
+    let registries=load_registries(resources,some(lang),mut logs)!
+    var codecs=Codecs.new()
+    let p=network_codec(mut codecs,String("trim_pattern"))!
+    let m=network_codec(mut codecs,String("trim_material"))!
+    let paint=network_codec(mut codecs,String("painting_variant"))!
+    let song=network_codec(mut codecs,String("jukebox_song"))!
+    emit(codecs,p,registries,String("pattern-default"),String("trim_pattern"),#"{"asset_id":"coast","description":"label"}"#)
+    emit(codecs,p,registries,String("pattern-decal"),String("trim_pattern"),#"{"asset_id":"fixture:bolt","description":{"keybind":"key.jump","shadow_color":[0,0.5,1,1]},"decal":true}"#)
+    emit(codecs,p,registries,String("pattern-typed-label"),String("trim_pattern"),#"{"asset_id":"fixture:ward","description":{"type":"translatable","translate":"fixture.args","with":[true,false,-129,127,65536,9223372036854775807],"extra":[{"sprite":"fixture:ward","fallback":{"keybind":"key.jump"}}]},"decal":false}"#)
+    emit(codecs,m,registries,String("material-plain"),String("trim_material"),#"{"palette_id":"iron","description":{"translate":"trim_material.minecraft.iron","color":"gray"}}"#)
+    emit(codecs,m,registries,String("material-sprite"),String("trim_material"),#"{"palette_id":"fixture:resin","description":{"type":"object","object":"atlas","atlas":"fixture:atlas","sprite":"fixture:resin","fallback":["resin",{"keybind":"key.jump","italic":false}],"shadow_color":-1}}"#)
+    emit(codecs,m,registries,String("material-scalars"),String("trim_material"),#"{"palette_id":"fixture:amethyst","description":{"translate":"fixture.args","with":[-128,-32768,-2147483648,-2147483649,true,{"keybind":"key.jump"}],"font":"uniform"}}"#)
+    emit(codecs,paint,registries,String("painting-label"),String("painting_variant"),#"{"width":1,"height":1,"asset_id":"minecraft:kebab","title":{"keybind":"key.jump","color":"red"},"author":{"sprite":"fixture:icon","fallback":"author"}}"#)
+    emit(codecs,song,registries,String("song-label"),String("jukebox_song"),#"{"sound_event":"minecraft:music_disc.13","description":{"sprite":"fixture:record","fallback":{"keybind":"key.jump"}},"length_in_seconds":178,"comparator_output":1}"#)
+    emit(codecs,p,registries,String("reject-missing-asset"),String("trim_pattern"),#"{"description":"label"}"#,valid:false)
+    emit(codecs,m,registries,String("reject-missing-desc"),String("trim_material"),#"{"palette_id":"iron"}"#,valid:false)
+}

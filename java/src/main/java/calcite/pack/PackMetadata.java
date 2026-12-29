@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.IntTag;
 import calcite.wire.NbtCodec.LongTag;
+import calcite.wire.NbtCodec.ShortTag;
 import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
@@ -272,16 +273,26 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
             throw either(either("Not a string: " + text, "Not a json array: " + text).getMessage(),
                     "Not a JSON object: " + text);
         }
-        var saved = BlockSavedText.read(descriptionTag(value, 0));
+        var saved = BlockSavedText.read(descriptionTag(value, 0,false));
         if (saved.error() != null) throw outsideDescription();
         return json(component(saved.tag()), true);
     }
 
-    private static Tag descriptionTag(Object value, int depth) {
+    /** Existing passive metadata component parser, with native NBT scalar types and the
+     * registry label's existing width bound. No dynamic or interactive components. */
+    static Tag passiveNbtDescription(Object value){
+        var saved=BlockSavedText.read(descriptionTag(value,0,true));
+        if(saved.error()!=null)throw outsideDescription();
+        return saved.tag();
+    }
+
+    private static Tag descriptionTag(Object value, int depth,boolean nativeNbt) {
         if (depth > 16) throw outsideDescription();
         if (value instanceof String s) return new StringTag(s);
-        if (value instanceof List<?> list && !list.isEmpty())
-            return BlockSavedText.list(list.stream().map(item -> descriptionTag(item, depth + 1)).toList());
+        if (value instanceof List<?> list && !list.isEmpty()){
+            if(nativeNbt&&list.size()>256)throw outsideDescription();
+            return BlockSavedText.list(list.stream().map(item -> descriptionTag(item, depth + 1,nativeNbt)).toList());
+        }
         if (!(value instanceof Map<?, ?> map) || !DESCRIPTION_KEYS.containsAll(map.keySet()))
             throw outsideDescription();
         boolean literal = map.get("text") instanceof String;
@@ -300,16 +311,16 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
             if (raw == null) continue;
             if (key.equals("extra") || key.equals("with")) {
                 if (!(raw instanceof List<?> list) || (key.equals("extra") && list.isEmpty())
-                        || (key.equals("with") && !translation)) throw outsideDescription();
+                        || (key.equals("with") && !translation) || (nativeNbt&&list.size()>256)) throw outsideDescription();
                 fields.put(key, BlockSavedText.list(list.stream().map(child -> key.equals("with")
-                        ? descriptionArgument(child,depth+1) : descriptionTag(child, depth + 1)).toList()));
+                        ? descriptionArgument(child,depth+1,nativeNbt) : descriptionTag(child, depth + 1,nativeNbt)).toList()));
             } else if (FLAGS.contains(key)) {
                 if (!(raw instanceof Boolean flag)) throw outsideDescription();
                 fields.put(key, new ByteTag((byte)(flag ? 1 : 0)));
             } else if(key.equals("shadow_color")) {
                 fields.put(key,shadowColor(raw));
             } else if(key.equals("fallback")&&sprite) {
-                fields.put(key,descriptionTag(raw,depth+1));
+                fields.put(key,descriptionTag(raw,depth+1,nativeNbt));
             } else {
                 if (!(raw instanceof String s) || (key.equals("fallback") && !translation)) throw outsideDescription();
                 fields.put(key, new StringTag(s));
@@ -320,17 +331,23 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
 
     /** Keep integral arguments numeric, booleans boolean, and never evaluate keybinds or atlas sprites.
      * Non-integral arguments still refuse instead of inventing native float formatting. */
-    private static Tag descriptionArgument(Object value,int depth) {
+    private static Tag descriptionArgument(Object value,int depth,boolean nativeNbt) {
         if(depth>16)throw outsideDescription();
         if(value instanceof Boolean b)return new ByteTag((byte)(b?1:0));
         if(value instanceof NumberToken number){
             try{
                 var decimal=new BigDecimal(number.text());
                 if(decimal.scale()<=-10000||decimal.scale()>=10000)throw outsideDescription();
-                return new LongTag(decimal.longValueExact());
+                long n=decimal.longValueExact();
+                if(nativeNbt){
+                    if(n>=Byte.MIN_VALUE&&n<=Byte.MAX_VALUE)return new ByteTag((byte)n);
+                    if(n>=Short.MIN_VALUE&&n<=Short.MAX_VALUE)return new ShortTag((short)n);
+                    if(n>=Integer.MIN_VALUE&&n<=Integer.MAX_VALUE)return new IntTag((int)n);
+                }
+                return new LongTag(n);
             }catch(ArithmeticException|NumberFormatException invalid){throw outsideDescription();}
         }
-        return descriptionTag(value,depth);
+        return descriptionTag(value,depth,nativeNbt);
     }
     private static Tag shadowColor(Object raw) {
         if(raw instanceof NumberToken||raw instanceof Boolean)return new IntTag(integer(raw));

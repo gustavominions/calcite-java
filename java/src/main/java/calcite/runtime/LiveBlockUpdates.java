@@ -2467,17 +2467,22 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         };
     }
     private int wireStrength(BlockPos pos) {
-        int direct=signals.bestNeighbor(pos,false),wire=0;
-        boolean up=!conductor(read(Direction.UP.move(pos)),Direction.UP.move(pos));
+        int direct=signals.bestNeighbor(pos,false);
+        if(direct==15)return 15;
+        int wire=0;
+        boolean aboveChecked=false,aboveConducts=false;
         for(var d:HORIZONTAL){
             var at=d.move(pos);int next=read(at);
             wire=Math.max(wire,wirePower(next));
             if(conductor(next,at)){
-                if(up)wire=Math.max(wire,wirePower(read(Direction.UP.move(at))));
+                if(!aboveChecked){
+                    aboveChecked=true;var above=Direction.UP.move(pos);
+                    aboveConducts=conductor(read(above),above);
+                }
+                if(!aboveConducts)wire=Math.max(wire,wirePower(read(Direction.UP.move(at))));
             }else wire=Math.max(wire,wirePower(read(Direction.DOWN.move(at))));
         }
-        wire--;
-        return Math.clamp(Math.max(direct, wire), 0, 15);
+        return Math.max(direct,Math.max(0,wire-1));
     }
     private static final Direction[] HORIZONTAL={Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST};
     private String side(Direction d){return d.name().toLowerCase(java.util.Locale.ROOT);}
@@ -2521,9 +2526,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     boolean managedWireShape(BlockPos pos,int state){return is(state,"redstone_wire")&&wireConnections(state,pos)==state;}
     boolean managedRepeaterLock(BlockPos pos,int state){var face=facing(state);return face!=null&&flag(state,"locked")==signals.repeaterLocked(pos,face);}
     private void updateWire(BlockPos pos,int s) {
-        int next=wireConnections(s,pos),power=wireStrength(pos);
-        if(power!=wirePower(next))next=with(next,"power",Integer.toString(power));
-        if(next!=s)set(pos,next);
+        int power=wireStrength(pos);
+        if(power==wirePower(s))return;
+        // The native default evaluator changes only the power property,
+        // publishes with flags 2, then notifies the seven centers. A
+        // one-ring flags-3 set misses wires on descending/ascending steps.
+        if(read(pos)==s)try{
+            if(world.replace(pos,with(s,"power",Integer.toString(power)),2).isEmpty())return;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        int kind=blockKind(s);
+        StockWireNotices.around(pos,(at,origin)->neighbors.around(at,kind,origin,null,null));
     }
     public SignalQueries.Kind kind(int s) {
         if (is(s,"redstone_block")) return SignalQueries.Kind.BLOCK;

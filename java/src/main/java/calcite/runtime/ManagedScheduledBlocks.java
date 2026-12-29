@@ -248,15 +248,6 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 }
             }
         }
-        // The ordinary wire owner has no proved stepped-column feedback
-        // convergence. Do not admit the missing vertical propagation through
-        // a newly supported torch oscillator.
-        if(components.containsValue(TORCH)||components.containsValue(WALL_TORCH))
-            for(var cell:components.entrySet())if(cell.getValue()==WIRE){
-                int wire=state(cell.getKey());
-                for(String side:List.of("north","south","east","west"))
-                    if("up".equals(live.blocks().prop(wire,side)))throw unsupported();
-            }
         return new Circuit(Map.copyOf(components),Set.copyOf(closure),footprint(components.keySet()));
     }
     private long ownClock()throws IOException{
@@ -480,6 +471,9 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     receiver(kind)?List.of("open","powered"):List.of();
             int expected=before;for(String prop:mutable)expected=live.blocks().with(expected,prop,live.blocks().prop(next,prop));
             if(expected!=next||expected==before)throw new IllegalStateException("private circuit changed unrelated block facts");
+            if(kind==WIRE&&(!Objects.equals(live.blocks().prop(before,"power"),live.blocks().prop(next,"power")))&&
+                    (live.world().updateFlags()!=2||live.blocks().with(before,"power",live.blocks().prop(next,"power"))!=next))
+                throw new IllegalStateException("private wire power publication lost native flags or shape");
             if(receiver(kind))receiverPublished(pos,before,next,kind);
             if(bulb(kind))bulbPublished(pos,before,next);
             if(torch(kind)){

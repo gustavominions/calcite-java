@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.RegistrySnapshotOracle;
+import calcite.wire.StockItemOrnaments;
 import calcite.world.VanillaWorldRegistries;
 
 import java.io.IOException;
@@ -42,6 +43,22 @@ public final class ServerRegistryEntries {
             if (resources.isEmpty()) continue;
             if (!OrdinaryRegistryCodec.supports(group))
                 throw new IOException("unsupported synchronized registry in world packs: " + registry);
+            // The live item component owner still uses pinned trim ordinals. Only replacements
+            // of those existing stock identities are admitted; no new holder or ID remapping.
+            StockItemOrnaments.Registry ornament=switch(group){
+                case "trim_pattern" -> StockItemOrnaments.Registry.PATTERN;
+                case "trim_material" -> StockItemOrnaments.Registry.MATERIAL;
+                default -> null;
+            };
+            if(ornament!=null){
+                for(String name:stockNames){
+                    var named=StockItemOrnaments.Named.parse(ornament,name);
+                    if(named==null||base.networkId(registry,name).orElse(-1)!=named.index())
+                        throw new IOException("unverified stock ornament ID: "+registry+" / "+name);
+                }
+                for(String name:resources.keySet())if(!stockNames.contains(name))
+                    throw new IOException("new ornament registry ID is unsupported: "+registry+" / "+name);
+            }
             var entries = new HashMap<String, CompoundTag>();
             for (var resource : resources.entrySet()) {
                 try {

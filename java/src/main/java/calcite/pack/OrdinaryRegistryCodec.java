@@ -26,21 +26,23 @@ import java.util.Set;
 final class OrdinaryRegistryCodec {
     private record Field(String name,Value value,boolean required,Tag defaults) {}
     private enum Value { STRING, IDENTIFIER, PAINTING_SIZE, FLOAT, DAMAGE_SCALING, DAMAGE_EFFECT, DEATH_MESSAGE,
-        LABEL, SOUND, POSITIVE_FLOAT, REDSTONE_LEVEL }
+        VISUAL_LABEL, BOOL_ALWAYS, SOUND, POSITIVE_FLOAT, REDSTONE_LEVEL }
     private static final Set<String> LABEL_STRINGS=Set.of("text","translate","fallback","color","font");
     private static final Set<String> LABEL_FLAGS=Set.of("bold","italic","underlined","strikethrough","obfuscated");
     private static final List<String> LABEL_WIRE_ORDER=List.of("text","translate","fallback","with","extra",
             "color","bold","italic","underlined","strikethrough","obfuscated","font");
     private static final Map<String,List<Field>> SCHEMAS=Map.of(
             "painting_variant",List.of(required("width",Value.PAINTING_SIZE),required("height",Value.PAINTING_SIZE),
-                    required("asset_id",Value.IDENTIFIER),optional("title",Value.LABEL),optional("author",Value.LABEL)),
+                    required("asset_id",Value.IDENTIFIER),optional("title",Value.VISUAL_LABEL),optional("author",Value.VISUAL_LABEL)),
             "damage_type",List.of(required("message_id",Value.STRING),required("scaling",Value.DAMAGE_SCALING),
                     required("exhaustion",Value.FLOAT),defaults("effects",Value.DAMAGE_EFFECT,"hurt"),
                     defaults("death_message_type",Value.DEATH_MESSAGE,"default")),
             "banner_pattern",List.of(required("asset_id",Value.IDENTIFIER),required("translation_key",Value.STRING)),
             "decorated_pot_pattern",List.of(required("asset_id",Value.IDENTIFIER)),
-            "jukebox_song",List.of(required("sound_event",Value.SOUND),required("description",Value.LABEL),
+            "jukebox_song",List.of(required("sound_event",Value.SOUND),required("description",Value.VISUAL_LABEL),
                     required("length_in_seconds",Value.POSITIVE_FLOAT),required("comparator_output",Value.REDSTONE_LEVEL)),
+            "trim_pattern",List.of(required("asset_id",Value.IDENTIFIER),required("description",Value.VISUAL_LABEL),optional("decal",Value.BOOL_ALWAYS)),
+            "trim_material",List.of(required("palette_id",Value.IDENTIFIER),required("description",Value.VISUAL_LABEL)),
             "world_clock",List.of());
 
     private OrdinaryRegistryCodec() {}
@@ -76,6 +78,7 @@ final class OrdinaryRegistryCodec {
         for(var field:schema){
             if(!fields.containsKey(field.name())){
                 if(field.required())errors.add("No key "+field.name()+" in MapLike["+show(fields)+"]");
+                else if(field.value()==Value.BOOL_ALWAYS)output.put(field.name(),new ByteTag((byte)0));
                 continue;
             }
             try{
@@ -107,7 +110,8 @@ final class OrdinaryRegistryCodec {
             case DAMAGE_SCALING -> name(value,Set.of("never","when_caused_by_living_non_player","always"));
             case DAMAGE_EFFECT -> name(value,Set.of("hurt","thorns","drowning","burning","poking","freezing"));
             case DEATH_MESSAGE -> name(value,Set.of("default","fall_variants","intentional_game_design"));
-            case LABEL -> savedLabel(value);
+            case VISUAL_LABEL -> visualLabel(value);
+            case BOOL_ALWAYS -> SavedDimensions.flag(value);
             case SOUND -> sound(value);
             case POSITIVE_FLOAT -> {
                 float result=SavedDimensions.finiteFloat(value);
@@ -122,6 +126,29 @@ final class OrdinaryRegistryCodec {
         var saved=BlockSavedText.read(label(value,0));
         if(saved.error()!=null)throw new UnsupportedOperationException("unsupported saved registry label");
         return labelWire(saved.tag());
+    }
+
+    /** Existing ordinary registry visual labels only. Preserve the old text subset and
+     * extend the data-only fallback with the already bounded passive pack description parser.
+     * The notice/item codecs still call savedLabel and keep their original admission. */
+    private static Tag visualLabel(Object value){
+        try{return savedLabel(value);}catch(UnsupportedOperationException notOldSubset){
+            return visualLabelWire(PackMetadata.passiveNbtDescription(value));
+        }
+    }
+    private static Tag visualLabelWire(Tag value){
+        if(value instanceof ListTag list)
+            return new ListTag(list.elementType(),list.elements().stream().map(OrdinaryRegistryCodec::visualLabelWire).toList());
+        if(!(value instanceof CompoundTag row))return value;
+        if(row.children().containsKey(""))return new CompoundTag(Map.of("",visualLabelWire(row.children().get(""))));
+        var out=new HashMap<String,Tag>(16);
+        for(String key:List.of("text","translate","keybind","atlas","sprite","fallback","with","extra","color","shadow_color", "bold","italic",
+                "underlined","strikethrough","obfuscated","insertion","font")){
+            Tag child=row.children().get(key);
+            if(child!=null)out.put(key,visualLabelWire(child));
+        }
+        if(out.size()!=row.children().size())throw new UnsupportedOperationException("outside passive registry label");
+        return new CompoundTag(out);
     }
 
     static Tag sound(Object value){

@@ -361,7 +361,7 @@ public final class ManagedButtonRuntimeTest {
                 new Wire(new BlockPos(41,30,41),"side","none","side","none"),
                 new Wire(new BlockPos(41,30,42),"side","none","none","side"),
                 new Wire(new BlockPos(40,30,42),"side","side","none","none"))));
-    private static final TorchCircuit UNSUPPORTED_STEP=new TorchCircuit("redstone_torch",new BlockPos(40,8,40),new BlockPos(40,7,40),new BlockPos(40,7,41),List.of(
+    private static final TorchCircuit STEPPED_FLOOR=new TorchCircuit("redstone_torch",new BlockPos(40,8,40),new BlockPos(40,7,40),new BlockPos(40,7,41),List.of(
                 new Wire(new BlockPos(41,8,40),"none","none","side","side"),
                 new Wire(new BlockPos(41,8,41),"side","none","side","none"),
                 new Wire(new BlockPos(41,8,42),"side","none","none","side"),
@@ -382,7 +382,7 @@ public final class ManagedButtonRuntimeTest {
         drivers.add(new Saved(id("redstone_torch"),new calcite.game.BlockPos(FLOOR_TORCH.x(),FLOOR_TORCH.y(),FLOOR_TORCH.z()),1,0));
         drivers.add(new Saved(id("stone_button"),new calcite.game.BlockPos(FLOOR_DRIVER.pos.x(),FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()),5,0));
         }
-        var circuits=new ArrayList<>(TORCHES);if(vertical)circuits.add(UNSUPPORTED_STEP);
+        var circuits=new ArrayList<>(TORCHES);if(vertical)circuits.add(STEPPED_FLOOR);
         for(var c:circuits){
             blocks.put(c.support,id("stone"));blocks.put(c.torch,torchState(c,true));
             blocks.put(new BlockPos(c.repeater.x(),c.repeater.y()-1,c.repeater.z()),id("stone"));blocks.put(c.repeater,repeaterState(true));
@@ -403,9 +403,10 @@ public final class ManagedButtonRuntimeTest {
             file.force();
         }
     }
-    private static void torchCheckpoint(Path root,int elapsed)throws Exception{
+    private static void torchCheckpoint(Path root,int elapsed,boolean vertical)throws Exception{
         var doc=ChunkNbtDocument.read(raw(root,AT));var loaded=SavedChunkFeed.decodeStock(doc,BOUNDS);var world=loaded.world();var q=CODEC.read(AT,doc.tag());
         var expected=new HashSet<Saved>();
+        if(!vertical){
         int ft=world.block(FLOOR_TORCH.x()&15,FLOOR_TORCH.y(),FLOOR_TORCH.z()&15);
         check(ft==state("redstone_torch",Map.of("lit","true")),"floor torch relight lost "+elapsed);
         check(world.block(FLOOR_DRIVER.pos.x()&15,FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()&15)==button(FLOOR_DRIVER,elapsed==0),"native floor support button");
@@ -413,7 +414,9 @@ public final class ManagedButtonRuntimeTest {
             expected.add(new Saved(id("redstone_torch"),new calcite.game.BlockPos(FLOOR_TORCH.x(),FLOOR_TORCH.y(),FLOOR_TORCH.z()),1,0));
             expected.add(new Saved(id("stone_button"),new calcite.game.BlockPos(FLOOR_DRIVER.pos.x(),FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()),5,0));
         }
-        for(var c:TORCHES){
+        }
+        var circuits=new ArrayList<>(TORCHES);if(vertical)circuits.add(STEPPED_FLOOR);
+        for(var c:circuits){
             boolean lit=elapsed==0||elapsed>=217;
             boolean repeater=elapsed==0||elapsed>=219;
             var p=c.torch;int actual=world.block(p.x()&15,p.y(),p.z()&15),want= torchState(c,lit);
@@ -434,42 +437,86 @@ public final class ManagedButtonRuntimeTest {
         check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(clocks.clocks())&&
                 COW.equals(new ItemEntityAnvil(folder(root).resolve("entities")).read(AT).entities().getFirst().children().get("UUID")),"actual clock/resident changed");
     }
-    private static void torches(Path root,Path assets,Path fixture,Path journal)throws Exception{
-        setup(root,assets,fixture,List.of());authorTorches(root,false);torchCheckpoint(root,0);byte[] old=raw(root,AT);
+    private static void torches(Path root,Path assets,Path fixture,Path journal,boolean vertical)throws Exception{
+        setup(root,assets,fixture,List.of());authorTorches(root,vertical);torchCheckpoint(root,0,vertical);byte[] old=raw(root,AT);
         try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
             await(world,h);for(int i=0;i<59;i++)h.residentTick();
             lease.residentWitness(()->{throw new IOException("controlled torch burnout cut");});
         }catch(IOException failure){check(failure.toString().contains("controlled torch burnout")||failure.toString().contains("retained"),failure.toString());}
-        check(Arrays.equals(old,raw(root,AT)),"managed torch changed physical file before journal recovery");torchCheckpoint(root,0);
+        check(Arrays.equals(old,raw(root,AT)),"managed torch changed physical file before journal recovery");torchCheckpoint(root,0,vertical);
         int elapsed=59;
         for(int checkpoint:List.of(149,217)){
             try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
-                torchCheckpoint(root,elapsed);await(world,h);for(int i=elapsed;i<checkpoint;i++)h.residentTick();
+                torchCheckpoint(root,elapsed,vertical);await(world,h);for(int i=elapsed;i<checkpoint;i++)h.residentTick();
             }
-            elapsed=checkpoint;torchCheckpoint(root,checkpoint);
+            elapsed=checkpoint;torchCheckpoint(root,checkpoint,vertical);
         }
         try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
-        Path vertical=root.resolveSibling("vertical-feedback"),verticalJournal=journal.resolveSibling("vertical-journal");
-        setup(vertical,assets,fixture,List.of());authorTorches(vertical,true);
-        byte[] verticalTerrain=raw(vertical,AT),verticalClock=Files.readAllBytes(clock(vertical));
-        var storage=new ItemEntityAnvil(folder(vertical).resolve("entities"));var bodies=storage.read(AT).digest();
-        try(var save=SavedWorldStart.open(vertical);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,verticalJournal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
-            await(world,h);
-            try{h.residentTick();throw new AssertionError("unsupported vertical feedback admitted");}
-            catch(IOException refused){check(refused.getMessage().contains("unsupported due block/fluid"),refused.toString());}
-            check(h.localState().clock().totalTicks()==600,"refused step circuit advanced time");
+        System.out.println(vertical?"actual floor and wall oscillators, descending/ascending wire power, eight off edges each in 56 ticks, native burnout 1502/160 and physical 217-turn cold recovery":
+                "actual floor support off/relight and wall torch oscillator with delayed repeater feedback; eight wall off edges within 56 ticks, native burnout 1502/160 and physical retry after cold compound recovery; exact wires, lighting, queue, entity and clock across 217 turns");
+    }
+    private static final BlockPos STEP_DRIVER=new BlockPos(38,70,40),STEP_BULB=new BlockPos(41,71,40);
+    private static final Wire LOWER_STEP=new Wire(new BlockPos(39,70,40),"none","up","none","side"),
+            UPPER_STEP=new Wire(new BlockPos(40,71,40),"none","side","none","side");
+    private static void authorAscent(Path root)throws Exception{
+        var area=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();for(var at:HALO)area.put(at,SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw(root,at)),BOUNDS));
+        var writes=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();var blocks=new LinkedHashMap<BlockPos,Integer>();
+        blocks.put(STEP_DRIVER,pulse(false,false));
+        for(var w:List.of(LOWER_STEP,UPPER_STEP)){
+            blocks.put(new BlockPos(w.pos.x(),w.pos.y()-1,w.pos.z()),id("stone"));blocks.put(w.pos,wireState(w,0));
         }
-        check(Arrays.equals(verticalTerrain,raw(vertical,AT))&&Arrays.equals(verticalClock,Files.readAllBytes(clock(vertical)))&&storage.read(AT).digest().equals(bodies),"refused step circuit changed the physical source");
-        System.out.println("actual floor support off/relight and wall torch oscillator with delayed repeater feedback; eight wall off edges within 56 ticks, native burnout 1502/160 and physical retry after cold compound recovery; exact wires, lighting, queue, entity and clock across 217 turns; unsupported stepped-wire feedback refused before turn");
+        blocks.put(STEP_BULB,bulbState(0,false,false));
+        for(var row:blocks.entrySet()){
+            var edit=LiveChunkEditor.replace(area,row.getKey(),row.getValue(),true).orElseThrow();
+            for(var changed:edit.changes()){area.put(changed.position(),SavedChunkFeed.decodeStock(changed.document(),BOUNDS));writes.put(changed.position(),changed.document());}
+        }
+        var doc=area.get(AT).originalDocument();var old=CODEC.read(AT,doc.tag());var bt=new ArrayList<Saved>(old.blocks());
+        bt.add(new Saved(id("observer"),new calcite.game.BlockPos(STEP_DRIVER.x(),STEP_DRIVER.y(),STEP_DRIVER.z()),1,0));
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.putAll(CODEC.pack(100,new SavedChunkTicks.Queues(bt,old.fluids())).children());writes.put(AT,doc.withTag(new CompoundTag(fields)));
+        try(var file=AnvilRegionFile.open(folder(root).resolve("region"),0,0,false)){
+            for(var row:writes.entrySet())file.writePreflightCompressed(row.getKey(),AnvilCompression.DEFLATE.compress(row.getValue().bytes()),AnvilCompression.DEFLATE,1);
+            file.force();
+        }
+    }
+    private static void ascentState(Path root,int elapsed)throws Exception{
+        var doc=ChunkNbtDocument.read(raw(root,AT));var loaded=SavedChunkFeed.decodeStock(doc,BOUNDS);var world=loaded.world();var q=CODEC.read(AT,doc.tag());
+        boolean on=elapsed>=1&&elapsed<3;
+        check(world.block(STEP_DRIVER.x()&15,STEP_DRIVER.y(),STEP_DRIVER.z()&15)==pulse(false,on),"native step driver "+elapsed);
+        for(var w:List.of(LOWER_STEP,UPPER_STEP)){
+            var p=w.pos;int actual=world.block(p.x()&15,p.y(),p.z()&15);int want=wireState(w,on?w==LOWER_STEP?15:14:0);
+            check(actual==want,"native upward power "+w+" "+elapsed+" "+R.commandText(actual));
+        }
+        int actual=world.block(STEP_BULB.x()&15,STEP_BULB.y(),STEP_BULB.z()&15),want=bulbState(0,elapsed>=1,on);
+        check(actual==want,"native upward bulb "+elapsed+" "+R.commandText(actual));
+        var light=loaded.block().get((STEP_BULB.y()>>4)-(BOUNDS.minY()>>4)+1);int emitted=light==null?0:light.get(STEP_BULB.x()&15,STEP_BULB.y()&15,STEP_BULB.z()&15);
+        check(emitted==BULB_LIGHT.emission(want),"native upward bulb physical emission "+elapsed);
+        var rows=q.blocks().stream().filter(t->t.position().y()>=0).toList();
+        var expected=elapsed>=3?List.<Saved>of():List.of(new Saved(id("observer"),new calcite.game.BlockPos(STEP_DRIVER.x(),STEP_DRIVER.y(),STEP_DRIVER.z()),elapsed==0?1:2,0));
+        check(rows.equals(expected),"native upward continuation "+elapsed+" "+rows);
+        check(doc.tag().children().get("LastUpdate").equals(new LongTag(100+elapsed)),"upward source age");
+    }
+    private static void ascent(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture,List.of());authorAscent(root);ascentState(root,0);
+        int elapsed=0;
+        for(int checkpoint:List.of(1,3)){
+            try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+                await(world,h);for(int i=elapsed;i<checkpoint;i++)h.residentTick();
+            }
+            elapsed=checkpoint;ascentState(root,checkpoint);
+        }
+        System.out.println("independent ascending observer pulse 15/14 then 0/0, actual copper bulb flags3 rising/silent fall and level light; cold between edges");
     }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-button"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
-            if(args.length>=1&&args[0].equals("torches")){
+            if(args.length>=1&&(args[0].equals("torches")||args[0].equals("vertical"))){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
-                torches(root,assets,fixture,journal);return;
+                boolean vertical=args[0].equals("vertical");
+                torches(root,assets,fixture,journal,vertical);
+                if(vertical)ascent(tmp.resolve("ascent"),assets,fixture,tmp.resolve("ascent-journal"));
+                return;
             }
             if(args.length>=1&&args[0].equals("bulbs")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
