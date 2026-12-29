@@ -23,8 +23,20 @@ final class StockTemplateEntities {
 
     static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
                       boolean finalize,boolean bastion) {
+        place(entity,region,x,y,z,turn,finalize,bastion,false);
+    }
+
+    static void placeLoadedIgloo(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn){
+        place(entity,region,x,y,z,turn,false,false,true);
+    }
+
+    private static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
+                              boolean finalize,boolean bastion,boolean loadedIgloo) {
         var source=entity.data().children();
-        if(!(source.get("id") instanceof StringTag id))return;
+        if(!(source.get("id") instanceof StringTag id)){
+            if(loadedIgloo)throw new UnsupportedOperationException("igloo anchor has no stock entity id");
+            return;
+        }
         boolean mob=StockStructureMobs.supports(id.value());
         if(!mob&&!SUPPORTED.contains(id.value())&&!( !finalize&&id.value().equals("minecraft:zombie_villager")))
             throw new UnsupportedOperationException("template mob finalization: "+id.value());
@@ -72,6 +84,11 @@ final class StockTemplateEntities {
         }
         tags.put("Pos",new ListTag(6,List.of(new DoubleTag(rx),new DoubleTag(ry),new DoubleTag(rz))));
         tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+        if(loadedIgloo){
+            if(!StockStructureMobs.placeLoadedIglooMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch))
+                throw new UnsupportedOperationException("unsupported stock igloo loaded mob: "+id.value());
+            return;
+        }
         if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch,bastion))return;
         if(parkedStockAnchor(id.value())){
             // Native place_entity keeps these raw non-mob rows without UUID;

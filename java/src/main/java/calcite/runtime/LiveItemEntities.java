@@ -3274,10 +3274,11 @@ public final class LiveItemEntities {
             Boolean beforeValid=null;
             for(var it=col.headlessCushions.iterator();it.hasNext();){
                 var run=it.next();
-                // A production no-drop receipt cannot transition into an
-                // unproved fresh drop clock or restart after an unproved
-                // due check. Leave the saved root opaque, not discarded.
-                if((run.noDropOnly&&cushionDrops.getAsBoolean())||(run.production&&!nativeSavedRootSource())){it.remove();continue;}
+                // Native Hanging.tick advances its own check clock
+                // independently of entity_drops. A supported body need not
+                // retire merely because the rule changes. An unproved
+                // actual drop-enabled break remains opaque below.
+                if(run.production&&!nativeSavedRootSource()){it.remove();continue;}
                 if(run.sinceCheck++<100)continue;
                 run.sinceCheck=0;
                 if(!ordered){if(run.production)it.remove();continue;}
@@ -3488,7 +3489,9 @@ public final class LiveItemEntities {
     private boolean tickHeadlessFrame(ChunkPos pos,Column col,HeadlessFrame run,HangingPhysical physical,
                                       StockMixedHangingIndex.Entry mixed)throws IOException{
         var body=run.body;
-        if((run.noDropOnly&&cushionDrops.getAsBoolean())||!nativeSavedRootSource()){return true;}
+        // The native support clock is rule-independent. Consult the
+        // present drop rule only after an actual failed survival check.
+        if(!nativeSavedRootSource()){return true;}
         if(run.sinceCheck++<100)return false;
         run.sinceCheck=0;
         var support=world.headlessFrameSupport(body);
@@ -3507,6 +3510,7 @@ public final class LiveItemEntities {
         if(!headlessFrameDispatchEmpty(body,pos,physical)||!physical.valid())return true;
         Item ownDrop=null,containedDrop=null;
         if(cushionDrops.getAsBoolean()){
+            if(run.noDropOnly)return true; // no new authorized constructor/drop
             // Native hanging_loot builds the whole-frame stack,
             // then rolls its one contained item (even chance zero
             // or one). hanging_dropped makes the two in that order.
@@ -3537,7 +3541,9 @@ public final class LiveItemEntities {
     private boolean tickHeadlessPainting(ChunkPos pos,Column col,HeadlessPainting run,HangingPhysical physical,
                                          StockMixedHangingIndex.Entry mixed)throws IOException{
         var body=run.body;
-        if((run.noDropOnly&&cushionDrops.getAsBoolean())||!nativeSavedRootSource()){return true;}
+        // The native support clock is rule-independent. Consult the
+        // present drop rule only after an actual failed survival check.
+        if(!nativeSavedRootSource()){return true;}
         if(run.sinceCheck++<100)return false;
         run.sinceCheck=0;
         var support=world.headlessPaintingSupport(body);
@@ -3559,6 +3565,7 @@ public final class LiveItemEntities {
         if(!physical.valid())return true;
         Item drop=null;
         if(cushionDrops.getAsBoolean()){
+            if(run.noDropOnly)return true; // no new authorized constructor/drop
             var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id("minecraft:painting"),1,List.of()));
             if(saved==null){return true;}
             drop=selectedHangingDrop(col,saved,body.dropPosition(),"painting");

@@ -153,7 +153,7 @@ public final class StockExecuteCommand {
     }
     // One typed terminal and callback path for a real entity source.  A
     // resident never becomes a fabricated Player or reaches the dispatcher.
-    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,StorageBlockSource,BlockGet,BlockMutation,BlockLoot,PlayerLoot,WorldWrite,Condition {}
+    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,StorageBlockSource,BlockGet,BlockMutation,BlockLoot,PlayerLoot,WorldWrite,NamedRandom,Condition {}
     private record ResidentData(String path,Double scale) implements TypedTerminal{}
     private record ResidentGet(String objective) implements TypedTerminal{}
     private record ResidentAdd(String holder,String objective,int amount) implements TypedTerminal{}
@@ -165,6 +165,7 @@ public final class StockExecuteCommand {
     private record BlockLoot(StockLootRecipeCommands.BlockLootPlan query) implements TypedTerminal{}
     private record PlayerLoot(StockLootRecipeCommands.PlayerLootPlan query) implements TypedTerminal{}
     private record WorldWrite(String command) implements TypedTerminal{}
+    private record NamedRandom(StockRandomCommand.Sample sample) implements TypedTerminal{}
     private record Condition(Op op) implements TypedTerminal{}
     private record Outcome(boolean success,int result,List<byte[]> packets){}
     private interface Callback {void write(boolean success,int result)throws IOException;}
@@ -201,6 +202,8 @@ public final class StockExecuteCommand {
         if(StockWorldCommands.positional(command)&&StockCommandInput.valid(command,permission))return new WorldWrite(command);
         if(storage!=null&&StockDataCommands.canGet(command,permission))return new StorageGet(command);
         if(storage!=null){
+            var random=StockRandomCommand.parseNamedValue(command,permission);
+            if(random.isPresent())return new NamedRandom(random.orElseThrow());
             var fromBlock=StockDataCommands.parseStorageBlockSource(command,permission);
             if(fromBlock.isPresent())return new StorageBlockSource(fromBlock.orElseThrow());
         }
@@ -243,6 +246,9 @@ public final class StockExecuteCommand {
         // Validate the complete typed family before evaluating any terminal.
         if(terminal instanceof StorageBlockSource&&steps.stream().anyMatch(op->op.kind.startsWith("resident_")))
             throw new IllegalArgumentException("unowned block-storage source actor");
+        if(terminal instanceof NamedRandom&&(steps.stream().noneMatch(op->op.store!=null)||
+                steps.stream().anyMatch(op->op.kind.startsWith("resident_"))))
+            throw new IllegalArgumentException("unowned named random storage source");
         boolean resident=false;
         for(var op:steps){
             var a=op.args;
@@ -327,6 +333,8 @@ public final class StockExecuteCommand {
             contexts=next;
         }
         var packets=new ArrayList<byte[]>();
+        var sequences=terminal instanceof NamedRandom&&!contexts.isEmpty()?world.randomSequences().orElse(null):null;
+        if(terminal instanceof NamedRandom&&!contexts.isEmpty()&&sequences==null)return Optional.empty();
         for(var c:contexts){
             Outcome out;
             if(terminal instanceof WorldWrite write){
@@ -336,6 +344,10 @@ public final class StockExecuteCommand {
             }else if(terminal instanceof Condition test)out=typedCondition(test.op,c,world,storage,board,access,selector,feedback);
             else if(terminal instanceof StorageGet get){
                 var r=storage.getOutcome(get.command,permission,feedback).orElseThrow(IllegalArgumentException::new);
+                out=new Outcome(r.success(),r.result(),r.packets());
+            }else if(terminal instanceof NamedRandom random){
+                if(c.player==null)continue;
+                var r=StockRandomCommand.namedValue(random.sample,sequences,feedback);
                 out=new Outcome(r.success(),r.result(),r.packets());
             }else if(terminal instanceof StorageBlockSource copy){
                 if(c.player==null)continue;

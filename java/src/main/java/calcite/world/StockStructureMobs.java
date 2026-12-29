@@ -159,6 +159,134 @@ final class StockStructureMobs {
         region.addEntity(at,new CompoundTag(tags));
     }
 
+    /** The igloo bottom's two actual stock anchors are loaded, not
+     * finalized. This does not use the region random or add a live mob owner. */
+    static boolean placeLoadedIglooMob(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,
+                                       double x,double y,double z,float yaw,float pitch){
+        boolean villager=id.equals("minecraft:villager"),zombie=id.equals("minecraft:zombie_villager");
+        if(!villager&&!zombie)return false;
+        // Only the existing stock cleric / uncured zombie-cleric saved shape.
+        if(!(source.get("VillagerData") instanceof CompoundTag v)
+                ||!new StringTag("minecraft:cleric").equals(v.children().get("profession"))
+                ||!new StringTag("minecraft:plains").equals(v.children().get("type"))
+                ||!new IntTag(1).equals(v.children().get("level"))
+                ||source.containsKey("Passengers")||source.containsKey("equipment")||source.containsKey("active_effects")
+                ||source.containsKey("leash")||source.containsKey("CustomName")||source.containsKey("ConversionPlayer")
+                ||source.containsKey("Gossips")||source.containsKey("Brain")
+                ||savedFlag(source,"IsBaby").value()!=0||savedFlag(source,"CanBreakDoors").value()!=0)return false;
+        if(zombie&&(number(source.get("ConversionTime"),-1).intValue()!=-1
+                ||source.containsKey("Offers")||source.containsKey("Inventory")))return false;
+        CompoundTag offers=null;
+        if(villager){
+            if(!(source.get("Inventory") instanceof ListTag inv)||!inv.elements().isEmpty())return false;
+            offers=iglooOffers(source.get("Offers"));
+            if(offers==null)return false;
+        }
+        if(!(source.get("attributes") instanceof ListTag raw))return false;
+        var instances=new ArrayList<Tag>();
+        var names=new java.util.HashSet<String>();
+        float maximum=20;
+        for(Tag item:raw.elements()){
+            if(!(item instanceof CompoundTag attribute)
+                    ||!(attribute.children().get("id") instanceof StringTag attr)
+                    ||!(attribute.children().get("base") instanceof DoubleTag base)
+                    ||!Double.isFinite(base.value())||!names.add(attr.value()))return false;
+            var mods=new ArrayList<Tag>();
+            if(attribute.children().get("modifiers") instanceof ListTag modifiers){
+                for(Tag m:modifiers.elements()){
+                    if(!(m instanceof CompoundTag mod)||!(mod.children().get("id") instanceof StringTag modId)
+                            ||!(mod.children().get("amount") instanceof DoubleTag amount)
+                            ||!(mod.children().get("operation") instanceof StringTag op)||!Double.isFinite(amount.value())
+                            ||!List.of("add_value","add_multiplied_base","add_multiplied_total").contains(op.value()))return false;
+                    mods.add(savedModifier(modId.value(),amount.value(),op.value()));
+                }
+            }else if(attribute.children().containsKey("modifiers"))return false;
+            if(attr.value().equals("minecraft:max_health"))maximum=(float)base.value();
+            instances.add(savedAttribute(attr.value(),base.value(),mods));
+        }
+        if(!Float.isFinite(maximum)||maximum<=0)return false;
+        var tags=freshEntity(id,x,y,z,yaw);
+        if(source.get("Motion") instanceof ListTag motion&&motion.elements().size()==3){
+            var speeds=new ArrayList<Tag>();
+            for(Tag axis:motion.elements()){
+                double n=number(axis,0).doubleValue();
+                speeds.add(new DoubleTag(Math.abs(n)>10?0:n));
+            }
+            tags.put("Motion",new ListTag(6,speeds));
+        }
+        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+        tags.put("fall_distance",new DoubleTag(number(source.get("fall_distance"),0).doubleValue()));
+        tags.put("Fire",new ShortTag(number(source.get("Fire"),0).shortValue()));
+        tags.put("Air",new ShortTag(number(source.get("Air"),300).shortValue()));
+        tags.put("OnGround",savedFlag(source,"OnGround"));
+        tags.put("Invulnerable",savedFlag(source,"Invulnerable"));
+        tags.put("PortalCooldown",new IntTag(number(source.get("PortalCooldown"),0).intValue()));
+        assignUuid(region,at,villager?145:159,tags);
+        addLiving(tags,Math.clamp(number(source.get("Health"),maximum).floatValue(),0,maximum),
+                new ListTag(instances.isEmpty()?0:10,instances),savedFlag(source,"PersistenceRequired").value()!=0,
+                savedFlag(source,"LeftHanded").value()!=0);
+        tags.put("HurtTime",new ShortTag(number(source.get("HurtTime"),0).shortValue()));
+        tags.put("DeathTime",new ShortTag(number(source.get("DeathTime"),0).shortValue()));
+        tags.put("AbsorptionAmount",new FloatTag(number(source.get("AbsorptionAmount"),0).floatValue()));
+        tags.put("CanPickUpLoot",savedFlag(source,"CanPickUpLoot"));
+        var data=new HashMap<String,Tag>();
+        data.put("type",v.children().get("type"));data.put("profession",v.children().get("profession"));
+        data.put("level",v.children().get("level"));
+        tags.put("VillagerData",new CompoundTag(data));
+        tags.put("VillagerDataFinalized",flag(true)); // actual loaded VillagerData, not a finalize draw
+        tags.put("Xp",new IntTag(number(source.get("Xp"),0).intValue()));
+        if(villager){
+            tags.put("Age",new IntTag(number(source.get("Age"),0).intValue()));
+            tags.put("ForcedAge",new IntTag(number(source.get("ForcedAge"),0).intValue()));
+            tags.put("AgeLocked",savedFlag(source,"AgeLocked"));
+            tags.put("FoodLevel",new ByteTag(number(source.get("FoodLevel"),0).byteValue()));
+            tags.put("Gossips",new ListTag(0,List.of()));
+            tags.put("Inventory",new ListTag(0,List.of()));
+            tags.put("Offers",offers);
+            tags.put("LastRestock",new LongTag(number(source.get("LastRestock"),0).longValue()));
+            tags.put("LastGossipDecay",new LongTag(number(source.get("LastGossipDecay"),0).longValue()));
+            tags.put("RestocksToday",new IntTag(number(source.get("RestocksToday"),0).intValue()));
+        }else{
+            tags.put("IsBaby",flag(false));
+            tags.put("CanBreakDoors",flag(false));
+            tags.put("ConversionTime",new IntTag(-1));
+        }
+        region.addEntity(at,new CompoundTag(tags));
+        return true;
+    }
+
+    /** Native offers_saved retains the loaded stock offer fields and
+     * writes them in MerchantOffer codec order. This narrow igloo lane
+     * accepts ordinary stock item costs/results, not arbitrary components. */
+    private static CompoundTag iglooOffers(Tag held){
+        if(!(held instanceof CompoundTag offers)||offers.children().size()!=1
+                ||!(offers.children().get("Recipes") instanceof ListTag recipes)
+                ||recipes.elements().isEmpty()||recipes.elements().size()>16)return null;
+        var saved=new ArrayList<Tag>();
+        var keys=List.of("buy","buyB","sell","uses","maxUses","rewardExp","specialPrice","demand","priceMultiplier","xp");
+        for(Tag item:recipes.elements()){
+            if(!(item instanceof CompoundTag row)||!keys.containsAll(row.children().keySet())
+                    ||!(row.children().get("buy") instanceof CompoundTag buy)
+                    ||!(row.children().get("sell") instanceof CompoundTag sell)
+                    ||!simpleIglooStack(buy)||!simpleIglooStack(sell))return null;
+            var values=row.children();
+            if(values.containsKey("buyB")&&!(values.get("buyB") instanceof CompoundTag second&&simpleIglooStack(second)))return null;
+            for(String key:List.of("uses","maxUses","specialPrice","demand","xp"))
+                if(values.containsKey(key)&&!(values.get(key) instanceof IntTag))return null;
+            if(values.containsKey("rewardExp")&&!(values.get("rewardExp") instanceof ByteTag)
+                    ||values.containsKey("priceMultiplier")&&!(values.get("priceMultiplier") instanceof FloatTag))return null;
+            var fields=new HashMap<String,Tag>();
+            for(String key:keys)if(values.containsKey(key))fields.put(key,values.get(key));
+            saved.add(new CompoundTag(fields));
+        }
+        return new CompoundTag(Map.of("Recipes",new ListTag(10,saved)));
+    }
+    private static boolean simpleIglooStack(CompoundTag item){
+        return item.children().size()==2&&item.children().get("id") instanceof StringTag id
+                &&!id.value().equals("minecraft:air")&&item.children().get("count") instanceof IntTag count
+                &&count.value()>0&&StockItemData.fromSaved(item).status()==StockItemData.Read.DecodedStatus.OK;
+    }
+
     static boolean placeSavedStockMob(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,
                                       double x,double y,double z,float yaw,float pitch,boolean bastion) {
         int kind=switch(id) {

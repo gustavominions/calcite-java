@@ -62,6 +62,8 @@ public final class VerifiedVanillaBundle {
 
     /** Actual boot worldgen/template readers use the data view, including when
      * the cache directory could not be created. */
+    /** This archive belongs to a real held boot, not a detached reader. */
+    public boolean hasBootCapture(){return worldIndex!=null;}
     public ZipInputStream worldEntries(){return worldIndex==null?serverEntries():worldIndex.cursor(disk);}
     java.util.List<String> worldFileNames()throws IOException{return worldIndex!=null?worldIndex.fileNames():new StockZipIndex(server).fileNames();}
     byte[] readWorldFile(String name,int limit)throws IOException{

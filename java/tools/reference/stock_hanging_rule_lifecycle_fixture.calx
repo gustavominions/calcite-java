@@ -1,0 +1,243 @@
+module test.stock_hanging_rule_lifecycle_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.hanging.{Hanging,FRAME}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks,Aabb}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{MobLight}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+import random.taped.{TapedRandom}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub kind:i32;pub supported:bool;pub stone:u32}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{return some(if self.supported and ((self.kind!=2 and x>=0 and x<16 and z==9) or (self.kind==2 and x==8 and y==63 and z==8)){self.stone}else{0u32})}
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticks_entities(chunk_x,chunk_z)}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+
+fn support(f:Facts,h:Hanging,blocks:Air)->bool{
+    if h.is_cushion(){
+        // An actual single full-cube anchor, no fluids/cover: native
+        // cushion_anchored's box down 1/64 and native Aabb.intersects.
+        let b=h.body.bounding_box()
+        let anchor=Aabb{min_x:b.min_x,min_y:b.min_y-0.015625,min_z:b.min_z,
+            max_x:b.max_x,max_y:b.min_y,max_z:b.max_z}
+        return f.is_solid(blocks.collision_state(8,63,8)!) and anchor.intersects(8.0,63.0,8.0,9.0,64.0,9.0)
+    }
+    if h.is_frame(){return f.is_solid(blocks.collision_state(8,64,9)!)}
+    let (x0,y0,z0,x1,y1,z1)=h.support_box()
+    for x in i32.saturate(x0.floor())..=i32.saturate(x1.floor()){
+        for y in i32.saturate(y0.floor())..=i32.saturate(y1.floor()){
+            for z in i32.saturate(z0.floor())..=i32.saturate(z1.floor()){
+                if not f.is_solid(blocks.collision_state(x,y,z)!){return false}
+            }
+        }
+    }
+    return true
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    for kind in 0..3{for mode in 0..2{
+        var es=Entities.new();es.level_random=some(TapedRandom.new(469));es.entity_drops=false
+        let h=match kind{
+            0=>Hanging.frame(1,1,FRAME,(8,64,8),2),
+            1=>Hanging.painting(1,1,(8,64,8),2,(0,String("minecraft:pointer"),4,4)),
+            _=>Hanging.cushion(1,1,8.5,64.0,8.5,45.0f32,0),
+        }
+        es.add_hanging(h)
+        for now in 1..=203{
+            es.entity_drops=now>=20 and now<(if mode==0{152}else{102})
+            let air=Air{kind:kind,supported:now<(if mode==0{152}else{50}),stone:stone}
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){
+                let who=es.shown_by.copy();let events=es.take_shown()
+                for i in 0usize..events.len(){
+                    if let Shown.Check=events[i]{
+                        let id=who[i];let current=es.hanging_of(id) ?? panic("actual due owner")
+                        let anchored=support(f,current,air)
+                        // Source Network.check_hanging uses the *current*
+                        // entity_drops only after the survival branch fails.
+                        // Record the terminal decision, not a fabricated
+                        // constructor/loot response from the server.
+                        println("due {kind} {mode} {now} {anchored} {es.entity_drops} {current.since_check}")
+                        if not anchored{es.remove(id)}
+                    }else{panic("unexpected shown")}
+                }
+            }
+            es.end_tick()
+        }
+        println("retired {kind} {mode} {not es.contains(1)}")
+    }}
+}

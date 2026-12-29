@@ -15,13 +15,10 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.PlayLevelInfoPackets;
 import calcite.world.CarverAssets;
-import calcite.world.JigsawPools;
 import calcite.world.LiveChunkEditor;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldStart;
-import calcite.world.StockStructureTemplates;
 import calcite.world.StockWorldGeneration;
-import calcite.world.StructureAssets;
 import calcite.world.SurfaceAssets;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
@@ -120,21 +117,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
         fluidFacts = calcite.world.StockFluidFacts.open(facts);
-        crafting = StockCraftingRecipes.load(bundle, wireRegistry);
-        advancements = calcite.runtime.StockAdvancementCatalog.load(bundle, wireRegistry);
-        blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
-        spawnSettings = calcite.runtime.StockSpawnSettings.load(bundle);
-        spawnEnvironment = calcite.world.EnvironmentOracle.open(bundle,loadLanguage);
-        var paintingSizes=spawnEnvironment.stockPaintingSizes();
-        var syncedPaintings=wireRegistry.paintingDimensions();
-        stockPaintingGeometryMatchesWire=paintingSizes.size()==syncedPaintings.size()&&!paintingSizes.isEmpty()&&
-                paintingSizes.entrySet().stream().allMatch(e->{
-                    var synced=syncedPaintings.get(e.getKey());
-                    return synced!=null&&synced.width()==e.getValue().width()&&synced.height()==e.getValue().height();
-                });
-        miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
-        structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
-                JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
+        var catalogs=StockBootCatalogs.read(assets,bundle,wireRegistry,loadLanguage);
+        crafting=catalogs.crafting();advancements=catalogs.advancements();blockLoot=catalogs.loot();
+        spawnSettings=catalogs.spawn();spawnEnvironment=catalogs.environment();
+        stockPaintingGeometryMatchesWire=catalogs.paintingGeometryMatches();miningTools=catalogs.mining();
+        structures=catalogs.structures();
         ticks = SavedChunkTicks.stockOwner();
     }
 

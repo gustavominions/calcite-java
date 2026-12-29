@@ -1,0 +1,115 @@
+/// Stock igloo bottom full template placement, non-finalized native loaded mobs.
+module native_stock_igloo_loaded_mobs
+
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.play.{mob_facts_of}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.difficulty.{LocalDifficulty}
+import world.living.{LivingFacts}
+import world.mob.{Occasion}
+import world.modes.{Difficulty}
+import world.structure_mobs.{WorldgenMobs,Seeding}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts,BlockSet}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Settings,Bounds,Processor,place_in_world}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32,height: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..4 {marked.push(List<u16>())}
+        var states=List<u16>()
+        let stone=u16.wrap(f.default_state(f.named_block(String("stone"))!))
+        for y in 0..64 {
+            let state=if y<height {stone}else{u16.wrap(f.ids.air_state)}
+            for _ in 0..256 {states.push(state)}
+        }
+        let fill=Filled {min_y:0,height:64,states:states,ocean_floor:[height;256],world_surface:[height;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let mf=mob_facts_of(reg)!
+    let lf=LivingFacts.new(f)
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var templates=Templates.new()
+    let ti=templates.get_or_create(data,f,String("minecraft:igloo/bottom"))!
+    let t=templates.list[ti].value.copy()
+    let ignore=BlockSet.of([i32.wrap(f.named_block(String("structure_block"))!)],f.block_count)
+    var out=List<u8>()
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"snowy_plains"})!
+    for (cx,cz,seed,depth,height) in [(0,0,1i64,4,60),(-17,3,47i64,7,56),(19,-33,93017i64,11,60)] {
+        for run in 0..5 {
+            let turn=if run==4 {2}else{run}
+            let o=Occasion {local:LocalDifficulty.new(Difficulty.Normal,0,0,0.0f32),natural:false,structure:true}
+            var mobs=WorldgenMobs.new(lf.copy(),mf.copy(),o)
+            mobs.dimension=String("minecraft:overworld")
+            mobs.seeding=some(Seeding.new(seed))
+            var r=blank(f,biome,seed,cx,cz,height)
+            r.mobs=some(mobs)
+            let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64,items:some(items.copy())}
+            var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+            let area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:63,max_z:(cz<<4)+15}
+            let x=(cx<<4)+4
+            let y=87-depth*3+height-91
+            // Positive 180-degree origin; the fifth run retains the
+            // clipped 180-degree control with neither anchor inside.
+            let z=(cz<<4)+if run==2 {1}else{4}
+            for _ in 0..2 {
+                let placed=match place_in_world(e,mut r,t,x,y,z,x,y,z,Settings {
+                        rotation:turn,pivot_x:3,pivot_z:7,waterlogging:false,processors:[Processor.Ignore(ignore.copy())],
+                        bounds:some(area)},mut placer,2) {
+                    ok(v)=>v,
+                    err(problem)=>panic("{problem.exception}: {problem.message}"),
+                }
+                word(mut out,if placed {1u32}else{0u32})
+            }
+            word(mut out,u32.wrap(r.random.next_int()))
+            for i in 0..r.chunks.len() {
+                let c=r.chunks[i].copy()
+                var raw=List<u8>()
+                Tag.List(c.entities.copy()).write_any(mut raw)!
+                word(mut out,u32.wrap(raw.len()))
+                out.extend(raw)
+            }
+        }
+    }
+    write(out)
+    flush()
+}

@@ -73,7 +73,9 @@ final class IglooPlacement {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,px,pz);
             if(inside(new FeatureRegion.Pos(x+at[0],y+entity.y(),z+at[1]))) {
                 int[] origin=StructureStarts.transform(0,0,turn,px,pz);
-                StockTemplateEntities.place(entity,region,x+origin[0],y,z+origin[1],turn,false);
+                if(name.equals("minecraft:igloo/bottom"))
+                    StockTemplateEntities.placeLoadedIgloo(entity,region,x+origin[0],y,z+origin[1],turn);
+                else StockTemplateEntities.place(entity,region,x+origin[0],y,z+origin[1],turn,false);
             }
         }
         if(name.equals("minecraft:igloo/top")) {

@@ -1,0 +1,59 @@
+/// Existing random_command's named-sequence slice and execute store result/success,
+/// with actual native RandomSequences and CommandStorage owners (ordinary seed 42, no keyed seed).
+module stock_named_random_result_fixture
+import world.random_sequences.{RandomSequences}
+import world.command_storage.{CommandStorage,StorageEdit}
+import resources.identifier.{Identifier}
+import nbt.path.{parse as path}
+import nbt.tag.{Tag}
+
+fn target()->Identifier{return Identifier.parse(String("fixture:target"))!}
+fn step(r:mut RandomSequences,s:mut CommandStorage,label:String,name:String,least:i32,most:i32){
+    // Named branch of server/network.calx::random_command: lend before validation;
+    // always return the sequence, draw only for an admissible span.
+    var random=r.lend(name.copy(),42,none)
+    let span=i64(most)-i64(least)
+    var result=0
+    var success=true
+    var key=String("commands.random.sample.success")
+    if span==0 {
+        success=false
+        key=String("commands.random.error.range_too_small")
+    }else if span>=2147483647{
+        success=false
+        key=String("commands.random.error.range_too_large")
+    }else{
+        result=random.next_int_below(most-least+1)+least
+    }
+    r.give_back(name.copy(),random)
+    // Native Callback.Chain visits result first, then success; store_value uses always:true.
+    _=s.change(target(),path("r{label}")!,StorageEdit.Set(Tag.Int(result)),always:true)!
+    let passed=if success {1i8}else{0i8}
+    _=s.change(target(),path("s{label}")!,StorageEdit.Set(Tag.Byte(passed)),always:true)!
+    let state=r.pack().to_snbt()
+    let storage=s.get(target()).to_snbt()
+    println("d\t{label}\t{name}\t{least}\t{most}\t{key}\t{result}\t{success}\t{r.dirty}\t{state}\t{storage}")
+}
+fn clean(r:mut RandomSequences){r.dirty=false;println("c\t{r.pack().to_snbt()}")}
+fn main(){
+    var r=RandomSequences.fresh()
+    var s=CommandStorage()
+    step(mut r,mut s,String("0"),String("fixture:a"),0,999)
+    step(mut r,mut s,String("1"),String("fixture:a"),0,999)
+    step(mut r,mut s,String("2"),String("fixture:b"),-30,-1)
+    clean(mut r)
+    step(mut r,mut s,String("3"),String("fixture:invalid"),5,5)
+    step(mut r,mut s,String("4"),String("fixture:wide"),i32.MIN,i32.MAX)
+    step(mut r,mut s,String("5"),String("fixture:a"),0,1)
+    step(mut r,mut s,String("6"),String("fixture:a"),0,1)
+    step(mut r,mut s,String("7"),String("fixture:a"),0,1)
+    step(mut r,mut s,String("8"),String("fixture:low"),i32.MIN,-2)
+    step(mut r,mut s,String("9"),String("fixture:high"),2147483646,2147483647)
+    step(mut r,mut s,String("10"),String("fixture:b"),-99,-1)
+    step(mut r,mut s,String("11"),String("fixture:invalid"),5,15)
+    step(mut r,mut s,String("12"),String("fixture:wide"),-3,3)
+    clean(mut r)
+    step(mut r,mut s,String("13"),String("fixture:a"),-100,100)
+    step(mut r,mut s,String("14"),String("fixture:low"),i32.MIN,-2)
+    clean(mut r)
+}
