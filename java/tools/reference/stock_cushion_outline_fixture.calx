@@ -1,0 +1,52 @@
+/// Pinned native slab/stair outline and full collision receipt for
+/// cushion_anchored / cushion_covered (CAL-3052, #1753).
+/// From native repository root:
+///   calx run --stdin src/test/stock_cushion_outline_probe.calx < stock_cushion_outline_fixture.calx
+module test.stock_cushion_outline_probe
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.collision.{Aabb}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+pub fn main() {
+    let f=match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    for state in 0u32..37840u32 {
+        let slab=f.is_a(f.block(state),String("SlabBlock"))
+        let stairs=f.is_a(f.block(state),String("StairBlock"))
+        if not slab and not stairs {continue}
+        if f.state_waterlogged(state) {continue}
+        let boxes=m.outline_boxes(f,state,0,0)
+        var (y0,y1)=(1.0,0.0)
+        var (x0,x1,z0,z1)=(1.0,0.0,1.0,0.0)
+        for b in boxes {
+            if b.min_x<x0 {x0=b.min_x}
+            if b.max_x>x1 {x1=b.max_x}
+            if b.min_y<y0 {y0=b.min_y}
+            if b.max_y>y1 {y1=b.max_y}
+            if b.min_z<z0 {z0=b.min_z}
+            if b.max_z>z1 {z1=b.max_z}
+        }
+        assert(x0==0.0 and z0==0.0 and x1==1.0 and z1==1.0,"stock slab/stair union")
+        let full=f.collision_full_block(state)
+        if not full {assert(not f.suffocating(state,f.tag_or_empty(String("minecraft:causes_suffocation"))),"native partial suffocation")}
+        // The actual strict Aabb.intersects used in cushion_anchored,
+        // with the native inward next-float far face.
+        let half=Aabb.of(0.0,0.5-0.015625,0.0,0.9999999999999999,0.5,0.9999999999999999)
+        let whole=Aabb.of(0.0,1.0-0.015625,0.0,0.9999999999999999,1.0,0.9999999999999999)
+        let a=half.intersects(x0,y0,z0,x1,y1,z1)
+        let b=whole.intersects(x0,y0,z0,x1,y1,z1)
+        println("{state} {y0.to_bits()} {y1.to_bits()} {full} {a} {b}")
+    }
+}

@@ -627,6 +627,47 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return count;
     }
+    /** Native shouldFall/startFalling and ordinary dry gravity after an
+     * ownerless stone arrow loses its support. Prove the whole short shaft,
+     * not only the endpoint ray; the existing resident roster gates still
+     * own all possible entity hits and notifications. */
+    @Override public calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 p,Vec3 motion,boolean release){
+        if(!headlessFrameAudienceFree()||ordinaryArrowSound==null||motion.x()!=0||motion.z()!=0
+                ||!Double.isFinite(motion.y())||motion.y()>0||motion.y()<-4
+                ||!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())
+                ||p.y()<minY||p.y()>=maxY-2)return null;
+        var col=ChunkPos.containing(p.x(),p.z());
+        if(!level.fullResident(col)||!level.blocksTicking(col))return null;
+        int x=floor(p.x()),z=floor(p.z()),by=floor(p.y());
+        if(!interior(p.x()-x)||!interior(p.z()-z)||level.block(new BlockPos(x,by,z)).orElse(-1)!=0)return null;
+        var shell=new Aabb(p.x()-1.25,p.y()-12,p.z()-1.25,p.x()+1.25,p.y()+1.5,p.z()+1.25);
+        if(!col.equals(ChunkPos.containing(shell.minX(),shell.minZ()))||!col.equals(ChunkPos.containing(shell.maxX(),shell.maxZ())))return null;
+        var border=growthBorder.get();
+        if(border==null||!border.contains(shell)||border.close(p.x(),p.z(),shell))return null;
+        int floorY=by-1;
+        while(floorY>=minY&&floorY>=by-12){
+            int state=level.block(new BlockPos(x,floorY,z)).orElse(-1);
+            if(state==EMBEDDED_STONE)break;
+            if(state!=0)return null;
+            floorY--;
+        }
+        if(floorY<minY||floorY<by-12||release&&p.y()-(floorY+1.)<=.06)return null;
+        // Exactly air above a stock stone base, no side protrusions, fluids,
+        // trigger blocks or missing terrain for the actual falling body.
+        int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
+        try(var terrain=new HeldCollisionReads(level)){
+            for(int y=floorY;y<=floor(shell.maxY());y++)for(int zz=z0;zz<=z1;zz++)for(int xx=x0;xx<=x1;xx++){
+                int state=terrain.state(new BlockPos(xx,y,zz)).orElse(-1);
+                if(y==floorY?state!=EMBEDDED_STONE&&state!=0:state!=0)return null;
+            }
+        }
+        var floorPos=new BlockPos(x,floorY,z);
+        if(arrowLandSensors(floorPos)!=0)return null;
+        var to=new Vec3(p.x(),p.y()+motion.y(),p.z());
+        var hit=traceProjectile(p,to);
+        if(hit==null||hit.border()||!hit.missed()&&(!hit.block().equals(floorPos)||hit.face()!=calcite.game.FlowingFluid.Direction.UP))return null;
+        return hit;
+    }
     @Override public boolean embeddedArrowContact(Vec3 p){
         return embeddedArrowContact(p,false);
     }
@@ -879,27 +920,71 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
+    /** Native cushion outline union for the exact dry stable stock subset.
+     * A full current-cell body remains outside this receipt: its native
+     * suffocating (and other material effects) require a different owner. */
+    record CushionOutline(double minY,double maxY,boolean full){
+        boolean anchors(double feet,int cellY){
+            return maxY>minY&&feet>cellY+minY&&feet-.015625<cellY+maxY;
+        }
+    }
+    private static final CushionOutline EMPTY_CUSHION_OUTLINE=new CushionOutline(0,0,false);
+    // The native empty-context outline of each of these stock slab/stair
+    // states has the same bounding union as its pinned collision boxes.
+    // Partial shapes cannot cover the body by the native suffocation rule.
+    // The independent Calx table fixture verifies the complete shape class,
+    // including all dry stair orientations and slab variants.
+    static CushionOutline staticDryCushionOutline(MovementShapeCatalog shapes,VanillaWorldRegistries registry,int state){
+        if(state<0||state>=shapes.stateCount())return null;
+        String key=registry.commandText(state);
+        if((key.equals("minecraft:air")||key.equals("minecraft:cave_air")||key.equals("minecraft:void_air"))
+                &&shapes.byState(state).boxes().isEmpty())return EMPTY_CUSHION_OUTLINE;
+        int i=key.indexOf('[');String name=i<0?key:key.substring(0,i);
+        boolean slab=name.endsWith("_slab"),stair=name.endsWith("_stairs");
+        boolean whole=key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                ||key.equals("minecraft:grass_block[snowy=false]");
+        if(!whole&&!slab&&!stair||key.contains("waterlogged=true"))return null;
+        var boxes=shapes.byState(state).boxes();
+        if(boxes.isEmpty())return null;
+        if(whole&&(!ResidentSpawnPosition.fullCollision(state)||!boxes.equals(java.util.List.of(new Aabb(0,0,0,1,1,1)))))return null;
+        // Native cushion_anchored tests the AABB union of the outline,
+        // not an individual collider. All selected shapes are confined
+        // to this whole horizontal footprint; no moved or lidded state.
+        double minY=1,maxY=0,minX=1,maxX=0,minZ=1,maxZ=0;
+        for(var box:boxes){
+            minX=Math.min(minX,box.minX());maxX=Math.max(maxX,box.maxX());
+            minY=Math.min(minY,box.minY());maxY=Math.max(maxY,box.maxY());
+            minZ=Math.min(minZ,box.minZ());maxZ=Math.max(maxZ,box.maxZ());
+        }
+        if(minX!=0||minZ!=0||maxX!=1||maxZ!=1||minY<0||maxY>1||minY>=maxY)return null;
+        boolean full=ResidentSpawnPosition.fullCollision(state);
+        return new CushionOutline(minY,maxY,full);
+    }
     @Override public Boolean headlessCushionSupport(Vec3 feet){
         // No audience expansion: an actual level player, even a
         // spectator, stops this bounded headless owner.
         if(level.hasRegisteredPlayers()||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
-                ||feet.x()!=floor(feet.x())+.5||feet.z()!=floor(feet.z())+.5||feet.y()!=floor(feet.y())
+                ||feet.x()!=floor(feet.x())+.5||feet.z()!=floor(feet.z())+.5
+                ||(feet.y()!=floor(feet.y())&&feet.y()!=floor(feet.y())+.5)
                 ||feet.y()<minY+1.0||feet.y()>=maxY)return null;
         int x=floor(feet.x()),y=floor(feet.y()),z=floor(feet.z());
         var column=new ChunkPos(x>>4,z>>4);if(!available(column))return null;
-        // Native next-down/next-up cell bounds select this sole
-        // center footprint. Its 1/64 anchor reaches the preceding Y
-        // cell; the body must be air so coverage/fire/fluid are false.
+        // Native next-down/next-up footprint bounds select one X/Z.
+        // At a half-block surface the anchor query starts in this
+        // cell; at integer Y it extends into the preceding cell.
+        // The actual dry stocked current state also proves no fluid,
+        // no fire, and a nonsuffocating (air or partial solid) body.
         try(var reads=new HeldCollisionReads(level)){
-            var here=reads.state(new BlockPos(x,y,z));var below=reads.state(new BlockPos(x,y-1,z));
-            if(here.isEmpty()||below.isEmpty()||!climbExitAir(here.getAsInt()))return null;
-            int state=below.getAsInt();if(climbExitAir(state))return false;
-            if(state<0||state>=shapes.stateCount())return null;
-            String key=registry.commandText(state);
-            if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
-                    ||key.equals("minecraft:grass_block[snowy=false]"))||!ResidentSpawnPosition.fullCollision(state)
-                    ||!shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1))))return null;
-            return true;
+            var here=reads.state(new BlockPos(x,y,z));
+            if(here.isEmpty())return null;
+            var body=staticDryCushionOutline(shapes,registry,here.getAsInt());
+            if(body==null||body.full())return null;
+            if(feet.y()!=y)return body.anchors(feet.y(),y);
+            var below=reads.state(new BlockPos(x,y-1,z));
+            if(below.isEmpty())return null;
+            var support=staticDryCushionOutline(shapes,registry,below.getAsInt());
+            if(support==null)return null;
+            return support.anchors(feet.y(),y-1)||body.anchors(feet.y(),y);
         }
     }
     @Override public int minimumY(){return minY;}

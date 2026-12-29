@@ -29,7 +29,7 @@ public final class StockProductionNoDropCushionFixture {
         f.put("color",new StringTag(COLORS[i]));f.put("Fire",new ShortTag((short)0));
         if(silent)f.put("Silent",new ByteTag((byte)1));return new CompoundTag(f);
     }
-    private static Vec3 dropAt(int i){return new Vec3(TRUE.x()*16+3.5+3*(i%4),64,TRUE.z()*16+3.5+3*(i/4));}
+    private static Vec3 dropAt(int i){return new Vec3(TRUE.x()*16+3.5+3*(i%4),64+(i%2==0?0:.5),TRUE.z()*16+3.5+3*(i/4));}
     private static List<CompoundTag> dropRows(){
         var rows=new ArrayList<CompoundTag>();
         for(int i=0;i<16;i++){
@@ -52,6 +52,17 @@ public final class StockProductionNoDropCushionFixture {
         return id.equals("grass_block")?REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:grass_block"),
                 "properties",new CompoundTag(Map.of("snowy",new StringTag("false")))))):REG.blockStates().decode(new StringTag("minecraft:"+id));
     }
+    private static int dropSupport(int i){
+        String key=switch(i%4){
+            case 0->"minecraft:stone_slab[type=top,waterlogged=false]";
+            case 1->"minecraft:oak_slab[type=bottom,waterlogged=false]";
+            case 2->"minecraft:stone_brick_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]";
+            default->"minecraft:oak_stairs[facing=east,half=top,shape=outer_right,waterlogged=false]";
+        };
+        for(int state=0;state<REG.blockStates().size();state++)if(REG.commandText(state).equals(key))return state;
+        throw new AssertionError("missing exact stock state "+key);
+    }
+    private static int dropSupportY(int i){return i%2==0?63:64;}
     public static void prepare(Path root)throws Exception{
         for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++){
             var c=new ChunkPos(MAIN.x()+dx,MAIN.z()+dz);
@@ -69,6 +80,20 @@ public final class StockProductionNoDropCushionFixture {
         var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));f.put("block_entities",new ListTag(0,List.of()));
         try(var region=AnvilRegionFile.open(dir,MAIN.regionX(),MAIN.regionZ(),true)){
             doc.withTag(new CompoundTag(f)).writeTo(region,AnvilCompression.DEFLATE,1);
+        }
+        // Native cushion_anchored sees the actual stock half/full shape
+        // in the physical FULL source, not a substitute collision mock.
+        var floor=ChunkNbtDocument.createFull(TRUE,-4);
+        for(int sy:List.of(3,4)){
+            var cells=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
+            for(int i=0;i<16;i++)if((dropSupportY(i)>>4)==sy){
+                var pos=dropAt(i);cells.set((int)pos.x()&15,dropSupportY(i)&15,(int)pos.z()&15,dropSupport(i));
+            }
+            floor=floor.withSection(ChunkSectionNbt.create(sy).withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),cells));
+        }
+        var ff=new LinkedHashMap<>(floor.tag().children());ff.put("isLightOn",new ByteTag((byte)1));ff.put("block_entities",new ListTag(0,List.of()));
+        try(var region=AnvilRegionFile.open(dir,TRUE.regionX(),TRUE.regionZ(),true)){
+            floor.withTag(new CompoundTag(ff)).writeTo(region,AnvilCompression.DEFLATE,1);
         }
     }
     private static void ticks(LiveItemEntities items,ChunkPos c,int first,int last)throws Exception{
@@ -180,8 +205,13 @@ public final class StockProductionNoDropCushionFixture {
                 return;
             }
             items.activate(TRUE);reservations(save,16,"sixteen native cushion constructors");
-            ticks(items,TRUE,1,100);eq(disk.read(TRUE).entities(),dropRows(),"all native old counters not due");
-            ticks(items,TRUE,101,101);reservations(save,32,"sixteen fresh native drop constructors");
+            ticks(items,TRUE,1,101);eq(disk.read(TRUE).entities(),dropRows(),"all sixteen native dry slab/stair outlines survive due check");
+            reservations(save,16,"no births while native anchors survive");
+            for(int i=0;i<16;i++){
+                var p=dropAt(i);owner.level(DIM).editable(TRUE).orElseThrow().world().setBlock((int)p.x()&15,dropSupportY(i),(int)p.z()&15,0);
+            }
+            ticks(items,TRUE,102,201);eq(disk.read(TRUE).entities(),dropRows(),"all native old counters not due");
+            ticks(items,TRUE,202,202);reservations(save,32,"sixteen fresh native drop constructors");
             eq(items.views().size(),16,"all sixteen physical drops");
             physicalDrops(disk.read(TRUE).entities());
             for(int i=0;i<16;i++){
@@ -212,6 +242,6 @@ public final class StockProductionNoDropCushionFixture {
             eq(pub.soundSeeds(DIM).getAsLong(),RegionCounters.mix(GOLDEN*10),"eight audible births plus one ordinary no-drop sound");
             eq(pub.drain().size(),0,"no added recipient packet");
         }
-        System.out.println("actual factory seeded cushion drops: sixteen dye ItemEntity births/UUID/motion/yaw/postbirth RNG, exact shared IDs17..32, true-to-false no draw, physical stale refusal and no audience");
+        System.out.println("actual factory seeded cushion drops: sixteen physical slab/stair survivors, sixteen dye ItemEntity births/UUID/motion/yaw/postbirth RNG, exact shared IDs17..32, true-to-false no draw, physical stale refusal and no audience");
     }
 }

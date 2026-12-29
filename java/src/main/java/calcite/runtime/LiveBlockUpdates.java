@@ -115,6 +115,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
     private PlateCount plateCount = (box,living) -> 0;
     private boolean plateCountBound;
+    private java.util.function.Consumer<BlockPos> scheduledPlateRelease=pos->{};
+    void scheduledPlateRelease(java.util.function.Consumer<BlockPos> release){scheduledPlateRelease=Objects.requireNonNull(release);}
     private java.util.function.BiConsumer<BlockPos,Boolean> tripwireVibrations=(p,on)->{};
     void tripwireVibrations(java.util.function.BiConsumer<BlockPos,Boolean> output){tripwireVibrations=Objects.requireNonNull(output);}
 
@@ -1147,15 +1149,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             case 987,988 -> "nether_wood";
             default -> null;
         };
-        if(material!=null)fluids.stockSound(pos,"minecraft:block."+material+"_pressure_plate.click_"+(on?"on":"off"),1f,1f);
+        if(material!=null)fluids.stockSound(pos,"minecraft:block."+material+"_pressure_plate.click_"+(on?"on":"off"),1f,1f,-1);
     }
     /** Called for entities entering the plate's touch box. Powered plates use their scheduled tick. */
     public void plateEntered(BlockPos pos) {
         var current=state(pos);
         if(current.isPresent() && plate(current.getAsInt()) && platePower(current.getAsInt())==0)
-            checkPlate(current.getAsInt(),pos);
+            checkPlate(current.getAsInt(),pos,false);
     }
-    private void checkPlate(int s,BlockPos pos) {
+    private void checkPlate(int s,BlockPos pos,boolean scheduled) {
         var touch=new Aabb(pos.x()+.0625,pos.y(),pos.z()+.0625,pos.x()+.9375,pos.y()+.25,pos.z()+.9375);
         boolean living=is(s,"stone_pressure_plate")||is(s,"polished_blackstone_pressure_plate");
         int count=Math.max(0,plateCount.count(touch,living)),weight=plateWeight(s);
@@ -1171,7 +1173,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         // Publish after both neighbor sets, before the possible recheck. A
         // weighted plate changing between two nonzero strengths does not click.
-        if((old>0)!=(power>0))plateClick(s,pos,power>0);
+        if((old>0)!=(power>0)){
+            plateClick(s,pos,power>0);
+            if(scheduled&&old>0)scheduledPlateRelease.accept(pos);
+        }
         if(power>0)world.scheduleBlock(blockKind(s),pos,weight==0?20:10,0);
     }
     private void buttonClick(int s,BlockPos pos,boolean on,int except) {
@@ -2108,7 +2113,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         if (plate(s)) {
-            if(platePower(s)>0)checkPlate(s,pos);
+            if(platePower(s)>0)checkPlate(s,pos,true);
         } else if (button(s)) {
             if (flag(s,"powered")) {
                 try {

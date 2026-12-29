@@ -82,7 +82,7 @@ public final class DirectoryPackProbeTest {
                 pick(NEW), LIST);
 
         rejects(probe, List.of(META), put("../pack.mcmeta", 0), pick(NEW));
-        rejects(probe, List.of(META), put("p.zip", 0), pick(NEW));
+        zipDiscovery(probe);
         rejects(probe, List.of(overlayMeta(overlay(".", "129", "129"))), put("p/pack.mcmeta", 0), pick(NEW), LIST);
         rejects(probe, List.of(overlayMeta(overlay("file", "129", "129")), bytes("not a directory")),
                 put("p/pack.mcmeta", 0), put("p/file", 1), pick(NEW), LIST);
@@ -90,11 +90,76 @@ public final class DirectoryPackProbeTest {
         rejects(probe, List.of(), pick(NEW), List.of("load"));
         rejects(probe, List.of(), pick(NEW), List.of("list", "recipe", ".json"));
         rejects(probe, List.of(), pick(NEW), WORLDGEN, WORLDGEN);
-        rejects(probe, List.of(META), put("bad name/pack.mcmeta", 0), pick(NEW));
         rejects(probe, List.of(META, bytes("bad")), put("p/pack.mcmeta", 0),
                 put("p/data/Bad/dimension_type/x.json", 1), put("p/data/AlsoBad/dimension_type/y.json", 1),
                 pick(NEW), LIST);
-        System.out.println("Directory packs: twelve pinned discovery, diagnostic and resource listing transcripts");
+        System.out.println("Directory packs: twelve previous and five native ZIP/folder discovery/diagnostic/resource transcripts");
+    }
+
+    /** Native rig discovers a .zip even when invalid; it logs an open failure and
+     * missing metadata, omits it from discovered/selected packs, and never reads its contents.
+     * This replaces the older outside-slice rejection with exact native transcript evidence. */
+    private static void zipDiscovery(DirectoryPackProbe probe)throws Exception {
+        var hex=HexFormat.of();
+        try(var input=DirectoryPackProbeTest.class.getResourceAsStream("/calcite/pack/pack-zip-discovery-native.tsv")){
+            if(input==null)throw new AssertionError("native ZIP discovery vectors missing");
+            var reader=new java.io.BufferedReader(new java.io.InputStreamReader(input,StandardCharsets.UTF_8));
+            var seen=new java.util.HashSet<String>();
+            for(String line;(line=reader.readLine())!=null;){
+                var row=line.split("\\t",-1);
+                if(row.length!=4||!seen.add(row[0]))throw new AssertionError("invalid native ZIP row");
+                byte[] zip=hex.parseHex(row[1]);
+                int nativeLength=Integer.parseInt(row[2]);
+                byte[] got;
+                if(row[0].equals("valid-mixed")){
+                    got=probe.run(Map.of("ops",List.of(put("folder/pack.mcmeta",0),
+                            put("folder/data/minecraft/dimension_type/sample.json",1),
+                            put("folder/data/minecraft/dimension_type/folder_only.json",2),put("p.zip",3),pick(NEW),LIST)),
+                            List.of(META,bytes("folder-base"),bytes("folder-only"),zip));
+                }else if(row[0].equals("folder-space")){
+                    if(!java.util.Arrays.equals(zip,META))throw new AssertionError("original space-containing folder witness changed");
+                    got=probe.run(Map.of("ops",List.of(put("bad name/pack.mcmeta",0),pick(NEW))),List.of(zip));
+                }else{
+                    if(row[0].equals("malformed")&&!java.util.Arrays.equals(zip,META))throw new AssertionError("original stale witness changed");
+                    got=probe.run(Map.of("ops",List.of(put("p.zip",0),pick(NEW))),List.of(zip));
+                    try(var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(got))){
+                        if(in.readInt()!=0)throw new AssertionError("unexpected capture diagnostics");
+                        int count=in.readInt();
+                        if(row[0].equals("valid-empty")){
+                            if(count!=1)throw new AssertionError("valid empty ZIP diagnostic count "+count);
+                        }else{
+                            if(count!=2||in.readUnsignedByte()!=PackOrder.Level.ERROR.ordinal())throw new AssertionError("missing ZIP open error");
+                            String reason=row[0].equals("empty")?"zip file is empty":"zip END header not found";
+                            if(!text(in).equals("Failed to open pack world/datapacks/p.zip\njava.util.zip.ZipException: "+reason))
+                                throw new AssertionError("ZIP open diagnostic differs");
+                        }
+                        if(in.readUnsignedByte()!=PackOrder.Level.WARN.ordinal()||!text(in).equals("Missing metadata in pack file/p.zip"))
+                            throw new AssertionError("missing exact metadata warning");
+                        int found=in.readInt();
+                        for(int i=0;i<found;i++){
+                            if(text(in).equals("file/p.zip"))throw new AssertionError("invalid ZIP entered discovered packs");
+                            in.readUnsignedByte();in.readUnsignedByte();strings(in);text(in);
+                        }
+                        var enabled=strings(in);var disabled=strings(in);strings(in);
+                        if(enabled.contains("file/p.zip")||disabled.contains("file/p.zip")||in.available()!=0)
+                            throw new AssertionError("invalid ZIP entered selection or transcript tail");
+                    }
+                }
+                var digest=hex.formatHex(MessageDigest.getInstance("SHA-256").digest(got));
+                if(nativeLength!=got.length||!row[3].equals(digest))throw new AssertionError(row[0]+
+                        " native ZIP transcript differs: "+got.length+" bytes, sha256 "+digest);
+            }
+            if(!seen.equals(java.util.Set.of("malformed","empty","valid-empty","valid-mixed","folder-space")))
+                throw new AssertionError("missing native ZIP vectors "+seen);
+        }
+    }
+    private static String text(java.io.DataInputStream in)throws Exception{
+        int n=in.readInt();if(n<0||n>in.available())throw new AssertionError("bad transcript text length");
+        return new String(in.readNBytes(n),StandardCharsets.UTF_8);
+    }
+    private static List<String> strings(java.io.DataInputStream in)throws Exception{
+        int n=in.readInt();if(n<0||n>1024)throw new AssertionError("bad transcript strings count");
+        var out=new java.util.ArrayList<String>(n);for(int i=0;i<n;i++)out.add(text(in));return out;
     }
 
     private static String overlay(String name, String min, String max) {

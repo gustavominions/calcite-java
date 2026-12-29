@@ -114,6 +114,24 @@ and `lavas` are also emitted from the actual stock graph and verified
 native layer spans for Overworld, Large Biomes and Amplified:
 2,751 bytes, SHA-256
 `2cd82bf967ac08c25fb6e94df3ba4efa9688142900cc8f4a097c9e386160c914`.
-The multi-grid Overworld corner lowering and spline-heavy exclusion /
-surface compiler still remain separate. The Java text is never sent to
+The spline-heavy exclusion / surface compiler still remains separate. The Java text is never sent to
 a driver, compiled as a shader or used to select a device.
+
+
+The selected stock compiler now also lowers the three multi-grid
+Overworld variants. The native first-use table spans, flat column
+hoisting, lazy conditional/min/max/product arms, branch-local names and
+spline coordinate mappings are reconstructed from the real Java DAG.
+Its Hermite curve functions are deduplicated in native postorder,
+including the original interval bounds where used by the text emitter.
+All seven complete `columns/corners` bodies now match native
+`translate`: 51,230 source bytes, SHA-256
+`2e35ca9b6bb2ba0d6130d622f70ff15188afc08d26f4d270e15defc4706cc2be`.
+All native curve declarations in the three Overworld plans also match:
+56 Overworld, 56 Large Biomes, and 58 Amplified functions, 131,524
+source bytes, SHA-256
+`a6a890bd34051315b929412d32ce447e40a8d391e27ca1b4f3ec385de3d97007`.
+The combined test also rechecks the old single-grid bodies and direct
+aquifer functions. This is still inert stock source lowering only;
+aquifer exclusion and surface function bodies, general data packs,
+device execution and admission remain separate.

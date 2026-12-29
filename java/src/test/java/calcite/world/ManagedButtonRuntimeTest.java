@@ -196,10 +196,106 @@ public final class ManagedButtonRuntimeTest {
         if(paired(receivers.getFirst()))System.out.println("actual intact stock doors, lower/upper power edges, iron and waxed copper close, already closed oak silent, bamboo/cherry open and cold close; 5 pairs, 8 turns with durable journal interruption, exact old-state feedback, two ordered block updates and physical clock/entity/queues; inconsistent halves refused before turn");
         else System.out.println("actual dry stock trapdoor/fence gate powered receiver transitions: stone button nested close, iron close + silent oak, bamboo/cherry observer open/cold close; exact source-less state ordering, level pitch and shared native sound seeds; 8 actual turns and compound physical recovery; waterlogged receiver refused before turn");
     }
+    private static final String[] PLATES={"stone","polished_blackstone","oak","spruce","birch","jungle","acacia","dark_oak","mangrove","cherry","pale_oak","bamboo","crimson","warped","poplar","light_weighted","heavy_weighted"};
+    private static BlockPos platePos(int i){return new BlockPos(34+2*(i%5),8,34+2*(i/5));}
+    private static String plateName(int i){return PLATES[i]+"_pressure_plate";}
+    private static int plateState(int i,int power){return i>=15?state(plateName(i),Map.of("power",Integer.toString(power))):state(plateName(i),Map.of("powered",Boolean.toString(power>0)));}
+    private static CompoundTag plateBody(int n,int slot,String kind,int age){
+        var p=platePos(slot);var f=new LinkedHashMap<String,Tag>();
+        f.put("id",new StringTag("minecraft:"+kind));f.put("UUID",new IntArrayTag(new int[]{2,4,6,n}));
+        f.put("Pos",vector(p.x()+.5,p.y()+.0625,p.z()+.5));f.put("Motion",vector(0,0,0));f.put("NoGravity",new ByteTag((byte)1));
+        f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        if(kind.equals("cow")){
+            f.put("NoAI",new ByteTag((byte)1));f.put("Health",new FloatTag(10));f.put("Age",new IntTag(0));f.put("PersistenceRequired",new ByteTag((byte)1));
+        }else if(kind.equals("item")){
+            f.put("Age",new ShortTag((short)age));f.put("Health",new ShortTag((short)5));f.put("PickupDelay",new ShortTag((short)0));
+            f.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:dirt"),"count",new IntTag(1))));
+        }else{
+            f.put("Age",new ShortTag((short)age));f.put("Value",new ShortTag((short)5));f.put("Count",new IntTag(1));f.put("Health",new ShortTag((short)5));
+        }
+        return new CompoundTag(f);
+    }
+    private static void authorPlates(Path root,boolean invalidSupport)throws Exception{
+        var area=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();for(var at:HALO)area.put(at,SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw(root,at)),BOUNDS));
+        var writes=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();var blocks=new LinkedHashMap<BlockPos,Integer>();
+        for(int i=0;i<PLATES.length;i++){
+            var p=platePos(i);if(!invalidSupport||i!=0)blocks.put(new BlockPos(p.x(),p.y()-1,p.z()),id("stone"));blocks.put(p,plateState(i,i==3?0:15));
+        }
+        var lamp=platePos(2);blocks.put(new BlockPos(lamp.x(),lamp.y()-2,lamp.z()),lamp(true)); // support strong power
+        for(var row:blocks.entrySet()){
+            var edit=LiveChunkEditor.replace(area,row.getKey(),row.getValue(),true).orElseThrow();
+            for(var changed:edit.changes()){area.put(changed.position(),SavedChunkFeed.decodeStock(changed.document(),BOUNDS));writes.put(changed.position(),changed.document());}
+        }
+        var doc=area.get(AT).originalDocument();var old=CODEC.read(AT,doc.tag());var bt=new ArrayList<Saved>(old.blocks());
+        for(int i=0;i<PLATES.length;i++){var p=platePos(i);bt.add(new Saved(id(plateName(i)),new calcite.game.BlockPos(p.x(),p.y(),p.z()),1,0));}
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.putAll(CODEC.pack(100,new SavedChunkTicks.Queues(bt,old.fluids())).children());writes.put(AT,doc.withTag(new CompoundTag(fields)));
+        try(var file=AnvilRegionFile.open(folder(root).resolve("region"),0,0,false)){
+            for(var row:writes.entrySet())file.writePreflightCompressed(row.getKey(),AnvilCompression.DEFLATE.compress(row.getValue().bytes()),AnvilCompression.DEFLATE,1);
+            file.force();
+        }
+        var storage=new ItemEntityAnvil(folder(root).resolve("entities"));
+        var rows=List.of(plateBody(8,0,"cow",0),plateBody(9,1,"item",0),plateBody(10,2,"item",5998),
+                plateBody(11,15,"cow",0),plateBody(12,15,"item",5998),plateBody(13,15,"experience_orb",0),plateBody(14,16,"experience_orb",0));
+        storage.write(Map.of(AT,storage.read(AT)),Map.of(AT,rows),1,()->{});
+    }
+    private static void plateState(Path root,int elapsed)throws Exception{
+        var doc=ChunkNbtDocument.read(raw(root,AT));var loaded=SavedChunkFeed.decodeStock(doc,BOUNDS);var world=loaded.world();var q=CODEC.read(AT,doc.tag());
+        var expected=new HashSet<Saved>();
+        for(int i=0;i<PLATES.length;i++){
+            var p=platePos(i);int power=elapsed==0?(i==3?0:15):switch(i){case 0->15;case 2->elapsed<21?15:0;case 15->elapsed<11?3:2;case 16->1;default->0;};
+            int actual=world.block(p.x()&15,p.y(),p.z()&15);
+            check(actual==plateState(i,power),"physical plate "+i+" at "+elapsed+": "+R.commandText(actual)+" expected "+power);
+            int period=i>=15?10:20;
+            int delay=elapsed==0?1:power>0?period-(elapsed-1)%period:0;
+            if(delay>0)expected.add(new Saved(id(plateName(i)),new calcite.game.BlockPos(p.x(),p.y(),p.z()),delay,0));
+        }
+        var lamp=platePos(2);
+        if(elapsed>=21&&elapsed<25)expected.add(new Saved(id("redstone_lamp"),new calcite.game.BlockPos(lamp.x(),lamp.y()-2,lamp.z()),25-elapsed,0));
+        check(world.block(lamp.x()&15,lamp.y()-2,lamp.z()&15)==lamp(elapsed<25),"physical attached-support lamp "+elapsed);
+        check(new HashSet<>(q.blocks().stream().filter(t->t.position().y()>=0).toList()).equals(expected),"wrong plate continuation "+q.blocks()+" expected "+expected);
+        check(q.blocks().stream().filter(t->t.position().y()<0).count()==2&&q.blocks().stream().filter(t->t.position().y()<0).allMatch(t->t.delay()==90-elapsed)&&
+                q.fluids().size()==2&&q.fluids().stream().allMatch(t->t.delay()==90-elapsed)&&doc.tag().children().get("LastUpdate").equals(new LongTag(100+elapsed)),"unrelated rows changed");
+        var want=clocks();for(int i=0;i<elapsed;i++)want=want.tick(true,true);
+        check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(want.clocks()),"private clock changed");
+        var rows=new ItemEntityAnvil(folder(root).resolve("entities")).read(AT).entities();
+        check(rows.size()==(elapsed<2?7:5),"unexpected actual resident roster at "+elapsed+" "+rows);
+        var ids=new HashSet<Tag>();for(var row:rows)ids.add(row.children().get("UUID"));
+        check(ids.contains(new IntArrayTag(new int[]{2,4,6,8}))&&ids.contains(new IntArrayTag(new int[]{2,4,6,13}))&&ids.contains(new IntArrayTag(new int[]{2,4,6,14})),"live resident identity changed");
+    }
+    private static void plates(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture,List.of());authorPlates(root,false);plateState(root,0);byte[] old=raw(root,AT);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);for(int i=0;i<11;i++)h.residentTick();
+            lease.residentWitness(()->{throw new IOException("controlled plate cut");});
+        }catch(IOException failure){check(failure.toString().contains("controlled plate")||failure.toString().contains("retained"),failure.toString());}
+        check(Arrays.equals(old,raw(root,AT)),"managed pressure plate changed physical file before journal recovery");plateState(root,0);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            plateState(root,11);await(world,h);for(int i=11;i<25;i++)h.residentTick();
+        }
+        plateState(root,25);
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
+        Path bad=root.resolveSibling("bad-support"),badJournal=journal.resolveSibling("bad-journal");
+        setup(bad,assets,fixture,List.of());authorPlates(bad,true);
+        byte[] terrain=raw(bad,AT),clock=Files.readAllBytes(clock(bad));
+        var storage=new ItemEntityAnvil(folder(bad).resolve("entities"));var bodies=storage.read(AT).digest();
+        try(var save=SavedWorldStart.open(bad);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,badJournal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);
+            try{h.residentTick();throw new AssertionError("unsupported plate support advanced");}
+            catch(IOException refused){check(refused.getMessage().contains("unsupported due block/fluid"),refused.toString());}
+            check(h.localState().clock().totalTicks()==600,"refused plate advanced time");
+        }
+        check(Arrays.equals(terrain,raw(bad,AT))&&Arrays.equals(clock,Files.readAllBytes(clock(bad)))&&storage.read(AT).digest().equals(bodies),"refused plate changed physical sources");
+        System.out.println("17 stock saved plate families, physical cow/loose-item/orb count, living-only and weighted strength, expiry->release, attached support lamp, native 10/20 continuation, old terrain before compound cut; 25 turns and physical cold recovery; invalid support refused before turn");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-button"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("plates")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
+                plates(root,assets,fixture,journal);return;
+            }
             if(args.length>=1&&(args[0].equals("receivers")||args[0].equals("doors"))){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});

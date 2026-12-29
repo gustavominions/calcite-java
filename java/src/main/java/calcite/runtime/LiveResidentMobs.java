@@ -1401,7 +1401,7 @@ final class LiveResidentMobs {
                     inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
                 }
                 if(inside!=null){
-                    world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                    boolean accepted=world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
                     m.fallDistance=inside.fall().pendingDistance();
                     // No self move consumes the native one-use Body.stuck;
                     // a later air-only still turn must not erase it.
@@ -1410,6 +1410,7 @@ final class LiveResidentMobs {
                         var pushed=m.pendingLid;m.pendingLid=new Vec3(0,0,0);m.pendingLidMove=false;
                         finishLivingLanding(m,owner,inside.fall(),pushed);
                     }
+                    if(!lid)finishOrdinaryBodyRain(m,accepted);
                 }
                 world.discardNativeResidentReads();
                 if(m.slime!=null){
@@ -1574,7 +1575,8 @@ final class LiveResidentMobs {
                     }
                 }
             }
-            if(nativeDryCarry&&!emissionAsked)world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
+            boolean acceptedBodyReads=emissionAsked;
+            if(nativeDryCarry&&!emissionAsked)acceptedBodyReads=world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
             else world.discardNativeResidentReads();
             m.fallDistance=fall.pendingDistance();
             if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
@@ -1611,6 +1613,7 @@ final class LiveResidentMobs {
                         unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             finishLivingLanding(m,owner,fall,landingDelta,emissionAsked);
+            if(!lid)finishOrdinaryBodyRain(m,acceptedBodyReads);
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
@@ -1733,9 +1736,10 @@ final class LiveResidentMobs {
             if(m.ground&&!m.noGravity&&!m.noAi()){
                 var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
                 if(old!=null){
-                    if(ownReads&&world.available(ChunkPos.containing(old.position().x(),old.position().z())))
-                        world.acceptNativeResidentReads(old,m.pos,(float)m.width(),(float)m.height(),clipped,corpseDisplacement(m,old));
+                    boolean accepted=ownReads&&world.available(ChunkPos.containing(old.position().x(),old.position().z()))
+                            &&world.acceptNativeResidentReads(old,m.pos,(float)m.width(),(float)m.height(),clipped,corpseDisplacement(m,old));
                     finishCorpseTravel(m,from,activate,old,0);
+                    finishOrdinaryBodyRain(m,accepted);
                     return;
                 }
             }
@@ -1765,7 +1769,8 @@ final class LiveResidentMobs {
                 if(witness==null&&!m.ground&&knownCarryPeer(m))
                     witness=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),still);
                 if(witness==null)return;
-                if(ownReads)world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                boolean accepted=ownReads&&world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                finishOrdinaryBodyRain(m,accepted);
                 // Native Chicken.aiStep scales the falling delta only AFTER
                 // the snap and (disabled here) travel. Its alive-only egg clock
                 // is not entered. No path moved, so no flap travel/event.
@@ -1804,9 +1809,10 @@ final class LiveResidentMobs {
             double fall=m.fallDistance;
             if(dy<0)fall-=dy;
             if(collision.onGround())fall=0;
-            if(ownReads&&world.available(ChunkPos.containing(collision.position().x(),collision.position().z())))
-                world.acceptNativeResidentReads(collision,m.pos,(float)m.width(),(float)m.height(),ask,corpseDisplacement(m,collision));
+            boolean accepted=ownReads&&world.available(ChunkPos.containing(collision.position().x(),collision.position().z()))
+                    &&world.acceptNativeResidentReads(collision,m.pos,(float)m.width(),(float)m.height(),ask,corpseDisplacement(m,collision));
             finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(collision.position(),carried,collision.onGround()),fall);
+            finishOrdinaryBodyRain(m,accepted);
         }finally{if(ownReads)world.discardNativeResidentReads();}
     }
     private static Vec3 corpseDisplacement(Mob m,LiveItemEntities.Move move){
@@ -1895,6 +1901,16 @@ final class LiveResidentMobs {
         if(!from.equals(to))activate.at(to);
         relocate(m,moved.position());m.ground=moved.onGround();m.velocity=moved.velocity();
         m.fallDistance=fall;dirty.add(to);
+    }
+    // Mob.inside_walk_resolved always tests Body.in_rain after
+    // check_fall_dy/fall_hurt, even for a dead body with no inside contacts.
+    // Only an exact accepted ordinary body can contribute that actual
+    // held-read suffix. The ordinary in_rain is not the no-fire fast
+    // ask_rain used by the short loose-item/slime path. Fire/freezing
+    // extinguish side effects and unsupported body owners stay separate.
+    private void finishOrdinaryBodyRain(Mob m,boolean accepted){
+        if(accepted&&m.fireTicks==0&&knownCarryPeer(m)&&!m.pendingLidMove)
+            world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
     }
     private static BlockPos eyesAt(Mob m){
         var p=m.pos;

@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.Aabb;
+import calcite.game.Vec3;
 import calcite.game.FlowingFluid.Direction;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.ScheduledBlockTicks.*;
@@ -55,11 +57,16 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     private boolean blockPhase,fluidPhase;
     private final Set<BlockPos> expectedFizz=new HashSet<>();
-    private final LiveBlockPublications buttonEffects=new LiveBlockPublications(),receiverEffects=new LiveBlockPublications();
+    private final LiveBlockPublications buttonEffects=new LiveBlockPublications(),receiverEffects=new LiveBlockPublications(),plateEffects=new LiveBlockPublications();
     private final java.util.function.LongSupplier buttonSoundSeeds;
     private BlockPos expectedButton;
     private boolean buttonSound,buttonPost;
     private long managedSoundCount,buttonExpectedSeed;
+    private record PlateCheck(BlockPos pos,int before,int after){}
+    private PlateCheck expectedPlate;
+    private boolean plateWritten,platePost,plateSound,plateScheduled;
+    private String plateSoundKey;
+    private long plateSoundSeed;
     private static final class ReceiverSwing{
         final BlockPos pos;final int before;final boolean open,oldState;
         boolean sounded;
@@ -86,6 +93,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 },this::published);
         live.blocks().bindManagedHopperRows();
         live.bindManagedStoneButtonPosts(buttonEffects,lease.generator().dimension(),this::managedButtonPost);
+        live.bindManagedPlatePosts(plateEffects,lease.generator().dimension(),this::managedPlatePost);
+        live.blocks().plateEntities(this::managedPlateCount);
         live.bindManagedPoweredReceivers(receiverEffects,lease.generator().dimension(),this::managedGatePost,this::managedOldStateCandidate);
     }
     private static IOException unsupported(){return new IOException("adopted resident turn would execute unsupported due block/fluid work");}
@@ -154,7 +163,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private int oppositeState(int state){
         return live.blocks().with(state,"half","lower".equals(live.blocks().prop(state,"half"))?"upper":"lower");
     }
-    private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR||button(kind);}
+    private static boolean plate(int kind){return LivePressurePlateSupport.handles(kind);}
+    private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR||button(kind)||plate(kind);}
     private static boolean heat(int kind){return kind==FURNACE||kind==BLAST||kind==SMOKER;}
     private static boolean station(int kind){return heat(kind)||kind==BREW;}
     private static boolean hopperStoreKind(int kind){return kind==HOPPER||kind==BARREL||kind==CHEST;}
@@ -202,6 +212,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             if(kind==DAYLIGHT){
                 var row=live.world().blockEntity(pos).orElseThrow(ManagedScheduledBlocks::unsupported);
                 if(!row.children().equals(Map.of("id",new StringTag("minecraft:daylight_detector"),"x",new IntTag(pos.x()),"y",new IntTag(pos.y()),"z",new IntTag(pos.z()))))throw unsupported();
+            }
+            if(plate(kind)){
+                if(!scheduledReceivers||state(pos.offset(0,-1,0))!=STONE)throw unsupported();
+                requireButtonDispatch(pos);
             }
             if(kind==LEVER||button(kind)){
                 String face=live.blocks().prop(s,"face");var facing=live.blocks().facing(s);
@@ -402,7 +416,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 if(planned.put(new Key(true,kind,pos),new FluidPlan(current,chamber))!=null)throw unsupported();continue;
             }
             if(!scheduledKind(kind)||!ticking(pos)||live.blocks().blockKind(state(pos))!=kind)throw unsupported();
-            if(button(kind))requireButtonDispatch(pos);
+            if(button(kind)||plate(kind))requireButtonDispatch(pos);
             var board=circuits.get(pos);
             if(board==null){
                 board=circuit(pos);if(board.closure.stream().anyMatch(occupied::contains))throw unsupported();occupied.addAll(board.closure);
@@ -410,6 +424,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             }
             if(!Objects.equals(board.components.get(pos),kind)||planned.put(new Key(false,kind,pos),new BlockPlan(current,board))!=null)throw unsupported();
         }
+        if(planned.keySet().stream().anyMatch(key->!key.fluid&&plate(key.kind)))preparePlateRoster();
         batch=planned;daylightRows=daylightPlan;stationRows=stationPlan;hopperRows=hopperPlan;jukeboxRows=jukeboxPlan;campfireRows=campfirePlan;
     }
     private boolean replaceLiquid(BlockPos pos,int next){
@@ -431,7 +446,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             if(doorFollower!=null&&!doorFollower.pos.equals(pos))throw new IllegalStateException("private door pair publication interrupted");
             if(button(kind)&&(!pos.equals(expectedButton)||!"true".equals(live.blocks().prop(before,"powered"))||!"false".equals(live.blocks().prop(next,"powered"))))
                 throw new IllegalStateException("private button changed outside its actual release");
-            List<String> mutable=kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP||heat(kind)?List.of("lit"):kind==HOPPER?List.of("enabled"):kind==BREW?List.of("has_bottle_0","has_bottle_1","has_bottle_2"):kind==OBSERVER||kind==ROD||kind==COMPARATOR||button(kind)?List.of("powered"):
+            if(plate(kind)){
+                if(expectedPlate==null||plateWritten||!expectedPlate.equals(new PlateCheck(pos,before,next))||live.world().updateFlags()!=2)
+                    throw new IllegalStateException("private plate changed outside its physical scheduled count");
+                plateWritten=true;
+            }
+            List<String> mutable=plate(kind)?List.of(live.blocks().prop(before,"power")==null?"powered":"power"):kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP||heat(kind)?List.of("lit"):kind==HOPPER?List.of("enabled"):kind==BREW?List.of("has_bottle_0","has_bottle_1","has_bottle_2"):kind==OBSERVER||kind==ROD||kind==COMPARATOR||button(kind)?List.of("powered"):
                     kind==REPEATER?List.of("powered","locked"):kind==WIRE?List.of("power","north","south","west","east"):
                     receiver(kind)?List.of("open","powered"):List.of();
             int expected=before;for(String prop:mutable)expected=live.blocks().with(expected,prop,live.blocks().prop(next,prop));
@@ -476,6 +496,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             // Native checkRepeater/checkComparator, observer pulse, lamp
             // release. The actual scheduler records accepted kind/order,
             // priority and trigger; no synthesized continuation.
+            if(plate(kind)&&expectedPlate!=null&&!plateScheduled&&expectedPlate.pos.equals(tick.position())&&platePower(expectedPlate.after)>0&&
+                    priority==0&&delay==(live.blocks().prop(expectedPlate.before,"power")==null?20:10))return;
             if(kind==REPEATER&&delay>=2&&delay<=8&&(delay&1)==0&&(priority==-3||priority==-2||priority==-1)||
                     kind==COMPARATOR&&delay==2&&(priority==0||priority==-1)||kind==OBSERVER&&delay==2&&priority==0||kind==LAMP&&delay==4&&priority==0)return;
         }else if(active instanceof FluidPlan plan&&plan.basin!=null&&fluid&&tick.priority()==0&&(tick.kind()==1||tick.kind()==2)&&plan.basin.cells.contains(tick.position())&&
@@ -484,6 +506,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     void acceptSchedule(boolean fluid,Tick tick,boolean loaded,boolean duplicate){
         if(!loaded)throw new IllegalStateException("private scheduled continuation lost its actual queue owner");
+        if(!fluid&&plate(tick.kind())){
+            if(duplicate||plateScheduled)throw new IllegalStateException("managed plate continuation was not a new native queue row");
+            plateScheduled=true;
+        }
         if(!duplicate)try{lease.acceptedAdoptedSchedule(fluid,tick,owner.gameTime());}catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     // BLOCK_DEACTIVATE's full native dispatch radius is already held. The
@@ -509,6 +535,9 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         return seed;
     }
     private void managedStockSound(BlockPos pos,String id,float volume,float pitch,int except){
+        if(expectedPlate!=null&&pos.equals(expectedPlate.pos)&&id.endsWith("_pressure_plate.click_off")){
+            managedPlateSound(pos,id,volume,pitch,except);return;
+        }
         if(pos.equals(expectedButton)&&id.equals("minecraft:block.stone_button.click_off")){managedButtonSound(pos,id,volume,pitch,except);return;}
         var swing=receiverSwings.get(pos);
         if(swing==null||swing.sounded||receiverRandom==null||volume!=1f||except!=-1)throw new IllegalStateException("unexpected private powered receiver sound");
@@ -587,6 +616,87 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         }
         receiverRandom=null;receiverSounds.clear();
     }
+    private LiveItemEntities physicalPlateRoster(){
+        return owner.liveItems(lease.generator().dimension()).orElseThrow(()->new IllegalStateException("managed plate has no resident owner"));
+    }
+    private void preparePlateRoster()throws IOException{
+        var items=physicalPlateRoster();
+        for(var at:level.entityListing().keySet()){
+            if(!level.fullResident(at)||!level.available(at))throw unsupported();
+            items.activate(at);
+        }
+        // Do not equate opaque physical rows with an empty touch box.
+        items.requirePrivateManagedRoots();
+    }
+    private boolean listed(Vec3 p){return level.entitiesListed(ChunkPos.containing(p.x(),p.z()));}
+    private int managedPlateCount(Aabb box,boolean livingOnly){
+        var items=physicalPlateRoster();
+        if(!items.loadedColumns().containsAll(level.entityListing().keySet()))
+            throw new IllegalStateException("managed plate resident listing changed after preflight");
+        int count=items.plateResidentCount(box,level::entitiesListed);
+        if(!livingOnly){
+            for(var item:items.views()){
+                var p=item.position();
+                if(listed(p)&&box.intersects(new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125)))count++;
+            }
+            for(var orb:items.orbViews()){
+                var p=orb.position();
+                if(listed(p)&&box.intersects(new Aabb(p.x()-.25,p.y(),p.z()-.25,p.x()+.25,p.y()+calcite.game.ExperienceOrb.HEIGHT,p.z()+.25)))count++;
+            }
+        }
+        return count;
+    }
+    private int platePower(int s){
+        var power=live.blocks().prop(s,"power");
+        return power==null?("true".equals(live.blocks().prop(s,"powered"))?15:0):Integer.parseInt(power);
+    }
+    private void expectPlate(BlockPos pos,int before){
+        int old=platePower(before);if(old==0)return; // native stale unpressed scheduled row
+        var name=live.blocks().name(before);
+        boolean livingOnly=name.equals("minecraft:stone_pressure_plate")||name.equals("minecraft:polished_blackstone_pressure_plate");
+        var box=new Aabb(pos.x()+.0625,pos.y(),pos.z()+.0625,pos.x()+.9375,pos.y()+.25,pos.z()+.9375);
+        int count=managedPlateCount(box,livingOnly);
+        int weight=name.equals("minecraft:light_weighted_pressure_plate")?15:name.equals("minecraft:heavy_weighted_pressure_plate")?150:0;
+        int power=weight==0?(count>0?15:0):(int)Math.ceil((float)Math.min(count,weight)/weight*15F);
+        expectedPlate=new PlateCheck(pos,before,weight==0?live.blocks().with(before,"powered",Boolean.toString(power>0)):live.blocks().with(before,"power",Integer.toString(power)));
+        if(power==0){
+            String material=switch(REG.blockType(before)){
+                case 307,1038->"stone";case 309,310,311,312,313,315,316,317,318->"wooden";case 314->"cherry_wood";
+                case 319->"bamboo_wood";case 528,529->"metal";case 987,988->"nether_wood";
+                default->throw new IllegalStateException("unknown native pressure plate sound");};
+            plateSoundKey="minecraft:block."+material+"_pressure_plate.click_off";
+        }
+    }
+    private void managedPlateSound(BlockPos pos,String id,float volume,float pitch,int except){
+        if(!plateWritten||plateSound||platePost||!id.equals(plateSoundKey)||volume!=1f||pitch!=1f||except!=-1)
+            throw new IllegalStateException("unexpected private plate release sound");
+        plateSound=true;plateSoundSeed=nextManagedSoundSeed();
+        plateEffects.stockBlockSound(lease.generator().dimension(),pos,id,volume,pitch,plateSoundSeed,except);
+    }
+    private void managedPlatePost(BlockPos pos){
+        if(expectedPlate==null||!pos.equals(expectedPlate.pos)||!plateSound||platePost||
+                live.world().state(pos).orElse(-1)!=expectedPlate.after||platePower(expectedPlate.after)!=0)
+            throw new IllegalStateException("private pressure plate event before actual release");
+        platePost=true;
+    }
+    private void plateReceipt()throws IOException{
+        var packets=plateEffects.drain();
+        boolean changed=expectedPlate!=null&&expectedPlate.before!=expectedPlate.after;
+        boolean released=expectedPlate!=null&&platePower(expectedPlate.after)==0;
+        boolean scheduled=expectedPlate!=null&&!released;
+        if(changed!=plateWritten||scheduled!=plateScheduled||released!=plateSound||released!=platePost||packets.size()!=(released?1:0))throw unsupported();
+        if(expectedPlate!=null&&live.world().state(expectedPlate.pos).orElse(-1)!=expectedPlate.after)throw unsupported();
+        if(released){
+            var p=packets.getFirst();var decoded=calcite.wire.PlaySoundPackets.decode(p.body());
+            int sound=calcite.wire.ScalarItemStacks.builtin().stockSoundId(plateSoundKey);
+            var pos=expectedPlate.pos;
+            if(!p.dimension().equals(lease.generator().dimension())||p.light()||p.except()!=-1||
+                    !(decoded instanceof calcite.wire.PlaySoundPackets.At at)||!at.holder().equals(new calcite.wire.PlaySoundPackets.Registered(sound))||
+                    at.source()!=calcite.wire.PlaySoundPackets.Source.BLOCKS||!at.position().equals(calcite.wire.PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5))||
+                    at.volume()!=1f||at.pitch()!=1f||at.seed()!=plateSoundSeed)throw unsupported();
+        }
+        expectedPlate=null;plateWritten=false;plateScheduled=false;plateSound=false;platePost=false;plateSoundKey=null;
+    }
     private void managedButtonSound(BlockPos pos,String id,float volume,float pitch,int except){
         if(!pos.equals(expectedButton)||buttonSound||buttonPost||!id.equals("minecraft:block.stone_button.click_off")||volume!=1f||pitch!=1f||except!=-1)
             throw new IllegalStateException("unexpected private button sound");
@@ -620,10 +730,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             active=plan;if(!expectedFizz.isEmpty())throw new IOException("previous native fluid conversion still outstanding");lease.beginAdoptedCallback(plan.due(),plan.terrain(),owner.gameTime());
             if(plan instanceof BlockPlan block){
                 if(!Objects.equals(block.circuit.components.get(tick.position()),live.blocks().blockKind(state(tick.position()))))throw unsupported();
-                if(expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw unsupported();
+                if(expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw unsupported();
                 if(block.circuit.components.values().stream().anyMatch(ManagedScheduledBlocks::receiver))receiverRandom=WorldgenRandom.Legacy.fromState(levelRandom.snapshot());
                 if(button(tick.kind())&&"true".equals(live.blocks().prop(state(tick.position()),"powered")))expectedButton=tick.position();
-                live.block(owned);buttonReceipt();receiverReceipt();
+                if(plate(tick.kind()))expectPlate(tick.position(),state(tick.position()));
+                live.block(owned);plateReceipt();buttonReceipt();receiverReceipt();
             }else {live.fluid(owned);if(!expectedFizz.isEmpty())throw new IOException("native liquid conversion event missing");}
             lease.completedAdoptedCallback(plan.due(),owner.gameTime());batch.remove(key);
         }catch(IOException failure){throw new UncheckedIOException(failure);}
@@ -632,7 +743,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     @Override public void block(Owned owned){callback(false,owned);}
     @Override public void fluid(Owned owned){callback(true,owned);}
     void completedTurn()throws IOException{
-        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
+        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
         blockPhase=false;fluidPhase=false;
     }
     @Override public void blockEntities(Set<BlockPos.ChunkPos> columns)throws IOException{

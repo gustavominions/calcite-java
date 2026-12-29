@@ -115,6 +115,10 @@ final class NativeWorldgenPlan {
         return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
     }
 
+    boolean stockSplineTextMatches(String generated){
+        int columns=source.indexOf("kernel void columns("),at=source.indexOf("constant float cv0l[");
+        return generated.isEmpty()?at<0:at>=0&&columns>=at&&source.substring(at,columns).equals(generated);
+    }
     boolean stockCornerTextMatches(String generated){
         int at=source.indexOf("kernel void columns("),end=at<0?-1:source.indexOf("#define UPS ",at);
         return at>=0&&end>=at&&source.substring(at,end).equals(generated);

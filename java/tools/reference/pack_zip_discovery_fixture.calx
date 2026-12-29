@@ -1,0 +1,43 @@
+/// Actual native rig.packs over the pinned official server archive, ordinary world captures only.
+module pack_zip_discovery_fixture
+
+import json.tree.{parse_object}
+import pack.vanilla.{vanilla_jar}
+import rig.frame.{Outcome}
+import rig.packs.{run_packs}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zip.{Zip, Writer}
+
+fn emit(vanilla: Zip, label: String, zip: List<u8>, ops: String, blobs: List<List<u8>>) {
+    let result = run_packs(parse_object(ops)!, blobs, vanilla)
+    match result {
+        Outcome.Done { output: _, blobs: bodies } => {
+            assert(bodies.len() == 1, "one native transcript")
+            println("{label}\t{hex(zip)}\t{bodies[0].len()}\t{hex(sha256(bodies[0]))}")
+        },
+        Outcome.Failed(message) => panic(message),
+        Outcome.Unimplemented(message) => panic(message),
+    }
+}
+
+pub fn main() {
+    let vanilla = vanilla_jar(args()[0].copy())!
+    let meta = #"{"pack": {"description": "a pack", "min_format": 121, "max_format": 121}}"#.to_bytes()
+    let only = #"{"ops":[["put","datapacks/p.zip",0],["pick",{"enabled":["vanilla"],"disabled":[""],"features":["minecraft:vanilla"],"init":true,"safe":false}]]}"#
+    emit(vanilla.copy(), String("malformed"), meta, only, [meta.copy()])
+    emit(vanilla.copy(), String("empty"), [], only, [[]])
+    let spaced = #"{"ops":[["put","datapacks/bad name/pack.mcmeta",0],["pick",{"enabled":["vanilla"],"disabled":[""],"features":["minecraft:vanilla"],"init":true,"safe":false}]]}"#
+    emit(vanilla.copy(), String("folder-space"), meta, spaced, [meta.copy()])
+    let no_meta = Writer.new().finish()
+    emit(vanilla.copy(), String("valid-empty"), no_meta, only, [no_meta])
+    var good = Writer.new()
+    good.add("pack.mcmeta", #"{"pack":{"description":"zip pack","min_format":129,"max_format":129},"overlays":{"entries":[{"directory":"chosen","min_format":129,"max_format":129}]}}"#.to_bytes(), level: 0)
+    good.add("data/minecraft/dimension_type/sample.json", "zip-base".to_bytes(), level: 0)
+    good.add("data/minecraft/dimension_type/zip_only.json", "zip-only".to_bytes(), level: 0)
+    good.add("chosen/data/minecraft/dimension_type/sample.json", "zip-overlay".to_bytes(), level: 0)
+    let zip = good.finish()
+    let mixed = #"{"ops":[["put","datapacks/folder/pack.mcmeta",0],["put","datapacks/folder/data/minecraft/dimension_type/sample.json",1],["put","datapacks/folder/data/minecraft/dimension_type/folder_only.json",2],["put","datapacks/p.zip",3],["pick",{"enabled":["vanilla"],"disabled":[""],"features":["minecraft:vanilla"],"init":true,"safe":false}],["list","dimension_type",".json"]]}"#
+    emit(vanilla, String("valid-mixed"), zip, mixed, [meta, "folder-base".to_bytes(), "folder-only".to_bytes(), zip])
+}

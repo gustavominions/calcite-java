@@ -20,8 +20,10 @@ final class StockBelowWorldCushion {
     static Body headlessSupportBody(CompoundTag row,ChunkPos column,int minY){
         var body=canonical(row,column);if(body==null)return null;
         var p=body.position();var f=row.children();var motion=triple(f.get("Motion"));
-        // One stock whole-cell footprint, zero motion and no pending fire.
-        if(p.x()!=Math.floor(p.x())+.5||p.z()!=Math.floor(p.z())+.5||p.y()!=Math.floor(p.y())||p.y()<minY+1.0
+        // One stock cell footprint at a whole or half-block foot height,
+        // with zero motion and no pending fire. The held outline owner
+        // separately proves the exact dry stock surface.
+        if(p.x()!=Math.floor(p.x())+.5||p.z()!=Math.floor(p.z())+.5||(p.y()!=Math.floor(p.y())&&p.y()!=Math.floor(p.y())+.5)||p.y()<minY+1.0
                 ||motion.x()!=0||motion.y()!=0||motion.z()!=0
                 ||f.get("Fire") instanceof ShortTag fire&&fire.value()!=0)return null;
         return body;

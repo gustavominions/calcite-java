@@ -5,6 +5,9 @@ import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.NbtCodec.ByteTag;
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.FloatTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
@@ -25,8 +28,8 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
                            int features, List<String> overlays) {
     private static final String FALLBACK = "Error reading pack metadata, attempting fallback type\n";
     private static final List<String> FLAGS = List.of("bold", "italic", "underlined", "strikethrough", "obfuscated");
-    private static final Set<String> DESCRIPTION_KEYS = Set.of("text", "translate", "fallback", "with", "extra",
-            "color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
+    private static final Set<String> DESCRIPTION_KEYS = Set.of("type", "text", "translate", "keybind", "object", "atlas", "sprite", "fallback", "with", "extra",
+            "color", "shadow_color", "bold", "italic", "underlined", "strikethrough", "obfuscated", "insertion", "font");
 
     public PackMetadata { overlays = List.copyOf(overlays); }
 
@@ -283,7 +286,13 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
             throw outsideDescription();
         boolean literal = map.get("text") instanceof String;
         boolean translation = map.get("translate") instanceof String;
-        if (literal == translation) throw outsideDescription();
+        boolean keybind = map.get("keybind") instanceof String;
+        boolean sprite = map.get("sprite") instanceof String;
+        if ((literal?1:0)+(translation?1:0)+(keybind?1:0)+(sprite?1:0)!=1) throw outsideDescription();
+        String type=literal?"text":translation?"translatable":keybind?"keybind":"object";
+        if(map.get("type")!=null&&!type.equals(map.get("type")))throw outsideDescription();
+        if(map.get("object")!=null&&(!sprite||!"atlas".equals(map.get("object"))))throw outsideDescription();
+        if(map.get("atlas")!=null&&!sprite)throw outsideDescription();
         var fields = new LinkedHashMap<String, Tag>();
         for (var entry : map.entrySet()) {
             String key = (String)entry.getKey();
@@ -292,10 +301,15 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
             if (key.equals("extra") || key.equals("with")) {
                 if (!(raw instanceof List<?> list) || (key.equals("extra") && list.isEmpty())
                         || (key.equals("with") && !translation)) throw outsideDescription();
-                fields.put(key, BlockSavedText.list(list.stream().map(child -> descriptionTag(child, depth + 1)).toList()));
+                fields.put(key, BlockSavedText.list(list.stream().map(child -> key.equals("with")
+                        ? descriptionArgument(child,depth+1) : descriptionTag(child, depth + 1)).toList()));
             } else if (FLAGS.contains(key)) {
                 if (!(raw instanceof Boolean flag)) throw outsideDescription();
                 fields.put(key, new ByteTag((byte)(flag ? 1 : 0)));
+            } else if(key.equals("shadow_color")) {
+                fields.put(key,shadowColor(raw));
+            } else if(key.equals("fallback")&&sprite) {
+                fields.put(key,descriptionTag(raw,depth+1));
             } else {
                 if (!(raw instanceof String s) || (key.equals("fallback") && !translation)) throw outsideDescription();
                 fields.put(key, new StringTag(s));
@@ -304,14 +318,43 @@ public record PackMetadata(String descriptionJson, PackFormat.Compatibility comp
         return new CompoundTag(fields);
     }
 
+    /** Keep integral arguments numeric, booleans boolean, and never evaluate keybinds or atlas sprites.
+     * Non-integral arguments still refuse instead of inventing native float formatting. */
+    private static Tag descriptionArgument(Object value,int depth) {
+        if(depth>16)throw outsideDescription();
+        if(value instanceof Boolean b)return new ByteTag((byte)(b?1:0));
+        if(value instanceof NumberToken number){
+            try{
+                var decimal=new BigDecimal(number.text());
+                if(decimal.scale()<=-10000||decimal.scale()>=10000)throw outsideDescription();
+                return new LongTag(decimal.longValueExact());
+            }catch(ArithmeticException|NumberFormatException invalid){throw outsideDescription();}
+        }
+        return descriptionTag(value,depth);
+    }
+    private static Tag shadowColor(Object raw) {
+        if(raw instanceof NumberToken||raw instanceof Boolean)return new IntTag(integer(raw));
+        if(!(raw instanceof List<?> channels)||channels.size()!=4)throw outsideDescription();
+        var tags=new ArrayList<Tag>(4);
+        for(Object channel:channels){
+            if(!(channel instanceof NumberToken number))throw outsideDescription();
+            float value=Float.parseFloat(number.text());
+            if(!Float.isFinite(value)||Math.abs(value)>1_000_000)throw outsideDescription();
+            tags.add(new FloatTag(value));
+        }
+        return BlockSavedText.list(tags);
+    }
+
     private static Object component(Tag tag) {
         if (tag instanceof StringTag s) return s.value();
         if (tag instanceof ByteTag b) return b.value() != 0;
+        if (tag instanceof IntTag i) return new NumberToken(Integer.toString(i.value()));
+        if (tag instanceof LongTag l) return new NumberToken(Long.toString(l.value()));
         if (tag instanceof ListTag list)
             return list.elements().stream().map(BlockSavedText::unwrap).map(PackMetadata::component).toList();
         if (tag instanceof CompoundTag map) {
             var ordered = new LinkedHashMap<String, Object>();
-            for (String key : List.of("text", "translate", "fallback", "with", "extra", "color", "bold", "italic",
+            for (String key : List.of("text", "translate", "keybind", "atlas", "sprite", "fallback", "with", "extra", "color", "shadow_color", "bold", "italic",
                     "underlined", "strikethrough", "obfuscated", "insertion", "font")) {
                 if (map.children().containsKey(key)) ordered.put(key, component(map.children().get(key)));
             }

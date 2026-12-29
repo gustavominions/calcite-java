@@ -295,6 +295,16 @@ final class LiveSavedVibrations {
                 !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
         postSourceLess(from,"minecraft:block_deactivate");
     }
+    /** Native saved plate release after both neighbor sets and its click.
+     * No entering entity is substituted for the scheduled source (none). */
+    void scheduledPlateReleased(BlockPos from){
+        if(particle==null)return;
+        var source=world.state(from);
+        if(source.isEmpty()||!LivePressurePlateSupport.handles(source.getAsInt()))return;
+        int state=source.getAsInt();
+        if(!"false".equals(blocks.prop(state,"powered"))&&!"0".equals(blocks.prop(state,"power")))return;
+        postSourceLess(from,"minecraft:block_deactivate");
+    }
     /** Native hook power edge. Local click occurs before its own state write. */
     void tripwireHookPower(BlockPos from,boolean powered){
         if(particle==null)return;

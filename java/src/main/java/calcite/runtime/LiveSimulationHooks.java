@@ -129,6 +129,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
             return null;
         });
     }
+    void bindManagedPlatePosts(LiveBlockPublications out,String dimension,java.util.function.Consumer<BlockPos> accepted){
+        vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
+        blocks.scheduledPlateRelease(pos->{accepted.accept(pos);vibrations.scheduledPlateReleased(pos);});
+    }
     private boolean savedVibrationFeedback;
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
         savedVibrationFeedback=true;

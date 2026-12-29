@@ -107,20 +107,14 @@ final class NativeNoiseLayers {
             if(id==null)throw new IllegalArgumentException("native noise has no unique owner span");
             return id;
         }
-        int tableStart(TerrainNoise noise,double xz,double y){
-            int start=layerStart(noise),n=noise.nativeLayerCount(),found=-1;
-            for(int i=0;i+n<=tables.size();i++){
-                boolean match=true;
-                for(int k=0;k<n;k++){
-                    var t=tables.get(i+k);
-                    if(t.index!=start+k||bits(t.xz)!=bits(xz*t.layer.frequency)||bits(t.y)!=bits(y*t.layer.frequency)){
-                        match=false;break;
-                    }
-                }
-                if(match){if(found>=0)throw new IllegalArgumentException("ambiguous native table span");found=i;}
+        void checkTableSpan(TerrainNoise noise,double xz,double y,int at){
+            int start=layerStart(noise),n=noise.nativeLayerCount();
+            if(at<0||at+n>tables.size())throw new IllegalArgumentException("native table span outside layout");
+            for(int k=0;k<n;k++){
+                var t=tables.get(at+k);
+                if(t.index!=start+k||bits(t.xz)!=bits(xz*t.layer.frequency)||bits(t.y)!=bits(y*t.layer.frequency))
+                    throw new IllegalArgumentException("native first-use table span differs");
             }
-            if(found<0)throw new IllegalArgumentException("native owner noise has no table span");
-            return found;
         }
         /** Reproduce the once-Y cells/fractions and per-chunk X/Z
          * cells/fractions, in native buffer order 6,7,8,9. */

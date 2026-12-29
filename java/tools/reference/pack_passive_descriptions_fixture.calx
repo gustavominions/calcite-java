@@ -1,0 +1,66 @@
+/// In-memory pack metadata examples. No pack is loaded or discovered.
+module pack_passive_descriptions_fixture
+
+import pack.meta.{Compatibility, read_meta}
+import server.log.{Entry, Level}
+
+fn hex(text: String) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for i in 0..text.len() {
+        let b = text.byte_at(i)
+        out.push(rune(digits.byte_at(usize(b / 16))))
+        out.push(rune(digits.byte_at(usize(b % 16))))
+    }
+    return out
+}
+
+fn emit(label: String, input: String?) {
+    var logs = List<Entry>()
+    let bytes: List<u8>? = if let text = input { some(text.to_bytes()) } else { none }
+    let in_text = if let text = input { hex(text) } else { String("-") }
+    let meta = read_meta(String("file/p"), bytes, mut logs)
+    var lines = List<String>()
+    for line in logs {
+        let level = match line.level {
+            Level.Warn => "WARN",
+            Level.Info => "INFO",
+            Level.Error => "ERROR",
+        }
+        lines.push("{level}: {line.message}")
+    }
+    let diagnostic = if lines.is_empty() { String("-") } else { hex(lines.join("\u{1F}")) }
+    if let m = meta {
+        let c = match m.compatibility {
+            Compatibility.Compatible => "COMPATIBLE",
+            Compatibility.TooOld => "TOO_OLD",
+            Compatibility.TooNew => "TOO_NEW",
+            Compatibility.Unknown => "UNKNOWN",
+        }
+        let overlays = if m.overlays.is_empty() { String("-") } else { hex(m.overlays.join(",")) }
+        println("{label}\t{in_text}\t{c}\t{m.features}\t{overlays}\t{hex(m.description.to_json())}\t{diagnostic}")
+    } else {
+        println("{label}\t{in_text}\t-\t-\t-\t-\t{diagnostic}")
+    }
+}
+
+fn pack(label: String, fields: String) {
+    emit(label, some(#"{"pack":#{fields}}"#))
+}
+
+pub fn main() {
+    pack("keybind", #"{"description":{"keybind":"key.jump"},"min_format":129,"max_format":129}"#)
+    pack("typed-keybind", #"{"description":{"type":"keybind","keybind":"key.sprint","italic":false},"min_format":129,"max_format":129}"#)
+    pack("typed-text", #"{"description":{"type":"text","text":"label"},"min_format":129,"max_format":129}"#)
+    pack("shadow-int", #"{"description":{"text":"label","shadow_color":1234,"bold":true},"min_format":129,"max_format":129}"#)
+    pack("shadow-signed", #"{"description":{"text":"label","shadow_color":-16711936,"color":"blue"},"min_format":129,"max_format":129}"#)
+    pack("shadow-floats", #"{"description":{"text":"label","shadow_color":[0,0.5,1,0.25],"italic":true},"min_format":129,"max_format":129}"#)
+    pack("shadow-overflow", #"{"description":{"text":"label","shadow_color":[1.5,-0.5,0.1,1]},"min_format":129,"max_format":129}"#)
+    pack("sprite", #"{"description":{"sprite":"stone"},"min_format":129,"max_format":129}"#)
+    pack("sprite-typed", #"{"description":{"type":"object","object":"atlas","atlas":"minecraft:blocks","sprite":"stone","fallback":"fallback"},"min_format":129,"max_format":129}"#)
+    pack("sprite-custom-atlas", #"{"description":{"atlas":"fixture:atlas","sprite":"fixture:icon","fallback":{"keybind":"key.jump"},"color":"red"},"min_format":129,"max_format":129}"#)
+    pack("translated-scalars", #"{"description":{"type":"translatable","translate":"fixture.args","with":[true,false,0,127,-129,65536,9223372036854775807,1.0,1e3]},"min_format":129,"max_format":129}"#)
+    pack("translated-mixed", #"{"description":{"translate":"fixture.args","with":[1,true,{"sprite":"fixture:icon"},"word",{"keybind":"key.jump","shadow_color":33}]},"min_format":129,"max_format":129}"#)
+    pack("siblings", #"{"description":[{"keybind":"key.jump","extra":[{"sprite":"stone"}]},{"text":"after","shadow_color":-1}],"min_format":129,"max_format":129}"#)
+    pack("fallback-keeps-passive", #"{"description":{"sprite":"stone","fallback":{"keybind":"key.jump"}},"pack_format":129}"#)
+}

@@ -68,16 +68,27 @@ for the current format in declaration order, and preserves the warning
 order. If the format declaration fails but the supported description is
 readable, the pack keeps that description and reports unknown compatibility.
 
-Descriptions are restricted to literal strings, literal or translated
-objects, and lists of those components. String fallback text, component
-translation arguments, siblings, font, insertion text, color, and boolean
-presentation flags are supported in those objects. Other description
-variants are explicitly unsupported, not failed-format fallbacks. This
-module does not evaluate components, decode raw text bytes from storage,
-read filter metadata, or open or discover packs.
+The supported description family comprises literal strings, literal and
+translated objects, passive keybind labels, atlas sprites, and component
+lists. Explicit matching `type` is allowed, with native canonical output
+omitting it. Atlas identifiers and fallback components remain text metadata
+only; the default blocks atlas is omitted. Translation arguments can be
+components, booleans, or exact signed-64-bit integer-valued numbers. Color,
+boolean flags, font and insertion text preserve the existing component owner;
+shadow color supports native signed ARGB integer and four finite bounded
+float channels (`Mth.floor(channel * 255f)` and low eight bits). No component
+is evaluated. Score/selector/NBT/profile, click/hover events and non-integral
+translation number formatting remain outside the supported scope. Existing
+metadata input bounds and depth-16 description bound are unchanged.
 
-`PackMetadataTest` compares 40 rows against unchanged pinned Calcite
-`read_meta`, including descriptions, flags, overlays and full diagnostics.
+`PackMetadataTest` compares 40 original and 14 additional native rows against
+pinned Calcite `read_meta`, including canonical description JSON, flags,
+overlays and full diagnostics. Newly supported passive descriptions are used
+by the existing ordinary `ServerDataPacks.open` reader, not just a detached
+codec. An actual temporary folder and ZIP pack both load, the ZIP's compatible
+overlay wins, and a second saved-config selection disables the ZIP and
+returns the original folder bytes, with pack files unchanged. This adds no
+plugin loading, execution, trust, registry mutation, or remote input.
 In the disposable pinned source checkout, copy
 `java/tools/reference/pack_metadata_fixture.calx` to `src/`, then run:
 

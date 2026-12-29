@@ -167,6 +167,9 @@ public final class LiveItemEntities {
          * admission or an instruction to load/advance a column. */
         default boolean residentSearchKnownClosed(ChunkPos column){return false;}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
+        /** Ownerless retained stone arrow's actual bounded dry vertical corridor.
+         * A missed ray is an admitted air turn, null an unsupported cut. */
+        default calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 position,Vec3 motion,boolean release){return null;}
         default boolean embeddedArrowContact(Vec3 position){return false;}
         default boolean embeddedArrowContact(Vec3 position,Tag state){
             return LiveEmbeddedArrows.stoneState(state)&&embeddedArrowContact(position);
@@ -1025,7 +1028,7 @@ public final class LiveItemEntities {
     }
     /** Actual ordinary stock online owner: reserve every existing constructor
      * in allocation order, but only admit independently proven saved roots.
-     * The complete seeded fixture (AI, general fresh drops, airborne arrows) stays off. */
+     * The complete seeded fixture (AI, general fresh drops, arbitrary airborne arrows) stays off. */
     void bindNativeSavedConstructorReservations(StockConstructorReservations reservations){
         check();if(!columns.isEmpty()||itemBodySeeds!=null||constructorReservations!=null)
             throw new IllegalStateException("bind native constructor receipts before loading");
@@ -1332,7 +1335,7 @@ public final class LiveItemEntities {
             if(orbs.load(row,pos))continue;
             if(fireworks.load(row,pos))continue;
             if(snowballs.load(row,pos))continue;
-            if(arrows.load(row,pos,snapshot.entities().size()==1))continue;
+            if(arrows.load(row,pos,snapshot.entities().size()==1,nativeSavedRootSource()))continue;
             boolean slimeCut=false;
             if(row.children().get("id") instanceof StringTag kind&&StockSavedSlime.ID.equals(kind.value())
                     &&(snapshot.entities().size()==1||savedSlimeGroup(snapshot.entities(),pos))&&nativeSavedRootSource()){

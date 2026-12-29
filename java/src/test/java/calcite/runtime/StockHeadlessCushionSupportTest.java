@@ -136,7 +136,32 @@ public final class StockHeadlessCushionSupportTest {
         eq(disk.read(COL).entities(),List.of(replaced),"stale before-image retained");
         eq(sound.get(),0,"stale before-image consumes no sound draw");eq(ids.get(),1,"stale before-image consumes no drop birth");
     }
+    // Direct complete native Calx MovementStates.outline_boxes plus
+    // full-collision and partial-suffocation witness. The Java runtime
+    // reads this same pinned stock state/collision catalog at each due cut.
+    private static void nativeOutlineTable()throws Exception{
+        var shapes=MovementShapeCatalog.builtin();var proof=new StringBuilder();
+        int dry=0,wet=0,full=0;
+        for(int state=0;state<REG.blockStates().size();state++){
+            String key=REG.commandText(state);int i=key.indexOf('[');
+            String name=i<0?key:key.substring(0,i);
+            if(!name.endsWith("_slab")&&!name.endsWith("_stairs"))continue;
+            var outline=LiveItemPhysics.staticDryCushionOutline(shapes,REG,state);
+            if(key.contains("waterlogged=true")){eq(outline,null,"wet state refusal "+key);wet++;continue;}
+            if(outline==null)throw new AssertionError("missing dry stock outline "+key);
+            proof.append(state).append(' ').append(Double.doubleToRawLongBits(outline.minY())).append(' ')
+                    .append(Double.doubleToRawLongBits(outline.maxY())).append(' ').append(outline.full())
+                    .append(' ').append(outline.anchors(.5,0)).append(' ').append(outline.anchors(1,0)).append('\n');
+            dry++;if(outline.full())full++;
+        }
+        eq(dry,4398,"native dry slab and stair count");eq(full,106,"native whole slab count");
+        String hash=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(proof.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        eq(hash,"5698e5bed67df0b4ba4b55231c7756c9957fa930a9acac3df9f9583878be0805","actual native outline/full table");
+        System.out.println("native cushion outline union: "+dry+" exact dry stock states (two anchor heights each), "+wet+" wet states refused");
+    }
     public static void main(String[] args)throws Exception{
+        nativeOutlineTable();
         Path root=Files.createTempDirectory("stock-headless-cushion");
         try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);

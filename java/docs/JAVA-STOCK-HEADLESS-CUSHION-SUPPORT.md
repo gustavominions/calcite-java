@@ -140,3 +140,32 @@ refuses a fresh cushion birth, cold-reopens all sixteen saved item
 rows and retains the five earlier no-drop removals. No general
 fresh-item RNG, live cushion audience, rider, frame, mount, or
 complete #1753 behavior claim.
+
+## Dry ordinary slab/stair outline anchor
+
+A canonical saved stock cushion may stand at an integer or half-block
+foot height. The existing headless owner now reads the real held current
+cell, and the cell below only for integer height. For dry stock slabs
+and stairs, its native anchor is the bounding union of the empty-context
+outline, not an individual stair collider; at a half-block surface it
+overlaps the lower 1/64 strictly. The pinned collision catalog shares
+that union for every selected dry slab/stair state. Air or a dry partial
+shape in the body cell proves no fire/fluid or suffocation; a full
+body cell, wet state, dynamic/unknown outline, missing held source,
+noncanonical position, unstable edit or actual player remains refused.
+The ordinary due timer, sound/drop policy, constructor and physical
+sidecar CAS are unchanged.
+
+The pinned Calx `stock_cushion_outline_fixture.calx` runs actual
+`MovementStates.outline_boxes` and `Aabb.intersects`: 4,398 dry stock
+states, 106 whole slabs, 8,796 half/integer strict anchor results and
+native partial-state suffocation checks. The Java owner reproduces
+the whole transcript byte-for-byte and refuses all 4,398 wet states.
+The real exclusive factory fixture saves top slabs, bottom slabs and
+two stair orientations in physical Anvil, preserves sixteen cushions
+at the first due check, removes their anchors and produces sixteen
+ordered native ItemEntity births only at the next due interval.
+Exact dye, position (including fractional Y), UUID/ID, velocity, yaw,
+private RNG, saved delay/age, shared sound seeds and cold reopen
+remain covered. No fire/lava/covered-body simulation, audience,
+placement, arbitrary moving shape or generic hanging owner added.
