@@ -1,0 +1,97 @@
+module test.stock_noai_bubble_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{Living,LivingFacts}
+import world.inside.{inside_blocks,risen}
+import world.entity_data.{cow_data,mooshroom_data,pig_data,sheep_data}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Wet {
+    stone:u32
+    water:u32
+    up:u32
+    down:u32
+    mode:i32
+}
+impl CollisionBlocks for Wet{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        if x < -32 or x >=48 or z < -32 or z>=48{return none}
+        if y<64{return some(self.stone)}
+        if y>69{return some(0)}
+        if x==8 and z==8{
+            if self.mode==0{return some(self.up)}
+            if self.mode==1{return some(self.down)}
+            if self.mode==2{return some(if y%2==0{self.up}else{self.down})}
+            if self.mode==3 and y==64{return some(self.up)}
+            if self.mode==4 and y==65{return some(self.down)}
+        }
+        return some(self.water)
+    }
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    for (kind_name,width,height,eyes) in [("cow",0.9f32,1.4f32,1.3f32),("pig",0.9f32,0.9f32,0.9f32*0.85f32),("sheep",0.9f32,1.3f32,1.235f32),("mooshroom",0.9f32,1.4f32,1.3f32)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        for mode in 0..5 {for initial in [-0.28,0.66]{
+            let base=block(f,"minecraft:bubble_column")
+            let up=f.with_name(base,String("drag"),String("false"))!
+            let down=f.with_name(base,String("drag"),String("true"))!
+            let w=Wet{stone:block(f,"minecraft:stone"),water:block(f,"minecraft:water"),up:up,down:down,mode:mode}
+            let data=if kind_name=="cow" {cow_data(0,0)} else if kind_name=="pig" {pig_data(0,0)} else if kind_name=="sheep" {sheep_data()} else {mooshroom_data()}
+            var l=Living.made(lf,kind,1,2811729812990449635i64,8.5,64.3,8.5,width,height,eyes,data.copy())
+            l.set_air(17);l.body.vx=0.012;l.body.vy=initial;l.body.vz=0.006;l.body.fall=4.25;l.body.no_gravity=true
+            var sounds=List<EntitySound>()
+            var ambient_age=0
+            for tick in 1..=8{
+                if tick==5{
+                    let cold=Living.made(lf,kind,1,2811729812990449635i64,8.5,l.body.y,8.5,width,height,eyes,data.copy())
+                    l.body.random=cold.body.random;l.body.first_tick=true;ambient_age=0
+                }
+                _=l.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                if not l.body.in_water or l.body.in_lava(){panic("not immersed")}
+                if l.breathe(f,t,w,lf,false,true,sounds.len()){panic("unexpected drowning")}
+                // Mob.base_tick_end ordinary ambient draw; these pinned
+                // seeds do not select an ambient voice in either segment.
+                if l.body.random.next_int_below(1000)<ambient_age{panic("ambient selected")}
+                ambient_age+=1
+                _=l.ai_start_as(false,true)
+                l.ai_rest(lf,f,m,t,w,false,false,mut sounds)
+                l.body.finish_moves()
+                let moves=l.body.last_moves.copy()
+                let cells=inside_blocks(f,w,moves,l.body.width,l.body.height,l.body.fall)
+                var contacts=0
+                for i in cells{
+                    if i.block and (i.state==up or i.state==down){
+                        l.bubble(f,w,i.state==down,(i.x,i.y,i.z),true,sounds.len());contacts+=1
+                    }
+                }
+                if contacts==0{panic("no native bubble contact")}
+                l.check_fall_dy(lf,f,m,t,w,risen(moves),mut sounds)
+                if not l.take_game_events().is_empty() or not l.shown.is_empty() or not sounds.is_empty(){panic("surface or unrelated effects")}
+                l.body.first_tick=false
+                println("{kind_name} {mode} {bits(initial)} {tick} {bits(l.body.x)} {bits(l.body.y)} {bits(l.body.z)} {bits(l.body.vx)} {bits(l.body.vy)} {bits(l.body.vz)} {bits(l.body.fall)} {l.air()} {l.body.random.raw_seed()} {contacts}")
+            }
+        }}
+    }
+}

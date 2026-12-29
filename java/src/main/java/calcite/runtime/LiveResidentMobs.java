@@ -207,7 +207,7 @@ final class LiveResidentMobs {
         long drownSequence,drownDamageSequence;
         WorldgenRandom.Legacy breathingRandom;
         ResidentIdleAmbient breathingAmbient;ResidentIdleAmbient.Kind breathingKind;
-        boolean breathingWet,breathingTurn,breathingStriking;
+        boolean breathingWet,breathingTurn,breathingStriking,breathingBubble;
         void retireBreathing(){breathingRandom=null;breathingTurn=false;}
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
@@ -1474,8 +1474,16 @@ final class LiveResidentMobs {
                     finishOrdinaryBodyRain(m,true);
                 }
                 if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
-                if(honey==null&&inside==null&&m.breathingTurn&&m.breathingWet)
+                if(honey==null&&inside==null&&m.breathingTurn&&m.breathingWet){
+                    if(m.breathingBubble){
+                        var bubble=world.nativeNoAiBubble(m.pos,(float)m.width(),(float)m.height(),m.velocity);
+                        // The earlier complete current owner already accepted
+                        // these same held ordinary submerged cells this turn.
+                        if(bubble==null)throw new IllegalStateException("lost native submerged bubble contact");
+                        m.velocity=bubble;
+                    }
                     inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
+                }
                 if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
@@ -2044,7 +2052,7 @@ final class LiveResidentMobs {
         var fluid=world.nativeNoAiBreathingFluid(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
                 m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown,m.ground,m.fallDistance);
         if(fluid==null){m.retireBreathing();return;}
-        m.breathingTurn=true;m.breathingWet=fluid.wet();m.velocity=fluid.velocity();m.airObserved=true;
+        m.breathingTurn=true;m.breathingWet=fluid.wet();m.breathingBubble=fluid.submergedBubble();m.velocity=fluid.velocity();m.airObserved=true;
         if(fluid.waterEyes()){
             if(--m.air<=-20){
                 m.air=0;m.drownSequence++;

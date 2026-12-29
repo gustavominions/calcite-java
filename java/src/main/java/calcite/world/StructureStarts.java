@@ -63,9 +63,10 @@ final class StructureStarts {
     private final Set<String> possibleBiomes;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<ChunkPos,List<Start>> starts=new HashMap<>();
+    private final StructureChunkBits emptyStarts=new StructureChunkBits();
     private final StructureStarts pristine;
     private StructureStartIndex index;
-    private final Set<ChunkPos> referenceWindows=new HashSet<>();
+    private final StructureChunkBits referenceWindows=new StructureChunkBits();
 
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
                     NoiseTerrain.Level level,ClimateBiomeSource source) {
@@ -131,7 +132,7 @@ final class StructureStarts {
     StructureStarts retainedEmptyRetrogenWindow(ChunkPos center){
         var view=placementView();
         for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++)
-            view.starts.put(new ChunkPos(x,z),List.of());
+            view.putStarts(new ChunkPos(x,z),List.of());
         return view;
     }
 
@@ -156,7 +157,7 @@ final class StructureStarts {
                     throw new UnsupportedOperationException("structured retrogen saved starts differ from stock proof at "+pos);
                 retained.add(start);
             }
-            view.starts.put(pos,List.copyOf(retained));
+            view.putStarts(pos,List.copyOf(retained));
         }
         return view;
     }
@@ -179,7 +180,7 @@ final class StructureStarts {
             }
             for(var entry:remaining.entrySet())
                 retained.add(provedSavedStart(pos,entry.getKey(),entry.getValue(),geometry,templates,facts));
-            view.starts.put(pos,List.copyOf(retained));
+            view.putStarts(pos,List.copyOf(retained));
         }
         return view;
     }
@@ -219,11 +220,28 @@ final class StructureStarts {
     }
 
     List<Start> startsAt(int cx,int cz) {
-        return starts.computeIfAbsent(new ChunkPos(cx,cz),p->{
-            var built=pristine==null?build(p.x(),p.z()):pristine.startsAt(p.x(),p.z());
-            if(index!=null&&!built.isEmpty())index.put(p,built);
-            return built;
-        });
+        if(emptyStarts.contains(cx,cz))return List.of();
+        var p=new ChunkPos(cx,cz);
+        var found=starts.get(p);
+        if(found!=null)return found;
+        var built=pristine==null?build(cx,cz):pristine.startsAt(cx,cz);
+        putStarts(p,built);
+        return built;
+    }
+
+    /** Each bit is an exact successful empty computation or an explicit
+     * retained empty start map in this same view. It does not make an
+     * uncomputed start empty or transfer another view's authority. */
+    private void putStarts(ChunkPos pos,List<Start> rows){
+        if(rows.isEmpty()){
+            boolean wasPositive=starts.remove(pos)!=null;
+            emptyStarts.insert(pos.x(),pos.z());
+            if(wasPositive&&index!=null)index.put(pos,rows);
+        }else{
+            emptyStarts.remove(pos.x(),pos.z());
+            starts.put(pos,rows);
+            if(index!=null)index.put(pos,rows);
+        }
     }
 
     List<StructureStartIndex.Hit> referenceCandidates(int cx,int cz) {
@@ -237,10 +255,24 @@ final class StructureStarts {
             });
             starts.forEach((k,v)->{if(!v.isEmpty())index.put(k,v);});
         }
-        var center=new ChunkPos(cx,cz);
-        if(!referenceWindows.contains(center)) {
-            for(int x=cx-8;x<cx+9;x++)for(int z=cz-8;z<cz+9;z++)startsAt(x,z);
-            referenceWindows.add(center);
+        if(!referenceWindows.contains(cx,cz)) {
+            // A completed adjacent reference window has already prepared
+            // every start in the overlap. As in StartsCame's native bit
+            // coverage, never infer completion from a missing start.
+            // Only the uncovered strip needs the original x-then-z scan.
+            if(referenceWindows.contains(cx-1,cz)){
+                for(int z=cz-8;z<=cz+8;z++)startsAt(cx+8,z);
+            }else if(referenceWindows.contains(cx+1,cz)){
+                for(int z=cz-8;z<=cz+8;z++)startsAt(cx-8,z);
+            }else if(referenceWindows.contains(cx,cz-1)){
+                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz+8);
+            }else if(referenceWindows.contains(cx,cz+1)){
+                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz-8);
+            }else{
+                for(int x=cx-8;x<=cx+8;x++)for(int z=cz-8;z<=cz+8;z++)startsAt(x,z);
+            }
+            // A failed build leaves this center incomplete, as before.
+            referenceWindows.insert(cx,cz);
         }
         return index.intersecting(cx,cz);
     }
@@ -255,8 +287,7 @@ final class StructureStarts {
             pieces.set(index,replacement);
             current.set(i,new Start(active.id(),active.cx(),active.cz(),active.references(),List.copyOf(pieces)));
             var updated=List.copyOf(current);
-            starts.put(pos,updated);
-            if(this.index!=null)this.index.put(pos,updated);
+            putStarts(pos,updated);
             return;
         }
         throw new IllegalStateException("missing structure start");

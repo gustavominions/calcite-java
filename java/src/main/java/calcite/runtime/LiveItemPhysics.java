@@ -116,21 +116,45 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
         var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
-        var reads=new OrdinaryStockFluidReads(delegate,plan);
+        var reads=new OrdinaryStockFluidReads(delegate,plan,false,living);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
         if(!reads.valid||fluid.lavaDepth()>0)return null;
+        boolean waterAir=fluid.waterEyes(),submergedBubble=false;
         if(living){
-            if(fluid.waterEyes()&&!mayDrown||!Double.isFinite(fall)||fall<0||grounded&&fluid.waterDepth()<=0&&fall>0)return null;
+            // Living.breathe reads the actual eye block even when eyes
+            // are in water: a bubble column replenishes ordinary air.
+            if(waterAir){
+                int eye=level.block(new BlockPos(floor(at.x()),floor(at.y()+(double)eyes),floor(at.z()))).orElse(-1);
+                if(eye<0)return null;
+                if(stockBubble(eye))waterAir=false;
+            }
+            if(waterAir&&!mayDrown||!Double.isFinite(fall)||fall<0||grounded&&fluid.waterDepth()<=0&&fall>0)return null;
             var shell=LiveItemEntities.dryCarryShell(body);
             if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
                     ||shell.minY()<minY||shell.maxY()>=maxY)return null;
             int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
             try(var terrain=new HeldCollisionReads(level)){
+                boolean possibleBubble=false;
                 for(int y=floor(shell.minY());y<=floor(shell.maxY());y++){
                     int uniform=terrain.uniformPlane(x0,z0,x1,z1,y);
-                    if(uniform>=0){if(!shallowWaterCell(uniform,y,at.y()))return null;}
-                    else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
-                        if(!shallowWaterCell(terrain.state(new BlockPos(x,y,z)).orElse(-1),y,at.y()))return null;
+                    if(uniform>=0){
+                        if(!shallowWaterCell(uniform,y,at.y())){
+                            if(!stockBubble(uniform))return null;
+                            possibleBubble=true;
+                        }
+                    }else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++){
+                        int id=terrain.state(new BlockPos(x,y,z)).orElse(-1);
+                        if(!shallowWaterCell(id,y,at.y())){
+                            if(!stockBubble(id))return null;
+                            possibleBubble=true;
+                        }
+                    }
+                }
+                if(possibleBubble){
+                    var bubbles=submergedBubbleContacts(terrain,body);
+                    if(bubbles==null)return null; // Surface bubble particles and level draws remain unowned.
+                    submergedBubble=!bubbles.isEmpty();
+                    if(submergedBubble&&(grounded||!level.blocksTicking(ChunkPos.containing(at.x(),at.z()))))return null;
                 }
                 if(grounded){
                     // Saved OnGround is not support authority. NoAI still
@@ -172,7 +196,45 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Body.update_fluids_pushed sums its actual water impulse after
         // the splash; the projectile owner applies it in its source tick order.
         var pushed=wet?fluid.waterCurrent().push(.014,false,velocity):velocity;
-        return new LiveItemEntities.NativeProjectileFluid(wet,fluid.waterEyes(),pushed);
+        return new LiveItemEntities.NativeProjectileFluid(wet,waterAir,pushed,submergedBubble);
+    }
+    private boolean stockBubble(int state){
+        return state>0&&state<shapes.stateCount()&&registry.blockType(state)==BUBBLE_TYPE&&shapes.byState(state).boxes().isEmpty();
+    }
+    /** Native stationary intersected enumerates the deflated full-cell
+     * inside boxes in z/y/x order. Bubble columns use their whole inside
+     * cell; never infer a push from the eye or center fluid alone. */
+    private List<BlockPos> submergedBubbleContacts(HeldCollisionReads terrain,Aabb body){
+        var box=body.deflate((double)1.0e-5F);var contacts=new ArrayList<BlockPos>();
+        for(int z=floor(box.minZ());z<=floor(box.maxZ());z++)for(int y=floor(box.minY());y<=floor(box.maxY());y++)
+            for(int x=floor(box.minX());x<=floor(box.maxX());x++){
+                var at=new BlockPos(x,y,z);int state=terrain.state(at).orElse(-1);
+                if(state<0)return null;
+                if(!stockBubble(state))continue;
+                int above=terrain.state(at.offset(0,1,0)).orElse(-1);
+                if(above!=SOURCE_WATER&&!stockBubble(above))return null;
+                contacts.add(at);
+            }
+        return contacts;
+    }
+    @Override public Vec3 nativeNoAiBubble(Vec3 feet,float width,float height,Vec3 velocity){
+        if(!headlessFrameAudienceFree()||!level.blocksTicking(ChunkPos.containing(feet.x(),feet.z())))return null;
+        var half=width/2F;var body=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
+        var plan=residentReadPlan();double y=velocity.y();
+        try(var terrain=new HeldCollisionReads(level)){
+            var contacts=submergedBubbleContacts(terrain,body);
+            if(contacts==null||contacts.isEmpty())return null;
+            for(var at:contacts){
+                int state=terrain.state(at).orElse(-1);
+                if(!stockBubble(state))return null;
+                // Body.bubble_column's ordinary simulated living result:
+                // upward .06 capped .7, downward -.03 capped -.3.
+                y=BodyKinematics.bubble(y,registry.commandText(state).contains("drag=true"),false,false,false).verticalVelocity();
+                plan.load(at);plan.load(at.offset(0,1,0));
+            }
+        }
+        plan.load(StockLanding.onBlock(level,feet,null));
+        return level.acceptResidentReads(plan)?new Vec3(velocity.x(),y,velocity.z()):null;
     }
     /** Fireball.go runs the ordinary inside/rain suffix before baseTick.
      * This one-column dry-air proof retires the separate source receipt
@@ -207,14 +269,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
     private final class OrdinaryStockFluidReads implements calcite.game.FluidCurrents.Blocks{
         final LiveFluidCurrents delegate;final NativeResidentChunkReads.Plan plan;boolean valid=true;
-        final boolean allowFlowingWater;
-        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this(delegate,plan,false);}
-        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing){this.delegate=delegate;this.plan=plan;allowFlowingWater=flowing;}
+        final boolean allowFlowingWater,allowBubbles;
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this(delegate,plan,false,false);}
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing){this(delegate,plan,flowing,false);}
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing,boolean bubbles){
+            this.delegate=delegate;this.plan=plan;allowFlowingWater=flowing;allowBubbles=bubbles;
+        }
         public int state(BlockPos pos){
             var state=level.block(pos);
             if(state.isEmpty()){valid=false;return 0;}
             int value=state.getAsInt();
-            if(value!=0&&value!=SOURCE_WATER&&!(allowFlowingWater&&registry.blockType(value)==WATER_TYPE)&&!inertEscapeCube(value))valid=false;
+            if(value!=0&&value!=SOURCE_WATER&&!(allowFlowingWater&&registry.blockType(value)==WATER_TYPE)&&!(allowBubbles&&stockBubble(value))&&!inertEscapeCube(value))valid=false;
             plan.load(pos);return value;
         }
         public boolean loaded(int x,int z,int y){

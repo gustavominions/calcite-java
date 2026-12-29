@@ -144,7 +144,9 @@ public final class LiveItemEntities {
         ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
-    public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
+    public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity,boolean submergedBubble){
+        public NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){this(wet,waterEyes,velocity,false);}
+    }
     public record NativeItemWater(Vec3 requested,Vec3 after){}
     public record NativeItemHoney(Move move,Vec3 velocity,double fall){}
     public record NativeItemCactus(Move move,int damage){}
@@ -309,6 +311,7 @@ public final class LiveItemEntities {
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
+        default Vec3 nativeNoAiBubble(Vec3 feet,float width,float height,Vec3 velocity){return null;}
         default NativeProjectileFluid nativeNoAiBreathingFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
                 boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){return null;}
         /** Immobile/dead body: source-water current before native snap; no
