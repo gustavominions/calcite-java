@@ -572,6 +572,50 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!silent)honeySound.accept(feet);
         return true;
     }
+    /** Native blocks_act_last replays the actual vertical movement path
+     * even where the item did not move this turn. Read only already-held
+     * terrain and keep the same ordinary neutral landing owner. */
+    @Override public boolean nativeItemRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){
+        if(!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()||support==null
+                ||from.x()!=to.x()||from.z()!=to.z()||!(from.y()>to.y())||asked.x()!=0||asked.z()!=0||asked.y()>=0
+                ||to.y()-from.y()<asked.y()||!ChunkPos.containing(from.x(),from.z()).equals(ChunkPos.containing(to.x(),to.z())))return false;
+        var cover=simpleDryCover(from,.25,.25,asked);if(cover==null)return false;
+        var actual=box(from).sweep(0,to.y()-from.y(),0).deflate(ShapeCollision.EPSILON);
+        try(var reads=new HeldCollisionReads(level)){
+            int state=reads.state(support).orElse(-1);
+            double top=restFloorHeight(state);
+            if(!(top>0)||to.y()!=support.y()+top)return false;
+            var now=BodyKinematics.support(area->blocks(area,false,reads),box(to),to,0,0,false).orElse(null);
+            if(!support.equals(now))return false;
+            for(int y=cover.y0;y<=cover.y1;y++){
+                // The common ordinary flat floor/air proof is one
+                // exact uniform plane, not a scan of every block.
+                int plane=reads.uniformPlane(cover.x0,cover.z0,cover.x1,cover.z1,y);
+                if(plane>=0){
+                    double h=restFloorHeight(plane);
+                    if(Double.isNaN(h)||h>0&&y+h>actual.minY()&&y<actual.maxY())return false;
+                    continue;
+                }
+                for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                    double h=restFloorHeight(reads.state(new BlockPos(x,y,z)).orElse(-1));
+                    if(Double.isNaN(h)||h>0&&actual.minX()<x+1&&actual.maxX()>x&&actual.minY()<y+h
+                            &&actual.maxY()>y&&actual.minZ()<z+1&&actual.maxZ()>z)return false;
+                }
+            }
+        }
+        return true;
+    }
+    private static final Aabb REST_FARMLAND_SHAPE=new Aabb(0,0,0,1,.9375,1);
+    private double restFloorHeight(int state){
+        if(state==0)return 0;
+        if(state<0||state>=shapes.stateCount()||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return Double.NaN;
+        var boxes=shapes.byState(state).boxes();
+        if(boxes.size()!=1)return Double.NaN;
+        if(inertEscapeCube(state)&&boxes.getFirst().equals(NEUTRAL_FULL))return 1;
+        if(registry.blockType(state)==FARMLAND&&boxes.getFirst().equals(REST_FARMLAND_SHAPE))return .9375;
+        return Double.NaN;
+    }
     @Override public boolean nativeSnowballGroundImpact(Vec3 feet,Vec3 wanted,calcite.game.BlockRaycast.Hit hit){
         if(!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()||wanted.x()!=0||wanted.z()!=0||wanted.y()>=0
                 ||hit==null||hit.missed()||hit.border()||hit.face()!=Direction.UP)return false;

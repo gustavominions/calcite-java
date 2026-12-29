@@ -26,7 +26,7 @@ final class LiveBlazeFireballs {
     private record GoneSource(ResponsibleSource source,long at,Vec3 impactAt,boolean entityContact) {}
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
-    private static final class Ball {
+    static final class Ball {
         int age,portalCooldown,unhurt;
         final int id;
         final UUID uuid,owner;
@@ -40,7 +40,7 @@ final class LiveBlazeFireballs {
         boolean nativeRainCandidate,fireShown=true;
         boolean nativePushCandidate,pushObserved,ground,pendingLidMove;
         double fallDistance,pendingLidDy;
-        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         double pistonDy;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
@@ -86,7 +86,7 @@ final class LiveBlazeFireballs {
     private long localPushAdmission;
     private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
     void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=Objects.requireNonNull(source);}
-    private void admit(Ball b){b.pushAdmission=pushAdmission.getAsLong();balls.put(b.uuid,b);}
+    private void admit(Ball b){b.pushAdmission=pushAdmission.getAsLong();b.tickOrder=b.pushAdmission;balls.put(b.uuid,b);}
     private void relocate(Ball b,Vec3 at){
         if(!b.column().equals(ChunkPos.containing(at.x(),at.z()))||ResidentTurns.section(b.pos.y())!=ResidentTurns.section(at.y()))
             b.pushAdmission=pushAdmission.getAsLong();
@@ -222,14 +222,28 @@ final class LiveBlazeFireballs {
             while(shots.size()>4096)shots.removeFirst();
         }
     }
-    void tick(Set<ChunkPos> ticking,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,
-              LiveItemEntities owner,long gameTime)throws IOException{
-        finishPendingPhysicalLand();
-        for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
-            var from=ball.column();if(!ticking.contains(from))continue;
+    Collection<Ball> residents(){return balls.values();}
+    boolean mixedOrderKnown(){
+        if(pendingPhysicalLand!=null)return false;
+        for(var b:balls.values())if(!b.nativePushCandidate||!b.ground||!b.shot||!b.leftOwner||b.owner!=null||!zero(b.velocity))return false;
+        return true;
+    }
+    List<Ball> captureTurns(List<ChunkPos> relisted){
+        return turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()));
+    }
+    final class BodyTurn{
+        final Set<ChunkPos> ticking;
+        final LiveExperienceOrbs.Activate activate;
+        final LiveItemEntities owner;
+        final long gameTime;
+        BodyTurn(Set<ChunkPos> ticking,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime){
+            this.ticking=ticking;this.activate=activate;this.owner=owner;this.gameTime=gameTime;
+        }
+        void tick(Ball ball)throws IOException{
+            var from=ball.column();if(!ticking.contains(from))return;
             // CAL-1521: small fireballs discard before the ray, movement,
             // Projectile.tick, burn or impact. No physical hit is attributed.
-            if(world.smallFireballTooHigh(ball.pos)){finishImpact(ball,from,gameTime,null,false);continue;}
+            if(world.smallFireballTooHigh(ball.pos)){finishImpact(ball,from,gameTime,null,false);return;}
             var before=ball.pos;var old=ball.velocity;
             var unit=unit(old);
             double inertia=ball.inWater?.8F:.95F;
@@ -248,7 +262,7 @@ final class LiveBlazeFireballs {
             // lid movement (or its positive cold fall row) belongs here.
             boolean groundReceipt=ball.nativePushCandidate&&ball.ground&&zero(velocity)&&hit==null&&!solid
                     &&owner.simpleCarryResidents(box(ball.pos),velocity)&&world.nativeSmallFireballGrounded(ball.pos,null);
-            if(ball.pendingLidMove&&!groundReceipt){ball.age--;continue;}
+            if(ball.pendingLidMove&&!groundReceipt){ball.age--;return;}
             if(hit!=null||solid){
                 // Actual accepted native impact pose precedes Projectile.tick
                 // and the later damage/ignite effect in this owner.
@@ -270,28 +284,28 @@ final class LiveBlazeFireballs {
                     var ordered=world.prepareDamagingFireballLand(hit,start,damageWitness.position(),ball.uuid,ball.owner,damageWitness.uuid(),gameTime);
                     if(ordered!=null){
                         pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,ordered);
-                        finishPendingPhysicalLand();continue;
+                        finishPendingPhysicalLand();return;
                     }
                 }
                 if(bodyWitness!=null&&bodyWitness.equals(owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,true))){
                     var post=world.prepareEntityProjectileLand(hit,start,ball.uuid,ball.owner,gameTime);
                     if(post!=null){
                         pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,hit.point(),true,new LiveItemEntities.OrderedProjectileLand(post,null));
-                        finishPendingPhysicalLand();continue;
+                        finishPendingPhysicalLand();return;
                     }
                 }
                 if(hit==null&&alreadyShot){
                     var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
                     if(post!=null){
                         var at=block.block();pendingPhysicalLand=new PendingPhysicalLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),false,new LiveItemEntities.OrderedProjectileLand(post,null));
-                        finishPendingPhysicalLand();continue;
+                        finishPendingPhysicalLand();return;
                     }
                 }
-                finishImpact(ball,from,gameTime,null,false);continue;
+                finishImpact(ball,from,gameTime,null,false);return;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)||end.y()<world.minY()-64){
-                dirty.add(from);if(end.y()<world.minY()-64)destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
+                dirty.add(from);if(end.y()<world.minY()-64)destroyed.accept(ball.uuid);balls.remove(ball.uuid);return;
             }
             if(!from.equals(to))activate.at(to);
             ball.tickTimers();
@@ -330,6 +344,15 @@ final class LiveBlazeFireballs {
             dirty.add(from);dirty.add(to);
             world.finishNativeHitGround();
         }
+    }
+    BodyTurn prepareBodyTurn(Set<ChunkPos> active,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
+        finishPendingPhysicalLand();
+        return new BodyTurn(active,activate,owner,gameTime);
+    }
+    void tick(Set<ChunkPos> ticking,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,
+              LiveItemEntities owner,long gameTime)throws IOException{
+        var turn=prepareBodyTurn(ticking,activate,owner,gameTime);
+        for(var b:captureTurns(relisted))turn.tick(b);
     }
     private void firstShot(Ball ball){
         if(ball.shot)return;

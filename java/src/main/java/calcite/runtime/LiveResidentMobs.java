@@ -734,6 +734,7 @@ final class LiveResidentMobs {
     java.util.OptionalLong selectorFireballs(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){return fireballs.selectorCount(accessible,tests,area);}
     int count(){return mobs.size();}
     int fireballCount(){return fireballs.count();}
+    LiveBlazeFireballs fireballTurnOwner(){return fireballs;}
     List<LiveBlazeFireballs.PushCandidate> nativeFireballPushCandidates(Aabb area){return fireballs.nativePushCandidates(area);}
     boolean pushNativeFireballLid(LiveItemEntities owner,BlockPos source,int id,Vec3 wanted){return fireballs.pushNativeLid(owner,source,id,wanted);}
     boolean pushNativeFireballPiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape moving,List<Aabb> faces,int id,int axis,int sign,long now){
@@ -1333,6 +1334,10 @@ final class LiveResidentMobs {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner,long gameTime)throws IOException{
+        tick(active,relisted,listed,activate,difficulty,owner,gameTime,true);
+    }
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
+              LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner,long gameTime,boolean includeFireballs)throws IOException{
         var ticking=Set.copyOf(active);
         ArrayList<Mob> visibilityChanged=null;
         int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
@@ -1822,7 +1827,7 @@ final class LiveResidentMobs {
             finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
         }
-        fireballs.tick(ticking,relisted,activate,owner,gameTime);
+        if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
@@ -3840,10 +3845,11 @@ final class LiveResidentMobs {
         return mobs.values().stream().filter(m->m.type.visible(m.pos,viewer,viewChunks)
                 &&sent.test(m.column())&&world.available(m.column())).map(Mob::view).toList();
     }
-    List<CompoundTag> save(ChunkPos pos){
+    List<CompoundTag> save(ChunkPos pos){return save(pos,true);}
+    List<CompoundTag> save(ChunkPos pos,boolean includeFireballs){
         var rows=new ArrayList<CompoundTag>();
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
-        rows.addAll(fireballs.save(pos));return rows;
+        if(includeFireballs)rows.addAll(fireballs.save(pos));return rows;
     }
     private void add(Mob m){m.pushAdmission=pushAdmission.getAsLong();mobs.put(m.uuid,m);byId.put(m.id,m);enterKin(m,kinKey(m.pos));}
     private void remove(Mob m){leaveKin(m,kinKey(m.pos));mobs.remove(m.uuid,m);byId.remove(m.id,m);}

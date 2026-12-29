@@ -14,15 +14,7 @@ final class StockCompostProvider {
         if(!(ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.COMPOSTABLE)
                 instanceof StockItemWorldData.Fuel fuel)||fuel.kind()!=StockItemWorldData.FuelKind.COMPOST
                 ||!(fuel.amount() instanceof StringTag name))return OptionalInt.empty();
-        int weight=switch(name.value()){
-            case "minecraft:compostable/always_add_one" -> 100;
-            case "minecraft:compostable/low" -> 30;
-            case "minecraft:compostable/low_medium" -> 50;
-            case "minecraft:compostable/medium" -> 65;
-            case "minecraft:compostable/medium_high" -> 85;
-            default -> -1;
-        };
-        return weight<0?OptionalInt.empty():OptionalInt.of(weight);
+        return StockContextProviders.compostWeight(name.value());
     }
     static boolean rises(int threshold,int fill,RandomGenerator random){
         // Native number_dispatcher succeeds at the empty block. Otherwise

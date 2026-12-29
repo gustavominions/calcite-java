@@ -63,35 +63,18 @@ public final class StockStationMenu {
         float speed=fuel.speed() instanceof NbtCodec.FloatTag n?n.value():1;
         return new Fuel(amount,speed);
     };
-    /** Stock context providers evaluate fast-cooking blocks at twice the normal rate. */
+    /** Only the original stock fuel references, evaluated from the
+     * verified native context provider table. Literal amounts are constants,
+     * not quotients; only authored cooking-time providers have a divisor. */
     public static FuelResolver stockFuel(Kind kind) {
         boolean fast=kind==Kind.BLAST_FURNACE||kind==Kind.SMOKER;
         return fuel -> {
             int amount;
             if(fuel.amount() instanceof NbtCodec.IntTag n)amount=n.value();
-            else if(fuel.amount() instanceof NbtCodec.StringTag s) amount=switch(s.value()) {
-                case "minecraft:brewing/uses_default" -> 20;
-                case "minecraft:cooking/time_bamboo","minecraft:cooking/time_dry_plants",
-                     "minecraft:cooking/time_wood_items_extra_small","minecraft:cooking/time_wool" -> 100;
-                case "minecraft:cooking/time_blaze_rod" -> 2400;
-                case "minecraft:cooking/time_boats" -> 1200;
-                case "minecraft:cooking/time_coal" -> 1600;
-                case "minecraft:cooking/time_coal_block" -> 16000;
-                case "minecraft:cooking/time_dried_kelp_block" -> 4001;
-                case "minecraft:cooking/time_hanging_signs" -> 800;
-                case "minecraft:cooking/time_lava_bucket" -> 20000;
-                case "minecraft:cooking/time_roots","minecraft:cooking/time_wood_blocks",
-                     "minecraft:cooking/time_wood_items_small" -> 300;
-                case "minecraft:cooking/time_wood_items_large" -> 200;
-                case "minecraft:cooking/time_wood_slabs" -> 150;
-                case "minecraft:cooking/time_wool_carpets" -> 67;
-                case "minecraft:cooking/time_wool_slabs" -> 50;
-                default -> throw new IllegalStateException("unknown stock fuel provider "+s.value());
-            };
+            else if(fuel.amount() instanceof NbtCodec.StringTag s)amount=StockContextProviders.fuelAmount(s.value(),fast);
             else throw new IllegalStateException("unknown stock fuel amount");
-            if(fuel.kind()==StockItemWorldData.FuelKind.COOKING&&fast)amount/=2;
             float speed=fuel.speed() instanceof NbtCodec.FloatTag f?f.value():
-                    fuel.kind()==StockItemWorldData.FuelKind.COOKING&&fast?2:1;
+                    fuel.speed() instanceof NbtCodec.StringTag s?StockContextProviders.fuelSpeed(s.value(),fast):1f;
             return new Fuel(amount,speed);
         };
     }

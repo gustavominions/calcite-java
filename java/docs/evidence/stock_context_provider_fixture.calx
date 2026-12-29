@@ -1,0 +1,124 @@
+/// Native pinned context number registries and their existing stock block contexts.
+module stock_context_provider_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import world.loot.{Loot,block_int,state_holds}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import registry.registry.{Registry}
+import server.log.{Entry}
+import protocol.wire.{Writer}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zlib.{crc32}
+
+// This scalar proof follows only the existing stock native int_unsafe
+// quotient/conditional and float conditional branches. It does not build
+// an arbitrary provider evaluator or instantiate a server.
+fn number(reg: Registry, value: Tag, fast: bool, floating: bool) -> String {
+    match value {
+        Tag.Str(id) => return number(reg,reg.server_tag(usize.wrap(reg.id_named(id)!))!,fast,floating),
+        Tag.Compound(m) => {
+            let Tag.Str(kind)=m["type"] else panic("missing stock provider type")
+            if kind=="minecraft:conditional" {
+                assert(m["condition"]==Tag.Str(String("minecraft:block/fast_cooking")))
+                return number(reg,m[if fast {"on_true"} else {"on_false"}],fast,floating)
+            }
+            assert(kind=="minecraft:div" and not floating)
+            let left=i32.parse(number(reg,m["left"],fast,false))!
+            let right=i32.parse(number(reg,m["right"],fast,false))!
+            return "{left/right}"
+        },
+        other => {
+            if floating {return "{other.number_float()!.to_bits()}"}
+            return "{other.number_int()!}"
+        },
+    }
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    let pred=regs.reloadable[regs.find_reloadable(String("predicate"))!].copy()
+    let pred_i=usize.wrap(pred.id_named(String("minecraft:block/fast_cooking"))!)
+    let Tag.Compound(condition)=pred.server_tag(pred_i)! else panic("missing stock predicate")
+    println("P\t{pred.contents[pred_i].len()}\t{hex(sha256(pred.contents[pred_i]))}")
+    let normal=facts.codec.decode(Tag.Str(String("minecraft:furnace")))!
+    let fast=facts.codec.decode(Tag.Str(String("minecraft:blast_furnace")))!
+    let smoker=facts.codec.decode(Tag.Str(String("minecraft:smoker")))!
+    let brewing=facts.codec.decode(Tag.Str(String("minecraft:brewing_stand")))!
+    var compost=Writer.new()
+    for name in ["context_float_provider","context_int_provider"] {
+        let reg=regs.reloadable[regs.find_reloadable(String(name))!].copy()
+        let floating=name=="context_float_provider"
+        var w=Writer.new()
+        w.raw_string(reg.name.namespace)
+        w.raw_string(reg.name.path)
+        w.bool(reg.synced)
+        w.count(reg.entries.len())
+        for i in 0..reg.entries.len(){
+            w.raw_string(reg.entries[i].namespace)
+            w.raw_string(reg.entries[i].path)
+            w.varint(if let p=reg.packs[i] { i32.wrap(p) } else {-1})
+        }
+        w.count(reg.tags.len())
+        assert(reg.tags.is_empty())
+        w.count(reg.contents.len())
+        for i in 0..reg.contents.len(){
+            let id=reg.entries[i].to_string()
+            w.byte_array(reg.contents[i])
+            // Values in furnace/blast/smoker/brewing contexts and native cooked bytes.
+            let mut_token=Tag.Str(id.copy())
+            if id.starts_with("minecraft:compostable/") {
+                for fill in 0..7 {
+                    var props=JavaHashMap<String,Tag>()
+                    props.insert(String("level"),Tag.Str("{fill}"))
+                    var state_tag=JavaHashMap<String,Tag>()
+                    state_tag.insert(String("id"),Tag.Str(String("minecraft:composter")))
+                    state_tag.insert(String("properties"),Tag.Compound(props))
+                    let state=facts.codec.decode(Tag.Compound(state_tag))!
+                    for seed in 0..32 {
+                        var random=LegacyRandom.new(i64(seed))
+                        let got=block_int(loot,facts,mut random,state,mut_token)!
+                        compost.i32(got)
+                        compost.i64(random.next_long())
+                    }
+                }
+                let actual=reg.server_tag(i)!
+                let weight=match actual {
+                    Tag.Compound(m) => {
+                        let Tag.Compound(default)=m["default"] else panic("missing stock compost distribution")
+                        let Tag.List(distribution)=default["distribution"] else panic("missing stock compost weights")
+                        let Tag.Compound(first)=distribution[0].copy() else panic("missing stock compost first weight")
+                        first["weight"].number_int()!
+                    },
+                    other => {
+                        assert(other.number_int()==some(1))
+                        100
+                    },
+                }
+                println("R\t{name}\t{id}\t{reg.contents[i].len()}\t{hex(sha256(reg.contents[i]))}\tcompost:{weight}")
+            } else {
+                var encoded=List<String>()
+                for state in [normal,fast,smoker,brewing] {
+                    let is_fast=state_holds(facts,condition["blocks"],Tag.End,state)
+                    encoded.push(number(reg,mut_token,is_fast,floating))
+
+                }
+                println("R\t{name}\t{id}\t{reg.contents[i].len()}\t{hex(sha256(reg.contents[i]))}\t{encoded.join(",")}")
+            }
+        }
+        w.count(reg.full.len())
+        assert(reg.full.is_empty())
+        let bytes=w.into_bytes()
+        println("S\t{name}\t{reg.entries.len()}\t{bytes.len()}\t{hex(sha256(bytes))}\t{crc32(bytes)}")
+    }
+    let data=compost.into_bytes()
+    println("C\t{data.len()}\t{hex(sha256(data))}")
+}

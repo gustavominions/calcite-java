@@ -320,6 +320,9 @@ public final class LiveItemEntities {
         /** Newly loaded ordinary orb's own full-source-lava sweep. A cold
          * holder may read its local FULL shell before a future tick promotes it. */
         default NativeItemWater nativeItemWater(Vec3 feet,Vec3 velocity,boolean noGravity,boolean admission){return null;}
+        /** Revalidate a prior ordinary vertical self-move before native
+         * ItemEntity.applyEffectsFromBlocksForLastMovements replays it. */
+        default boolean nativeItemRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){return false;}
         default NativeProjectileFluid nativeOrbWater(Vec3 feet,Vec3 velocity,boolean admission){return null;}
         default boolean nativeOrbLavaShell(Vec3 feet,boolean admission){return false;}
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
@@ -444,6 +447,10 @@ public final class LiveItemEntities {
         private ExplorerOriginReceipt(StockLockedMapDelivery.ExplorerTarget target){this.target=target;}
         StockLockedMapDelivery.ExplorerTarget target(){return target;}
     }
+    /** Body.last_moves is transient, not a saved fall distance. This
+     * bounded dry single-axis recording belongs only to an actual self
+     * move, never to a guessed ground state or an immediate piston. */
+    private record ItemLastDryFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){}
     private static final class Item {
         final int entity;
         final UUID uuid;
@@ -468,6 +475,7 @@ public final class LiveItemEntities {
         boolean pendingLidMove;
         BlockPos nativeReadSupport;
         Vec3 nativeReadFrom,nativeReadTo;
+        ItemLastDryFall lastDryFall;
         void retireSavedEscape(){if(savedEscapeSeed){bodyRandom=null;savedEscapeSeed=false;}}
         ExplorerOriginReceipt explorerOrigin;
         boolean ground;
@@ -1020,6 +1028,7 @@ public final class LiveItemEntities {
                 &&ResidentTurns.section(a.y())==ResidentTurns.section(b.y());
     }
     private void relocatePushItem(Item item,Vec3 to){
+        if(!item.position.equals(to))item.lastDryFall=null;
         if(!sameNativeSection(item.position,to))item.pushAdmission=nextPushAdmission();
         item.position=to;
     }
@@ -3674,20 +3683,22 @@ public final class LiveItemEntities {
      * native Entities.tick_list is shared. The section index orders only a
      * relisting, not each ordinary turn; use the already shared section
      * arrival ordinal rather than sorting by entity type or global ID. */
-    private record LooseTurn(Item item,LiveExperienceOrbs.Resident orb,LiveFireworks.Rocket rocket,LiveSnowballs.Ball snowball){
-        LooseTurn(Item item,LiveExperienceOrbs.Resident orb){this(item,orb,null,null);}
-        LooseTurn(LiveFireworks.Rocket rocket){this(null,null,rocket,null);}
-        LooseTurn(LiveSnowballs.Ball snowball){this(null,null,null,snowball);}
-        long order(){return item!=null?item.tickOrder:orb!=null?orb.tickOrder:rocket!=null?rocket.tickOrder:snowball.tickOrder;}
-        long arrival(){return item!=null?item.pushAdmission:orb!=null?orb.pushAdmission:rocket!=null?rocket.pushAdmission:snowball.pushAdmission;}
-        int section(){return ResidentTurns.section(item!=null?item.position.y():orb!=null?orb.orb.position().y():rocket!=null?rocket.position.y():snowball.pos.y());}
+    private record LooseTurn(Item item,LiveExperienceOrbs.Resident orb,LiveFireworks.Rocket rocket,LiveSnowballs.Ball snowball,
+                             LiveBlazeFireballs.Ball fireball){
+        LooseTurn(Item item,LiveExperienceOrbs.Resident orb){this(item,orb,null,null,null);}
+        LooseTurn(LiveFireworks.Rocket rocket){this(null,null,rocket,null,null);}
+        LooseTurn(LiveSnowballs.Ball snowball){this(null,null,null,snowball,null);}
+        LooseTurn(LiveBlazeFireballs.Ball fireball){this(null,null,null,null,fireball);}
+        long order(){return item!=null?item.tickOrder:orb!=null?orb.tickOrder:rocket!=null?rocket.tickOrder:snowball!=null?snowball.tickOrder:fireball.tickOrder;}
+        long arrival(){return item!=null?item.pushAdmission:orb!=null?orb.pushAdmission:rocket!=null?rocket.pushAdmission:snowball!=null?snowball.pushAdmission:fireball.pushAdmission;}
+        int section(){return ResidentTurns.section(item!=null?item.position.y():orb!=null?orb.orb.position().y():rocket!=null?rocket.position.y():snowball!=null?snowball.pos.y():fireball.pos.y());}
         void append(long ordinal){
             if(item!=null)item.tickOrder=ordinal;else if(orb!=null)orb.tickOrder=ordinal;
-            else if(rocket!=null)rocket.tickOrder=ordinal;else snowball.tickOrder=ordinal;
+            else if(rocket!=null)rocket.tickOrder=ordinal;else if(snowball!=null)snowball.tickOrder=ordinal;else fireball.tickOrder=ordinal;
         }
         CompoundTag save()throws IOException{
             if(item!=null)return item.save();if(orb!=null)return orb.save();
-            return rocket!=null?rocket.save():snowball.save();
+            return rocket!=null?rocket.save():snowball!=null?snowball.save():fireball.save();
         }
     }
     private void relistLooseTurns(List<ChunkPos> relisted){
@@ -3695,12 +3706,15 @@ public final class LiveItemEntities {
         // Build the projectile part of the existing owned section cut once,
         // never scan all projectiles independently for every relisted column.
         Map<ChunkPos,List<LooseTurn>> projectiles=Map.of();
-        if(!fireworks.residents().isEmpty()||!snowballs.residents().isEmpty()){
+        var fireballs=mobs.fireballTurnOwner();
+        if(!fireworks.residents().isEmpty()||!snowballs.residents().isEmpty()||!fireballs.residents().isEmpty()){
             var grouped=new HashMap<ChunkPos,List<LooseTurn>>();
             var pending=Set.copyOf(relisted);
             for(var r:fireworks.residents())if(pending.contains(r.column()))
                 grouped.computeIfAbsent(r.column(),k->new ArrayList<>()).add(new LooseTurn(r));
             for(var b:snowballs.residents())if(pending.contains(b.column()))
+                grouped.computeIfAbsent(b.column(),k->new ArrayList<>()).add(new LooseTurn(b));
+            for(var b:fireballs.residents())if(pending.contains(b.column()))
                 grouped.computeIfAbsent(b.column(),k->new ArrayList<>()).add(new LooseTurn(b));
             projectiles=grouped;
         }
@@ -3716,15 +3730,17 @@ public final class LiveItemEntities {
         }
     }
     private boolean mixedLooseOrderKnown(boolean allowProjectiles){
-        boolean rocket=!fireworks.residents().isEmpty(),ball=!snowballs.residents().isEmpty();
-        int families=(items.isEmpty()?0:1)+(orbs.hasResidents()?1:0)+(rocket?1:0)+(ball?1:0);
-        if(families<2||!nativeSavedRootSource()||!world.headlessFrameAudienceFree()
-                ||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||arrows.count()!=0)return false;
+        var fireballs=mobs.fireballTurnOwner();
+        boolean rocket=!fireworks.residents().isEmpty(),ball=!snowballs.residents().isEmpty(),fireball=!fireballs.residents().isEmpty();
+        int families=(items.isEmpty()?0:1)+(orbs.hasResidents()?1:0)+(rocket?1:0)+(ball?1:0)+(fireball?1:0);
+        if(families<2||!nativeSavedRootSource()||!world.headlessFrameAudienceFree()||mobs.count()!=0||arrows.count()!=0)return false;
         // The already-supported free uncolored, ownerless, shot rocket and
-        // ownerless shot grounded snowball may join this schedule. Keep
-        // the actual ray/target/splash/impact gates in their own tick;
+        // ownerless shot grounded snowball or stationary small fireball
+        // may join this schedule. Actual ray/target/impact gates stay in
+        // their respective body ticks;
         // no colored, flying unknown, attached or pending-hit owner enters.
-        if((rocket||ball)&&(!allowProjectiles||!projectilePlayers.empty()||!fireworks.mixedOrderKnown()||!snowballs.mixedOrderKnown()))return false;
+        if((rocket||ball||fireball)&&(!allowProjectiles||!projectilePlayers.empty()
+                ||!fireworks.mixedOrderKnown()||!snowballs.mixedOrderKnown()||!fireballs.mixedOrderKnown()))return false;
         for(var col:columns.values())if(!col.untouched.isEmpty())return false;
         for(var item:items.values())if(!item.nativeLidCandidate||item.data.removed())return false;
         for(var orb:orbs.residents())if(!orb.nativePushCandidate||orb.orb.removed()||orb.orb.following()!=null)return false;
@@ -3801,10 +3817,25 @@ public final class LiveItemEntities {
             boolean nativeAccepted=waterTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null&&escape==null&&fluid==Fluid.NONE;
             if(nativeRest){
                 i.velocity=v;
-                // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
-                // Pending fall state may have been saved while already on the ground.
-                if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false);
+                // Native ItemEntity.blocks_act_last keeps Body.last_moves
+                // until the next actual self move, not just its pending
+                // fall distance. A stationary rest turn can therefore
+                // draw farmland and post HIT_GROUND again from the
+                // recorded descending motion, without moving the body.
+                var replay=i.lastDryFall;
+                if(replay!=null&&nativeAccepted&&nativePortal==0&&!hadLid&&i.nativeLidCandidate
+                        &&i.fallDistance==0&&old.equals(replay.to())
+                        &&simpleCarryResidents(box(replay.from()),replay.asked())
+                        &&world.nativeItemRestFall(replay.from(),replay.to(),replay.asked(),replay.support())){
+                    settleItemFall(i,replay.from(),replay.asked(),replay.to(),true,false);
+                }else{
+                    i.lastDryFall=null;
+                    // Positive cold pending fall remains the separate
+                    // existing owner. A cold image has no last_moves.
+                    if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false);
+                }
             }else{
+                i.lastDryFall=null; // Body.finish_moves replaces the previous recording.
                 Move moved=cactusTurn!=null?cactusTurn.move():honeyTurn!=null?honeyTurn.move():webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
@@ -3853,6 +3884,17 @@ public final class LiveItemEntities {
                 double vy=mv.y()*0.98F;
                 if(i.ground&&vy<0)vy*=-0.5;
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
+                // Record only the positively proved ordinary own descent.
+                // Lid/piston history, fluid/stuck/hazard fallback, an
+                // unknown supporting shape or cross-column owner never
+                // installs a later replay receipt.
+                if(nativeAccepted&&nativePortal==0&&!hadLid&&i.nativeLidCandidate
+                        &&i.ground&&i.fallDistance==0&&moved.supportKnown()&&moved.support()!=null
+                        &&v.x()==0&&v.z()==0&&v.y()<0&&old.x()==i.position.x()&&old.z()==i.position.z()
+                        &&i.position.y()<old.y()&&i.position.y()-old.y()>=v.y()
+                        &&from.equals(destination)&&simpleCarryResidents(box(old),v)
+                        &&world.nativeItemRestFall(old,i.position,v,moved.support()))
+                    i.lastDryFall=new ItemLastDryFall(old,i.position,v,moved.support());
             }
             var nativeReads=NativeItemReads.NONE;
             if(!nativeAccepted||nativePortal!=0){i.nativeLidCandidate=false;i.thrownGroundCandidate=false;}
@@ -3891,21 +3933,26 @@ public final class LiveItemEntities {
         boolean mixedOrbs=mixed&&orbs.hasResidents();
         boolean mixedRockets=mixed&&!fireworks.residents().isEmpty();
         boolean mixedBalls=mixed&&!snowballs.residents().isEmpty();
+        var fireballs=mobs.fireballTurnOwner();
+        boolean mixedFireballs=mixed&&!fireballs.residents().isEmpty();
         if(mixed){
-            var ordered=new ArrayList<LooseTurn>(items.size()+orbs.residents().size()+fireworks.residents().size()+snowballs.residents().size());
+            var ordered=new ArrayList<LooseTurn>(items.size()+orbs.residents().size()+fireworks.residents().size()+snowballs.residents().size()+fireballs.residents().size());
             for(var i:turn)ordered.add(new LooseTurn(i,null));
             if(mixedOrbs)for(var o:orbs.captureTurns(relisted))ordered.add(new LooseTurn(null,o));
             if(mixedRockets)for(var r:fireworks.captureTurns(relisted))ordered.add(new LooseTurn(r));
             if(mixedBalls)for(var b:snowballs.captureTurns(relisted))ordered.add(new LooseTurn(b));
+            if(mixedFireballs)for(var b:fireballs.captureTurns(relisted))ordered.add(new LooseTurn(b));
             ordered.sort(java.util.Comparator.comparingLong(LooseTurn::order));
             var xp=mixedOrbs?orbs.prepareBodyTurn(active,gameTime,this::activate):null;
             var rockets=mixedRockets?fireworks.prepareBodyTurn(active,this::activate,gameTime):null;
             var balls=mixedBalls?snowballs.prepareBodyTurn(active,this::activate,this,gameTime):null;
+            var smallFireballs=mixedFireballs?fireballs.prepareBodyTurn(active,this::activate,this,gameTime):null;
             for(var body:ordered){
                 if(body.item()!=null)tickItemBody(body.item(),active,gameTime);
                 else if(body.orb()!=null)xp.tick(body.orb());
                 else if(body.rocket()!=null)rockets.tick(body.rocket());
-                else balls.tick(body.snowball());
+                else if(body.snowball()!=null)balls.tick(body.snowball());
+                else smallFireballs.tick(body.fireball());
             }
             if(rockets!=null)rockets.finish();
         }else for(var i:turn)tickItemBody(i,active,gameTime);
@@ -3917,7 +3964,7 @@ public final class LiveItemEntities {
         // phase, including later native births in another existing owner.
         if(!mixedRockets)fireworks.tick(ticking,relisted,this::activate,gameTime);
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
-        mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
+        mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime,!mixedFireballs);
         if(!mixedBalls)snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,this::isolatedArrowRelease,ordinaryProjectileImpact);
         finishDestroyedScoreHolders();
@@ -4314,6 +4361,7 @@ public final class LiveItemEntities {
                 for(var orb:orbs.residents(pos))if(!orb.orb.removed())ordered.add(new LooseTurn(null,orb));
                 for(var r:fireworks.residents())if(r.column().equals(pos))ordered.add(new LooseTurn(r));
                 for(var b:snowballs.residents())if(b.column().equals(pos))ordered.add(new LooseTurn(b));
+                for(var b:mobs.fireballTurnOwner().residents())if(b.column().equals(pos))ordered.add(new LooseTurn(b));
                 ordered.sort(java.util.Comparator.comparingInt(LooseTurn::section).thenComparingLong(LooseTurn::arrival));
                 for(var row:ordered)rows.add(row.save());
             }else{
@@ -4323,7 +4371,7 @@ public final class LiveItemEntities {
                 rows.addAll(snowballs.save(pos));
             }
             rows.addAll(arrows.save(pos));
-            rows.addAll(mobs.save(pos));
+            rows.addAll(mobs.save(pos,!mixedOrder));
             after.put(pos,List.copyOf(rows));
         }
         try {

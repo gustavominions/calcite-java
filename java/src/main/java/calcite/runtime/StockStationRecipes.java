@@ -184,15 +184,19 @@ public final class StockStationRecipes {
             if (group.registry().equals("minecraft:item"))
                 for (var tag:group.tags()) tags.put(tag.name(),tag.ids());
         var docs=new TreeMap<String,String>();
+        var providers=new StockContextProviders.Capture();
         try (var zip=bundle.serverEntries()) {
             for (var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
                 String path=e.getName();
-                if (!path.startsWith(ROOT)||!path.endsWith(".json")) continue;
+                boolean provider=StockContextProviders.path(path);
+                if (!provider&&(!path.startsWith(ROOT)||!path.endsWith(".json"))) continue;
                 byte[] bytes=zip.readNBytes((1<<20)+1);
-                if (bytes.length>1<<20) throw new ProtocolException("stock recipe exceeds limit");
-                docs.put("minecraft:"+path.substring(ROOT.length(),path.length()-5),new String(bytes,StandardCharsets.UTF_8));
+                if (bytes.length>1<<20) throw new ProtocolException("stock recipe/provider exceeds limit");
+                if(provider)providers.add(path,bytes);
+                else docs.put("minecraft:"+path.substring(ROOT.length(),path.length()-5),new String(bytes,StandardCharsets.UTF_8));
             }
         }
+        providers.verify();
         var cuts=new ArrayList<Cut>(); var cooks=new ArrayList<Cook>();
         var smiths=new ArrayList<Smith>(); var brews=new ArrayList<Brew>();
         for (var doc:docs.entrySet()) {

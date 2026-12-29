@@ -29,15 +29,17 @@ public final class ManagedHeatRuntimeTest {
     private static ListTag vector(double x,double y,double z){return new ListTag(6,List.of(new DoubleTag(x),new DoubleTag(y),new DoubleTag(z)));}
     private static CompoundTag item(){return new CompoundTag(Map.of("id",new StringTag("minecraft:item"),"UUID",ITEM,"Pos",vector(40.5,180.25,40.5),"Motion",vector(0,0,0),"NoGravity",new ByteTag((byte)1),"Age",new ShortTag((short)0),"PickupDelay",new ShortTag((short)80),"Health",new ShortTag((short)5),"Item",new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(1)))));}
     private static SavedWorldClocks clocks(){return SavedWorldClocks.load(Optional.of(new CompoundTag(Map.of(TYPE,new CompoundTag(Map.of("total_ticks",new LongTag(6000),"rate",new FloatTag(1f)))))));}
-    private record Heat(calcite.game.BlockPos pos,String kind,String input,String output,String recipe,int total,int burn,boolean fuel,int count){}
+    private record Heat(calcite.game.BlockPos pos,String kind,String input,String output,String recipe,int total,int burn,String fuel,int fuelTime,int count){}
     private static final List<Heat> HEAT=List.of(
-            new Heat(new calcite.game.BlockPos(35,100,40),"furnace","raw_iron","iron_ingot","iron_ingot_from_smelting_raw_iron",200,0,true,2),
-            new Heat(new calcite.game.BlockPos(40,100,40),"blast_furnace","raw_gold","gold_ingot","gold_ingot_from_blasting_raw_gold",100,3,false,1),
-            new Heat(new calcite.game.BlockPos(45,100,40),"smoker","beef","cooked_beef","cooked_beef_from_smoking",100,0,true,1));
+            new Heat(new calcite.game.BlockPos(35,100,40),"furnace","raw_iron","iron_ingot","iron_ingot_from_smelting_raw_iron",200,0,"coal",1600,2),
+            new Heat(new calcite.game.BlockPos(40,100,40),"blast_furnace","raw_gold","gold_ingot","gold_ingot_from_blasting_raw_gold",100,3,null,0,1),
+            new Heat(new calcite.game.BlockPos(45,100,40),"smoker","beef","cooked_beef","cooked_beef_from_smoking",100,0,"coal",800,1),
+            new Heat(new calcite.game.BlockPos(36,100,43),"furnace","raw_iron","iron_ingot","iron_ingot_from_smelting_raw_iron",200,0,"bamboo",50,1),
+            new Heat(new calcite.game.BlockPos(41,100,43),"smoker","beef","cooked_beef","cooked_beef_from_smoking",100,0,"bamboo",25,1));
     private static int station(Heat h,boolean lit){return state(h.kind(),Map.of("lit",Boolean.toString(lit),"facing","north"));}
     private static CompoundTag stack(int slot,String name,int count){return new CompoundTag(Map.of("Slot",new ByteTag((byte)slot),"id",new StringTag("minecraft:"+name),"count",new IntTag(count)));}
     private static CompoundTag heatRow(Heat h){
-        var items=new ArrayList<Tag>();items.add(stack(0,h.input(),h.count()));if(h.fuel())items.add(stack(1,"coal",1));
+        var items=new ArrayList<Tag>();items.add(stack(0,h.input(),h.count()));if(h.fuel()!=null)items.add(stack(1,h.fuel(),1));
         var fields=new LinkedHashMap<String,Tag>();fields.put("id",new StringTag("minecraft:"+h.kind()));fields.put("x",new IntTag(h.pos().x()));fields.put("y",new IntTag(h.pos().y()));fields.put("z",new IntTag(h.pos().z()));
         fields.put("Items",new ListTag(10,items));fields.put("lit_time_remaining",new IntTag(h.burn()));fields.put("lit_total_time",new IntTag(h.burn()));
         fields.put("cooking_time_spent",new IntTag(h.total()-2));fields.put("cooking_total_time",new IntTag(h.total()));fields.put("speed_multiplier",new FloatTag(h.total()==200?1:2));fields.put("RecipesUsed",new CompoundTag(Map.of()));
@@ -104,18 +106,18 @@ public final class ManagedHeatRuntimeTest {
         var doc=ChunkNbtDocument.read(raw(root,AT));var q=CODEC.read(AT,doc.tag());var world=SavedChunkFeed.decodeStock(doc,BOUNDS).world();
         var ordinary=q.blocks().stream().filter(r->r.position().y()<0).toList();check(ordinary.size()==2,"unrelated future blocks lost");for(var tick:ordinary)check(tick.delay()==90-elapsed,"elapsed block delay differs: "+tick);
         var stale=q.fluids().stream().filter(r->r.position().y()<0).toList();check(stale.size()==2,"unrelated future fluids lost");for(var tick:stale)check(tick.delay()==90-elapsed,"elapsed fluid delay differs: "+tick);
-        var be=(ListTag)doc.tag().children().get("block_entities");check(be.elements().size()==3,"actual heat sidecars missing");
+        var be=(ListTag)doc.tag().children().get("block_entities");check(be.elements().size()==HEAT.size(),"actual heat sidecars missing");
         for(var h:HEAT){
             var row=(CompoundTag)be.elements().stream().filter(t->t instanceof CompoundTag c&&new IntTag(h.pos().x()).equals(c.children().get("x"))).findFirst().orElseThrow();
             check(ManagedHeatStation.canonical(row),"noncanonical heat result");
             var expected=new LinkedHashMap<>(heatRow(h).children());var items=new ArrayList<Tag>();
-            int burn=elapsed==0?h.burn():h.fuel()?(h.total()==200?1600:800)-(elapsed-1):Math.max(0,h.burn()-elapsed);
+            int burn=elapsed==0?h.burn():h.fuel()!=null?h.fuelTime()-(elapsed-1):Math.max(0,h.burn()-elapsed);
             int progress=elapsed==0?h.total()-2:elapsed==1?h.total()-1:elapsed==2?0:h.count()>1?1:0;
             check(block(world,h.pos())==station(h,burn>0),"actual lit property differs "+h.kind()+"/"+elapsed);
             int left=h.count()-(elapsed>=2?1:0);if(left>0)items.add(stack(0,h.input(),left));
-            if(elapsed==0&&h.fuel())items.add(stack(1,"coal",1));
+            if(elapsed==0&&h.fuel()!=null)items.add(stack(1,h.fuel(),1));
             if(elapsed>=2)items.add(stack(2,h.output(),1));
-            expected.put("Items",new ListTag(items.isEmpty()?0:10,items));expected.put("lit_time_remaining",new IntTag(burn));expected.put("lit_total_time",new IntTag(elapsed>0&&h.fuel()?(h.total()==200?1600:800):h.burn()));
+            expected.put("Items",new ListTag(items.isEmpty()?0:10,items));expected.put("lit_time_remaining",new IntTag(burn));expected.put("lit_total_time",new IntTag(elapsed>0&&h.fuel()!=null?h.fuelTime():h.burn()));
             expected.put("cooking_time_spent",new IntTag(progress));expected.put("RecipesUsed",new CompoundTag(elapsed>=2?Map.of("minecraft:"+h.recipe(),new IntTag(1)):Map.of()));
             check(row.children().equals(expected),"actual durable heat row differs "+h.kind()+"/"+elapsed+": "+row);
         }
@@ -147,7 +149,7 @@ public final class ManagedHeatRuntimeTest {
             }
             state(root,3);
             try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
-            System.out.println("actual native managed furnace/blast/smoker row owner; fuel, progress, physical inventory and recipe records, lit states; compound cut at1 cold completion at2 and stop at3, item/clock and unrelated queues");
+            System.out.println("actual native managed five furnace/blast/smoker row owners, bamboo 50/25 ticks; fuel, progress, physical inventory and recipe records, lit states; compound cut at1 cold completion at2 and stop at3, item/clock and unrelated queues");
         }finally{try(var paths=Files.walk(tmp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }
