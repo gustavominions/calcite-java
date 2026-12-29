@@ -3049,6 +3049,34 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(pregen!=null)pregen.step(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()),!emptyPregenRoster());
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
+        /** Existing ordinary no-peer owner only; dynamic realms, active
+         * PREGEN, in-flight command phases and busy simulation stay excluded. */
+        public boolean canDrainHandedFunctionFault(){
+            check();
+            if(!managed.isEmpty()||pregen!=null&&pregen.pending()||!emptyPregenRoster())return false;
+            for(var world:dimensions.values())if(!world.canDrainHandedFault())return false;
+            return true;
+        }
+        private List<TicketedStockWorld> handedFaultOwners;
+        public void freezeHandedFunctionFault()throws IOException{
+            check();if(handedFaultOwners!=null||!canDrainHandedFunctionFault())throw new IOException("function fault owner changed");
+            handedFaultOwners=List.copyOf(dimensions.values());
+            RuntimeException failure=null;
+            for(var world:handedFaultOwners)try{world.freezeHandedFault();}
+            catch(RuntimeException refused){if(failure==null)failure=refused;else if(failure!=refused)failure.addSuppressed(refused);}
+            if(failure!=null)throw failure;
+        }
+        public void drainHandedFunctionFault()throws IOException{
+            check();var owners=handedFaultOwners;
+            if(owners==null)throw new IOException("function fault owner was not frozen");
+            Exception failure=!owners.equals(List.copyOf(dimensions.values()))||!managed.isEmpty()
+                    ||pregen!=null&&pregen.pending()?new IOException("function fault owner changed"):null;
+            for(var world:owners)try{world.drainHandedFault();}
+            catch(IOException|RuntimeException refused){if(failure==null)failure=refused;else if(failure!=refused)failure.addSuppressed(refused);}
+            closed=true;dimensions.clear();
+            if(failure instanceof IOException io)throw io;
+            if(failure instanceof RuntimeException runtime)throw runtime;
+        }
         @Override public void close()throws IOException {
             check();closed=true;Exception failure=null;
             if(pregen!=null)try{pregen.close();}catch(IOException error){failure=error;}
@@ -3098,6 +3126,35 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
             }
             throw failure;
+        }
+    }
+
+    private boolean canDrainHandedFault(){
+        check();return !stopping&&privateManagedItems==null&&level.canDrainHandedFault()&&simulation.canDrainHandedFault();
+    }
+    private void freezeHandedFault(){
+        check();stopping=true;shutdownPhase="handed function fault workers";
+        try{level.freezeHandedFault();}finally{workers.shutdown();}
+    }
+    private void drainHandedFault()throws IOException{
+        check();boolean interrupted=false;
+        try{
+            shutdownPhase="handed function fault region receipt";
+            try{level.drainHandedFault();}
+            finally{
+                // Already launched worker calls can still finish their exact
+                // physical accepted operations. Do not release the lease below
+                // an I/O worker or observe/admit its new detached body.
+                shutdownPhase="handed function fault worker drain";
+                while(!workers.isTerminated())try{workers.awaitTermination(1,TimeUnit.SECONDS);}
+                catch(InterruptedException waiting){interrupted=true;}
+            }
+        }finally{
+            try{simulation.discardHandedFault();}finally{
+                try{level.discardHandedFault();}finally{
+                    closed=true;shutdownPhase="";if(interrupted)Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 

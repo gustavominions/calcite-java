@@ -432,11 +432,38 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public void commitPluginWorldStateChange(PluginWorldStateMutation mutation)throws IOException{
                 var before=noticeRows();mutation.apply();noteRows(before,3,0x3f);
             }
-            private boolean functionRecoveryDrained;
+            private boolean functionRecoveryDrained,handedFunctionFault,handedFaultBegun;
             @Override public Optional<calcite.runtime.StockFunctionCommands.FunctionSite> functionRecovery(Throwable failure){
                 if(!recoverFunctionFaults||replaySeeds!=null)return Optional.empty();
-                return calcite.runtime.StockFunctionCommands.recoverableSite(failure).filter(site->
-                        functions.matches(site.id(),site.sourceSha256())&&!functions.resolve(site.id()).map(fs->functions.held(fs.getFirst())).orElse(true));
+                var site=calcite.runtime.StockFunctionCommands.recoverableSite(failure).filter(at->
+                        functions.matches(at.id(),at.sourceSha256())&&!functions.resolve(at.id()).map(fs->functions.held(fs.getFirst())).orElse(true));
+                handedFunctionFault=site.isPresent()&&save.canDrainHandedFunctionFault()&&world.canDrainHandedFunctionFault();
+                return site;
+            }
+            @Override public void beginRecoveredFunction()throws IOException{
+                if(!handedFunctionFault)return;
+                if(!recoverFunctionFaults||!world.canDrainHandedFunctionFault())
+                    throw new IOException("handed function fault owner changed");
+                handedFaultBegun=true;world.freezeHandedFunctionFault();
+                if(!save.canDrainHandedFunctionFault())throw new IOException("handed function fault lease changed");
+            }
+            @Override public void closeRecoveredFunction()throws IOException{
+                if(!handedFunctionFault){close();return;}
+                if(!handedFaultBegun)throw new IOException("handed function fault owner was not frozen");
+                if(generationCpuRoom!=null)generationCpuRoom.stop();
+                // The native crash keeper asks only writers which were already
+                // handed immutable work. No new clock/scheduled/entity/POI/
+                // region capture and no generic clean-world checkpoint here.
+                Exception failure=save.canDrainHandedFunctionFault()?null:new IOException("handed function fault lease changed");
+                try{metadataCheckpoint.drain();}catch(IOException|RuntimeException refused){
+                    if(failure==null)failure=refused;else if(failure!=refused)failure.addSuppressed(refused);
+                }
+                try{world.drainHandedFunctionFault();}catch(IOException|RuntimeException refused){
+                    if(failure==null)failure=refused;else if(failure!=refused)failure.addSuppressed(refused);
+                }
+                if(failure instanceof IOException io)throw io;
+                if(failure instanceof RuntimeException runtime)throw runtime;
+                functionRecoveryDrained=true;
             }
             @Override public void persistFunctionRecovery(calcite.runtime.StockFunctionCommands.FunctionSite site)throws IOException{
                 if(!functionRecoveryDrained||!recoverFunctionFaults)throw new IOException("recovering function before real world close");

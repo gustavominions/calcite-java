@@ -1532,6 +1532,26 @@ public final class SavedWorldStart implements AutoCloseable {
         image.verify();bootConstruction.remember(image);return loaded;
     }
 
+    /** Only the existing supervised, exact function-fault owner may select
+     * the no-rescue handed-write-only drain. This is a read-only lease gate;
+     * no new storage, player, registry or recovery capability is conveyed. */
+    /** The tick owner already holds a constructed stock world. Do not take
+     * the saved-world I/O monitor here: an accepted metadata writer may own
+     * it, and the fault must revoke new work before waiting for that writer.
+     * Registry/provider bindings cannot change behind this live owner. The
+     * short separate player reservation lock remains authoritative. */
+    public boolean canDrainHandedFunctionFault(){
+        active();
+        synchronized(playerSessions){
+            return rescue==null&&(firstLevel==null||firstLevel.ready)&&!lock.isShared()
+                    &&!editableContinuity&&ticketedBootstrap&&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
+                    &&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null
+                    &&bootConstruction==null&&!bootConstructionFailed&&level.initialized()&&stockClockSave!=null
+                    &&dataPacks.stockFunctionFaultSourcesOnly()&&uncertainSave==null&&playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()
+                    &&pendingReconnects.isEmpty()&&failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty();
+        }
+    }
+
     /** Invoked only after the actual stock owner and all storage workers drained without error.
      * The still-exclusive saved-world lease and exact matched catalog bound this late publication. */
     public synchronized void persistRecoveredFunction(calcite.pack.ServerFunctions catalog,

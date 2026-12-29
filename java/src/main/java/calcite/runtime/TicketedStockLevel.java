@@ -1191,6 +1191,22 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     void stopLaunching(){check();chunks.stopLaunching();}
     void abortLaunching(){check();chunks.abortLaunching();}
+    boolean canDrainHandedFault(){
+        check();return !closing&&players.isEmpty()&&privateManagedWalker==-1&&privateManagedForced.isEmpty()
+                &&managedStartsRead==null&&locateCommandPhase==null&&mapReadPhase==null;
+    }
+    void freezeHandedFault(){check();chunks.freezeHandedFault();}
+    void drainHandedFault()throws IOException{check();chunks.drainHandedFault();}
+    void discardHandedFault(){
+        check();if(!canDrainHandedFault())throw new IllegalStateException("foreign level fault owner");
+        closing=true;residentReads.discard();
+        // Never call the ordinary FULL exit listeners after a fault: these
+        // may checkpoint live items, blocks or metadata which was not handed.
+        try{chunks.discardHandedFault();}finally{closed=true;}
+        players.clear();blockBodies.clear();locatedStarts.clear();startsReadKnown.clear();
+        fullExit.clear();fullAt.clear();waitingSince.clear();awaitingEntityList.clear();entityList.clear();
+    }
+
 
     /** The managed local realm already owns every admitted FULL and entity
      * ticking center. The real ordinary player's distance source may join

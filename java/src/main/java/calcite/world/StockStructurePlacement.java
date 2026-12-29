@@ -111,31 +111,9 @@ final class StockStructurePlacement {
                     if(updated!=piece)starts.replacePiece(start,i,updated);
                 } else templates.place(piece,random,reference);
               }
-              if(!start.pieces().isEmpty()&&start.pieces().getFirst().id().equals("minecraft:wmp"))mansionFoundation(start);
+              if(!start.pieces().isEmpty()&&start.pieces().getFirst().id().equals("minecraft:wmp"))StructureSupports.mansionAfter(region,start,cx,cz);
             }
         }
     }
 
-    private void mansionFoundation(StructureStarts.Start start) {
-        int y=start.pieces().stream().mapToInt(p->p.box().minY()).min().orElseThrow();
-        int cobble=SurfaceAssets.state("minecraft:cobblestone");
-        var properties=ChunkProperties.vanilla26_4_1();
-        for(int x=cx<<4;x<(cx<<4)+16;x++)for(int z=cz<<4;z<(cz<<4)+16;z++) {
-            var at=new FeatureRegion.Pos(x,y,z);
-            if(properties.air(region.state(at)))continue;
-            boolean inside=false;
-            for(var piece:start.pieces()) {
-                var b=piece.box();
-                if(x>=b.minX()&&x<=b.maxX()&&y>=b.minY()&&y<=b.maxY()&&z>=b.minZ()&&z<=b.maxZ()){
-                    inside=true;break;
-                }
-            }
-            if(!inside)continue;
-            for(int by=y-1;by>level.minY();by--) {
-                var p=new FeatureRegion.Pos(x,by,z);int state=region.state(p);
-                if(!properties.air(state)&&facts.fluid(state)==0)break;
-                region.set(p,cobble,2);
-            }
-        }
-    }
 }

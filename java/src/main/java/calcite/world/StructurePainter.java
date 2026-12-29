@@ -52,11 +52,6 @@ final class StructurePainter {
     void fillDown(int state,int x,int y,int z) {
         var p=pos(x,y,z);
         if(!inside(p))return;
-        while(p.y()>region.level().minY()+1) {
-            int old=region.state(p);String name=FeatureFacts.block(old);
-            if(!ChunkProperties.vanilla26_4_1().air(old)&&!region.facts().liquid(old)
-                    &&!name.equals("minecraft:glow_lichen")&&!name.equals("minecraft:seagrass")&&!name.equals("minecraft:tall_seagrass"))break;
-            region.set(p,state,2);p=p.move(0,-1,0);
-        }
+        StructureSupports.fillDown(region,p,state,false);
     }
 }

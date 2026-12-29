@@ -56,7 +56,11 @@ public final class LocalFunctionRecoveryTest {
                 check(rows.getFirst().startsWith(rows.getLast().split(",")[0]+",")==false,"same child reused");
                 check(report.contains("Local exact function held after clean drain; starting again once."),report);
                 check(Files.readString(file).startsWith("test:culprit\t")&&!Files.readString(file).contains("test:second"),"only first exact culprit persisted");
-                try(var reopened=SavedWorldStart.open(root)){check(!good||reopened.metadata().time()>0,"cold final age");}
+                try(var reopened=SavedWorldStart.open(root)){
+                    check(!good||reopened.metadata().time()>0,"cold final age");
+                    if(good)check(reopened.prepareStockFunctionSchedule().events().ids().equals(Set.of("accepted")),
+                            "actual holder restart kept fault-mutated unhanded schedule");
+                }
             }
         }finally{if(p.isAlive()){p.destroy();p.waitFor(40,TimeUnit.SECONDS);}}
     }
@@ -75,8 +79,18 @@ public final class LocalFunctionRecoveryTest {
                             @Override public void worldOpened(PreparedCohortService.TicketedWorld world)throws IOException{
                                 Files.writeString(trace,ProcessHandle.current().pid()+","+world.gameTime()+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
                                 var commands=new StockFunctionCommands();
+                                boolean accepted=mode.equals("recover")&&Arrays.asList(args).contains("--recover-function-crashes");
+                                var events=world.scheduledFunctions().orElseThrow();
+                                if(accepted){
+                                    events.schedule("accepted",9000,new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"test:culprit"));
+                                    world.checkpointLocalWorld();
+                                }
                                 world.bindFunctionRunner(callback->commands.scheduled(callback,world.functions().orElseThrow(),
                                         (line,permission)->{
+                                            if(accepted){
+                                                check(events.remove("accepted")==1,"fixture accepted event vanished");
+                                                events.schedule("fault-only",9001,new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"test:culprit"));
+                                            }
                                             if(mode.equals("io"))throw new IOException("unrelated disk refusal");
                                             throw new IllegalStateException("fixture terminal command-owner fault");
                                         }));

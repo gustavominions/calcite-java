@@ -1148,6 +1148,44 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var w:work.values())if(w.full==null)w.permitted.set(false);
     }
 
+    /** CAL-1044: fence unhanded work but keep the actual accepted immutable
+     * region request's permits until its physical worker answers. Nothing
+     * captures another live holder, light projection or tick queue here. */
+    void freezeHandedFault(){
+        check();stopping=true;closingStockReplay=true;
+        var kept=new java.util.HashSet<Work>();
+        if(pendingInhabited!=null)for(var capture:pendingInhabited.captures)kept.add(capture.current);
+        for(var entry:work.entrySet())if(!kept.contains(entry.getValue()))entry.getValue().permitted.set(false);
+        for(var border:borders.values())border.permit.set(false);
+        for(var stage:startsWork.values())stage.permitted.set(false);
+    }
+    void drainHandedFault()throws IOException{
+        check();var held=pendingInhabited;
+        try{
+            if(held!=null){
+                boolean current=true;
+                for(var capture:held.captures)if(work.get(capture.position)!=capture.current
+                        ||capture.current.full!=capture.before||!capture.current.permitted.get())current=false;
+                // Always wait for the accepted worker, even on a stale owner.
+                // Its exact physical source/permit validation remains active.
+                if(!held.receipt.await()||!current)throw new IOException("handed region fault receipt did not drain exactly");
+            }
+        }finally{
+            pendingInhabited=null;
+            for(var current:work.values())current.permitted.set(false);
+        }
+    }
+    /** After workers and already handed writes have drained, discard this
+     * closed owner's in-memory views without evictions/saves or callbacks. */
+    void discardHandedFault(){
+        check();
+        if(pendingInhabited!=null)throw new IllegalStateException("handed region fault receipt still pending");
+        closed=true;
+        for(var current:work.values())current.permitted.set(false);
+        startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();
+        inhabitedDirty.clear();lightWrites.clear();lightPublications.clear();
+    }
+
     public int buffered(){check();return work.size();}
 
     /** A retained PREGEN FULL can need a new detached halo read after its

@@ -70,8 +70,7 @@ final class MineshaftPlacement {
     private int get(int x,int y,int z){return get(pos(x,y,z));}
     private boolean air(int s){return ChunkProperties.vanilla26_4_1().air(s);}
     private boolean replaceable(int s) {
-        String n=FeatureFacts.block(s);
-        return air(s)||facts.liquid(s)||n.equals("minecraft:glow_lichen")||n.equals("minecraft:seagrass")||n.equals("minecraft:tall_seagrass");
+        return StructureSupports.replaceable(facts,s);
     }
     private void put(int s,int x,int y,int z) {
         var p=pos(x,y,z);if(!inside(p))return;

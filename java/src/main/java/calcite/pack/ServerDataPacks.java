@@ -288,6 +288,14 @@ public final class ServerDataPacks {
         });
     }
 
+    /** Existing selected plain function bodies/tags only. A fault drain
+     * cannot infer ordinary stock ownership for a changed registry, terrain,
+     * predicate/loot catalogue or filter. No resource is activated here. */
+    public boolean stockFunctionFaultSourcesOnly(){
+        return filters.stream().allMatch(List::isEmpty)&&overrides.keySet().stream().allMatch(id->
+                id.path().startsWith("function/")||id.path().startsWith("tags/function/"));
+    }
+
     /** Whether a resource from a lower stock layer survives every selected pack filter. */
     public boolean includesStock(String namespace, String path) {
         var id = new Id(namespace, path);

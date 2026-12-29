@@ -1,0 +1,119 @@
+/// Actual native stock hut/pyramid piece owners and mansion_after on held proto columns.
+module native_stock_structure_support_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.density.{Functions}
+import worldgen.drawing.{replaceable_by_structures}
+import worldgen.facts.{Facts,SOUTH,WEST,EAST}
+import worldgen.pieces.{Piece,PieceData,Flag,Start}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.scattered_pieces.{swamp_hut,desert_pyramid,desert_pyramid_after}
+import worldgen.template.{Bounds}
+import worldgen.template_pieces.{mansion_after}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8u32)))}}
+fn named(f:Facts,name:String)->u32{return f.default_state(f.named_block(name)!)}
+
+fn body(f:Facts,mode:i32,x:i32,y:i32,z:i32)->u32{
+    let kind=mode/2
+    let top=if kind==0{23}else if kind==1{27}else{31}
+    let p=(x+z+mode)&7
+    if y<=8{return f.default_state(f.ids.stone)}
+    if kind==2 and y==32{return named(f,String("dark_oak_planks"))}
+    if y==top{
+        return match p{
+            0=>named(f,String("bubble_column")),
+            1=>f.with_bool(named(f,String("bubble_column")),"drag",false)!,
+            2=>f.ids.water_state,
+            3=>f.default_state(f.ids.lava),
+            4=>f.with_bool(named(f,String("oak_slab")),"waterlogged",true)!,
+            5=>named(f,String("seagrass")),
+            6=>named(f,String("glow_lichen")),
+            _=>f.default_state(f.ids.stone),
+        }
+    }
+    if y==top-1 or y==top-2{return f.ids.water_state}
+    if y==15 and p==0{return f.with_bool(named(f,String("oak_slab")),"waterlogged",true)!}
+    if y==15 and p==2{return named(f,String("seagrass"))}
+    return f.ids.air_state
+}
+
+fn region(f:Facts,mode:i32)->Region{
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for cz in -1..2{for cx in -1..2{
+        var blocks=List<u16>()
+        var marked=List<List<u16>>()
+        for _ in 0..4{marked.push(List<u16>())}
+        for y in 0..64{for z in 0..16{for x in 0..16{
+            blocks.push(u16.wrap(body(f,mode,cx*16+x,y,cz*16+z)))
+        }}}
+        let filled=Filled{min_y:0,height:64,states:blocks,ocean_floor:[0;256],world_surface:[0;256],marked:marked}
+        chunks.push(RegionChunk.live(f,filled))
+        biomes.push(Shared([0;256]))
+    }}
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:0,height:64,seed:42,chunks:biomes}
+    var region_hash=Functions.new(false,42).positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let rng=region_hash.fork_positional().at(0,0,0)
+    return Region.around(0,0,chunks,zoom,42,63,rng)
+}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    var out=List<u8>()
+    word(mut out,f.codec.total())
+    for state in 0u32..f.codec.total(){
+        let flags=if replaceable_by_structures(f,state)!{1u8}else{0u8}
+        out.push(flags | (if f.is_liquid(state){2u8}else{0u8}))
+    }
+    let area=Bounds{min_x:0,min_y:1,min_z:0,max_x:15,max_y:63,max_z:15}
+    for m in 0..6{
+        var r=region(f,m)
+        var rnd=WorldgenRandom.new(XoroshiroRandom.new(12345))
+        if m<2{
+            let bb=if m==0{Bounds{min_x:0,min_y:24,min_z:0,max_x:6,max_y:30,max_z:8}}
+                         else{Bounds{min_x:0,min_y:24,min_z:0,max_x:8,max_y:30,max_z:6}}
+            var p=Piece{kind:"minecraft:tesh",bb:bb,orientation:if m==0{SOUTH}else{WEST},gen_depth:0,
+                data:PieceData.Scattered{width:7,height:7,depth:9,hpos:24,flags:[Flag{name:"Witch",value:true},Flag{name:"Cat",value:true}]}}
+            swamp_hut(f,mut r,mut rnd,mut p,area)!
+        }else if m<4{
+            let bb=Bounds{min_x:0,min_y:32,min_z:0,max_x:20,max_y:46,max_z:20}
+            var p=Piece{kind:"minecraft:tedp",bb:bb,orientation:if m==2{SOUTH}else{EAST},gen_depth:0,
+                data:PieceData.Scattered{width:21,height:15,depth:21,hpos:32,flags:[Flag{name:"hasPlacedChest0",value:true},Flag{name:"hasPlacedChest1",value:true},Flag{name:"hasPlacedChest2",value:true},Flag{name:"hasPlacedChest3",value:true}]}}
+            desert_pyramid(f,mut r,mut rnd,mut p,area)!
+            let s=Start{id:"minecraft:desert_pyramid",chunk_x:0,chunk_z:0,references:0,pieces:[p]}
+            desert_pyramid_after(f,mut r,s,area)!
+        }else{
+            let floor=Bounds{min_x:0,min_y:32,min_z:0,max_x:15,max_y:37,max_z:if m==4{15}else{7}}
+            let top=Bounds{min_x:0,min_y:37,min_z:8,max_x:15,max_y:41,max_z:15}
+            let a=Piece{kind:"minecraft:wmp",bb:floor,orientation:-1,gen_depth:0,data:PieceData.Plain}
+            let b=Piece{kind:"minecraft:wmp",bb:top,orientation:-1,gen_depth:0,data:PieceData.Plain}
+            let s=Start{id:"minecraft:mansion",chunk_x:0,chunk_z:0,references:0,pieces:[a,b]}
+            mansion_after(f,mut r,s,area)!
+        }
+        word(mut out,u32.wrap(rnd.next_int()))
+        for y in 0..64{for z in 0..16{for x in 0..16{word(mut out,r.state(f,x,y,z)!)}}}
+        for marks in r.chunks[4].filled.marked{
+            word(mut out,u32.wrap(marks.len()))
+            for mark in marks{word(mut out,u32(mark))}
+        }
+    }
+    write(out)
+    flush()
+}

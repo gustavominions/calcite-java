@@ -1,0 +1,83 @@
+/// CAL-1044/CAL-2928: the native crash keeper waits for handed saves,
+/// never snapshots the server's live state at the panic cut.
+module test.stock_prepared_function_fault_fixture
+
+import nbt.tag.{Accounter, Tag}
+import protocol.ids.{DATA_VERSION}
+import resources.identifier.{Identifier}
+import server.saving.{Saving, Save}
+import server.crash_keeper.{Kept, Keep, Flush}
+import std.fs.{make_dir_all, temp_dir, write, exists, remove_dir_all}
+import std.net.{Net}
+import storage.players.{PlayerFiles}
+import storage.world.{gzipped, read_compressed}
+import world.scheduled.{ScheduledEvents, Scheduled, saved_id}
+
+fn compound(entries: List<(str, Tag)>) -> Tag {
+    var m = JavaHashMap<String, Tag>()
+    for (k,v) in entries { m.insert(String(k),v.copy()) }
+    return Tag.Compound(m)
+}
+
+fn id(name: str) -> Identifier {
+    return Identifier { namespace: String("fixture"), path: String(name) }
+}
+
+fn level(t: i64) -> Tag {
+    return compound([("LevelName",Tag.Str(String("world"))),("DataVersion",Tag.Int(DATA_VERSION)),("Time",Tag.Long(t))])
+}
+
+fn number(path: String) -> i64 {
+    var acc = Accounter.unlimited()
+    let tag = read_compressed(path,mut acc)!
+    let Tag.Compound(data) = tag.find("Data") else panic("level root absent")
+    let Tag.Long(time) = data.find("Time") else panic("level time absent")
+    return time
+}
+
+fn schedule(path: String) -> List<String> {
+    var acc = Accounter.unlimited()
+    let tag = read_compressed(path,mut acc)!
+    let Tag.Compound(data) = tag.find("data") else panic("schedule root absent")
+    let Tag.List(rows) = data.find("events") else panic("schedule events absent")
+    var result = List<String>()
+    for row in rows {
+        let Tag.Compound(event) = row else panic("expected scheduled event")
+        let Tag.Str(name) = event.find("id") else panic("event name absent")
+        result.push(name.copy())
+    }
+    return result
+}
+
+pub fn main() {
+    let dir = temp_dir()!
+    let world = "{dir}/world"
+    make_dir_all("{world}/data/minecraft")!
+    make_dir_all("{world}/players/data")!
+    let primary = "{world}/level.dat"
+    let schedule_file = "{world}/data/minecraft/scheduled_events.dat"
+    write(primary.copy(),gzipped(compound([("Data",level(0))])))!
+    let net = Net.new()!
+    var saver = Saving.start(PlayerFiles { folder:"{world}/players/data" },world.copy(),net.waker()!)
+    var events = ScheduledEvents.fresh()
+    events.schedule(String("accepted"),9000,Scheduled.Function(id("accepted")))
+    saver.hold()
+    saver.save(Save.Data(saved_id(),events.pack()))
+    saver.save(Save.Level(level(7)))
+    // These mutations happened after the accepted writer cut, in the
+    // faulting tick. They are not handed to the saver.
+    _ = events.remove(String("accepted"))
+    events.schedule(String("fault-only"),9001,Scheduled.Function(id("fault")))
+    assert(number(primary.copy()) == 0 and not exists(schedule_file.copy()))
+    var kept = Kept()
+    kept.hear(Keep.Flusher(String("the saver"),Flush.Saver(saver.flusher())))
+    assert(kept.flushers.len()==1)
+    let (_,flusher) = kept.flushers[0].copy()
+    var reply = flusher.ask()
+    assert(reply.wait() == some(true),"native crash keeper barrier refused")
+    saver.wait()
+    assert(number(primary.copy()) == 7 and schedule(schedule_file.copy()) == [String("accepted")])
+    println("7 accepted")
+    println("0 fault-only")
+    remove_dir_all(dir)!
+}

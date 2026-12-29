@@ -124,16 +124,6 @@ final class SwampHutPlacement {
     private void fillDown(int x,int y,int z) {
         var p=pos(x,y,z);
         if(!inside(p)) return;
-        while(p.y()>region.level().minY()+1) {
-            int current=region.state(p); String block=FeatureFacts.block(current);
-            if(!ChunkProperties.vanilla26_4_1().air(current)&&regionFluid(current)==0
-                    &&!block.equals("minecraft:glow_lichen")&&!block.equals("minecraft:seagrass")&&!block.equals("minecraft:tall_seagrass")) break;
-            if(!region.set(p,LOG,2)) throw new UnsupportedOperationException("swamp hut support outside region");
-            p=p.move(0,-1,0);
-        }
-    }
-    private int regionFluid(int state) {
-        String block=FeatureFacts.block(state);
-        return block.equals("minecraft:water")||block.equals("minecraft:lava")?1:0;
+        StructureSupports.fillDown(region,p,LOG,true);
     }
 }

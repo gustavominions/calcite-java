@@ -485,6 +485,13 @@ public final class TicketedStockSimulation implements AutoCloseable {
         hooks.released(at);
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
+    boolean canDrainHandedFault(){check();return pendingTurn==null||!pendingTurn.busy;}
+    void discardHandedFault(){
+        check();if(!canDrainHandedFault())throw new IllegalStateException("fault during busy simulation part");
+        if(pendingTurn!=null){pendingTurn.work=null;pendingTurn=null;}
+        // No release()/save() from a possibly fault-mutated timer queue.
+        registered.clear();level.unbindScheduledWake(scheduledWake);closed=true;
+    }
     @Override public void close()throws IOException{
         check();
         if(pendingTurn!=null){

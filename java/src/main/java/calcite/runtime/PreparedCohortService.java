@@ -532,6 +532,10 @@ public final class PreparedCohortService {
         default Optional<calcite.world.SavedScheduledFunctions> scheduledFunctions(){return Optional.empty();}
         /** Only an opt-in exact local stock function owner can offer terminal recovery. */
         default Optional<StockFunctionCommands.FunctionSite> functionRecovery(Throwable failure){return Optional.empty();}
+        /** Exact local recovery may discard fault-mutated, unhanded snapshots;
+         * generic shutdown and unsupported owners retain their existing close. */
+        default void beginRecoveredFunction()throws IOException{}
+        default void closeRecoveredFunction()throws IOException{close();}
         default void persistFunctionRecovery(StockFunctionCommands.FunctionSite site)throws IOException{
             throw new IOException("function recovery unavailable");
         }
@@ -2139,6 +2143,12 @@ public final class PreparedCohortService {
                         if(site.isPresent())try{
                             if(listener.idle(true)){
                                 recoveredFunction.set(site.get());
+                                // Cut off fresh world work at the exact
+                                // accepted local fault, before shutdown callbacks.
+                                try{ticketed.getNow(null).beginRecoveredFunction();}
+                                catch(IOException|RuntimeException refused){
+                                    tickFailure.set(refused instanceof IOException io?io:new IOException("function fault owner cut failed",refused));
+                                }
                                 current.requestStop();return false;
                             }
                         }catch(IOException admissionFailure){failure.addSuppressed(admissionFailure);}
@@ -2194,8 +2204,10 @@ public final class PreparedCohortService {
                 finally{
                     if(worldFactory!=null&&!ticketed.isCompletedExceptionally()){
                         shutdown.enter("ticketed world owner close");
-                        try{ticketed.getNow(null).close();}
-                        catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
+                        try{
+                            var current=ticketed.getNow(null);
+                            if(recoveredFunction.get()!=null)current.closeRecoveredFunction();else current.close();
+                        }catch(IOException|RuntimeException failure){tickFailure.compareAndSet(null,
                                 failure instanceof IOException io?io:new IOException("ticketed world close failed",failure));}
                     }
                     // The final drain has no next tick. Write its completions before closing.

@@ -162,12 +162,7 @@ final class DesertPyramidPlacement {
     private void fillDown(int x,int y,int z,int state) {
         var p=pos(x,y,z);
         if(!inside(p)) return;
-        while(p.y()>region.level().minY()+1) {
-            int old=region.state(p); String name=FeatureFacts.block(old);
-            if(!ChunkProperties.vanilla26_4_1().air(old)&&!name.equals("minecraft:water")&&!name.equals("minecraft:lava")
-                    &&!name.equals("minecraft:glow_lichen")&&!name.equals("minecraft:seagrass")&&!name.equals("minecraft:tall_seagrass")) break;
-            region.set(p,state,2); p=p.move(0,-1,0);
-        }
+        StructureSupports.fillDown(region,p,state,false);
     }
     private static int face(int state,int direction) { return FeatureFacts.property(state,"facing",DIRECTIONS[direction]); }
 
