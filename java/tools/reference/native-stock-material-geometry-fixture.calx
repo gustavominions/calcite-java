@@ -1,0 +1,31 @@
+/// Pinned Native MaterialSystem.run_surface; input/output uses the actual rig framing.
+module native_stock_material_geometry_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import pack.data.{Data}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import rig.frame.{Outcome,read_frame,write_frame}
+import rig.surface.{run_surface}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data=Data.of_zip(zip.copy())
+    let reg=load_registries(vanilla_only(zip),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let sc=StateCodec.new(blocks)
+    while let frame=read_frame(){
+        match run_surface(frame.header,frame.blobs,data,sc,states,biomes){
+            Outcome.Done {output,blobs}=>write_frame(output,blobs),
+            Outcome.Unimplemented(e)=>panic(e),
+            Outcome.Failed(e)=>panic(e),
+        }
+    }
+}

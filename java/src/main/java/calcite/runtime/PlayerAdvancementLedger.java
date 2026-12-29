@@ -397,6 +397,23 @@ final class PlayerAdvancementLedger {
         return rewards;
     }
     List<Reward> placed(String state,long now){
+        return placed(state,null,null,0,now);
+    }
+    /** Existing committed stock placement, queried only through its held no-load world view. */
+    List<Reward> placedAt(calcite.game.BlockPos at,LivePlayWorld world,long now){
+        return placedAt(at,null,world,now);
+    }
+    List<Reward> placedAt(calcite.game.BlockPos at,String captured,LivePlayWorld world,long now){
+        if(listeners("placed_block").isEmpty())return List.of();
+        var state=world.state(at);
+        if(state.isEmpty())return captured==null?List.of():placed(captured,now);
+        int actual=state.getAsInt();var r=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(actual<0||actual>=r.blockStates().size())return captured==null?List.of():placed(captured,now);
+        // Existing simple match_block callers keep their prior captured-state semantics.
+        // Only the new exact location plans use the current committed origin/neighbor state.
+        return placed(captured==null?r.commandText(actual):captured,at,world,actual,now);
+    }
+    private List<Reward> placed(String state,calcite.game.BlockPos at,LivePlayWorld world,int actual,long now){
         if(listeners("placed_block").isEmpty())return List.of();
         int bracket=state.indexOf('[');
         String block=bracket<0?state:state.substring(0,bracket);
@@ -405,6 +422,10 @@ final class PlayerAdvancementLedger {
             int equals=part.indexOf('=');if(equals>0)properties.put(part.substring(0,equals),part.substring(equals+1));
         }
         return event("placed_block",now,c->{
+            if(world!=null){
+                var plan=catalog.placedPlan(c);
+                if(plan!=null)return plan.holds(actual,at,world::state);
+            }
             if(c.size()!=1||!(c.get("location") instanceof Map<?,?> location)
                     ||!"minecraft:match_block".equals(location.get("type"))
                     ||!Set.of("type","blocks","state").containsAll(location.keySet()))return false;

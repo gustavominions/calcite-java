@@ -1,0 +1,137 @@
+/// Full stock MineshaftPiece postProcess: floor repair, chain vs pillar,
+/// crossing control, corridor rails and saved cave-spider spawner.
+module native_stock_mineshaft_support
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.drawing.{Frame}
+import worldgen.facts.{Facts,SOUTH,WEST,NORTH,EAST}
+import worldgen.mineshaft_pieces.{mineshaft_piece}
+import worldgen.pieces.{Piece,PieceData,Field,field_of,flag}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.template.{Bounds}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn state(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let stone=u16.wrap(state(f,"stone"))
+    let air=u16.wrap(f.ids.air_state)
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..6 {marked.push(List<u16>())}
+        var states=List<u16>()
+        for y in 0..96 {for _ in 0..256 {states.push(if y<80 {stone}else{air})}}
+        let fill=Filled {min_y:0,height:96,states:states,ocean_floor:[80;256],world_surface:[80;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([biome;384]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:96,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    let blocking=biomes.tag_ids(Identifier {namespace:"minecraft",path:"mineshaft_blocking"})
+    var out=List<u8>()
+    word(mut out,f.block_count)
+    for block in 0u32..f.block_count {word(mut out,if f.is_a_str(block,"FallingBlock") {1u32}else{0u32})}
+    for (cx,cz,seed) in [(0,0,1i64),(-17,3,47i64)] {
+        for variant in 0..8 {
+            for turn in 0..if variant<6 {4}else{1} {
+                // Six corridor canopy types, and actual single/double crossing
+                // controls. Different stock woods, signed chunk positions.
+                let corridor=variant<6
+                let mesa=variant&1!=0
+                let width=if corridor {if turn&1==0 {3}else{10}}else{5}
+                let depth=if corridor {if turn&1==0 {10}else{3}}else{5}
+                let x=(cx<<4)+3
+                let z=(cz<<4)+3
+                let y=40
+                let bb=Bounds {min_x:x,min_y:y,min_z:z,max_x:x+width-1,max_y:y+if variant==7 {6}else{2},max_z:z+depth-1}
+                let fields: List<Field> = if corridor {[field_of("MST",Tag.Int(if mesa {1}else{0})),field_of("hr",flag(variant!=5)),field_of("sc",flag(variant==5)),field_of("hps",flag(false)),field_of("Num",Tag.Int(2))]}else{[field_of("MST",Tag.Int(if mesa {1}else{0})),field_of("tf",flag(variant==7)),field_of("D",Tag.Byte(i8.wrap(turn)))]}
+                var piece=Piece {kind:String(if corridor {"minecraft:mscorridor"}else{"minecraft:mscrossing"}),bb:bb,orientation:if corridor {[SOUTH,WEST,NORTH,EAST][usize.wrap(turn)]}else{-1},gen_depth:1,data:PieceData.Fields(fields)}
+                let fr=Frame.of(piece)
+                var r=blank(f,biome,seed,cx,cz)
+                let air=f.ids.air_state
+                for px in bb.min_x..bb.max_x+1 {
+                    for pz in bb.min_z..bb.max_z+1 {
+                        for py in 31..55 {_=r.set_block(f,px,py,pz,air,2)}
+                    }
+                }
+                let fence=state(f,if mesa {"dark_oak_fence"}else{"oak_fence"})
+                let planks=state(f,if mesa {"dark_oak_planks"}else{"oak_planks"})
+                if corridor {
+                    let ceiling=state(f,["stone","sand","white_concrete_powder","suspicious_sand","gravel","air"][usize.wrap(variant)])
+                    for dz in [2,7] {
+                        for dx in [0,2] {
+                            let px=fr.x(dx,dz)
+                            let pz=fr.z(dx,dz)
+                            let base=if turn&1==0 and dx==0 {fence}else if turn&1!=0 and dx==0 {state(f,"iron_chain")}else{planks}
+                            _=r.set_block(f,px,39,pz,base,2)
+                            _=r.set_block(f,px,44,pz,ceiling,2)
+                        }
+                    }
+                } else {
+                    // Crossing floor has the same direct planks write owner,
+                    // including over the old structure's fence/chain.
+                    _=r.set_block(f,x+1,39,z+1,fence,2)
+                    _=r.set_block(f,x+3,39,z+3,state(f,"iron_chain"),2)
+                    _=r.set_block(f,x+1,bb.max_y+1,z+1,planks,2)
+                    _=r.set_block(f,x+3,bb.max_y+1,z+3,planks,2)
+                }
+                var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+                let area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:95,max_z:(cz<<4)+15}
+                match mineshaft_piece(f,mut r,mut placer,mut piece,area,blocking) {ok=>{},err(t)=>panic("{t.exception}: {t.message}")}
+                let after=match piece.data {PieceData.Fields(rows)=>rows.copy(),_=>panic("missing fields")}
+                var hps=false
+                for each in after {if each.name=="hps" {hps=(each.value.byte_value() ?? 0i8)!=0i8}}
+                word(mut out,if hps {1u32}else{0u32})
+                let c=r.chunks[4].copy()
+                for i in 0usize..24576 {word(mut out,if i<c.filled.state_len() {c.filled.state_at(i)}else{f.ids.air_state})}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()] {
+                    word(mut out,u32.wrap(ticks.len()))
+                    for tick in ticks {word(mut out,tick.kind);w(mut out,tick.x);w(mut out,tick.y);w(mut out,tick.z);w(mut out,tick.priority)}
+                }
+                for marked in c.filled.marked.copy() {
+                    word(mut out,u32.wrap(marked.len()))
+                    for m in marked {word(mut out,u32(m))}
+                }
+                var saved=List<u8>()
+                Tag.List(c.saved_block_entities(f,mut logs)).write_any(mut saved)!
+                word(mut out,u32.wrap(saved.len()));out.extend(saved)
+                word(mut out,u32.wrap(c.entities.len()))
+                w(mut out,placer.next_int())
+                w(mut out,r.random.next_int())
+            }
+        }
+    }
+    write(out)
+    flush()
+}

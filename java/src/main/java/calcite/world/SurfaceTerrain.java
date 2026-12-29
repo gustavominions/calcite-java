@@ -47,6 +47,7 @@ public final class SurfaceTerrain {
     private final int[] bands;
     private final Rule root;
     private String missingRuleNoise;
+    private boolean oreRule;
 
     public SurfaceTerrain(SurfaceAssets assets,String name,long seed,ClimateBiomeSource source,Object custom) {
         this.assets=java.util.Objects.requireNonNull(assets,"verified surface assets");
@@ -145,7 +146,11 @@ public final class SurfaceTerrain {
         var context=density.context();
         context.blendAccess(blender);
         var preliminaryVolume=new TerrainNoise.Volume(16,1,16,cx<<4,0,cz<<4,1,1,1);
-        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,quartLookup,preliminaryVolume);
+        int oreTop=lo;
+        if(oreRule)for(int x=0;x<16;x++)for(int z=0;z<16;z++)
+            oreTop=Math.max(oreTop,Math.min(hi,from.worldSurface(x,z)));
+        var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,
+                quartLookup,preliminaryVolume,lo,Math.max(lo+1,oreTop));
         int[] ceiling=new int[hi-lo];
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
@@ -281,22 +286,41 @@ public final class SurfaceTerrain {
         return VanillaWorldRegistries.v26_4_1().commandText(state).startsWith("minecraft:water[");
     }
 
+    private record OreFields(OreDensity.Field shape,OreDensity.Field richness,OreDensity.Field gap,
+                             boolean prepareShape,boolean privateSamplers) {}
+
     private final class Cursor {
         final ClimateRouter.Context densityScratch;
         final Map<BiomeZoom.Quart,String> biomeCache;
         final int lowQuart,highQuart;
         final QuartLookup quartLookup;
         final TerrainNoise.Volume preliminaryVolume;
+        final int oreBottom,oreTop;
+        private java.util.IdentityHashMap<Object,OreFields> preparedOres;
         final double[] noise2=new double[columnNoiseSlots.size()];
         final int[] noiseEpoch=new int[columnNoiseSlots.size()];
         int epoch;
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
-               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume) {
+               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,int oreBottom,int oreTop) {
             this.preliminaryVolume=preliminaryVolume;
+            this.oreBottom=oreBottom;this.oreTop=oreTop;
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.quartLookup=quartLookup;
+        }
+        OreFields prepare(Object id,java.util.function.Supplier<OreFields> factory) {
+            if(preparedOres==null)preparedOres=new java.util.IdentityHashMap<>();
+            return preparedOres.computeIfAbsent(id,unused->{
+                var fields=factory.get();
+                if(fields.prepareShape) {
+                    // The native shape is the initial terrain's narrowed volume,
+                    // not a volume widened later by an eroded-badlands pillar.
+                    fields.shape.beginVolume(new TerrainNoise.Volume(16,oreTop-oreBottom,16,
+                            preliminaryVolume.x(),oreBottom,preliminaryVolume.z(),1,1,1));
+                }
+                return fields;
+            });
         }
         void reset(int x,int z,int slopeX,int slopeZ) {
             this.x=x; this.z=z; steep=slopeX<=-4||slopeZ>=4;
@@ -354,6 +378,7 @@ public final class SurfaceTerrain {
                 yield cursor->bands[(cursor.y+Math.round((float)cursor.noise(noise,slot,false)*4.0f)+192)%192];
             }
             case "minecraft:ore_vein","ore_vein" -> {
+                oreRule=true;
                 final class DepthReference implements OreDensity.Field {
                     private TerrainDensity overworld;
                     private ClimateRouter.Context context;
@@ -365,20 +390,27 @@ public final class SurfaceTerrain {
                         return overworld.scalarClimateDepth(context,x,y,z);
                     }
                 }
-                var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),settings);
-                var shape=fieldsReader.read(fields.get("density"),recursion+1);
-                var richness=fieldsReader.read(fields.get("richness"),recursion+1);
-                var gap=fieldsReader.read(fields.get("filler_gap"),recursion+1);
+                java.util.function.Supplier<OreFields> factory=()->{
+                    var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),settings);
+                    var shape=fieldsReader.read(fields.get("density"),recursion+1);
+                    boolean prepare=fieldsReader.preparedVolume();
+                    var richness=fieldsReader.read(fields.get("richness"),recursion+1);
+                    var gap=fieldsReader.read(fields.get("filler_gap"),recursion+1);
+                    return new OreFields(shape,richness,gap,prepare,fieldsReader.preparedVolume());
+                };
+                var original=factory.get(); // validate once, before the first terrain operation
+                Object oreId=new Object();
                 int ore=state(fields.get("ore_block")), raw=state(fields.get("raw_ore_block")), filler=state(fields.get("filler_block"));
                 float chance=SurfaceRuleCodec.floatRange(fields.get("raw_ore_chance"),0f,1f);
                 Positional rnd=factory("minecraft:ore");
                 yield cursor->{
                     int x=cursor.x,y=cursor.y,z=cursor.z;
-                    float valueAt=shape.at(x,y,z,true);
+                    var chosen=original.privateSamplers?cursor.prepare(oreId,factory):original;
+                    float valueAt=chosen.shape.at(x,y,z,y>=cursor.oreBottom&&y<cursor.oreTop);
                     if(valueAt<=0f) return NONE;
                     var source=rnd.at(x,y,z);
                     if(source.nextFloat()>valueAt) return NONE;
-                    if(source.nextFloat()<richness.at(x,y,z,false)&&gap.at(x,y,z,false)<0f)
+                    if(source.nextFloat()<chosen.richness.at(x,y,z,false)&&chosen.gap.at(x,y,z,false)<0f)
                         return source.nextFloat()<chance?raw:ore;
                     return filler;
                 };

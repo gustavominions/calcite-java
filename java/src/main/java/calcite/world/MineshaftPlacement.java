@@ -112,7 +112,11 @@ final class MineshaftPlacement {
     }
     private int world(int x,int y,int z){return region.state(new FeatureRegion.Pos(x,y,z));}
     private void plank(int x,int y,int z) {
-        if(interior(x,y,z)&&!facts.sturdy(get(x,y,z),1))put(planks,x,y,z);
+        if(!interior(x,y,z))return;
+        var at=pos(x,y,z);
+        // Native setPlanksBlock is a direct world write. It does not go
+        // through the piece's keep-wood/fence/chain filters or clipping.
+        if(!facts.sturdy(region.state(at),1))region.set(at,planks,2);
     }
     private boolean corridor(WorldgenRandom random,boolean rails,boolean spider,boolean placed,int sections) {
         int length=sections*5-1;
@@ -194,7 +198,7 @@ final class MineshaftPlacement {
             }
             if(above) {
                 int at=p.y()+d,s=world(p.x(),at,p.z());boolean empty=replaceable(s);
-                if(!empty&&facts.sturdyCenter(s,0)) {
+                if(!empty&&facts.sturdyCenter(s,0)&&!facts.fallingBlock(s)) {
                     region.set(p.move(0,1,0),fence,2);
                     for(int by=p.y()+2;by<at;by++)region.set(new FeatureRegion.Pos(p.x(),by,p.z()),CHAIN,2);
                     return;

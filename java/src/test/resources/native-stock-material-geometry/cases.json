@@ -1,0 +1,641 @@
+[
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.12,
+              "right": {
+                "type": "minecraft:mul",
+                "left": 0.025,
+                "right": {
+                  "type": "minecraft:distance_to_point",
+                  "point": [
+                    8,
+                    0,
+                    8
+                  ],
+                  "metric": "euclidean"
+                }
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": {
+            "type": "minecraft:slice",
+            "axis": "y",
+            "coordinate": 8,
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.6,
+              "right": {
+                "type": "minecraft:mul",
+                "left": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.012,
+                  "y_scale": 0.012
+                },
+                "right": 0.4
+              }
+            }
+          },
+          "filler_gap": -1,
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.48,
+              "right": {
+                "type": "minecraft:domain_warp",
+                "input": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.07,
+                  "y_scale": 0.07
+                },
+                "offset_x": {
+                  "type": "minecraft:gradient",
+                  "axis": "z",
+                  "from_coordinate": -16,
+                  "to_coordinate": 16,
+                  "from_value": -6,
+                  "to_value": 6,
+                  "tiling": "repeat"
+                },
+                "offset_y": {
+                  "type": "minecraft:gradient",
+                  "axis": "y",
+                  "from_coordinate": -64,
+                  "to_coordinate": 64,
+                  "from_value": -7,
+                  "to_value": 7
+                },
+                "offset_z": 3
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": 0.75,
+          "filler_gap": {
+            "type": "minecraft:domain_warp",
+            "input": {
+              "type": "minecraft:add",
+              "left": -0.5,
+              "right": {
+                "type": "minecraft:mul",
+                "left": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.1,
+                  "y_scale": 0.1
+                },
+                "right": 0.3
+              }
+            },
+            "offset_x": 7
+          },
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:spline",
+              "spline": {
+                "coordinate": {
+                  "type": "minecraft:gradient",
+                  "axis": "x",
+                  "from_coordinate": -8,
+                  "to_coordinate": 8,
+                  "from_value": -1,
+                  "to_value": 1,
+                  "tiling": "mirrored_repeat"
+                },
+                "points": [
+                  {
+                    "location": -1,
+                    "value": 0.22,
+                    "derivative": 0.05
+                  },
+                  {
+                    "location": 0,
+                    "value": 0.8,
+                    "derivative": 0.2
+                  },
+                  {
+                    "location": 1,
+                    "value": 0.4,
+                    "derivative": -0.1
+                  }
+                ]
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": 0.6,
+          "filler_gap": -1,
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:upscale",
+              "input": {
+                "type": "minecraft:add",
+                "left": 0.47,
+                "right": {
+                  "type": "minecraft:mul",
+                  "left": 0.6,
+                  "right": {
+                    "type": "minecraft:noise",
+                    "noise": "minecraft:ore_veininess",
+                    "xz_scale": 0.11,
+                    "y_scale": 0.11
+                  }
+                }
+              },
+              "x": {
+                "mode": "nearest_neighbor",
+                "cell_size": 3
+              },
+              "y": {
+                "mode": "interpolate_cosine",
+                "cell_size": 5
+              },
+              "z": {
+                "mode": "interpolate_cubic",
+                "cell_size": 4
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": {
+            "type": "minecraft:upscale",
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.47,
+              "right": {
+                "type": "minecraft:mul",
+                "left": 0.6,
+                "right": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.11,
+                  "y_scale": 0.11
+                }
+              }
+            },
+            "x": {
+              "mode": "b_spline_cubic",
+              "cell_size": 3
+            },
+            "y": {
+              "mode": "interpolate_cubic",
+              "cell_size": 5
+            },
+            "z": {
+              "mode": "b_spline_cubic",
+              "cell_size": 4
+            }
+          },
+          "filler_gap": -1,
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.33,
+              "right": {
+                "type": "minecraft:mul",
+                "left": {
+                  "type": "minecraft:find_top_surface",
+                  "density": {
+                    "type": "minecraft:sub",
+                    "left": {
+                      "type": "minecraft:gradient",
+                      "axis": "x",
+                      "from_coordinate": 0,
+                      "to_coordinate": 16,
+                      "from_value": 1,
+                      "to_value": 25,
+                      "tiling": "repeat"
+                    },
+                    "right": {
+                      "type": "minecraft:gradient",
+                      "axis": "y",
+                      "from_coordinate": -64,
+                      "to_coordinate": 64,
+                      "from_value": -64,
+                      "to_value": 64
+                    }
+                  },
+                  "upper_bound": 32,
+                  "lower_bound": -32,
+                  "cell_height": 4
+                },
+                "right": 0.025
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": {
+            "type": "minecraft:slice",
+            "axis": "y",
+            "coordinate": 8,
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.6,
+              "right": {
+                "type": "minecraft:mul",
+                "left": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.012,
+                  "y_scale": 0.012
+                },
+                "right": 0.4
+              }
+            }
+          },
+          "filler_gap": -1,
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "6658302110444842853",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      384
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:eroded_badlands"
+    },
+    "ops": [
+      [
+        "surface",
+        1880,
+        -1546
+      ],
+      [
+        "surface",
+        -71,
+        -169
+      ]
+    ],
+    "rule": {
+      "type": "minecraft:sequence",
+      "sequence": [
+        {
+          "type": "minecraft:ore_vein",
+          "density": {
+            "type": "minecraft:clamp",
+            "input": {
+              "type": "minecraft:upscale",
+              "input": {
+                "type": "minecraft:add",
+                "left": 0.47,
+                "right": {
+                  "type": "minecraft:mul",
+                  "left": 0.6,
+                  "right": {
+                    "type": "minecraft:noise",
+                    "noise": "minecraft:ore_veininess",
+                    "xz_scale": 0.11,
+                    "y_scale": 0.11
+                  }
+                }
+              },
+              "x": {
+                "mode": "nearest_neighbor",
+                "cell_size": 3
+              },
+              "y": {
+                "mode": "interpolate_cosine",
+                "cell_size": 5
+              },
+              "z": {
+                "mode": "interpolate_cubic",
+                "cell_size": 4
+              }
+            },
+            "min": 0.07,
+            "max": 0.93
+          },
+          "richness": {
+            "type": "minecraft:upscale",
+            "input": {
+              "type": "minecraft:add",
+              "left": 0.47,
+              "right": {
+                "type": "minecraft:mul",
+                "left": 0.6,
+                "right": {
+                  "type": "minecraft:noise",
+                  "noise": "minecraft:ore_veininess",
+                  "xz_scale": 0.11,
+                  "y_scale": 0.11
+                }
+              }
+            },
+            "x": {
+              "mode": "b_spline_cubic",
+              "cell_size": 3
+            },
+            "y": {
+              "mode": "interpolate_cubic",
+              "cell_size": 5
+            },
+            "z": {
+              "mode": "b_spline_cubic",
+              "cell_size": 4
+            }
+          },
+          "filler_gap": -1,
+          "ore_block": {
+            "id": "minecraft:iron_ore"
+          },
+          "raw_ore_block": {
+            "id": "minecraft:raw_iron_block"
+          },
+          "filler_block": {
+            "id": "minecraft:tuff"
+          },
+          "raw_ore_chance": 0.2
+        },
+        {
+          "type": "minecraft:block",
+          "result_state": {
+            "id": "minecraft:stone"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "seed": "42",
+    "settings": "minecraft:overworld",
+    "level": [
+      -64,
+      128
+    ],
+    "source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "ops": [
+      [
+        "surface",
+        0,
+        0
+      ],
+      [
+        "surface",
+        -3,
+        4
+      ],
+      [
+        "surface",
+        9,
+        -7
+      ]
+    ]
+  }
+]

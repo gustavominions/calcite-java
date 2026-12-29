@@ -113,6 +113,13 @@ final class FeatureFacts {
     boolean precipitates(String biome) { return Boolean.TRUE.equals(SurfaceAssets.map(tags.get("precipitation")).get(biome)); }
     boolean liquid(int state) { return (flags[state]&16)!=0; }
     String shape(int state) { return SurfaceAssets.text(ClimateRouter.list(tags.get("shape_classes")).get(blockId(state))); }
+    /** Native Facts.is_a(block, "FallingBlock") over the authenticated stock
+     * class catalog. Concrete powder has its own neighbor-shape override;
+     * brushable blocks do not inherit FallingBlock. */
+    boolean fallingBlock(int state) {
+        String shape=shape(state);
+        return shape.equals("FallingBlock")||shape.equals("ConcretePowderBlock");
+    }
     int optionalLeafDistance(int state) { return treeDistances[state]; }
     int leafDistance(int state) {
         int value=treeDistances[state];

@@ -1,0 +1,34 @@
+/// Native actual advancement award, OR completion and canonical saved bytes for each selected criterion.
+module stock_bookshelf_grant_fixture
+import world.advancements.{Advancements,PlayerAdvancements,TimeOffsets}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import storage.progress.{Kind,ProgressFiles}
+import server.log.{Entry}
+import json.tree.{Json}
+import std.env.{args}
+import std.bytes.{hex}
+fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs) ?? panic("native registries")
+    let a=Advancements.of_unchecked(regs)
+    let id="minecraft:adventure/read_power_of_chiseled_bookshelf"
+    let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
+    for criterion in ["chiseled_bookshelf","comparator"]{
+        var p=PlayerAdvancements.fresh(a)
+        var found=false
+        for (row,_) in p.listening(String("minecraft:placed_block")){
+            if row.id.to_string()==id and row.criterion==criterion{
+                _=p.award(a,row.at,row.criterion,1760000000000i64)
+                found=true
+            }
+        }
+        assert(found)
+        let members=p.to_json(a,TimeOffsets.Fixed(0))
+        let saved=files.text(members.copy())
+        let cold=PlayerAdvancements.loaded(a,some(Json.Object(members)),String("stock-fixture"),mut logs)
+        for (row,_) in cold.listening(String("minecraft:placed_block")){assert(row.id.to_string()!=id)}
+        println("{criterion}\t{hex(saved.to_bytes())}")
+    }
+}

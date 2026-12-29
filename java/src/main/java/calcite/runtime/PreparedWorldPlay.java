@@ -2217,7 +2217,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(mapSoundSeeds!=null&&punch!=null)use.withEmptyMapUse(world.stockMapScaling(),dimension,mapSoundSeeds,
                 body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},
                 hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
-        use.onPlaced(state->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.placed(state,advancementTime));});
+        use.onPlaced((at,state)->{
+            if(advancementLedger==null)return;
+            // Neighbor-dependent stock advancements have a reference only for the
+            // verified ordinary vanilla realm, never a selected custom predicate.
+            if(world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()&&
+                    realm.type().equals(dimension)&&realm.ceiling()==dimension.equals("minecraft:the_nether")&&
+                    (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+                applyAdvancementRewards(advancementLedger.placedAt(at,state,hooks.world(),advancementTime));
+            else applyAdvancementRewards(advancementLedger.placed(state,advancementTime));
+        });
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
         if(vitals!=null)use.withCakeVitals(()->vitals);
         ticketWorld.blockLoot().ifPresent(loot->use.withCakeLoot(loot,()->ticketWorld.stockGameRules().flag("block_drops")));

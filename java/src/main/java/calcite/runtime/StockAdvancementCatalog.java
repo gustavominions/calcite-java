@@ -35,6 +35,7 @@ public final class StockAdvancementCatalog {
     private final List<String> registryOrder;
     final PlayerAdvancementLedger.LocationPlan locationPlan;
     private final Map<String,List<Listener>> recipes;
+    private final Map<Map<?,?>,StockPlacedAdvancements.Plan> placedPlans;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
@@ -70,6 +71,12 @@ public final class StockAdvancementCatalog {
         unlocks.replaceAll((k,v)->List.copyOf(v));recipes=Map.copyOf(unlocks);
         locationPlan=new PlayerAdvancementLedger.LocationPlan(insertion.getOrDefault("minecraft:location",List.of()));
         itemPlans=verifiedBundle?ownedItemPlans(source):Map.of();
+        var placement=new java.util.IdentityHashMap<Map<?,?>,StockPlacedAdvancements.Plan>();
+        if(verifiedBundle)for(var row:triggeredBy("minecraft:placed_block")){
+            var plan=StockPlacedAdvancements.exact(row);
+            if(plan!=null)placement.put(row.criterion().conditions(),plan);
+        }
+        placedPlans=java.util.Collections.unmodifiableMap(placement);
     }
     private static List<Listener> bucketOrder(List<Listener> source){
         var ordered=new ArrayList<>(source);
@@ -255,6 +262,7 @@ public final class StockAdvancementCatalog {
 
     Definition definition(String id){return definitions.get(id);}
     List<String> registryOrder(){return registryOrder;}
+    StockPlacedAdvancements.Plan placedPlan(Map<?,?> conditions){return placedPlans.get(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){

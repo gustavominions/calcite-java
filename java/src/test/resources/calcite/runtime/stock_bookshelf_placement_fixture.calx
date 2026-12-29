@@ -1,0 +1,74 @@
+/// Actual native condition_holds of the two selected verified stock placement criteria.
+module stock_bookshelf_placement_fixture
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_placement_level.{PlacementLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,condition_holds}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.fs.{read}
+
+fn scene(loot:Loot,f:Facts,shelf:Tag,comparator:Tag,label:String,origin:u32,near:List<(i32,i32,u32)>){
+    let (x,y,z)=(-17,64,31)
+    var held:List<(i32,i32,i32,u32)>=[(x,y,z,origin)]
+    var stated=List<String>()
+    for (dx,dz,state) in near{
+        held.push((x+dx,y,z+dz,state))
+        stated.push("{dx},{dz},{state}")
+    }
+    let level=PlacementLevel {held:held}
+    let params=LootParams {origin:some((f64(x)+0.5,f64(y)+0.5,f64(z)+0.5)),state:some(origin)}
+    var missing=List<String>()
+    var random=LegacyRandom.new(42)
+    let sb=condition_holds(loot,f,level,mut random,shelf,params,mut missing)
+    let cp=condition_holds(loot,f,level,mut random,comparator,params,mut missing)
+    assert(missing.is_empty(),"{label}: {missing}")
+    var untouched=LegacyRandom.new(42)
+    let after=random.next_int()
+    assert(after==untouched.next_int(),"passive criterion consumed RNG")
+    let cells=if stated.is_empty(){String("-")}else{stated.join(";")}
+    println("{label}\t{x}\t{y}\t{z}\t{origin}\t{cells}\t{sb}\t{cp}\t{after}")
+}
+fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let r=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs) ?? panic("registries")
+    let blocks=r.find_builtin(String("block"))!
+    let fluids=r.find_builtin(String("fluid"))!
+    let f=Facts.new(r.builtin[blocks].copy(),r.builtin[fluids].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(r))
+    let text=String.from_utf8(read(a[1].copy())!)!
+    let lines=text.split("\n")
+    let first=lines[0].split("\t")
+    let second=lines[1].split("\t")
+    assert(first[0]=="chiseled_bookshelf" and second[0]=="comparator")
+    let shelf=parse(first[1].copy())!
+    let comparator=parse(second[1].copy())!
+    let shelf_state=f.default_state(f.block_named(String("minecraft:chiseled_bookshelf"))!)
+    let comparator_state=f.default_state(f.block_named(String("minecraft:comparator"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let air=f.ids.air_state
+    let side:List<(String,String,i32,i32)>=[("north","south",0,-1),("south","north",0,1),("west","east",-1,0),("east","west",1,0)]
+    for (facing,opposite,dx,dz) in side{
+        let oriented=f.with_name(comparator_state,String("facing"),facing.copy())!
+        let flipped=f.with_name(comparator_state,String("facing"),opposite.copy())!
+        let powered=f.with_bool(f.with_name(oriented,String("mode"),String("subtract"))!,String("powered"),true)!
+        scene(loot,f,shelf,comparator,"comparator-{facing}-right",oriented,[(dx,dz,shelf_state)])
+        scene(loot,f,shelf,comparator,"comparator-{facing}-powered",powered,[(dx,dz,shelf_state)])
+        scene(loot,f,shelf,comparator,"comparator-{facing}-wrong",oriented,[(-dx,-dz,shelf_state),(dx,dz,air)])
+        scene(loot,f,shelf,comparator,"comparator-{facing}-stone",oriented,[(dx,dz,stone)])
+        scene(loot,f,shelf,comparator,"comparator-{facing}-unheld",oriented,[(-dx,-dz,shelf_state)])
+        scene(loot,f,shelf,comparator,"shelf-{facing}-right",shelf_state,[(-dx,-dz,oriented)])
+        scene(loot,f,shelf,comparator,"shelf-{facing}-powered",shelf_state,[(-dx,-dz,powered)])
+        scene(loot,f,shelf,comparator,"shelf-{facing}-wrong",shelf_state,[(-dx,-dz,flipped)])
+        scene(loot,f,shelf,comparator,"shelf-{facing}-wrong-side",shelf_state,[(dx,dz,oriented)])
+        scene(loot,f,shelf,comparator,"shelf-{facing}-air",shelf_state,[(-dx,-dz,air)])
+    }
+    scene(loot,f,shelf,comparator,String("shelf-unheld"),shelf_state,[])
+    scene(loot,f,shelf,comparator,String("wrong-origin"),stone,[(1,0,shelf_state),(-1,0,comparator_state)])
+}

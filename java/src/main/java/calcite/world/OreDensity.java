@@ -13,12 +13,16 @@ import static calcite.world.SurfaceAssets.text;
 final class OreDensity {
     @FunctionalInterface interface Field {
         float at(int x,int y,int z,boolean volume);
+        default void beginVolume(TerrainNoise.Volume volume) {}
     }
     private final SurfaceAssets assets;
     private final Function<String,TerrainNoise> noise;
     private final Field overworldDepth;
     private final SurfaceAssets.Settings settings;
     private int nodes;
+    private boolean preparedVolume;
+
+    boolean preparedVolume() { return preparedVolume; }
 
     OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth,
                SurfaceAssets.Settings settings) {
@@ -30,13 +34,19 @@ final class OreDensity {
     }
 
     private static Field field(DirectDensitySlice.Root root) {
-        return (x,y,z,bulk)->bulk?root.sampler().inVolume(x,y,z):root.sampler().sample(x,y,z);
+        return new Field() {
+            @Override public float at(int x,int y,int z,boolean bulk) {
+                return bulk?root.sampler().inVolume(x,y,z):root.sampler().sample(x,y,z);
+            }
+            @Override public void beginVolume(TerrainNoise.Volume volume) { root.sampler().beginVolume(volume); }
+        };
     }
 
     private static DirectDensitySlice.Root fieldRoot(Field f) {
         return new DirectDensitySlice.Root(7,null,new DirectDensitySlice.Sampler() {
             @Override public float sample(int x,int y,int z) { return f.at(x,y,z,false); }
             @Override public float inVolume(int x,int y,int z) { return f.at(x,y,z,true); }
+            @Override public void beginVolume(TerrainNoise.Volume volume) { f.beginVolume(volume); }
         });
     }
 
@@ -90,6 +100,7 @@ final class OreDensity {
                 yield new DirectDensitySlice.Root(in.axes(),op.range(in.range()),new DirectDensitySlice.Sampler() {
                     @Override public float sample(int x,int y,int z) { return op.sample(in.sampler().sample(x,y,z)); }
                     @Override public float inVolume(int x,int y,int z) { return op.sample(in.sampler().inVolume(x,y,z)); }
+                    @Override public void beginVolume(TerrainNoise.Volume volume) { in.sampler().beginVolume(volume); }
                 });
             }
             case "clamp" -> DensityBinary.clamp(root(f.get("input"),depth+1),constant(f.get("min")),constant(f.get("max")));
@@ -130,10 +141,46 @@ final class OreDensity {
                 var g=DensityGradient.read(f,settings.minY(),settings.height(),settings.sea());
                 yield new DirectDensitySlice.Root(g.axes(),g.range(),g::sample);
             }
+            case "distance_to_point" -> {
+                var d=DensityDistance.read(f);
+                yield new DirectDensitySlice.Root(d.axes(),d.range(),d::sample);
+            }
+            case "slice" -> {
+                preparedVolume=true;
+                yield DensityAxisSlice.Axis.named(f.get("axis")).compile(root(f.get("input"),depth+1),i(f.get("coordinate")));
+            }
+            case "find_top_surface" -> {
+                preparedVolume=true;
+                yield DensityExtended.findTop(root(f.get("density"),depth+1),root(f.get("upper_bound"),depth+1),
+                        i(f.get("lower_bound")),i(f.get("cell_height")));
+            }
+            case "domain_warp" -> {
+                preparedVolume=true;
+                Object dx=f.containsKey("offset_x")?f.get("offset_x"):0L;
+                Object dy=f.containsKey("offset_y")?f.get("offset_y"):0L;
+                Object dz=f.containsKey("offset_z")?f.get("offset_z"):0L;
+                Float cx=literal(dx),cy=literal(dy),cz=literal(dz);
+                if(cx!=null&&cy!=null&&cz!=null&&Float.floatToRawIntBits(cx)==0
+                        &&Float.floatToRawIntBits(cy)==0&&Float.floatToRawIntBits(cz)==0)
+                    throw new IllegalArgumentException("at least one density warp offset is required");
+                yield DensityExtended.warp(root(f.get("input"),depth+1),root(dx,depth+1),root(dy,depth+1),
+                        root(dz,depth+1),cx,cy,cz);
+            }
+            case "spline" -> {
+                preparedVolume=true;
+                yield DensitySpline.read(f.get("spline"),node->root(node,depth+1));
+            }
             case "upscale" -> {
-                var source=field(root(f.get("input"),depth+1));
-                int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
-                yield fieldRoot((x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk));
+                var child=root(f.get("input"),depth+1);
+                if(!preparedVolume&&linear(f.get("x"))&&linear(f.get("y"))&&linear(f.get("z"))) {
+                    // The stock ore pack uses this original specialized linear grid.
+                    var source=field(child);
+                    int sx=cell(map(f.get("x"))),sy=cell(map(f.get("y"))),sz=cell(map(f.get("z")));
+                    yield fieldRoot((x,y,z,bulk)->grid(source,sx,sy,sz,x,y,z,bulk));
+                }
+                preparedVolume=true;
+                try { yield DensityExtended.upscale(child,f); }
+                catch(UnsupportedOperationException bad){throw new IllegalArgumentException(bad.getMessage(),bad);}
             }
             default -> throw new IllegalArgumentException("unsupported density: "+f.get("type"));
         };
@@ -141,6 +188,10 @@ final class OreDensity {
 
     private TerrainNoise namedNoise(Map<?,?> f) {
         return noise.apply(ClimateRouter.qualified(text(f.get("noise"))));
+    }
+
+    private static boolean linear(Object raw) {
+        return raw instanceof Map<?,?> f&&"interpolate_linear".equals(f.get("mode"));
     }
 
     private static int cell(Map<?,?> f) {
