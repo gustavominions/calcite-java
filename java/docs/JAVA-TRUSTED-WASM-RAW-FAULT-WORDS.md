@@ -46,3 +46,27 @@ optional ChicoryEndpointTest actual guest suite, direct core/session,
 trusted error words, pinned text and previous root engine-trap regressions
 pass. No performance claim and no full native isolation/diagnostic parity
 is made.
+
+## shared callback settlement
+
+The actual admitted cohort now applies the native `Guard.settle` verdict
+order at its existing raw shared meter: if a callback returned a negative
+status **and** exceeded the tick budget, the measured budget fault takes
+precedence. The module's callback result is observed once, after the
+meter, before the existing service transactions settle. Previously the
+negative return was reported before the clock settled, and an overrun
+with that negative return was misclassified. A skipped invocation still
+produces no entered callback fault; an entered failure still rolls back.
+The exact 10 ms boundary, hard wall limit, instruction fuel, grant gates,
+engine-trap retirement, and default ordinary backend are unchanged.
+
+`CalciteV1BudgetFaultSettlementTest` drives actual trusted cohort
+callbacks through the existing service loans and controlled clock. It
+checks under-limit negative returns, exactly-at-limit negative returns,
+positive and negative overruns, five distinct entered faults with exactly
+five diagnostic lines, rollback of staged task/output, a successful
+callback after four faults, and actual retirement after the fifth. A
+second ordinary trusted plugin remains unmetered. The old Java source
+classifies both overrun-plus-negative cases as the backend return instead.
+This is a raw trusted host diagnostic gate, not proof of native CPU/held
+time or optional interpreter deadline parity.

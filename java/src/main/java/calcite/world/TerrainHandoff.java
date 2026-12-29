@@ -104,6 +104,17 @@ public final class TerrainHandoff {
         return new Unlit(doc.position(),retained.world(),quarts,post,ChunkProperties.vanilla26_4_1());
     }
 
+    /** The native terminal Saved.Full classification includes LIGHT/SPAWN.
+     * Decode their final palettes into a private lighting input, never a
+     * storage or player-visible FULL document. No reconstructed noise biomes. */
+    static Unlit retainedTerminalForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        if(!LegacyProtoCompletion.terminalLightingDependency(doc,dim))
+            throw new java.io.IOException("nonterminal retained lighting dependency");
+        var projected=new LinkedHashMap<>(doc.tag().children());
+        projected.put("status",new calcite.wire.NbtCodec.StringTag("minecraft:full"));projected.remove("retrogen");
+        return retainedForLighting(doc.withTag(new calcite.wire.NbtCodec.CompoundTag(projected)),dim,false);
+    }
+
     /**
      * Materializes a flat, pre-decoration column using the provided ordered block facts.
      * Non-motion-blocking layers stay deferred, as in the stock flat generator. The result

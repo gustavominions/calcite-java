@@ -1,0 +1,26 @@
+/// Independent byte oracle: native resource_assets.merge, not the generic folder pack writer.
+module merged_local_assets_fixture
+
+import plugin.resource_assets.{merge, Assets}
+import std.fs.{write}
+import std.env.{args}
+
+pub fn main() {
+    let one: Assets = Shared([(String("assets/demo/items/front.json"), "old-model".to_bytes()),
+        (String("assets/demo/lang/en_us.json"), "first".to_bytes()),
+        (String("assets/demo/textures/a.bin"), [1u8, 2u8, 3u8].to_list())])
+    let two: Assets = Shared([(String("assets/demo/items/front.json"), "\{\}".to_bytes()),
+        (String("assets/demo/lang/en_us.json"), "second".to_bytes()),
+        (String("assets/demo/textures/z.bin"), [0u8, 255u8, 7u8, 9u8].to_list())])
+    let three: Assets = Shared([(String("assets/demo/lang/en_us.json"), "third".to_bytes())])
+    var notes = List<(String, String, String)>()
+    let pack = merge([(String("one"), one), (String("two"), two), (String("three"), three)], mut notes)!!
+    assert(notes.len() == 3, "unexpected conflict count")
+    assert(notes[0] == (String("assets/demo/items/front.json"), String("two"), String("one")), "first owner conflict")
+    assert(notes[1] == (String("assets/demo/lang/en_us.json"), String("two"), String("one")), "first owner conflict")
+    assert(notes[2] == (String("assets/demo/lang/en_us.json"), String("three"), String("two")), "next owner conflict")
+    assert(pack.has_item_model("two", "demo:front"), "model ownership")
+    assert(not pack.has_item_model("one", "demo:front"), "model ownership")
+    write(args()[0].copy(), pack.bytes.value.copy())!
+    println(pack.hash)
+}

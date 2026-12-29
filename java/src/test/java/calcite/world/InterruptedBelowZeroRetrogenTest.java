@@ -1312,6 +1312,135 @@ public final class InterruptedBelowZeroRetrogenTest {
                 +" stale/withdrawn outer/old/positive mob/saved ref/fresh shipwreck refused");
     }
 
+    private static ChunkNbtDocument terminalBody(ChunkPos at,String status,boolean marked){
+        var raw=input(at,false);
+        var fields=new LinkedHashMap<>(raw.tag().children());
+        fields.put("status",new StringTag("minecraft:"+status));
+        var heights=new BitStorage(9,256);
+        for(int i=0;i<256;i++)heights.set(i,384);
+        var maps=new LinkedHashMap<String,Tag>();
+        for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
+            maps.put(kind.name(),new LongArrayTag(heights.words()));
+        fields.put("Heightmaps",new CompoundTag(maps));
+        var sections=new ArrayList<Tag>();
+        for(var sec:raw.sections()){
+            var tags=new LinkedHashMap<>(sec.tag().children());tags.remove("noise_biomes");
+            sections.add(new CompoundTag(tags));
+        }
+        fields.put("sections",new ListTag(10,sections));
+        if(marked){fields.put("retrogen",RETRO);fields.put("UpgradeData",UPGRADE);fields.put("blending_data",BLENDING);}
+        else if(status.equals("light")){fields.put("blending_data",BLENDING);fields.put("UpgradeData",UPGRADE);}
+        var result=raw.withTag(new CompoundTag(fields));
+        // Explicit zero rows are preserved verbatim in the physical neighbour.
+        return status.equals("full")?result:result.withSection(ChunkSectionNbt.create(-5).withLight(false,new NibbleLayer(0)));
+    }
+
+    private static void terminalLightingFamily(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        settings(root,false);
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        var old=input(CENTER,true);
+        var quart=SavedTerrainColumns.quarts(old,LEVEL);
+        var neighbors=new HashMap<ChunkPos,List<RuntimePalette>>();
+        for(var at:FeatureDependencyPlan.window(CENTER,1))neighbors.put(at,quart);
+        var oldTerrain=TerrainHandoff.assemble(CENTER,SavedTerrainColumns.terrain(old,LEVEL),0L,neighbors);
+        var stone=REG.blockTypeId("minecraft:stone");
+        var queues=new SavedChunkTicks.Queues(List.of(new calcite.game.ScheduledBlockTicks.Saved(stone,
+                    new calcite.game.BlockPos(2,65,3),0,-1)),List.of());
+        var decorated=parkedFeatures(old,new FreshStockDecoration.Column(oldTerrain,queues));
+        assert LegacyProtoCompletion.markedTerminalLightingCenter(decorated,BOUNDS);
+        for(var at:required)write(folder,at.equals(CENTER)?decorated:input(at,false));
+        byte[] reference,referencePacket;long seed;
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);seed=generator.seed();
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            while(resumed.cohort().advance())assert resumed.cohort().nextDecoration()==null;
+            var full=resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow();
+            reference=full.document().bytes();referencePacket=full.packet().encode();
+        }
+        var marked=new ChunkPos(1,0);var spawn=new ChunkPos(-1,-1);
+        var due=required.stream().filter(p->!p.equals(CENTER)&&!p.equals(marked)&&!p.equals(spawn)
+                &&!LegacyProtoCompletion.initialStockSpawnEmpty(seed,p)).findFirst().orElseThrow();
+        var before=new HashMap<ChunkPos,ByteBuffer>();
+        for(var at:required){
+            var doc=at.equals(CENTER)?decorated:at.equals(marked)?terminalBody(at,"light",true)
+                    :at.equals(spawn)?terminalBody(at,"spawn",false)
+                    :at.equals(due)?terminalBody(at,"light",false):terminalBody(at,"full",false);
+            if(!at.equals(CENTER))assert LegacyProtoCompletion.terminalLightingDependency(doc,BOUNDS):at;
+            write(folder,doc);before.put(at,ByteBuffer.wrap(read(folder,at)));
+        }
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(due,new AtomicBoolean(true),generator,null);throw new AssertionError("positive due-mob neighbour promoted");}
+            catch(IOException refused){}
+            var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            int steps=0;
+            while(resumed.cohort().advance()){steps++;assert resumed.cohort().nextDecoration()==null;}
+            assert steps==9:"unexpected terrain/feature work "+steps;
+            var cols=resumed.cohort().take().orElseThrow();
+            assert cols.size()==9&&cols.get(marked).terrain().noiseBiomes().isEmpty();
+            var full=resumed.finish().save(cols).orElseThrow();
+            assert Arrays.equals(reference,full.document().bytes()):"terminal retained source changed physical center";
+            assert Arrays.equals(referencePacket,full.packet().encode()):"terminal retained source changed center packet";
+            for(var at:required)if(!at.equals(CENTER))assert before.get(at).equals(ByteBuffer.wrap(read(folder,at))):at;
+        }
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            assert Arrays.equals(reference,disk.load(CENTER).orElseThrow().document().bytes());
+            for(var at:required)if(!at.equals(CENTER))assert before.get(at).equals(ByteBuffer.wrap(read(folder,at))):at;
+        }
+        write(folder,decorated);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            // Even a metadata-only physical neighbour change must defeat the
+            // ordinary capture CAS after reading its light projection.
+            var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            while(resumed.cohort().advance()){}
+            var cols=resumed.cohort().take().orElseThrow();
+            var changed=with(terminalBody(marked,"light",true),"fixture:changed",new IntTag(3243));
+            write(folder,changed);
+            try{resumed.finish().save(cols);throw new AssertionError("stale terminal source committed");}
+            catch(IOException refused){assert refused.getMessage().contains("neighborhood changed");}
+            assert Arrays.equals(decorated.bytes(),read(folder,CENTER))&&Arrays.equals(changed.bytes(),read(folder,marked));
+        }
+        write(folder,terminalBody(marked,"light",true));
+        // A still-active center cannot use this light-only receipt to skip its features.
+        write(folder,old);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("active center accepted terminal-only halo");}
+            catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+        }
+        assert Arrays.equals(old.bytes(),read(folder,CENTER));
+        write(folder,decorated);
+        // Malformed terminal light arrays and retrogen retained at its target
+        // are not classified as a typed terminal source.
+        for(var bad:List.of(with(terminalBody(marked,"light",true),"entities",new ListTag(10,List.of(new CompoundTag(Map.of())))),
+                with(terminalBody(marked,"light",true),"isLightOn",new ByteTag((byte)0)),
+                terminalBody(marked,"light",true).withSection(new ChunkSectionNbt(new CompoundTag(
+                        Map.of("Y",new ByteTag((byte)-5),"BlockLight",new ByteArrayTag(new byte[1]))))),
+                with(terminalBody(marked,"light",true),"status",new StringTag("minecraft:spawn")))){
+            assert !LegacyProtoCompletion.terminalLightingDependency(bad,BOUNDS);
+            write(folder,bad);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("malformed terminal dependency accepted");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+                assert Arrays.equals(decorated.bytes(),read(folder,CENTER))&&Arrays.equals(bad.bytes(),read(folder,marked));
+            }
+        }
+        System.out.println("CAL-3243 direct retained terminal light: 9 columns, 3 terminal proto neighbours, "+(required.size()-1)
+                +" exact physical neighbours and "+reference.length+"/"+referencePacket.length
+                +" reference FULL/packet bytes, stale/active/malformed/positive-mob refusals");
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -1326,6 +1455,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("lost_terrain")){lostTerrainFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("legacy_border")){legacyPastSpawnBorder(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("zero_structures")){zeroStructureRetrogenFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("terminal_lighting")){terminalLightingFamily(root,surfaces,carvers,facts);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));

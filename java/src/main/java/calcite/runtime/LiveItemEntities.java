@@ -337,6 +337,7 @@ public final class LiveItemEntities {
         default void askNativeProjectileShoot(UUID owner,Vec3 feet,float width,float height){}
         default void askNativeItemBounce(UUID source,Vec3 old,Vec3 asked,Move moved,boolean noGravity){}
         default void finishNativeHitGround(){}
+        default void finishNativeItemGround(UUID source,CompoundTag stack){finishNativeHitGround();}
         default void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{}
         // Free rocket landings use the projectile's own presentation, not the
         // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
@@ -2216,7 +2217,7 @@ public final class LiveItemEntities {
             // Native piston_effects runs even if the limit leaves nowhere to go;
             // no push displacement survives into the item's next own fall check.
             settleItemFall(item,old,noMove?new Vec3(0,0,0):asked,item.position,item.ground,false);
-            world.finishNativeHitGround();
+            world.finishNativeItemGround(item.uuid,item.data.stack());
             dirty.add(item.column());pendingTransfers=true;
         }
     }
@@ -3495,7 +3496,7 @@ public final class LiveItemEntities {
                 if(i.data.removed())rememberItemSource(i,gameTime);
                 continue;
             }
-            var from=i.column(); var old=i.position;
+            var from=i.column(); var old=i.position;var eventStack=i.data.stack();
             var nativeMotion=i.velocity;boolean nativeGround=i.ground;double nativeFall=i.fallDistance;
             boolean hadLid=i.pendingLidMove;
             int nativePortal=i.portalCooldown;
@@ -3577,7 +3578,7 @@ public final class LiveItemEntities {
                 i.data.finishTick(()->{});
             }
             if(i.data.removed())rememberItemSource(i,gameTime);
-            world.finishNativeHitGround();
+            world.finishNativeItemGround(i.uuid,eventStack);
         }
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i,gameTime);

@@ -42,20 +42,19 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
                         if(status<0)reportReturn(id,"load",status,core);
                         return status;
                     },
-                    (call, core) -> {
-                        int status = invoke(id, core, () -> backend.onCall(call.token(), call.kind(), call.target(), call.inputLength(), core));
-                        if (status < 0 && call.kind() != 10) {
-                            recordFault(faults);
-                            reportReturn(id,"callback",status,core);
-                        }
-                        return status;
-                    },
+                    (call, core) -> invoke(id, core, () -> backend.onCall(call.token(),call.kind(),call.target(),call.inputLength(),core)),
                     Optional.of((call, core) -> {
                         int status=invoke(id,core,()->backend.onUnload(call.token(),core));
                         if(status<0&&status!=CalciteV1.UNSUPPORTED)reportReturn(id,"unload",status,core);
                         return status;
                     }));
             var endpoint=new CalciteV1EndpointSession(id,granted,features,registration,hooks,services);
+            endpoint.bindCallbackSettlement((kind,status,core)->{
+                if(status<0&&kind!=10){
+                    recordFault(faults);
+                    reportReturn(id,"callback",status,core);
+                }
+            });
             endpoint.bindMeasuredCpu(backend.measureCallThreadCpu());
             if(backend.stockWorldStateProfile())endpoint.bindStockWorldStateProfile();
             return new CalciteV1ModuleSession(module,endpoint,faults);
@@ -76,10 +75,7 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
     }
     void bindOptionalRawTickBudget(String id,java.util.function.LongSupplier clock,boolean realAnchor){
         if(!module.rawTickBudget())return;
-        session.bindRawTickMeter(new CalciteV1RawTickMeter(clock,realAnchor),core->{
-            recordFault(faults);
-            reportReturn(id,"callback",-15,core);
-        });
+        session.bindRawTickMeter(new CalciteV1RawTickMeter(clock,realAnchor));
     }
     private static String oneLine(String message){
         return message.replaceAll("[\\p{Cntrl}&&[^\\t]]","?");

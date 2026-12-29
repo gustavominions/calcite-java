@@ -499,7 +499,54 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16)
                 ||guardedPreTerrainOwner()&&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16))))
             throw new IOException("legacy protochunk requires its saved noise neighborhood");
+        if(guardedPreTerrainOwner()){
+            var direct=retainedMarkedLighting(pos,neighbors);
+            if(direct!=null)return direct;
+        }
         return begin(pos,neighbors);
+    }
+
+    /** CAL-3243: terminal saved neighbour terrain is not another work
+     * request. The old saved center's remaining operation is only lighting.
+     * Keep the existing complete physical dependency closure and caller CAS,
+     * but materialize only the actual 3x3 light neighborhood. No feature
+     * job, noise-biome reconstruction, neighbour save, or initial-mob step. */
+    private Cohort retainedMarkedLighting(ChunkPos center,List<ChunkNbtDocument> neighbors)throws IOException{
+        var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,sky);
+        var inputs=new java.util.HashMap<ChunkPos,ChunkNbtDocument>();
+        for(var doc:neighbors)if(inputs.put(doc.position(),doc)!=null)return null;
+        var source=inputs.get(center);
+        if(source==null||!LegacyProtoCompletion.markedTerminalLightingCenter(source,bounds))return null;
+        int limit=30_000_000>>4;
+        for(var pos:FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1))){
+            if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)return null;
+            if(pos.equals(center))continue;
+            var doc=inputs.get(pos);
+            if(doc==null||!LegacyProtoCompletion.terminalLightingDependency(doc,bounds))return null;
+        }
+        var order=FeatureDependencyPlan.window(center,1);
+        return new Cohort(){
+            int index;boolean taken;
+            final Map<ChunkPos,FreshStockDecoration.Column> columns=new LinkedHashMap<>();
+            @Override public boolean advance(){
+                if(taken||index==order.size())return false;
+                var pos=order.get(index++);var doc=inputs.get(pos);
+                try{
+                    boolean own=pos.equals(center);
+                    var terrain=own?TerrainHandoff.retainedForLighting(doc,bounds,true)
+                            :TerrainHandoff.retainedTerminalForLighting(doc,bounds);
+                    var queues=own?SavedChunkTicks.WORLDGEN.read(pos,doc.tag())
+                            :new SavedChunkTicks.Queues(List.of(),List.of());
+                    columns.put(pos,new FreshStockDecoration.Column(terrain,queues));
+                    return true;
+                }catch(IOException e){taken=true;throw new java.io.UncheckedIOException(e);}
+                catch(RuntimeException e){taken=true;throw e;}
+            }
+            @Override public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){
+                if(taken||index!=order.size())return Optional.empty();
+                taken=true;return Optional.of(Map.copyOf(columns));
+            }
+        };
     }
 
     record DetachedGroup(Map<ChunkPos,FreshStockLighting.Storage> bodies,boolean sharedFeatures,int terrainSteps,

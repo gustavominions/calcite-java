@@ -22,7 +22,7 @@ public final class ManagedLocalRuntime {
             var changes=new LinkedHashMap<String,String>();
             while(args.length>10){
                 String option=args[args.length-1];int sep=option.indexOf('=');
-                if(sep<0||!Set.of("set-time","pvp","spawning","difficulty","clear-weather").contains(option.substring(0,sep)))break;
+                if(sep<0||!Set.of("set-time","pvp","spawning","difficulty","clear-weather","rain-weather").contains(option.substring(0,sep)))break;
                 if(changes.putIfAbsent(option.substring(0,sep),option.substring(sep+1))!=null)throw new IOException("duplicate local setting");
                 args=Arrays.copyOf(args,args.length-1);
             }
@@ -31,7 +31,7 @@ public final class ManagedLocalRuntime {
             for(var change:changes.entrySet()){
                 String key=change.getKey(),value=change.getValue();
                 Object typed=switch(key){
-                    case "set-time","clear-weather"->{int ticks=Integer.parseInt(value);if(ticks<0||key.equals("clear-weather")&&ticks==0)throw new IOException("invalid local time");yield ticks;}
+                    case "set-time","clear-weather","rain-weather"->{int ticks=Integer.parseInt(value);if(ticks<0||!key.equals("set-time")&&ticks==0)throw new IOException("invalid local time");yield ticks;}
                     case "difficulty"->calcite.wire.PlayJoinPackets.Difficulty.valueOf(value.toUpperCase(Locale.ROOT));
                     case "pvp"->{if(!Set.of("true","false").contains(value))throw new IOException("invalid local pvp");yield Boolean.valueOf(value);}
                     case "spawning"->{if(!value.equals("false"))throw new IOException("positive spawning has no adopted owner");yield false;}
@@ -39,7 +39,7 @@ public final class ManagedLocalRuntime {
                 };
                 accepted.put(key,typed);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
@@ -75,6 +75,7 @@ public final class ManagedLocalRuntime {
                         case "difficulty"->managed.setLocalDifficulty((calcite.wire.PlayJoinPackets.Difficulty)change.getValue());
                         case "spawning"->managed.setLocalSpawning(false);
                         case "clear-weather"->managed.setLocalWeather(StockWeatherCommands.Kind.CLEAR,(Integer)change.getValue());
+                        case "rain-weather"->managed.setLocalWeather(StockWeatherCommands.Kind.RAIN,(Integer)change.getValue());
                         default->throw new AssertionError();
                     }
                     for(int i=0;i<residentTicks;i++)managed.residentTick();

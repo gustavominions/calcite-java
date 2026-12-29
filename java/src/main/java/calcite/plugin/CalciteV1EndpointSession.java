@@ -137,10 +137,15 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     public void bindConnectionPosts(CalciteV1ConnectionPosts posts){require(State.NEW);connectionPosts=Objects.requireNonNull(posts);}
     private boolean measureCpu;
     private CalciteV1RawTickMeter rawTick;
-    private java.util.function.Consumer<CalciteV1Core> rawFault;
+    @FunctionalInterface interface CallbackSettlement {void accept(int kind,int status,CalciteV1Core core);}
+    private CallbackSettlement callbackSettlement;
     void bindMeasuredCpu(boolean enabled){require(State.NEW);measureCpu=enabled;}
-    void bindRawTickMeter(CalciteV1RawTickMeter meter,java.util.function.Consumer<CalciteV1Core> fault){
-        require(State.NEW);rawTick=Objects.requireNonNull(meter);rawFault=Objects.requireNonNull(fault);
+    void bindRawTickMeter(CalciteV1RawTickMeter meter){
+        require(State.NEW);rawTick=Objects.requireNonNull(meter);
+    }
+    void bindCallbackSettlement(CallbackSettlement report){
+        require(State.NEW);if(callbackSettlement!=null)throw new IllegalStateException("callback settlement already bound");
+        callbackSettlement=Objects.requireNonNull(report);
     }
     CalciteV1RawTickMeter rawTick(){return rawTick;}
     private byte[] targets = EMPTY;
@@ -165,12 +170,15 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         this.services = services;
     }
 
-    private int finishRaw(CalciteV1RawTickMeter meter,long began,int status,CalciteV1Core core){
-        if(meter!=null&&meter.finish(began,System.nanoTime())&&status>=0){
-            // The actual callback used up the shared wall budget. No proposals from it commit.
+    private int settleCallback(CalciteV1RawTickMeter meter,long began,int kind,int status,CalciteV1Core core){
+        if(meter!=null&&meter.finish(began,System.nanoTime())){
+            // Native Guard.settle chooses CLOCK_OVER before interpreting a returned
+            // status. Keep the existing hard limit even if the backend also failed.
+            // Report just this verdict, before the service transactions settle.
             core.lastError(String.format(java.util.Locale.ROOT,"%.6f ms / 10 ms",meter.spent()/1e6));
-            rawFault.accept(core);return -15;
+            status=-15;
         }
+        if(callbackSettlement!=null)callbackSettlement.accept(kind,status,core);
         return status;
     }
 
@@ -334,7 +342,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if(services!=null)core.bindLanguage(services.language());
             if(registryView!=null)core.bindRegistry(registryView);
             int status=hooks.call().invoke(new Invocation(Phase.CALL,token,1,target,input.length),core);
-            status=finishRaw(meter,rawBegan,status,core);
+            status=settleCallback(meter,rawBegan,1,status,core);
             return new Result(status,status>=0?core.output():EMPTY,core.logs());
         }catch(RuntimeException|Error failure){
             retire();releaseServices(true);throw failure;
@@ -863,7 +871,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if(stagedMenuLoad&&phase==Phase.LOAD)core.onlyMenuRegistration();
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
             if(stagedMenuLoad&&phase==Phase.LOAD&&core.menuRegistrationRefused())status=CalciteV1.UNSUPPORTED;
-            status=finishRaw(meter,rawBegan,status,core);
+            if(phase==Phase.CALL)status=settleCallback(meter,rawBegan,kind,status,core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
             if (lifecycle != null) {
                 var batch = lifecycle.finish(status >= 0);

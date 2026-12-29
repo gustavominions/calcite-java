@@ -16,7 +16,7 @@ import static calcite.runtime.StockSavedSlimeOwnerTest.*;
 public final class StockItemBounceEventOwnerTest {
     private static final ChunkPos COL=new ChunkPos(0,0);
     private static final BlockPos LID=new BlockPos(11,65,8),FLOOR=new BlockPos(8,64,8);
-    private static final UUID ID=new UUID(3046,1),PLAYER=new UUID(3830,3);
+    private static final UUID ID=new UUID(3046,1),PLAYER=new UUID(3830,3),PICKUP_OWNER=new UUID(3830,4);
     private static final BlockPos SHRIEKER=new BlockPos(13,65,8);
     private static final Vec3 BEFORE=new Vec3(8.5,65.02,8.5),ZERO=new Vec3(0,0,0),LANDED=new Vec3(8.5,65,8.5);
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
@@ -100,15 +100,21 @@ public final class StockItemBounceEventOwnerTest {
     private static List<Long> nativeSlots(String row){return Arrays.stream(row.split(" ")).skip(1).map(x->Long.parseLong(x.split(":")[0])).toList();}
     private static CompoundTag listener(LivePlayWorld play){return (CompoundTag)play.blockEntity(LID).orElseThrow().children().get("listener");}
     private static void run(String mode)throws Exception{
-        boolean pair=!mode.equals("isolated"),slime=!mode.equals("stone")&&!mode.equals("fresh"),
-                owned=pair&&!mode.equals("unowned"),online=!mode.equals("offline"),gone=mode.equals("expired"),fresh=mode.equals("fresh");
+        boolean pair=!mode.equals("isolated"),slime=!mode.equals("stone")&&!mode.equals("fresh")&&!mode.equals("headless-stone"),
+                quiet=mode.startsWith("headless"),dampened=mode.startsWith("dampened:"),
+                owned=pair&&!mode.equals("unowned")&&!mode.equals("headless-unowned"),
+                online=!mode.equals("offline")&&!quiet&&!mode.equals("pickup-owner-only"),gone=mode.equals("expired"),fresh=mode.equals("fresh");
+        boolean pickup=mode.startsWith("pickup");
         String kind="item";
         var root=Files.createTempDirectory("stock-item-bounce-event-"+kind);
         var age=new AtomicLong();var order=new ArrayList<String>();var particles=new AtomicInteger();
         var ref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];
         try{
             var disk=new ItemEntityAnvil(root.resolve("entities"));var fields=new LinkedHashMap<>(body(kind).children());
-            if(owned)fields.put("Thrower",LiveItemEntities.uuidTag(PLAYER));if(gone)fields.put("Age",new ShortTag((short)5999));
+            if(owned)fields.put("Thrower",LiveItemEntities.uuidTag(PLAYER));
+            if(pickup)fields.put("Owner",LiveItemEntities.uuidTag(PICKUP_OWNER));
+            if(dampened)fields.put("Item",StockItemData.toSavedPlay(new Stack(StockItemData.id("minecraft:"+mode.substring("dampened:".length())),1,List.of())));
+            if(gone)fields.put("Age",new ShortTag((short)5999));
             disk.initializeIfAbsent(COL,fresh?List.of():List.of(new CompoundTag(fields)),0,()->{});
             var store=new Store(root.resolve("region"),pair,slime);var shrieks=new AtomicInteger();
             try(var level=new TicketedStockLevel(2,1,store,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
@@ -156,7 +162,9 @@ public final class StockItemBounceEventOwnerTest {
                     if(!pair)eq(slots(level),friction);
                 });
                 var entities=new LiveItemEntities(physics,disk,new AtomicInteger(2)::incrementAndGet,()->ID);
-                entities.activate(COL);vibrations.arrowSources(entities,online?Set.of(PLAYER):Set.of());
+                entities.activate(COL);
+                if(quiet)vibrations.productionArrowSources(entities,Set.of());
+                else vibrations.arrowSources(entities,mode.equals("pickup-owner-only")?Set.of(PICKUP_OWNER):online?Set.of(PLAYER):Set.of());
                 sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)eq(level.blocksTicking(new ChunkPos(x,z)),true);
                 level.clearResidentReadSlots();
@@ -165,10 +173,15 @@ public final class StockItemBounceEventOwnerTest {
                     entities.drop(PLAYER,stack,new Vec3(8.5,65.36,8.5),new Vec3(0,-.2,0),8).orElseThrow();
                     entities.tick(List.of(COL),0,2);eq(order,List.of());
                 }
-                entities.tick(List.of(COL),1,2);eq(order,slime?List.of("bounce","hit_ground"):List.of("hit_ground"));
+                entities.tick(List.of(COL),1,2);eq(order,dampened?List.of():slime?List.of("bounce","hit_ground"):List.of("hit_ground"));
                 if(!gone){var live=entities.views().getFirst();eq(live.position(),LANDED);eq(live.onGround(),true);}
                 else eq(entities.views(),List.of());
-                if(pair&&(!owned||!online)){eq(listener(play),EMPTY);eq(shrieks.get(),0);return;}
+                if(dampened){
+                    eq(slots(level),friction);eq(listener(play),EMPTY);eq(shrieks.get(),0);eq(particles.get(),0);
+                    entities.flush(1,()->{});eq(store.read(COL).orElseThrow().tag().children().get("block_entities"),new ListTag(10,List.of(play.blockEntity(LID).orElseThrow(),play.blockEntity(SHRIEKER).orElseThrow())));
+                    return;
+                }
+                if(pair&&!quiet&&(!owned||!online)){eq(listener(play),EMPTY);eq(shrieks.get(),0);return;}
                 var nativeBody=nativeRows.get(5).split(" ");
                 if(slime&&!gone)eq(bits(entities.views().getFirst().velocity().y()),Long.parseUnsignedLong(nativeBody[1]));
                 entities.flush(1,()->{});
@@ -188,7 +201,12 @@ public final class StockItemBounceEventOwnerTest {
                 for(int t=1;t<=(int)distance;t++){age.set(t);vibrations.tick(Set.of(LID.chunk()));}
                 eq(play.state(LID).orElseThrow(),sensor("active",Integer.parseInt(nativeResult[1])));
                 eq(listener(play),EMPTY);eq(play.blockEntity(LID).orElseThrow().children().get("last_vibration_frequency"),new IntTag(2));
-                if(pair){
+                if(pair&&quiet){
+                    for(int t=(int)distance+1;t<=(int)distance+2;t++){age.set(t);vibrations.tick(Set.of(LID.chunk()));}
+                    eq(shrieks.get(),0);eq(play.state(SHRIEKER).orElseThrow(),shrieker(false));
+                    var row=play.blockEntity(SHRIEKER).orElseThrow();eq(row.children().get("listener"),EMPTY);eq(row.children().get("warning_level"),new IntTag(3));
+                    eq(((ListTag)store.read(COL).orElseThrow().tag().children().get("block_entities")).elements().get(1),row);
+                }else if(pair){
                     var row=play.blockEntity(SHRIEKER).orElseThrow();
                     var target=(CompoundTag)row.children().get("listener");
                     var selector=(CompoundTag)target.children().get("selector");
@@ -209,7 +227,15 @@ public final class StockItemBounceEventOwnerTest {
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     public static void main(String[] args)throws Exception{
-        for(var mode:List.of("isolated","stone","bounce","expired","unowned","offline","fresh"))run(mode);
-        System.out.println("seven physical item landing scenes: native bounce/ground first-wins, saved and fresh throwers, same-turn expiry, sensor-to-shrieker source UUID, two refusals and cold Anvil");
+        for(var mode:List.of("isolated","stone","bounce","expired","unowned","offline","fresh","pickup","pickup-owner-only",
+                "headless-unowned","headless-stone","headless-offline","dampened:white_wool","dampened:black_carpet","dampened:light_gray_wool_slab","dampened:orange_wool_stairs"))run(mode);
+        int checked=0;
+        for(String dye:"white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split(" "))
+            for(String suffix:List.of("_wool","_carpet","_wool_slab","_wool_stairs")){
+                eq(StockSavedItemConstructor.dampens(new CompoundTag(Map.of("id",new StringTag("minecraft:"+dye+suffix)))),true);checked++;
+            }
+        eq(checked,64);for(String id:List.of("apple","stone","white_concrete","white_cushion","black_bed","string"))
+            eq(StockSavedItemConstructor.dampens(new CompoundTag(Map.of("id",new StringTag("minecraft:"+id)))),false);
+        System.out.println("16 physical item landing scenes: pickup lock distinct from thrower, complete headless pair sensor-only, four dampened physical posts preserve cache/signed motion, all 64 stock tag IDs, cold Anvil");
     }
 }

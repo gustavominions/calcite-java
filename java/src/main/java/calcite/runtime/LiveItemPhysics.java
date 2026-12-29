@@ -312,12 +312,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var plan=residentReadPlan();plan.load(below);level.acceptResidentReads(plan);
     }
     /** Native Network applies the already-asked post, not a second dispatcher cache walk. */
-    @Override public void finishNativeHitGround(){
+    @Override public void finishNativeHitGround(){finishNativeGround(null,null);}
+    @Override public void finishNativeItemGround(java.util.UUID source,calcite.wire.NbtCodec.CompoundTag stack){finishNativeGround(source,stack);}
+    private void finishNativeGround(java.util.UUID item,calcite.wire.NbtCodec.CompoundTag stack){
+        // Native ItemEntity computes its current stack's vibration tag
+        // before movement. Even a dampened post has already paid the
+        // native cache/physics reads; only vibration acceptance is silent.
         while(!bodyReceipts.isEmpty()){
             var post=bodyReceipts.removeFirst();
-            if(post instanceof GroundLanding ground)groundPost.accept(ground);
-            else if(post instanceof ItemBounce bounce)bouncePost.accept(bounce);
-            else projectilePost.accept((ProjectileShoot)post);
+            if(post instanceof GroundLanding ground){
+                if(!ground.source().equals(item)||!StockSavedItemConstructor.dampens(stack))groundPost.accept(ground);
+            }else if(post instanceof ItemBounce bounce){
+                if(!bounce.source().equals(item)||!StockSavedItemConstructor.dampens(stack))bouncePost.accept(bounce);
+            }else projectilePost.accept((ProjectileShoot)post);
         }
     }
     private Runnable farmlandDraw=()->{};
@@ -409,7 +416,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * projectile's block effects. No new owner/ticket or fabricated impact. */
     @Override public LiveItemEntities.ArrowLandPost prepareStoneProjectileLand(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,
             java.util.UUID source,java.util.UUID owner,long time){
-        if(arrowLandPrepare==null||source==null||owner==null||hit==null||hit.missed()||hit.border()
+        if(arrowLandPrepare==null||source==null||hit==null||hit.missed()||hit.border()
                 ||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
                 ||level.block(hit.block()).orElse(-1)!=EMBEDDED_STONE)return null;
         double length=Math.abs(to.x()-from.x())+Math.abs(to.y()-from.y())+Math.abs(to.z()-from.z());

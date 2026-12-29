@@ -176,8 +176,20 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         for(var name:rows.keySet())if(!name.matches("journal-[0-9]+\\.bin"))throw new IOException("foreign runtime journal writer");
         return rows;
     }
+    // Wet ordinary bodies, campfire-produced items and thunder/lightning
+    // require different actual owners. Rain's existing frozen sky and native
+    // daylight paths can execute with this exact inert resident cut only.
+    private static void requireRainScope(Path region,Path entities,ChunkPos center,Set<ChunkPos> allowed)throws IOException{
+        ManagedOrdinaryLedger.requireRainEmptyRoster(entities,center,allowed);
+        for(byte[] raw:physicalRows(region,center,allowed).values()){
+            var doc=ChunkNbtDocument.read(raw);
+            if(doc.tag().children().get("block_entities") instanceof ListTag rows)
+                for(var body:rows.elements())if(!(body instanceof CompoundTag row&&new StringTag("minecraft:daylight_detector").equals(row.children().get("id"))))
+                    throw new IOException("frozen managed rain requires daylight-only block entity terrain");
+        }
+    }
     static ManagedRuntimeLease open(Path root,Path folder,String name,CompoundTag descriptor,StockWorldGeneration generator,
-            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,Path environmentBundle,Runnable release)throws IOException{
+            ChunkPos center,Path requested,FileLock lock,SavedChunkTicks ticks,boolean resident,Set<ChunkPos> ordinaryCenters,calcite.runtime.StockSpawnSettings emptyFarm,boolean adopted,boolean wet,Path environmentBundle,Runnable release)throws IOException{
         if(!lock.isValid()||lock.isShared())throw new IOException("managed runtime requires exact exclusive lease");
         if(!name.equals(generator.dimension())||generator.seed()!=((LongTag)descriptor.children().get("seed")).value())
             throw new IOException("managed runtime generator differs");
@@ -220,6 +232,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         var oldClockImage=WorldTimeFiles.Image.capture(clockPath);
         var oldClock=ManagedResidentBank.local(oldClockImage.bytes());
         if(ordinary&&oldClock==null)throw new IOException("ordinary private resident requires explicit local clock");
+        if(wet){
+            var weather=oldClock==null?Optional.<PreparedOverworldEnvironment.Weather>empty():oldClock.weather();
+            if(!adopted||weather.isEmpty()||!weather.get().raining()||weather.get().thundering())
+                throw new IOException("frozen rain requires explicit local rain-only bank");
+            requireRainScope(region,entities,center,allowed);
+        }
         boolean known=Files.exists(receipt,NOFOLLOW_LINKS);
         if(known&&!Files.isDirectory(receipt.getParent(),NOFOLLOW_LINKS))throw new IOException("invalid managed runtime receipt");
         byte[] knownIdentity=known?ManagedRealmRollback.read(receipt):null;
@@ -339,6 +357,11 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             if(ordinary)ledger.recover(ordinaryExpected);
             else if(!Arrays.equals(nextClock!=null?nextClock:oldClockImage.bytes(),restoredClock.bytes()))
                 throw new IOException("managed runtime cold local clock recovery differs");
+            if(adopted){
+                var recoveredWeather=ManagedResidentBank.local(restoredClock.bytes()).weather();
+                if(recoveredWeather.isPresent()&&recoveredWeather.get().thundering())throw new IOException("managed thunder owner absent");
+                if(recoveredWeather.isPresent()&&recoveredWeather.get().raining())requireRainScope(region,entities,center,allowed);
+            }
             if(migrate){
                 if(!Arrays.equals(knownIdentity,ManagedRealmRollback.read(receipt)))throw new IOException("adopted receipt changed during recovery");
                 var temp=receipt.resolveSibling(receipt.getFileName()+".prepare-"+UUID.randomUUID());
@@ -667,9 +690,11 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         active();if(timedTerrain==null||persistedLocal==null)throw new IOException("private weather owner absent");
         return persistedLocal.withSettings(localSettingsEdits).weather();
     }
-    public synchronized void setOwnClearWeather(PreparedWorldBorder.Settings before,int duration)throws IOException{
-        verifyOwnOverrides(before);if(duration<=0)throw new IOException("nonpositive clear weather timer");
-        localSettingsEdits.put("weather",persistedLocal.withSettings(localSettingsEdits).clearWeather(duration));
+    public synchronized void setOwnFrozenWeather(PreparedWorldBorder.Settings before,int duration,boolean raining)throws IOException{
+        verifyOwnOverrides(before);if(duration<=0)throw new IOException("nonpositive frozen weather timer");
+        if(raining||initialOwnWeather().map(w->w.raining()).orElse(false))
+            requireRainScope(region,folder.resolve("entities"),center,allowed);
+        localSettingsEdits.put("weather",persistedLocal.withSettings(localSettingsEdits).frozenWeather(duration,raining));
     }
     /** The actual local timeline has advanced before its body turn. */
     public synchronized void acceptResidentClock(long gameTime,SavedWorldClocks advanced,boolean advanceTime)throws IOException{

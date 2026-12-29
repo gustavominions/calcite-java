@@ -35,6 +35,8 @@ public final class ServerMain {
         Local release metadata plan: --release-plan LOCAL_MANIFEST [--settings LOCAL_CALCITE_PROPERTIES]
         Reads local manifests only; never downloads, installs or writes update settings.
         Local resource pack: --pack-resource-folder LOCAL_FOLDER NEW_LOCAL_ZIP
+        Selected local assets: --pack-resource-assets NEW_LOCAL_ZIP ID=ASSET_ONLY_DIR ...
+        Selected local source assets: --pack-resource-plugin-assets NEW_LOCAL_ZIP ID=SOURCE_DIR ...
         Local plugin bundle: --pack-plugin LOCAL_FOLDER NEW_LOCAL_CALCITE_BUNDLE
         Cold journaled rollback: --rollback-managed-world-journaled or --resume-managed-world-rollback-journaled WORLD OWNER:PATH TYPE GENERATOR SEED SNAPSHOT_UUID X Z JOURNAL_DIR
         Cold managed logical deletion: --delete-managed-world or --resume-managed-world-delete WORLD OWNER:PATH TYPE GENERATOR SEED
@@ -215,6 +217,7 @@ public final class ServerMain {
             return calcite.world.ManagedRealmPartialChunks.run(args);
         if(args.length>0&&args[0].equals("--release-plan"))return calcite.world.ReleasePlan.run(args);
         if(args.length>0&&args[0].equals("--pack-resource-folder"))return calcite.world.LocalResourcePackBuilder.run(args);
+        if(args.length>0&&(args[0].equals("--pack-resource-assets")||args[0].equals("--pack-resource-plugin-assets")))return calcite.world.LocalMergedResourcePack.run(args);
         if(args.length>0&&args[0].equals("--pack-plugin"))return calcite.world.LocalPluginBundleBuilder.run(args);
         if(args.length>0&&args[0].equals("--inspect-plugin-upload"))return calcite.world.LocalDirectoryBundlePreflight.run(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);

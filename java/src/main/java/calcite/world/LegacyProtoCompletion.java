@@ -717,6 +717,42 @@ final class LegacyProtoCompletion {
         return litBody(doc,dim,true);
     }
 
+    /** Native saved_of returns Saved.Full for every effective LIGHT-or-later
+     * status, independently of the parked chunk's own remaining spawn step.
+     * Only a complete canonical stock physical terminal body is a read-only
+     * lighting dependency. This does not authorize promoting that body. */
+    static boolean terminalLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        var f=doc.tag().children();
+        if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky()
+                ||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
+                ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
+                ||!Set.of("light","spawn","full").contains(path(f.get("status")))
+                ||!emptyStructures(f.get("structures")))return false;
+        if(f.containsKey("blending_data")||f.containsKey("UpgradeData")){
+            if(!canonicalReachedMetadata(doc))return false;
+        }
+        if(f.containsKey("retrogen")){
+            if(!litRetrogen(doc,dim)||!(f.get("retrogen") instanceof CompoundTag r)
+                    ||RETRO_STAGE.indexOf(retrogenTarget(r))<=RETRO_STAGE.indexOf(path(f.get("status"))))return false;
+        }
+        return litBody(doc,dim,true);
+    }
+
+    /** A decorated marked old column whose own native feature and original
+     * mob work are already over; prove its complete saved geometry and biome
+     * grids without issuing any successor status to a neighbour. */
+    static boolean markedTerminalLightingCenter(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        var f=doc.tag().children();
+        if(!dim.hasSky()||!Set.of("features","initialize_light").contains(path(f.get("status")))
+                ||!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
+                ||!new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(r.children().keySet())
+                ||!parkedRetrogen(doc,dim.minY(),dim.sections()))return false;
+        var projected=new LinkedHashMap<>(f);projected.remove("retrogen");
+        return reachedLegacyDecoration(doc.withTag(new CompoundTag(projected)),dim.minY(),dim.sections());
+    }
+
     private static boolean litBody(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached){
         var f=doc.tag().children();
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;

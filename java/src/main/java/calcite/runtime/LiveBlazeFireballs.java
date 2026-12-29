@@ -159,7 +159,7 @@ final class LiveBlazeFireballs {
                             shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
-                if(hit==null&&alreadyShot&&ball.owner!=null){
+                if(hit==null&&alreadyShot){
                     var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
                     if(post!=null){
                         var at=block.block();pendingStoneLand=new PendingStoneLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),post);

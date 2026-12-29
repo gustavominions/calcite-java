@@ -1954,9 +1954,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             private final TicketedStockWorld world;
             private final StockStateNotices localNotices=new StockStateNotices();
             private final StockWeatherCycle localWeather;
+            private final StockLevelRandom weatherRandom;
             private boolean ended;
             private LocalContext localContext;
-            private ManagedHeadless(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld world,StockWeatherCycle localWeather){this.lease=lease;this.world=world;this.localWeather=localWeather;}
+            private ManagedHeadless(calcite.world.ManagedRuntimeLease lease,TicketedStockWorld world,StockWeatherCycle localWeather,StockLevelRandom weatherRandom){this.lease=lease;this.world=world;this.localWeather=localWeather;this.weatherRandom=weatherRandom;}
             public boolean ready(){check();if(ended)throw new IllegalStateException("managed dimension retired");return lease.residentMode()?lease.residentCenters().stream().allMatch(world.level::entitiesTicking):world.level.available(lease.center());}
             public void residentTick()throws IOException{
                 check();if(ended||localContext!=null||!lease.residentMode()||!ready())throw new IOException("managed resident holder not ready or reserved for local pose");
@@ -1989,7 +1990,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     }
                     world.timeline.advance(true,time->{});
                     lease.acceptResidentClock(world.timeline.gameTime,world.timeline.clocks.effective(lease.generator().dimension()),world.timeline.advanceTime());
-                    if(localWeather!=null)localWeather.advance(lease.generator().dimension(),true);
+                    if(localWeather!=null){
+                        String dim=lease.generator().dimension();
+                        var randomBefore=weatherRandom.snapshot();
+                        localWeather.advance(dim,true);
+                        if(!randomBefore.equals(weatherRandom.snapshot()))throw new IOException("frozen managed weather consumed level random draws");
+                        localWeather.drain(); // private empty audience, no accumulated packets
+                    }
                     world.tickAt(true);
                     if(world.hooks instanceof ManagedScheduledBlocks scheduled)scheduled.completedTurn();
                     if(lease.hostileMode())world.items.requirePrivateManagedRoots();
@@ -2001,7 +2008,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
             }
             private LocalContext bindLocalContext(calcite.wire.PinnedVanillaRegistrySnapshot registries)throws IOException{
-                requireLocalQuery();if(localContext!=null||!lease.adoptedOverworld()||!registries.pristineVerifiedExport())
+                requireLocalQuery();if(localContext!=null||!lease.adoptedOverworld()||!registries.pristineVerifiedExport()||
+                        localState().weather().raining()||localState().weatherLevels().rainLevel()!=0f)
                     throw new IOException("private local pose requires current adopted stock Overworld and pristine dimension registry");
                 String name=lease.generator().dimension(),type=lease.generator().dimensionType();
                 int id=registries.networkId("minecraft:dimension_type",type).orElseThrow(()->new IOException("private managed stock dimension type unavailable"));
@@ -2303,7 +2311,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             /** Native state fields of the explicitly held private realm. This does not
              * advertise the realm or install a plugin listener. */
-            public record LocalState(long seed,calcite.world.SavedWorldClocks.Clock clock,StockStateNotices.Row state,calcite.world.StockGameRules.Snapshot rules,calcite.world.PreparedOverworldEnvironment.Weather weather){}
+            public record LocalState(long seed,calcite.world.SavedWorldClocks.Clock clock,StockStateNotices.Row state,calcite.world.StockGameRules.Snapshot rules,calcite.world.PreparedOverworldEnvironment.Weather weather,calcite.world.PreparedOverworldEnvironment.Levels weatherLevels){}
             public LocalState localState()throws IOException{
                 requireLocalQuery();
                 String dim=lease.generator().dimension(),name=world.timeline.defaultClock.get(dim);
@@ -2314,7 +2322,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var weather=localWeather.snapshot();var own=weather.overrides().getOrDefault(dim,weather.shared());
                 var row=new StockStateNotices.Row(clock.totalTicks(),(own.raining()?1:0)|(own.thundering()?2:0),world.difficulty(dim).orElseThrow().difficulty().ordinal(),
                         world.border.pvp(rules.flag("pvp")),world.border.spawning(rules.flag("spawn_mobs")),world.timeline.advanceTime()&&!clock.paused());
-                return new LocalState(lease.generator().seed(),clock,row,rules.snapshot(),own);
+                return new LocalState(lease.generator().seed(),clock,row,rules.snapshot(),own,localWeather.levels(dim).orElseThrow());
             }
             public void setLocalTime(int ticks)throws IOException{
                 if(localContext!=null)throw new IOException("private local pose owns this cut");
@@ -2349,13 +2357,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             public void setLocalWeather(StockWeatherCommands.Kind kind,int duration)throws IOException{
                 var before=beforeLocalOverride();
-                if(kind!=StockWeatherCommands.Kind.CLEAR||duration<=0||before.weather().raining()||before.weather().thundering()||
-                        world.timeline.rules.flag("advance_weather"))throw new IOException("private managed weather requires frozen clear owner");
-                lease.setOwnClearWeather(world.border.settings(),duration);
+                if(kind==null||kind==StockWeatherCommands.Kind.THUNDER||duration<=0||before.weather().thundering()||
+                        world.timeline.rules.flag("advance_weather"))throw new IOException("private managed weather requires frozen nonthundering owner");
+                lease.setOwnFrozenWeather(world.border.settings(),duration,kind==StockWeatherCommands.Kind.RAIN);
                 localWeather.pluginWeather(lease.generator().dimension(),kind,duration);
                 var accepted=localState().weather();var expected=lease.initialOwnWeather().orElseThrow();
                 if(!calcite.world.SavedWorldWeather.pack(accepted).equals(calcite.world.SavedWorldWeather.pack(expected))){
-                    lease.fence();throw new IOException("private local weather differs from native clear owner");
+                    lease.fence();throw new IOException("private local weather differs from native frozen owner");
                 }
                 noteLocal(before,1<<1);
             }
@@ -2448,7 +2456,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     // modified. Already frozen by the physical admission gate.
                     weather=new StockWeatherCycle(new SavedWorldStart.StockWeatherStart(shared,own.map(w->Map.of(name,w)).orElseGet(Map::of),java.util.Set.of(name),false),Map.of(name,privateRandom));
                 }
-                var handle=new ManagedHeadless(lease,child,weather);
+                if(weather!=null&&child.hooks instanceof ManagedScheduledBlocks scheduled){
+                    final var ownedWeather=weather;
+                    scheduled.bindManagedWeather(()->ownedWeather.levels(name).orElseThrow());
+                }
+                var handle=new ManagedHeadless(lease,child,weather,privateRandom);
                 managed.put(name,handle);managedShutdownOwners=List.of(child);
                 return handle;
             }catch(IOException|RuntimeException failure){

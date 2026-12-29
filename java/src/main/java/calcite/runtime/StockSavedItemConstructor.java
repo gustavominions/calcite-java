@@ -12,12 +12,31 @@ final class StockSavedItemConstructor {
     private static final Set<String> REQUIRED=Set.of("id","UUID","Pos","Motion","Rotation","Health","Age","PickupDelay","Item",
             "fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
     private static final Set<String> OPTIONAL=Set.of("NoGravity","Silent");
+    private static final Set<String> DAMPENING=loadDampening();
+    private static Set<String> loadDampening(){
+        // Pinned official 26.4.1 item tag dampens_vibrations expands to
+        // wool, wool_carpets, wool_slabs and wool_stairs (64 items).
+        var names=new java.util.HashSet<String>();
+        for(String dye:"white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split(" "))
+            for(String suffix:java.util.List.of("_wool","_carpet","_wool_slab","_wool_stairs"))
+                names.add("minecraft:"+dye+suffix);
+        return Set.copyOf(names);
+    }
+    static boolean dampens(CompoundTag stack){
+        if(!(stack.children().get("id") instanceof StringTag item))return false;
+        String n=item.value();return DAMPENING.contains(n.indexOf(':')<0?"minecraft:"+n:n);
+    }
     private StockSavedItemConstructor(){}
     /** An owned item's thrower is immaterial to ground restitution, but
      * removing it for that comparison must not widen RNG, piston or lid admission. */
     static boolean thrownGround(CompoundTag row,Stack stack)throws IOException{
         if(!(row.children().get("Thrower") instanceof IntArrayTag id)||id.value().length!=4)return false;
         var data=new java.util.LinkedHashMap<>(row.children());data.remove("Thrower");
+        // ItemEntity.getOwner refers to Thrower, whereas Owner is a
+        // pickup-lock UUID. A real canonical lock cannot change the post.
+        if(data.containsKey("Owner")){
+            if(!(data.remove("Owner") instanceof IntArrayTag pickup)||pickup.value().length!=4)return false;
+        }
         return canonical(new CompoundTag(data),stack);
     }
     static boolean canonical(CompoundTag row,Stack stack)throws IOException{

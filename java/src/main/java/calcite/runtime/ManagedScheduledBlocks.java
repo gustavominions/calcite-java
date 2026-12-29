@@ -48,6 +48,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private boolean hopperRosterProved;
     private StockStationRecipes stationRecipes;
     private LiveDaylightDetectors daylight;
+    private java.util.function.Supplier<PreparedOverworldEnvironment.Levels> weatherLevels=()->new PreparedOverworldEnvironment.Levels(0,0,0,0);
+    void bindManagedWeather(java.util.function.Supplier<PreparedOverworldEnvironment.Levels> levels){
+        if(daylight!=null)throw new IllegalStateException("private daylight weather already bound");
+        weatherLevels=Objects.requireNonNull(levels);
+    }
     private boolean blockPhase,fluidPhase;
     private final Set<BlockPos> expectedFizz=new HashSet<>();
     ManagedScheduledBlocks(TicketedStockWorld owner,ManagedRuntimeLease lease,StockLevelRandom random,StockGameRules rules)throws IOException{
@@ -198,7 +203,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             if(daylight==null){
                 var environment=lease.stockEnvironment();String type=lease.generator().dimensionType();
                 daylight=new LiveDaylightDetectors(level,live.world(),live.blocks(),
-                        ()->environment.skyDarken(type,clockValue(),0,0),()->environment.sunAngle(type,clockValue(),0,0));
+                        ()->{var levels=weatherLevels.get();return environment.skyDarken(type,clockValue(),levels.rainLevel(),levels.thunderLevel());},
+                        ()->{var levels=weatherLevels.get();return environment.sunAngle(type,clockValue(),levels.rainLevel(),levels.thunderLevel());});
             }
         }
         return plans;

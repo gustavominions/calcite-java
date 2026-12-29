@@ -214,7 +214,7 @@ final class LiveSnowballs {
                         finishPendingDripleaf();continue;
                     }
                     if(hit==null)world.snowballBlockHit(block,bell&&owner.isolatedBellProjectile(block.block()),start,end);
-                    if(hit==null&&alreadyShot&&ball.owner!=null){
+                    if(hit==null&&alreadyShot){
                         var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
                         if(post!=null){
                             var at=block.block();pendingStoneLand=new PendingStoneLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),post);

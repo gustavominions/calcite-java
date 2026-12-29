@@ -1816,15 +1816,17 @@ public final class SavedWorldStart implements AutoCloseable {
                 CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),templates);
         if(flag(prepared.generation().settings().children().get("generate_structures"),true))
             throw new IOException("private managed runtime requires structure-free owner");
+        boolean wet=false;
         if(adoptedOverworld){
             var rules=stockGameRules();var weather=prepared.weather().orElseThrow(()->new IOException("adopted Overworld weather source absent"));
-            if(rules.value("random_tick_speed")!=0||rules.flag("advance_weather")||rules.flag("mob_griefing")||rules.flag("mob_drops")||prepared.spawning()||weather.raining()||weather.thundering())
-                throw new IOException("adopted passive Overworld requires frozen clear weather, random ticks off and native spawn/grief/drop off");
+            wet=weather.raining();
+            if(rules.value("random_tick_speed")!=0||rules.flag("advance_weather")||rules.flag("mob_griefing")||rules.flag("mob_drops")||prepared.spawning()||weather.thundering())
+                throw new IOException("adopted passive Overworld requires frozen nonthundering weather, random ticks off and native spawn/grief/drop off");
         }
         var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,adoptedOverworld?assets.resolve("server-26.4.1.jar"):null,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,wet,adoptedOverworld?assets.resolve("server-26.4.1.jar"):null,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
         return managedRuntime;
     }
 

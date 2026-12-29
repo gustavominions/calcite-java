@@ -1,0 +1,77 @@
+/// Native source snapshot with manifest directory filters and exact merged ZIP.
+module local_source_asset_manifest_fixture
+
+import plugin.bundle.{Artifact, Kind}
+import plugin.resource_assets.{merge, snapshot}
+import std.env.{args}
+import std.fs.{make_dir_all, write}
+import std.path.{join}
+
+fn file(root: String, name: str, value: str) {
+    let parts = name.split("/")
+    var at = root.copy()
+    for (i, part) in parts.enumerate() {
+        at = join(at, part)
+        if i + 1 < parts.len() { make_dir_all(at.copy())! }
+    }
+    write(at, value.to_bytes())!
+}
+
+const ONE: str = #"
+id = "one"
+version = "1.0.0"
+api_version = "1.0"
+name = "one"
+
+[directory]
+description_file = "assets/demo/page/about.md"
+translations_file = 'assets/demo/page/strings.json'
+"#
+const TWO: str = #"
+id = 'two'
+version = "1.0.0"
+api_version = "1.0"
+
+[directory]
+description_file = "assets/demo/page/about2.md"
+"#
+const EMPTY: str = #"
+id = "empty"
+version = "1.0.0"
+api_version = "1.0"
+
+[directory]
+description_file = "assets/demo/page/about.md"
+translations_file = "assets/demo/page/strings.json"
+"#
+pub fn main() {
+    let scratch = args()[0].copy()
+    let output = args()[1].copy()
+    let a = join(scratch.copy(), "a")
+    let b = join(scratch.copy(), "b")
+    let e = join(scratch.copy(), "empty")
+    for (root, manifest) in [(a.copy(), ONE), (b.copy(), TWO), (e.copy(), EMPTY)] {
+        make_dir_all(root.copy())!
+        file(root.copy(), "plugin.toml", manifest)
+    }
+    file(a.copy(), "assets/demo/items/front.json", "first-model")
+    file(a.copy(), "assets/demo/page/about.md", "page one")
+    file(a.copy(), "assets/demo/page/strings.json", "translations")
+    file(a.copy(), "assets/about.md", "root ignored")
+    file(a.copy(), "assets/demo/lang/en_us.json", "first")
+    file(b.copy(), "assets/demo/items/front.json", "second-model")
+    file(b.copy(), "assets/demo/page/about2.md", "page two")
+    file(b.copy(), "assets/demo/lang/en_us.json", "second")
+    file(b.copy(), "assets/demo/page/other.md", "ordinary asset")
+    file(e.copy(), "assets/demo/page/about.md", "not served")
+    file(e.copy(), "assets/demo/page/strings.json", "not served")
+    let x = snapshot(Artifact {kind: Kind.Source, path: a, manifest: some(String(ONE)) })!!
+    let y = snapshot(Artifact {kind: Kind.Source, path: b, manifest: some(String(TWO)) })!!
+    let empty = snapshot(Artifact {kind: Kind.Source, path: e, manifest: some(String(EMPTY)) })!
+    assert(empty == none, "directory-only assets produce no pack")
+    var notes = List<(String, String, String)>()
+    let pack = merge([(String("one"), x), (String("two"), y)], mut notes)!!
+    assert(notes.len() == 2, "two native conflicts")
+    write(output, pack.bytes.value.copy())!
+    println(pack.hash)
+}

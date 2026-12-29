@@ -150,6 +150,10 @@ final class ManagedOrdinaryLedger {
         var keys=new TreeSet<String>();for(var at:allowed){keys.add(label(at));if(region!=null)keys.add(terrainLabel(at));}keys.add("clock");
         this.labels=Collections.unmodifiableSet(keys);
     }
+    static void requireRainEmptyRoster(Path entities,ChunkPos center,Set<ChunkPos> allowed)throws IOException{
+        for(var row:ManagedRuntimeLease.physicalRows(entities,center,allowed).entrySet())
+            if(!rows(row.getKey(),row.getValue()).isEmpty())throw new IOException("frozen managed rain requires physically empty resident roster");
+    }
     private Map<ChunkPos,byte[]> entityImages()throws IOException{
         var images=ManagedRuntimeLease.physicalRows(entities,center,allowed);validateRoster(images);return images;
     }

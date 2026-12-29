@@ -117,6 +117,8 @@ public final class ClimateRouter {
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
     private final int[] fields,gridSlotByNode;
+    private record GridCell(int slot,int source,int x,int y,int z){}
+    private final GridCell[] denseGridByNode;
     private final StockBulkRoot bulkFinal;
     private final StockAxisFields axisFields;
     private final long seed;
@@ -146,9 +148,14 @@ public final class ClimateRouter {
         for (int i=0;i<fields.length;i++) fields[i]=integer(roots.get(i+1));
         // A topological table, so even a spline dependency can only reach an earlier node.
         gridSlotByNode=new int[functions.length];Arrays.fill(gridSlotByNode,-1);
+        denseGridByNode=new GridCell[functions.length];
         for (int i=0;i<functions.length;i++){
             var node=list(data.nodes.get(i));
-            if(node.getFirst().equals("grid"))gridSlotByNode[i]=gridSlots;
+            if(node.getFirst().equals("grid")){
+                gridSlotByNode[i]=gridSlots;
+                int sx=integer(node.get(2)),sy=integer(node.get(3)),sz=integer(node.get(4));
+                if(sx>1&&sy>1&&sz>1)denseGridByNode[i]=new GridCell(gridSlots,integer(node.get(1)),sx,sy,sz);
+            }
             functions[i]=compile(node);
         }
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
@@ -254,7 +261,9 @@ public final class ClimateRouter {
                 context.bulk=box;
                 context.axes=box.size()>1?axisFields.scope(box):null;
                 if(context.bulkScratch==null) context.bulkScratch=bulkFinal.scratch();
-                bulkFinal.fill(context::asVolume,context.bulkScratch,box,out);
+                StockBulkRoot.Grid grids=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1
+                        ?new DenseGridSource(context):context::asVolume;
+                bulkFinal.fill(grids,context.bulkScratch,box,out);
                 return;
             }
             int at=0;
@@ -264,6 +273,24 @@ public final class ClimateRouter {
             context.corners=previous;
             context.bulk=previousBox;
             context.axes=previousAxes;
+        }
+    }
+
+    private static final class DenseGridSource implements StockBulkRoot.Grid {
+        private final Context c;
+        DenseGridSource(Context c){this.c=c;}
+        public float at(int node,int x,int y,int z){return c.asVolume(node,x,y,z);}
+        public void column(int node,int x,int y,int z,int step,int mask,float[] out){
+            GridCell cell=c.router.denseGridByNode[node];
+            if(cell==null||step!=1){StockBulkRoot.Grid.super.column(node,x,y,z,step,mask,out);return;}
+            StockCornerGrid grid=c.corners.get(cell.slot,cell.x,cell.y,cell.z);
+            if(grid==null){StockBulkRoot.Grid.super.column(node,x,y,z,step,mask,out);return;}
+            // These are the same corner calls as bulkGrid. No dynamic root
+            // dispatch, whole-volume check or context epoch writes per lane.
+            var box=c.bulk;
+            c.bulk=null;
+            try { grid.denseColumn(c,cell.source,x,y,z,mask,out); }
+            finally { c.bulk=box; }
         }
     }
 
@@ -493,6 +520,7 @@ public final class ClimateRouter {
                     inAxis(z,box.z(),box.stepZ(),box.depth()) ? c.corners.get(slot,sx,sy,sz) : null;
             if (ax&&ay&&az) return (x%sx|y%sy|z%sz)==0?corner(c,grid,src,x,y,z):c.asVolume(src,x,y,z);
             boolean dense=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1;
+            if(dense&&grid!=null&&sx>1&&sy>1&&sz>1) return grid.denseSample(c,src,x,y,z);
             int px=box.width()==1?1:box.stepX(),py=box.height()==1?1:box.stepY(),pz=box.depth()==1?1:box.stepZ();
             boolean fallback=(!ax && (sx%px!=0||Math.floorMod(box.x(),sx)%px!=0))||
                     (!ay && (sy%py!=0||Math.floorMod(box.y(),sy)%py!=0))||

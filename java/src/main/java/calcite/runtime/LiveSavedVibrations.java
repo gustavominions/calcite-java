@@ -376,10 +376,11 @@ final class LiveSavedVibrations {
         if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target))return null;
         if(shrieker==null){if(!isolated(target))return null;}
         else{
-            // Only a physical loose item with a presently responsible thrower
-            // may add this second listener. It ignores BOUNCE/HIT_GROUND and
-            // hears only the ordinary sensor's subsequent tendrils event.
-            if("minecraft:projectile_land".equals(eventName)?ordinaryProjectileOwner(source)==null:!ownedItemSource(source))return null;
+            // A real item/stone projectile can either resolve its player or
+            // prove the complete empty roster. Native GameEventDispatcher
+            // excludes shriekers from its listener mask without responsible.
+            if(!completeHeadless()&&("minecraft:projectile_land".equals(eventName)?
+                    ordinaryProjectileOwner(source)==null:!ownedItemSource(source)))return null;
             var pair=arrowPair(target,receiver);
             if(pair==null||!pair.row.equals(shrieker)||!readyShrieker(pair))return null;
         }
@@ -502,7 +503,7 @@ final class LiveSavedVibrations {
         if(state<0||!R.commandText(state).equals("minecraft:stone"))return null;
         UUID ordinary=ordinaryProjectileOwner(source);
         if(ordinary!=null&&!ordinary.equals(owner))return null;
-        var prepared=ordinary==null?prepareSourceLess(hit,"minecraft:projectile_land"):
+        var prepared=ordinary==null&&!completeHeadless()?prepareSourceLess(hit,"minecraft:projectile_land"):
                 prepareEvent(hit,new Vec3(hit.x()+.5,hit.y()+.5,hit.z()+.5),"minecraft:projectile_land",source,false,true);
         if(prepared==null)return null;
         var data=carried(prepared.listener(),8);
@@ -699,6 +700,15 @@ final class LiveSavedVibrations {
         return data!=null&&data.current==null&&data.candidate==null;
     }
 
+    private boolean completeHeadless(){return completeOrdinaryRoster&&arrowOnline.isEmpty()&&!level.hasRegisteredPlayers();}
+    private boolean quietPhysicalPair(BlockPos sensor,CompoundTag row,Event event){
+        if(!completeHeadless()||event.frequency!=2||!event.raw.children().containsKey("source"))return false;
+        var type=event.raw.children().get("game_event");
+        if(!new StringTag("minecraft:bounce").equals(type)&&!new StringTag("minecraft:hit_ground").equals(type)
+                &&!new StringTag("minecraft:projectile_land").equals(type))return false;
+        var pair=arrowPair(sensor,row);
+        return pair!=null&&readyShrieker(pair);
+    }
     private boolean tickShrieker(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         // Flush pending state + listener transactions before reading the next
         // cut, including a previously deferred activation continuation.
@@ -725,7 +735,7 @@ final class LiveSavedVibrations {
         // with a complete empty playing roster no responsible source can
         // be found in any dimension. No actual recipient or warning effect
         // can result. Unknown source with players present remains refused.
-        boolean headless=completeOrdinaryRoster&&arrowOnline.isEmpty()&&!level.hasRegisteredPlayers();
+        boolean headless=completeHeadless();
         if(!responsible&&!headless)return true;
         int remaining=countDown(delay);boolean arrives=remaining==0&&aroundTicking(pos);
         boolean active=arrives&&responsible&&blocks.savedShriekerInactive(current.getAsInt());
@@ -773,7 +783,7 @@ final class LiveSavedVibrations {
         boolean active=arrives&&blocks.savedSensorInactive(currentState.getAsInt());
         // Fail closed before the particle, decrement, random or NBT mutation
         // if the unsupported downstream event/resonator path would be needed.
-        if(active&&!isolated(pos)){
+        if(active&&!isolated(pos)&&!quietPhysicalPair(pos,row,event)){
             var receiver=pairedTendrils(pos,row,event,currentState.getAsInt());
             if(receiver==null)return true;
             int power=receivedPower(event.from,pos,false);

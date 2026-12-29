@@ -12,7 +12,15 @@ final class StockBulkRoot {
     private static final int LIMIT=32, LANES=32;
     private enum Op { VALUE, GRID, SQUEEZE, ABS, ADD, MUL, MIN, MAX, RANGE }
     private record Instr(Op op,int a,int b,int c,float lo,float hi) {}
-    interface Grid { float at(int node,int x,int y,int z); }
+    interface Grid {
+        float at(int node,int x,int y,int z);
+        default void column(int node,int x,int y,int z,int step,int mask,float[] out){
+            for(int m=mask;m!=0;m&=m-1){
+                int i=Integer.numberOfTrailingZeros(m);
+                out[i]=at(node,x,y+i*step,z);
+            }
+        }
+    }
 
     static final class Scratch {
         final float[][] value;
@@ -101,11 +109,9 @@ final class StockBulkRoot {
         mask&=~s.done[id];
         if(mask==0) return;
         var ins=code[id]; float[] out=s.value[id];
-        if(ins.op==Op.VALUE || ins.op==Op.GRID) {
-            for(int m=mask;m!=0;m&=m-1) {
-                int i=Integer.numberOfTrailingZeros(m);
-                out[i]=ins.op==Op.VALUE?ins.lo:grids.at(ins.a,x,y+i*step,z);
-            }
+        if(ins.op==Op.GRID) grids.column(ins.a,x,y,z,step,mask,out);
+        else if(ins.op==Op.VALUE) {
+            for(int m=mask;m!=0;m&=m-1) out[Integer.numberOfTrailingZeros(m)]=ins.lo;
         } else {
             eval(ins.a,mask,grids,s,x,y,z,step);
             float[] a=s.value[ins.a];

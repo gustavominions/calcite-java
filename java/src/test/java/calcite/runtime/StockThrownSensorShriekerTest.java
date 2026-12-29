@@ -65,7 +65,7 @@ public final class StockThrownSensorShriekerTest {
         var f=new LinkedHashMap<String,Tag>();
         f.put("id",new StringTag("minecraft:"+family));
         f.put("UUID",LiveItemEntities.uuidTag(ARROW));
-        if(!mode.equals("unowned"))f.put("Owner",LiveItemEntities.uuidTag(P));
+        if(!mode.equals("unowned")&&!mode.equals("headless-unowned"))f.put("Owner",LiveItemEntities.uuidTag(P));
         f.put("Pos",new ListTag(6,List.of(new DoubleTag(3.5),new DoubleTag(6.5),new DoubleTag(8.5))));
         f.put("Motion",new ListTag(6,List.of(new DoubleTag(1),new DoubleTag(0),new DoubleTag(0))));
         f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
@@ -76,7 +76,7 @@ public final class StockThrownSensorShriekerTest {
         return new CompoundTag(f);
     }
     private static void run(String family,String mode)throws Exception{
-        boolean failure=mode.equals("failure"),accepted=mode.equals("good")||failure;
+        boolean failure=mode.equals("failure"),quiet=mode.startsWith("headless"),accepted=mode.equals("good")||failure||quiet;
         int off=sensor("inactive",0),armed=shrieker(false,false),active=sensor("active",8);
         var dir=Files.createTempDirectory("stock-thrown-sensor-shrieker");
         var target=mode.equals("busy")?current(TENDRILS,1):EMPTY;
@@ -123,9 +123,9 @@ public final class StockThrownSensorShriekerTest {
             var physics=new LiveItemPhysics(level,shapes,0,32,world,true,true);
             physics.ordinaryArrowLand(v::prepareArrowLand,v::commitArrowLand);physics.blockImpacts(blocks);
             var items=new LiveItemEntities(physics,store,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
-            items.activate(CENTER);v.arrowSources(items,mode.equals("offline")?Set.of():Set.of(P));
+            items.activate(CENTER);if(quiet)v.productionArrowSources(items,Set.of());else v.arrowSources(items,mode.equals("offline")?Set.of():Set.of(P));
             age.set(1);sim.tickAt(false,1,0);
-            var source=event("projectile_land",ARROW,new Vec3(4.5,6.5,8.5),4,true);
+            var source=event("projectile_land",ARROW,new Vec3(4.5,6.5,8.5),4,!mode.equals("headless-unowned"));
             if(failure){
                 disk.refuse.set(true);
                 try{items.tick(List.of(CENTER),1,2);throw new AssertionError("missing physical refusal");}
@@ -139,6 +139,13 @@ public final class StockThrownSensorShriekerTest {
                 physical(disk,off,armed,row(SENSOR,EMPTY,5),row(SHRIEKER,target,3));eq(order,List.of());eq(draws.get(),0);return;
             }
             physical(disk,off,armed,row(SENSOR,candidate(source,1),5),row(SHRIEKER,EMPTY,3));
+            if(quiet){
+                for(int t=2;t<=8;t++){age.set(t);sim.tickAt(true,t,0);}
+                physical(disk,active,armed,row(SENSOR,EMPTY,2),row(SHRIEKER,EMPTY,3));
+                eq(draws.get(),1);eq(pubs.drain(),List.of());
+                check(order.stream().noneMatch(x->x.startsWith("target")||x.startsWith("shriek")),"no native tendrils receiver without responsible player");
+                return;
+            }
             eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),100),true);
             eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,8.5),101),false);
             eq(items.stoneProjectileGoneContact(ARROW,P,new Vec3(4.5,6.5,7.5),2),false);
@@ -157,8 +164,8 @@ public final class StockThrownSensorShriekerTest {
     }
     public static void main(String[] args)throws Exception{
         for(String family:List.of("snowball","small_fireball"))
-            for(String mode:List.of("good","failure","firstShot","unowned","offline","wool","busy"))run(family,mode);
-        System.out.println("14 physical stone projectile turns: actual snowball/fireball ray, native center, retained source + owner, atomic retry, 99/100 cutoff, frequency2/tendrils/3007/+90, five bounded refusals per kind");
+            for(String mode:List.of("good","failure","firstShot","unowned","offline","wool","busy","headless-unowned","headless-offline"))run(family,mode);
+        System.out.println("18 physical stone projectile turns (4 complete-headless sensor-only): actual snowball/fireball ray, native center, retained source + owner, atomic retry, 99/100 cutoff, frequency2/tendrils/3007/+90, five bounded refusals per kind");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         private final Path dir;private final CompoundTag source,target;private final int shrieker;private final boolean wool,extraStone;

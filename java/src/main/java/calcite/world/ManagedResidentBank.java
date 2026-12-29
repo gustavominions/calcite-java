@@ -157,11 +157,11 @@ final class ManagedResidentBank {
             var local=((CompoundTag)data.children().get("calcite:world_settings")).children();
             return Optional.ofNullable(local.get("weather")).map(SavedWorldWeather::load);
         }
-        CompoundTag clearWeather(int ticks)throws IOException{
+        CompoundTag frozenWeather(int ticks,boolean raining)throws IOException{
             var local=((CompoundTag)data.children().get("calcite:world_settings")).children();
             var raw=local.get("weather");if(raw!=null&&!(raw instanceof CompoundTag))throw new IOException("noncanonical local weather");
             var fields=raw instanceof CompoundTag c?new LinkedHashMap<>(c.children()):new LinkedHashMap<String,Tag>();
-            fields.putAll(SavedWorldWeather.pack(new PreparedOverworldEnvironment.Weather(ticks,0,0,false,false,true)).children());
+            fields.putAll(SavedWorldWeather.pack(new PreparedOverworldEnvironment.Weather(raining?0:ticks,raining?ticks:0,raining?ticks:0,raining,false,true)).children());
             return new CompoundTag(fields);
         }
         PreparedWorldBorder border()throws IOException{
