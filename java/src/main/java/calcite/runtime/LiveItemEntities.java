@@ -146,6 +146,7 @@ public final class LiveItemEntities {
     }
     public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
     public record NativeItemWater(Vec3 requested,Vec3 after){}
+    public record NativeItemHoney(Move move,Vec3 velocity,double fall){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
@@ -236,6 +237,7 @@ public final class LiveItemEntities {
         default boolean acceptNativeCorpseClimb(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){return false;}
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        default NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){return null;}
         default DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){return null;}
         default DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
                                           boolean consumed){return null;}
@@ -432,7 +434,7 @@ public final class LiveItemEntities {
         Vec3 position, velocity;
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
-        boolean savedEscapeSeed, nativeWaterCandidate,nativeWebCandidate,webStuck;
+        boolean savedEscapeSeed, nativeWaterCandidate,nativeWebCandidate,nativeHoneyCandidate,webStuck;
         boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -3626,10 +3628,17 @@ public final class LiveItemEntities {
                 if(webTurn==null){i.nativeWebCandidate=false;i.webStuck=false;i.retireSavedEscape();}
                 else v=asked;
             }
+            NativeItemHoney honeyTurn=null;
+            if(i.nativeHoneyCandidate){
+                if(!i.ground&&!hadLid&&nativePortal==0&&fluid==Fluid.NONE&&i.bodyRandom!=null
+                        &&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
+                    honeyTurn=world.nativeItemHoney(box(old),old,v,i.fallDistance,i.noGravity,false);
+                if(honeyTurn==null){i.nativeHoneyCandidate=false;i.retireSavedEscape();}
+            }
             // Entity.noCollision/closest_space is before the ordinary four-tick rest decision.
             // Only the seed-backed resident has the native body stream needed for this draw.
             Vec3 escape=null;
-            if(i.bodyRandom!=null&&waterTurn==null&&webTurn==null){
+            if(i.bodyRandom!=null&&waterTurn==null&&webTurn==null&&honeyTurn==null){
                 if(i.savedEscapeSeed){
                     // This limited production receipt follows only a
                     // continuous, ungrounded local dry escape. No later
@@ -3643,20 +3652,21 @@ public final class LiveItemEntities {
             var destination=from;
             Move nativeMove=null;
             boolean nativeRest=i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0;
-            boolean nativeAccepted=waterTurn==null&&webTurn==null&&escape==null&&fluid==Fluid.NONE;
+            boolean nativeAccepted=waterTurn==null&&webTurn==null&&honeyTurn==null&&escape==null&&fluid==Fluid.NONE;
             if(nativeRest){
                 i.velocity=v;
                 // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
                 // Pending fall state may have been saved while already on the ground.
                 if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false);
             }else{
-                Move moved=webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
+                Move moved=honeyTurn!=null?honeyTurn.move():webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) {
-                    if(waterTurn!=null||webTurn!=null)throw new IllegalStateException("checked item inside owner unavailable");
+                    if(waterTurn!=null||webTurn!=null||honeyTurn!=null)throw new IllegalStateException("checked item inside owner unavailable");
                     moved=new Move(old,new Vec3(0,0,0),i.ground);destination=from;nativeAccepted=false;
                 }
+                else if(honeyTurn!=null)i.fallDistance=honeyTurn.fall();
                 else if(webTurn!=null){
                     // Web makes the prior distance zero before Body.land
                     // adds this move's descent. The transient multiplier is
@@ -3687,7 +3697,7 @@ public final class LiveItemEntities {
                 float friction=i.ground?0.98F*surface.friction():0.98F;
                 // Body.unstuck_move consumed a real prior contact:
                 // it clears delta BEFORE clipping the scaled displacement.
-                var mv=webTurn!=null&&webConsumed?new Vec3(0,0,0):moved.velocity();
+                var mv=honeyTurn!=null?honeyTurn.velocity():webTurn!=null&&webConsumed?new Vec3(0,0,0):moved.velocity();
                 double vy=mv.y()*0.98F;
                 if(i.ground&&vy<0)vy*=-0.5;
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
@@ -4141,23 +4151,25 @@ public final class LiveItemEntities {
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
         // A native load calls made, not new; saved UUID and finite rotation then override the body.
-        boolean savedEscape=false,waterCandidate=false,webCandidate=false;
+        boolean savedEscape=false,waterCandidate=false,webCandidate=false,honeyCandidate=false;
         boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         ItemBodyRandom birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
-        if(constructorReservations!=null&&constructorReservations.precise()&&StockSavedItemConstructor.canonical(root,decoded.stack())){
-            boolean wet=world.nativeItemWater(pos,vel,gravity,true)!=null;
+        boolean canonical=StockSavedItemConstructor.canonical(root,decoded.stack());
+        if(constructorReservations!=null&&constructorReservations.precise()&&(canonical||StockSavedItemConstructor.canonicalHoney(root,decoded.stack()))){
+            boolean wet=canonical&&world.nativeItemWater(pos,vel,gravity,true)!=null;
             var wanted=gravity?vel:new Vec3(vel.x(),vel.y()-.04,vel.z());
-            boolean web=!wet&&world.nativeItemWeb(box(pos),pos,wanted,((DoubleTag)f.get("fall_distance")).value(),false,true)!=null;
-            if(wet||web||world.savedItemEscapeCandidate(pos)){
+            boolean web=canonical&&!wet&&world.nativeItemWeb(box(pos),pos,wanted,((DoubleTag)f.get("fall_distance")).value(),false,true)!=null;
+            boolean honey=!wet&&!web&&world.nativeItemHoney(box(pos),pos,wanted,((DoubleTag)f.get("fall_distance")).value(),gravity,true)!=null;
+            if(wet||web||honey||canonical&&world.savedItemEscapeCandidate(pos)){
                 var seed=takeSelectedConstructor(id);
-                if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;waterCandidate=wet;webCandidate=web;}
+                if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;waterCandidate=wet;webCandidate=web;honeyCandidate=honey;}
             }
         }
         var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
-        loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;loaded.nativeWebCandidate=webCandidate;
-        loaded.nativeLidCandidate=StockSavedItemConstructor.canonical(root,decoded.stack());
+        loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;loaded.nativeWebCandidate=webCandidate;loaded.nativeHoneyCandidate=honeyCandidate;
+        loaded.nativeLidCandidate=canonical;
         loaded.thrownGroundCandidate=loaded.data.thrower()!=null&&StockSavedItemConstructor.thrownGround(root,decoded.stack());
         loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());

@@ -1,0 +1,124 @@
+/// Actual native CountOnEveryLayer via the three stock Nether vegetation
+/// placed-feature definitions (inline from pinned stock export).
+module native_stock_layer_placement
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v >> (i * 8)))}
+}
+
+fn terrain(f: Facts,rel: i32,height: i32,x: i32,z: i32,nylium: u32,soil: bool) -> u32 {
+    if rel == 0 or (rel == height-1 and (x+z)&3 == 0) {return f.default_state(f.ids.bedrock)}
+    let row = rel & 63
+    let seam = (x*3+z*5) & 7
+    if row >= 1 and row <= 4 {
+        if soil and row == 4 and seam != 0 {return nylium}
+        return f.default_state(f.named_block(String("netherrack"))!)
+    }
+    if row == 5 and seam == 2 {return f.default_state(f.ids.water)}
+    if row == 6 and seam == 4 {return f.default_state(f.ids.lava)}
+    if row == 20 and seam == 7 {return f.default_state(f.named_block(String("oak_slab"))!)}
+    if row == 18 and seam == 1 {return f.ids.cave_air_state}
+    return f.ids.air_state
+}
+
+fn blank(f: Facts,bottom: i32,height: i32,nylium: u32,soil: bool) -> Region {
+    var chunks = List<RegionChunk>()
+    var biomes = List<Shared<List<i32>>>()
+    let sections=height/16
+    for _ in 0..9 {
+        var marked = List<List<u16>>()
+        for _ in 0..sections {marked.push(List<u16>())}
+        var states=List<u16>()
+        for rel in 0..height {
+            for z in 0..16 {
+                for x in 0..16 {states.push(u16.wrap(terrain(f,rel,height,x,z,nylium,soil)))}
+            }
+        }
+        let filled=Filled {min_y:bottom,height:height,states:states,
+            ocean_floor:[bottom;256],world_surface:[bottom;256],marked:marked}
+        chunks.push(RegionChunk.live(f,filled))
+        biomes.push(Shared([0;usize.wrap(sections*64)]))
+    }
+    let zoom=Zoom {chunk_x:0,chunk_z:0,min_y:bottom,height:height,seed:1,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,1,63,AnyRandom.of(true,99999i64))
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    // Same pinned stock motion tags as server.play.block_states.
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers {blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var catalog=Catalog.new()
+    var ids=List<usize>()
+    for definition in [
+        #"{"feature":{"to_place":{"id":"minecraft:nether_sprouts"},"type":"minecraft:simple_block"},"placement":[{"count":4,"type":"minecraft:count_on_every_layer"},{"type":"minecraft:biome"},{"predicate":{"offset":[0,-1,0],"tag":"minecraft:nylium","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"},{"count":64,"type":"minecraft:count"},{"type":"minecraft:offset","x":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"},"y":{"max":3,"min":-3,"plateau":0,"type":"minecraft:trapezoid"},"z":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"}},{"predicate":{"tag":"minecraft:air","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"}]}"#,
+        #"{"feature":{"to_place":{"entries":[{"data":"minecraft:warped_roots","weight":85},{"data":"minecraft:crimson_roots","weight":1},{"data":"minecraft:warped_fungus","weight":13},{"data":"minecraft:crimson_fungus","weight":1}],"type":"minecraft:weighted"},"type":"minecraft:simple_block"},"placement":[{"count":5,"type":"minecraft:count_on_every_layer"},{"type":"minecraft:biome"},{"predicate":{"offset":[0,-1,0],"tag":"minecraft:nylium","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"},{"count":64,"type":"minecraft:count"},{"type":"minecraft:offset","x":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"},"y":{"max":3,"min":-3,"plateau":0,"type":"minecraft:trapezoid"},"z":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"}},{"predicate":{"tag":"minecraft:air","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"}]}"#,
+        #"{"feature":{"to_place":{"entries":[{"data":"minecraft:crimson_roots","weight":87},{"data":"minecraft:crimson_fungus","weight":11},{"data":"minecraft:warped_fungus","weight":1}],"type":"minecraft:weighted"},"type":"minecraft:simple_block"},"placement":[{"count":6,"type":"minecraft:count_on_every_layer"},{"type":"minecraft:biome"},{"predicate":{"offset":[0,-1,0],"tag":"minecraft:nylium","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"},{"count":64,"type":"minecraft:count"},{"type":"minecraft:offset","x":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"},"y":{"max":3,"min":-3,"plateau":0,"type":"minecraft:trapezoid"},"z":{"max":7,"min":-7,"plateau":0,"type":"minecraft:trapezoid"}},{"predicate":{"tag":"minecraft:air","type":"minecraft:matching_block_tag"},"type":"minecraft:block_predicate_filter"}]}"#,
+    ]{
+        ids.push(catalog.read_placed(data,f,rd,parse(String(definition))!)!)
+    }
+    let names: List<String> = ["nether_sprouts","warped_forest_vegetation","crimson_forest_vegetation"]
+    let dec=Decoration.of_steps([[ids.copy()]],[0],names)
+    let temps=Temperatures.read(data,biomes,[])!
+    let warped=f.default_state(f.named_block(String("warped_nylium"))!)
+    let crimson=f.default_state(f.named_block(String("crimson_nylium"))!)
+    var out=List<u8>()
+    for (bottom,height,soil) in [(0,128,true),(-64,384,true),(0,1056,true),(0,1056,false)] {
+        let e=Env {facts:f.copy(),ctx:GenContext {min_y:bottom,depth:height,sea:63},sky_light:false,gen_depth:height}
+        let g=Gen.new(e,catalog.copy(),dec.copy(),temps.copy())
+        for i in 0..3 {
+            let nylium=if i==2 {crimson} else {warped}
+            var region=blank(f,bottom,height,nylium,soil)
+            var rng=WorldgenRandom.new(XoroshiroRandom.new(17+i64(i)))
+            let placed=place_placed(g,mut region,mut rng,ids[usize.wrap(i)],0,bottom,0,true)!
+            word(mut out,if placed {1u32}else{0u32})
+            word(mut out,u32.wrap(rng.next_int()))
+            for rel in 0..height {
+                for z in -16..32 {
+                    for x in -16..32 {
+                        let state=region.state(f,x,bottom+rel,z)!
+                        let before=terrain(f,rel,height,x&15,z&15,nylium,soil)
+                        if state!=before {
+                            word(mut out,u32.wrap(x))
+                            word(mut out,u32.wrap(bottom+rel))
+                            word(mut out,u32.wrap(z))
+                            word(mut out,state)
+                        }
+                    }
+                }
+            }
+            word(mut out,0x80000000u32)
+        }
+    }
+    write(out)
+    flush()
+}

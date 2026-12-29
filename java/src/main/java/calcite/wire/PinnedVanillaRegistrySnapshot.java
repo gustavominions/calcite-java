@@ -128,16 +128,24 @@ public final class PinnedVanillaRegistrySnapshot {
      * Used by the ordinary selected-pack registry validator, not a new clock
      * evaluator, mutable registry API, or client projection. */
     public Map<String,NbtCodec.CompoundTag> timelineData()throws IOException{
-        String name="minecraft:timeline";
+        return completeCompoundRegistry("minecraft:timeline");
+    }
+
+    /** Exact effective dimensions for the final stock holder freeze. */
+    public Map<String,NbtCodec.CompoundTag> dimensionTypeData()throws IOException{
+        return completeCompoundRegistry("minecraft:dimension_type");
+    }
+
+    private Map<String,NbtCodec.CompoundTag> completeCompoundRegistry(String name)throws IOException{
         var data=ConfigurationPackets.readRegistry(complete.get(REGISTRY_ORDER.indexOf(name)));
-        if(!data.id().equals(name))throw new ProtocolException("timeline registry differs from bound table");
+        if(!data.id().equals(name))throw new ProtocolException("registry differs from bound table: "+name);
         var out=new LinkedHashMap<String,NbtCodec.CompoundTag>();
         for(var entry:data.entries()){
             if(!(entry.data() instanceof NbtCodec.CompoundTag compound)||out.put(entry.id(),compound)!=null)
-                throw new ProtocolException("invalid effective timeline compound: "+entry.id());
+                throw new ProtocolException("invalid effective "+name+" compound: "+entry.id());
         }
         if(!List.copyOf(out.keySet()).equals(entryNamesById(name)))
-            throw new ProtocolException("effective timeline order differs from bound table");
+            throw new ProtocolException("effective "+name+" order differs from bound table");
         return java.util.Collections.unmodifiableMap(out);
     }
 

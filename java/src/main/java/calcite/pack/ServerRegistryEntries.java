@@ -40,10 +40,17 @@ public final class ServerRegistryEntries {
         var decoded=decode(packs,base);
         var entries=new LinkedHashMap<>(decoded.entries());
         var dimensionEntries=dimensions.networkEntries();
+        // A selected resource may replace a synchronized dimension at its
+        // existing ID. Filtering away a stock row would require removing
+        // and remapping that ID; never publish the untouched ghost row.
+        for(String id:base.entryNamesById("minecraft:dimension_type"))
+            if(!dimensionEntries.containsKey(id)&&!packs.includesStock(namespace(id),"dimension_type/"+path(id)+".json"))
+                throw new IOException("filtered synchronized registry entry is unsupported: minecraft:dimension_type / "+id);
         if(!dimensionEntries.isEmpty())entries.put("minecraft:dimension_type",dimensionEntries);
         var bound=base.withSortedRegistryEntries(entries).withDataPackTags(packs);
         var references=new ArrayList<>(decoded.references());
         references.addAll(dimensionRefs);
+        references.addAll(dimensionHolderReferences(bound));
         verifyFrozen(references,bound);
         // Stock's exact authenticated timeline table is already consistent.
         // Once selected timelines change it, validate the effective (winning
@@ -58,6 +65,51 @@ public final class ServerRegistryEntries {
         bound.timelineData().forEach((id,data)->timelines.put(key(id),data));
         var conflicts=TimelineMarkerValidation.check(timelines);
         if(!conflicts.isEmpty())throw new IOException(TimelineMarkerValidation.diagnostic(conflicts));
+    }
+
+    /** Inspect the final published compound, including untouched stock
+     * dimension types that did not pass through the selected JSON decoder. */
+    public static void validateDimensionHolders(PinnedVanillaRegistrySnapshot bound)throws IOException{
+        verifyFrozen(dimensionHolderReferences(bound),bound);
+    }
+
+    private static List<SavedDimensions.Reference> dimensionHolderReferences(PinnedVanillaRegistrySnapshot bound)throws IOException{
+        var references=new ArrayList<SavedDimensions.Reference>();
+        for(var row:bound.dimensionTypeData().entrySet()){
+            var fields=row.getValue().children();
+            // Stock network dimension values also retain these exact holder
+            // sets. A missing optional field is not a new default holder.
+            holderSet(row.getKey(),"block",fields.get("infiniburn"),true,references);
+            holderSet(row.getKey(),"timeline",fields.get("timelines"),false,references);
+            var clock=fields.get("default_clock");
+            if(clock!=null)holder(row.getKey(),"world_clock",clock,false,references);
+        }
+        return references;
+    }
+
+    private static void holderSet(String owner,String registry,NbtCodec.Tag node,boolean required,
+                                  List<SavedDimensions.Reference> out)throws IOException{
+        if(node==null&&!required)return;
+        if(node instanceof NbtCodec.ListTag list){
+            for(var entry:list.elements())holder(owner,registry,entry,false,out);
+        }else holder(owner,registry,node,true,out);
+    }
+
+    private static void holder(String owner,String registry,NbtCodec.Tag node,boolean allowTag,
+                               List<SavedDimensions.Reference> out)throws IOException{
+        if(!(node instanceof NbtCodec.StringTag name))
+            throw new IOException("invalid retained dimension "+registry+" holder: "+owner);
+        String text=name.value();boolean tag=text.startsWith("#");
+        if(tag&&!allowTag)throw new IOException("invalid retained dimension "+registry+" holder: "+owner);
+        String id=tag?text.substring(1):text;
+        try{
+            if(!OrdinaryRegistryCodec.identifier(id).equals(id))throw new IllegalArgumentException("not canonical");
+        }catch(IllegalArgumentException invalid){
+            throw new IOException("invalid retained dimension "+registry+" holder: "+owner,invalid);
+        }
+        if(registry.equals("block")&&!tag&&VanillaWorldRegistries.v26_4_1().blockTypeId(id)<0)
+            throw new IOException("Missing value: '"+id+"' in 'minecraft:block'");
+        out.add(new SavedDimensions.Reference(registry,id,tag));
     }
 
     private static void verifyFrozen(List<SavedDimensions.Reference> references,PinnedVanillaRegistrySnapshot bound)throws IOException{

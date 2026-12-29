@@ -39,7 +39,12 @@ final class StockSavedItemConstructor {
         }
         return canonical(new CompoundTag(data),stack);
     }
-    static boolean canonical(CompoundTag row,Stack stack)throws IOException{
+    static boolean canonical(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,false);}
+    /** An ordinary honey side collision can save a negative-zero horizontal
+     * delta. Entity.load canonicalizes it; keep that image fenced to a
+     * physically proved honey owner instead of widening dry/escape/lid. */
+    static boolean canonicalHoney(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,true);}
+    private static boolean canonical(CompoundTag row,Stack stack,boolean honey)throws IOException{
         var f=row.children();
         if(!new StringTag("minecraft:item").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED)||
                 stack.count()!=1||!stack.patch().isEmpty())return false;
@@ -55,8 +60,8 @@ final class StockSavedItemConstructor {
         for(String name:OPTIONAL)if(f.containsKey(name)&&!new ByteTag((byte)1).equals(f.get(name)))return false;
         var pos=LiveItemEntities.strictSavedVector(f.get("Pos"));var motion=LiveItemEntities.strictSavedVector(f.get("Motion"));
         if(pos==null||motion==null||Double.doubleToRawLongBits(pos.x())==Long.MIN_VALUE||Double.doubleToRawLongBits(pos.y())==Long.MIN_VALUE||
-                Double.doubleToRawLongBits(pos.z())==Long.MIN_VALUE||Double.doubleToRawLongBits(motion.x())==Long.MIN_VALUE||
-                Double.doubleToRawLongBits(motion.y())==Long.MIN_VALUE||Double.doubleToRawLongBits(motion.z())==Long.MIN_VALUE||
+                Double.doubleToRawLongBits(pos.z())==Long.MIN_VALUE||!honey&&(Double.doubleToRawLongBits(motion.x())==Long.MIN_VALUE||
+                Double.doubleToRawLongBits(motion.z())==Long.MIN_VALUE)||Double.doubleToRawLongBits(motion.y())==Long.MIN_VALUE||
                 Math.abs(motion.x())>.31||Math.abs(motion.y())>.31||Math.abs(motion.z())>.31)return false;
         if(!(f.get("Rotation") instanceof ListTag angles)||angles.elementType()!=5||angles.elements().size()!=2||
                 !(angles.elements().get(0) instanceof FloatTag yaw)||!(angles.elements().get(1) instanceof FloatTag pitch)||

@@ -1,0 +1,53 @@
+/// Actual native selected dimension type and retained block-holder freeze.
+module retained_dimension_holders_fixture
+import pack.resources.{Pack,Resources,KnownPack}
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import pack.meta.{read_filter}
+import std.fs.{read}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    let root=args()[1].copy()
+    var language_logs=List<Entry>()
+    let lang=vanilla_language(jar,mut language_logs)!
+    let cases:List<String>=["stock","remove_caves","replace_caves","filter_burn","invalid_burn","repair_burn","empty_burn","replace_end"]
+    for name in cases{
+        var logs=List<Entry>()
+        var filter_logs=List<Entry>()
+        let filter=read_filter("file/fixture",some(read("{root}/{name}/pack.mcmeta")!),mut filter_logs)
+        let data=Pack.folder("file/fixture",["{root}/{name}"],filter,filter_logs)
+        let vanilla=Pack.builtin("vanilla",some(KnownPack {namespace:"minecraft",id:"core",version:"26.4.1"}),0,jar)
+        let resources=Resources.new([jar.copy()],[vanilla,data],mut logs)
+        let got=load_registries(resources,some(lang.copy()),mut logs)
+        let r=got else{
+            let messages=logs.map(|e|e.message.copy()).join("\n")
+            assert(name=="filter_burn" or name=="invalid_burn",messages)
+            println("result\t{name}\trefused\t{hex(messages.to_bytes())}")
+            continue
+        }
+        let dims=r.synced[r.find("dimension_type")!].copy()
+        var ids=List<String>()
+        for i in 0..dims.entries.len(){
+            let id=dims.entries[i].to_string()
+            ids.push(id.copy())
+            if (name=="replace_caves" and id=="minecraft:overworld_caves") or (name=="replace_end" and id=="minecraft:the_end"){
+                println("entry\t{name}\t{id}\t{hex(dims.contents[i])}")
+            }
+        }
+        let blocks=r.builtin.find(|b|b.name.path=="block")!
+        if let burn=blocks.tags.find(|t|t.name.path=="infiniburn_end"){
+            var members=List<String>()
+            for n in burn.values{members.push(blocks.entries[usize.wrap(n)].to_string())}
+            let values=members.join(",")
+            let encoded=if values.is_empty(){String("-")}else{hex(values.to_bytes())}
+            println("tag\t{name}\tpresent\t{encoded}")
+        }else{
+            println("tag\t{name}\tabsent\t-")
+        }
+        println("names\t{name}\t{ids.join(",")}")
+        println("result\t{name}\tok\t-")
+    }
+}

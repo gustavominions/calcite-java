@@ -722,7 +722,58 @@ final class PlacedBlockFeature {
         };
     }
 
+    // Native on_ground: an empty section cannot contain an empty-to-floor
+    // transition. Keep the current state across section boundaries and use
+    // the held chunk's flat section rows directly instead of resolving a
+    // region position at every y. Only the pinned stock registry is admitted.
+    private static final class LayerBlocks {
+        private static final byte EMPTY=1, BEDROCK=2;
+        private static final byte[] KINDS=create();
+
+        private static byte[] create(){
+            var kinds=new byte[PROPERTIES.stateCount()];
+            for(int state=0;state<kinds.length;state++){
+                String block=FeatureFacts.block(state);
+                if(PROPERTIES.air(state)||block.equals("minecraft:water")||block.equals("minecraft:lava"))
+                    kinds[state]=EMPTY;
+                else if(block.equals("minecraft:bedrock"))kinds[state]=BEDROCK;
+            }
+            return kinds;
+        }
+    }
+
     private static int layer(FeatureRegion region,int x,int z,int start,int seek) {
+        var chunk=region.chunk(x,z);
+        byte[] kinds=LayerBlocks.KINDS;
+        if(chunk==null||chunk.properties.stateCount()!=kinds.length)
+            return layerScalar(region,x,z,start,seek);
+        int bottom=chunk.level.minY(),height=chunk.level.height();
+        if(start<=bottom)return Integer.MAX_VALUE;
+        int y=Math.min(start,chunk.level.topExclusive())-bottom;
+        int column=(z&15)*16+(x&15);
+        boolean empty=y>=height||chunk.nonAir[y>>4]==0||kinds[chunk.blocks[(y<<8)|column]]==LayerBlocks.EMPTY;
+        int seen=0;
+        while(y>0){
+            int section=(y-1)>>4,lower=section<<4;
+            if(chunk.nonAir[section]==0){
+                empty=true;
+                y=lower;
+                continue;
+            }
+            int index=((y-1)<<8)|column;
+            while(y>lower){
+                byte kind=kinds[chunk.blocks[index]];
+                boolean belowEmpty=kind==LayerBlocks.EMPTY;
+                if(empty&&!belowEmpty&&kind!=LayerBlocks.BEDROCK&&seen++==seek)return y+bottom;
+                empty=belowEmpty;
+                index-=256;
+                y--;
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static int layerScalar(FeatureRegion region,int x,int z,int start,int seek) {
         int current=region.state(new Pos(x,start,z)),at=0;
         for(int y=start;y>region.level().minY();y--) {
             int below=region.state(new Pos(x,y-1,z));

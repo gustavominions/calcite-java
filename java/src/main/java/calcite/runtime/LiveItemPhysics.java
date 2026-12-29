@@ -2114,6 +2114,50 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
                 &&moved.velocity().equals(wanted)?moved:null;
     }
+    /** Ordinary side-only honey contact. The physical stock collision engine
+     * must accept the movement first; then the native full-cell inside walk
+     * can slide down an inset honey side without synthesizing a landing. */
+    @Override public LiveItemEntities.NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
+                ||!Double.isFinite(prior)||prior<0||!LiveItemEntities.boundedDryCarry(wanted))return null;
+        // Cheap negative on canonical dry admissions; no new holder.
+        var swept=body.sweep(wanted.x(),wanted.y(),wanted.z());boolean possible=false;
+        findHoney: for(int y=floor(swept.minY());y<=floor(swept.maxY());y++)
+            for(int z=floor(swept.minZ());z<=floor(swept.maxZ());z++)
+                for(int x=floor(swept.minX());x<=floor(swept.maxX());x++)
+                    if(level.block(new BlockPos(x,y,z)).orElse(-1)==HONEY){possible=true;break findHoney;}
+        if(!possible)return null;
+        var cover=simpleDryCover(feet,.25,.25,wanted);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
+        // No escape, mixed fluid or other inside owner can be needed here.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0)return null;
+                if(climbExitAir(state))continue;
+                if(state!=HONEY)return null;
+                for(var part:shapes.byState(state).boxes())
+                    if(ShapeCollision.meets(part.move(x,y,z),body.deflate(1e-7)))return null;
+            }
+        }
+        var moved=moveItem(feet,wanted,noGravity);
+        if(moved.onGround()||!column.equals(ChunkPos.containing(moved.position().x(),moved.position().z()))
+                ||itemSurface(feet,moved).speed()!=1F)return null;
+        var delta=new Vec3(moved.position().x()-feet.x(),moved.position().y()-feet.y(),moved.position().z()-feet.z());
+        var contacts=ResidentFallContact.honeyContacts(residentFluids,feet,.25F,.25F,wanted,delta);
+        if(contacts.isEmpty())return null;
+        var velocity=moved.velocity();
+        for(var contact:contacts){
+            var slide=BodyKinematics.honeySlide(contact,moved.position(),.25F,velocity,false);
+            if(slide.isPresent()){velocity=slide.orElseThrow();prior=0;}
+        }
+        double fall=BodyKinematics.fall(prior,delta.y(),false,false,false).pendingDistance();
+        // All native terrain read keys were this FULL column, with no
+        // event/landing/sound or random draw in ItemEntity's Honey branch.
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));
+        return admission||level.acceptResidentReads(plan)?new LiveItemEntities.NativeItemHoney(moved,velocity,fall):null;
+    }
     private static final int WEB_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:cobweb");
     @Override public LiveItemEntities.DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){
         if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean())return null;
@@ -2249,6 +2293,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final Aabb NEUTRAL_FULL=new Aabb(0,0,0,1,1,1),
             NEUTRAL_BOTTOM_SLAB=new Aabb(0,0,0,1,.5,1),NEUTRAL_TOP_SLAB=new Aabb(0,.5,0,1,1,1);
+    private static boolean halfGrid(double v){return v==0||v==.5||v==1;}
     @Override public LiveItemEntities.DryFloor simpleDryNeutralShapeCarry(Vec3 feet,double width,double height,
                                                                          Vec3 wanted,boolean entryGround){
         var b=simpleDryCover(feet,width,height,wanted);
@@ -2259,7 +2304,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // the resident hard-collider/peer proof remain unchanged.
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,
                 feet.x()+width/2,feet.y()+height,feet.z()+width/2);
-        boolean slab=false;
+        boolean partial=false;
         try(var reads=new HeldCollisionReads(level)){
             for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
                 var value=reads.state(new BlockPos(x,y,z));
@@ -2271,24 +2316,37 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                         ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return null;
                 String key=registry.commandText(state);
                 var boxes=shapes.byState(state).boxes();
-                if(boxes.size()!=1)return null;
-                var shape=boxes.getFirst();
                 int props=key.indexOf('[');
                 String name=props<0?key:key.substring(0,props);
                 boolean isSlab=name.startsWith("minecraft:")&&name.endsWith("_slab");
-                if(isSlab){
-                    if(!shape.equals(NEUTRAL_BOTTOM_SLAB)&&!shape.equals(NEUTRAL_TOP_SLAB)&&!shape.equals(NEUTRAL_FULL))return null;
-                    slab=true;
-                }else if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
-                        ||key.equals("minecraft:grass_block[snowy=false]"))||!shape.equals(NEUTRAL_FULL)
-                        ||!ResidentSpawnPosition.fullCollision(state))return null;
+                boolean isStair=name.startsWith("minecraft:")&&name.endsWith("_stairs");
+                if(isStair){
+                    // The pinned native stair state has only static half-grid
+                    // cuboids. Preserve every box (inner/outer corners need
+                    // multiple boxes); an outline or bounding box is not a
+                    // substitute for the native collision/step-up kernel.
+                    if(key.contains("waterlogged=true")||staticDryCushionOutline(shapes,registry,state)==null
+                            ||boxes.size()<2||boxes.size()>8)return null;
+                    for(var shape:boxes)if(!halfGrid(shape.minX())||!halfGrid(shape.minY())||!halfGrid(shape.minZ())
+                            ||!halfGrid(shape.maxX())||!halfGrid(shape.maxY())||!halfGrid(shape.maxZ()))return null;
+                    partial=true;
+                }else{
+                    if(boxes.size()!=1)return null;
+                    var shape=boxes.getFirst();
+                    if(isSlab){
+                        if(!shape.equals(NEUTRAL_BOTTOM_SLAB)&&!shape.equals(NEUTRAL_TOP_SLAB)&&!shape.equals(NEUTRAL_FULL))return null;
+                        partial=true;
+                    }else if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                            ||key.equals("minecraft:grass_block[snowy=false]"))||!shape.equals(NEUTRAL_FULL)
+                            ||!ResidentSpawnPosition.fullCollision(state))return null;
+                }
                 // Native movement doesn't own initial deep clipping of an
                 // ordinary living resident in this dry lane.
-                if(body.deflate(ShapeCollision.EPSILON).intersects(shape.move(x,y,z)))return null;
+                for(var shape:boxes)if(body.deflate(ShapeCollision.EPSILON).intersects(shape.move(x,y,z)))return null;
             }
         }
-        // Do not alter the existing non-slab full-cube and air paths.
-        if(!slab)return null;
+        // Do not alter the existing non-partial full-cube and air paths.
+        if(!partial)return null;
         // Unlike the floor-only shortcut, call the same real collision
         // response as authoritative bodies. BodyKinematics.resolve
         // implements native step_up: collect sorted distinct f32 heights

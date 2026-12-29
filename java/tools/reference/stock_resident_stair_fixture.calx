@@ -1,0 +1,93 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_resident_stair_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_resident_stair_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {stone:u32,stair:u32,axis:i32,sign:i32,reads:ChunkReads}
+
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if y==62 or y==63{return some(self.stone)}
+        if y==64{
+            let coord=if self.axis==0{x}else{z}
+            if (self.sign>0 and coord==9) or (self.sign<0 and coord==7){return some(self.stair)}
+            if (self.sign>0 and coord>=10) or (self.sign<0 and coord<=6){return some(self.stone)}
+        }
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let stone=block(f,"minecraft:stone")
+
+        for (direction,axis,sign) in [("east",0,1),("west",0,-1),("south",1,1),("north",1,-1)] {
+            for half in ["bottom","top"] { for shape in ["straight","inner_left","inner_right","outer_left","outer_right"] { for no_gravity in [false,true] {
+                let base=block(f,"minecraft:stone_stairs")
+                let oriented=f.with_name(base,String("facing"),String(direction))!
+                let lift=f.with_name(oriented,String("half"),String(half))!
+                let stepped=f.with_name(lift,String("shape"),String(shape))!
+                let stair=f.with_name(stepped,String("waterlogged"),String("false"))!
+                let w=Floor{stone:stone,stair:stair,axis:axis,sign:sign,reads:ChunkReads.new()}
+                var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,8.5,64.0,8.5)
+                mob.living.set_health(lf,4.0f32)
+                let speed=f64(sign)*0.75
+                mob.living.body.vx=if axis==0{speed}else{0.0};mob.living.body.vy=-0.08
+                mob.living.body.vz=if axis==1{speed}else{0.0}
+                mob.living.body.on_ground=true;mob.living.body.no_gravity=no_gravity
+                for tick in 1..=4{
+                    w.reads.clear();w.reads.taken()
+                    var sounds=List<EntitySound>()
+                    let old=mob.living.body.y
+                    _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                    _=mob.living.ai_start_as(false,true)
+                    mob.living.ai_rest(lf,f,m,t,w,false,true,mut sounds)
+                    let dy=mob.living.body.y-old
+                    mob.living.check_fall_dy(lf,f,m,t,w,dy,mut sounds)
+                    let events=mob.living.take_game_events()
+                    if not events.is_empty() or not sounds.is_empty(){panic("unexpected emission {direction} {half} {shape} {tick}")}
+                    mob.living.body.first_tick=false
+                    println("{kind_name} {direction} {half} {shape} {no_gravity} {tick} {bits(mob.living.body.x)} {bits(mob.living.body.y)} {bits(mob.living.body.z)} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)} {mob.living.body.on_ground}")
+                }
+            }}}
+        }
+    }
+}

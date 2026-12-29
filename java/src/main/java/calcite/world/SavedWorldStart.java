@@ -1419,7 +1419,10 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
         active();requireOrdinaryRegistry();ordinaryRegistryUsed=true;
         if(!dataPacks.hasWorldChanges()){
-            if(!base.pristineVerifiedExport())ServerRegistryEntries.validateTimelineMarkers(base);
+            if(!base.pristineVerifiedExport()){
+                ServerRegistryEntries.validateDimensionHolders(base);
+                ServerRegistryEntries.validateTimelineMarkers(base);
+            }
             return base;
         }
         var bound=ServerRegistryEntries.bind(dataPacks,base,dimensionTypes);
