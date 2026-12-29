@@ -12,7 +12,7 @@ import java.util.*;
 public final class GeneratedBlockDeclarations {
     private static final VanillaWorldRegistries STOCK=VanillaWorldRegistries.v26_4_1();
     private static final int BASE=STOCK.blockStates().size();
-    private static final Set<String> STATE_FIELDS=Set.of("air","random_ticks","fluid","solid","replaceable",
+    private static final Set<String> STATE_FIELDS=Set.of("air","random_ticks","fluid","fluid_level","solid","replaceable",
             "collision","support","opacity","light","shown","occludes","shape_occludes");
     private static final Set<String> BLOCK_FIELDS=Set.of("template","properties","default","states","turned",
             "left_right","front_back","callbacks","weathers","item","block_entity");
@@ -23,9 +23,26 @@ public final class GeneratedBlockDeclarations {
     public record Definition(String name,CompoundTag fields) {
         public Definition{Objects.requireNonNull(name);Objects.requireNonNull(fields);}
     }
+    /** Passive predicate overrides after native declaration merge. Null inherits the template.
+     * Fluid bits use the stock Facts byte layout (source bit, ID, amount). */
+    public record PredicateOverrides(Boolean replaceable,Integer fluidBits) {
+        public PredicateOverrides {
+            if(fluidBits!=null&&fluidBits!=0) {
+                int bits=fluidBits,id=(bits>>>4)&7,amount=bits&15;
+                if(bits<0||bits>255||id<1||id>2||amount<1||amount>8||((bits&128)!=0&&amount!=8))
+                    throw new IllegalArgumentException("invalid bound stock fluid bits");
+            }
+        }
+    }
+
     /** Exact custom state template IDs in registry order, also used natively by spawn_templates. */
     public record Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,
-                        Map<String,Integer> callbacks,Map<String,String> blockEntities,List<Integer> shownStates) {
+                        Map<String,Integer> callbacks,Map<String,String> blockEntities,List<Integer> shownStates,
+                        List<PredicateOverrides> predicateOverrides) {
+        public Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,
+                     Map<String,Integer> callbacks,Map<String,String> blockEntities,List<Integer> shownStates) {
+            this(registry,templates,blockItems,callbacks,blockEntities,shownStates,List.of());
+        }
         public Bound(GeneratedBlockRegistry registry,List<Integer> templates,Map<String,String> blockItems,Map<String,Integer> callbacks) {
             this(registry,templates,blockItems,callbacks,Map.of(),templates);
         }
@@ -35,7 +52,9 @@ public final class GeneratedBlockDeclarations {
         }
         public Bound {
             Objects.requireNonNull(registry);templates=List.copyOf(templates);blockItems=Map.copyOf(blockItems);
-            callbacks=Map.copyOf(callbacks);blockEntities=Map.copyOf(blockEntities);shownStates=List.copyOf(shownStates);
+            callbacks=Map.copyOf(callbacks);blockEntities=Map.copyOf(blockEntities);shownStates=List.copyOf(shownStates);predicateOverrides=List.copyOf(predicateOverrides);
+            if(!predicateOverrides.isEmpty()&&predicateOverrides.size()!=templates.size())
+                throw new IllegalArgumentException("predicate override count differs");
             if(registry.names().size()!=BASE+templates.size())throw new IllegalArgumentException("template count differs");
             if(shownStates.size()!=templates.size()||shownStates.stream().anyMatch(id->id<0||id>=BASE))
                 throw new IllegalArgumentException("shown state count or stock IDs differ");
@@ -45,18 +64,25 @@ public final class GeneratedBlockDeclarations {
         public int shown(int state){Objects.checkIndex(state,registry.names().size());return state<BASE?state:shownStates.get(state-BASE);}
     }
 
-    private record Settings(Boolean air,Boolean randomTicks,Boolean fluid,Boolean solid,Boolean replaceable,
+    private record Settings(Boolean air,Boolean randomTicks,Integer fluid,Integer fluidLevel,Boolean solid,Boolean replaceable,
                             List<CustomBlockShape.Box> collision,List<CustomBlockShape.Box> support,Integer opacity,Integer light,
                             String shown,Boolean occludes,Boolean shapeOccludes) {
         Settings merge(Settings over) {
             return new Settings(prefer(over.air,air),prefer(over.randomTicks,randomTicks),prefer(over.fluid,fluid),
+                    over.fluid!=null?over.fluidLevel:prefer(over.fluidLevel,fluidLevel),
                     prefer(over.solid,solid),prefer(over.replaceable,replaceable),prefer(over.collision,collision),
                     prefer(over.support,support),prefer(over.opacity,opacity),prefer(over.light,light),prefer(over.shown,shown),
                     prefer(over.occludes,occludes),prefer(over.shapeOccludes,shapeOccludes));
         }
         GeneratedBlockRegistry.TemplateSettings effective(boolean callback,boolean weather) {
-            return new GeneratedBlockRegistry.TemplateSettings(air,randomTicks,fluid,solid,replaceable,collision,support,
+            return new GeneratedBlockRegistry.TemplateSettings(air,randomTicks,fluid==null?null:fluid!=0,solid,replaceable,collision,support,
                     opacity,light,callback,weather,occludes,shapeOccludes);
+        }
+        PredicateOverrides predicateOverrides() {
+            if(fluid==null)return new PredicateOverrides(replaceable,null);
+            if(fluid==0)return new PredicateOverrides(replaceable,0);
+            int n=fluidLevel==null?0:fluidLevel;
+            return new PredicateOverrides(replaceable,(fluid<<4)|(n==0?128|8:n<8?8-n:8));
         }
     }
     private record Override(Map<String,Tag> when,Settings settings) {}
@@ -69,6 +95,7 @@ public final class GeneratedBlockDeclarations {
         var all=new ArrayList<GeneratedBlockRegistry.DeclaredBlock>();
         var templates=new ArrayList<Integer>();
         var shownStates=new ArrayList<Integer>();
+        var predicates=new ArrayList<PredicateOverrides>();
         var blockItems=new LinkedHashMap<String,String>();
         var blockEntities=new LinkedHashMap<String,String>();
         var callbackFlags=new LinkedHashMap<String,Integer>();
@@ -100,13 +127,14 @@ public final class GeneratedBlockDeclarations {
                 for(var over:overrides)if(matches(codec,state,over.when()))effective=effective.merge(over.settings());
                 int inherited=templateState(codec,state,block);
                 templates.add(inherited);
+                predicates.add(effective.predicateOverrides());
                 shownStates.add(effective.shown()==null?inherited:
                         StockChunkBlockView.matchingState(codec.encodeFull(state),effective.shown()));
                 states.add(GeneratedBlockRegistry.State.fromTemplate(codec.encode(state),inherited,effective.effective(callback,weather)));
             }
             all.add(new GeneratedBlockRegistry.DeclaredBlock(schemas.get(d),states));
         }
-        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags,blockEntities,shownStates);
+        return new Bound(GeneratedBlockRegistry.withDeclaredBlocks(all),templates,blockItems,callbackFlags,blockEntities,shownStates,predicates);
     }
 
     private static boolean matches(GeneratedStateCodec codec,int state,Map<String,Tag> when) {
@@ -166,18 +194,18 @@ public final class GeneratedBlockDeclarations {
     }
 
     private static Settings settings(Map<String,Tag> fields) {
-        Boolean fluid=null;String name=optionalId(fields,"fluid");
+        Integer fluid=null;String name=optionalId(fields,"fluid");
         if(name!=null) {
-            // Only stock fluid presence is bound at this detached facts boundary.
+            // Only stock fluid IDs are bound at this detached facts boundary.
             // In a generation with no custom fluids, native fluid_bits treats unknown names as empty.
-            fluid=name.equals("minecraft:water")||name.equals("minecraft:lava");
+            fluid=switch(name){case "minecraft:water"->1;case "minecraft:lava"->2;default->0;};
         }
         String shown=null;
         if(fields.containsKey("shown")){
             if(!(fields.get("shown") instanceof StringTag text))throw new IllegalArgumentException("shown isn't a string");
             shown=text.value();
         }
-        return new Settings(bool(fields,"air"),bool(fields,"random_ticks"),fluid,bool(fields,"solid"),
+        return new Settings(bool(fields,"air"),bool(fields,"random_ticks"),fluid,level(fields,"fluid_level"),bool(fields,"solid"),
                 bool(fields,"replaceable"),boxes(fields,"collision"),boxes(fields,"support"),
                 level(fields,"opacity"),level(fields,"light"),shown,bool(fields,"occludes"),bool(fields,"shape_occludes"));
     }

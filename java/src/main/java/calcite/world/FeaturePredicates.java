@@ -28,10 +28,12 @@ final class FeaturePredicates {
     private final FeatureFacts facts;
     private final CarverProviders.Bounds gen;
     private final CustomFeatureHook declared;
+    private final DeclaredFeatureStateFacts declaredFacts;
 
     FeaturePredicates(FeatureFacts facts,CarverProviders.Bounds gen) { this(facts,gen,null); }
     FeaturePredicates(FeatureFacts facts,CarverProviders.Bounds gen,CustomFeatureHook declared) {
         this.facts=facts;this.gen=gen;this.declared=declared;
+        this.declaredFacts=declared==null?null:declared.declaredStateFacts();
     }
     Test read(Object definition) { return read(definition,0); }
 
@@ -57,11 +59,12 @@ final class FeaturePredicates {
                 yield (w,p)->biomes.contains(w.biome(p));
             }
             case "minecraft:matching_fluids" -> fluid(m,offset);
-            case "minecraft:solid" -> stateTest(offset,facts::solid);
-            case "minecraft:replaceable" -> stateTest(offset,facts::replaceable);
+            case "minecraft:solid" -> stateTest(offset,declaredFacts==null?facts::solid:declaredFacts::solid);
+            case "minecraft:replaceable" -> stateTest(offset,declaredFacts==null?facts::replaceable:declaredFacts::replaceable);
             case "minecraft:has_sturdy_face" -> {
                 int face=direction(SurfaceAssets.text(m.get("direction")));
-                yield (w,p)->facts.sturdy(w.state(offset.move(p)),face);
+                yield declaredFacts==null?(w,p)->facts.sturdy(w.state(offset.move(p)),face):
+                        (w,p)->declaredFacts.sturdy(w.state(offset.move(p)),face);
             }
             case "minecraft:would_survive" -> {
                 int state=SurfaceAssets.state(m.get("state"));
@@ -153,8 +156,9 @@ final class FeaturePredicates {
     }
 
     private Test fluid(Map<?,?> m,Offset offset) {
-        int mask=0;
-        for(String name:facts.resolve("fluid",m.get("fluids"))) {
+        Integer selected=declared==null?null:declared.declaredFluidMask(m.get("fluids"));
+        int mask=selected==null?0:selected;
+        if(selected==null)for(String name:facts.resolve("fluid",m.get("fluids"))) {
             int fluid=switch(name) {
                 case "minecraft:empty" -> 0;
                 case "minecraft:water" -> 1;
@@ -178,10 +182,11 @@ final class FeaturePredicates {
         }
         int sourceMask=sources,levelMask=known?levels:0;
         return stateTest(offset,state->{
-            int f=facts.fluid(state);
+            int packed=declaredFacts==null?facts.packedFluid(state):declaredFacts.packedFluid(state);
+            int f=(packed>>>4)&7;
             return (allow&(1<<f))!=0&&(!has||f!=0)
-                    &&(sourceMask&(facts.fluidSource(state)?2:1))!=0
-                    &&(levelMask&(1<<facts.fluidAmount(state)))!=0;
+                    &&(sourceMask&((packed&128)!=0?2:1))!=0
+                    &&(levelMask&(1<<(packed&15)))!=0;
         });
     }
 

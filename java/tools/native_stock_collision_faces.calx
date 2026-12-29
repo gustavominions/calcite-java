@@ -1,0 +1,91 @@
+/// Pure Facts shifted collision-face union CPU transcript. No region,
+/// dynamic shapes, callbacks, block mutation or world access.
+module test.native_stock_collision_faces
+
+import registry.registries.{Registries, builtin_registries}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts, FULL, CENTER, RIGID}
+import random.legacy.{LegacyRandom}
+import std.io.{write, flush}
+
+fn word(out: mut List<u8>, v: i32) {
+    for i in 0..4u32 { out.push(u8.wrap(u32.wrap(v) >> (i * 8))) }
+}
+
+fn double(out: mut List<u8>, v: f64) {
+    for i in 0..8u64 { out.push(u8.wrap(v.to_bits() >> (i * 8))) }
+}
+
+fn bit(v: bool) -> i32 { return if v { 1 } else { 0 } }
+
+fn geometry(f: Facts, pieces: List<(u32,f64,f64,f64)>, out: mut List<u8>) {
+    for d in 0..6 {
+        let m = bit(f.pieces_face_non_empty(pieces,d)) | (bit(f.pieces_face_full(pieces,d)) << 1) | (bit(f.pieces_face_sturdy(pieces,d,FULL)) << 2) | (bit(f.pieces_face_sturdy(pieces,d,CENTER)) << 3) | (bit(f.pieces_face_sturdy(pieces,d,RIGID)) << 4)
+        out.push(u8.wrap(m))
+    }
+    out.push(u8.wrap(f.pieces_wall_cover(pieces)))
+}
+
+pub fn main() {
+    let r = Registries { synced: [], builtin: builtin_registries() }
+    let blocks = r.builtin[r.find_builtin(String("block"))!].copy()
+    let fluids = with_fluid_tags(r.builtin[r.find_builtin(String("fluid"))!].copy())
+    let f = Facts.new(blocks, fluids, BlockStates.new([1], [1], 1))!
+    var buf = List<u8>()
+    word(mut buf,i32.wrap(f.codec.total()))
+    var moving = List<u32>()
+    for state in 0u32..f.codec.total() {
+        geometry(f,[(state,0.0,0.0,0.0)],mut buf)
+        let m = f.has_offset_collision(state)
+        buf.push(u8.wrap(bit(m)))
+        if m { moving.push(state) }
+    }
+    word(mut buf,i32.wrap(moving.len()))
+    for state in moving {
+        word(mut buf,i32.wrap(state))
+        for (x,z) in [(0,0),(1,1),(-1,-1),(16,0),(0,-16),(-17,15),(15,-17),
+            (3242,-1785),(-3242,1785),(29999983,-29999984),(-29999984,29999983),
+            (11,13),(7,3),(-3,5),(24,-6),(-6,24),(17,19),(39,31),(-28,44),(54,-19),
+            (25,25),(12,-9),(-25,34),(18,0),(0,-27),(64,-64),(65,-65),(256,257),
+            (-257,256),(11,-32),(9,27),(-49,48)] {
+            let (dx,dy,dz) = f.offset(state,x,z)
+            double(mut buf,dx);double(mut buf,dy);double(mut buf,dz)
+            geometry(f,[(state,dx,dy,dz)],mut buf)
+            for d in 0..6 {
+                buf.push(u8.wrap(bit(f.offset_face_sturdy(state,x,z,d,FULL))))
+                buf.push(u8.wrap(bit(f.offset_face_sturdy(state,x,z,d,CENTER))))
+                buf.push(u8.wrap(bit(f.offset_face_sturdy(state,x,z,d,RIGID))))
+            }
+        }
+    }
+    // Actual stock default shapes, signed/epsilon-overlapping shifted
+    // pieces and a full union across opposite slab halves.
+    var states = List<u32>()
+    for name in ["minecraft:air","minecraft:stone","minecraft:oak_slab","minecraft:oak_stairs",
+        "minecraft:oak_fence","minecraft:cobblestone_wall","minecraft:honey_block",
+        "minecraft:iron_bars","minecraft:pointed_dripstone","minecraft:bamboo","minecraft:sulfur_spike",
+        "minecraft:water_cauldron","minecraft:glass_pane","minecraft:snow"] {
+        states.push(f.default_state(f.block_named(String(name))!))
+    }
+    let slab = states[2]
+    geometry(f,[(slab,0.0,0.0,0.0),(slab,0.0,0.5,0.0)],mut buf)
+    geometry(f,[(slab,0.0,0.0,0.0),(slab,0.0,0.5000001,0.0)],mut buf)
+    geometry(f,[(states[1],-0.5,0.0,0.0),(states[1],0.5,0.0,0.0)],mut buf)
+    geometry(f,[],mut buf)
+    var rng = LegacyRandom.new(1451i64)
+    for _ in 0..4096 {
+        var pieces = List<(u32,f64,f64,f64)>()
+        let n=rng.next_int_below(5)+1
+        for _ in 0..n {
+            let state = states[usize.wrap(rng.next_int_below(i32.wrap(states.len())))]
+            let dx = [-1.0,-0.5,-0.0000001,0.0,0.0000001,0.5,1.0][usize.wrap(rng.next_int_below(7))]
+            let dy = [-1.0,-0.5,-0.0000001,0.0,0.0000001,0.5,1.0][usize.wrap(rng.next_int_below(7))]
+            let dz = [-1.0,-0.5,-0.0000001,0.0,0.0000001,0.5,1.0][usize.wrap(rng.next_int_below(7))]
+            pieces.push((state,dx,dy,dz))
+        }
+        geometry(f,pieces,mut buf)
+    }
+    write(buf)
+    flush()
+}

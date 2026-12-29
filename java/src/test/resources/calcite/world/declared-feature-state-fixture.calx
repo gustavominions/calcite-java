@@ -1,0 +1,128 @@
+/// Offline witness for the real CAL-2676 registered passive state facts and native region predicates.
+module declared_feature_state_fixture
+import nbt.snbt.{parse as snbt}
+import json.tree.{parse}
+import plugin.abi_v1.{REGISTRY_BLOCK}
+import plugin.registries.{PluginRegistries}
+import registry.registries.{Registries,builtin_registries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.blocks.{STATE_COUNT}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.facts.{Facts}
+import worldgen.predicates.{Readers,read_pred,test_region,compile_pred,test_flat_region,Pred}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.terrain.{Filled}
+import worldgen.biome_manager.{Zoom}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+
+pub fn main() {
+    let regs=Registries { synced:[],builtin:builtin_registries() }
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    var fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    fluids.tags=[RegistryTag {name:Identifier {namespace:"probe",path:"both"},values:[1,2]},RegistryTag {name:Identifier {namespace:"minecraft",path:"water"},values:[2]},RegistryTag {name:Identifier {namespace:"probe",path:"empty"},values:[]}]
+    let stock=StateCodec.new(blocks)
+    var declared=PluginRegistries.of(regs,STATE_COUNT)
+    let definitions:List<(String,String)>=[
+        (String("probe:flow"),String("\{\"template\":\"stone\",\"properties\":\{\"mode\":[\"l0\",\"l1\",\"l2\",\"l3\",\"l4\",\"l5\",\"l6\",\"l7\",\"l8\",\"l9\",\"l10\",\"l11\",\"l12\",\"l13\",\"l14\",\"l15\",\"switch_lava\",\"switch_same\",\"switch_combined\",\"level_only\",\"unknown\",\"empty\",\"restore\"]\},\"fluid\":\"water\",\"fluid_level\":5,\"states\":[\{\"when\":\{\"mode\":\"l0\"\},\"fluid_level\":0\},\{\"when\":\{\"mode\":\"l1\"\},\"fluid_level\":1\},\{\"when\":\{\"mode\":\"l2\"\},\"fluid_level\":2\},\{\"when\":\{\"mode\":\"l3\"\},\"fluid_level\":3\},\{\"when\":\{\"mode\":\"l4\"\},\"fluid_level\":4\},\{\"when\":\{\"mode\":\"l5\"\},\"fluid_level\":5\},\{\"when\":\{\"mode\":\"l6\"\},\"fluid_level\":6\},\{\"when\":\{\"mode\":\"l7\"\},\"fluid_level\":7\},\{\"when\":\{\"mode\":\"l8\"\},\"fluid_level\":8\},\{\"when\":\{\"mode\":\"l9\"\},\"fluid_level\":9\},\{\"when\":\{\"mode\":\"l10\"\},\"fluid_level\":10\},\{\"when\":\{\"mode\":\"l11\"\},\"fluid_level\":11\},\{\"when\":\{\"mode\":\"l12\"\},\"fluid_level\":12\},\{\"when\":\{\"mode\":\"l13\"\},\"fluid_level\":13\},\{\"when\":\{\"mode\":\"l14\"\},\"fluid_level\":14\},\{\"when\":\{\"mode\":\"l15\"\},\"fluid_level\":15\},\{\"when\":\{\"mode\":\"switch_lava\"\},\"fluid\":\"lava\"\},\{\"when\":\{\"mode\":\"switch_same\"\},\"fluid\":\"water\"\},\{\"when\":\{\"mode\":\"switch_combined\"\},\"fluid\":\"lava\",\"fluid_level\":2\},\{\"when\":\{\"mode\":\"level_only\"\},\"fluid_level\":1\},\{\"when\":\{\"mode\":\"unknown\"\},\"fluid\":\"probe:missing\",\"fluid_level\":4\},\{\"when\":\{\"mode\":\"empty\"\},\"fluid\":\"empty\"\},\{\"when\":\{\"mode\":\"restore\"\},\"fluid\":\"lava\",\"fluid_level\":5\},\{\"when\":\{\"mode\":\"restore\"\},\"fluid\":\"water\"\}]\}")),
+        (String("probe:inherit_water"),String("\{\"template\":\"water\",\"properties\":\{\"level\":[\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"10\",\"11\",\"12\",\"13\",\"14\",\"15\"]\},\"fluid_level\":7\}")),
+        (String("probe:slab"),String("\{\"template\":\"oak_slab\",\"properties\":\{\"mode\":[\"inherit\",\"empty\",\"bottom\",\"column\",\"full\",\"support\",\"solid\",\"unsolid\",\"replace\",\"restore\",\"inherit_wet\"],\"type\":[\"bottom\",\"top\"],\"waterlogged\":[\"true\",\"false\"]\},\"states\":[\{\"when\":\{\"mode\":\"empty\"\},\"collision\":[]\},\{\"when\":\{\"mode\":\"bottom\"\},\"collision\":[[0,0,0,16,8,16]]\},\{\"when\":\{\"mode\":\"column\"\},\"collision\":[[7,0,7,9,16,9]]\},\{\"when\":\{\"mode\":\"full\"\},\"collision\":[[0,0,0,16,16,16]]\},\{\"when\":\{\"mode\":\"support\"\},\"collision\":[],\"support\":[[0,0,0,16,16,16]]\},\{\"when\":\{\"mode\":\"solid\"\},\"collision\":[],\"solid\":true,\"replaceable\":true\},\{\"when\":\{\"mode\":\"unsolid\"\},\"collision\":[[0,0,0,16,16,16]],\"solid\":false\},\{\"when\":\{\"mode\":\"replace\"\},\"replaceable\":true\},\{\"when\":\{\"mode\":\"restore\"\},\"collision\":[],\"support\":[],\"solid\":true,\"replaceable\":true\},\{\"when\":\{\"mode\":\"restore\"\},\"solid\":false,\"replaceable\":false,\"support\":[[0,8,0,16,16,16]]\},\{\"when\":\{\"mode\":\"restore\",\"type\":\"top\"\},\"collision\":[[0,0,0,16,16,16]],\"solid\":true\},\{\"when\":\{\"mode\":\"inherit_wet\"\},\"fluid\":\"water\",\"fluid_level\":8\},\{\"when\":\{\"mode\":\"inherit_wet\",\"waterlogged\":\"false\"\},\"fluid\":\"empty\"\}]\}")),
+        (String("probe:replace"),String("\{\"template\":\"short_grass\",\"properties\":\{\"mode\":[\"inherit\",\"set\",\"clear\"]\},\"states\":[\{\"when\":\{\"mode\":\"set\"\},\"replaceable\":true\},\{\"when\":\{\"mode\":\"clear\"\},\"replaceable\":false\}]\}")),
+        (String("probe:bamboo"),String("\{\"template\":\"bamboo\"\}")),
+        (String("probe:shulker"),String("\{\"template\":\"shulker_box\"\}")),
+        (String("probe:air"),String("\{\"template\":\"air\",\"properties\":\{\"mode\":[\"inherit\",\"solid\"]\},\"states\":[\{\"when\":\{\"mode\":\"solid\"\},\"solid\":true,\"air\":false\}]\}"))
+    ]
+    for (name,text) in definitions {
+        var bytes=List<u8>()
+        snbt(text.copy())!.write_any(mut bytes)!
+        let (status,_)=declared.register(7,"probe",REGISTRY_BLOCK,name.copy(),bytes)
+        if status!=0 {panic("{name}: {declared.last_error}")}
+        println("D\t{name}\t{text}")
+    }
+    declared.freeze()
+    let codec=declared.states_codec(stock)
+    let table=BlockStates.new([],[],2)
+    let base=Facts.new(blocks,fluids,table.copy())!
+    let facts=declared.world_facts(base,codec,declared.states_table(table,codec))
+    let total=codec.total()-STATE_COUNT
+    if total>256 {panic("witness too large for section row")}
+    let rd=Readers {blocks:blocks,fluids:fluids,biomes:Registry.new(Identifier {namespace:"minecraft",path:"worldgen/biome"},true)}
+    let definitions_p:List<(String,String)>=[
+        (String("solid"),String("\{\"type\":\"minecraft:solid\",\"offset\":[0,-1,0]\}")),
+        (String("replaceable"),String("\{\"type\":\"minecraft:replaceable\",\"offset\":[0,-1,0]\}")),
+        (String("sturdy_down"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"down\"\}")),
+        (String("sturdy_up"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"up\"\}")),
+        (String("sturdy_north"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"north\"\}")),
+        (String("sturdy_south"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"south\"\}")),
+        (String("sturdy_west"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"west\"\}")),
+        (String("sturdy_east"),String("\{\"type\":\"minecraft:has_sturdy_face\",\"offset\":[0,-1,0],\"direction\":\"east\"\}")),
+        (String("empty"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"minecraft:empty\"\}")),
+        (String("water"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"minecraft:water\"\}")),
+        (String("lava"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"minecraft:lava\"\}")),
+        (String("source_true"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"source\":\"true\"\}\}")),
+        (String("source_false"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"source\":\"false\"\}\}")),
+        (String("level_1"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"1\"\}\}")),
+        (String("level_2"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"2\"\}\}")),
+        (String("level_3"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"3\"\}\}")),
+        (String("level_4"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"4\"\}\}")),
+        (String("level_5"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"5\"\}\}")),
+        (String("level_6"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"6\"\}\}")),
+        (String("level_7"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"7\"\}\}")),
+        (String("level_8"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\"8\"\}\}")),
+        (String("range"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"source\":\"false\",\"level\":\{\"min\":\"2\",\"max\":\"7\"\}\}\}")),
+        (String("empty_state"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"minecraft:empty\",\"state\":\{\"source\":\"false\"\}\}")),
+        (String("invalid_prop"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"bogus\":\"1\"\}\}")),
+        (String("invalid_range"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":[\"minecraft:water\",\"minecraft:lava\"],\"state\":\{\"level\":\{\"min\":\"8\",\"max\":\"1\"\}\}\}")),
+        (String("tag"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"#probe:both\"\}")),
+        (String("replaced_tag"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"#minecraft:water\"\}")),
+        (String("empty_tag"),String("\{\"type\":\"minecraft:matching_fluids\",\"offset\":[0,-1,0],\"fluids\":\"#probe:empty\"\}")),
+        (String("composed"),String("\{\"type\":\"minecraft:all_of\",\"predicates\":[\{\"type\":\"minecraft:solid\",\"offset\":[0,-1,0]\},\{\"type\":\"minecraft:not\",\"predicate\":\{\"type\":\"minecraft:replaceable\",\"offset\":[0,-1,0]\}\}]\}")),
+        (String("any"),String("\{\"type\":\"minecraft:any_of\",\"predicates\":[\{\"type\":\"minecraft:has_sturdy_face\",\"direction\":\"up\",\"offset\":[0,-1,0]\},\{\"type\":\"minecraft:matching_fluids\",\"fluids\":\"#probe:both\",\"offset\":[0,-1,0]\}]\}"))
+    ]
+    var predicates=List<Pred>()
+    for (name,text) in definitions_p {
+        predicates.push(read_pred(facts,rd,parse(text.copy())!)!)
+        println("P\t{name}\t{text}")
+    }
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for c in 0..9 {
+        var filled=Filled {min_y:0,height:16,states:[u16.wrap(facts.ids.air_state);4096],ocean_floor:[0;256],world_surface:[0;256],marked:[List<u16>()]}
+        if c==4 {
+            for i in 0..total {
+                filled.set_state(256+usize(i),STATE_COUNT+i)
+            }
+        }
+        chunks.push(RegionChunk.of(facts,filled))
+        biomes.push(Shared([0;64]))
+    }
+    let region=Region.around(0,0,chunks,Zoom {chunk_x:0,chunk_z:0,min_y:0,height:16,seed:1,chunks:biomes},1,0,AnyRandom.Legacy(LegacyRandom.new(1)))
+    let env=Env {facts:facts.copy(),ctx:GenContext {min_y:0,depth:16,sea:0},sky_light:true,gen_depth:16}
+    var compared=0
+    for i in 0..total {
+        let state=STATE_COUNT+i
+        let x=i32.wrap(i&15)
+        let z=i32.wrap(i>>4)
+        var mask=0u32
+        for j in 0..predicates.len() {
+            let p=predicates[j].copy()
+            let result=test_region(env,region,p,x,2,z)!
+            if result {mask|=1u32<<u32.wrap(j)}
+            if let flat=compile_pred(p) {
+                let actual=test_flat_region(env,region,flat.value,x,2,z)
+                if actual>=0 {
+                    if (actual==1)!=result {panic("native flat path differs for {state} {j}")}
+                    compared+=1
+                }
+            }
+        }
+        var sturdy=0u32
+        for d in 0..6 {if facts.sturdy(state,d,0) {sturdy|=1u32<<u32.wrap(d)}}
+        println("S\t{state}\t{codec.encode(state).to_snbt()}\t{facts.is_solid(state)}\t{facts.replaceable(state)}\t{sturdy}\t{facts.fluid(state)}\t{facts.fluid_amount(state)}\t{facts.is_source(state)}\t{mask}")
+    }
+    println("N\t{total}\t{predicates.len()}\t{compared}")
+}

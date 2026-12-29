@@ -114,6 +114,7 @@ final class FeatureFacts {
     boolean solidRender(int state) { return (entity[state]&128)!=0; }
     boolean blockEntity(int state) { return (entity[state]&1)!=0; }
     boolean occludes(int state,int face) { return (entity[state]&(2<<face))!=0; }
+    int packedFluid(int state) { return fluid[state]&255; }
     int fluid(int state) { return (fluid[state]>>>4)&7; }
     int fluidAmount(int state) { return fluid[state]&15; }
     boolean fluidSource(int state) { return (fluid[state]&128)!=0; }
@@ -179,6 +180,7 @@ final class FeatureFacts {
     /** Original nested stock block-tag declarations, for the detached selected-pack binder.
      * Keep nested tag references rather than treating an already resolved set as a new layer. */
     Map<?,?> stockBlockTagDefinitions() { return SurfaceAssets.map(tags.get("block")); }
+    Map<?,?> stockFluidTagDefinitions() { return SurfaceAssets.map(tags.get("fluid")); }
 
     private static void descend(Map<?,?> table,Object holder,Set<String> stack,LinkedHashSet<String> out,int depth) {
         if(depth>64||out.size()>16384) throw new IllegalArgumentException("feature holder expansion budget");

@@ -1,0 +1,55 @@
+/// Native selected local files and final MappedRegistry.freeze. No server sockets or plugin loading.
+module frozen_registry_holders_fixture
+import pack.meta.{read_filter}
+import pack.resources.{Pack,Resources,KnownPack}
+import pack.vanilla.{vanilla_jar,vanilla_language}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    let base_root=args()[1].copy()
+    var langlogs=List<Entry>()
+    let lang=vanilla_language(jar,mut langlogs)!
+    let timeline_tag="Unbound tags in registry ResourceKey[minecraft:root / minecraft:timeline]: [fixture:active]"
+    let cases:List<(String,String)>=[
+        ("valid",""),("optional",""),("empty",""),
+        ("missing_tag",String(timeline_tag)),("self",String(timeline_tag)),("absent",String(timeline_tag)),
+        ("missing_value","Unbound values in registry ResourceKey[minecraft:root / minecraft:timeline]: [fixture:absent]"),
+        ("missing_clock","Unbound values in registry ResourceKey[minecraft:root / minecraft:world_clock]: [fixture:absent]"),
+        ("bad_block","Missing tag: 'fixture:burn' in 'minecraft:block'"),
+        ("filtered","minecraft:universal"),
+        ("bad_cat","Unbound tags in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [fixture:absent]"),
+    ]
+    for (name,failure) in cases {
+        let root="{base_root}/{name}"
+        let meta=read("{root}/pack.mcmeta")!
+        var logs=List<Entry>()
+        let filter=read_filter("file/preview",some(meta),mut logs)
+        let top=Pack.folder("file/preview",[root.copy()],filter,[])
+        let vanilla=Pack.builtin("vanilla",some(KnownPack {namespace:"minecraft",id:"core",version:"26.4.1"}),0,jar)
+        let resources=Resources.new([jar.copy()],[vanilla,top],mut logs)
+        let got=load_registries(resources,some(lang.copy()),mut logs)
+        let log_text=logs.map(|e|e.message.copy()).join("\n")
+        if failure.is_empty(){
+            let r=got ?? panic("unexpected refusal {name}: {log_text}")
+            let dim=r.synced[r.find("dimension_type")!].copy()
+            let id=dim.network_id(Identifier.parse("fixture:preview")!)!
+            let tl=r.synced[r.find("timeline")!].copy()
+            let active=Identifier.parse("fixture:active")!
+            assert(tl.has_tag(active), "valid tag omitted {name}")
+            let members=tl.tag_ids(active).map(|n| tl.entries[usize.wrap(n)].to_string()).join(",")
+            let shown=if members.is_empty() {String("-")} else {members}
+            println("result\t{name}\tok\t{hex(dim.contents[usize.wrap(id)])}\t{shown}")
+        }else{
+            assert(got==none,"native unexpectedly accepts {name}")
+            let message=logs.map(|e|e.message.copy()).join("\n")
+            assert(message.contains(failure),"{name}: {message}")
+            println("result\t{name}\trefused\t{hex(failure.to_bytes())}\t-")
+        }
+    }
+}

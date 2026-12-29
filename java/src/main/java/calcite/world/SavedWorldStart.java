@@ -1419,10 +1419,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized PinnedVanillaRegistrySnapshot registry(PinnedVanillaRegistrySnapshot base)throws IOException {
         active();requireOrdinaryRegistry();ordinaryRegistryUsed=true;
         if(!dataPacks.hasWorldChanges())return base;
-        var entries=new LinkedHashMap<>(ServerRegistryEntries.load(dataPacks,base));
-        var dimensions=dimensionTypes.networkEntries();
-        if(!dimensions.isEmpty())entries.put("minecraft:dimension_type",dimensions);
-        var bound=base.withSortedRegistryEntries(entries).withDataPackTags(dataPacks);
+        var bound=ServerRegistryEntries.bind(dataPacks,base,dimensionTypes);
         biomeBindings=new ServerBiomeBindings(bound,dataPacks);
         return bound;
     }

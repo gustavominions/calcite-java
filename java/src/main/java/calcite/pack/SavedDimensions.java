@@ -187,7 +187,12 @@ final class SavedDimensions {
     static Tag holder(String group,Object value,Bindings bindings,boolean tag){
         String id=identifier(string(value));
         if(group.equals("block")){
-            if(tag&&!bindings.blockTag().test(id))throw new IllegalArgumentException("Missing tag: '"+id+"' in 'minecraft:block'");
+            if(tag){
+                if(!bindings.blockTag().test(id))throw new IllegalArgumentException("Missing tag: '"+id+"' in 'minecraft:block'");
+                // This preliminary predicate can see a declaration before it is built.
+                // Retain the requested name for validation against the actual bound tags.
+                bindings.deferred().add(new Reference(group,id,true));
+            }
             if(!tag&&!bindings.blocks().contains(id))
                 throw outside("missing direct block holder");
         }else bindings.deferred().add(new Reference(group,id,tag));

@@ -15,10 +15,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * reservations, level and body streams, live tracking and cold sidecar reopen. */
 public final class StockSummonCommandOwnerTest {
     private static final String DIM="minecraft:overworld";
-    private static final ChunkPos CENTER=new ChunkPos(0,0);
+    private static final ChunkPos CENTER=new ChunkPos(0,0),EAST=new ChunkPos(1,0),WEST=new ChunkPos(-1,0);
+    private static final Set<ChunkPos> ADMITTED=Set.of(CENTER,EAST,WEST);
     private static final List<String> TYPES=List.of("minecraft:chicken","minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep");
     private record Expected(UUID uuid,String name,Vec3 pos,StockFarmSpawn traits,int egg){}
     private static void eq(Object actual,Object expected){if(!Objects.equals(actual,expected))throw new AssertionError(actual+" != "+expected);}
+    private static String readSlots(TicketedStockLevel level){
+        return String.join("",level.residentReadStatusSlots().stream().map(s->s.key()+":"+s.status()+",").toList());
+    }
     private static String key(List<byte[]> packets)throws IOException{
         eq(packets.size(),1);var tag=(CompoundTag)PlayChatPresentation.decodeSystem(packets.getFirst()).content();
         if(tag.children().get("extra") instanceof ListTag extra)tag=(CompoundTag)extra.elements().getFirst();
@@ -75,6 +79,12 @@ public final class StockSummonCommandOwnerTest {
     public static void main(String[] args)throws Exception{
         String configured=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(configured==null){calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");return;}
+        var readRows=new ArrayList<String>();
+        try(var in=Objects.requireNonNull(StockSummonCommandOwnerTest.class.getResourceAsStream("stock-summon-reads-source.tsv"))){
+            for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList())
+                readRows.add(line.substring(line.indexOf('|')+1));
+        }
+        eq(readRows.size(),6);
         var assets=Path.of(configured);var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var root=Files.createTempDirectory("stock-farm-summon");var world=root.resolve("world");
         var rows=new ArrayList<Expected>();
@@ -90,7 +100,7 @@ public final class StockSummonCommandOwnerTest {
                     try{
                         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)holds.add(level.holdSpawn(new ChunkPos(x,z)));
                         for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)StockLocalBlockCommandOwnerTest.load(level,new ChunkPos(x,z));
-                        var items=owner.liveItems(DIM).orElseThrow();items.activate(CENTER);
+                        var items=owner.liveItems(DIM).orElseThrow();for(var at:ADMITTED)items.activate(at);
                         if(!items.stockFarmSummonAvailable())throw new AssertionError("ordinary held constructor gate");
                         var p=StockLocalCommandInputTest.player(new Vec3(4.5,-55,4.5),0,0);
                         var access=new Access();var levelRandom=(StockLevelRandom)owner.commandLootRandom(DIM).orElseThrow();
@@ -113,20 +123,29 @@ public final class StockSummonCommandOwnerTest {
                             eq(StockSummonCommand.execute(invalid,2,true,p,List.of(p),owner,access),Optional.empty());
                         eq(StockSummonCommand.execute("summon cow",1,true,p,List.of(p),owner,access),Optional.empty());
                         eq(levelRandom.snapshot(),before);eq(save.stockConstructorSeeds().snapshot(),seeds);eq(last(ids),idBefore);
+                        level.settleBetweenTicks();level.clearResidentReadSlots();
+                        var heldBefore=new HashMap<ChunkPos,Long>();
+                        for(var at:ADMITTED)heldBefore.put(at,level.fullResidencyOrder(at));
+                        var admittedBefore=items.loadedColumns();
+                        eq(readSlots(level),"");
+                        var positions=new int[]{4,20,6,-10,24};
                         for(int n=0;n<TYPES.size();n++){
                             String type=TYPES.get(n);
                             String partial="/summon "+type.substring(10);
                             var pick=StockSummonSuggestions.suggestions(new PlayCommandSuggestions.Request(6,partial),2,()->true).orElseThrow();
                             eq(pick.suggestions(),List.of(type));
                             String selected=partial.substring(1,pick.start())+pick.suggestions().getFirst();
-                            rows.add(exactSpawn(selected+" "+(4+n)+" -55 4",type,new Vec3(4+n+.5,-55,4.5),p,owner,items,save,ids,levelRandom,access));
+                            int x=positions[n];
+                            rows.add(exactSpawn(selected+" "+x+" -55 4",type,new Vec3(x+.5,-55,4.5),p,owner,items,save,ids,levelRandom,access));
+                            eq(readSlots(level),readRows.get(n));
                         }
                         rows.add(exactSpawn("execute positioned 10 -55 5 run summon minecraft:pig","minecraft:pig",
                                 new Vec3(10.5,-55,5.5),p,owner,items,save,ids,levelRandom,access));
+                        eq(readSlots(level),readRows.get(5));
                         eq(access.admins.size(),6);
                         // Existing resident tracker, not a new packet-only spawn path.
                         var tracker=new LiveResidentMobTracker(registry);
-                        var packets=tracker.refresh(items,p.motion().position(),16,at->at.equals(CENTER));
+                        var packets=tracker.refresh(items,p.motion().position(),16,ADMITTED::contains);
                         var spawns=new HashMap<UUID,PlayEntityPackets.Spawn>();
                         int spawnPacket=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"add_entity");
                         for(var packet:packets)if(new PacketReader(packet).varInt()==spawnPacket){
@@ -134,16 +153,24 @@ public final class StockSummonCommandOwnerTest {
                         }
                         for(var e:rows){var spawn=spawns.get(e.uuid);if(spawn==null)throw new AssertionError("no live tracked entity "+e);
                             eq(spawn.type(),StatisticRegistry.VANILLA_26_4_1.entityTypeId(e.name));}
-                        eq(tracker.refresh(items,p.motion().position(),16,at->at.equals(CENTER)),List.of());
-                        var beforeFail=levelRandom.snapshot();int beforeId=last(ids);
+                        eq(tracker.refresh(items,p.motion().position(),16,ADMITTED::contains),List.of());
+                        var beforeFail=levelRandom.snapshot();int beforeId=last(ids);var readsBeforeFail=readSlots(level);
                         eq(key(StockSummonCommand.execute("summon cow 100000 -55 100000",2,true,p,List.of(p),owner,access).orElseThrow()),"commands.summon.failed");
                         eq(levelRandom.snapshot(),beforeFail);eq(last(ids),beforeId);
+                        eq(key(StockSummonCommand.execute("summon pig 4 999 4",2,true,p,List.of(p),owner,access).orElseThrow()),"commands.summon.failed");
+                        eq(levelRandom.snapshot(),beforeFail);eq(last(ids),beforeId);eq(readSlots(level),readsBeforeFail);
+                        level.settleBetweenTicks();
+                        eq(items.loadedColumns(),admittedBefore);
+                        for(var at:ADMITTED){
+                            eq(level.fullResidencyOrder(at),heldBefore.get(at));
+                            eq(level.hasReadTicket(at,33),false);eq(level.hasReadTicket(at,36),false);
+                        }
                     }finally{for(var h:holds)h.close();}
                 }
             }
             var disk=new ItemEntityAnvil(world.resolve("dimensions/minecraft/overworld/entities"));
-            var all=disk.read(CENTER).entities();
             for(var e:rows){
+                var all=disk.read(ChunkPos.containing(e.pos.x(),e.pos.z())).entities();
                 var row=all.stream().filter(c->e.uuid.equals(calcite.game.EntityUuids.read(c.children().get("UUID")))).findFirst().orElseThrow();
                 eq(row.children().get("id"),new StringTag(e.name));
                 eq(((ListTag)row.children().get("Pos")).elements(),List.of(new DoubleTag(e.pos.x()),new DoubleTag(e.pos.y()),new DoubleTag(e.pos.z())));
@@ -159,6 +186,6 @@ public final class StockSummonCommandOwnerTest {
         var kind=tree.nodes().stream().filter(n->n.kind() instanceof CommandTreePacket.Argument a&&a.suggestion().map(s->s.kind()==2).orElse(false)).findFirst().orElseThrow();
         eq(kind.children().size(),1);
         if(StockCommandTree.withStockSummon(StockCommandTree.player(1),1,true).nodes().stream().anyMatch(n->n.kind().equals(new CommandTreePacket.Literal("summon"))))throw new AssertionError("ordinary tree");
-        System.out.println("stock plain summon five farm types: native kind2 NBT tooltips, one constructor receipt each, exact level/body RNG, live resident views and six cold Anvil rows (five types + nested execute), six actual tracked spawn packets, unsupported/permission/unloaded controls");
+        System.out.println("stock plain summon five farm types: native kind2 NBT tooltips, one constructor receipt each, exact level/body RNG, live resident views and six cold Anvil rows (five types + nested execute), six actual tracked spawn packets; six native CAL-3165 no-load FULL/BIOMES cache traces across three held columns, no new tickets, unsupported/permission/unloaded controls");
     }
 }

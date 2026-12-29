@@ -1,0 +1,128 @@
+D	probe:flow	{"template":"stone","properties":{"mode":["l0","l1","l2","l3","l4","l5","l6","l7","l8","l9","l10","l11","l12","l13","l14","l15","switch_lava","switch_same","switch_combined","level_only","unknown","empty","restore"]},"fluid":"water","fluid_level":5,"states":[{"when":{"mode":"l0"},"fluid_level":0},{"when":{"mode":"l1"},"fluid_level":1},{"when":{"mode":"l2"},"fluid_level":2},{"when":{"mode":"l3"},"fluid_level":3},{"when":{"mode":"l4"},"fluid_level":4},{"when":{"mode":"l5"},"fluid_level":5},{"when":{"mode":"l6"},"fluid_level":6},{"when":{"mode":"l7"},"fluid_level":7},{"when":{"mode":"l8"},"fluid_level":8},{"when":{"mode":"l9"},"fluid_level":9},{"when":{"mode":"l10"},"fluid_level":10},{"when":{"mode":"l11"},"fluid_level":11},{"when":{"mode":"l12"},"fluid_level":12},{"when":{"mode":"l13"},"fluid_level":13},{"when":{"mode":"l14"},"fluid_level":14},{"when":{"mode":"l15"},"fluid_level":15},{"when":{"mode":"switch_lava"},"fluid":"lava"},{"when":{"mode":"switch_same"},"fluid":"water"},{"when":{"mode":"switch_combined"},"fluid":"lava","fluid_level":2},{"when":{"mode":"level_only"},"fluid_level":1},{"when":{"mode":"unknown"},"fluid":"probe:missing","fluid_level":4},{"when":{"mode":"empty"},"fluid":"empty"},{"when":{"mode":"restore"},"fluid":"lava","fluid_level":5},{"when":{"mode":"restore"},"fluid":"water"}]}
+D	probe:inherit_water	{"template":"water","properties":{"level":["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]},"fluid_level":7}
+D	probe:slab	{"template":"oak_slab","properties":{"mode":["inherit","empty","bottom","column","full","support","solid","unsolid","replace","restore","inherit_wet"],"type":["bottom","top"],"waterlogged":["true","false"]},"states":[{"when":{"mode":"empty"},"collision":[]},{"when":{"mode":"bottom"},"collision":[[0,0,0,16,8,16]]},{"when":{"mode":"column"},"collision":[[7,0,7,9,16,9]]},{"when":{"mode":"full"},"collision":[[0,0,0,16,16,16]]},{"when":{"mode":"support"},"collision":[],"support":[[0,0,0,16,16,16]]},{"when":{"mode":"solid"},"collision":[],"solid":true,"replaceable":true},{"when":{"mode":"unsolid"},"collision":[[0,0,0,16,16,16]],"solid":false},{"when":{"mode":"replace"},"replaceable":true},{"when":{"mode":"restore"},"collision":[],"support":[],"solid":true,"replaceable":true},{"when":{"mode":"restore"},"solid":false,"replaceable":false,"support":[[0,8,0,16,16,16]]},{"when":{"mode":"restore","type":"top"},"collision":[[0,0,0,16,16,16]],"solid":true},{"when":{"mode":"inherit_wet"},"fluid":"water","fluid_level":8},{"when":{"mode":"inherit_wet","waterlogged":"false"},"fluid":"empty"}]}
+D	probe:replace	{"template":"short_grass","properties":{"mode":["inherit","set","clear"]},"states":[{"when":{"mode":"set"},"replaceable":true},{"when":{"mode":"clear"},"replaceable":false}]}
+D	probe:bamboo	{"template":"bamboo"}
+D	probe:shulker	{"template":"shulker_box"}
+D	probe:air	{"template":"air","properties":{"mode":["inherit","solid"]},"states":[{"when":{"mode":"solid"},"solid":true,"air":false}]}
+P	solid	{"type":"minecraft:solid","offset":[0,-1,0]}
+P	replaceable	{"type":"minecraft:replaceable","offset":[0,-1,0]}
+P	sturdy_down	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"down"}
+P	sturdy_up	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"up"}
+P	sturdy_north	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"north"}
+P	sturdy_south	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"south"}
+P	sturdy_west	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"west"}
+P	sturdy_east	{"type":"minecraft:has_sturdy_face","offset":[0,-1,0],"direction":"east"}
+P	empty	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"minecraft:empty"}
+P	water	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"minecraft:water"}
+P	lava	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"minecraft:lava"}
+P	source_true	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"source":"true"}}
+P	source_false	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"source":"false"}}
+P	level_1	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"1"}}
+P	level_2	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"2"}}
+P	level_3	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"3"}}
+P	level_4	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"4"}}
+P	level_5	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"5"}}
+P	level_6	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"6"}}
+P	level_7	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"7"}}
+P	level_8	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":"8"}}
+P	range	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"source":"false","level":{"min":"2","max":"7"}}}
+P	empty_state	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"minecraft:empty","state":{"source":"false"}}
+P	invalid_prop	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"bogus":"1"}}
+P	invalid_range	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":["minecraft:water","minecraft:lava"],"state":{"level":{"min":"8","max":"1"}}}
+P	tag	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"#probe:both"}
+P	replaced_tag	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"#minecraft:water"}
+P	empty_tag	{"type":"minecraft:matching_fluids","offset":[0,-1,0],"fluids":"#probe:empty"}
+P	composed	{"type":"minecraft:all_of","predicates":[{"type":"minecraft:solid","offset":[0,-1,0]},{"type":"minecraft:not","predicate":{"type":"minecraft:replaceable","offset":[0,-1,0]}}]}
+P	any	{"type":"minecraft:any_of","predicates":[{"type":"minecraft:has_sturdy_face","direction":"up","offset":[0,-1,0]},{"type":"minecraft:matching_fluids","fluids":"#probe:both","offset":[0,-1,0]}]}
+S	37840	"probe:flow"	true	false	63	1	8	true	839912189
+S	37841	{id:"probe:flow",properties:{mode:"l1"}}	true	false	63	1	7	false	841487101
+S	37842	{id:"probe:flow",properties:{mode:"l2"}}	true	false	63	1	6	false	841224957
+S	37843	{id:"probe:flow",properties:{mode:"l3"}}	true	false	63	1	5	false	841093885
+S	37844	{id:"probe:flow",properties:{mode:"l4"}}	true	false	63	1	4	false	841028349
+S	37845	{id:"probe:flow",properties:{mode:"l5"}}	true	false	63	1	3	false	840995581
+S	37846	{id:"probe:flow",properties:{mode:"l6"}}	true	false	63	1	2	false	840979197
+S	37847	{id:"probe:flow",properties:{mode:"l7"}}	true	false	63	1	1	false	838873853
+S	37848	{id:"probe:flow",properties:{mode:"l8"}}	true	false	63	1	8	false	839914237
+S	37849	{id:"probe:flow",properties:{mode:"l9"}}	true	false	63	1	8	false	839914237
+S	37850	{id:"probe:flow",properties:{mode:"l10"}}	true	false	63	1	8	false	839914237
+S	37851	{id:"probe:flow",properties:{mode:"l11"}}	true	false	63	1	8	false	839914237
+S	37852	{id:"probe:flow",properties:{mode:"l12"}}	true	false	63	1	8	false	839914237
+S	37853	{id:"probe:flow",properties:{mode:"l13"}}	true	false	63	1	8	false	839914237
+S	37854	{id:"probe:flow",properties:{mode:"l14"}}	true	false	63	1	8	false	839914237
+S	37855	{id:"probe:flow",properties:{mode:"l15"}}	true	false	63	1	8	false	839914237
+S	37856	{id:"probe:flow",properties:{mode:"switch_lava"}}	true	false	63	2	8	true	907021565
+S	37857	{id:"probe:flow",properties:{mode:"switch_same"}}	true	false	63	1	8	true	839912189
+S	37858	{id:"probe:flow",properties:{mode:"switch_combined"}}	true	false	63	2	6	false	908334333
+S	37859	{id:"probe:flow",properties:{mode:"level_only"}}	true	false	63	1	7	false	841487101
+S	37860	{id:"probe:flow",properties:{mode:"unknown"}}	true	false	63	0	0	false	805306877
+S	37861	{id:"probe:flow",properties:{mode:"empty"}}	true	false	63	0	0	false	805306877
+S	37862	{id:"probe:flow",properties:{mode:"restore"}}	true	false	63	1	8	true	839912189
+S	37863	"probe:inherit_water"	false	true	0	1	8	true	571476482
+S	37864	{id:"probe:inherit_water",properties:{level:"1"}}	false	true	0	1	7	false	573051394
+S	37865	{id:"probe:inherit_water",properties:{level:"2"}}	false	true	0	1	6	false	572789250
+S	37866	{id:"probe:inherit_water",properties:{level:"3"}}	false	true	0	1	5	false	572658178
+S	37867	{id:"probe:inherit_water",properties:{level:"4"}}	false	true	0	1	4	false	572592642
+S	37868	{id:"probe:inherit_water",properties:{level:"5"}}	false	true	0	1	3	false	572559874
+S	37869	{id:"probe:inherit_water",properties:{level:"6"}}	false	true	0	1	2	false	572543490
+S	37870	{id:"probe:inherit_water",properties:{level:"7"}}	false	true	0	1	1	false	570438146
+S	37871	{id:"probe:inherit_water",properties:{level:"8"}}	false	true	0	1	8	false	571478530
+S	37872	{id:"probe:inherit_water",properties:{level:"9"}}	false	true	0	1	8	false	571478530
+S	37873	{id:"probe:inherit_water",properties:{level:"10"}}	false	true	0	1	8	false	571478530
+S	37874	{id:"probe:inherit_water",properties:{level:"11"}}	false	true	0	1	8	false	571478530
+S	37875	{id:"probe:inherit_water",properties:{level:"12"}}	false	true	0	1	8	false	571478530
+S	37876	{id:"probe:inherit_water",properties:{level:"13"}}	false	true	0	1	8	false	571478530
+S	37877	{id:"probe:inherit_water",properties:{level:"14"}}	false	true	0	1	8	false	571478530
+S	37878	{id:"probe:inherit_water",properties:{level:"15"}}	false	true	0	1	8	false	571478530
+S	37879	"probe:slab"	true	false	1	1	8	true	839911941
+S	37880	{id:"probe:slab",properties:{mode:"inherit",type:"bottom",waterlogged:"false"}}	true	false	1	0	0	false	268435717
+S	37881	{id:"probe:slab",properties:{mode:"inherit",type:"top",waterlogged:"true"}}	true	false	2	1	8	true	839911945
+S	37882	{id:"probe:slab",properties:{mode:"inherit",type:"top",waterlogged:"false"}}	true	false	2	0	0	false	805306633
+S	37883	{id:"probe:slab",properties:{mode:"empty",type:"bottom",waterlogged:"true"}}	false	false	0	1	8	true	571476480
+S	37884	{id:"probe:slab",properties:{mode:"empty",type:"bottom",waterlogged:"false"}}	false	false	0	0	0	false	256
+S	37885	{id:"probe:slab",properties:{mode:"empty",type:"top",waterlogged:"true"}}	false	false	0	1	8	true	571476480
+S	37886	{id:"probe:slab",properties:{mode:"empty",type:"top",waterlogged:"false"}}	false	false	0	0	0	false	256
+S	37887	{id:"probe:slab",properties:{mode:"bottom",type:"bottom",waterlogged:"true"}}	true	false	1	1	8	true	839911941
+S	37888	{id:"probe:slab",properties:{mode:"bottom",type:"bottom",waterlogged:"false"}}	true	false	1	0	0	false	268435717
+S	37889	{id:"probe:slab",properties:{mode:"bottom",type:"top",waterlogged:"true"}}	true	false	1	1	8	true	839911941
+S	37890	{id:"probe:slab",properties:{mode:"bottom",type:"top",waterlogged:"false"}}	true	false	1	0	0	false	268435717
+S	37891	{id:"probe:slab",properties:{mode:"column",type:"bottom",waterlogged:"true"}}	true	false	0	1	8	true	839911937
+S	37892	{id:"probe:slab",properties:{mode:"column",type:"bottom",waterlogged:"false"}}	true	false	0	0	0	false	268435713
+S	37893	{id:"probe:slab",properties:{mode:"column",type:"top",waterlogged:"true"}}	true	false	0	1	8	true	839911937
+S	37894	{id:"probe:slab",properties:{mode:"column",type:"top",waterlogged:"false"}}	true	false	0	0	0	false	268435713
+S	37895	{id:"probe:slab",properties:{mode:"full",type:"bottom",waterlogged:"true"}}	true	false	63	1	8	true	839912189
+S	37896	{id:"probe:slab",properties:{mode:"full",type:"bottom",waterlogged:"false"}}	true	false	63	0	0	false	805306877
+S	37897	{id:"probe:slab",properties:{mode:"full",type:"top",waterlogged:"true"}}	true	false	63	1	8	true	839912189
+S	37898	{id:"probe:slab",properties:{mode:"full",type:"top",waterlogged:"false"}}	true	false	63	0	0	false	805306877
+S	37899	{id:"probe:slab",properties:{mode:"support",type:"bottom",waterlogged:"true"}}	false	false	63	1	8	true	571476732
+S	37900	{id:"probe:slab",properties:{mode:"support",type:"bottom",waterlogged:"false"}}	false	false	63	0	0	false	536871420
+S	37901	{id:"probe:slab",properties:{mode:"support",type:"top",waterlogged:"true"}}	false	false	63	1	8	true	571476732
+S	37902	{id:"probe:slab",properties:{mode:"support",type:"top",waterlogged:"false"}}	false	false	63	0	0	false	536871420
+S	37903	{id:"probe:slab",properties:{mode:"solid",type:"bottom",waterlogged:"true"}}	true	true	0	1	8	true	571476483
+S	37904	{id:"probe:slab",properties:{mode:"solid",type:"bottom",waterlogged:"false"}}	true	true	0	0	0	false	259
+S	37905	{id:"probe:slab",properties:{mode:"solid",type:"top",waterlogged:"true"}}	true	true	0	1	8	true	571476483
+S	37906	{id:"probe:slab",properties:{mode:"solid",type:"top",waterlogged:"false"}}	true	true	0	0	0	false	259
+S	37907	{id:"probe:slab",properties:{mode:"unsolid",type:"bottom",waterlogged:"true"}}	false	false	63	1	8	true	571476732
+S	37908	{id:"probe:slab",properties:{mode:"unsolid",type:"bottom",waterlogged:"false"}}	false	false	63	0	0	false	536871420
+S	37909	{id:"probe:slab",properties:{mode:"unsolid",type:"top",waterlogged:"true"}}	false	false	63	1	8	true	571476732
+S	37910	{id:"probe:slab",properties:{mode:"unsolid",type:"top",waterlogged:"false"}}	false	false	63	0	0	false	536871420
+S	37911	{id:"probe:slab",properties:{mode:"replace",type:"bottom",waterlogged:"true"}}	true	true	1	1	8	true	571476487
+S	37912	{id:"probe:slab",properties:{mode:"replace",type:"bottom",waterlogged:"false"}}	true	true	1	0	0	false	263
+S	37913	{id:"probe:slab",properties:{mode:"replace",type:"top",waterlogged:"true"}}	true	true	2	1	8	true	571476491
+S	37914	{id:"probe:slab",properties:{mode:"replace",type:"top",waterlogged:"false"}}	true	true	2	0	0	false	536871179
+S	37915	{id:"probe:slab",properties:{mode:"restore",type:"bottom",waterlogged:"true"}}	false	false	2	1	8	true	571476488
+S	37916	{id:"probe:slab",properties:{mode:"restore",type:"bottom",waterlogged:"false"}}	false	false	2	0	0	false	536871176
+S	37917	{id:"probe:slab",properties:{mode:"restore",type:"top",waterlogged:"true"}}	true	false	2	1	8	true	839911945
+S	37918	{id:"probe:slab",properties:{mode:"restore",type:"top",waterlogged:"false"}}	true	false	2	0	0	false	805306633
+S	37919	{id:"probe:slab",properties:{mode:"inherit_wet",type:"bottom",waterlogged:"true"}}	true	false	1	1	8	false	839913989
+S	37920	{id:"probe:slab",properties:{mode:"inherit_wet",type:"bottom",waterlogged:"false"}}	true	false	1	0	0	false	268435717
+S	37921	{id:"probe:slab",properties:{mode:"inherit_wet",type:"top",waterlogged:"true"}}	true	false	2	1	8	false	839913993
+S	37922	{id:"probe:slab",properties:{mode:"inherit_wet",type:"top",waterlogged:"false"}}	true	false	2	0	0	false	805306633
+S	37923	"probe:replace"	false	true	0	0	0	false	258
+S	37924	{id:"probe:replace",properties:{mode:"set"}}	false	true	0	0	0	false	258
+S	37925	{id:"probe:replace",properties:{mode:"clear"}}	false	false	0	0	0	false	256
+S	37926	"probe:bamboo"	true	false	0	0	0	false	268435713
+S	37927	"probe:shulker"	true	false	63	0	0	false	805306877
+S	37928	"probe:air"	false	true	0	0	0	false	258
+S	37929	{id:"probe:air",properties:{mode:"solid"}}	true	true	0	0	0	false	259
+N	90	30	2070

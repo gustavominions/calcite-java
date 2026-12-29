@@ -46,7 +46,7 @@ existing custom-state, geometry, wide-generation, wide-lighting and
 stock-view regression classes also pass with assertions enabled.
 
 This is only the existing detached generated registry boundary. Other
-block/state setting fields (such as outline, fluid level, custom fluid
+block/state setting fields (such as outline, custom fluid
 IDs, redstone, movement, item/tool behavior and client view fields) are
 not bound. The parser explicitly refuses unbound declaration fields
 rather than silently pretending their effects exist. With no custom fluid
@@ -54,3 +54,7 @@ registry, an unknown fluid name resolves empty as native `fluid_bits`
 does. Nonfinite geometry remains refused by the existing custom-shape
 boundary. There is no live plugin admission, typed ABI expansion,
 callback dispatch, vanilla-client prediction proof or performance claim.
+
+The passive detached feature predicate owner additionally retains effective
+replaceability and stock fluid ID/source/amount, including native `fluid_level`
+0..15 and reset-on-fluid-name semantics. See JAVA-DECLARED-FEATURE-PREDICATES.md.

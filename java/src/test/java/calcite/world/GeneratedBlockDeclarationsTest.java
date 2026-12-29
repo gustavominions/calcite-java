@@ -72,8 +72,8 @@ public final class GeneratedBlockDeclarationsTest {
         rejects(()->GeneratedBlockDeclarations.bind(List.of(new GeneratedBlockDeclarations.Definition("test:bad",tag("states",new ListTag(10,List.of(tag("when",tag("missing",new StringTag("x"))))))))));
         rejects(()->GeneratedBlockDeclarations.bind(List.of(new GeneratedBlockDeclarations.Definition("test:bad",tag("states",new ListTag(10,List.of(tag("when",new StringTag("bad")))))))));
         rejects(()->GeneratedBlockDeclarations.bind(List.of(new GeneratedBlockDeclarations.Definition("test:bad",tag("callbacks",words("wrong"))))));
-        try {GeneratedBlockDeclarations.bind(List.of(new GeneratedBlockDeclarations.Definition("test:bad",tag("fluid_level",new IntTag(2)))));
-            throw new AssertionError("unbound fluid-level facts accepted");}catch(UnsupportedOperationException expected){}
+        try {GeneratedBlockDeclarations.bind(List.of(new GeneratedBlockDeclarations.Definition("test:bad",tag("conductor",new ByteTag((byte)1)))));
+            throw new AssertionError("unbound conductor facts accepted");}catch(UnsupportedOperationException expected){}
 
         // Apply the actual registry to physical generation storage, not just declaration inspection.
         var section=ChunkSectionNbt.create(0);var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,codec.size(),BASE);

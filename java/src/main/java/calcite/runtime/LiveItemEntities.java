@@ -322,6 +322,9 @@ public final class LiveItemEntities {
         default boolean spawnOriginOpen(calcite.game.BlockPos at){return false;}
         default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}
+        // Only the admitted summon owner asks the native difficulty
+        // and biome status sequence; other biome consumers stay unchanged.
+        default Optional<String> summonFarmBiome(calcite.game.BlockPos at){return biome(at);}
         default java.util.OptionalInt surface(int x,int z){return java.util.OptionalInt.empty();}
         default int light(calcite.game.BlockPos at,boolean sky){return 15;}
         default Optional<List<String>> structureReferences(calcite.game.BlockPos at){return Optional.empty();}
@@ -1095,7 +1098,7 @@ public final class LiveItemEntities {
         activate(column);
         if(!stockFarmSummonAvailable()||!columns.containsKey(column))return Optional.empty();
         var block=new calcite.game.BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
-        var biome=world.biome(block);
+        var biome=world.summonFarmBiome(block);
         if(biome.isEmpty())return Optional.empty();
         int id=nextConstructorId();
         long seed=savedRootSeed(id);

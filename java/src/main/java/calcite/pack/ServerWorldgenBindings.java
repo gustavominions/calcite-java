@@ -38,6 +38,12 @@ public final class ServerWorldgenBindings {
         return packs.tags("block",List.of(stock)).tags().bind(blockIds,false);
     }
 
+    /** Bind only the existing stock fluid IDs through the same selected tag layers. */
+    public calcite.registry.RegistryTags.Binding bindFluidTags(
+            PackResourceStacks.Pack<byte[]> stock,List<PackResourceStacks.Id> fluidIds) {
+        return packs.tags("fluid",List.of(stock)).tags().bind(fluidIds,false);
+    }
+
     /** The fields used by Calcite's level metadata, when explicitly supplied. */
     public record NoiseShape(Optional<Integer> seaLevel, Optional<Integer> minY, Optional<Integer> height,
                              Optional<Boolean> legacyRandomSource) {}

@@ -1,6 +1,7 @@
 package calcite.pack;
 
 import calcite.wire.NbtCodec;
+import calcite.wire.ConfigurationPackets;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.wire.RegistrySnapshotOracle;
@@ -11,6 +12,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -19,8 +23,71 @@ import java.util.stream.IntStream;
 public final class ServerRegistryEntries {
     private ServerRegistryEntries() {}
 
+    private record Decoded(Map<String, Map<String, CompoundTag>> entries,List<SavedDimensions.Reference> references) {}
+
+    /** Detached codec output only; the ordinary world owner must use bind for final freeze. */
     public static Map<String, Map<String, CompoundTag>> load(ServerDataPacks packs,
             PinnedVanillaRegistrySnapshot base) throws IOException {
+        return decode(packs,base).entries();
+    }
+
+    /** Native registry freeze: only the already captured selected packs and the very
+     * tag/ID table that will be published may satisfy a retained holder reference.
+     * Do not grant a new entry just because its name was seen in an input declaration. */
+    public static PinnedVanillaRegistrySnapshot bind(ServerDataPacks packs,PinnedVanillaRegistrySnapshot base,
+                                                    ServerDimensionTypes dimensions)throws IOException{
+        var dimensionRefs=dimensions.references(packs);
+        var decoded=decode(packs,base);
+        var entries=new LinkedHashMap<>(decoded.entries());
+        var dimensionEntries=dimensions.networkEntries();
+        if(!dimensionEntries.isEmpty())entries.put("minecraft:dimension_type",dimensionEntries);
+        var bound=base.withSortedRegistryEntries(entries).withDataPackTags(packs);
+        var references=new ArrayList<>(decoded.references());
+        references.addAll(dimensionRefs);
+        verifyFrozen(references,bound);
+        return bound;
+    }
+
+    private static void verifyFrozen(List<SavedDimensions.Reference> references,PinnedVanillaRegistrySnapshot bound)throws IOException{
+        if(references.isEmpty())return;
+        // Read only the final published tag groups, once. Worldgen registries
+        // outside the synchronized/table profile have no such bound Java owner.
+        var tags=new HashMap<String,Set<String>>();
+        boolean needsTags=references.stream().anyMatch(SavedDimensions.Reference::tag);
+        if(needsTags)for(var group:ConfigurationPackets.readTags(bound.tagPacket())){
+            var names=new HashSet<String>();
+            for(var tag:group.tags())names.add(tag.name());
+            tags.put(group.registry(),Set.copyOf(names));
+        }
+        // Native freeze checks holders by their final entry/tag existence; a
+        // present, valid but empty tag is still a tag. Never confuse it with
+        // the declaration of a tag whose required members failed to build.
+        var missingValues=new LinkedHashMap<String,List<String>>();
+        var missingTags=new LinkedHashMap<String,List<String>>();
+        for(var ref:references){
+            String registry="minecraft:"+ref.registry();
+            boolean synced=PinnedVanillaRegistrySnapshot.REGISTRY_ORDER.contains(registry);
+            if(ref.tag()){
+                if(!tags.getOrDefault(registry,Set.of()).contains(ref.id())){
+                    // Built-ins are frozen before the native synchronized codecs read.
+                    if(registry.equals("minecraft:block"))
+                        throw new IOException("Missing tag: '"+ref.id()+"' in 'minecraft:block'");
+                    if(synced)missingTags.computeIfAbsent(registry,ignored->new ArrayList<>()).add(ref.id());
+                }
+            }else if(synced&&bound.networkId(registry,ref.id()).isEmpty())
+                missingValues.computeIfAbsent(registry,ignored->new ArrayList<>()).add(ref.id());
+        }
+        if(!missingValues.isEmpty())throw unbound("values",missingValues);
+        if(!missingTags.isEmpty())throw unbound("tags",missingTags);
+    }
+
+    private static IOException unbound(String kind,Map<String,List<String>> missing){
+        var first=missing.entrySet().iterator().next();
+        var values=first.getValue().stream().distinct().sorted(java.util.Comparator.comparing(ServerRegistryEntries::key)).toList();
+        return new IOException("Unbound "+kind+" in registry ResourceKey[minecraft:root / "+first.getKey()+"]: "+values);
+    }
+
+    private static Decoded decode(ServerDataPacks packs,PinnedVanillaRegistrySnapshot base)throws IOException{
         var stock = new RegistrySnapshotOracle(base);
         var result = new HashMap<String, Map<String, CompoundTag>>();
         var blocks = VanillaWorldRegistries.v26_4_1();
@@ -93,7 +160,7 @@ public final class ServerRegistryEntries {
                     throw new IOException("missing registry entry " + registry + " / " + ref.id());
             }
         }
-        return Map.copyOf(result);
+        return new Decoded(Map.copyOf(result),List.copyOf(deferred));
     }
 
     private static PackResourceStacks.Id key(String id) { return new PackResourceStacks.Id(namespace(id), path(id)); }

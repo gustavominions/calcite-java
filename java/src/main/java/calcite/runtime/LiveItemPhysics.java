@@ -2543,6 +2543,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece){return structureContains(at,structure,piece,0);}
     @Override public boolean structureContains(BlockPos at,String structure,boolean piece,int padding){return level.spawnStructureContains(at,structure,piece,padding);}
     @Override public java.util.Optional<String> biome(BlockPos at){return level.biome(at);}
+    @Override public java.util.Optional<String> summonFarmBiome(BlockPos at){
+        // CAL-3165: native difficulty_at peeks FULL(false), then
+        // finalizeSpawn asks BIOMES(false). These farm types do not use
+        // the local-difficulty numeric result, but both reads still
+        // occupy the source's shared cache. Bind the receipt to the same
+        // existing ready generation that supplies the actual biome.
+        var plan=residentReadPlan();plan.peek(at);
+        var biome=level.biome(at);
+        if(biome.isPresent()){
+            plan.biome(at);
+            level.acceptResidentReads(plan); // both no-load; no UNKNOWN ticket
+        }
+        return biome;
+    }
     @Override public boolean spawnOriginOpen(BlockPos p){
         return level.spawnOriginOpen(p,state->{
             float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(state)?grazingEdits.lids.progress(p):0;

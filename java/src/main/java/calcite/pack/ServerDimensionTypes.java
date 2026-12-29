@@ -18,8 +18,19 @@ import java.util.stream.IntStream;
 public final class ServerDimensionTypes {
     public record Type(String id, SavedChunkFeed.Dimension bounds, boolean ceiling, CompoundTag data) {}
     private final Map<String, Type> custom;
+    private final java.util.List<SavedDimensions.Reference> references;
+    private final ServerDataPacks packOwner;
 
-    private ServerDimensionTypes(Map<String, Type> custom) { this.custom = Map.copyOf(custom); }
+    private ServerDimensionTypes(Map<String, Type> custom,java.util.List<SavedDimensions.Reference> references,ServerDataPacks packOwner) {
+        this.custom = Map.copyOf(custom);
+        this.references = java.util.List.copyOf(references);
+        this.packOwner=packOwner;
+    }
+
+    java.util.List<SavedDimensions.Reference> references(ServerDataPacks packs)throws IOException{
+        if(packs!=packOwner)throw new IOException("dimension definitions are not owned by the selected pack snapshot");
+        return references;
+    }
 
     public static ServerDimensionTypes load(ServerDataPacks packs) throws IOException {
         var out = new HashMap<String, Type>();
@@ -50,7 +61,7 @@ public final class ServerDimensionTypes {
                 throw new IOException("invalid bounds for dimension type " + entry.getKey(), invalid);
             }
         }
-        return new ServerDimensionTypes(out);
+        return new ServerDimensionTypes(out,deferred,packs);
     }
 
     public Map<String, CompoundTag> networkEntries() {

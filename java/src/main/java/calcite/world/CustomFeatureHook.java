@@ -31,24 +31,27 @@ public final class CustomFeatureHook {
     private final GeneratedBlockRegistry registry;
     private final GeneratedStateCodec codec;
     private final Map<String,Set<Integer>> declaredTags;
+    private final DeclaredFeatureStateFacts declaredStateFacts;
+    private final Map<String,Integer> declaredFluidTags;
 
     /** The caller supplies the already selected providers, not competing plugin claims. */
     public CustomFeatureHook(Map<String,Provider> selected) {this(selected,null);}
 
     /** Only the selected pack snapshot, not unselected pack files or stock overrides. */
     public CustomFeatureHook(Map<String,Provider> selected,ServerWorldgenBindings bindings) {
-        this(selected,bindings,GeneratedBlockRegistry.stock(),null);
+        this(selected,bindings,GeneratedBlockRegistry.stock(),null,null,null);
     }
 
     private CustomFeatureHook(Map<String,Provider> selected,ServerWorldgenBindings bindings,
-            GeneratedBlockRegistry registry,Map<String,Set<Integer>> declaredTags) {
+            GeneratedBlockRegistry registry,Map<String,Set<Integer>> declaredTags,
+            DeclaredFeatureStateFacts declaredStateFacts,Map<String,Integer> declaredFluidTags) {
         for(var id:selected.keySet()){
             if(!id.equals(ClimateRouter.qualified(id))||id.endsWith(":")||isStockType(id))
                 throw new IllegalArgumentException("invalid custom feature type: "+id);
         }
         this.selected=Map.copyOf(selected);this.bindings=bindings;
         this.registry=Objects.requireNonNull(registry);this.codec=registry.stateCodec();
-        this.declaredTags=declaredTags;
+        this.declaredTags=declaredTags;this.declaredStateFacts=declaredStateFacts;this.declaredFluidTags=declaredFluidTags;
     }
 
     /** Select an existing, already compiled declaration set for the detached provider.
@@ -59,17 +62,28 @@ public final class CustomFeatureHook {
         var registry=declared.registry();var codec=registry.stateCodec();
         var ids=new ArrayList<PackResourceStacks.Id>(codec.blockTypeCount());
         for(int id=0;id<codec.blockTypeCount();id++)ids.add(resourceId(codec.blockName(id)));
-        var entries=new ArrayList<PackResourceStacks.Entry<byte[]>>();
-        for(var tag:facts.stockBlockTagDefinitions().entrySet()) {
-            var key=resourceId((String)tag.getKey());
-            entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(key.namespace(),
-                    "tags/block/"+key.path()+".json"),compact(Map.of("values",tag.getValue())).getBytes(StandardCharsets.UTF_8)));
-        }
-        var stock=PackResourceStacks.index(entries,List.of(),List.of());
-        var bound=Objects.requireNonNull(bindings).bindBlockTags(stock,ids);
+        var bound=Objects.requireNonNull(bindings).bindBlockTags(stockTags("block",facts.stockBlockTagDefinitions()),ids);
         var byName=new HashMap<String,Set<Integer>>();
         for(var tag:bound.tags())byName.put(tag.name().namespace()+":"+tag.name().path(),Set.copyOf(tag.values()));
-        return new CustomFeatureHook(selected,bindings,registry,Map.copyOf(byName));
+        var fluids=List.of("minecraft:empty","minecraft:water","minecraft:lava").stream().map(CustomFeatureHook::resourceId).toList();
+        var fluidBound=bindings.bindFluidTags(stockTags("fluid",facts.stockFluidTagDefinitions()),fluids);
+        var byFluid=new HashMap<String,Integer>();
+        for(var tag:fluidBound.tags()) {
+            int mask=0;for(int id:tag.values())mask|=1<<id;
+            byFluid.put(tag.name().namespace()+":"+tag.name().path(),mask);
+        }
+        return new CustomFeatureHook(selected,bindings,registry,Map.copyOf(byName),
+                new DeclaredFeatureStateFacts(declared,facts),Map.copyOf(byFluid));
+    }
+
+    private static PackResourceStacks.Pack<byte[]> stockTags(String registry,Map<?,?> definitions) {
+        var entries=new ArrayList<PackResourceStacks.Entry<byte[]>>();
+        for(var tag:definitions.entrySet()) {
+            var key=resourceId((String)tag.getKey());
+            entries.add(new PackResourceStacks.Entry<>(new PackResourceStacks.Id(key.namespace(),
+                    "tags/"+registry+"/"+key.path()+".json"),compact(Map.of("values",tag.getValue())).getBytes(StandardCharsets.UTF_8)));
+        }
+        return PackResourceStacks.index(entries,List.of(),List.of());
     }
 
     private static PackResourceStacks.Id resourceId(String key) {
@@ -105,6 +119,30 @@ public final class CustomFeatureHook {
             for(Object entry:ClimateRouter.list(value))types.set(declaredBlock(SurfaceAssets.text(entry)));
         }
         return state->state>=0&&state<codec.size()&&types.get(codec.blockType(state));
+    }
+
+    DeclaredFeatureStateFacts declaredStateFacts(){return declaredStateFacts;}
+
+    /** Native read_fluids uses the selected stock holder set; no custom fluid registry. */
+    Integer declaredFluidMask(Object holder) {
+        if(declaredFluidTags==null)return null;
+        if(holder instanceof String text){
+            if(text.startsWith("#")){
+                var mask=declaredFluidTags.get(ClimateRouter.qualified(text.substring(1)));
+                if(mask==null)throw new IllegalArgumentException("missing fluid tag "+text);
+                return mask;
+            }
+            return fluidBit(text);
+        }
+        int mask=0;
+        for(Object entry:ClimateRouter.list(holder))mask|=fluidBit(SurfaceAssets.text(entry));
+        return mask;
+    }
+    private static int fluidBit(String name){
+        return switch(ClimateRouter.qualified(name)){
+            case "minecraft:empty"->1;case "minecraft:water"->2;case "minecraft:lava"->4;
+            default->throw new FeaturePredicates.UnknownFluid(name);
+        };
     }
 
     private int declaredBlock(String name) {
