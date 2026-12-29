@@ -345,6 +345,47 @@ public final class ItemEntityAnvil {
         var record=external ? region.readJournalRecord(pos) : region.readInlineRecord(pos);
         return new Clear(external,record.orElseThrow(()->new IOException("entity slot disappeared before clear at "+pos)));
     }
+    /** Narrow no-rescue handoff: existing inline roots only, no entity
+     * creation/removal, passenger trees, external streams or large capture.
+     * The ordinary writer still compares every exact current source again. */
+    synchronized boolean existingCheckpoint(Map<ChunkPos,Snapshot> before,
+            Map<ChunkPos,List<CompoundTag>> after)throws IOException {
+        if(journal!=null||coupledOnly||before.isEmpty()||before.size()>16||!before.keySet().equals(after.keySet()))return false;
+        long held=0;
+        for(var entry:before.entrySet()){
+            var at=entry.getKey();var prior=entry.getValue();var rows=after.get(at);
+            if(prior.digest().isEmpty()||!at.equals(prior.position())||rows.isEmpty()||rows.size()!=prior.entities().size()
+                    ||!sameCheckpointRoots(prior.entities(),rows))return false;
+            var fields=new LinkedHashMap<String,Tag>(prior.root().children());
+            fields.put("Entities",new ListTag(10,new ArrayList<Tag>(rows)));
+            byte[] next=NbtCodec.writeNamed(new Named("",new CompoundTag(fields)));
+            if(next.length>(512<<10))return false;
+            try(var file=AnvilRegionFile.openReadOnly(directory,at.regionX(),at.regionZ())){
+                if(!file.diagnostics().isEmpty()||file.isExternal(at)||
+                        !Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS))return false;
+                var raw=file.read(at).orElse(null);
+                if(raw==null||raw.length>(512<<10)||!prior.digest().equals(Optional.of(SavedWorldWritePlan.digest(raw))))return false;
+                held+=raw.length+(long)next.length;if(held>(16L<<20))return false;
+            }
+        }
+        return true;
+    }
+    synchronized Map<ChunkPos,Snapshot> writeExistingCheckpoint(Map<ChunkPos,Snapshot> before,
+            Map<ChunkPos,List<CompoundTag>> after,int timestamp,Runnable beginWrite)throws IOException{
+        if(!existingCheckpoint(before,after))throw new IOException("existing stock entity checkpoint source changed");
+        return write(before,after,timestamp,beginWrite);
+    }
+    private static boolean sameCheckpointRoots(List<CompoundTag> before,List<CompoundTag> after){
+        var seen=new HashSet<IntArrayTag>();
+        for(int i=0;i<before.size();i++){
+            var old=before.get(i).children();var next=after.get(i).children();
+            if(!(old.get("UUID") instanceof IntArrayTag id)||id.value().length!=4||!nonzeroUuid(id)||!seen.add(id)
+                    ||!id.equals(next.get("UUID"))||!(old.get("id") instanceof StringTag type)||!type.equals(next.get("id"))
+                    ||old.containsKey("Passengers")||next.containsKey("Passengers"))return false;
+        }
+        return true;
+    }
+
     /**
      * Compare all inputs and prepare all compressed bodies before writing any member. A failed
      * multi-region write can be partial and must be treated as an uncertain world save.

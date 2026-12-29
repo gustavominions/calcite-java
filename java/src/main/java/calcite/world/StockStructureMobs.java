@@ -134,11 +134,7 @@ final class StockStructureMobs {
             default -> throw new IllegalArgumentException("unsupported stock mansion marker: "+id);
         };
         var random=region.regionRandom();
-        var bonus=savedModifier(BONUS,random.triangle(0,0.11485000000000001),"add_multiplied_base");
-        boolean left=random.nextFloat()<.05f;
-        double follow=type==2?16:12;
-        var tags=freshMob(region,at,id,type,type==2?20:24,
-                new ListTag(10,List.of(savedAttribute("minecraft:follow_range",follow,List.of(bonus)))),true,left);
+        var tags=freshFinalizedStructureMob(region,at,id,type,type==2?20:24,type==2?16:12,random);
         if(type==2){
             tags.put("Inventory",new ListTag(0,List.of()));
             tags.put("listener",new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),
@@ -156,6 +152,23 @@ final class StockStructureMobs {
             }
         }
         region.addEntity(at,new CompoundTag(tags));
+    }
+
+    /** The monument's existing three fresh elder encounters in the private
+     * normal generation cohort, not a new live guardian admission. */
+    static void spawnMonumentElder(FeatureRegion region,FeatureRegion.Pos at) {
+        var tags=freshFinalizedStructureMob(region,at,"minecraft:elder_guardian",41,80,16,region.regionRandom());
+        region.addEntity(at,new CompoundTag(tags));
+    }
+
+    // Native Mob.finalizeSpawn for a fresh structure mob: only the instantiated
+    // follow range is saved, with the actual level random's bonus and handedness.
+    private static HashMap<String,Tag> freshFinalizedStructureMob(FeatureRegion region,FeatureRegion.Pos at,
+            String id,int type,float health,double follow,WorldgenRandomBits random) {
+        var bonus=savedModifier(BONUS,random.triangle(0,0.11485000000000001),"add_multiplied_base");
+        boolean left=random.nextFloat()<.05f;
+        return freshMob(region,at,id,type,health,
+                new ListTag(10,List.of(savedAttribute("minecraft:follow_range",follow,List.of(bonus)))),true,left);
     }
 
     static void spawnSwampHutMob(FeatureRegion region,FeatureRegion.Pos at,boolean cat) {

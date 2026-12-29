@@ -11,11 +11,26 @@ import java.util.concurrent.RejectedExecutionException;
 final class StockMetadataCheckpoint {
     private int remaining=6000;
     private FutureTask<Void> pending; // one sealed immutable owner cut
+    private SavedWorldStart.StockClockSave.Checkpoint waitingForEntities;
+    /** No metadata publication while the exact preceding sidecar receipt is
+     * physically outstanding or has not been collected by its live owner. */
+    void waitForEntities(SavedWorldStart.StockClockSave.Checkpoint cut){
+        if(pending!=null||waitingForEntities!=null)throw new IllegalStateException("previous metadata cut still pending");
+        waitingForEntities=cut;
+    }
+    void entitiesAccepted(ExecutorService lane)throws IOException{
+        var cut=waitingForEntities;if(cut==null)return;
+        waitingForEntities=null;publish(cut,lane);
+    }
+    void entitiesRefused(Throwable failure){
+        var cut=waitingForEntities;waitingForEntities=null;
+        if(cut!=null)try{cut.close();}catch(IOException|RuntimeException cleanup){failure.addSuppressed(cleanup);}
+    }
     /** Publish the exact staged receipt on the existing serial storage lane.
      * Record/replay and callers without that lane retain the blocking route. */
     void publish(SavedWorldStart.StockClockSave.Checkpoint cut,ExecutorService lane)throws IOException {
         if(lane==null){try(cut){cut.publish();}return;}
-        if(pending!=null)throw new IllegalStateException("previous metadata cut still pending");
+        if(pending!=null||waitingForEntities!=null)throw new IllegalStateException("previous metadata cut still pending");
         var task=new FutureTask<Void>(()->{try(cut){cut.publish();}return null;});
         try{lane.execute(task);pending=task;}
         catch(RejectedExecutionException refused){
@@ -28,6 +43,7 @@ final class StockMetadataCheckpoint {
     void poll()throws IOException {if(pending!=null&&pending.isDone())drain();}
     /** Do not abandon a sealed journal or close its world lease under the writer. */
     void drain()throws IOException {
+        if(waitingForEntities!=null)throw new IOException("metadata checkpoint still awaits entity owner");
         var task=pending;if(task==null)return;
         boolean interrupted=false;
         try{

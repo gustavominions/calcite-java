@@ -1722,6 +1722,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
     private void flushItems()throws IOException {
         if(items==null)return;
+        if(items.hasEntityCheckpoint())items.collectEntityCheckpoint(itemSave,true);
         boolean[] started={false};
         try{
             if(privateManagedItems!=null&&privateManagedItems.hostileMode())items.requirePrivateManagedRoots();
@@ -2903,6 +2904,33 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.portalSave.checkpoint(world.level.portalTicketTimers());
         }
 
+        private TicketedStockWorld queuedEntityWorld;
+        /** Actual periodic stock checkpoint handoff. Only a single existing
+         * ordinary dimension, no peer, managed owner or PREGEN, may lend its
+         * already-owned immutable entity sidecar cut to the storage lane. */
+        public boolean beginOrdinaryEntityCheckpoint(java.util.concurrent.ExecutorService lane)throws IOException{
+            check();if(lane==null||!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()
+                    ||queuedEntityWorld!=null)return false;
+            TicketedStockWorld candidate=null;
+            for(var world:dimensions.values())if(world.items!=null&&world.items.hasEntityCheckpointWork()){
+                if(candidate!=null)return false;
+                candidate=world;
+            }
+            if(candidate==null||candidate.privateManagedItems!=null||candidate.itemSave!=save)return false;
+            // All other ordinary sidecar owners keep their existing direct
+            // phase including repair/late-event completion.
+            for(var world:dimensions.values())if(world!=candidate)world.flushItems();
+            if(!candidate.items.beginEntityCheckpoint(save,candidate.spec.dimension(),
+                    (int)(System.currentTimeMillis()/1000),lane))return false;
+            queuedEntityWorld=candidate;return true;
+        }
+        public boolean collectOrdinaryEntityCheckpoint(boolean wait)throws IOException{
+            check();var world=queuedEntityWorld;if(world==null)return true;
+            if(dimensions.get(world.spec.dimension())!=world||world.itemSave!=save)
+                throw save.fenceStockEntityWrite(new IOException("stock entity checkpoint dimension changed"));
+            if(!world.items.collectEntityCheckpoint(save,wait))return false;
+            queuedEntityWorld=null;return true;
+        }
         /** Save each owned dirty resident section before publishing a periodic level.dat snapshot. */
         public void checkpointEntities()throws IOException {
             check();

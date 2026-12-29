@@ -156,7 +156,7 @@ final class MonumentPlacement {
     private void elder(Pen p,int x,int y,int z,WorldgenRandom random){
         var f=p.frame();int wx=f.x(x,z),wy=f.y(y),wz=f.z(x,z);
         if(wx>>4==cx&&wz>>4==cz&&wy>=region.level().minY()+1&&wy<region.level().topExclusive())
-            StockStructureMobs.spawn(region,new FeatureRegion.Pos(wx,wy,wz),"minecraft:elder_guardian",true);
+            StockStructureMobs.spawnMonumentElder(region,new FeatureRegion.Pos(wx,wy,wz));
     }
 
     void place(StructureStarts.Piece piece,WorldgenRandom random) {

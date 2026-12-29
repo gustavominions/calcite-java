@@ -1078,7 +1078,17 @@ public final class LiveItemEntities {
     }
     private final ArrayDeque<Pickup> pickups=new ArrayDeque<>();
     private long pickupSerial;
-    private final Set<ChunkPos> dirty = new HashSet<>();
+    private static final class DirtyColumns extends HashSet<ChunkPos>{
+        private Set<ChunkPos> afterCut;
+        @Override public boolean add(ChunkPos at){
+            if(afterCut!=null)afterCut.add(at);
+            return super.add(at);
+        }
+        void begin(){if(afterCut!=null)throw new IllegalStateException("entity checkpoint already captured");afterCut=new HashSet<>();}
+        void accept(){var later=Objects.requireNonNull(afterCut);afterCut=null;clear();addAll(later);}
+        void refuse(){afterCut=null;}
+    }
+    private final DirtyColumns dirty = new DirtyColumns();
     private final ResidentTurns<Item> turns=new ResidentTurns<>();
     private Map<ChunkPos,Long> previousListing=Map.of();
     private final LiveExperienceOrbs orbs;
@@ -4341,12 +4351,13 @@ public final class LiveItemEntities {
     public void flush(int timestamp,Runnable beginWrite) throws IOException {
         flushEntityRows(timestamp,beginWrite);publishArrowLands();
     }
-    /** Physical entity-sidecar transaction only; its caller owns that fence. */
-    void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
-        check();
+    private record EntityRows(Map<ChunkPos,ItemEntityAnvil.Snapshot> before,
+            Map<ChunkPos,List<CompoundTag>> after){}
+    private void prepareEntityRows()throws IOException{
         snowballs.finishPendingDripleaf();snowballs.finishPendingPhysicalLand();mobs.finishPendingPhysicalFireballLand();
         finishDestroyedScoreHolders(); // pickups and committed late impacts before physical sidecar retirement
-        if(dirty.isEmpty())return;
+    }
+    private EntityRows collectEntityRows()throws IOException{
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
         boolean mixedOrder=mixedLooseOrderKnown(true);
@@ -4374,11 +4385,79 @@ public final class LiveItemEntities {
             rows.addAll(mobs.save(pos,!mixedOrder));
             after.put(pos,List.copyOf(rows));
         }
-        try {
-            var saved=storage.write(before,after,timestamp,beginWrite);
-            saved.forEach((pos,snapshot)->columns.get(pos).saved=snapshot);
-            dirty.clear(); pendingTransfers=false;
-        } catch (IOException uncertain) { throw uncertain; }
+        return new EntityRows(before,after);
+    }
+    /** Unforgeable actual live-owner image; the physical lease cannot
+     * manufacture a new detached row map or borrow another store's receipt. */
+    public static final class EntityCheckpointImages{
+        private final LiveItemEntities source;
+        private final EntityRows rows;
+        private boolean claimed;
+        private EntityCheckpointImages(LiveItemEntities source,EntityRows rows){this.source=source;this.rows=rows;}
+        public boolean claim(ItemEntityAnvil store){
+            source.check();if(claimed||source.storage!=store||source.hasEntityCheckpoint()||source.pendingTransfers)return false;
+            claimed=true;
+            for(var entry:rows.before().entrySet()){
+                var col=source.columns.get(entry.getKey());
+                if(col==null||col.saved!=entry.getValue()||!source.dirty.contains(entry.getKey()))return false;
+            }
+            return true;
+        }
+        public Map<ChunkPos,ItemEntityAnvil.Snapshot> before(){return Map.copyOf(rows.before());}
+        public Map<ChunkPos,List<CompoundTag>> after(){return Map.copyOf(rows.after());}
+    }
+    private record EntityCheckpoint(EntityRows rows,calcite.world.SavedWorldStart.StockEntityCheckpoint receipt){}
+    private EntityCheckpoint entityCheckpoint;
+    private IOException entityCheckpointFailure;
+    boolean hasEntityCheckpointWork(){check();return !dirty.isEmpty()||pendingTransfers||pendingArrowLand();}
+    boolean beginEntityCheckpoint(calcite.world.SavedWorldStart save,String dimension,int timestamp,
+            java.util.concurrent.ExecutorService lane)throws IOException{
+        check();if(entityCheckpoint!=null||entityCheckpointFailure!=null||dirty.isEmpty()||dirty.size()>16
+                ||pendingTransfers||pendingArrowLand())return false;
+        prepareEntityRows();
+        if(dirty.isEmpty()||dirty.size()>16||pendingTransfers||pendingArrowLand())return false;
+        var rows=collectEntityRows();
+        var receipt=save.beginStockEntityCheckpoint(dimension,storage,new EntityCheckpointImages(this,rows),timestamp,lane).orElse(null);
+        if(receipt==null)return false;
+        dirty.begin();entityCheckpoint=new EntityCheckpoint(rows,receipt);return true;
+    }
+    /** A saved baseline is replaced only after the actual physical write.
+     * Dirty additions even to already-dirty columns are retained in a second
+     * generation. Every direct save/unload still drains this earlier cut. */
+    boolean collectEntityCheckpoint(calcite.world.SavedWorldStart save,boolean wait)throws IOException{
+        check();if(entityCheckpointFailure!=null)throw new IOException("stock entity checkpoint failed",entityCheckpointFailure);
+        var held=entityCheckpoint;if(held==null)return true;
+        if(!wait&&!held.receipt().done())return false;
+        try{
+            var saved=held.receipt().await();
+            if(!saved.keySet().equals(held.rows().before().keySet()))throw save.fenceStockEntityWrite(new IOException("stock entity checkpoint result keys changed"));
+            for(var old:held.rows().before().entrySet()){
+                var col=columns.get(old.getKey());
+                if(col==null||col.saved!=old.getValue()||!dirty.contains(old.getKey()))
+                    throw save.fenceStockEntityWrite(new IOException("stock entity checkpoint lost its live column"));
+            }
+            saved.forEach((at,value)->columns.get(at).saved=value);
+            dirty.accept();
+            try{held.receipt().finish(true);}
+            catch(IOException lost){throw save.fenceStockEntityWrite(lost);}
+            return true;
+        }catch(IOException|RuntimeException|Error failure){
+            try{held.receipt().finish(false);}catch(IOException|RuntimeException refused){failure.addSuppressed(refused);}
+            dirty.refuse();
+            entityCheckpointFailure=failure instanceof IOException io?io:new IOException("stock entity checkpoint result failed",failure);
+            throw failure;
+        }finally{entityCheckpoint=null;}
+    }
+    boolean hasEntityCheckpoint(){return entityCheckpoint!=null||entityCheckpointFailure!=null;}
+    /** Physical entity-sidecar transaction only; its caller owns that fence. */
+    void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
+        check();if(hasEntityCheckpoint())throw new IOException("earlier entity checkpoint requires its world collector");
+        prepareEntityRows();
+        if(dirty.isEmpty())return;
+        var rows=collectEntityRows();
+        var saved=storage.write(rows.before(),rows.after(),timestamp,beginWrite);
+        saved.forEach((pos,snapshot)->columns.get(pos).saved=snapshot);
+        dirty.clear();pendingTransfers=false;
     }
     void publishArrowLands()throws IOException{
         check();

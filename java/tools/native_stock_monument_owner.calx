@@ -1,0 +1,122 @@
+/// Whole detached stock OceanMonumentPiece, normal non-keyed world.
+/// Rebuild every room and geometry for each actual intersecting start chunk.
+module native_stock_monument_owner
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.play.{mob_facts_of}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.difficulty.{LocalDifficulty}
+import world.living.{LivingFacts}
+import world.mob.{Occasion}
+import world.modes.{Difficulty}
+import world.structure_mobs.{WorldgenMobs,Seeding}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.monument_pieces.{monument_piece}
+import worldgen.pieces.{Piece,PieceData,random_horizontal}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.template.{Bounds}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn state(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let stone=u16.wrap(state(f,"stone"))
+    let water=u16.wrap(state(f,"water"))
+    let air=u16.wrap(f.ids.air_state)
+    let ice=[u16.wrap(state(f,"ice")),u16.wrap(state(f,"packed_ice")),u16.wrap(state(f,"blue_ice"))]
+    for dz in -1..2 {
+        for dx in -1..2 {
+            var marked=List<List<u16>>()
+            for _ in 0..6 {marked.push(List<u16>())}
+            var floor=List<i32>()
+            var surface=List<i32>()
+            for z in 0..16 {for x in 0..16 {floor.push(24+(((cx+dx)*16+x+(cz+dz)*16+z)&3));surface.push(if (z*16+x)%51==0 {64}else{63})}}
+            var states=List<u16>()
+            for y in 0..96 {
+                for i in 0usize..256 {
+                    let s=if y<floor[i] {stone}else if y<63 {water}else if y==63 and i%51==0 {ice[(i/51)%3]}else{air}
+                    states.push(s)
+                }
+            }
+            let fill=Filled {min_y:0,height:96,states:states,ocean_floor:floor,world_surface:surface,marked:marked}
+            chunks.push(RegionChunk.of(f,fill))
+            biomes.push(Shared([biome;384]))
+        }
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:96,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let mf=mob_facts_of(reg)!
+    let lf=LivingFacts.new(f)
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"deep_ocean"})!
+    var out=List<u8>()
+    for (sx,sz,seed) in [(0,0,1i64),(-17,3,47i64),(19,-33,5i64),(-5,-9,12i64)] {
+        var start_random=WorldgenRandom.new(LegacyRandom.new(0))
+        start_random.set_large_feature_seed(seed,sx,sz)
+        let direction=random_horizontal(mut start_random)
+        let min_x=(sx<<4)-29
+        let min_z=(sz<<4)-29
+        let bb=Bounds {min_x:min_x,min_y:39,min_z:min_z,max_x:min_x+57,max_y:61,max_z:min_z+57}
+        let piece=Piece {kind:String("minecraft:omb"),bb:bb,orientation:direction,gen_depth:0,data:PieceData.Plain}
+        w(mut out,direction)
+        for cz in (bb.min_z>>4)..(bb.max_z>>4)+1 {
+            for cx in (bb.min_x>>4)..(bb.max_x>>4)+1 {
+                var r=blank(f,biome,seed,cx,cz)
+                let o=Occasion {local:LocalDifficulty.new(Difficulty.Normal,0,0,0.0f32),natural:false,structure:true}
+                var mobs=WorldgenMobs.new(lf.copy(),mf.copy(),o)
+                mobs.dimension=String("minecraft:overworld")
+                mobs.seeding=some(Seeding.new(seed))
+                r.mobs=some(mobs)
+                let area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:95,max_z:(cz<<4)+15}
+                var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+                match monument_piece(f,mut r,mut placer,piece,area) {ok=>{},err(t)=>panic("{t.exception}: {t.message}")}
+                let c=r.chunks[4].copy()
+                for i in 0usize..24576 {word(mut out,if i<c.filled.state_len() {c.filled.state_at(i)}else{f.ids.air_state})}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()] {
+                    word(mut out,u32.wrap(ticks.len()))
+                    for tick in ticks {word(mut out,tick.kind);w(mut out,tick.x);w(mut out,tick.y);w(mut out,tick.z);w(mut out,tick.priority)}
+                }
+                for marked in c.filled.marked.copy() {
+                    word(mut out,u32.wrap(marked.len()))
+                    for m in marked {word(mut out,u32(m))}
+                }
+                w(mut out,placer.next_int())
+                w(mut out,r.random.next_int())
+                var saved=List<u8>()
+                Tag.List(c.entities.copy()).write_any(mut saved)!
+                word(mut out,u32.wrap(saved.len()));out.extend(saved)
+            }
+        }
+    }
+    write(out)
+    flush()
+}

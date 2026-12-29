@@ -59,6 +59,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private calcite.runtime.ReplayInputTape replaySeeds;
     private boolean runtimeSeedsIssued;
     private boolean reserveGenerationCpu;
+    private boolean ordinaryEntityCheckpoints;
+    void ordinaryEntityCheckpoints(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("entity checkpoint policy after world open");
+        ordinaryEntityCheckpoints=enabled;
+    }
     private calcite.runtime.PlayerChunkView.Rate stockChunkRate=calcite.config.StockChunkSendSettings.load(new calcite.config.OrderedProperties());
     private calcite.config.StockSchedulingSettings scheduling=calcite.config.StockSchedulingSettings.here(new calcite.config.OrderedProperties(),false);
 
@@ -718,7 +723,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return weather.drain();}
             public void tick() throws IOException {
-                metadataCheckpoint.poll();
+                pollStockCheckpoint();
                 try {
                     if(runsNormally.getAsBoolean()) {
                         if(postReload) {
@@ -770,34 +775,46 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
-            public boolean completedTick(int nextAutosaveInterval)throws IOException {
+            private void pollStockCheckpoint()throws IOException{
+                try{if(world.collectOrdinaryEntityCheckpoint(false))metadataCheckpoint.entitiesAccepted(metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.entitiesRefused(failure);throw failure;}
                 metadataCheckpoint.poll();
+            }
+            private void drainStockCheckpoint()throws IOException{
+                try{world.collectOrdinaryEntityCheckpoint(true);metadataCheckpoint.entitiesAccepted(metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.entitiesRefused(failure);throw failure;}
+                metadataCheckpoint.drain();
+            }
+            public boolean completedTick(int nextAutosaveInterval)throws IOException {
+                pollStockCheckpoint();
                 long nowNanos=deferredSequences?System.nanoTime():0;
                 if(deferredSequences)sequenceSave.retryDue(nowNanos);
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
-                if(due)checkpointStock(nowNanos);
+                if(due)checkpointStock(nowNanos,ordinaryEntityCheckpoints&&stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null);
                 return due;
             }
             @Override public void checkpointLocalWorld()throws IOException{
                 if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");
                 if(deferredSequences)sequenceSave.checkpoint();
-                checkpointStock(deferredSequences?System.nanoTime():0);
-                metadataCheckpoint.drain();
+                checkpointStock(deferredSequences?System.nanoTime():0,false);
+                drainStockCheckpoint();
             }
-            private void checkpointStock(long nowNanos)throws IOException {
-                    metadataCheckpoint.drain(); // no overlapping metadata bases
+            private void checkpointStock(long nowNanos,boolean deferredEntities)throws IOException {
+                    drainStockCheckpoint(); // no overlapping metadata bases
                     scheduleSave.checkpoint();
                     if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
                     else sequenceSave.checkpoint();
                     stopwatchSave.checkpoint();
                     world.checkpointChunks();
-                    world.checkpointEntities();
+                    boolean entityHanded=deferredEntities&&world.beginOrdinaryEntityCheckpoint(metadataLane);
+                    if(!entityHanded)world.checkpointEntities();
                     save.checkpointStockMapFrames();
                     world.checkpointTickets();
                     save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
-                    metadataCheckpoint.publish(checkpoint,metadataLane);
+                    if(entityHanded)metadataCheckpoint.waitForEntities(checkpoint);
+                    else metadataCheckpoint.publish(checkpoint,metadataLane);
             }
             public void close() throws IOException {
                 if(generationCpuRoom!=null)generationCpuRoom.stop();
@@ -806,7 +823,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){metadataCheckpoint.drain();save.checkpointStockPois();save.checkpointStockMapFrames();}
+                try(world){drainStockCheckpoint();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

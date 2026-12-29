@@ -1,0 +1,84 @@
+// Existing native entity-IO owner: exact immutable accepted sidecar image,
+// later image not durable until a later handoff. No journal, root changes or deletion.
+module test.stock_entity_checkpoint_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import server.entity_io.{Ask,open_entity_io_state,step_entity_io}
+import server.log.{Entry}
+import std.fs.{make_dir_all,remove_dir_all,temp_dir}
+import std.env.{args}
+import std.path.{join}
+import std.net.{Net}
+import java.uuid.{Uuid}
+import storage.entities.{write_entities}
+import storage.region.{Compression}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.store.{RecordKind,RecordStore,StoreId}
+import world.pos.{ChunkPos}
+
+fn row(pos: ChunkPos,age: i32) -> Tag {
+    let x=f64(pos.x*16)+8.5
+    let uuid=pos.x+1
+    let entity=parse("\{id:\"minecraft:item\",UUID:[I;0,1811,0,{uuid}],Pos:[{x}d,64.0d,8.5d],NoGravity:1b,Item:\{id:\"minecraft:stone\",count:4\},Health:5s,Age:{age}s,PickupDelay:0s\}")!
+    return write_entities(pos,some([entity]))!
+}
+fn image(pos: ChunkPos,phase: str,age: i32) -> Tag {
+    if args().is_empty() { return row(pos,age) }
+    let folder=join(args()[0].copy(),phase)
+    var lines=List<Entry>()
+    var source=RegionStorage.new(folder,false)
+    let tag=source.read(pos,mut lines)! ?? panic("missing Java physical witness")
+    source.close()!
+    assert(lines.is_empty(),"unsafe Java physical witness")
+    return tag
+}
+fn actual(dir: String,pos: ChunkPos,wanted: Tag) -> i16 {
+    var lines=List<Entry>()
+    var store=RegionStorage.new(dir,false)
+    let tag=store.read(pos,mut lines)! ?? panic("missing physical entity")
+    store.close()!
+    assert(lines.is_empty() and tag==wanted,"physical entity image differs")
+    let Tag.Compound(root)=tag else panic("root")
+    let Tag.List(rows)=root["Entities"] else panic("rows")
+    let Tag.Compound(body)=rows[0] else panic("body")
+    let Tag.Short(age)=body["Age"] else panic("age")
+    return age
+}
+pub fn main(){
+    let folder=join(temp_dir()!,"native_stock_entity_checkpoint_{Uuid.random().to_string()}")
+    make_dir_all(folder.copy())!
+    let a=ChunkPos{x:0,z:0}
+    let b=ChunkPos{x:1,z:0}
+    var lines=List<Entry>()
+    var initial=RegionStorage.new(folder.copy(),true)
+    initial.write([(a,some(encode_tag(image(a,"held",10),Compression.Deflate))),(b,some(encode_tag(image(b,"held",20),Compression.Deflate)))],1,mut lines)!
+    initial.close()!
+    let net=Net.new()!
+    let storage=RecordStore.anvil(StoreId.of_folder(folder.copy()),RecordKind.Entities,folder.copy(),true)
+    var (state,asks,to,_)=open_entity_io_state(storage,Compression.Deflate,net.waker()!,true,false)
+    state.clock_override=some(1000u64)
+    let accepted_a=image(a,"accepted",11)
+    let accepted_b=image(b,"accepted",21)
+    to.send(Ask.WriteBatch([(a,some(accepted_a.copy()),7u64),(b,some(accepted_b.copy()),7u64)]))
+    state.drain_asks(mut asks)
+    assert(step_entity_io(mut state,mut asks,false),"native accepted handoff")
+    assert(state.writes.len()==2,"two retained entity snapshots")
+    println("held\t{actual(folder.copy(),a,image(a,"held",10))}\t{actual(folder.copy(),b,image(b,"held",20))}")
+    let later_a=image(a,"cold",13)
+    let later_b=image(b,"cold",23)
+    var first=Receiver<bool>()
+    to.send(Ask.Sync(first.sender()))
+    while step_entity_io(mut state,mut asks,false){}
+    assert(first.next()==some(true),"native first definitive receipt")
+    println("accepted\t{actual(folder.copy(),a,accepted_a)}\t{actual(folder.copy(),b,accepted_b)}")
+    to.send(Ask.WriteBatch([(a,some(later_a.copy()),9u64),(b,some(later_b.copy()),9u64)]))
+    var second=Receiver<bool>()
+    to.send(Ask.Sync(second.sender()))
+    while step_entity_io(mut state,mut asks,false){}
+    assert(second.next()==some(true),"native later definitive receipt")
+    to.send(Ask.Close)
+    while step_entity_io(mut state,mut asks,false){}
+    println("cold\t{actual(folder.copy(),a,later_a)}\t{actual(folder.copy(),b,later_b)}")
+    remove_dir_all(folder)!
+}

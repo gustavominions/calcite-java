@@ -2437,6 +2437,117 @@ public final class SavedWorldStart implements AutoCloseable {
         return store;
     }
 
+    private StockEntityCheckpoint stockEntityCheckpoint;
+    // Package-local physical test witness after the complete writable-file
+    // compare and immediately before the actual sidecar payload publication.
+    private Runnable stockEntityCheckpointWriteWitness;
+    synchronized void observeStockEntityCheckpointWrite(Runnable observer)throws IOException{
+        if(stockEntityCheckpoint!=null||stockEntityCheckpointWriteWitness!=null)
+            throw new IOException("stock entity checkpoint witness already active");
+        stockEntityCheckpointWriteWitness=Objects.requireNonNull(observer);
+    }
+    private boolean canQueueStockEntityCheckpoint(){
+        synchronized(playerSessions){
+            return rescue==null&&(firstLevel==null||firstLevel.ready)&&!lock.isShared()&&!editableContinuity
+                    &&ticketedBootstrap&&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
+                    &&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null&&bootConstruction==null
+                    &&!bootConstructionFailed&&level.initialized()&&stockClockSave!=null&&stockClockSave.inFlight==null
+                    &&stagedStockRegions.isEmpty()&&awaitingStockRegionResults.isEmpty()&&uncertainSave==null
+                    &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()
+                    &&playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty()
+                    &&failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty();
+        }
+    }
+    /** The existing exclusive item owner lends one immutable periodic
+     * sidecar snapshot. The physical writer, lease and exact source CAS are
+     * unchanged; no guest/player/managed or recorded owner is admitted. */
+    public synchronized Optional<StockEntityCheckpoint> beginStockEntityCheckpoint(String dimension,ItemEntityAnvil store,
+            calcite.runtime.LiveItemEntities.EntityCheckpointImages images,int timestamp,
+            java.util.concurrent.ExecutorService lane)throws IOException {
+        active();requireKnownSave();
+        if(lane==null||stockEntityCheckpoint!=null||!canQueueStockEntityCheckpoint()
+                ||!(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
+                ||stockEntityStores.get(dimension)!=store||!images.claim(store))return Optional.empty();
+        var old=images.before();var next=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        images.after().forEach((at,rows)->next.put(at,List.copyOf(rows)));
+        var immutable=Map.copyOf(next);
+        if(!store.existingCheckpoint(old,immutable))return Optional.empty();
+        var receipt=new StockEntityCheckpoint(dimension,store,old,immutable,timestamp,stockEntityCheckpointWriteWitness);
+        stockEntityCheckpoint=receipt;
+        try{lane.execute(receipt.task);return Optional.of(receipt);}
+        catch(java.util.concurrent.RejectedExecutionException refused){
+            stockEntityCheckpoint=null;throw new IOException("stock entity checkpoint lane refused",refused);
+        }
+    }
+    public final class StockEntityCheckpoint {
+        private final Thread owner=Thread.currentThread();
+        private final String dimension;
+        private final ItemEntityAnvil store;
+        private final java.util.concurrent.FutureTask<Map<ChunkPos,ItemEntityAnvil.Snapshot>> task;
+        private boolean collected,successful,accepted;
+        private StockEntityCheckpoint(String dimension,ItemEntityAnvil store,Map<ChunkPos,ItemEntityAnvil.Snapshot> before,
+                Map<ChunkPos,List<CompoundTag>> after,int timestamp,Runnable witness){
+            this.dimension=dimension;this.store=store;
+            task=new java.util.concurrent.FutureTask<>(()->{
+                synchronized(SavedWorldStart.this){requireReceipt();requireKnownSave();}
+                boolean[] writing={false};
+                try{
+                    var result=store.writeExistingCheckpoint(before,after,timestamp,()->{writing[0]=true;if(witness!=null)witness.run();});
+                    synchronized(SavedWorldStart.this){requireReceipt();requireKnownSave();}
+                    return result;
+                }catch(IOException|RuntimeException failure){
+                    if(writing[0])throw fenceStockEntityWrite(failure);
+                    throw failure;
+                }catch(Error fatal){
+                    if(writing[0])fenceStockEntityWrite(fatal);
+                    throw fatal;
+                }
+            });
+        }
+        private void requireReceipt()throws IOException{
+            active();
+            if(stockEntityCheckpoint!=this||stockEntityStores.get(dimension)!=store||rescue!=null)
+                throw new IOException("stock entity checkpoint lease changed");
+        }
+        public boolean done(){return task.isDone();}
+        /** The tick owner alone may collect, never abandoning a handed
+         * sidecar on interruption or exposing a prospective live baseline. */
+        public Map<ChunkPos,ItemEntityAnvil.Snapshot> await()throws IOException{
+            if(Thread.currentThread()!=owner||Thread.holdsLock(SavedWorldStart.this))
+                throw new IOException("foreign stock entity checkpoint collector");
+            synchronized(SavedWorldStart.this){
+                requireReceipt();if(collected)throw new IOException("stock entity checkpoint already collected");
+            }
+            boolean interrupted=false;
+            try{
+                for(;;)try{var result=task.get();successful=true;return result;}
+                catch(InterruptedException waiting){interrupted=true;}
+                catch(java.util.concurrent.ExecutionException failure){
+                    var cause=failure.getCause();
+                    if(cause instanceof IOException e)throw e;
+                    if(cause instanceof RuntimeException e)throw e;
+                    if(cause instanceof Error e)throw e;
+                    throw new IOException("stock entity checkpoint worker failed",cause);
+                }
+            }finally{
+                collected=true;
+                if(interrupted)Thread.currentThread().interrupt();
+            }
+        }
+        /** A worker result alone cannot release the physical lease or make
+         * its dependent metadata checkpoint publishable. Only the exact
+         * tick-owner collector can retire this token after live acceptance. */
+        public void finish(boolean ownsAllRows)throws IOException{
+            if(Thread.currentThread()!=owner)throw new IOException("foreign stock entity checkpoint owner");
+            synchronized(SavedWorldStart.this){
+                requireReceipt();
+                if(!collected||!task.isDone()||ownsAllRows&&!successful)
+                    throw new IOException("stock entity checkpoint result not definitive");
+                accepted=ownsAllRows;stockEntityCheckpoint=null;
+            }
+        }
+    }
+
     /** Fence the lease after an entity publication has begun and failed. */
     public synchronized SaveWriteUncertain fenceStockEntityWrite(Throwable failure) {
         var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.ENTITIES,failure);
@@ -4246,7 +4357,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     plan.seal(ignored->{
                         if(rescue!=null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0]);
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint);
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -4265,17 +4376,19 @@ public final class SavedWorldStart implements AutoCloseable {
             private final String difficulty;
             private final boolean journaled;
             private final RescueJournalRotation.MetadataBase base;
+            private final StockEntityCheckpoint entities;
             private boolean retired;
             private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
-                    RescueJournalRotation.MetadataBase base){
+                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities){
                 this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
-                this.difficulty=difficulty;this.journaled=journaled;this.base=base;
+                this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;
             }
 
             public void publish()throws IOException{
                 synchronized(SavedWorldStart.this){
                     if(retired||inFlight!=this)throw new IOException("stock clock checkpoint is stale or used");
+                    if(entities!=null&&!entities.accepted)throw new IOException("stock clock checkpoint awaits accepted entity image");
                     var publication=new SavePublication();
                     try(plan){
                         active();requireKnownSave();
@@ -6700,6 +6813,7 @@ public final class SavedWorldStart implements AutoCloseable {
     @Override public synchronized void close()throws IOException {
         if(managedRuntime!=null||managedPlayerSource!=null)throw new IOException("private managed runtime and local pose must drain and close before saved world lease");
         if(bootConstruction!=null)throw new IOException("stock startup construction must retire before closing saved world lease");
+        if(stockEntityCheckpoint!=null)throw new IOException("stock entity checkpoint must drain before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();
