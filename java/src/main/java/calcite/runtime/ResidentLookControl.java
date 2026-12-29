@@ -22,7 +22,7 @@ final class ResidentLookControl {
             if(Math.abs(dx)>1e-5f||Math.abs(dz)>1e-5f)
                 head+=clampTurn(ResidentRotation.direction(dz,dx)-90-head,speed);
             if(Math.abs(dy)>1e-5f||horizontal>1e-5f)
-                pitch=clampTurn(-ResidentRotation.direction(dy,horizontal),40);
+                pitch+=clampTurn(-ResidentRotation.direction(dy,horizontal),40);
         }else{
             head+=clampTurn(body-head,10);
         }

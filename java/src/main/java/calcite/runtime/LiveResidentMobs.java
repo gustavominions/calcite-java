@@ -1695,8 +1695,8 @@ final class LiveResidentMobs {
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
                 ||ambientSounds==null||m.ground||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air!=300
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
-                ||!m.path.isEmpty()||m.target!=null||m.mate!=null||m.nativeBodyRandom||m.yaw!=0||m.pitch!=0
-                ||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column()))return false;
+                ||!m.path.isEmpty()||m.target!=null||m.mate!=null||m.nativeBodyRandom||m.yaw!=0||!Float.isFinite(m.pitch)
+                ||m.look==null||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column()))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
         var turn=world.nativeFloatGoalTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,m.noGravity,
                 m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted),
@@ -1706,6 +1706,14 @@ final class LiveResidentMobs {
         // chunk admission. Publish body stream once, in body tick order.
         if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
         m.noAction++;var water=turn.water();m.shallowWaterDistance=water.movedDistance();
+        // Native goal writes its target using the pre-move eye position.
+        // The look control follows the goals, even on a partial pass or
+        // its last cooldown tick. Only commit controls after the whole
+        // held physical candidate has been accepted.
+        var look=turn.goal().next().look();
+        if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+        m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);
+        m.look.body(m.pos,water.move().position(),m.yaw);
         relocate(m,water.move().position());m.velocity=water.velocity();m.ground=false;m.fallDistance=0;
         // Ordinary relocation retires a private body stream. This exact
         // accepted self-travel alone legitimately carries its successor.

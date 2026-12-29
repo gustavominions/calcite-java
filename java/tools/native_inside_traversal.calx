@@ -1,0 +1,73 @@
+/// Detached CPU oracle for the actual native intersected/swept_boxes
+/// geometry used by direct stock movement. No World or CollisionBlocks.
+module test.native_inside_traversal
+
+import random.legacy.{LegacyRandom}
+import std.io.{write, flush}
+import world.collision.{Aabb}
+import world.inside.{intersected, swept_boxes}
+
+fn word(out: mut List<u8>, v: i32) {
+    for i in 0..4u32 { out.push(u8.wrap(u32.wrap(v) >> (i * 8))) }
+}
+
+fn scene(from: (f64, f64, f64), step: (f64, f64, f64), w: f32, h: f32) {
+    let to = (from.0 + step.0, from.1 + step.1, from.2 + step.2)
+    let half = f64(w / 2.0f32)
+    let target = Aabb { min_x: to.0 - half, min_y: to.1, min_z: to.2 - half,
+        max_x: to.0 + half, max_y: to.1 + f64(h), max_z: to.2 + half }
+    let walked = intersected(from, to, target)
+    let boxes = swept_boxes(from, to, target)
+    var bytes = List<u8>()
+    word(mut bytes, i32.wrap(walked.met.len()))
+    word(mut bytes, i32.wrap(walked.ends.len()))
+    word(mut bytes, i32.wrap(boxes.len()))
+    for m in walked.met {
+        for v in [m.x, m.y, m.z, m.step, i32.wrap(m.group)] { word(mut bytes, v) }
+    }
+    for e in walked.ends {
+        for v in [e.0, e.1, e.2] { word(mut bytes, v) }
+    }
+    for b in boxes {
+        let (x0, y0, z0, x1, y1, z1) = b.span()
+        for v in [x0, y0, z0, x1, y1, z1] { word(mut bytes, v) }
+    }
+    write(bytes)
+}
+
+fn some_way(r: mut LegacyRandom) -> f64 { return r.next_double() * 3.0 - 1.5 }
+
+pub fn main() {
+    var random = LegacyRandom.new(3242i64)
+    // CAL-3242 inside_in_order's original trajectories. Direct motion is
+    // the native asked:none case; retain the original random ask draw so
+    // the following case always uses the same random state.
+    for _ in 0..20000 {
+        let from = (some_way(mut random), -50.0 + some_way(mut random), some_way(mut random))
+        let down = random.next_int_below(2) == 0
+        let step = (if down { 0.0 } else { some_way(mut random) }, some_way(mut random), if down { 0.0 } else { some_way(mut random) })
+        _ = random.next_int_below(4)
+        let w = [0.25f32, 0.98f32, 2.04f32][usize.wrap(random.next_int_below(3))]
+        scene(from, step, w, w)
+    }
+    // Authored equal-axis ties, sign flips and exact face endpoints.
+    for x in [-1.0, 1.0] {
+        for y in [-1.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                scene((0.5, -50.5, 0.5), (x * 1.25, y * 1.25, z * 1.25), 0.98f32, 2.04f32)
+                scene((16.0, -48.0, -16.0), (x * 2.0, y * 2.0, z * 2.0), 1.0f32, 1.0f32)
+            }
+        }
+    }
+    for way in [(0.0,0.0,0.0), (-0.0,0.0,-0.0), (1.0e-6,0.0,0.0),
+        (1.0e-5,0.0,0.0), (1.00001e-5,0.0,0.0), (0.0,16.0,0.0),
+        (16.0,0.0,-16.0), (-16.0,-16.0,16.0)] {
+        scene((-0.5,-51.0,0.5),way,0.25f32,0.98f32)
+    }
+    for from in [(-29999984.0,-50.0,29999983.0),(29999983.0,-50.0,-29999984.0),
+        (-16.0,-2032.0,-16.0),(16.0,2016.0,16.0)] {
+        scene(from,(1.25,-0.75,-1.25),2.04f32,1.0f32)
+        scene(from,(-1.25,0.75,1.25),0.98f32,4.75f32)
+    }
+    flush()
+}

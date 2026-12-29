@@ -30,6 +30,7 @@ public final class ServerRegistryEntries {
         var bindings = new SavedDimensions.Bindings(id -> blockTags.entries(key(id)).isPresent()
                 || stock.containsTag("minecraft:block", id)
                 && packs.includesStock(namespace(id), "tags/block/" + path(id) + ".json"), blockNames, deferred);
+        boolean appearanceInputsChecked=false;
         for (String registry : PinnedVanillaRegistrySnapshot.REGISTRY_ORDER) {
             if (registry.equals("minecraft:dimension_type")) continue;
             String group = registry.substring("minecraft:".length());
@@ -43,6 +44,10 @@ public final class ServerRegistryEntries {
             if (resources.isEmpty()) continue;
             if (!OrdinaryRegistryCodec.supports(group))
                 throw new IOException("unsupported synchronized registry in world packs: " + registry);
+            if(SavedStockAppearance.supports(group)){
+                if(!appearanceInputsChecked){SavedStockAppearance.verifyStockInputs(base,packs);appearanceInputsChecked=true;}
+                SavedStockAppearance.verifyReplacements(group,resources,base);
+            }
             // The live item component owner still uses pinned trim ordinals. Only replacements
             // of those existing stock identities are admitted; no new holder or ID remapping.
             StockItemOrnaments.Registry ornament=switch(group){

@@ -49,7 +49,7 @@ final class OrdinaryRegistryCodec {
 
     static boolean supports(String registry){
         return SCHEMAS.containsKey(registry)||registry.equals("enchantment")||SavedDimensions.supports(registry)
-                ||SavedWorldRegistries.supports(registry)||registry.equals("dialog");
+                ||SavedWorldRegistries.supports(registry)||SavedStockAppearance.supports(registry)||registry.equals("dialog");
     }
 
     private static Field required(String name,Value value){return new Field(name,value,true,null);}
@@ -68,6 +68,7 @@ final class OrdinaryRegistryCodec {
         if(!(decoded instanceof Map<?,?> fields))return rejected("Not a JSON object: "+show(decoded));
         if(SavedDimensions.supports(registry))return SavedDimensions.read(registry,fields,bindings);
         if(SavedWorldRegistries.supports(registry))return SavedWorldRegistries.read(registry,fields,bindings);
+        if(SavedStockAppearance.supports(registry))return SavedStockAppearance.read(registry,fields,bindings);
         if(registry.equals("dialog"))return SavedNotices.read(fields,bindings);
         if(registry.equals("enchantment")){
             try{return SavedEnchantmentCodec.read(fields,stock);}

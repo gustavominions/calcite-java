@@ -8,7 +8,14 @@ import calcite.world.WorldgenRandom;
  * saved body owns the immutable source stream and accepts a whole turn only
  * after the physical fluid/current/collision cut has succeeded. */
 final class StockFloatGoal {
-    record State(WorldgenRandom.Legacy.State random,boolean running,int ambientTime){}
+    // The native look timer is allowed to become negative on a partial
+    // tick. Presence, not its timer sign, records a still-running goal.
+    record Look(double relX,double relZ,int time){
+        Look tick(){return new Look(relX,relZ,time-1);}
+    }
+    record State(WorldgenRandom.Legacy.State random,boolean running,int ambientTime,Look look){
+        State(WorldgenRandom.Legacy.State random,boolean running,int ambientTime){this(random,running,ambientTime,null);}
+    }
     record Turn(State next,boolean jump,ResidentIdleAmbient.Sound ambient){}
     static Turn step(State before,int entity,int tick,int noAction,double waterDepth,
                      ResidentIdleAmbient.Kind ambient,Vec3 at,boolean silent){
@@ -24,20 +31,30 @@ final class StockFloatGoal {
             if(!silent)sound=new ResidentIdleAmbient.Sound(ambient,at,pitch);
         }
         boolean running=before.running();
+        Look look=before.look();
         if(tick==1||((tick+entity)&1)==0){
-            // Full stop/start pass. Float owns only FLAG_JUMP; the
-            // other controls are free. Panic/breed/tempt/follow have no
-            // candidate in this exact unhurt, adult, player-free scope.
+            // Full stop/start pass. Floats own only FLAG_JUMP, while
+            // LookAround owns FLAG_MOVE|FLAG_LOOK. Higher-priority
+            // panic/breed/tempt/follow have no candidate in this exact
+            // unhurt, adult scope without players or competing kin.
             running=waterDepth>.4;
+            if(look!=null&&look.time()<0)look=null;
             // Stroll may request actual random terrain; absent path is
             // not proof of a failed search. Refuse that entire turn.
             if(noAction<100&&random.nextInt(60)==0)return null;
+            // Stroll and LookAtPlayer precede LookAround, so they
+            // still have the right to replace it and must draw canUse.
             random.nextFloat(); // LookAtPlayer canUse, even with no players
-            if(random.nextFloat()<.02F)return null; // RandomLookAround start
+            if(look==null&&random.nextFloat()<.02F){
+                double turn=6.283185307179586*random.nextDouble();
+                look=new Look(StrictMath.cos(turn),StrictMath.sin(turn),20+random.nextInt(20));
+            }
         }
         // Float requiresUpdateEveryTick: a partial tick keeps the running
         // goal even when the current fluid is shallower than the start gate.
         boolean jump=running&&random.nextFloat()<.8F;
-        return new Turn(new State(random.snapshot(),running,clock),jump,sound);
+        // RandomLookAround requiresUpdateEveryTick, like Float.
+        if(look!=null)look=look.tick();
+        return new Turn(new State(random.snapshot(),running,clock,look),jump,sound);
     }
 }

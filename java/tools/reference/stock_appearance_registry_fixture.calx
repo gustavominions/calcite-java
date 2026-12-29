@@ -1,0 +1,64 @@
+/// Native full variant codecs for every fixed stock appearance: only the texture identifiers
+/// are rewritten with authored fixture names; original model and selector facts are retained.
+module stock_appearance_registry_fixture
+
+import json.tree.{Json,Member,parse_object,write_object}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries}
+import registry.codec.{Codecs,Refs}
+import registry.network.{network_codec}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+fn wolf(name: String, family: String) -> Json {
+    return Json.Object([
+        Member { key:"wild", value:Json.Str("fixture:{name}/{family}/wild") },
+        Member { key:"tame", value:Json.Str("fixture:{name}/{family}/tame") },
+        Member { key:"angry", value:Json.Str("fixture:{name}/{family}/angry") },
+    ])
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let resources=vanilla_only(jar.copy())
+    let registries=load_registries(resources,some(lang),mut logs)!
+    var codecs=Codecs.new()
+    var count=0
+    for group in ["chicken_variant","cow_variant","frog_variant","pig_variant","wolf_variant","zombie_nautilus_variant"] {
+        let codec=network_codec(mut codecs,group)!
+        let prefix="data/minecraft/{group}/"
+        var files=List<String>()
+        for i in 0..jar.len(){let n=jar.name(i);if n.starts_with(prefix) and n.ends_with(".json") {files.push(n.copy())}}
+        files.sort()
+        for name in files {
+            let id=name[prefix.len()..name.len()-5]
+            let supplied=parse_object(String.from_utf8(jar.read_named(name)!)!)!
+            var authored=List<Member>()
+            for member in supplied {
+                let value=match member.key {
+                    "asset_id" => Json.Str("fixture:{group}/{id}/adult"),
+                    "baby_asset_id" => Json.Str("fixture:{group}/{id}/baby"),
+                    "assets" => wolf(id,"adult"),
+                    "baby_assets" => wolf(id,"baby"),
+                    _ => member.value.copy(),
+                }
+                authored.push(Member { key:member.key.copy(), value:value })
+            }
+            var refs=Refs.new()
+            let read=codecs.read(codec,Json.Object(authored.copy()),registries,mut refs)
+            if let why=read.error {panic("{group}/{id}: {why}")}
+            var raw=List<u8>()
+            write_object(mut raw,authored)
+            var writer=Writer.new()
+            writer.nbt(read.value!)
+            if let why=writer.problem(){panic(why)}
+            println("{group}\tminecraft:{id}\t{hex(raw)}\t{hex(writer.into_bytes())}")
+            count+=1
+        }
+    }
+    assert(count==23,"all six stock appearance families")
+}

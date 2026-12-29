@@ -17,7 +17,7 @@ public final class StockFloatGoalOwnerTest {
     private static final ChunkPos C=new ChunkPos(0,0);
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
-    private static final Map<String,String[]> NATIVE=new HashMap<>();
+    private static final Map<String,String[]> NATIVE=new HashMap<>(),NATIVE_LOOK=new HashMap<>();
     private static final class Immediate extends AbstractExecutorService{
         public void execute(Runnable r){r.run();}
         public void shutdown(){}
@@ -31,8 +31,8 @@ public final class StockFloatGoalOwnerTest {
     private static CompoundTag row(String species,int scenario,boolean noGravity,String negative){
         var f=new LinkedHashMap<String,Tag>();f.put("id",new StringTag("minecraft:"+species));
         f.put("UUID",LiveItemEntities.uuidTag(ID));
-        double y=switch(scenario){case 0->64.4;case 1->64.3;case 2->64.55;default->64.41;};
-        double vy=switch(scenario){case 0->.06;case 1->0;case 2->-.025;default->.04;};
+        double y=switch(scenario){case 0->64.4;case 1->64.3;case 2->64.55;case 4->64.7;case 5->64.48;default->64.41;};
+        double vy=switch(scenario){case 0->.06;case 1->0;case 2->-.025;case 4,5->0;default->.04;};
         f.put("Pos",vec(new Vec3(8.5,negative.equals("eyes")?64:y,8.5)));
         f.put("Motion",vec(new Vec3(negative.equals("horizontal")?.1:0,vy,0)));
         f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
@@ -102,6 +102,57 @@ public final class StockFloatGoalOwnerTest {
         }
         return partialWetJumps;
     }
+    private static float bodyRotation(LiveItemEntities owner)throws Exception{
+        var m=LiveItemEntities.class.getDeclaredField("mobs");m.setAccessible(true);
+        var rows=LiveResidentMobs.class.getDeclaredField("mobs");rows.setAccessible(true);
+        var mob=((Map<?,?>)rows.get(m.get(owner))).get(ID);
+        var look=mob.getClass().getDeclaredField("look");look.setAccessible(true);
+        var body=ResidentLookControl.class.getDeclaredField("body");body.setAccessible(true);
+        return body.getFloat(look.get(mob));
+    }
+    private static int[] lookRoute(Path path,TicketedStockLevel level,List<ChunkPos> all,int at)throws Exception{
+        long base=at==1?372:312;String species=at==0?"cow":at==1?"pig":"mooshroom";
+        var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(C,List.of(row(species,at==2?5:4,true,"")),0,()->{});
+        int starts=0,stops=0,negativePartial=0,combined=0,turns=0;
+        for(int segment=0;segment<2;segment++){
+            var o=open(level,new ItemEntityAnvil(path),all,base);var before=o.loadedColumns();boolean wasLooking=false;
+            int n=segment==1?2:at==2?4:46;
+            for(int tick=1;tick<=n;tick++){
+                var key=at+":"+segment+":"+tick;var r=NATIVE_LOOK.get(key);String why=species+"/look/"+key;
+                level.clearResidentReadSlots();o.tick(List.of(C),++turns,2);
+                var view=o.mobViews().getFirst();eq(view.uuid(),ID,why+" held body");
+                eq(Float.floatToRawIntBits(view.headYaw()),Integer.parseUnsignedInt(r[11]),why+" native head turn");
+                eq(Float.floatToRawIntBits(bodyRotation(o)),Integer.parseUnsignedInt(r[12]),why+" native body turn");
+                eq(Float.floatToRawIntBits(view.pitch()),Integer.parseUnsignedInt(r[13]),why+" native look pitch");
+                eq(Double.doubleToRawLongBits(view.position().y()),Long.parseUnsignedLong(r[14]),why+" native Y");
+                eq(Double.doubleToRawLongBits(view.velocity().y()),Long.parseUnsignedLong(r[15]),why+" native delta Y");
+                eq(view.position().x(),8.5,why+" no X travel");eq(view.position().z(),8.5,why+" no Z travel");
+                eq(view.velocity().x(),0.,why+" no X delta");eq(view.velocity().z(),0.,why+" no Z delta");
+                eq(view.health(),10F,why+" no damage");eq(view.ground(),false,why+" no collision");
+                var state=state(o);if(state==null)throw new AssertionError(why+" no native active selector receipt");
+                eq(state.random().seed(),Long.parseLong(r[16]),why+" body random stream");
+                eq(state.running(),Boolean.parseBoolean(r[5]),why+" Float running");
+                boolean looking=Boolean.parseBoolean(r[7]);eq(state.look()!=null,looking,why+" actual look flag");
+                if(looking){
+                    eq(state.look().time(),Integer.parseInt(r[8]),why+" look countdown");
+                    eq(Double.doubleToRawLongBits(state.look().relX()),Long.parseUnsignedLong(r[9]),why+" native look offset X");
+                    eq(Double.doubleToRawLongBits(state.look().relZ()),Long.parseUnsignedLong(r[10]),why+" native look offset Z");
+                    if(!Boolean.parseBoolean(r[4])&&state.look().time()<0)negativePartial++;
+                    if(state.running()&&Boolean.parseBoolean(r[6]))combined++;
+                    if(!wasLooking)starts++;
+                }else if(wasLooking)stops++;
+                wasLooking=looking;
+                eq(level.residentReadSlots(),List.of(C.pack()),why+" actual held FULL only");eq(o.loadedColumns(),before,why+" no admission");
+                o.flush(turns,()->{});var saved=new ItemEntityAnvil(path).read(C).entities().getFirst().children();
+                eq(saved.get("Pos"),vec(view.position()),why+" physical pose");eq(saved.get("Motion"),vec(view.velocity()),why+" physical delta");
+                eq(saved.get("Rotation"),new ResidentRotation(view.yaw(),view.pitch()).save(),why+" physical rotation");
+                eq(saved.containsKey("lookGoal"),false,why+" transient look not serialized");
+                eq(saved.get("Air"),new ShortTag((short)300),why+" dry eyes");
+            }
+            o.unload(C);
+        }
+        return new int[]{starts,stops,negativePartial,combined,turns};
+    }
     private static void refused(Path path,TicketedStockLevel level,List<ChunkPos> all,String kind)throws Exception{
         var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(C,List.of(row(kind.equals("sheep")?"sheep":kind.equals("eyes")?"pig":"cow",1,true,kind)),0,()->{});
         var o=open(level,disk,all,kind.equals("stroll")?13:155);
@@ -114,11 +165,13 @@ public final class StockFloatGoalOwnerTest {
     public static void main(String[] args)throws Exception{
         try(var in=Objects.requireNonNull(StockFloatGoalOwnerTest.class.getResourceAsStream("stock-float-goal-source.tsv"))){
             for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
-                var row=line.split(":");if(row[0].equals("refused")){eq(line,"refused:13:true","native real stroll start");continue;}
+                var row=line.split(":");
+                if(row[0].equals("look")){NATIVE_LOOK.put(String.join(":",Arrays.copyOfRange(row,1,4)),row);continue;}
+                if(row[0].equals("refused")){eq(line,"refused:13:true","native real stroll start");continue;}
                 NATIVE.put(String.join(":",Arrays.copyOf(row,4)),row);
             }
         }
-        eq(NATIVE.size(),48,"native rows");Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
+        eq(NATIVE.size(),48,"native original rows");eq(NATIVE_LOOK.size(),102,"native positive look rows");Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("stock-float-goal"),root=tmp.resolve("world");
         try{
             var p=new OrderedProperties();p.set("level-seed","155");p.set("level-type","minecraft:flat");p.set("generate-structures","false");
@@ -148,8 +201,17 @@ public final class StockFloatGoalOwnerTest {
                     for(String species:List.of("cow","pig","mooshroom"))for(int scenario=0;scenario<4;scenario++)for(boolean gravity:new boolean[]{false,true}){
                         partial+=route(tmp.resolve("body-"+routes),level,all,species,scenario,gravity);routes++;}
                     eq(partial,6,"actual positive shallow partial-tick jumps");
+                    var looks=new int[5];
+                    for(int at=0;at<3;at++){
+                        var result=lookRoute(tmp.resolve("look-"+at),level,all,at);
+                        for(int i=0;i<looks.length;i++)looks[i]+=result[i];
+                    }
+                    eq(looks[0],5,"actual look starts, including cold resets");eq(looks[1],2,"actual look stops");
+                    eq(looks[2],2,"negative-time partial passes keep looking");eq(looks[3],2,"Float and LookAround run simultaneously");
+                    eq(looks[4],102,"actual native look turns");
                     for(String kind:List.of("stroll","eyes","sheep","noai","horizontal"))refused(tmp.resolve("negative-"+kind),level,all,kind);
                     for(var before:physical.entrySet())eq(Arrays.equals(before.getValue(),raw(folder,before.getKey())),true,"unchanged physical terrain");
+                    System.out.println("3 actual physical RandomLookAround routes / "+looks[4]+" native exact head/body/timer/RNG turns, "+looks[0]+" starts, "+looks[1]+" stops, "+looks[2]+" negative-time partial ticks, "+looks[3]+" simultaneous float jumps, 3 cold resets");
                     System.out.println(routes+" actual routes / "+routes*6+" native exact body/goal/RNG turns, "+partial+" positive shallow partial jumps, "+routes+" physical cold resets, five refusals");
                 }
             }
