@@ -22,6 +22,11 @@ public final class StockFunctionCommands {
     @FunctionalInterface public interface Arguments {
         Optional<CompoundTag> read(String target, String path) throws IOException;
     }
+    /** Native argument-accessor failure before any macro invocation. */
+    static final class ArgumentFailure extends RuntimeException {
+        final List<byte[]> packets;
+        ArgumentFailure(List<byte[]> packets){super(null,null,false,false);this.packets=List.copyOf(packets);}
+    }
     /** A full ID and exact source digest identify the running function independently of
      * catalog position or a later catalog with the same number of entries. */
     public record FunctionSite(String id,String sourceSha256,int commandIndex){}
@@ -141,9 +146,15 @@ public final class StockFunctionCommands {
             var in=new StockCommandInput(tail);
             in.take();
             if(in.remaining()<2)return Optional.empty();
-            String kind=in.take(), id=in.take(), path=in.more()?in.take():null;
+            String kind=in.take(), id;
+            if(kind.equals("block")){
+                if(in.remaining()<3||!StockCommandInput.valid(command,permission))return Optional.empty();
+                id=String.join(" ",in.take(),in.take(),in.take());
+            }else id=in.take();
+            String path=in.more()?in.take():null;
             if(in.more())return Optional.empty();
-            arguments=resolver.read(kind+" "+id,path);
+            try{arguments=resolver.read(kind+" "+id,path);}
+            catch(ArgumentFailure failed){return Optional.of(failed.packets);}
             if(arguments.isEmpty())return reply(feedback,true,"commands.function.error.argument_not_compound");
         } else if (!tail.isEmpty()) {
             var parsed = CommandSnbtPrefix.read(tail, 0);

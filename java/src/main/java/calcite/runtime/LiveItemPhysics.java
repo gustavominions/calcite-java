@@ -3093,11 +3093,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return level.acceptResidentReads(plan)?java.util.Optional.of(!ray.missed()):java.util.Optional.empty();
     }
+    @Override public boolean smallFireballTooHigh(Vec3 feet){
+        // Native Fireball.too_high uses floor(feet.y)>inclusiveTop+30.
+        // The Java physical dimension's maxY is exclusive.
+        return feet.y()>=(double)maxY+30.0;
+    }
+    @Override public calcite.game.BlockRaycast.Hit traceSmallFireball(Vec3 from,Vec3 to){
+        // Native's block ray sees air above a held dimension's top.
+        // Do not reinterpret unknown horizontal owners, lower void, or the
+        // unrelated projectile callbacks as positive air.
+        return traceProjectile(from,to,from.y()>=maxY||to.y()>=maxY);
+    }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
+        return traceProjectile(from,to,false);
+    }
+    private calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to,boolean highAir){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
             public java.util.List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){
                 var state=level.block(pos);
-                return state.isPresent()?shapes.byState(state.getAsInt()).boxes():java.util.List.of(new Aabb(0,0,0,1,1,1));
+                if(state.isPresent())return shapes.byState(state.getAsInt()).boxes();
+                if(highAir&&pos.y()>=maxY&&level.fullResident(new ChunkPos(pos.x()>>4,pos.z()>>4))
+                        &&level.loadedColumn(pos.x()>>4,pos.z()>>4))return java.util.List.of();
+                return java.util.List.of(new Aabb(0,0,0,1,1,1));
             }
         },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
     }

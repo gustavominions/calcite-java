@@ -1,0 +1,250 @@
+module test.stock_small_fireball_height_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.fireball.{Fireball,SMALL_FIREBALL}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding}
+import world.loot.{LootParams}
+import world.mob.{MobLight}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+import random.taped.{TapedRandom}
+import server.log.{Entry}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub idle:bool}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{_=self;_=x+y+z;return some(0u32)}
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return chunk_z==0 and (chunk_x==0 or (self.idle and chunk_x==1))}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticks_entities(chunk_x,chunk_z)}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+
+import world.uuids.{uuid_tag}
+
+fn row(top:i32,id:i32)->JavaHashMap<String,Tag>{
+    // top is the inclusive native max_y, first discarded block = top+31.
+    let threshold=f64(top+31)
+    let y=match id{
+        1=>f64.from_bits(threshold.to_bits()-1u64),
+        2=>threshold,3=>threshold+1.5,4|5=>threshold-0.05,
+        6=>threshold+0.25,7=>f64(top)+0.9,8=>threshold+0.1,
+        _=>panic("case"),
+    }
+    let motion=match id{2=>-0.5,4|7=>0.2,5=>-0.2,_=>0.0,}
+    let x=if id==8{18.5}else{1.5+1.5*f64(id-1)}
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(8.5)]))
+    m.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(motion),Tag.Double(0.0)]))
+    m.insert(String("Rotation"),Tag.List([Tag.Float(0.0f32),Tag.Float(0.0f32)]))
+    m.insert(String("UUID"),uuid_tag((1521i64,i64(id))))
+    m.insert(String("HasBeenShot"),Tag.Byte(if id==6{0i8}else{1i8}))
+    if id==6{m.insert(String("Owner"),uuid_tag((1i64,1521i64)))}
+    m.insert(String("LeftOwner"),Tag.Byte(1i8))
+    m.insert(String("Fire"),Tag.Short(20i16));m.insert(String("Air"),Tag.Short(300i16))
+    m.insert(String("fall_distance"),Tag.Double(0.0));m.insert(String("OnGround"),Tag.Byte(0i8))
+    m.insert(String("Invulnerable"),Tag.Byte(0i8));m.insert(String("PortalCooldown"),Tag.Int(0))
+    m.insert(String("acceleration_power"),Tag.Double(0.1))
+    return m
+}
+fn cold(es:Entities,top:i32)->Entities{
+    var fresh=Entities.new();fresh.max_y=top;fresh.level_random=some(TapedRandom.new(1521))
+    var lines=List<Entry>()
+    for id in 1..=8{
+        if not es.contains(id){continue}
+        let Tag.Compound(saved)=es.saved(id) else panic("saved fireball")
+        fresh.add_fireball(Fireball.loaded(SMALL_FIREBALL,id,i64(id),saved,mut lines) ?? panic("cold load"))
+    }
+    return fresh
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    for top in [319,255]{for reload in [false,true]{
+        var es=Entities.new();es.max_y=top;es.level_random=some(TapedRandom.new(1521))
+        var lines=List<Entry>()
+        for id in 1..=8{es.add_fireball(Fireball.loaded(SMALL_FIREBALL,id,i64(id),row(top,id),mut lines) ?? panic("load"))}
+        for tick in 1..=4{
+            if reload and tick==2{es=cold(es,top)}
+            var sounds=List<EntitySound>()
+            let air=Air{idle:tick>=3}
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){}
+            es.end_tick()
+            let shown=es.take_shown()
+            print("g {top} {reload} {tick} {sounds.len()} {shown.len()}")
+            for id in es.take_gone(){print(" {id}")}
+            println("")
+            for id in 1..=8{
+                if let b=es.body_at(id){
+                    println("r {top} {reload} {tick} {id} {b.x.to_bits()} {b.y.to_bits()} {b.z.to_bits()} {b.vx.to_bits()} {b.vy.to_bits()} {b.vz.to_bits()} {b.y_rot.to_bits()} {b.x_rot.to_bits()}")
+                }
+            }
+        }
+    }}
+}

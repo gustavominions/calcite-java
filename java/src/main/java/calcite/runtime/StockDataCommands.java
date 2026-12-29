@@ -224,7 +224,8 @@ public final class StockDataCommands {
         if(items.isEmpty()||!live.uniqueBlockEntity(pos,data))return new BlockCut(BlockStatus.UNOWNED,pos,id,null,null,null);
         // Native block_data_order: saveAdditional, then saveMetadata; empty
         // resolved Items is a canonical empty list, never a pending loot roll.
-        var fields=new LinkedHashMap<String,Tag>();fields.put("Items",items.orElseThrow());
+        // Native saved_order writes these fields through JavaHashMap.
+        var fields=new java.util.HashMap<String,Tag>();fields.put("Items",items.orElseThrow());
         for(String key:List.of("id","x","y","z"))fields.put(key,data.children().get(key));
         return new BlockCut(BlockStatus.READY,pos,id,hooks.orElseThrow(),data,new CompoundTag(fields));
     }
@@ -274,6 +275,58 @@ public final class StockDataCommands {
                 outcome(false,0,true,"commands.execute.conditional.fail"));
         return Optional.of(success?outcome(true,1,feedback,"commands.execute.conditional.pass"):
                 outcome(false,0,true,"commands.execute.conditional.fail_count",number(count)));
+    }
+    /** A block read feeding the existing durable command-storage edit.
+     * Only the exact already-owned single stock container cut is eligible. */
+    record StorageBlockSource(Id target,String path,String action,int index,String coords,String sourcePath,
+                              boolean stringify,Integer start,Integer end){}
+    static boolean looksLikeBlockStorageSource(String command){
+        if(command==null||!command.startsWith("data modify storage "))return false;
+        try{
+            var in=new StockCommandInput(command);in.take();in.take();in.take();in.take();in.take();
+            if(in.take().equals("insert"))in.take();
+            String provider=in.take();
+            return (provider.equals("from")||provider.equals("string"))&&in.take().equals("block");
+        }catch(IllegalArgumentException invalid){return false;}
+    }
+    static Optional<StorageBlockSource> parseStorageBlockSource(String command,int permission)throws IOException{
+        if(permission<2||permission>4||!looksLikeBlockStorageSource(command)||!StockCommandInput.valid(command,permission))
+            return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();in.take();in.take();
+            Id target=Id.read(in.take());String path=in.take(),action=in.take();
+            if(!List.of("set","merge","append","prepend","insert").contains(action))return Optional.empty();
+            int index=action.equals("insert")?Integer.parseInt(in.take()):0;
+            boolean stringify=in.take().equals("string");in.take(); // block
+            String at=coords(in),from=in.more()?in.take():null;
+            Integer start=stringify&&in.more()?Integer.valueOf(in.take()):null;
+            Integer end=stringify&&in.more()?Integer.valueOf(in.take()):null;
+            if(in.more())return Optional.empty();
+            StockStoragePath.countQuery(path);
+            if(from!=null)StockStoragePath.countQuery(from);
+            return Optional.of(new StorageBlockSource(target,path,action,index,at,from,stringify,start,end));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    Optional<DataOutcome> storageBlockSource(StorageBlockSource q,StockCommandPose pose,
+            PreparedCohortService.TicketedWorld world,boolean feedback)throws IOException{
+        // Native data_sources/data_found resolve every source before opening
+        // the target namespace. Unowned or unloaded rows cannot become values.
+        var source=blockRead(q.coords,pose,world);
+        if(source.status!=BlockStatus.READY)return blockFailure(source);
+        try{
+            List<Tag> values=q.sourcePath==null?List.of(source.view):StockStoragePath.findRequired(source.view,q.sourcePath);
+            if(values.isEmpty())return Optional.of(outcome(false,0,true,"commands.data.merge.failed"));
+            if(q.stringify)values=textSources(values,q.start,q.end);
+            var cut=owner().beginChange(q.target.namespace,q.target.path);
+            var result=StockStoragePath.edit(cut.before(),q.path,q.action,values,q.index);
+            owner().finishChange(cut,(CompoundTag)result.value(),result.count(),false);
+            if(result.count()==0)return Optional.of(outcome(false,0,true,"commands.data.merge.failed"));
+            return Optional.of(outcome(true,result.count(),feedback,"commands.data.storage.modified",text(q.target.toString())));
+        }catch(StockStoragePath.Failure failed){
+            return Optional.of(new DataOutcome(false,0,failureReply(failed).orElseThrow()));
+        }catch(TextSourceFailure failed){
+            return Optional.of(outcome(false,0,true,failed.key,failed.args));
+        }
     }
     record BlockMutation(String target,String source){}
     static Optional<BlockMutation> parseBlockMutation(String command,int permission)throws IOException{
@@ -349,6 +402,39 @@ public final class StockDataCommands {
             default -> null;
         };
     }
+    private static final class TextSourceFailure extends RuntimeException {
+        final String key;
+        final TranslatableText.Argument[] args;
+        TextSourceFailure(String key,TranslatableText.Argument...args){super(key,null,false,false);this.key=key;this.args=args;}
+    }
+    private static List<Tag> textSources(List<Tag> values,Integer start,Integer end){
+        var result=new ArrayList<Tag>(values.size());
+        for(Tag tag:values){
+            if(tag instanceof CompoundTag||tag instanceof ListTag||tag instanceof ByteArrayTag||
+                    tag instanceof IntArrayTag||tag instanceof LongArrayTag)
+                throw new TextSourceFailure("commands.data.modify.expected_value",shown(tag));
+            String value=tag instanceof StringTag s?s.value():CommandSnbtPrefix.print(tag);
+            if(start!=null){
+                int length=value.length(); // native UTF-16 code units
+                int low=start<0?length+start:start;
+                int high=end==null?length:end<0?length+end:end;
+                if(low<0||high>length||low>high)
+                    throw new TextSourceFailure("commands.data.modify.invalid_substring",number(low),number(high));
+                value=value.substring(low,high);
+            }
+            result.add(new StringTag(value));
+        }
+        return List.copyOf(result);
+    }
+    private static String tagType(Tag t){
+        return switch(t){
+            case ByteTag ignored->"BYTE";case ShortTag ignored->"SHORT";case IntTag ignored->"INT";
+            case LongTag ignored->"LONG";case FloatTag ignored->"FLOAT";case DoubleTag ignored->"DOUBLE";
+            case ByteArrayTag ignored->"BYTE[]";case StringTag ignored->"STRING";case ListTag ignored->"LIST";
+            case CompoundTag ignored->"COMPOUND";case IntArrayTag ignored->"INT[]";case LongArrayTag ignored->"LONG[]";
+            default->"END";
+        };
+    }
     private static String fixedScale(double scale){
         return String.format(java.util.Locale.ROOT,"%.2f",scale);
     }
@@ -374,10 +460,33 @@ public final class StockDataCommands {
             PreparedCohortService.TicketedWorld world)throws IOException {
         var in=new StockCommandInput(target);
         try {
-            String kind=in.take(), name=in.take();
+            String kind=in.take(), name=kind.equals("block")?coords(in):in.take();
             if(in.more())return Optional.empty();
             Tag data;
             if(kind.equals("storage"))data=read(Id.read(name));
+            else if(kind.equals("block")){
+                if(source==null||world==null)return Optional.empty();
+                var cut=blockRead(name,StockCommandPose.player(source),world);
+                if(cut.status!=BlockStatus.READY){
+                    var refused=blockFailure(cut);
+                    if(refused.isEmpty())return Optional.empty();
+                    throw new StockFunctionCommands.ArgumentFailure(refused.orElseThrow().packets());
+                }
+                Tag selected=cut.view;
+                try{
+                    if(path!=null){
+                        var found=StockStoragePath.singleRequired(selected,path);
+                        if(found.count()!=1)throw new StockFunctionCommands.ArgumentFailure(reply(true,true,
+                                "commands.data.get.multiple").orElseThrow());
+                        selected=found.value();
+                    }
+                    if(!(selected instanceof CompoundTag compound))throw new StockFunctionCommands.ArgumentFailure(
+                            reply(true,true,"commands.function.error.argument_not_compound",text(tagType(selected))).orElseThrow());
+                    return Optional.of(compound);
+                }catch(StockStoragePath.Failure failed){
+                    throw new StockFunctionCommands.ArgumentFailure(failureReply(failed).orElseThrow());
+                }
+            }
             else if(kind.equals("entity")) {
                 var lens=StockStorageLensItemQuery.parse(name);
                 if(lens.isPresent()){
@@ -399,6 +508,15 @@ public final class StockDataCommands {
         } catch(IllegalArgumentException | StockPlayerSelectors.UnsupportedOption | StockBlockLoot.UnsupportedLoot invalid) {
             return Optional.empty();
         }
+    }
+    public Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
+            PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
+            PreparedCohortService.TicketedWorld world)throws IOException {
+        if(source!=null&&world!=null){
+            var query=parseStorageBlockSource(command,permission);
+            if(query.isPresent())return storageBlockSource(query.orElseThrow(),StockCommandPose.player(source),world,feedback).map(DataOutcome::packets);
+        }
+        return execute(command,permission,feedback,source,players);
     }
     public Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players)throws IOException {
@@ -461,26 +579,9 @@ public final class StockDataCommands {
                         Integer start=in.more()?Integer.parseInt(in.take()):null;
                         Integer end=in.more()?Integer.parseInt(in.take()):null;
                         if(in.more())return Optional.empty();
-                        // Native stringifyTagList: convert every selected source
-                        // before editing the target, so a late bad source leaves
-                        // the existing durable command owner unchanged.
-                        var textValues=new ArrayList<Tag>(values.size());
-                        for(Tag tag:values){
-                            if(tag instanceof CompoundTag||tag instanceof ListTag||tag instanceof ByteArrayTag||
-                                    tag instanceof IntArrayTag||tag instanceof LongArrayTag)
-                                return reply(true,true,"commands.data.modify.expected_value",shown(tag));
-                            String value=tag instanceof StringTag s?s.value():CommandSnbtPrefix.print(tag);
-                            if(start!=null){
-                                int length=value.length(); // native UTF-16 code units
-                                int low=start<0?length+start:start;
-                                int high=end==null?length:end<0?length+end:end;
-                                if(low<0||high>length||low>high)
-                                    return reply(true,true,"commands.data.modify.invalid_substring",number(low),number(high));
-                                value=value.substring(low,high);
-                            }
-                            textValues.add(new StringTag(value));
-                        }
-                        values=List.copyOf(textValues);
+                        // Native stringifyTagList: all source values are
+                        // converted before the target namespace is opened.
+                        values=textSources(values,start,end);
                     }else if(in.more())return Optional.empty();
                 } else return Optional.empty();
                 // Native manipulateData resolves source values first; a
@@ -494,6 +595,8 @@ public final class StockDataCommands {
             return reply(feedback,false,"commands.data.storage.modified",text(id.toString()));
         } catch(StockStoragePath.Failure failed) {
             return failureReply(failed);
+        } catch(TextSourceFailure failed) {
+            return reply(true,true,failed.key,failed.args);
         } catch(IllegalArgumentException invalid){return Optional.empty();}
     }
     private static Optional<List<byte[]>> failureReply(StockStoragePath.Failure failed)throws IOException{

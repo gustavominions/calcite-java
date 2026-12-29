@@ -418,6 +418,8 @@ public final class LiveItemEntities {
         // loose-item AMBIENT sound. Return the non-sound honey event even when silent.
         default boolean rocketLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         default boolean nativeSnowballGroundImpact(Vec3 feet,Vec3 wanted,calcite.game.BlockRaycast.Hit hit){return false;}
+        default boolean smallFireballTooHigh(Vec3 feet){return false;}
+        default calcite.game.BlockRaycast.Hit traceSmallFireball(Vec3 from,Vec3 to){return traceProjectile(from,to);}
         default boolean nativeSmallFireballGrounded(Vec3 feet,BlockPos pushing){return false;}
         default void smallFireballLanded(Aabb body,Vec3 feet,Vec3 moved){}
         Fluid fluid(Vec3 position);

@@ -227,13 +227,16 @@ final class LiveBlazeFireballs {
         finishPendingPhysicalLand();
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
+            // CAL-1521: small fireballs discard before the ray, movement,
+            // Projectile.tick, burn or impact. No physical hit is attributed.
+            if(world.smallFireballTooHigh(ball.pos)){finishImpact(ball,from,gameTime,null,false);continue;}
             var before=ball.pos;var old=ball.velocity;
             var unit=unit(old);
             double inertia=ball.inWater?.8F:.95F;
             var velocity=new Vec3((old.x()+unit.x()*ball.power)*inertia,
                     (old.y()+unit.y()*ball.power)*inertia,(old.z()+unit.z()*ball.power)*inertia);
             var end=new Vec3(ball.pos.x()+velocity.x(),ball.pos.y()+velocity.y(),ball.pos.z()+velocity.z());
-            var block=world.traceProjectile(ball.pos,end);
+            var block=world.traceSmallFireball(ball.pos,end);
             boolean solid=block!=null&&!block.missed();
             var ray=new ResidentProjectileRay(ball.pos,solid?block.point():end,++ball.age);
             mobs.trace(ray,ball.leftOwner?null:ball.owner);

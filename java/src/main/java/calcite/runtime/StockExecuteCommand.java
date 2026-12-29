@@ -153,12 +153,13 @@ public final class StockExecuteCommand {
     }
     // One typed terminal and callback path for a real entity source.  A
     // resident never becomes a fabricated Player or reaches the dispatcher.
-    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,BlockGet,BlockMutation,BlockLoot,PlayerLoot,WorldWrite,Condition {}
+    private sealed interface TypedTerminal permits ResidentData,ResidentGet,ResidentAdd,FixedGet,StorageGet,StorageBlockSource,BlockGet,BlockMutation,BlockLoot,PlayerLoot,WorldWrite,Condition {}
     private record ResidentData(String path,Double scale) implements TypedTerminal{}
     private record ResidentGet(String objective) implements TypedTerminal{}
     private record ResidentAdd(String holder,String objective,int amount) implements TypedTerminal{}
     private record FixedGet(String command) implements TypedTerminal{}
     private record StorageGet(String command) implements TypedTerminal{}
+    private record StorageBlockSource(StockDataCommands.StorageBlockSource query) implements TypedTerminal{}
     private record BlockGet(StockDataCommands.BlockGet query) implements TypedTerminal{}
     private record BlockMutation(StockDataCommands.BlockMutation query) implements TypedTerminal{}
     private record BlockLoot(StockLootRecipeCommands.BlockLootPlan query) implements TypedTerminal{}
@@ -185,7 +186,7 @@ public final class StockExecuteCommand {
                 ||plan.nested!=null&&hasResidentOp(plan.nested);
     }
     private static boolean hasBlockData(Plan plan){
-        return plan.command!=null&&(plan.command.startsWith("data get block ")||plan.command.startsWith("data modify block ")||plan.command.startsWith("data remove block "))||
+        return plan.command!=null&&(plan.command.startsWith("data get block ")||plan.command.startsWith("data modify block ")||plan.command.startsWith("data remove block ")||StockDataCommands.looksLikeBlockStorageSource(plan.command))||
                 plan.ops.stream().anyMatch(op->!op.args.isEmpty()&&op.args.getFirst().equals("data_block"))||
                 plan.nested!=null&&hasBlockData(plan.nested);
     }
@@ -199,6 +200,10 @@ public final class StockExecuteCommand {
         String command=plan.command;
         if(StockWorldCommands.positional(command)&&StockCommandInput.valid(command,permission))return new WorldWrite(command);
         if(storage!=null&&StockDataCommands.canGet(command,permission))return new StorageGet(command);
+        if(storage!=null){
+            var fromBlock=StockDataCommands.parseStorageBlockSource(command,permission);
+            if(fromBlock.isPresent())return new StorageBlockSource(fromBlock.orElseThrow());
+        }
         var block=StockDataCommands.parseBlockGet(command,permission);
         if(block.isPresent())return new BlockGet(block.orElseThrow());
         var loot=StockLootRecipeCommands.parseBlockLoot(command,permission);
@@ -236,6 +241,8 @@ public final class StockExecuteCommand {
         for(;;){steps.addAll(end.ops);if(end.nested==null)break;end=end.nested;}
         if(terminal instanceof Condition)steps.removeLast();
         // Validate the complete typed family before evaluating any terminal.
+        if(terminal instanceof StorageBlockSource&&steps.stream().anyMatch(op->op.kind.startsWith("resident_")))
+            throw new IllegalArgumentException("unowned block-storage source actor");
         boolean resident=false;
         for(var op:steps){
             var a=op.args;
@@ -330,6 +337,11 @@ public final class StockExecuteCommand {
             else if(terminal instanceof StorageGet get){
                 var r=storage.getOutcome(get.command,permission,feedback).orElseThrow(IllegalArgumentException::new);
                 out=new Outcome(r.success(),r.result(),r.packets());
+            }else if(terminal instanceof StorageBlockSource copy){
+                if(c.player==null)continue;
+                var result=storage.storageBlockSource(copy.query,c.pose(),world,feedback);
+                if(result.isEmpty())continue;
+                var r=result.orElseThrow();out=new Outcome(r.success(),r.result(),r.packets());
             }else if(terminal instanceof BlockGet get){
                 var result=StockDataCommands.blockGet(get.query,c.pose(),world,feedback);
                 if(result.isEmpty())continue;

@@ -166,12 +166,28 @@ final class StockStructureMobs {
             case "minecraft:villager" -> 145;
             case "minecraft:cat" -> 21;
             case "minecraft:pig" -> 103;
+            case "minecraft:cow" -> 30;
+            case "minecraft:sheep" -> 116;
+            case "minecraft:horse" -> 68;
+            case "minecraft:camel" -> 19;
+            case "minecraft:allay" -> 2;
             case "minecraft:piglin" -> bastion?104:-1;
             case "minecraft:piglin_brute" -> bastion?105:-1;
             case "minecraft:hoglin" -> bastion?66:-1;
             default -> -1;
         };
         boolean piglin=kind==104,brute=kind==105,hoglin=kind==66;
+        boolean cow=kind==30,sheep=kind==116,horse=kind==68,camel=kind==19,allay=kind==2;
+        boolean passive=cow||sheep||horse||camel||allay;
+        // Only the loaded stock template's empty brain/listener/inventory
+        // lane. This is the private generated sidecar owner, not live mob
+        // admission or a generalized NBT loader.
+        if(passive){
+            if(source.containsKey("Brain")&&!(source.get("Brain") instanceof CompoundTag brain
+                    &&brain.children().size()==1&&brain.children().get("memories") instanceof CompoundTag m
+                    &&m.children().isEmpty()))return false;
+            if(source.containsKey("listener")||source.containsKey("Inventory")||source.containsKey("Owner"))return false;
+        }
         if(kind<0||source.containsKey("Passengers")||(!piglin&&!brute&&source.containsKey("equipment"))
                 ||source.containsKey("active_effects")
                 ||source.containsKey("leash")||source.containsKey("CustomName"))return false;
@@ -231,12 +247,34 @@ final class StockStructureMobs {
             if(random.nextFloat()<.2f)hoglinAge=-24000;
             if(hoglinAge<0)setSavedBase(instances,"minecraft:attack_damage",.5,null);
         }
-        String pigVariant=null,pigSound=null;
-        if(kind==103) {
+        String farmVariant=null,farmSound=null;
+        if(kind==103||cow) {
             String biome=region.biome(at);
-            pigVariant=pigVariant(biome);
+            farmVariant=farmClimate(biome);
             random.nextInt(1);
-            pigSound=List.of("big","classic","mini").get(random.nextInt(3));
+            farmSound=cow?List.of("classic","moody").get(random.nextInt(2)):
+                    List.of("big","classic","mini").get(random.nextInt(3));
+        }
+        int sheepColor=0,horseVariant=0;
+        float loadedHealth=switch(kind){case 116->8;case 19->32;case 68->53;case 2->20;default->10;};
+        if(passive){
+            // The entity's health was loaded against its original maximum,
+            // before a horse's finalized attributes change that maximum.
+            for(var attr:instances){
+                var row=(CompoundTag)attr;
+                if(new StringTag("minecraft:max_health").equals(row.children().get("id")))
+                    loadedHealth=(float)((DoubleTag)row.children().get("base")).value();
+            }
+        }
+        if(sheep)sheepColor=sheepColor(farmClimate(region.biome(at)),random);
+        if(horse){
+            horseVariant=random.nextInt(7)|(random.nextInt(5)<<8);
+            double max=15.0f+random.nextInt(8)+random.nextInt(9);
+            double speed=((double).45f+random.nextDouble()*.3+random.nextDouble()*.3+random.nextDouble()*.3)*.25;
+            double jump=(double).4f+random.nextDouble()*.2+random.nextDouble()*.2+random.nextDouble()*.2;
+            replaceSavedBase(instances,"minecraft:max_health",max);
+            replaceSavedBase(instances,"minecraft:movement_speed",speed);
+            replaceSavedBase(instances,"minecraft:jump_strength",jump);
         }
         if(!hasBonus) {
             double amount=random.triangle(0,0.11485000000000001);
@@ -276,7 +314,7 @@ final class StockStructureMobs {
             if(savedFlag(source,key).value()!=0)tags.put(key,flag(true));
         }
         for(String key:List.of("Tags","data"))if(source.containsKey(key))tags.put(key,source.get(key));
-        float health=switch(kind) {case 73->100;case 145->20;case 104->16;case 105->50;case 66->40;default->10;};
+        float health=passive?loadedHealth:switch(kind) {case 73->100;case 145->20;case 104->16;case 105->50;case 66->40;default->10;};
         addLiving(tags,Math.clamp(number(source.get("Health"),health).floatValue(),0,health),
                 new ListTag(instances.isEmpty()?0:10,instances),savedFlag(source,"PersistenceRequired").value()!=0,left,
                 memories,equipment);
@@ -310,6 +348,13 @@ final class StockStructureMobs {
             tags.put("PlayerCreated",savedFlag(source,"PlayerCreated"));
             tags.put("anger_end_time",new LongTag(number(source.get("anger_end_time"),-1).longValue()));
             if(source.get("angry_at") instanceof IntArrayTag angry&&angry.value().length==4)tags.put("angry_at",angry);
+        } else if(allay) {
+            tags.put("Inventory",new ListTag(0,List.of()));
+            var listener=new LinkedHashMap<String,Tag>();
+            listener.put("selector",new CompoundTag(Map.of("tick",new LongTag(-1))));
+            listener.put("event_delay",new IntTag(0));
+            tags.put("listener",new CompoundTag(listener));
+            tags.put("DuplicationCooldown",new LongTag(number(source.get("DuplicationCooldown"),0).longValue()));
         } else {
             for(String name:List.of("Age","ForcedAge"))tags.put(name,new IntTag(number(source.get(name),0).intValue()));
             tags.put("AgeLocked",savedFlag(source,"AgeLocked"));
@@ -342,9 +387,23 @@ final class StockStructureMobs {
                         "ragdoll","red","siamese","tabby","white").get(random.nextInt(11));
                 tags.put("variant",new StringTag("minecraft:"+name));
                 tags.put("sound_variant",new StringTag(random.nextInt(2)==0?"minecraft:classic":"minecraft:royal"));
+            } else if(cow) {
+                tags.put("variant",new StringTag("minecraft:"+farmVariant));
+                tags.put("sound_variant",new StringTag("minecraft:"+farmSound));
+            } else if(sheep) {
+                tags.put("Color",new ByteTag((byte)sheepColor));
+                tags.put("Sheared",savedFlag(source,"Sheared"));
+            } else if(horse||camel) {
+                tags.put("EatingHaystack",savedFlag(source,"EatingHaystack"));
+                tags.put("Bred",savedFlag(source,"Bred"));
+                tags.put("Temper",new IntTag(number(source.get("Temper"),0).intValue()));
+                tags.put("Tame",camel?flag(true):savedFlag(source,"Tame"));
+                if(horse)tags.put("Variant",new IntTag(horseVariant));
+                // The detached generation owner currently has fresh game time 0.
+                else tags.put("LastPoseTick",new LongTag(0));
             } else {
-                tags.put("variant",new StringTag("minecraft:"+pigVariant));
-                tags.put("sound_variant",new StringTag("minecraft:"+pigSound));
+                tags.put("variant",new StringTag("minecraft:"+farmVariant));
+                tags.put("sound_variant",new StringTag("minecraft:"+farmSound));
                 var steering=new HashMap<String,Tag>();
                 var data=source.get("item_based_steering") instanceof CompoundTag c?c.children():Map.<String,Tag>of();
                 steering.put("boosting",savedFlag(data,"boosting"));
@@ -383,8 +442,28 @@ final class StockStructureMobs {
         instances.add(savedAttribute(id,fallback,baby==null?List.of():List.of(baby)));
     }
 
+    private static void replaceSavedBase(List<Tag> instances,String id,double base){
+        for(int i=0;i<instances.size();i++){
+            var row=(CompoundTag)instances.get(i);
+            if(!new StringTag(id).equals(row.children().get("id")))continue;
+            var mods=row.children().get("modifiers") instanceof ListTag l?l.elements():List.<Tag>of();
+            instances.set(i,savedAttribute(id,base,mods));
+            return;
+        }
+        instances.add(savedAttribute(id,base,List.of()));
+    }
+
+    private static int sheepColor(String climate,WorldgenRandomBits random){
+        int pick=random.nextInt(100);
+        if(pick<5)return climate.equals("warm")?7:climate.equals("cold")?8:15;
+        if(pick<10)return climate.equals("warm")?8:7;
+        if(pick<15)return climate.equals("temperate")?8:0;
+        if(pick<18)return climate.equals("warm")?15:12;
+        return random.nextInt(500)<499?(climate.equals("warm")?12:climate.equals("cold")?15:0):6;
+    }
+
     // Expanded 26.4.1 stock warm/cold farm-animal biome tags.
-    private static String pigVariant(String biome) {
+    private static String farmClimate(String biome) {
         if(biome==null||!biome.startsWith("minecraft:"))return "temperate";
         return switch(biome.substring(10)) {
             case "cold_ocean","dappled_forest","deep_cold_ocean","deep_dark","deep_frozen_ocean",

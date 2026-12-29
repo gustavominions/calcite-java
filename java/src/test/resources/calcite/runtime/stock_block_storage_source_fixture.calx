@@ -1,0 +1,147 @@
+/// Native block_data_order and actual NBT path/CommandStorage owners,
+/// using an explicit canonical saved stock chest row (the Java test
+/// obtains the same row from the physical held Anvil owner).
+module stock_block_storage_source_fixture
+import nbt.tag.{Tag,merge_compound}
+import nbt.snbt.{parse}
+import nbt.path.{PathFailure,parse as parse_path}
+import resources.identifier.{Identifier}
+import world.command_storage.{CommandStorage,StorageEdit}
+import nbt.snbt.{units_of,from_units}
+
+fn block_data_order(saved: own Tag) -> Tag {
+    let Tag.Compound(m) = saved else return saved_order(saved)
+    var fields = m.copy()
+    _ = fields.remove("keepPacked")
+    return saved_order(Tag.Compound(fields))
+}
+
+fn saved_order(saved: own Tag) -> Tag {
+    let Tag.Compound(m) = saved else return saved
+    let last: List<str> = ["components", "id", "x", "y", "z"]
+    var out = JavaHashMap<String, Tag>()
+    for (k, v) in m {
+        if not (k == "components" or k == "id" or k == "x" or k == "y" or k == "z") {
+            out.insert(k.copy(), v.copy())
+        }
+    }
+    for k in last {
+        if m.contains(k) {
+            out.insert(String(k), m[k].copy())
+        }
+    }
+    return Tag.Compound(out)
+}
+
+fn id()->Identifier{return Identifier.parse(String("fixture:from_block"))!}
+fn tag(text:str)->Tag{return parse(String(text))!}
+fn status(f:PathFailure)->String{
+    return match f{
+        PathFailure.NothingFound(_)=>String("arguments.nbtpath.nothing_found"),
+        PathFailure.TooDeep=>String("arguments.nbtpath.too_deep"),
+        PathFailure.ExpectedList(_)=>String("commands.data.modify.expected_list"),
+        PathFailure.ExpectedObject(_)=>String("commands.data.modify.expected_object"),
+        PathFailure.InvalidIndex(_)=>String("commands.data.modify.invalid_index"),
+        PathFailure.Unexpected(_)=>String("command.failed"),
+    }
+}
+fn emit(s:CommandStorage,label:String,result:String){
+    println("{label}\t{result}\t{s.get(id()).to_snbt()}")
+}
+fn found(view:Tag,path:String)->List<Tag> ! PathFailure{
+    if path.is_empty(){return [view.copy()]}
+    return try parse_path(path)!.get(view)
+}
+fn combined(values:List<Tag>)->StorageEdit{
+    var out=JavaHashMap<String,Tag>()
+    for v in values{
+        let Tag.Compound(m)=v else panic("fixture merge object")
+        merge_compound(mut out,m)
+    }
+    return StorageEdit.Merge(out)
+}
+// Same source data_sources/cut_text scalar and UTF-16 rules; error
+// keys suffice for this witness (Java also checks precise arguments).
+fn text_source(t:Tag,start:i32?,end:i32?)->String ! String{
+    let text=match t{
+        Tag.Str(v)=>v.copy(),
+        Tag.List(_)=>fail String("commands.data.modify.expected_value"),
+        Tag.Compound(_)=>fail String("commands.data.modify.expected_value"),
+        Tag.ByteArray(_)=>fail String("commands.data.modify.expected_value"),
+        Tag.IntArray(_)=>fail String("commands.data.modify.expected_value"),
+        Tag.LongArray(_)=>fail String("commands.data.modify.expected_value"),
+        _=>t.to_snbt(),
+    }
+    let st=start else return text
+    let units=units_of(text)
+    let length=i32.wrap(units.len())
+    let low=if st>=0{st}else{length+st}
+    var high=length
+    if let e=end{high=if e>=0{e}else{length+e}}
+    if low>=0 and high<=length and low<=high{return from_units(units,usize.wrap(low),usize.wrap(high))}
+    fail String("commands.data.modify.invalid_substring")
+}
+fn source_edit(s:mut CommandStorage,view:Tag,label:String,target:String,action:str,index:i32,path:String,stringify:bool,start:i32?,end:i32?){
+    let given=match found(view,path){
+        ok(v)=>v,
+        err(f)=>{emit(s,label.copy(),status(f));return},
+    }
+    var values=given.copy()
+    if stringify{
+        values.clear()
+        for t in given{
+            match text_source(t,start,end){
+                ok(text)=>values.push(Tag.Str(text)),
+                err(key)=>{emit(s,label.copy(),key);return},
+            }
+        }
+    }
+    let edit=if action=="set"{StorageEdit.Set(values[values.len()-1].copy())}
+        else if action=="merge"{combined(values)}
+        else if action=="prepend"{StorageEdit.Insert(0,values)}
+        else if action=="append"{StorageEdit.Insert(-1,values)}
+        else{StorageEdit.Insert(index,values)}
+    let result=match s.change(id(),parse_path(target)!,edit){
+        ok(n)=>if n==0{String("commands.data.merge.failed")}else{"{n}"},
+        err(f)=>status(f),
+    }
+    emit(s,label.copy(),result)
+}
+pub fn main(){
+    let view=block_data_order(tag(##"{id:"minecraft:chest",x:4,y:80,z:8,Items:[{id:"minecraft:diamond",count:3,Slot:0b},{id:"minecraft:stone",count:41,Slot:7b}],keepPacked:0b}"##))
+    println("view\t0\t{view.to_snbt()}")
+    var s=CommandStorage()
+    source_edit(mut s,view,String("snapshot"),String("snapshot"),"set",0,String(),false,none,none)
+    source_edit(mut s,view,String("itemlist"),String("itemlist"),"set",0,String("Items"),false,none,none)
+    source_edit(mut s,view,String("last"),String("last"),"set",0,String("Items[].count"),false,none,none)
+    source_edit(mut s,view,String("append"),String("counts"),"append",0,String("Items[].count"),false,none,none)
+    source_edit(mut s,view,String("prepend"),String("counts"),"prepend",0,String("Items[\{Slot:7b\}].count"),false,none,none)
+    source_edit(mut s,view,String("insert"),String("counts"),"insert",-2,String("Items[].count"),false,none,none)
+    source_edit(mut s,view,String("merge"),String("combined"),"merge",0,String("Items[]"),false,none,none)
+    source_edit(mut s,view,String("suffix"),String("strings"),"append",0,String("Items[].id"),true,some(-5),none)
+    source_edit(mut s,view,String("countText"),String("countText"),"set",0,String("Items[\{Slot:7b\}].count"),true,none,none)
+    source_edit(mut s,view,String("idTail"),String("idTail"),"set",0,String("id"),true,some(10),none)
+    source_edit(mut s,view,String("unchanged"),String("last"),"set",0,String("Items[].count"),false,none,none)
+    source_edit(mut s,view,String("missing"),String("missing"),"set",0,String("Items[\{Slot:99b\}]"),false,none,none)
+    source_edit(mut s,view,String("bad-value"),String("bad"),"set",0,String("Items"),true,none,none)
+    source_edit(mut s,view,String("bad-slice"),String("bad"),"set",0,String("Items[].id"),true,some(-50),none)
+    let init=s.change(id(),parse_path(String("rows"))!,StorageEdit.Set(tag("[\{n:1\},\{n:2\}]")))!
+    emit(s,String("rows"),"{init}")
+    let v=found(view,String("Items[\{Slot:7b\}].count"))![0].copy()
+    let n=s.change(id(),parse_path(String("rows[].n"))!,StorageEdit.Set(v))!
+    _=s.change(id(),parse_path(String("changed"))!,StorageEdit.Set(Tag.Int(n)),true)!
+    emit(s,String("typed"),"{n}")
+    // Source accessor failure: no source edit, existing callback stores success 0.
+    _=s.change(id(),parse_path(String("invalid"))!,StorageEdit.Set(Tag.Int(0)),true)!
+    emit(s,String("invalid"),String("commands.data.block.invalid"))
+    // Native function_args: one exact selected compound, or the whole view.
+    let arg=found(view,String("Items[\{Slot:7b\}]"))![0].copy()
+    println("macro-argument\t0\t{arg.to_snbt()}")
+    _=s.change(id(),parse_path(String("macro"))!,StorageEdit.Set(tag(##"{id:"minecraft:stone",count:41}"##)))!
+    emit(s,String("macro"),String("1"))
+    let Tag.Compound(m)=view else panic("view")
+    var whole=JavaHashMap<String,Tag>()
+    whole.insert("id",m["id"].copy());whole.insert("x",m["x"].copy());whole.insert("items",m["Items"].copy())
+    _=s.change(id(),parse_path(String("meta"))!,StorageEdit.Set(Tag.Compound(whole)))!
+    emit(s,String("whole"),String("1"))
+}
