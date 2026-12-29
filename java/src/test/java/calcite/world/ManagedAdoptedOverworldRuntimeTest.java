@@ -148,11 +148,92 @@ public final class ManagedAdoptedOverworldRuntimeTest {
                 Arrays.equals(rootRules,Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"))),"root state changed");}
         System.out.println("adopted local set-time: six turns; coalesced and cancelled TIME notices; backward write, compound journal recovery, other clock and physical queues; local CLI exact");
     }
+    private static void localOverrideCuts(Path root,Path assets,Path fixture,Path journal,boolean moving)throws Exception{
+        setup(root,assets,fixture);
+        var begin=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        var fields=new LinkedHashMap<>(begin.data().children());
+        if(moving){
+            var border=new PreparedWorldBorder(PreparedWorldBorder.Settings.defaults(),29_999_984);
+            border.setSize(1000,0);border.setSize(2000,12);fields.putAll(border.pack().children());
+        }
+        var initial=new ManagedResidentBank.LocalClock(new CompoundTag(fields),begin.clocks()).withSettings(Map.of(
+                "weather",new CompoundTag(Map.of("opaque",new IntTag(321),"clear_weather_time",new IntTag(35),"rain_time",new IntTag(0),
+                    "thunder_time",new IntTag(0),"raining",new ByteTag((byte)0),"thundering",new ByteTag((byte)0)))));
+        WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),initial.data(),unused->{});
+        var beforeClock=Files.readAllBytes(clock(root));var beforeTerrain=raw(root,AT);
+        byte[] rootRules=Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"));
+        // Establish the genuine receipt and committed physical ledger. Then
+        // emulate a pre-v2 receipt using the exact former native basis, not
+        // a newly chosen owner or a relaxation of its existing hash.
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){await(world,h);}
+        Path receipt=ManagedRuntimeLease.receiptPath(root,NAME);
+        var v2=Files.readString(receipt);
+        String label=moving?"local-moving-border ":"local-clock ";
+        String v1=v2.replace("saved overworld v2","saved overworld v1")
+                .replace(label+ManagedResidentBank.digest(initial.adoptionBasis(moving)),label+ManagedResidentBank.digest(moving?initial.stableBorder():initial.stable()));
+        check(!v1.equals(v2),"legacy identity test not constructed");Files.writeString(receipt,v1);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);check(Files.readString(receipt).equals(v2),"verified v1 identity did not migrate");
+            var a=h.localState();check(a.state().pvp()&&a.state().difficulty()==1&&!a.state().spawning()&&a.weather().clearTime()==35,"actual initial overrides differ");
+            h.setLocalPvp(false);h.setLocalPvp(true);h.setLocalDifficulty(calcite.wire.PlayJoinPackets.Difficulty.HARD);h.setLocalDifficulty(calcite.wire.PlayJoinPackets.Difficulty.EASY);
+            check(h.drainLocalNotices().isEmpty(),"local state round trip emitted");
+            // A canonical but external change of a permitted field must not
+            // be mistaken for the private runtime's own accepted transition.
+            WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),initial.withSettings(Map.of("pvp",new ByteTag((byte)0))).data(),unused->{});
+            try{h.setLocalPvp(false);throw new AssertionError("external current clock source accepted");}catch(IOException expected){}
+            Files.write(clock(root),beforeClock);
+            check(h.localState().state().pvp(),"stale rejected write mutated live state");
+            h.setLocalPvp(false);h.setLocalDifficulty(calcite.wire.PlayJoinPackets.Difficulty.NORMAL);h.setLocalDifficulty(calcite.wire.PlayJoinPackets.Difficulty.HARD);
+            h.setLocalSpawning(false);h.setLocalWeather(StockWeatherCommands.Kind.CLEAR,60);h.setLocalWeather(StockWeatherCommands.Kind.CLEAR,120);
+            var events=h.drainLocalNotices();check(events.size()==2,"unexpected scoped local state notice count");
+            var pvp=events.get(0).fields();var difficulty=events.get(1).fields();
+            check(little(pvp.get("what"))==3&&little(pvp.get("before"))==1&&little(pvp.get("after"))==0&&little(pvp.get("cause"))==0&&
+                    little(difficulty.get("what"))==2&&little(difficulty.get("before"))==1&&little(difficulty.get("after"))==3,"native typed changes differ");
+            try{h.setLocalSpawning(true);throw new AssertionError("unsupported positive spawning");}catch(IOException expected){}
+            try{h.setLocalWeather(StockWeatherCommands.Kind.RAIN,80);throw new AssertionError("unsupported rain");}catch(IOException expected){}
+            try{h.setLocalWeather(StockWeatherCommands.Kind.THUNDER,80);throw new AssertionError("unsupported thunder");}catch(IOException expected){}
+            h.residentTick();h.residentTick();h.residentTick();
+            check(h.localState().weather().clearTime()==120&&h.drainLocalNotices().isEmpty(),"frozen weather timer did not stay exact");
+            lease.residentWitness(()->{throw new IOException("controlled overrides cut");});
+        }catch(IOException cut){check(cut.toString().contains("controlled overrides cut")||cut.toString().contains("retained"),cut.toString());}
+        check(Arrays.equals(beforeClock,Files.readAllBytes(clock(root)))&&Arrays.equals(beforeTerrain,raw(root,AT)),"premature physical override publication");
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);var recovered=h.localState();
+            check(!recovered.state().pvp()&&recovered.state().difficulty()==3&&!recovered.state().spawning()&&recovered.weather().clearTime()==120&&
+                    recovered.weather().rainTime()==0&&recovered.weather().thunderTime()==0&&h.drainLocalNotices().isEmpty(),"wrong cold overrides or replayed notice");
+            var physical=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+            check(physical.adoptionBasis(moving).equals(initial.adoptionBasis(moving)),"unrelated local fields changed");
+            var want=initial.border();for(int i=0;i<3;i++)want.tick();
+            check(physical.motionEquals(want)&&physical.clocks().clocks().equals(initial.clocks().tick(true,true).tick(true,true).tick(true,true).clocks()),"actual border/clock cold cut differs");
+            var doc=ChunkNbtDocument.read(raw(root,AT));check(doc.tag().children().get("LastUpdate").equals(new LongTag(103))&&
+                    CODEC.read(AT,doc.tag()).blocks().getFirst().delay()==6&&COW.equals(entities(root).read(AT).entities().getFirst().children().get("UUID")),"cold terrain and cow not in same cut");
+        }
+        String[] cli={"--run-managed-world",root.toString(),NAME,TYPE,TYPE,"0",assets.toString(),"2","2",journal.toString(),"1","ordinary=0:0","set-time=42","pvp=true","difficulty=normal","spawning=false","clear-weather=99","query=time,state"};
+        check(ManagedLocalRuntime.cli(cli)==0,"local override CLI failed");
+        var finalClock=ManagedResidentBank.local(Files.readAllBytes(clock(root)));
+        check(finalClock.border().pvp(false)&&finalClock.border().difficulty(new calcite.wire.PlayJoinPackets.DifficultyChange(calcite.wire.PlayJoinPackets.Difficulty.EASY,false)).difficulty()==calcite.wire.PlayJoinPackets.Difficulty.NORMAL&&
+                finalClock.weather().orElseThrow().clearTime()==99&&finalClock.clocks().clocks().getFirst().totalTicks()==43&&
+                finalClock.clocks().clocks().getFirst().partialTick()==.5f&&finalClock.adoptionBasis(moving).equals(initial.adoptionBasis(moving)),"final physical typed override CLI differs");
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0&&Arrays.equals(rootRules,Files.readAllBytes(root.resolve("data/minecraft/game_rules.dat"))),"root settings changed");}
+        // Neither the v2 basis nor a valid new tag is sufficient admission.
+        WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),finalClock.withSettings(Map.of("pvp",new ByteTag((byte)0))).data(),unused->{});
+        try(var save=SavedWorldStart.open(root);var ignored=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT))){
+            throw new AssertionError("external canonical override bypassed v2 committed receipt");
+        }catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+        System.out.println("adopted local overrides "+(moving?"moving":"static")+" border: verified v1 migration; local PvP/difficulty/disabled spawning/clear weather; native typed coalescing and CAS stale refusal; compound cold recovery and CLI exact");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         if(args.length==2&&args[0].equals("prepare")){existingFixture(Path.of(args[1]),assets);return;}
         Path tmp=Files.createTempDirectory("adopted-overworld"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("local-overrides")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)existingFixture(fixture,assets);
+                localOverrideCuts(root,assets,fixture,journal,false);
+                localOverrideCuts(tmp.resolve("moving-world"),assets,fixture,tmp.resolve("moving-journal"),true);
+                return;
+            }
             if(args.length>=1&&args[0].equals("local-state")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)existingFixture(fixture,assets);

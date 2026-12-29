@@ -115,15 +115,24 @@ public final class CalciteV1GlobalTasks {
 
     /** Takes one description. An overdue repeat is scheduled from this tick, without catch-up. */
     public Optional<Firing> takeDue(long tick, long id) {
+        return takeDue(tick,id,plugin->true);
+    }
+
+    /** Native take_due/put_back at the actual no-entry budget cut. Retain a one-shot
+     * unchanged if its recipient has no tick time; repeat's next due still advances.
+     * The predicate must only examine the current owner, never run a callback. */
+    Optional<Firing> takeDue(long tick,long id,java.util.function.Predicate<String> canEnter){
         requireIdle();
         var task = committed.get(id);
         if (task == null || task.due() > tick) return Optional.empty();
         long period = Integer.toUnsignedLong(task.periodBits());
-        var firing = new Firing(task.plugin(), task.id(), task.callbackBits(), task.captures());
+        boolean entering=canEnter.test(task.plugin());
+        if(!entering&&period==0)return Optional.empty(); // native put_back preserves due, ID and order
+        var firing = entering?new Firing(task.plugin(), task.id(), task.callbackBits(), task.captures()):null;
         if (period == 0) committed.remove(id);
         else committed.put(id, new Task(id, task.order(), tick + period, task.plugin(),
                 task.periodBits(), task.callbackBits(), task.captures()));
-        return Optional.of(firing);
+        return Optional.ofNullable(firing);
     }
 
     public final class Batch implements AutoCloseable {

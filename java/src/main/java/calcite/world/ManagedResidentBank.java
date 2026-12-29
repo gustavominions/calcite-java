@@ -134,6 +134,36 @@ final class ManagedResidentBank {
             var fields=new HashMap<>(stable().children());for(String key:MOTION)fields.remove(key);
             return new CompoundTag(fields); // target and every local rule remain invariant
         }
+        // The v2 adoption receipt excludes only fields the typed local
+        // owner may actually edit. The ledger still binds all physical
+        // bytes, including these overrides, at opening/commit/recovery.
+        CompoundTag adoptionBasis(boolean moving){
+            var fields=new HashMap<>((moving?stableBorder():stable()).children());
+            var local=new HashMap<>(((CompoundTag)fields.get("calcite:world_settings")).children());
+            for(String key:List.of("pvp","difficulty","spawning"))local.remove(key);
+            if(local.get("weather") instanceof CompoundTag weather){
+                var opaque=new HashMap<>(weather.children());
+                for(String key:List.of("clear_weather_time","rain_time","thunder_time","raining","thundering"))opaque.remove(key);
+                if(opaque.isEmpty())local.remove("weather");else local.put("weather",new CompoundTag(opaque));
+            }
+            fields.put("calcite:world_settings",new CompoundTag(local));return new CompoundTag(fields);
+        }
+        LocalClock withSettings(Map<String,Tag> changes){
+            var fields=new HashMap<>(data.children());
+            var local=new HashMap<>(((CompoundTag)fields.get("calcite:world_settings")).children());
+            local.putAll(changes);fields.put("calcite:world_settings",new CompoundTag(local));return new LocalClock(new CompoundTag(fields),clocks);
+        }
+        Optional<PreparedOverworldEnvironment.Weather> weather(){
+            var local=((CompoundTag)data.children().get("calcite:world_settings")).children();
+            return Optional.ofNullable(local.get("weather")).map(SavedWorldWeather::load);
+        }
+        CompoundTag clearWeather(int ticks)throws IOException{
+            var local=((CompoundTag)data.children().get("calcite:world_settings")).children();
+            var raw=local.get("weather");if(raw!=null&&!(raw instanceof CompoundTag))throw new IOException("noncanonical local weather");
+            var fields=raw instanceof CompoundTag c?new LinkedHashMap<>(c.children()):new LinkedHashMap<String,Tag>();
+            fields.putAll(SavedWorldWeather.pack(new PreparedOverworldEnvironment.Weather(ticks,0,0,false,false,true)).children());
+            return new CompoundTag(fields);
+        }
         PreparedWorldBorder border()throws IOException{
             var border=SavedWorldStart.readBorder(data);
             var settings=((CompoundTag)data.children().get("calcite:world_settings")).children();

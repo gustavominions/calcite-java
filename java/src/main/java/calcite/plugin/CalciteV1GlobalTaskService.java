@@ -29,6 +29,9 @@ public final class CalciteV1GlobalTaskService {
 
     public List<Long> ready(long tick) { return tasks.ready(tick); }
     public Optional<CalciteV1GlobalTasks.Firing> takeDue(long tick, long id) { return tasks.takeDue(tick, id); }
+    Optional<CalciteV1GlobalTasks.Firing> takeDue(long tick,long id,java.util.function.Predicate<String> canEnter){
+        return tasks.takeDue(tick,id,canEnter);
+    }
     public void forgetPlugin(String plugin) { tasks.forgetPlugin(plugin); }
 
     /** Successful callback completion publishes task changes. Closing otherwise rolls them back. */

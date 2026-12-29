@@ -19,7 +19,7 @@ final class LiveBlazeFireballs {
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch) {}
     record Shot(long serial,Vec3 position,byte[] sound) {}
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
-    private record GoneSource(ResponsibleSource source,long at) {}
+    private record GoneSource(ResponsibleSource source,long at,Vec3 stoneCenter) {}
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
     private static final class Ball {
@@ -60,6 +60,8 @@ final class LiveBlazeFireballs {
     private final Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final LiveResidentMobs mobs;
+    private record PendingStoneLand(Ball ball,ChunkPos column,long time,Vec3 center,LiveItemEntities.ArrowLandPost post){}
+    private PendingStoneLand pendingStoneLand;
     private final Map<UUID,Ball> balls=new LinkedHashMap<>();
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
     private final ArrayDeque<Shot> shots=new ArrayDeque<>();
@@ -128,6 +130,7 @@ final class LiveBlazeFireballs {
     }
     void tick(Set<ChunkPos> ticking,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,
               LiveItemEntities owner,long gameTime)throws IOException{
+        finishPendingStoneLand();
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
             var old=ball.velocity;
@@ -146,6 +149,7 @@ final class LiveBlazeFireballs {
             if(hit!=null||solid){
                 // Actual accepted native impact pose precedes Projectile.tick
                 // and the later damage/ignite effect in this owner.
+                var start=ball.pos;boolean alreadyShot=ball.shot;
                 ball.pos=hit==null?block.point():hit.point();
                 firstShot(ball);
                 world.finishNativeHitGround();
@@ -155,7 +159,14 @@ final class LiveBlazeFireballs {
                             shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
-                dirty.add(from);rememberImpact(ball,gameTime);destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
+                if(hit==null&&alreadyShot&&ball.owner!=null){
+                    var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
+                    if(post!=null){
+                        var at=block.block();pendingStoneLand=new PendingStoneLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),post);
+                        finishPendingStoneLand();continue;
+                    }
+                }
+                finishImpact(ball,from,gameTime,null);continue;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)||end.y()<world.minY()-64){
@@ -192,11 +203,26 @@ final class LiveBlazeFireballs {
         world.askNativeProjectileShoot(ball.owner,ball.pos,.3125F,.3125F);
     }
     private static ResponsibleSource source(Ball ball){return new ResponsibleSource(ball.id,ball.uuid,ball.owner,ball.owner);}
-    private void rememberImpact(Ball ball,long gameTime){
+    boolean pendingStoneLandAt(ChunkPos col){return pendingStoneLand!=null&&pendingStoneLand.column.equals(col);}
+    void finishPendingStoneLand()throws IOException{
+        var pending=pendingStoneLand;if(pending==null)return;
+        if(balls.get(pending.ball.uuid)!=pending.ball||!world.commitArrowLand(pending.post))
+            throw new IOException("pending small fireball stone-land source lost its checked listener");
+        pendingStoneLand=null;finishImpact(pending.ball,pending.column,pending.time,pending.center);
+    }
+    boolean stoneGoneContact(UUID source,UUID owner,Vec3 center,long now){
+        for(var gone:goneSources)if(now-gone.at()>=0&&now-gone.at()<GONE_SOURCE_TICKS&&gone.stoneCenter!=null
+                &&gone.source.uuid().equals(source)&&gone.source.owner().equals(owner)&&(center==null||gone.stoneCenter.equals(center)))return true;
+        return false;
+    }
+    private void finishImpact(Ball ball,ChunkPos from,long gameTime,Vec3 stoneCenter){
+        dirty.add(from);rememberImpact(ball,gameTime,stoneCenter);destroyed.accept(ball.uuid);balls.remove(ball.uuid);
+    }
+    private void rememberImpact(Ball ball,long gameTime,Vec3 stoneCenter){
         if(ball.owner==null)return;
         if(!goneSources.isEmpty()&&goneSources.getLast().at()!=gameTime)
             goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
-        goneSources.add(new GoneSource(source(ball),gameTime));
+        goneSources.add(new GoneSource(source(ball),gameTime,stoneCenter));
     }
     /** The owned stock projectile subset, resolved against the caller's current online roster. */
     List<ResponsibleSource> responsibleSources(long gameTime,Set<UUID> online){
@@ -248,7 +274,7 @@ final class LiveBlazeFireballs {
     List<CompoundTag> save(ChunkPos pos){
         return balls.values().stream().filter(b->b.column().equals(pos)).map(Ball::save).toList();
     }
-    void unload(ChunkPos pos){balls.values().removeIf(b->b.column().equals(pos));}
+    void unload(ChunkPos pos){if(pendingStoneLandAt(pos))throw new IllegalStateException("pending stone land");balls.values().removeIf(b->b.column().equals(pos));}
     private static ListTag vector(Vec3 p){
         return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));
     }

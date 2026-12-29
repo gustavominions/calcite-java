@@ -67,9 +67,20 @@ public final class FreshWorldTerrain {
         return generate(position,quarts);
     }
 
+    /** Explicit offline D2619 CPU reference through the ordinary stock
+     * surface/carver pipeline. Does not change generation defaults. */
+    public Column generateCpuReference(ChunkPos position) {
+        requireBounds(position);
+        return generate(position,biomes.quartPalettes(position,level.minY(),level.height()),true);
+    }
+
     private Column generate(ChunkPos position,List<RuntimePalette> quarts) {
+        return generate(position,quarts,false);
+    }
+
+    private Column generate(ChunkPos position,List<RuntimePalette> quarts,boolean reference) {
         StructureReferences refs=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z());
-        var filled=terrain(position,refs);
+        var filled=terrain(position,refs,reference);
         var structures=new LinkedHashMap<String,Tag>();
         structures.put("starts",starts==null?new CompoundTag(Map.of()):StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
         structures.put("References",refs==null?new CompoundTag(Map.of()):refs.saved());
@@ -187,10 +198,11 @@ public final class FreshWorldTerrain {
         return terrain.blendedChunk(position.x(),position.z(),level,density,filter,blender,quartLookup);
     }
 
-    private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs) {
+    private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs,boolean reference) {
         var adjustment=refs==null?null:refs.adjustment();
-        return terrain.chunk(position.x(),position.z(),level,
-                adjustment==null||adjustment.affected()==null?null:adjustment::value);
+        NoiseTerrain.DensityAdjustment beard=adjustment==null||adjustment.affected()==null?null:adjustment::value;
+        if(reference)return terrain.chunkWithCpuReference(position.x(),position.z(),level,beard);
+        return terrain.chunk(position.x(),position.z(),level,beard);
     }
 
     /** Whether this column needs structure placement or terrain adaptation in a fresh cohort. */

@@ -97,14 +97,36 @@ public final class SurfaceTerrain {
     NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
                              Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
                              LegacyTerrainBlender blender) {
+        return chunk(cx,cz,level,biomeLevel,carve,adjustment,quartLookup,blender,false);
+    }
+
+    /** Reference receipt follows the native choice: a beardified chunk can
+     * take the sampler corners, not the already-filled blocks. */
+    NoiseTerrain.Chunk chunkWithCpuReference(int cx,int cz,NoiseTerrain.Level level,
+            Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment) {
+        return chunk(cx,cz,level,level,carve,adjustment,climate::biomeAtQuart,null,true);
+    }
+
+    private NoiseTerrain.Chunk chunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.Level biomeLevel,
+                             Supplier<CarvePlan> carve,NoiseTerrain.DensityAdjustment adjustment,QuartLookup quartLookup,
+                             LegacyTerrainBlender blender,boolean reference) {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
-        var from=terrain.chunk(cx,cz,level,adjustment,blender);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
+        NoiseTerrain.GivenFill given=null;
+        NoiseTerrain.Chunk from;
+        if(reference && hi>lo) {
+            if(adjustment!=null) from=terrain.chunkWithCpuCorners(cx,cz,level,adjustment);
+            else {
+                given=terrain.consumeCpuFill(terrain.cpuFillReference(cx,cz,level),cx,cz,level);
+                from=given.chunk();
+            }
+        } else from=terrain.chunk(cx,cz,level,adjustment,blender);
         if(hi<=lo) return from;
         CarvePlan plan=carve==null?null:carve.get();
         if(plan!=null&&plan.mask.size()==0) plan=null;
-        var carvedFluids=plan==null?null:terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender);
+        NoiseTerrain.FluidLookup carvedFluids=plan==null?null:
+                given==null?terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender):given.fluids();
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         int n=level.height()*256;

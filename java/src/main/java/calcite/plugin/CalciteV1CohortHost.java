@@ -216,7 +216,15 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             byte[] frame = tickFrame(gameTime);
             deliveries.addAll(dispatch(TICK_START, frame, tick));
             for (long id : services.tasks().ready(tick)) {
-                var due = services.tasks().takeDue(tick, id);
+                // Native no-entry budget skip is different from a callback that ran and faulted.
+                // Mail and earlier tasks can cause it. Decide before consuming the current task
+                // so the skipped one-shot keeps its original schedule and can still be cancelled.
+                var due = services.tasks().takeDue(tick,id,plugin->{
+                    var loaded=plugins.get(plugin);
+                    if(loaded==null||loaded.module().faultLimitReached())return true;
+                    var meter=loaded.module().session().rawTick();
+                    return meter==null||!meter.active(tick)||!meter.hardSpent();
+                });
                 if (due.isEmpty()) continue;
                 var firing = due.get();
                 if (!plugins.containsKey(firing.plugin())) continue;

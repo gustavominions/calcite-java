@@ -133,9 +133,13 @@ public final class NoiseTerrain {
     /** Real unblended stock fill from the CPU-produced D2619 corner receipt.
      * Optional reference lane, never the default or an advertised GPU engine. */
     Chunk chunkWithCpuCorners(int chunkX,int chunkZ,Level level){
+        return chunkWithCpuCorners(chunkX,chunkZ,level,null);
+    }
+
+    Chunk chunkWithCpuCorners(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment){
         int low=Math.max(level.minY,settings.minY),high=Math.min(level.topExclusive(),settings.minY+settings.height);
         var given=high>low?density.cpuCornerReference(chunkX,chunkZ,low,high-low):null;
-        return fill(chunkX,chunkZ,level,null,solid,null,given);
+        return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
     }
     /** CPU producer of the stock, unblended D2619 packed fill. No device or disk input. */
     NativeTerrainFill cpuFillReference(int cx,int cz,Level level) {
@@ -161,20 +165,25 @@ public final class NoiseTerrain {
         return writer.finish();
     }
 
+    interface FluidLookup {
+        int at(int x,int y,int z);
+        boolean marks();
+    }
+
     record GivenFill(Chunk chunk,GivenCarveFluids fluids) {}
     /** A preseeded cell bank is only valid within its original chunk and clamped Y cut. */
-    static final class GivenCarveFluids {
+    static final class GivenCarveFluids implements FluidLookup {
         private final NativeTerrainCorners.Layout cut;
         private final CarveFluids delegate;
         private GivenCarveFluids(NativeTerrainCorners.Layout cut,CarveFluids delegate) {
             this.cut=cut;this.delegate=delegate;
         }
-        int at(int x,int y,int z) {
+        public int at(int x,int y,int z) {
             if((x>>4)!=cut.chunkX() || (z>>4)!=cut.chunkZ() || y<cut.low() || y>=cut.low()+cut.height())
                 throw new IllegalArgumentException("carving outside filled cut");
             return delegate.at(x,y,z);
         }
-        boolean marks(){return delegate.marks();}
+        public boolean marks(){return delegate.marks();}
     }
     GivenFill consumeCpuFill(NativeTerrainFill given,int cx,int cz,Level level) {
         given.verify(this,cx,cz,level);
@@ -252,14 +261,14 @@ public final class NoiseTerrain {
         return new Column(low,blocks,floor,surface);
     }
 
-    final class CarveFluids {
+    final class CarveFluids implements FluidLookup {
         private final TerrainAquifer local;
         private CarveFluids(TerrainAquifer local){ this.local=local; }
         CarveFluids(int bx,int low,int bz,int high,ClimateRouter.BlendAccess blend) {
             local=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
         }
-        int at(int x,int y,int z) { return local==null?material(y,0f,solid):local.substance(x,y,z,0f); }
-        boolean marks() { return local!=null&&local.marksFluid(); }
+        public int at(int x,int y,int z) { return local==null?material(y,0f,solid):local.substance(x,y,z,0f); }
+        public boolean marks() { return local!=null&&local.marksFluid(); }
     }
 
     CarveFluids carveFluids(int bx,int low,int bz,int high) { return carveFluids(bx,low,bz,high,null); }

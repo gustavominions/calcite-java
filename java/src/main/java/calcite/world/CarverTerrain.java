@@ -52,6 +52,11 @@ public final class CarverTerrain {
         return chunk(cx,cz,level,level,false,adjustment);
     }
 
+    NoiseTerrain.Chunk chunkWithCpuReference(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment) {
+        return surface.chunkWithCpuReference(cx,cz,level,()->new SurfaceTerrain.CarvePlan(
+                mask(cx,cz,level,false),assets.uncarvable()),adjustment);
+    }
+
     NoiseTerrain.Chunk decorationChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment,
                                        SurfaceTerrain.QuartLookup quartLookup) {
         return surface.chunk(cx,cz,level,level,()->new SurfaceTerrain.CarvePlan(

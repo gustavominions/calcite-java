@@ -27,7 +27,7 @@ final class LiveSnowballs {
     record Burst(long serial,int entity,Vec3 position,boolean impact,float pitch) {}
     /** The snowball subset of EventSource, with its owner admitted from the current player roster. */
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
-    private record GoneSource(ResponsibleSource source,long at) {}
+    private record GoneSource(ResponsibleSource source,long at,Vec3 stoneCenter) {}
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
 
@@ -79,6 +79,8 @@ final class LiveSnowballs {
     private final ArrayDeque<Burst> bursts=new ArrayDeque<>();
     private record PendingDripleaf(Ball ball,ChunkPos column,long time,LiveItemEntities.DripleafLandPost post){}
     private PendingDripleaf pendingDripleaf;
+    private record PendingStoneLand(Ball ball,ChunkPos column,long time,Vec3 center,LiveItemEntities.ArrowLandPost post){}
+    private PendingStoneLand pendingStoneLand;
     private long serial;
     // Immutable owner-thread observations, shared by viewers until the next physical mutation.
     private List<View> cachedViews;
@@ -174,7 +176,7 @@ final class LiveSnowballs {
         return switch(step){case 0,32768->0F;case 16384->1F;case 49152->-1F;default->(float)StrictMath.sin(step/SINE_SCALE);};
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,LiveItemEntities owner,long gameTime)throws IOException{
-        finishPendingDripleaf();
+        finishPendingDripleaf();finishPendingStoneLand();
         var ticking=Set.copyOf(active);
         for(var ball:turns.snapshot(balls,relisted,Ball::column,body->ResidentTurns.section(body.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
@@ -201,7 +203,7 @@ final class LiveSnowballs {
                 var dripleaf=ownerless?world.prepareSnowballDripleaf(block,ball.pos,end,gameTime):null;
                 if(dripleaf!=null&&!owner.isolatedDripleafProjectile(block.block()))dripleaf=null;
                 if(impactGate.test(event)){
-                    cachedViews=null;var start=ball.pos;
+                    cachedViews=null;var start=ball.pos;boolean alreadyShot=ball.shot;
                     ball.pos=hit==null?block.point():hit.point();
                     firstShot(ball);
                     world.finishNativeHitGround();
@@ -212,6 +214,13 @@ final class LiveSnowballs {
                         finishPendingDripleaf();continue;
                     }
                     if(hit==null)world.snowballBlockHit(block,bell&&owner.isolatedBellProjectile(block.block()),start,end);
+                    if(hit==null&&alreadyShot&&ball.owner!=null){
+                        var post=world.prepareStoneProjectileLand(block,start,end,ball.uuid,ball.owner,gameTime);
+                        if(post!=null){
+                            var at=block.block();pendingStoneLand=new PendingStoneLand(ball,from,gameTime,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),post);
+                            finishPendingStoneLand();continue;
+                        }
+                    }
                     impact(ball,from,gameTime);continue;
                 }
                 // Native Projectile.tick is reached even where a later
@@ -262,13 +271,26 @@ final class LiveSnowballs {
         world.commitSnowballDripleaf(pending.post);
         pendingDripleaf=null;impact(pending.ball,pending.column,pending.time);
     }
-    private void impact(Ball ball,ChunkPos from,long gameTime){
+    boolean pendingStoneLandAt(ChunkPos col){return pendingStoneLand!=null&&pendingStoneLand.column.equals(col);}
+    void finishPendingStoneLand()throws IOException{
+        var pending=pendingStoneLand;if(pending==null)return;
+        if(balls.get(pending.ball.uuid)!=pending.ball||!world.commitArrowLand(pending.post))
+            throw new IOException("pending snowball stone-land source lost its checked listener");
+        pendingStoneLand=null;impact(pending.ball,pending.column,pending.time,pending.center);
+    }
+    boolean stoneGoneContact(UUID source,UUID owner,Vec3 center,long now){
+        for(var gone:goneSources)if(now-gone.at()>=0&&now-gone.at()<GONE_SOURCE_TICKS&&gone.stoneCenter!=null
+                &&gone.source.uuid().equals(source)&&gone.source.owner().equals(owner)&&(center==null||gone.stoneCenter.equals(center)))return true;
+        return false;
+    }
+    private void impact(Ball ball,ChunkPos from,long gameTime){impact(ball,from,gameTime,null);}
+    private void impact(Ball ball,ChunkPos from,long gameTime,Vec3 stoneCenter){
         // Entities.remove remembers the source before removal, including when
         // the owner is not online now; a normal chunk unload does not.
         if(ball.owner!=null){
             if(!goneSources.isEmpty()&&goneSources.getLast().at()!=gameTime)
                 goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
-            goneSources.add(new GoneSource(source(ball),gameTime));
+            goneSources.add(new GoneSource(source(ball),gameTime,stoneCenter));
         }
         dirty.add(from);destroyed.accept(ball.uuid);balls.remove(ball.uuid);cachedViews=null;event(ball.id,ball.pos,true,1);
     }
@@ -340,6 +362,6 @@ final class LiveSnowballs {
         for(var ball:balls.values())if(ball.column().equals(pos))out.add(ball.save());
         return out;
     }
-    void unload(ChunkPos pos){if(pendingDripleafAt(pos))throw new IllegalStateException("pending dripleaf contact");if(balls.values().removeIf(b->b.column().equals(pos)))cachedViews=null;}
+    void unload(ChunkPos pos){if(pendingDripleafAt(pos)||pendingStoneLandAt(pos))throw new IllegalStateException("pending dripleaf contact");if(balls.values().removeIf(b->b.column().equals(pos)))cachedViews=null;}
     private static ListTag vector(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
 }

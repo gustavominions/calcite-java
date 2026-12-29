@@ -379,7 +379,7 @@ final class LiveSavedVibrations {
             // Only a physical loose item with a presently responsible thrower
             // may add this second listener. It ignores BOUNCE/HIT_GROUND and
             // hears only the ordinary sensor's subsequent tendrils event.
-            if(!ownedItemSource(source))return null;
+            if("minecraft:projectile_land".equals(eventName)?ordinaryProjectileOwner(source)==null:!ownedItemSource(source))return null;
             var pair=arrowPair(target,receiver);
             if(pair==null||!pair.row.equals(shrieker)||!readyShrieker(pair))return null;
         }
@@ -500,7 +500,10 @@ final class LiveSavedVibrations {
         if(particle==null||source==null||time!=world.gameTime())return null;
         int state=world.state(hit).orElse(-1);
         if(state<0||!R.commandText(state).equals("minecraft:stone"))return null;
-        var prepared=prepareSourceLess(hit,"minecraft:projectile_land");
+        UUID ordinary=ordinaryProjectileOwner(source);
+        if(ordinary!=null&&!ordinary.equals(owner))return null;
+        var prepared=ordinary==null?prepareSourceLess(hit,"minecraft:projectile_land"):
+                prepareEvent(hit,new Vec3(hit.x()+.5,hit.y()+.5,hit.z()+.5),"minecraft:projectile_land",source,false,true);
         if(prepared==null)return null;
         var data=carried(prepared.listener(),8);
         if(data==null||data.current!=null||data.candidate==null||data.candidate.frequency!=2||data.chosenAt!=time)return null;
@@ -626,6 +629,28 @@ final class LiveSavedVibrations {
         for(var p:arrowItems.responsibleSmallFireballSources(now,arrowOnline))if(source.equals(p.uuid()))return false;
         return true;
     }
+    private UUID ordinaryProjectileOwner(UUID source){
+        if(arrowItems==null||source==null||arrowOnline.isEmpty())return null;
+        long now=world.gameTime();UUID owner=null;
+        for(var p:arrowItems.responsibleSnowballSources(now,arrowOnline))if(source.equals(p.uuid())){
+            if(owner!=null)return null;owner=p.owner();
+        }
+        for(var p:arrowItems.responsibleSmallFireballSources(now,arrowOnline))if(source.equals(p.uuid())){
+            if(owner!=null)return null;owner=p.owner();
+        }
+        if(owner==null)return null;
+        for(var p:arrowItems.responsibleArrowSources(now,arrowOnline))if(source.equals(p.uuid()))return null;
+        for(var p:arrowItems.responsibleFireworkSources(now,arrowOnline))if(source.equals(p.uuid()))return null;
+        for(var p:arrowItems.responsibleItemSources(now,arrowOnline))if(source.equals(p.uuid()))return null;
+        return owner;
+    }
+    private boolean ordinaryProjectileReceipt(Event event,Vec3 contact){
+        if(arrowItems==null)return false;
+        var fields=event.raw.children();UUID source=calcite.game.EntityUuids.read(fields.get("source")),
+                stored=calcite.game.EntityUuids.read(fields.get("projectile_owner"));
+        UUID owner=ordinaryProjectileOwner(source);
+        return owner!=null&&owner.equals(stored)&&arrowItems.stoneProjectileGoneContact(source,owner,contact,world.gameTime());
+    }
     private boolean readyShrieker(ArrowPair pair){
         var f=pair.row.children();int state=world.state(pair.receiver).orElse(-1);
         if(state<0||!blocks.savedShriekerInactive(state)||!(f.get("warning_level") instanceof IntTag warning)
@@ -639,11 +664,13 @@ final class LiveSavedVibrations {
         UUID source=calcite.game.EntityUuids.read(fields.get("source")),owner=null;
         if(new StringTag("minecraft:projectile_land").equals(type)){
             var arrow=arrowSource(arrived);
-            if(arrow==null||!arrowItems.embeddedArrowSourceContact(arrow.uuid(),arrived.from,world.gameTime()))return null;
+            if(arrow==null){
+                if(!ordinaryProjectileReceipt(arrived,arrived.from))return null;
+            }else if(!arrowItems.embeddedArrowSourceContact(arrow.uuid(),arrived.from,world.gameTime()))return null;
             var hit=new BlockPos(floor(arrived.from.x()),floor(arrived.from.y()),floor(arrived.from.z()));
             int hitState=world.state(hit).orElse(-1);
             if(hitState<0||!R.commandText(hitState).equals("minecraft:stone"))return null;
-            owner=arrow.owner();
+            owner=arrow==null?calcite.game.EntityUuids.read(fields.get("projectile_owner")):arrow.owner();
         }else if(!(new StringTag("minecraft:bounce").equals(type)||new StringTag("minecraft:hit_ground").equals(type))||
                 fields.containsKey("projectile_owner")||!ownedItemSource(source))return null;
         var pair=arrowPair(sensor,row);if(pair==null||!readyShrieker(pair))return null;
@@ -692,7 +719,8 @@ final class LiveSavedVibrations {
         if(select){event=candidate;delay=(int)candidate.distance;candidate=null;chosen=-1;}
         if(event==null)return true;
         boolean responsible=arrowResponsible(event)||isolatedOtherResponsible(event)&&(isolated(pos)||
-                !event.raw.children().containsKey("projectile_owner")&&ownedItemSource(calcite.game.EntityUuids.read(event.raw.children().get("source")))&&witnessedTendrilsPair(pos,row,event));
+                (!event.raw.children().containsKey("projectile_owner")&&ownedItemSource(calcite.game.EntityUuids.read(event.raw.children().get("source")))||
+                ordinaryProjectileReceipt(event,null))&&witnessedTendrilsPair(pos,row,event));
         // Native shriek_heard always completes the vibration/data change;
         // with a complete empty playing roster no responsible source can
         // be found in any dimension. No actual recipient or warning effect

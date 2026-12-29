@@ -24,6 +24,16 @@ final class LivePrecipitation {
     private final int sea;
     private final BooleanSupplier raining;
     private final IntSupplier maxSnow;
+    private boolean stockReads;
+    void stockReadReceipts(){stockReads=true;}
+    /** Native Level.precipitate_resolved shares the four FULL/BIOMES slots.
+     * Never convert a weather sample to an independent holder request. */
+    private final class Reads {
+        final NativeResidentChunkReads.Plan plan = new NativeResidentChunkReads.Plan(
+                key -> level.fullResidencyOrder(calcite.world.ChunkPos.unpack(key)));
+        boolean complete=true;
+        void finish(){if(complete)level.acceptResidentReads(plan);}
+    }
     @FunctionalInterface interface CauldronVibrations {void filled(BlockPos pos,int before,int after);}
     private CauldronVibrations cauldronVibrations=(p,b,a)->{};
     void cauldronVibrations(CauldronVibrations output){cauldronVibrations=java.util.Objects.requireNonNull(output);}
@@ -59,15 +69,26 @@ final class LivePrecipitation {
         int top=column.height(WorldChunk.Heightmap.MOTION_BLOCKING,x&15,z&15);
         var below=new BlockPos(x,top-1,z);
         if(below.y()<column.minY()||below.y()>=column.maxYExclusive())return;
-        var biome=level.biome(new BlockPos(x,Math.clamp(top,column.minY(),column.maxYExclusive()-1),z));
+        var sample=new BlockPos(x,Math.clamp(top,column.minY(),column.maxYExclusive()-1),z);
+        var reads=stockReads&&world.stablePassiveSupport()?new Reads():null;
+        if(reads!=null){
+            reads.plan.load(sample); // Level.ask_chunk before surface lookup
+            reads.plan.biome(sample); // biome_at's block-local BIOMES, not the zoomed neighbour
+        }
+        var biome=level.biome(sample);
         if(biome.isEmpty())return;
         var temp=climate.precipitationTemperature(biome.orElseThrow(),x,below.y(),z,sea);
         if(temp.isEmpty())return;
         boolean cold=temp.orElseThrow()<.15f;
         var before=world.state(below);
         if(before.isEmpty())return;
-        if(cold&&before.getAsInt()==WATER&&level.light(below,false)<10&&exposedWater(below))
-            world.replace(below,ICE,3);
+        // The native cold source check asks FULL once (the first slot
+        // remains held), then checks neighbours west/east/north/south
+        // and short-circuits on nonwater. Qualify the existing physical
+        // fallback too, without inventing a read for any missing column.
+        boolean freezes=cold&&before.getAsInt()==WATER&&level.light(below,false)<10&&exposedWater(below,reads);
+        if(reads!=null)reads.finish(); // before any physical save
+        if(freezes)world.replace(below,ICE,3);
         if(!raining.getAsBoolean()||!climate.hasPrecipitation(biome.orElseThrow()))return;
         // First snow layer has no collision push. Higher layers need the native
         // slab-displacement owner and are deliberately not admitted here.
@@ -92,12 +113,16 @@ final class LivePrecipitation {
         }
     }
 
-    private boolean exposedWater(BlockPos pos){
+    private boolean exposedWater(BlockPos pos,Reads reads){
         boolean surrounded=true;
         for(var d:SIDES){
-            var neighbor=world.state(pos.offset(d[0],0,d[1]));
+            var at=pos.offset(d[0],0,d[1]);
+            var neighbor=world.state(at);
             // Native obtains a FULL neighbor. Do not invent air for an unheld column.
-            if(neighbor.isEmpty())return false;
+            // Java already validates all four physical neighbours; the trailing
+            // validation after first air is not a native cache request.
+            if(neighbor.isEmpty()){if(reads!=null)reads.complete=false;return false;}
+            if(reads!=null&&surrounded)reads.plan.load(at);
             if(fluids.liquid(neighbor.getAsInt()).id()!=fluids.waterFluid())surrounded=false;
         }
         return !surrounded;

@@ -703,6 +703,11 @@ final class LiveResidentMobs {
     java.util.OptionalLong selectorFireballs(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){return fireballs.selectorCount(accessible,tests,area);}
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
+    boolean stoneFireballGoneContact(UUID source,UUID owner,Vec3 center,long gameTime){
+        return fireballs.stoneGoneContact(source,owner,center,gameTime);
+    }
+    boolean pendingStoneFireballLandAt(ChunkPos column){return fireballs.pendingStoneLandAt(column);}
+    void finishPendingStoneFireballLand()throws IOException{fireballs.finishPendingStoneLand();}
     List<LiveBlazeFireballs.ResponsibleSource> responsibleFireballSources(long gameTime,Set<UUID> online){
         return fireballs.responsibleSources(gameTime,online);
     }

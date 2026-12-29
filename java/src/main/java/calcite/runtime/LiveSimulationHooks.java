@@ -208,6 +208,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         precipitation=new LivePrecipitation(level,world,fluids,climate,sea,raining,maxSnow);
         precipitation.cauldronVibrations(vibrations::cauldronFilled);
     }
+    void stockPrecipitationReads(){precipitation.stockReadReceipts();}
     @Override public void precipitate(int x,int z,RandomGenerator random)throws IOException {
         if(precipitation!=null)precipitation.tick(x,z,random);
     }

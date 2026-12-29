@@ -405,6 +405,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     void ordinaryArrowLand(ArrowLandPrepare prepare,ArrowLandCommit commit){
         arrowLandPrepare=Objects.requireNonNull(prepare);arrowLandCommit=Objects.requireNonNull(commit);
     }
+    /** Real accepted same-column stock block ray, after the existing
+     * projectile's block effects. No new owner/ticket or fabricated impact. */
+    @Override public LiveItemEntities.ArrowLandPost prepareStoneProjectileLand(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,
+            java.util.UUID source,java.util.UUID owner,long time){
+        if(arrowLandPrepare==null||source==null||owner==null||hit==null||hit.missed()||hit.border()
+                ||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||level.block(hit.block()).orElse(-1)!=EMBEDDED_STONE)return null;
+        double length=Math.abs(to.x()-from.x())+Math.abs(to.y()-from.y())+Math.abs(to.z()-from.z());
+        if(!Double.isFinite(length)||length>4||length<=0)return null;
+        var col=ChunkPos.containing(from.x(),from.z());
+        if(!col.equals(ChunkPos.containing(to.x(),to.z()))||!col.equals(ChunkPos.containing(hit.block().x(),hit.block().z()))||
+                !level.fullResident(col)||!level.blocksTicking(col))return null;
+        // The real accepted first-face ray is independently confirmed over
+        // only held ordinary air/stone. A fire-making or dynamic/unknown
+        // path is outside this restricted land-post witness.
+        var known=new boolean[]{true};
+        var checked=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public List<Aabb> boxes(BlockPos p,calcite.game.BlockRaycast.ShapeKind kind){
+                int at=level.block(p).orElse(-1);
+                if(at==0)return List.of();
+                if(at==EMBEDDED_STONE)return List.of(new Aabb(0,0,0,1,1,1));
+                known[0]=false;return List.of();
+            }
+        },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+        if(!known[0]||!hit.equals(checked))return null;
+        var candidate=arrowLandPrepare.prepare(hit.block(),source,owner,time);
+        return candidate==null?null:new LiveItemEntities.ArrowLandPost(candidate);
+    }
     @Override public java.util.Optional<LiveItemEntities.ArrowLandPost> prepareArrowLand(BlockPos hit,
             java.util.UUID source,java.util.UUID owner,long time){
         int sensors=arrowLandSensors(hit);

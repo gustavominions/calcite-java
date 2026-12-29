@@ -37,6 +37,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
     private ManagedResidentBank.LocalClock persistedLocal;
     private SavedWorldClocks localClocks;
     private boolean explicitLocalTime;
+    private final Map<String,Tag> localSettingsEdits=new LinkedHashMap<>();
     private final boolean borderMode;
     private final PreparedWorldBorder liveBorder;
     private int residentSteps;
@@ -228,10 +229,19 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(borderMode)oldClock.canonicalBorder();
         var binding="managed runtime v1\n"+name+"\n"+hash(Files.readAllBytes(folder.resolve("calcite-world.dat")))+"\n"+
             hash(journal.toString().getBytes(StandardCharsets.UTF_8))+"\n"+center.x()+" "+center.z()+"\n";
-        byte[] identity=(ordinary?binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+(adopted?"saved overworld v1\n":"")+
+        byte[] legacyIdentity=(ordinary?binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+(adopted?"saved overworld v1\n":"")+
                 (borderMode?"local-moving-border "+ManagedResidentBank.digest(oldClock.stableBorder()):"local-clock "+ManagedResidentBank.digest(oldClock.stable()))+"\n":
                 resident?binding+"resident "+residentIdentity+"\n"+
                 (oldClock==null?"":"local-clock "+ManagedResidentBank.digest(oldClock.stable())+"\n"):emptyFarm==null?binding:binding+"overworld no initial farm v1\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] identity=legacyIdentity;
+        if(adopted){
+            identity=(binding+"ordinary "+String.join(";",centers.stream().map(ManagedOrdinaryLedger::label).toList())+"\n"+
+                    "saved overworld v2\n"+(borderMode?"local-moving-border ":"local-clock ")+ManagedResidentBank.digest(oldClock.adoptionBasis(borderMode))+"\n").getBytes(StandardCharsets.US_ASCII);
+        }
+        // A v1 receipt can migrate only after it still exactly matches the
+        // physical source and the ordinary ledger completes its usual exact
+        // before/after recovery. No repair/admission by hash alone.
+        boolean migrate=adopted&&known&&Arrays.equals(knownIdentity,legacyIdentity);
         var before=physicalRows(region,center,allowed);var pending=logs(journal,known);
         if(known){
             var actual=knownIdentity;
@@ -241,7 +251,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                     if(Arrays.equals(actual,legacy)){identity=actual;break;}
                 }
             }
-            if(!Arrays.equals(identity,actual))throw new IOException("managed runtime descriptor, center or journal differs");
+            if(!migrate&&!Arrays.equals(identity,actual))throw new IOException("managed runtime descriptor, center or journal differs");
         }else{
             if((adopted?!before.keySet().equals(allowed):!before.isEmpty())||!pending.isEmpty())throw new IOException("unowned runtime terrain or journal");
             requireAbsent(root,name);
@@ -329,6 +339,13 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
             if(ordinary)ledger.recover(ordinaryExpected);
             else if(!Arrays.equals(nextClock!=null?nextClock:oldClockImage.bytes(),restoredClock.bytes()))
                 throw new IOException("managed runtime cold local clock recovery differs");
+            if(migrate){
+                if(!Arrays.equals(knownIdentity,ManagedRealmRollback.read(receipt)))throw new IOException("adopted receipt changed during recovery");
+                var temp=receipt.resolveSibling(receipt.getFileName()+".prepare-"+UUID.randomUUID());
+                ManagedRealmRollback.durable(temp,identity);
+                Files.move(temp,receipt,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                RescueFilesystem.syncDirectory(receipt.getParent());
+            }
             return new ManagedRuntimeLease(root,folder,name,descriptor,generator,center,journal,receipt,identity,lock,ticks,rescue,bounds,allowed,centers,ledger,resident,residentIdentity,restoredClock,borderMode,emptyFarm,adopted,environmentBundle,release);
         }catch(IOException|RuntimeException failed){try{rescue.close();}catch(IOException close){failed.addSuppressed(close);}throw failed;}
     }
@@ -385,14 +402,14 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 if(stages.size()!=1||!stages.getFirst().target().equals(clockImage.path()))throw new IOException("ordinary managed clock stage differs");
                 appendOrdinary(images,Files.readAllBytes(stages.getFirst().temporary()),terrain,compressed);
             });
-            persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;explicitLocalTime=false;
+            persistedLocal=ManagedResidentBank.local(clockImage.bytes());residentSteps=0;explicitLocalTime=false;localSettingsEdits.clear();
         }else if(!images.isEmpty()||!terrain.isEmpty())appendOrdinary(images,null,terrain,compressed);
     }
     private void appendOrdinary(Map<ChunkPos,byte[]> images,byte[] clock,Map<ChunkPos,StockWorldRescue.TerrainImage> terrain,Map<ChunkPos,byte[]> compressed)throws IOException{
         // Only a time set accepted by this lease permits a non-forward clock.
         // localPayload derives every field from the owned bank, persistent source
         // and (when present) independently stepped native border.
-        ordinaryLedger.begin(images,clock,compressed,explicitLocalTime&&clock!=null?localPayload():null);
+        ordinaryLedger.begin(images,clock,compressed,(explicitLocalTime||!localSettingsEdits.isEmpty())&&clock!=null?localPayload():null);
         rescue.managedOrdinaryCheckpoint("dimensions/"+name.replace(':','/'),images,clock,terrain,residentTick);appended=true;
         if(residentWitness!=null)residentWitness.appended();
         if(timedTerrain!=null)timedTerrain.publish(residentTick);
@@ -625,9 +642,34 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
                 !"minecraft:overworld".equals(defaultClock)||!generator.dimensionType().equals(defaultClock)||
                 !localClocks.clocks().equals(before.clocks()))
             throw new IOException("private managed set-time has no current adopted clock owner");
-        clockImage.verify();
+        clockImage.verify();ordinaryLedger.verifySource();
         localClocks=localClocks.withTime(defaultClock,ticks,true);explicitLocalTime=true;
         return localClocks;
+    }
+    public synchronized void verifyOwnOverrides(PreparedWorldBorder.Settings before)throws IOException{
+        active();
+        if(timedTerrain==null||ordinaryLedger==null||persistedLocal==null||!liveBorder.settings().equals(before))
+            throw new IOException("private adopted local state owner differs");
+        clockImage.verify();ordinaryLedger.verifySource();
+    }
+    public synchronized void setOwnPvp(PreparedWorldBorder.Settings before,boolean enabled)throws IOException{
+        verifyOwnOverrides(before);liveBorder.setPvp(enabled);localSettingsEdits.put("pvp",new ByteTag((byte)(enabled?1:0)));
+    }
+    public synchronized void setOwnSpawning(PreparedWorldBorder.Settings before,boolean enabled)throws IOException{
+        verifyOwnOverrides(before);if(enabled)throw new IOException("positive spawning has no adopted resident owner");
+        liveBorder.setSpawning(false);localSettingsEdits.put("spawning",new ByteTag((byte)0));
+    }
+    public synchronized void setOwnDifficulty(PreparedWorldBorder.Settings before,calcite.wire.PlayJoinPackets.Difficulty wanted,boolean hardcore)throws IOException{
+        verifyOwnOverrides(before);var effective=hardcore?calcite.wire.PlayJoinPackets.Difficulty.HARD:Objects.requireNonNull(wanted);
+        liveBorder.restoreDifficulty(effective);localSettingsEdits.put("difficulty",new ByteTag((byte)effective.ordinal()));
+    }
+    public synchronized Optional<PreparedOverworldEnvironment.Weather> initialOwnWeather()throws IOException{
+        active();if(timedTerrain==null||persistedLocal==null)throw new IOException("private weather owner absent");
+        return persistedLocal.withSettings(localSettingsEdits).weather();
+    }
+    public synchronized void setOwnClearWeather(PreparedWorldBorder.Settings before,int duration)throws IOException{
+        verifyOwnOverrides(before);if(duration<=0)throw new IOException("nonpositive clear weather timer");
+        localSettingsEdits.put("weather",persistedLocal.withSettings(localSettingsEdits).clearWeather(duration));
     }
     /** The actual local timeline has advanced before its body turn. */
     public synchronized void acceptResidentClock(long gameTime,SavedWorldClocks advanced,boolean advanceTime)throws IOException{
@@ -694,9 +736,10 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         active();if(!resident||!liveBorder.settings().equals(actual))throw new IOException("private actual border step differs from its native timeline");
     }
     private boolean localChanged(){return localClocks!=null&&(!localClocks.clocks().equals(persistedLocal.clocks().clocks())||
-            borderMode&&!persistedLocal.motionEquals(liveBorder));}
+            borderMode&&!persistedLocal.motionEquals(liveBorder)||!localSettingsEdits.isEmpty());}
     private CompoundTag localPayload()throws IOException{
-        return borderMode?persistedLocal.with(localClocks,liveBorder,residentSteps):persistedLocal.with(localClocks);
+        var source=persistedLocal.withSettings(localSettingsEdits);
+        return borderMode?source.with(localClocks,liveBorder,residentSteps):source.with(localClocks);
     }
     void witness(Cut cut){witness=cut;}
     void residentWitness(Cut cut){residentWitness=cut;}

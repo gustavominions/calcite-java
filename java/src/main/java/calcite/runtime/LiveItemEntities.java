@@ -253,6 +253,7 @@ public final class LiveItemEntities {
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
+        default ArrowLandPost prepareStoneProjectileLand(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,UUID source,UUID owner,long time){return null;}
         /** Existing ownerless projectile's canonical bell candidate only. */
         default boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){return false;}
         default DripleafLandPlan prepareSnowballDripleaf(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,long time){return null;}
@@ -2094,6 +2095,9 @@ public final class LiveItemEntities {
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
+    boolean stoneProjectileGoneContact(UUID source,UUID owner,Vec3 center,long time){
+        check();return snowballs.stoneGoneContact(source,owner,center,time)||mobs.stoneFireballGoneContact(source,owner,center,time);
+    }
     List<LiveBlazeFireballs.ResponsibleSource> responsibleSmallFireballSources(long gameTime,Set<UUID> online){
         check();return mobs.responsibleFireballSources(gameTime,online);
     }
@@ -3913,7 +3917,7 @@ public final class LiveItemEntities {
     /** Physical entity-sidecar transaction only; its caller owns that fence. */
     void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();
-        snowballs.finishPendingDripleaf();
+        snowballs.finishPendingDripleaf();snowballs.finishPendingStoneLand();mobs.finishPendingStoneFireballLand();
         finishDestroyedScoreHolders(); // pickups and committed late impacts before physical sidecar retirement
         if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
@@ -3958,7 +3962,7 @@ public final class LiveItemEntities {
     /** Call after a successful flush before retiring a terrain column. */
     public void unload(ChunkPos pos) {
         check();
-        if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
+        if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)||snowballs.pendingStoneLandAt(pos)||mobs.pendingStoneFireballLandAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
         var removed=columns.remove(pos);
         rankedFullExits.remove(pos);
         if (removed!=null) {

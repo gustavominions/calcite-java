@@ -19,13 +19,27 @@ public final class ManagedLocalRuntime {
                         !Set.of("seed","difficulty","time","gametime","slime","state").containsAll(queries))throw new IOException("invalid private read-only queries");
                 args=Arrays.copyOf(args,args.length-1);
             }
-            Integer setTime=null;
-            if(args.length>10&&args[args.length-1].startsWith("set-time=")){
-                setTime=Integer.valueOf(args[args.length-1].substring(9));
-                if(setTime<0)throw new IOException("private set-time must be nonnegative");
+            var changes=new LinkedHashMap<String,String>();
+            while(args.length>10){
+                String option=args[args.length-1];int sep=option.indexOf('=');
+                if(sep<0||!Set.of("set-time","pvp","spawning","difficulty","clear-weather").contains(option.substring(0,sep)))break;
+                if(changes.putIfAbsent(option.substring(0,sep),option.substring(sep+1))!=null)throw new IOException("duplicate local setting");
                 args=Arrays.copyOf(args,args.length-1);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
+            // Fully validate all input before taking a physical owner.
+            var accepted=new LinkedHashMap<String,Object>();
+            for(var change:changes.entrySet()){
+                String key=change.getKey(),value=change.getValue();
+                Object typed=switch(key){
+                    case "set-time","clear-weather"->{int ticks=Integer.parseInt(value);if(ticks<0||key.equals("clear-weather")&&ticks==0)throw new IOException("invalid local time");yield ticks;}
+                    case "difficulty"->calcite.wire.PlayJoinPackets.Difficulty.valueOf(value.toUpperCase(Locale.ROOT));
+                    case "pvp"->{if(!Set.of("true","false").contains(value))throw new IOException("invalid local pvp");yield Boolean.valueOf(value);}
+                    case "spawning"->{if(!value.equals("false"))throw new IOException("positive spawning has no adopted owner");yield false;}
+                    default->throw new IOException("unknown local setting");
+                };
+                accepted.put(key,typed);
+            }
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS] [query=seed,difficulty,time,gametime,slime,state]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
@@ -55,7 +69,14 @@ public final class ManagedLocalRuntime {
                         if(System.nanoTime()-deadline>=0)throw new IOException("private managed FULL demand timed out");
                         world.tick();Thread.sleep(2);
                     }
-                    if(setTime!=null)managed.setLocalTime(setTime);
+                    for(var change:accepted.sequencedEntrySet().reversed())switch(change.getKey()){
+                        case "set-time"->managed.setLocalTime((Integer)change.getValue());
+                        case "pvp"->managed.setLocalPvp((Boolean)change.getValue());
+                        case "difficulty"->managed.setLocalDifficulty((calcite.wire.PlayJoinPackets.Difficulty)change.getValue());
+                        case "spawning"->managed.setLocalSpawning(false);
+                        case "clear-weather"->managed.setLocalWeather(StockWeatherCommands.Kind.CLEAR,(Integer)change.getValue());
+                        default->throw new AssertionError();
+                    }
                     for(int i=0;i<residentTicks;i++)managed.residentTick();
                     System.out.println("Private managed FULL ready: "+name+" "+center+" seed "+managed.seed()+"; resident ticks "+residentTicks);
                     for(String wanted:queries){

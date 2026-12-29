@@ -219,6 +219,10 @@ final class ManagedOrdinaryLedger {
         for(String k:labels)if(!physical.get(k).equals(intent.before.get(k))&&!physical.get(k).equals(intent.after.get(k)))
             throw new IOException("ordinary managed physical slot is not an exact checkpoint cut");
     }
+    void verifySource()throws IOException{
+        verifyCommitted();
+        if(intent!=null||begun||!committed.equals(physical()))throw new IOException("ordinary managed before-image changed");
+    }
     /** Called at the real storage batch's durable journal boundary. */
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage)throws IOException{begin(compressed,clockImage,Map.of());}
     void begin(Map<ChunkPos,byte[]> compressed,byte[] clockImage,Map<ChunkPos,byte[]> terrainCompressed)throws IOException{
@@ -247,8 +251,8 @@ final class ManagedOrdinaryLedger {
             var beforeClock=ManagedResidentBank.local(oldClock);var afterClock=ManagedResidentBank.local(clockImage);
             if(ownedTime==null)ManagedResidentBank.forward(beforeClock,afterClock,borderMode);
             else if(region==null||beforeClock==null||afterClock==null||!afterClock.data().equals(ownedTime)||
-                    !(borderMode?beforeClock.stableBorder().equals(afterClock.stableBorder()):beforeClock.stable().equals(afterClock.stable())))
-                throw new IOException("ordinary managed explicit local clock differs from its staged owner");
+                    !beforeClock.adoptionBasis(borderMode).equals(afterClock.adoptionBasis(borderMode)))
+                throw new IOException("ordinary managed explicit local state differs from its staged owner");
             emitted.add("clock");
         }
         if(emitted.isEmpty())throw new IOException("empty ordinary managed checkpoint");
