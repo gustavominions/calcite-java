@@ -84,6 +84,71 @@ public final class StockPlayerSelectors {
         for(int i=0;i<Math.min(limit,keyed.size());i++)result.add(keyed.get(i).player);
         return List.copyOf(result);
     }
+    /** Bounded stable native distance prefix, keeping only the best remaining
+     * rows. Insertion sort's NaN barriers partition the input into independent
+     * finite/infinite runs; no row may cross an unordered key. The caller still
+     * visits every candidate/filter for a distance-ordered selector. */
+    private static final class DistancePrefix {
+        private final int limit;
+        private final boolean furthest;
+        private final Player[] players;
+        private final double[] distances;
+        private final int[] ordinals;
+        private final ArrayList<Player> prefix;
+        private int size,ordinal;
+        DistancePrefix(int limit,boolean furthest){
+            this.limit=limit;this.furthest=furthest;
+            players=new Player[limit];distances=new double[limit];ordinals=new int[limit];
+            prefix=new ArrayList<>(limit);
+        }
+        private boolean worse(double a,int ai,double b,int bi){
+            return a==b?ai>bi:furthest?a<b:a>b;
+        }
+        private boolean worse(int a,int b){
+            return worse(distances[a],ordinals[a],distances[b],ordinals[b]);
+        }
+        private void set(int at,Player p,double d,int n){players[at]=p;distances[at]=d;ordinals[at]=n;}
+        private void swap(int a,int b){
+            var p=players[a];double d=distances[a];int n=ordinals[a];
+            set(a,players[b],distances[b],ordinals[b]);set(b,p,d,n);
+        }
+        private void down(int end){
+            int at=0;
+            for(;;){
+                int left=at*2+1;if(left>=end)return;
+                int right=left+1,child=right<end&&worse(right,left)?right:left;
+                if(!worse(child,at))return;
+                swap(child,at);at=child;
+            }
+        }
+        private void flush(){
+            // Max-heap by the native stable ordering: sort the retained run
+            // in place, best first, without allocating one key per input row.
+            for(int end=size-1;end>0;end--){swap(0,end);down(end);}
+            for(int i=0;i<size;i++){prefix.add(players[i]);players[i]=null;}
+            size=0;
+        }
+        void offer(Player player,double squared){
+            int n=ordinal++,room=limit-prefix.size();
+            if(room==0)return;
+            if(Double.isNaN(squared)){
+                flush();
+                if(prefix.size()<limit)prefix.add(player);
+                return;
+            }
+            if(size<room){
+                int at=size++;set(at,player,squared,n);
+                while(at>0){
+                    int parent=(at-1)>>>1;
+                    if(!worse(at,parent))break;
+                    swap(at,parent);at=parent;
+                }
+            }else if(worse(distances[0],ordinals[0],squared,n)){
+                set(0,player,squared,n);down(size);
+            }
+        }
+        List<Player> finish(){flush();return List.copyOf(prefix);}
+    }
     private static List<Player> orderedCandidates(List<Player> candidates,boolean local) {
         // All live snapshots have owner order stamps. Keep legacy detached
         // cohorts in caller order, and avoid copying a cohort already ordered.
@@ -242,10 +307,13 @@ public final class StockPlayerSelectors {
         boolean sortedDistance=order.equals("nearest")||furthest;
         boolean oneDistance=sortedDistance&&limit==1;
         boolean arbitrary=order.equals("arbitrary");
-        var result=sortedDistance?null:new ArrayList<Player>();
-        var keyed=sortedDistance&&!oneDistance?new ArrayList<Distant>():null;
-        Player best=null;double bestDistance=0;boolean distanceBarrier=false;
         List<Player> candidates=kind=='s'?List.of(executor):cut==null?orderedCandidates(players,local):cut.candidates(local,source.dimension(),box);
+        // Preserve the full sort for broad requests/small cohorts. Only the
+        // bounded native prefix carries a max-heap, of at most 64 rows.
+        var prefix=sortedDistance&&!oneDistance&&limit<=64&&limit<candidates.size()/2?new DistancePrefix(limit,furthest):null;
+        var result=sortedDistance?null:new ArrayList<Player>();
+        var keyed=sortedDistance&&!oneDistance&&prefix==null?new ArrayList<Distant>():null;
+        Player best=null;double bestDistance=0;boolean distanceBarrier=false;
         for(var p:candidates) {
             if(local&&!p.dimension().equals(source.dimension()))continue;
             // Native @e/@n include Test.Alive before the option predicates.
@@ -282,7 +350,8 @@ public final class StockPlayerSelectors {
                     }
                     if(Double.isNaN(dist))distanceBarrier=true;
                 }
-            }else if(sortedDistance)keyed.add(new Distant(p,dist));
+            }else if(prefix!=null)prefix.offer(p,dist);
+            else if(sortedDistance)keyed.add(new Distant(p,dist));
             else{
                 result.add(p);
                 // Native players_found stops as soon as an arbitrary
@@ -291,6 +360,7 @@ public final class StockPlayerSelectors {
             }
         }
         if(oneDistance)return best==null?List.of():List.of(best);
+        if(prefix!=null)return prefix.finish();
         if(sortedDistance)return distanceOrder(keyed,furthest,limit);
         if(order.equals("random"))Collections.shuffle(result,ThreadLocalRandom.current());
         return List.copyOf(result.subList(0,Math.min(limit,result.size())));

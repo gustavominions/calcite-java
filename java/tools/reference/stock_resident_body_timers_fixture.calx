@@ -1,0 +1,144 @@
+module test.stock_resident_body_timers_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.thrown.{ThrownItem}
+import world.fireball.{Fireball,SMALL_FIREBALL}
+import world.experience_orb.{ExperienceOrb,Follower}
+import world.body.{BodyFacts,EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit,Gateways,Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name:String)->Identifier{
+    if let c=name.find(":"){return Identifier{namespace:name[..c],path:name[c+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:str)->Registry{
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+fn facts()->Facts{
+    return match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)){
+        ok(f)=>f,err(e)=>panic("facts: {e}"),
+    }
+}
+struct Air{}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self
+        return if x< -32 or x>=48 or z< -32 or z>=48{none}else{some(0u32)}
+    }
+}
+impl Rain for Air{
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+}
+impl Gateways for Air{
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=x+y+z;return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return true}
+}
+fn snbt(text:String)->Tag{
+    return match parse(text){ok(t)=>t,err(e)=>panic("SNBT: {e}"),}
+}
+fn compound(t:Tag)->JavaHashMap<String,Tag>{
+    let Tag.Compound(m)=t else panic("compound")
+    return m.copy()
+}
+fn saved_row(kind:i32,mode:i32)->JavaHashMap<String,Tag>{
+    var data=compound(snbt("\{Motion:[0.02d,0.01d,0.03d],Rotation:[0.0f,0.0f],HasBeenShot:1b,LeftOwner:1b,Life:1,LifeTime:80,Health:5s,Age:20s,Value:7s,Count:2,Fire:0s,Air:300s,fall_distance:0.0d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+    let horizontal=2.5+3.0*f64(kind)
+    data.insert(String("Pos"),Tag.List([Tag.Double(horizontal),Tag.Double(64.2),Tag.Double(horizontal)]))
+    data.insert(String("UUID"),uuid_tag((3053i64,i64(kind+1))))
+    if kind==1{data.insert(String("Fire"),Tag.Short(20i16))}
+    if mode==1{
+        data.insert(String("PortalCooldown"),Tag.Int(2))
+        data.insert(String("invulnerable_time"),Tag.Int(1))
+    }else if mode==2{
+        data.insert(String("PortalCooldown"),Tag.Int(7))
+        data.insert(String("invulnerable_time"),Tag.Int(6))
+    }else if mode==3{
+        data.insert(String("PortalCooldown"),Tag.Int(-7))
+        data.insert(String("invulnerable_time"),Tag.Int(-5))
+    }else if mode==4{
+        data.insert(String("PortalCooldown"),Tag.Short(7i16))
+        data.insert(String("invulnerable_time"),Tag.Float(4.75f32))
+    }else if mode==5{
+        data.insert(String("Invulnerable"),Tag.Byte(1i8))
+        data.insert(String("PortalCooldown"),Tag.Int(2147483647))
+        data.insert(String("invulnerable_time"),Tag.Int(2147483647))
+    }
+    return data
+}
+fn emit(kind:i32,mode:i32,cold:bool,turn:i32,saved:Tag){
+    let data=compound(saved)
+    let Tag.Int(portal)=data["PortalCooldown"] else panic("portal type")
+    var unhurt=0
+    if data.contains("invulnerable_time"){
+        let Tag.Int(n)=data["invulnerable_time"] else panic("unhurt type")
+        unhurt=n
+    }
+    let Tag.List(pos)=data["Pos"] else panic("position")
+    let Tag.List(vel)=data["Motion"] else panic("motion")
+    print("{kind} {mode} {cold} {turn} {portal} {unhurt}")
+    for value in pos{print(" {(value.number_double()!).to_bits()}")}
+    for value in vel{print(" {(value.number_double()!).to_bits()}")}
+    println("")
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+    let air=Air{};let seed=2811729812990449635i64
+    for kind in 0..4{for mode in 0..6{for cold in [false,true]{
+        var lines=List<Entry>();var sounds=List<EntitySound>()
+        if kind==0 or kind==2{
+            var o=(if kind==0{ThrownItem.loaded_snowball(kind+1,seed,saved_row(kind,mode),none,mut lines)}
+                else{ThrownItem.loaded_rocket(kind+1,seed,saved_row(kind,mode),none,0,mut lines)}) ?? panic("thrown load")
+            for turn in 1..=7{
+                if cold and turn==4{
+                    let saved=compound(o.saved())
+                    o=(if kind==0{ThrownItem.loaded_snowball(kind+1,seed,saved,none,mut lines)}
+                        else{ThrownItem.loaded_rocket(kind+1,seed,saved,none,0,mut lines)}) ?? panic("thrown cold load")
+                }
+                if kind==0{
+                    o.tick_start(f,m,air,(-3.0e7,-3.0e7,3.0e7,3.0e7),sounds.len())
+                    if not o.way.missed{panic("unexpected snowball impact")}
+                    o.go(f,t,air,none,mut sounds)
+                    o.tick_end(f,t,air,-64,false,none,mut sounds)
+                }else{
+                    _=o.rocket_start(f,m,t,air,-64,false,none,(-3.0e7,-3.0e7,3.0e7,3.0e7),none,mut sounds)
+                    o.rocket_move(f,m,t,air,mut sounds)
+                    if o.rocket_end(mut sounds){panic("unexpected burst")}
+                }
+                emit(kind,mode,cold,turn,o.saved())
+            }
+        }else if kind==1{
+            var o=Fireball.loaded(SMALL_FIREBALL,kind+1,seed,saved_row(kind,mode),mut lines) ?? panic("fireball load")
+            for turn in 1..=7{
+                if cold and turn==4{o=Fireball.loaded(SMALL_FIREBALL,kind+1,seed,compound(o.saved()),mut lines) ?? panic("fireball cold load")}
+                o.tick_begin();o.tick_start(f,m,air,(-3.0e7,-3.0e7,3.0e7,3.0e7))
+                if not o.way.missed{panic("unexpected fireball impact")}
+                o.go(f,t,air,none,mut sounds);o.tick_end(f,t,air,-64,false,none,mut sounds)
+                emit(kind,mode,cold,turn,o.saved())
+            }
+        }else{
+            var o=ExperienceOrb.loaded(kind+1,seed,saved_row(kind,mode),mut lines) ?? panic("orb load")
+            for turn in 1..=7{
+                if cold and turn==4{o=ExperienceOrb.loaded(kind+1,seed,compound(o.saved()),mut lines) ?? panic("orb cold load")}
+                o.tick_start(f,m,t,types,air,-64,false,i64(turn));o.tick_rest(f,m,t,types,air,List<Follower>(),List<Follower>(),mut sounds)
+                emit(kind,mode,cold,turn,o.saved())
+            }
+        }
+    }}}
+}

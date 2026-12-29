@@ -40,7 +40,7 @@ final class LiveExperienceOrbs {
         boolean nativePushCandidate,pendingLidMove;
         double pendingLidDy;
         boolean savedEscapeSeed,savedEscapeRetired,lavaOwner,lavaTurn,lavaObserved;
-        int lavaFire;
+        int lavaFire,portalCooldown,unhurt;
         boolean waterOwner,waterObserved;
         LiveItemEntities.NativeProjectileFluid waterTurn;
         void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
@@ -48,6 +48,7 @@ final class LiveExperienceOrbs {
         Resident(ExperienceOrb orb,CompoundTag original,float pitch){
             this.orb=orb;this.original=original;this.pitch=pitch;selectorTags=StockSelectorTags.read(original);
             lavaFire=EntityNumbers.shortOr(original.children().get("Fire"),0);
+            portalCooldown=ResidentBodyTimers.portal(original);unhurt=ResidentBodyTimers.unhurt(original);
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -62,6 +63,7 @@ final class LiveExperienceOrbs {
             fields.put("fall_distance",new DoubleTag(fallDistance));
             if(waterObserved)fields.put("Fire",new ShortTag((short)0));
             if(lavaObserved)fields.put("Fire",new ShortTag((short)lavaFire));
+            ResidentBodyTimers.save(fields,portalCooldown,unhurt);
             return new CompoundTag(fields);
         }
     }
@@ -416,6 +418,8 @@ final class LiveExperienceOrbs {
                 r.lavaTurn=true;
             }
             var from=r.column();var before=o.position();
+            // Only a real own orb tick advances the common and base ticks.
+            if(r.unhurt>0)r.unhurt--;if(r.portalCooldown>0)r.portalCooldown--;
             o.tick(world,gameTime,players,roster::retained);terrain.finishNativeHitGround();var to=r.column();movedSection(r,before);
             if(!from.equals(to)){
                 if(!terrain.available(to))throw new IOException("orb entered unavailable column");

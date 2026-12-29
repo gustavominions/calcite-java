@@ -132,15 +132,21 @@ final class FeatureRegion {
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
             level=base.level(); properties=base.properties; wide=base.wide;
-            blocks=new int[level.height()*256]; nonAir=new int[level.height()/16];
-            for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-                int state=base.state(x,y,z);
-                blocks[((y-level.minY())<<8)|(z<<4)|x]=state;
-                if(!properties.air(state)) nonAir[(y-level.minY())>>4]++;
+            blocks=base.copyBlocks(); nonAir=new int[level.height()/16];
+            // Native RegionChunk.of scans the contiguous section rows.
+            // Uniform sections are one exact comparison plus one air fact;
+            // mixed rows retain their raw IDs and count each non-air cell.
+            for(int section=0;section<nonAir.length;section++){
+                int from=section<<12,to=from+4096;
+                if(Arrays.mismatch(blocks,from,to-1,blocks,from+1,to)==-1){
+                    nonAir[section]=properties.air(blocks[from])?0:4096;
+                }else{
+                    int count=0;
+                    for(int i=from;i<to;i++)count+=properties.air(blocks[i])?0:1;
+                    nonAir[section]=count;
+                }
             }
-            for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
-                baseFloor[(z<<4)|x]=base.oceanFloor(x,z); baseSurface[(z<<4)|x]=base.worldSurface(x,z);
-            }
+            base.copyGenerationHeights(baseFloor,baseSurface);
             for(int i=0;i<level.height()/16;i++) post.add(new ArrayList<>(base.fluidUpdates((level.minY()>>4)+i)));
         }
         private boolean savedInput;

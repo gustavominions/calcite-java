@@ -38,7 +38,7 @@ final class LiveSnowballs {
         final int frozenTicks;
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
-        Vec3 pos,velocity;float yaw,pitch;int age;
+        Vec3 pos,velocity;float yaw,pitch;int age,portalCooldown,unhurt;
         boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
         double fallDistance,pendingLidDy;
@@ -48,6 +48,7 @@ final class LiveSnowballs {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
             selectorTags=StockSelectorTags.read(original);
+            portalCooldown=ResidentBodyTimers.portal(original);unhurt=ResidentBodyTimers.unhurt(original);
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
             // ThrownItem.load_onto keeps the synced raw int; Body.load_from saves only positives.
             frozenTicks=EntityNumbers.intOr(original.children().get("TicksFrozen"),0);
@@ -56,6 +57,7 @@ final class LiveSnowballs {
             ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
             fallDistance=original.children().get("fall_distance") instanceof DoubleTag f?f.value():0;
         }
+        void tickTimers(){if(unhurt>0)unhurt--;if(portalCooldown>0)portalCooldown--;}
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks);}
         CompoundTag save()throws IOException{
@@ -70,6 +72,7 @@ final class LiveSnowballs {
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             if(frozenTicks>0)f.put("TicksFrozen",new IntTag(frozenTicks));else f.remove("TicksFrozen");
             if(pushObserved){f.put("fall_distance",new DoubleTag(fallDistance));f.put("OnGround",new ByteTag((byte)(ground?1:0)));}
+            ResidentBodyTimers.save(f,portalCooldown,unhurt);
             return new CompoundTag(f);
         }
     }
@@ -297,6 +300,7 @@ final class LiveSnowballs {
                     cachedViews=null;var start=ball.pos;boolean alreadyShot=ball.shot;
                     var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,false):null;
                     if(groundReceipt&&!world.nativeSnowballGroundImpact(start,v,block)){ball.age--;continue;}
+                    ball.tickTimers();
                     relocate(ball,hit==null?block.point():hit.point());
                     if(groundReceipt)settlePushFall(ball,start,v,ball.pos,true,true);
                     firstShot(ball);
@@ -335,6 +339,7 @@ final class LiveSnowballs {
             if(!from.equals(to))activate.at(to);
             cachedViews=null;
             var old=ball.pos;
+            ball.tickTimers();
             relocate(ball,end);ball.nativePushCandidate=false;
             double pushed=world.snowballBubbleY(old,end,v.y(),false);
             ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());

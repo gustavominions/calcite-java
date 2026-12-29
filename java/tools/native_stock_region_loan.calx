@@ -1,0 +1,130 @@
+/// Native RegionChunk.of contiguous section counts, base generation
+/// heights/marks and an actual stock flower_default placement.
+module native_stock_region_loan
+
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+
+struct Cells {air:u32; cave:u32; void_air:u32; stone:u32; water:u32; leaves:u32; grass:u32}
+
+fn block(t: Cells,rel: i32,height: i32,x: i32,z: i32,mode: i32) -> u32 {
+    if mode!=3 and x==8 and z==8 {
+        if rel==20 {return t.grass}
+        if rel==21 {return t.air}
+    }
+    if mode==0 {return if rel<height-16 {t.stone}else{t.air}}
+    if mode==1 {
+        return match (x*7+z*3+rel)&7 {
+            0=>t.air,1=>t.cave,2=>t.void_air,3=>t.water,4=>t.leaves,_=>t.stone,
+        }
+    }
+    if mode==3 {return t.air}
+    return match rel>>4 {
+        0=>t.stone,1=>t.water,2=>t.cave,3=>t.void_air,8=>t.leaves,_=>t.air,
+    }
+}
+
+fn blank(f: Facts,t: Cells,minimum: i32,height: i32,mode: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let sections=height/16
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for section in 0..sections {
+            if section%3==0 {marked.push([3u16,17u16,255u16])}
+            else {marked.push(List<u16>())}
+        }
+        var states=List<u16>()
+        for rel in 0..height {
+            for z in 0..16 {
+                for x in 0..16 {states.push(u16.wrap(block(t,rel,height,x,z,mode)))}
+            }
+        }
+        var floor=List<i32>()
+        var surface=List<i32>()
+        for i in 0..256 {
+            floor.push(minimum+(i*7)%height)
+            surface.push(minimum+(i*11+height/2)%height)
+        }
+        let filled=Filled {min_y:minimum,height:height,states:states,
+            ocean_floor:floor,world_surface:surface,marked:marked}
+        chunks.push(RegionChunk.of(f,filled))
+        biomes.push(Shared([0;usize.wrap(sections*64)]))
+    }
+    let zoom=Zoom {chunk_x:0,chunk_z:0,min_y:minimum,height:height,seed:1,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,1,63,AnyRandom.of(true,99999i64))
+}
+
+fn owned(c: RegionChunk,out: mut List<u8>) {
+    for n in c.non_air {word(mut out,u32.wrap(n))}
+    for y in c.filled.ocean_floor {word(mut out,u32.wrap(y))}
+    for y in c.filled.world_surface {word(mut out,u32.wrap(y))}
+    for marks in c.filled.marked {
+        word(mut out,u32.wrap(marks.len()))
+        for m in marks {word(mut out,u32(m))}
+    }
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers {blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let t=Cells {air:f.ids.air_state,cave:f.ids.cave_air_state,void_air:f.ids.void_air_state,
+        stone:f.default_state(f.named_block(String("stone"))!),water:f.default_state(f.ids.water),
+        leaves:f.default_state(f.named_block(String("oak_leaves"))!),grass:f.default_state(f.named_block(String("grass_block"))!)}
+    var catalog=Catalog.new()
+    let definition=#"{"feature":{"to_place":{"entries":[{"data":"minecraft:poppy","weight":2},{"data":"minecraft:dandelion","weight":1}],"type":"minecraft:weighted"},"type":"minecraft:simple_block"},"placement":[]}"#
+    let id=catalog.read_placed(data,f,rd,parse(String(definition))!)!
+    let temps=Temperatures.read(data,biomes,[])!
+    var out=List<u8>()
+    for (mode,minimum,height) in [(0,-64,384),(1,0,128),(2,-32,1056),(3,-64,384)] {
+        var r=blank(f,t,minimum,height,mode)
+        owned(r.chunks[4],mut out)
+        let e=Env {facts:f.copy(),ctx:GenContext {min_y:minimum,depth:height,sea:63},sky_light:true,gen_depth:height}
+        let g=Gen.new(e,catalog.copy(),Decoration.empty(),temps.copy())
+        var rng=WorldgenRandom.new(XoroshiroRandom.new(37))
+        let placed=place_placed(g,mut r,mut rng,id,8,minimum+21,8,false)!
+        word(mut out,if placed {1u32}else{0u32})
+        word(mut out,u32.wrap(rng.next_int()))
+        owned(r.chunks[4],mut out)
+        for rel in 0..height {
+            for z in 0..16 {
+                for x in 0..16 {
+                    word(mut out,r.section_state(f,x,minimum+rel,z)!)
+                }
+            }
+        }
+    }
+    write(out)
+    flush()
+}

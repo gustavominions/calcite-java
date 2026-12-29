@@ -27,7 +27,7 @@ final class LiveBlazeFireballs {
     private static final long GONE_SOURCE_TICKS=100;
     private final List<GoneSource> goneSources=new ArrayList<>();
     private static final class Ball {
-        int age;
+        int age,portalCooldown,unhurt;
         final int id;
         final UUID uuid,owner;
         final CompoundTag original;
@@ -46,11 +46,13 @@ final class LiveBlazeFireballs {
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
             this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
             selectorTags=StockSelectorTags.read(original);
+            portalCooldown=ResidentBodyTimers.portal(original);unhurt=ResidentBodyTimers.unhurt(original);
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
             ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
             fallDistance=original.children().get("fall_distance") instanceof DoubleTag f?f.value():0;
         }
+        void tickTimers(){if(unhurt>0)unhurt--;if(portalCooldown>0)portalCooldown--;}
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(id,uuid,pos,velocity,yaw,pitch,fireShown);}
         CompoundTag save(){
@@ -64,6 +66,7 @@ final class LiveBlazeFireballs {
             fields.put("Rotation",new ResidentRotation(yaw,pitch).save());
             fields.put("acceleration_power",new DoubleTag(power));
             if(pushObserved){fields.put("fall_distance",new DoubleTag(fallDistance));fields.put("OnGround",new ByteTag((byte)(ground?1:0)));}
+            ResidentBodyTimers.save(fields,portalCooldown,unhurt);
             return new CompoundTag(fields);
         }
     }
@@ -250,6 +253,7 @@ final class LiveBlazeFireballs {
                 var bodyWitness=alreadyShot&&hit!=null?owner.harmlessProjectileLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner,true):null;
                 var damageWitness=alreadyShot&&hit!=null&&bodyWitness==null?
                         owner.damagingFireballLandWitness(hit,start,solid?block.point():end,ball.age,ball.owner):null;
+                ball.tickTimers();
                 relocate(ball,hit==null?block.point():hit.point());
                 firstShot(ball);
                 world.finishNativeHitGround();
@@ -287,6 +291,7 @@ final class LiveBlazeFireballs {
                 dirty.add(from);if(end.y()<world.minY()-64)destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
             }
             if(!from.equals(to))activate.at(to);
+            ball.tickTimers();
             relocate(ball,end);ball.velocity=velocity;
             if(groundReceipt)settlePushFall(ball,before,velocity,true);
             else if(!zero(velocity))ball.nativePushCandidate=false;

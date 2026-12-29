@@ -47,7 +47,7 @@ final class LiveFireworks {
         final Stack stack;
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
-        int life, lifetime;
+        int life, lifetime,portalCooldown,unhurt;
         double fallDistance,pendingLidDy;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision,nativeRayCandidate,nativeRayObserved;
         boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
@@ -60,6 +60,7 @@ final class LiveFireworks {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
             this.owner=calcite.game.EntityUuids.read(original.children().get("Owner"));
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
+            portalCooldown=ResidentBodyTimers.portal(original);unhurt=ResidentBodyTimers.unhurt(original);
             selectorTags=StockSelectorTags.read(original);ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
             fallDistance=switch(original.children().get("fall_distance")){
@@ -80,6 +81,7 @@ final class LiveFireworks {
             fields.put("fall_distance",new DoubleTag(fallDistance));
             if(pushObserved||nativePushCandidate&&original.children().containsKey("OnGround"))fields.put("OnGround",new ByteTag((byte)(ground?1:0)));
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
+            ResidentBodyTimers.save(fields,portalCooldown,unhurt);
             return new CompoundTag(fields);
         }
         View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch,attached);}
@@ -261,6 +263,8 @@ final class LiveFireworks {
         boolean isolatedRound=rockets.size()==1;
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
+            // Native rocket_start runs commonTick and baseTick before moving.
+            if(r.unhurt>0)r.unhurt--;if(r.portalCooldown>0)r.portalCooldown--;
             if(!r.shot){
                 r.shot=true;
                 // Native rocket_start calls Projectile.tick at entry,

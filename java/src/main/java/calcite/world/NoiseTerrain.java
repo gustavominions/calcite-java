@@ -64,6 +64,17 @@ public final class NoiseTerrain {
 
         public Level level() { return level; }
         public int state(int x,int y,int z) { return states[(Objects.checkIndex(y-level.minY,level.height)<<8)|horizontal(x,z)]; }
+        /** Independent section-major loan of the filled terrain. Never
+         * expose the immutable source backing rows to the mutable owner. */
+        int[] copyBlocks(){
+            var copy=new int[level.height()*256];
+            System.arraycopy(states,0,copy,0,copy.length);
+            return copy;
+        }
+        void copyGenerationHeights(int[] floor,int[] surface){
+            System.arraycopy(oceanFloor,0,floor,0,256);
+            System.arraycopy(worldSurface,0,surface,0,256);
+        }
         public int worldSurface(int x,int z) { return worldSurface[horizontal(x,z)]; }
         public int oceanFloor(int x,int z) { return oceanFloor[horizontal(x,z)]; }
         /** Section-local fluid offsets in X, then Z, then descending block Y order. */

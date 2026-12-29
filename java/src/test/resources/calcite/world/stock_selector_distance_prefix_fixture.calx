@@ -1,0 +1,93 @@
+/// Native command selector parser and the exact private by_distance sort
+/// body on a supplied, already-admitted player-only directory. No network
+/// session, entity admission or live nonfinite player is implied.
+module stock_selector_distance_prefix_fixture
+import command.reader.{Reader}
+import command.selector.{Sorting,read_selector}
+import registry.builtin.{builtin_names}
+import registry.registries.{builtin_registries}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+const COUNT: usize = 512
+
+fn position(pattern:i32,i:usize)->(f64,f64,f64){
+    var x=f64(i32.wrap((i*7919)%257)-128)
+    var y=f64(i32.wrap((i*5)%9)+60)
+    var z=f64(i32.wrap((i*31)%131)-65)
+    if pattern==1 and (i%67==9 or i%67==10){x=f64.from_bits(0x7ff8000000000001u64)}
+    if pattern==2 and (i==0 or i%23==5){z=f64.from_bits(0xfff8000000000002u64)}
+    if pattern==3{
+        if i%17==0{x=f64.from_bits(0x7ff0000000000000u64)}
+        if i%17==1{x=f64.from_bits(0xfff0000000000000u64)}
+        if i%17==2{x=f64.from_bits(0x7fefffffffffffffu64)}
+        if i%17==3{x=f64.from_bits(0x8000000000000000u64)}
+    }
+    if pattern==4{x=if i%2==0{3.0}else{-3.0};y=64.0;z=0.0}
+    return (x,y,z)
+}
+// The sort and output statements below are verbatim the pinned
+// server/network.calx::by_distance tail (keyed is already populated).
+fn native_order(given:own List<(f64,usize)>,furthest:bool)->List<usize>{
+    var keyed=given
+        for i in 1..keyed.len() {
+            var j = i
+            while j > 0 {
+                let (after, _) = keyed[j]
+                let (before, _) = keyed[j - 1]
+                let moves = if furthest { after > before } else { after < before }
+                if not moves {
+                    break
+                }
+                let t = keyed[j]
+                keyed[j] = keyed[j - 1]
+                keyed[j - 1] = t
+                j -= 1
+            }
+        }
+        var out = List<usize>()
+        for (_, slot) in keyed {
+            out.push(slot)
+        }
+        return out
+}
+
+pub fn main(){
+    let names=builtin_names()
+    var all=builtin_registries()
+    var at:usize=0
+    while names[at]!="entity_type"{at+=1}
+    let types=all.swap_remove(at)
+    for pattern in 0..5{
+        for world in 0..2{
+            for filtered in 0..2{
+                for order in ["nearest","furthest"]{
+                    for limit in [1,2,3,7,17,32,64,65,257,1024]{
+                        let text=if world==0{"@a[sort={order},limit={limit}]"}else{"@a[x=0,sort={order},limit={limit}]"}
+                        var reader=Reader.new(text.copy())
+                        let s=read_selector(mut reader,types)!
+                        var keyed=List<(f64,usize)>()
+                        for n in 0..COUNT{
+                            // Native incoming global join order, or world entry order.
+                            let i=if s.world_limited{COUNT-1-n}else{n}
+                            if s.world_limited and i%5==0{continue}
+                            if filtered==1 and i%3==0{continue}
+                            let (px,py,pz)=position(pattern,i)
+                            let dx=px-(s.x??0.0)
+                            let dy=py-(s.y??64.0)
+                            let dz=pz-(s.z??0.0)
+                            keyed.push((dx*dx+dy*dy+dz*dz,i))
+                        }
+                        let sorted=native_order(keyed,s.order==Sorting.Furthest)
+                        var selected=List<String>()
+                        for i in sorted{
+                            if selected.len()>=usize.wrap(s.most){break}
+                            selected.push("P{i}")
+                        }
+                        println("{pattern}	{filtered}	{text}	{selected.len()}	{hex(sha256(selected.join(",").to_bytes()))}")
+                    }
+                }
+            }
+        }
+    }
+}
