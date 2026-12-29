@@ -137,6 +137,8 @@ public final class LiveItemEntities {
         public DryFloor(Move move,float friction){this(move,friction,1F,false);}
         public DryFloor(Move move,float friction,float speed){this(move,friction,speed,false);}
     }
+    /** Actual dry living restitution, later stepOn damping, and accepted native posts. */
+    public record NativeLivingRebound(Move move,Vec3 velocity,double fall,float distance,boolean stepped) {}
     /** Ordinary supported resident inside effects, consumed by its next self move. */
     public enum ResidentStuck {
         NONE(1,1,1), WEB(.25,(double).05F,.25), YOUNG_BERRY((double).8F,.75,(double).8F);
@@ -166,6 +168,9 @@ public final class LiveItemEntities {
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
         default boolean acceptNativeNeutralMovementEvents(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){return false;}
+        default int nativeLivingSlimeLayer(Vec3 feet,Vec3 wanted){return Integer.MIN_VALUE;}
+        default NativeLivingRebound nativeLivingSlimeFloor(UUID source,Vec3 feet,float width,float height,Vec3 wanted,
+                boolean ground,boolean noGravity,double fall,float distance,float nextStep,int layer){return null;}
         default boolean acceptNativeCorpseStep(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted){return false;}
         default boolean acceptNativeCorpseLanding(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted){return false;}
         /** Null means this ray cannot be resolved by the held stock cut. */

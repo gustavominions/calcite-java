@@ -1936,6 +1936,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
                                       float height,Vec3 ask,Vec3 actual,boolean stepped,boolean landed){
+        return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,stepped,landed,false,false);
+    }
+    private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
+                                      float height,Vec3 ask,Vec3 actual,boolean stepped,boolean landed,boolean bounced,boolean slimeStepOn){
         var end=move==null?feet:move.position();
         boolean ground=move==null?grounded:move.onGround();
         BlockPos support=move!=null&&move.supportKnown()?move.support():null;
@@ -1947,6 +1951,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // optional lower block. Standing is same support key here; the
             // unknown living step/event path remains excluded, not invented.
             plan.load(effect);
+            if(bounced)eventNowReads(plan,end);
             if(stepped){plan.load(StockLanding.onBlock(level,end,support,1.0e-5F));eventNowReads(plan,end);}
             var here=readBlock(end,0);var state=level.block(here);
             if(state.isEmpty())return false;
@@ -1956,6 +1961,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 plan.load(StockLanding.onBlock(level,end,support,.500001F));
             }
         }
+        if(slimeStepOn)plan.load(effect);
         // Mob.inside_walk gives dead bodies *no* living contacts. Its final
         // check_fall_dy nevertheless reads the effect block for an owned body.
         if(alive){
@@ -2006,6 +2012,82 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,height,"minecraft:step"));
         if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,height));
         return true;
+    }
+    private static final int SLIME_FLOOR=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:slime_block"));
+    @Override public int nativeLivingSlimeLayer(Vec3 feet,Vec3 wanted){
+        if(!headlessFrameAudienceFree()||!LiveItemEntities.boundedDryCarry(wanted)||!Double.isFinite(feet.y())
+                ||feet.y()<minY||feet.y()>=maxY)return Integer.MIN_VALUE;
+        // Cheap negative for ordinary air/stone before allocating another
+        // resident read plan. A candidate is not authority: the full shell
+        // and actual support below are still checked on this same turn.
+        int x=floor(feet.x()),z=floor(feet.z()),from=Math.max(minY,floor(Math.min(feet.y(),feet.y()+wanted.y())-3.001));
+        for(int y=floor(feet.y());y>=from;y--)
+            if(level.block(new BlockPos(x,y,z)).orElse(-1)==SLIME_FLOOR)return y;
+        return Integer.MIN_VALUE;
+    }
+    /** The ordinary stock living move owns full (not loose-item .8) restitution,
+     * then living travel drag, then the separate slime stepOn horizontal scale.
+     * Prove a continuous full slime plane under the entire held dry sweep.
+     * BOUNCE is before emit and HIT_GROUND, including zero-distance bounces;
+     * the headless cut has no particle audience even on a longer slime fall. */
+    @Override public LiveItemEntities.NativeLivingRebound nativeLivingSlimeFloor(java.util.UUID source,Vec3 feet,float width,float height,
+            Vec3 wanted,boolean ground,boolean noGravity,double prior,float distance,float nextStep,int layer){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||groundPost==null||bouncePost==null
+                ||source==null||!captureResidentReads||!readAlive||!readTravel||!Double.isFinite(prior)||prior<0
+                ||!LiveItemEntities.boundedDryCarry(wanted)||layer==Integer.MIN_VALUE)return null;
+        var b=simpleDryCover(feet,width,height,wanted);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(b==null||(b.x0>>4)!=(b.x1>>4)||(b.z0>>4)!=(b.z1>>4)||!level.blocksTicking(column)
+                ||feet.y()<layer+1.0||ground&&feet.y()!=layer+1.0)return null;
+        var factors=shapes.factors(registry.blockType(SLIME_FLOOR));
+        if(factors.friction()!=.8F||factors.bounceRestitution()!=1F||factors.speedFactor()!=1F
+                ||factors.jumpFactor()!=1F||!shapes.byState(SLIME_FLOOR).boxes().equals(List.of(NEUTRAL_FULL)))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++)for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0)return null;
+                if(y==layer){if(state!=SLIME_FLOOR)return null;}
+                else if(!climbExitAir(state)&&!(y<layer&&inertEscapeCube(state)))return null;
+            }
+        }
+        var move=moveBody(feet,wanted,width,height,false,0,true,true);
+        var end=move.position();
+        double gap=layer+1.0-feet.y(),dy=Math.max(wanted.y(),gap);
+        if(move.onGround()!=(wanted.y()<gap)||!end.equals(new Vec3(feet.x()+wanted.x(),feet.y()+dy,feet.z()+wanted.z()))
+                ||!column.equals(ChunkPos.containing(end.x(),end.z()))||move.horizontalCollision()
+                ||move.velocity().x()!=wanted.x()||move.velocity().z()!=wanted.z())return null;
+        if(move.onGround()&&(!move.supportKnown()||move.support()==null||move.support().y()!=layer))return null;
+        double gravity=noGravity?0:.08,restitution=move.onGround()&&-wanted.y()>gravity?1.0:0.0;
+        boolean bounced=restitution>0;
+        double vy=wanted.y();
+        if(move.onGround()){
+            double portion=bounced?dy/wanted.y():0.0,compensation=portion*gravity;
+            double drag=1.0+portion*((double).98F-1.0);
+            vy=(compensation-wanted.y())*drag*restitution;
+        }
+        float friction=ground?1F-(1F-.8F)*1F:1F;
+        float across=friction*(1F-(1F-.91F)*1F);
+        double vx=wanted.x()*(double)across,vz=wanted.z()*(double)across;
+        vy=(vy-gravity)*(double)(1F-(1F-.98F)*1F);
+        if(move.onGround()&&Math.abs(vy)<.1){
+            double scale=.4+Math.abs(vy)*.2;
+            vx*=scale;vz*=scale;
+        }
+        double actualDy=end.y()-feet.y(),fall=actualDy<0?prior-actualDy:prior;
+        boolean landed=move.onGround()&&fall>0;
+        float walked=distance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+        boolean stepped=move.onGround()&&walked>nextStep;
+        if((bounced||landed||stepped)&&!noSlimeReceivers(end)&&(slimeEventReceiver==null||!slimeEventReceiver.test(end)))return null;
+        var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
+        if(plan==null||geometry==null)return null;
+        plan.append(geometry);
+        var actual=new Vec3(end.x()-feet.x(),actualDy,end.z()-feet.z());
+        if(!fallAndSpeedReads(plan,move,feet,width,ground,true,true,height,wanted,actual,stepped,landed,bounced,move.onGround())
+                ||!level.acceptResidentReads(plan)){discardNativeResidentReads();return null;}
+        discardNativeResidentReads();
+        if(bounced)bodyReceipts.addLast(new ItemBounce(source,end));
+        if(stepped)bodyReceipts.addLast(new GroundLanding(source,end,SLIME_FLOOR,height,"minecraft:step"));
+        if(landed)bodyReceipts.addLast(new GroundLanding(source,end,SLIME_FLOOR,height));
+        return new LiveItemEntities.NativeLivingRebound(move,new Vec3(vx,vy,vz),move.onGround()?0:fall,walked,stepped);
     }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
         var bounds=simpleVerticalCover(feet,width,height,dy);

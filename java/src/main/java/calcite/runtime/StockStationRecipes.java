@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,15 +77,55 @@ public final class StockStationRecipes {
     private final List<Cook> cooks;
     private final List<Smith> smiths;
     private final List<Brew> brews;
-    private final List<Integer> potionInputs;
+    private final Cook[][] cookingByItem;
+    private final int[] reagentOrdinal;
+    private final boolean[] bottleInput;
+    // Rows exist only for actual bottle items; columns are (stock potion, dense reagent).
+    // Null catalog means a recipe uses a non-indexable potion predicate: preserve the scan.
+    private final Brew[][] brewingByBottle;
+    private final int reagentCount;
     private final java.util.Set<String> registered;
     private final Map<String,Float> cookingExperience;
 
     private StockStationRecipes(List<Cut> cuts,List<Cook> cooks,List<Smith> smiths,List<Brew> brews,List<Integer> potionInputs,
                                 java.util.Set<String> registered) {
         this.cuts=List.copyOf(cuts); this.cooks=List.copyOf(cooks);
-        this.smiths=List.copyOf(smiths); this.brews=List.copyOf(brews); this.potionInputs=List.copyOf(potionInputs);
+        this.smiths=List.copyOf(smiths); this.brews=List.copyOf(brews);
         this.registered=java.util.Set.copyOf(registered);
+        int itemCount=ScalarItemStacks.builtin().itemCount();
+        cookingByItem=new Cook[Heat.values().length][itemCount];
+        for(var recipe:this.cooks)for(int item:StockCraftingRecipes.ingredientItems(recipe.input())) {
+            var row=cookingByItem[recipe.heat().ordinal()];
+            if(row[item]==null)row[item]=recipe; // native first recipe in registry order
+        }
+        reagentOrdinal=new int[itemCount];Arrays.fill(reagentOrdinal,-1);
+        bottleInput=new boolean[itemCount];
+        for(int item:potionInputs)bottleInput[item]=true;
+        int reagents=0;
+        boolean direct=true;
+        for(var recipe:this.brews) {
+            direct &= recipe.input().potion()!=null && recipe.reagent().potion()==null;
+            for(int item:StockCraftingRecipes.ingredientItems(recipe.input().items()))bottleInput[item]=true;
+            for(int item:StockCraftingRecipes.ingredientItems(recipe.reagent().items()))
+                if(reagentOrdinal[item]<0)reagentOrdinal[item]=reagents++;
+        }
+        reagentCount=reagents;
+        if(direct) {
+            int potionCount=0;
+            while(StockPotionContents.name(potionCount)!=null)potionCount++;
+            brewingByBottle=new Brew[itemCount][];
+            for(var recipe:this.brews) {
+                int potion=StockPotionContents.index(recipe.input().potion());
+                for(int bottle:StockCraftingRecipes.ingredientItems(recipe.input().items())) {
+                    var row=brewingByBottle[bottle];
+                    if(row==null)row=brewingByBottle[bottle]=new Brew[potionCount*reagentCount];
+                    for(int reagent:StockCraftingRecipes.ingredientItems(recipe.reagent().items())) {
+                        int at=potion*reagentCount+reagentOrdinal[reagent];
+                        if(row[at]==null)row[at]=recipe;
+                    }
+                }
+            }
+        } else brewingByBottle=null;
         var experience=new HashMap<String,Float>();
         for(var recipe:cooks)experience.put(recipe.id(),recipe.experience());
         cookingExperience=Map.copyOf(experience);
@@ -99,23 +140,34 @@ public final class StockStationRecipes {
         return input == null ? List.of() : cuts.stream().filter(c->c.input().matches(input)).toList();
     }
     public Cook cooking(Heat heat,Stack input) {
-        if (input == null) return null;
-        for (var c : cooks) if (c.heat()==heat && c.input().matches(input)) return c;
-        return null;
+        if (heat==null || input==null || input.count()<=0 || input.item()>=reagentOrdinal.length) return null;
+        return cookingByItem[heat.ordinal()][input.item()];
     }
     public Smith smithing(Stack template,Stack base,Stack addition) {
         for (var s : smiths) if (s.matches(template,base,addition)) return s;
         return null;
     }
     public Brew brewing(Stack bottle,Stack reagent) {
+        if(bottle==null || reagent==null || bottle.count()<=0 || reagent.count()<=0 ||
+                bottle.item()>=bottleInput.length || reagent.item()>=reagentOrdinal.length)return null;
+        int r=reagentOrdinal[reagent.item()];
+        if(r<0)return null;
+        if(brewingByBottle!=null) {
+            var row=brewingByBottle[bottle.item()];
+            if(row==null)return null;
+            var value=ScalarItemStacks.builtin().effective(bottle,Component.POTION_CONTENTS);
+            if(!(value instanceof PotionValue p))return null;
+            int potion=StockPotionContents.index(p.potion());
+            return potion<0?null:row[potion*reagentCount+r];
+        }
         for (var b : brews) if (b.matches(bottle,reagent)) return b;
         return null;
     }
     public boolean acceptsReagent(Stack stack) {
-        return stack != null && brews.stream().anyMatch(b->b.reagent().items().matches(stack));
+        return stack!=null && stack.item()<reagentOrdinal.length && reagentOrdinal[stack.item()]>=0;
     }
     public boolean acceptsBottle(Stack stack) {
-        return stack != null && (potionInputs.contains(stack.item()) || brews.stream().anyMatch(b->b.input().items().matches(stack)));
+        return stack!=null && stack.item()<bottleInput.length && bottleInput[stack.item()];
     }
 
     public static StockStationRecipes load(Path bundle,PinnedVanillaRegistrySnapshot registry) throws IOException {

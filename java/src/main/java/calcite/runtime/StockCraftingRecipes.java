@@ -506,8 +506,17 @@ public final class StockCraftingRecipes {
         var ids = new HashSet<Integer>();
         collect(value, tags, ids);
         if (ids.isEmpty()) throw new Unsupported();
-        Set<Integer> fixed = Set.copyOf(ids);
-        return new Ingredient<>(stack -> fixed.contains(stack.item()));
+        return new Ingredient<>(new ItemHolderSet(Set.copyOf(ids)));
+    }
+    // Retain the actual loaded holder set, rather than recovering it by testing synthetic stacks.
+    // Identity semantics stay the same as the original captured predicate.
+    static final class ItemHolderSet implements java.util.function.Predicate<Stack> {
+        final Set<Integer> ids;
+        ItemHolderSet(Set<Integer> ids) { this.ids=ids; }
+        @Override public boolean test(Stack stack) { return ids.contains(stack.item()); }
+    }
+    static Set<Integer> ingredientItems(Ingredient<Stack> ingredient) {
+        return ((ItemHolderSet)ingredient.accepts()).ids;
     }
     private static void collect(Object value, Map<String,List<Integer>> tags, Set<Integer> out) throws Unsupported {
         if (value instanceof List<?> values) {

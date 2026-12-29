@@ -1,0 +1,112 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_resident_slime_floor_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_resident_slime_floor_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts}
+import world.inside.{inside_blocks,risen}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {slime:u32,reads:ChunkReads}
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if y==63{return some(self.slime)}
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let w=Floor{slime:block(f,"minecraft:slime_block"),reads:ChunkReads.new()}
+        for (mode,y,vx,vy,vz,fall,ground) in [
+                (0,64.125,0.0,-0.45,0.0,0.5,false),
+                (1,64.02,0.0,-0.04,0.0,2.0,false),
+                (2,64.0,0.16,-0.08,0.08,0.0,true),
+                (3,64.01,-0.1,-0.2,0.08,0.75,false),
+                (4,64.0,0.0,-0.2,0.0,0.0,true),
+                (5,64.02,0.0,-0.28,0.0,8.0,false),
+                (6,64.03,0.22,-0.08,0.13,0.0,false),
+                (7,64.04,0.3,-0.25,0.0,0.5,false),
+                (8,64.0,1.8,-0.05,0.0,0.0,true),
+                (9,64.0,-1.8,-0.081,0.0,0.0,true),
+                // An upward/idle saved fall of negative zero stays negative zero
+                // until native accumulation sees actual descent or landing.
+                (10,64.125,0.0,0.1,0.0,f64.from_bits(0x8000000000000000),false)]{
+            for no_gravity in [false,true]{
+                if (mode==8 or mode==9) and no_gravity{continue}
+                var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,8.5,y,8.5)
+                mob.living.set_health(lf,4.0f32)
+                mob.living.body.vx=vx;mob.living.body.vy=vy;mob.living.body.vz=vz
+                mob.living.body.fall=fall;mob.living.body.on_ground=ground;mob.living.body.no_gravity=no_gravity
+                for tick in 1..=12{
+                    if tick==7{
+                        let old=mob.living.body
+                        var cold=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,old.x,old.y,old.z)
+                        cold.living.set_health(lf,4.0f32)
+                        cold.living.body.vx=old.vx;cold.living.body.vy=old.vy;cold.living.body.vz=old.vz
+                        cold.living.body.fall=old.fall;cold.living.body.on_ground=old.on_ground;cold.living.body.no_gravity=no_gravity
+                        mob=cold
+                    }
+                    w.reads.clear();w.reads.taken()
+                    mob.living.body.xo=mob.living.body.x;mob.living.body.yo=mob.living.body.y;mob.living.body.zo=mob.living.body.z
+                    var sounds=List<EntitySound>()
+                    _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                    _=mob.living.ai_start_as(false,true)
+                    mob.living.ai_rest(lf,f,m,t,w,false,true,mut sounds)
+                    _=mob.living.step_on_block_fast(lf,f,t,w)
+                    mob.living.body.finish_moves()
+                    let moves=mob.living.body.last_moves.copy()
+                    _=inside_blocks(f,w,moves,mob.living.body.width,mob.living.body.height,mob.living.body.fall)
+                    mob.living.check_fall_dy(lf,f,m,t,w,risen(moves),mut sounds)
+                    let events=mob.living.take_game_events()
+                    mob.living.body.first_tick=false
+                    print("{kind_name} {mode} {no_gravity} {tick} {bits(mob.living.body.x)} {bits(mob.living.body.y)} {bits(mob.living.body.z)} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)} {mob.living.body.on_ground} {events.len()}")
+                    for (event,at,state,by,asked) in events{
+                        if at!=(mob.living.body.x,mob.living.body.y,mob.living.body.z) or not asked or by.untargetable {panic("event source {event} {at} {asked}")}
+                        if event=="minecraft:bounce" and state!=none {panic("bounce state")}
+                        if event=="minecraft:hit_ground" and state!=some(w.slime){panic("ground state")}
+                        print(" {event}")
+                    }
+                    print(" {sounds.len()}")
+                    for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+                    if not events.is_empty(){for i in 0usize..4{if let (packed,_)=w.reads.slot(i){print(" {packed}")}}}
+                    println("")
+                    mob.living.shown.clear();mob.living.shown_after.clear()
+                }
+            }
+        }
+    }
+}

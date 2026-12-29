@@ -1575,6 +1575,11 @@ final class LiveResidentMobs {
                         residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
                 vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
             }else vy=v.y()-(m.noGravity?0:.08);
+            if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
+                    &&m.mate==null&&tickNativeLivingSlimeFloor(m,from,owner)){
+                tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+                world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+            }
             LiveItemEntities.NativeLivingWater wetCarry=null;
             // This continuous shallow lane starts where the actual loaded
             // body's first native base tick is already wet (no splash).
@@ -1775,6 +1780,35 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+    }
+    private boolean tickNativeLivingSlimeFloor(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
+        if(!world.headlessFrameAudienceFree()||ambientSounds==null||!simpleVerticalBody(m,owner,from)||!knownCarryPeer(m)
+                ||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE)return false;
+        var want=new Vec3(snapSmall(m.velocity.x())+0.0,snapSmall(m.velocity.y())+0.0,snapSmall(m.velocity.z())+0.0);
+        int layer=world.nativeLivingSlimeLayer(m.pos,want);
+        if(layer==Integer.MIN_VALUE||!isolatedDryCarry(m,want)||!owner.simpleCarryResidents(m.box(),want))return false;
+        // Even a vertical landing can have a due STEP from prior horizontal
+        // air travel. Keep the existing continuous emission witness.
+        if(m.movementEmissionLost||neutralAdultStep(m,m.pos)==null)return false;
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
+        try{
+            var rebound=world.nativeLivingSlimeFloor(m.uuid,m.pos,(float)m.width(),(float)m.height(),want,m.ground,m.noGravity,
+                    m.fallDistance,m.moveEmissionDistance,m.nextEmissionStep,layer);
+            if(rebound==null)return false;
+            var move=rebound.move();
+            if(m.look!=null)m.look.body(m.pos,move.position(),m.yaw);
+            relocate(m,move.position());m.ground=move.onGround();m.velocity=rebound.velocity();m.fallDistance=rebound.fall();
+            m.moveEmissionDistance=rebound.distance();
+            if(rebound.stepped()){
+                m.nextEmissionStep=(float)((int)m.moveEmissionDistance+1L);
+                if(!m.presentation.silent())ambientSounds.accept(neutralAdultStep(m,m.pos));
+            }
+            // Slime fallOn's damage multiplier is zero; no gear/passengers,
+            // soil, or public dust audience are admitted. Fall reset and the
+            // real BOUNCE/STEP/HIT_GROUND receipts have already been accepted.
+            finishOrdinaryBodyRain(m,true);
+            return true;
+        }finally{world.discardNativeResidentReads();}
     }
     /** D515: only a vertical stock adult air move (or stationary NoAI
      * turn), with the effect countdown committed before its exact travel.

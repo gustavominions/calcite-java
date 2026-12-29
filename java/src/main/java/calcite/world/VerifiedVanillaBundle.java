@@ -111,7 +111,13 @@ public final class VerifiedVanillaBundle {
     }
 
     public ZipInputStream serverEntries(){
-        return index==null?new ZipInputStream(new ByteArrayInputStream(server)):index.cursor();
+        // A boot already paid to index these authenticated immutable bytes
+        // for its world data view. Give independent catalog ZIP readers the
+        // same in-memory places, not the disk-backed world file source, so
+        // unread entries never require a deflate pass. A nonboot acquisition
+        // still takes its existing default or explicit indexed path.
+        var indexed=index!=null?index:worldIndex;
+        return indexed==null?new ZipInputStream(new ByteArrayInputStream(server)):indexed.cursor();
     }
 
     byte[] gsonBytes(){return gson.clone();}

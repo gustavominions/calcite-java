@@ -381,15 +381,18 @@ public final class StockStationMenu {
                 consume(4,drops);
             }
         }
-        boolean can=false;
-        for(int n=0;n<3;n++)if(recipes.brewing(slots[n],slots[3])!=null)can=true;
+        // Native isBrewable only needs the first match; completion needs each match once.
+        // The reagent and bottles are unmodified between the check and assembly.
+        var r0=recipes.brewing(slots[0],slots[3]);
+        var r1=(progress==1 || r0==null)?recipes.brewing(slots[1],slots[3]):null;
+        var r2=(progress==1 || r0==null&&r1==null)?recipes.brewing(slots[2],slots[3]):null;
+        boolean can=r0!=null||r1!=null||r2!=null;
         if(progress>0) {
             --progress;
             if(progress==0&&can) {
-                for(int n=0;n<3;n++) {
-                    var r=recipes.brewing(slots[n],slots[3]);
-                    if(r!=null)slots[n]=r.result();
-                }
+                if(r0!=null)slots[0]=r0.result();
+                if(r1!=null)slots[1]=r1.result();
+                if(r2!=null)slots[2]=r2.result();
                 consume(3,drops);
             } else if(!can||!Objects.equals(brewingItem,slots[3]==null?null:StockItemData.name(slots[3].item())))progress=0;
         } else if(can&&brewFuel>0) {

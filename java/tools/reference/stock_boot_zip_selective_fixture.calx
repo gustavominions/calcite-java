@@ -1,0 +1,23 @@
+/// Native verified local ZIP selective data/language manifest, no network.
+module stock_boot_zip_selective_fixture
+import pack.vanilla.{vanilla_jar}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var rows=List<String>()
+    var bytes:u64=0
+    for i in 0..jar.len(){
+        let name=jar.name(i)
+        if name.ends_with("/") or not (name.starts_with("data/") or name=="assets/minecraft/lang/en_us.json"
+                or name=="assets/minecraft/lang/deprecated.json"){continue}
+        let value=jar.read_named(name)!
+        bytes+=u64(value.len())
+        rows.push("{name}\t{value.len()}\t{hex(sha256(value))}")
+    }
+    rows.sort()
+    let manifest="{rows.join("\n")}\n"
+    println("{rows.len()}\t{bytes}\t{hex(sha256(manifest.to_bytes()))}")
+}
