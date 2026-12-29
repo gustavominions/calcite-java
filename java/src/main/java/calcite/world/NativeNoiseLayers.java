@@ -93,21 +93,79 @@ final class NativeNoiseLayers {
         }
     }
     private record Table(int index,Layer layer,double xz,double y){}
-    static final class Bound {
+    interface Mapping {
+        int layers();
+        int tableCount();
+        int layerStart(TerrainNoise noise);
+        void checkTableSpan(TerrainNoise noise,double xz,double y,int at);
+    }
+
+    /** Independently construct native constants from the exact Java noise
+     * owners in cache-preparation order, and the writer's actual first use
+     * of each corner sampler. Nothing reads a native plan or output. */
+    static final class Construction implements Mapping {
+        private final long lo,hi;
+        private final List<Layer> layers=new ArrayList<>();
+        private final Map<TerrainNoise,Integer> starts=new IdentityHashMap<>();
+        private final List<Table> tables=new ArrayList<>();
+        Construction(long lo,long hi,List<TerrainNoise> order){
+            this.lo=lo;this.hi=hi;
+            for(var noise:order){
+                if(noise==null||starts.putIfAbsent(noise,layers.size())!=null)
+                    throw new IllegalArgumentException("duplicate or absent native noise owner");
+                layers.addAll(noise.nativeLayers());
+            }
+            if(layers.isEmpty())throw new IllegalArgumentException("empty native stock layers");
+        }
+        public int layers(){return layers.size();}
+        public int tableCount(){return tables.size();}
+        public int layerStart(TerrainNoise noise){
+            var start=starts.get(noise);
+            if(start==null)throw new IllegalArgumentException("native noise was not in preparation order");
+            return start;
+        }
+        public void checkTableSpan(TerrainNoise noise,double xz,double y,int at){
+            int start=layerStart(noise);
+            if(at!=tables.size())throw new IllegalArgumentException("stock first-use order differs");
+            for(int k=0;k<noise.nativeLayerCount();k++){
+                var layer=layers.get(start+k);
+                if(layer.simplex)throw new IllegalArgumentException("simplex layer in Perlin table");
+                tables.add(new Table(start+k,layer,xz*layer.frequency,y*layer.frequency));
+            }
+        }
+        List<byte[]> constants(){
+            var perms=ByteBuffer.allocate(layers.size()*256);
+            var lay=ByteBuffer.allocate(layers.size()*64).order(ByteOrder.LITTLE_ENDIAN);
+            var amps=ByteBuffer.allocate(tables.size()*4).order(ByteOrder.LITTLE_ENDIAN);
+            var places=ByteBuffer.allocate(tables.size()*4).order(ByteOrder.LITTLE_ENDIAN);
+            var scales=ByteBuffer.allocate(tables.size()*16).order(ByteOrder.LITTLE_ENDIAN);
+            for(int i=0;i<layers.size();i++){
+                var p=layers.get(i);perms.put(p.permutation);
+                lay.putDouble(p.x).putDouble(p.y).putDouble(p.z).putDouble(p.frequency).putDouble(p.amp).putDouble(p.fudge);
+                lay.putLong(i==0?lo:0).putLong(i==0?hi:0);
+            }
+            for(var t:tables){
+                amps.putFloat(t.layer.amp);places.putInt(t.index);scales.putDouble(t.xz).putDouble(t.y);
+            }
+            return List.of(perms.array(),lay.array(),amps.array(),places.array(),scales.array());
+        }
+    }
+
+    static final class Bound implements Mapping {
         private final int layers;
         private final List<Table> tables;
         private final Map<TerrainNoise,Integer> starts;
         Bound(int layers,List<Table> tables,Map<TerrainNoise,Integer> starts){
             this.layers=layers;this.tables=List.copyOf(tables);this.starts=new IdentityHashMap<>(starts);
         }
-        int layers(){return layers;}
-        int tableCount(){return tables.size();}
-        int layerStart(TerrainNoise noise){
+        public int layers(){return layers;}
+        public int tableCount(){return tables.size();}
+        public int layerStart(TerrainNoise noise){
             Integer id=starts.get(noise);
             if(id==null)throw new IllegalArgumentException("native noise has no unique owner span");
             return id;
         }
-        void checkTableSpan(TerrainNoise noise,double xz,double y,int at){
+        public void checkTableSpan(TerrainNoise noise,double xz,double y,int at){
             int start=layerStart(noise),n=noise.nativeLayerCount();
             if(at<0||at+n>tables.size())throw new IllegalArgumentException("native table span outside layout");
             for(int k=0;k<n;k++){

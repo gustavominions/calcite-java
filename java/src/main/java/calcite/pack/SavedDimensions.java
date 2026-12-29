@@ -42,7 +42,7 @@ final class SavedDimensions {
         if(group.equals("timeline")){
             block.add(required("clock",v->holder("world_clock",v,bindings,false)));
             block.add(optional("period_ticks",v->boundedInt(v,1,Integer.MAX_VALUE,"Value must be positive: "),null));
-            block.add(optional("tracks",SavedDimensions::emptyMap,EMPTY));
+            block.add(optional("tracks",SavedVisualAttributes::tracks,EMPTY));
             block.add(optional("time_markers",SavedDimensions::markers,EMPTY));
         }else{
             block.add(optional("has_fixed_time",SavedDimensions::flag,FALSE));
@@ -58,7 +58,7 @@ final class SavedDimensions {
             block.add(required("monster_spawn_block_light_limit",v->range(v,0,15)));
             block.add(optional("skybox",v->choice(v,Set.of("none","overworld","end")),new StringTag("overworld")));
             block.add(optional("cardinal_light",v->choice(v,Set.of("default","nether")),new StringTag("default")));
-            block.add(optional("attributes",SavedDimensions::emptyMap,EMPTY));
+            block.add(optional("attributes",SavedVisualAttributes::attributes,EMPTY));
             block.add(optional("timelines",v->holders("timeline",v,bindings),EMPTY_LIST));
             block.add(optional("default_clock",v->holder("world_clock",v,bindings,false),null));
         }
@@ -85,15 +85,30 @@ final class SavedDimensions {
             if(group.equals("dimension_type")){
                 String error=dimensionError(out);
                 if(error!=null)return OrdinaryRegistryCodec.rejected("Caught exception decoding "+show(value)+": "+error);
-            }else if(out.get("period_ticks") instanceof IntTag period&&out.get("time_markers") instanceof CompoundTag markers){
-                for(var source:((Map<?,?>)value.get("time_markers")).keySet()){
-                    String name=identifier((String)source);
-                    Tag marker=markers.children().get(name);
-                    int ticks=marker instanceof IntTag tick?tick.value():((IntTag)((CompoundTag)marker).children().get("ticks")).value();
-                    if(ticks>=period.value()){
-                        String error="Time Marker ResourceKey[minecraft:clock_time_marker / "+name
-                                +"] must be in range [0; "+period.value()+")";
-                        return OrdinaryRegistryCodec.rejected(errors.isEmpty()?error:String.join("; ",errors.reversed())+"; "+error);
+            }else if(out.get("period_ticks") instanceof IntTag period){
+                if(out.get("time_markers") instanceof CompoundTag markers)
+                    for(var source:((Map<?,?>)value.get("time_markers")).keySet()){
+                        String name=identifier((String)source);
+                        Tag marker=markers.children().get(name);
+                        int ticks=marker instanceof IntTag tick?tick.value():((IntTag)((CompoundTag)marker).children().get("ticks")).value();
+                        if(ticks>=period.value()){
+                            String error="Time Marker ResourceKey[minecraft:clock_time_marker / "+name
+                                    +"] must be in range [0; "+period.value()+")";
+                            return OrdinaryRegistryCodec.rejected(errors.isEmpty()?error:String.join("; ",errors.reversed())+"; "+error);
+                        }
+                    }
+                if(out.get("tracks") instanceof CompoundTag tracks){
+                    for(var source:((Map<?,?>)value.get("tracks")).keySet()){
+                        String name=identifier((String)source);
+                        var track=(CompoundTag)tracks.children().get(name);
+                        var frames=(ListTag)track.children().get("keyframes");
+                        for(Tag frame:frames.elements()){
+                            int ticks=((IntTag)((CompoundTag)frame).children().get("ticks")).value();
+                            if(ticks>period.value()){
+                                errors.add("Keyframe at tick "+ticks+" must be in range [0; "+period.value()+"]");
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -150,12 +165,6 @@ final class SavedDimensions {
         if(value instanceof Boolean b)return new ByteTag((byte)(b?1:0));
         if(value instanceof calcite.data.JsonReader.NumberToken)return new ByteTag((byte)(number(value).byteValue()==0?0:1));
         throw new IllegalArgumentException("Not a boolean: "+show(value));
-    }
-
-    private static Tag emptyMap(Object value){
-        if(!(value instanceof Map<?,?> fields))throw new IllegalArgumentException("Not a JSON object: "+show(value));
-        if(!fields.isEmpty())throw outside("custom dimension attributes or timeline tracks");
-        return EMPTY;
     }
 
     private static Tag choice(Object value,Set<String> names){

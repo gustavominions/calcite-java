@@ -142,7 +142,7 @@ public final class NoiseTerrain {
         return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
     }
     NativeNoiseLayers.Inventory nativeNoiseLayers(){return density.nativeNoiseLayers(settings.localAquifer);}
-    NativeStockCornerText.Generated nativeCornerText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Bound bound){
+    NativeStockCornerText.Generated nativeCornerText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Mapping bound){
         cut.verify(this,cx,cz,level);
         return density.nativeCornerText(cut.corners(),bound);
     }
@@ -160,6 +160,21 @@ public final class NoiseTerrain {
         return NativeStockProgramText.emit(cut.corners(),cut.layout(),bound,
                 nativeCornerText(cut,cx,cz,level,bound),nativeBlockText(cut,cx,cz,level),
                 settings.sea,fluid==LAVA,settings.fluid.equals("water"),fluid==AIR,density.legacyRandom(),settings==Setting.END);
+    }
+
+    /** Construct the complete inert stock plan from selected Java facts,
+     * including fresh seeded noise constants and first-use table order.
+     * A native serialized plan is not required or read by this method. */
+    NativeWorldgenPlan nativeStockPlan(NativeTerrainFill cut,int cx,int cz,Level level){
+        cut.verify(this,cx,cz,level);
+        if(level.minY()!=settings.minY||level.height()!=settings.height)
+            throw new IllegalArgumentException("not a complete stock plan extent");
+        var built=density.nativeNoiseConstruction(settings.localAquifer);
+        var lowered=nativeCornerText(cut,cx,cz,level,built);
+        String source=NativeStockProgramText.emit(cut.corners(),cut.layout(),built,lowered,
+                nativeBlockText(cut,cx,cz,level),settings.sea,fluid==LAVA,settings.fluid.equals("water"),
+                fluid==AIR,density.legacyRandom(),settings==Setting.END);
+        return NativeWorldgenPlan.stock(source,built,lowered.columns(),cut.corners(),cut.layout());
     }
 
     String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){

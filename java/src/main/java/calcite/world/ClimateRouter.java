@@ -113,7 +113,20 @@ public final class ClimateRouter {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
     }
 
+    private static final class NativeNoiseOrder {
+        static final Map<?,?> DATA=load();
+        private static Map<?,?> load(){
+            try(var resource=ClimateRouter.class.getResourceAsStream("native-noise-order-26.4.1.json.gz");
+                var zip=new GZIPInputStream(Objects.requireNonNull(resource,"stock cache preparation order"))){
+                byte[] bytes=zip.readNBytes(16_385);
+                if(bytes.length>16_384)throw new IOException("native noise order exceeds its byte budget");
+                return (Map<?,?>)JsonReader.parseFrame(new String(bytes,StandardCharsets.UTF_8));
+            }catch(IOException e){throw new IllegalStateException("reading pinned native noise order",e);}
+        }
+    }
+
     private final Tables data;
+    private final String setting;
     private final Sampler[] functions;
     private final TerrainNoise[] noises;
     private final int[] fields,gridSlotByNode;
@@ -136,7 +149,8 @@ public final class ClimateRouter {
 
     ClimateRouter(String settings,long seed,boolean terrain,Boolean legacyOverride) {
         data = terrain ? TerrainTables.DATA : BuiltIn.DATA;
-        var raw = data.settings.get(qualified(settings));
+        setting=qualified(settings);
+        var raw = data.settings.get(setting);
         if (raw == null) throw new IllegalArgumentException("no climate settings "+settings);
         var roots = list(raw);
         this.seed = seed;
@@ -572,7 +586,7 @@ public final class ClimateRouter {
 
     /** Offline native layer/axis binding of the actual compiled stock
      * sampler instances, not a new graph or a new source of terrain. */
-    NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Bound bound) {
+    NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound) {
         if(bulkFinal==null||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
             throw new IllegalArgumentException("not a stock corner compiler root");
         return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),index->noises[index],endNoise,fields);
@@ -597,8 +611,44 @@ public final class ClimateRouter {
                 index->noises[index].normalParametersRange());
     }
 
-    NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer) {
-        if(bulkFinal==null)throw new IllegalArgumentException("no stock density plan");
+    /** Prepared cache order is extracted from the verified stock archive.
+     * The rows reference the existing compiled Java graph, not native
+     * serialized constants. Grid/layer data are then computed from them. */
+    NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer){
+        var used=new boolean[functions.length];
+        nativeReachable(fields[6],used);
+        if(aquifer)for(int i=8;i<fields.length;i++)nativeReachable(fields[i],used);
+        var order=new ArrayList<TerrainNoise>();
+        for(Object row:list(NativeNoiseOrder.DATA.get(setting))){
+            int id=integer(row);
+            if(id<0||id>=used.length||!used[id])throw new IllegalArgumentException("noise owner outside selected stock roots");
+            var n=list(data.nodes.get(id));String op=(String)n.getFirst();
+            switch(op){
+                case "n","n0","a","b" -> order.add(noises[integer(n.get(1))]);
+                case "old" -> {var p=blendedNoises[id].nativeParts();order.add(p.lower());order.add(p.upper());order.add(p.center());}
+                case "end" -> order.add(endNoise);
+                default -> throw new IllegalArgumentException("not a native stock noise owner");
+            }
+        }
+        // Explicit coverage of actual selected noise owners, not just
+        // values used by emitted branches (native export includes both).
+        var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<TerrainNoise,Boolean>());
+        seen.addAll(order);
+        for(int i=0;i<used.length;i++)if(used[i]){
+            var n=list(data.nodes.get(i));
+            boolean covered=switch((String)n.getFirst()){
+                case "n","n0","a","b" -> seen.contains(noises[integer(n.get(1))]);
+                case "old" -> {var p=blendedNoises[i].nativeParts();yield seen.contains(p.lower())&&seen.contains(p.upper())&&seen.contains(p.center());}
+                case "end" -> seen.contains(endNoise);
+                default -> true;
+            };
+            if(!covered)throw new IllegalArgumentException("native stock preparation misses a reachable noise");
+        }
+        long[] seeds=nativeAquiferSeeds(aquifer);
+        return new NativeNoiseLayers.Construction(seeds[0],seeds[1],order);
+    }
+
+    private long[] nativeAquiferSeeds(boolean aquifer){
         long lo=0,hi=0;
         if(aquifer){
             if(legacy)lo=previous.fromHashOf("minecraft:aquifer").forkPositional().seed();
@@ -607,7 +657,13 @@ public final class ClimateRouter {
                 lo=r.lo();hi=r.hi();
             }
         }
-        var out=new NativeNoiseLayers.Inventory(lo,hi);
+        return new long[]{lo,hi};
+    }
+
+    NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer) {
+        if(bulkFinal==null)throw new IllegalArgumentException("no stock density plan");
+        long[] seeds=nativeAquiferSeeds(aquifer);
+        var out=new NativeNoiseLayers.Inventory(seeds[0],seeds[1]);
         var used=new boolean[functions.length];
         // Only the selected density, surface and aquifer roots. Native
         // Functions precompile_shape does not take unrelated biome roots.

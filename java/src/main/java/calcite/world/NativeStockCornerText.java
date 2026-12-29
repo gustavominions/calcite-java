@@ -15,7 +15,7 @@ import static calcite.world.NativeStockBlockText.literal;
 /** Inert native Writer corner/column lowering for the pinned stock DAGs.
  * It reuses only independently verified owner/layer table spans. */
 final class NativeStockCornerText {
-    record Generated(String curves,String kernels,List<String> aquifer){}
+    record Generated(String curves,String kernels,List<String> aquifer,int columns){}
     private enum Place { ANYWHERE, CORNERS, UP_COLUMN }
     private static IllegalArgumentException unsupported(String why){return new IllegalArgumentException("stock corner text: "+why);}
     private static float number(List<?> n,int i){return ((Number)n.get(i)).floatValue();}
@@ -34,7 +34,7 @@ final class NativeStockCornerText {
     }
 
     private final List<?> nodes;
-    private final NativeNoiseLayers.Bound bound;
+    private final NativeNoiseLayers.Mapping bound;
     private final IntFunction<DensityBlended.Parts> old;
     private final IntFunction<TerrainNoise> noises;
     private final TerrainNoise islands;
@@ -49,7 +49,7 @@ final class NativeStockCornerText {
     private final Map<Integer,Integer> tableStarts=new HashMap<>();
     private final StringBuilder body=new StringBuilder();
     private int names,indent=1,tableWords;
-    private NativeStockCornerText(List<?> nodes,NativeNoiseLayers.Bound bound,
+    private NativeStockCornerText(List<?> nodes,NativeNoiseLayers.Mapping bound,
                 IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,
                 NativeStockSplineText splines,Place place,boolean points,String by){
         this.nodes=nodes;this.bound=bound;this.old=old;this.noises=noises;this.islands=islands;this.splines=splines;this.place=place;this.points=points;
@@ -397,7 +397,7 @@ final class NativeStockCornerText {
                 +"  }\n  return ("+lower+");\n}";
     }
 
-    static Generated emit(List<?> nodes,NativeTerrainCorners.Layout grid,NativeNoiseLayers.Bound bound,
+    static Generated emit(List<?> nodes,NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound,
                         IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,int[] fields){
         if(grid.grids().size()!=1&&grid.grids().size()!=5)throw unsupported("not a pinned stock interpolation root");
         var curves=new NativeStockSplineText(nodes);
@@ -431,6 +431,6 @@ final class NativeStockCornerText {
             var surface=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.UP_COLUMN,true,"by");
             aq.add(surface.surface(fields[13]));
         }
-        return new Generated(curves.text(),out.toString(),List.copyOf(aq));
+        return new Generated(curves.text(),out.toString(),List.copyOf(aq),values.size());
     }
 }

@@ -96,3 +96,49 @@ controls remain refused. Six stock/declared regression suites pass;
 the previous fixed stock named NBT hash remains exact, and the stock
 wire owner is unchanged. No custom component registration, arbitrary
 registry lookup, live inventory authority or gameplay effect added.
+
+## Bound named nested templates and saved recipe descriptors
+
+The ordinary native persistent codecs for six item-template families
+(`bundle_contents`, `container`, `charged_projectiles`,
+`use_remainder`, `sulfur_cube_content`, `pot_decorations`) now use
+a separate immutable saved-name projection in the explicit declared
+item owner. A child can name any actual stock or admitted declared
+item in this same registry. Native `ItemStackTemplate` differs from
+a real stack: a bare name or count-one input becomes a named record
+with no count, and its explicit patch/removals are kept even when
+equal to or absent from that child's defaults. Only the outer
+`ItemStack` applies its own defaults and effective stack bound.
+No child default is expanded or materialized. Container templates
+validate each supplied record (including earlier duplicates) and
+emit the last valid value per slot in ascending slot order, as
+native `fromSlots/asSlots` does. The two item-independent recipe-key
+and seeded loot-table descriptors also persist in their native forms;
+nothing executes or resolves a recipe or loot table.
+
+Existing stock depth two, root-inclusive 64-node, 16-template list
+and 256-slot container bounds remain enforced over the complete
+detached tree. Unknown or air names, malformed child fields, duplicate
+component aliases, invalid counts, unbound child codecs, reserved
+carrier markers, unsupported own defaults and malformed recipe/loot
+descriptors refuse the complete named record. Stock roots containing
+custom children remain refused by the ordinary stock save and wire
+owner; custom roots still cannot produce a stock live stack.
+
+The pinned `declared_nested_templates_fixture.calx` loads actual
+native registries, binds three local fixture declarations and runs
+nineteen complete `ItemCodecs.stack_reporting` inputs, including
+outer default elision, retained child patch and removals, bare and
+count-one templates, count-99 templates independent of live stack
+capacity, nested mixed names, all six families, ordered recipe keys
+and signed seed descriptors. Java matches every canonical typed
+result twice, writes nineteen actual named slots and one stock slot
+through `PlayerSaveFiles`, preserves the prior gzip and unrelated
+fields, then reopens a reordered registry without changing any
+nested name or value. Twenty-six malformed/bounded/live controls
+and the exact 64-node limit pass. Five nearby named/item tests and
+the official 56-body stock wire suite are green. The legacy detached
+StockContainerProjectionTest and StockBundleProjectionTest end at
+their prior unsupported-vs-diagnostic assertions identically on the
+predecessor and candidate (all earlier vectors in each still pass);
+this slice changes no stock diagnostic or wire behavior.

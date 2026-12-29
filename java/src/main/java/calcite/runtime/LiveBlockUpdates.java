@@ -2154,6 +2154,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         return signals.signal(back.move(pos),back,true)>0;
     }
+    boolean managedTorchPowered(int s,BlockPos pos){return torchPowered(s,pos);}
     private void forgetTorchToggles(long now){
         // The native history belongs to the level and discards an entry
         // only when it is strictly older than 60 ticks.

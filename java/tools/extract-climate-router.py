@@ -12,7 +12,7 @@ BUNDLE_SHA1 = '20079a472e74225dc17f924ae69eb7710b372f58'
 FIELDS = ('temperature', 'vegetation', 'continents', 'erosion', 'depth', 'ridges')
 
 
-def compile_archive(server, terrain=False, blend=False):
+def compile_archive(server, terrain=False, blend=False, native_noise_order=False):
     root = 'data/minecraft/worldgen/'
     tag_root = 'data/minecraft/tags/worldgen/biome/'
     noise, noise_index, nodes, interned, known = [], {}, [], {}, {}
@@ -122,6 +122,95 @@ def compile_archive(server, terrain=False, blend=False):
             settings[key]=[d.get('legacy_random_source',False),*[node(d['noise_router'][f]) for f in fields],
                            *([node(config[k]) for k in aquifers] if config is not None else [])]
 
+    if native_noise_order:
+        if not (terrain and blend):
+            raise ValueError('native order requires the stock blending graph')
+        # The native compiler's first optimizer pass prepares caches before
+        # compile(root), recursively preparing nested caches. The numeric
+        # Java DAG has erased the cache wrappers, so retain the resulting
+        # first-use *graph node* order from the same pinned source archive.
+        # This metadata contains no permutations, seeds, amplitudes or maps
+        # from any serialized native plan.
+        raw_refs = {}
+        def resolve(v):
+            if isinstance(v, str):
+                if v not in raw_refs:
+                    raw_refs[v] = load(root+'density_function/'+v.split(':', 1)[1]+'.json')
+                return raw_refs[v]
+            return v
+
+        def spline_children(v):
+            if isinstance(v, dict):
+                yield v['coordinate']
+                for p in v['points']:
+                    yield from spline_children(p['value'])
+
+        def children(v):
+            if not isinstance(v, dict):
+                return ()
+            t = v['type'].split(':',1)[1]
+            if t == 'spline':
+                return tuple(spline_children(v['spline']))
+            if t == 'noise':
+                return tuple(v.get('shift_'+a, 0.0) for a in 'xyz')
+            if t == 'lerp':
+                return tuple(v[k] for k in ('alpha','first','second'))
+            if t in ('add','sub','mul','div','min','max'):
+                return v['left'],v['right']
+            if t == 'range_choice':
+                return tuple(v[k] for k in ('input','when_in_range','when_out_of_range'))
+            if t == 'interval_select':
+                return (v['input'],*v['functions'])
+            if t == 'find_top_surface':
+                return v['density'],v['upper_bound']
+            return (v['input'],) if 'input' in v else ()
+
+        result = {}
+        for setting in settings:
+            d = load(root+'noise_settings/'+setting.split(':',1)[1]+'.json')
+            roots = [d['noise_router']['final_density']]
+            if 'aquifers' in d:
+                roots.extend(d['aquifers'][k] for k in aquifers)
+            seen,prepared,visited = set(),set(),set()
+            order = []
+            def compile_uncached(v):
+                v = resolve(v)
+                if not isinstance(v, dict):
+                    return
+                t = v['type'].split(':',1)[1]
+                if t == 'cache':
+                    return
+                key = ('noise', v['noise']) if t in ('noise','shift_a','shift_b') else (
+                    (t,node(v)) if t in ('old_blended_noise','end_outer_islands') else None)
+                if key is not None and key not in seen:
+                    seen.add(key)
+                    order.append(node(v))
+                for c in children(v):
+                    compile_uncached(c)
+            def prepare(v):
+                v = resolve(v)
+                if not isinstance(v, dict):
+                    return
+                key = json.dumps(v,sort_keys=True,separators=(',',':'))
+                if key in visited:
+                    return
+                visited.add(key)
+                if v['type'].split(':',1)[1]=='cache':
+                    inner = resolve(v['input'])
+                    cache = json.dumps(inner,sort_keys=True,separators=(',',':'))
+                    if cache not in prepared:
+                        prepared.add(cache)
+                        prepare(inner)
+                        compile_uncached(inner)
+                else:
+                    for c in children(v):
+                        prepare(c)
+            for v in roots:
+                prepare(v)
+                compile_uncached(v)
+            result[setting]=order
+        return result
+
     tags = {}
     def tag(name):
         if name in tags:
@@ -160,12 +249,13 @@ def main():
     p.add_argument('output',type=Path)
     p.add_argument('--terrain',action='store_true',help='also compile the pinned final density and preliminary surface graphs')
     p.add_argument('--blend',action='store_true',help='retain blending markers for the experimental legacy graph')
+    p.add_argument('--native-noise-order',action='store_true',help='extract first-use stock noise node order through native cache preparation')
     a = p.parse_args()
     with a.bundle.open('rb') as stream:
         if hashlib.file_digest(stream,'sha1').hexdigest()!=BUNDLE_SHA1:
             raise ValueError('incorrect 26.4.1 server bundle')
     with ZipFile(a.bundle) as outer, ZipFile(io.BytesIO(outer.read('META-INF/versions/26.4.1/server-26.4.1.jar'))) as server:
-        data = compile_archive(server, a.terrain, a.blend)
+        data = compile_archive(server, a.terrain, a.blend, a.native_noise_order)
     with a.output.open('wb') as stream, gzip.GzipFile(filename='',mode='wb',fileobj=stream,mtime=0) as zipped:
         zipped.write(json.dumps(data,ensure_ascii=True,separators=(',',':')).encode('utf-8'))
 

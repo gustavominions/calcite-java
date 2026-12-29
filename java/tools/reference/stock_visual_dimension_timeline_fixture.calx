@@ -1,0 +1,51 @@
+/// Actual native dimension and timeline NETWORK_CODECs of passive visual data only.
+module stock_visual_dimension_timeline_fixture
+
+import json.tree.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import registry.codec.{Codecs,Refs}
+import registry.codecs.{registry_codec}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+fn emit(codecs: Codecs, codec: usize, registries: Registries, label: String, group: String, json: String, valid: bool = true) {
+    var refs=Refs.new()
+    let read=codecs.read(codec,parse(json)!,registries,mut refs)
+    if let why=read.error {
+        if valid { panic("{label}: {why}") }
+        println("{label}\t{group}\t{hex(json.to_bytes())}\t-\t{hex(why.to_bytes())}")
+        return
+    }
+    assert(valid,"expected refusal")
+    let value=read.value!
+    var writer=Writer.new()
+    writer.nbt(value)
+    if let why=writer.problem() { panic(why) }
+    println("{label}\t{group}\t{hex(json.to_bytes())}\t{hex(writer.into_bytes())}\t-")
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let zip=vanilla_jar(args()[0].copy())!
+    let lang=vanilla_language(zip,mut logs)!
+    let resources=vanilla_only(zip)
+    let registries=load_registries(resources,some(lang),mut logs)!
+    var codecs=Codecs.new()
+    let d=registry_codec(mut codecs,String("dimension_type"))!
+    let t=registry_codec(mut codecs,String("timeline"))!
+    let fields = #""has_skylight":true,"has_ceiling":true,"has_ender_dragon_fight":false,"coordinate_scale":1,"min_y":-64,"height":384,"logical_height":384,"infiniburn":"minecraft:bedrock","ambient_light":0,"monster_spawn_light_level":0,"monster_spawn_block_light_limit":0,"default_clock":"minecraft:overworld""#
+    emit(codecs,d,registries,String("dimension-passive"),String("dimension_type"), #"{#{fields},"attributes":{"visual/fog_color":[0,0.5,1],"visual/fog_end_distance":32,"visual/has_sky_occluder":false,"visual/cloud_color":{"modifier":"override","argument":[0.5,0.25,0.1,1]},"audio/music_volume":0.5}}"#)
+    emit(codecs,d,registries,String("dimension-mixed"),String("dimension_type"), #"{#{fields},"attributes":{"visual/sky_color":16711680,"visual/cloud_height":-20.5,"visual/star_angle":719.5,"visual/star_brightness":1,"visual/night_vision_color":255,"visual/ambient_light_color":-65536,"visual/sunrise_sunset_color":-65536,"visual/water_fog_start_distance":-4,"visual/water_fog_end_distance":0},"timelines":["minecraft:day"],"skybox":"end","cardinal_light":"nether"}"#)
+    emit(codecs,t,registries,String("timeline-rgb-argb"),String("timeline"), #"{"clock":"minecraft:overworld","period_ticks":100,"tracks":{"visual/fog_color":{"keyframes":[{"ticks":0,"value":[0,0.5,1]},{"ticks":100,"value":-65536}]},"visual/cloud_color":{"modifier":"override","ease":"in_out_sine","keyframes":[{"ticks":0,"value":[0,0,0,0.5]},{"ticks":25,"value":-1},{"ticks":25,"value":[1,0.5,0,1]},{"ticks":100,"value":0}]}},"time_markers":{"fixture:phase":{"ticks":50,"show_in_commands":true}}}"#)
+    emit(codecs,t,registries,String("timeline-bezier"),String("timeline"), #"{"clock":"minecraft:overworld","period_ticks":40,"tracks":{"visual/fog_end_distance":{"ease":{"cubic_bezier":[0.25,-0.5,0.75,1.5]},"keyframes":[{"ticks":0,"value":0},{"ticks":40,"value":32}]},"visual/cloud_height":{"keyframes":[{"ticks":20,"value":-0.0}]},"visual/has_sky_occluder":{"ease":"constant","keyframes":[{"ticks":0,"value":false},{"ticks":40,"value":true}]}}}"#)
+    emit(codecs,t,registries,String("timeline-no-period"),String("timeline"), #"{"clock":"minecraft:overworld","tracks":{"visual/star_brightness":{"ease":"linear","keyframes":[{"ticks":0,"value":0.25}]},"visual/sky_light_factor":{"modifier":"override","keyframes":[{"ticks":1,"value":1},{"ticks":2147483647,"value":0}]}}}"#)
+    emit(codecs,t,registries,String("timeline-empty"),String("timeline"), #"{"clock":"minecraft:overworld","tracks":{},"time_markers":{}}"#)
+    emit(codecs,t,registries,String("reject-order"),String("timeline"), #"{"clock":"minecraft:overworld","tracks":{"visual/fog_color":{"keyframes":[{"ticks":2,"value":0},{"ticks":1,"value":1}]}}}"#,valid:false)
+    emit(codecs,t,registries,String("reject-period"),String("timeline"), #"{"clock":"minecraft:overworld","period_ticks":5,"tracks":{"visual/fog_end_distance":{"keyframes":[{"ticks":6,"value":0}]}}}"#,valid:false)
+    emit(codecs,t,registries,String("reject-ease"),String("timeline"), #"{"clock":"minecraft:overworld","tracks":{"visual/fog_end_distance":{"keyframes":[{"ticks":1,"value":0}],"ease":"not_an_ease"}}}"#,valid:false)
+    emit(codecs,t,registries,String("reject-repeat"),String("timeline"), #"{"clock":"minecraft:overworld","tracks":{"visual/fog_end_distance":{"keyframes":[{"ticks":1,"value":0},{"ticks":1,"value":1},{"ticks":1,"value":2}]}}}"#,valid:false)
+}

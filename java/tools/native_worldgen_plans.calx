@@ -89,15 +89,18 @@ fn axis_words(g: GridProgram, cx: i32, cz: i32) -> List<u8> {
 
 pub fn main() {
     let argv = args()
-    assert(argv.len() == 1 or (argv.len() == 2 and (argv[1] == "axes" or argv[1] == "corners")), "expected verified local vanilla server jar [axes|corners]")
-    let axes = argv.len() == 2 and argv[1] == "axes"
-    let corners = argv.len() == 2 and argv[1] == "corners"
+    assert(argv.len() >= 1 and argv.len() <= 3, "expected verified local vanilla server jar [plan|axes|corners] [signed seed]")
+    let mode = if argv.len() >= 2 { argv[1].copy() } else { String("plan") }
+    assert(mode == "plan" or mode == "axes" or mode == "corners", "unknown offline oracle mode")
+    let seed: i64 = if argv.len() == 3 { i64.parse(argv[2].copy()) ?? panic("invalid signed seed") } else { 3070 }
+    let axes = mode == "axes"
+    let corners = mode == "corners"
     let zip = Data.of_zip(vanilla_jar(argv[0].copy())!)
     let states = BlockStates.new([], [], 64u32)
     for name in ["overworld", "large_biomes", "amplified", "nether", "end", "caves", "floating_islands"] {
         let Json.Object(members) = data_json(zip, "minecraft:{name}", String("noise_settings"))! else panic("{name} has no settings")
         let legacy = members.any(|m| m.key == "legacy_random_source" and m.value == Json.Bool(true))
-        var functions = Functions.new(legacy, 3070)
+        var functions = Functions.new(legacy, seed)
         var shape = read_shape(mut functions, zip, members, StateCodec.new(blocks()), states)!
         precompile_shape(mut functions, mut shape)
         let root = shape.density_root() ?? panic("{name}'s density isn't compiled")

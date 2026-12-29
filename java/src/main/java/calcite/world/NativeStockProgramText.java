@@ -8,7 +8,7 @@ final class NativeStockProgramText {
     private static int bit(boolean v){return v?1:0;}
 
     static String emit(NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill,
-                       NativeNoiseLayers.Bound layers,NativeStockCornerText.Generated lowered,
+                       NativeNoiseLayers.Mapping layers,NativeStockCornerText.Generated lowered,
                        String blocks,int sea,boolean fluidLava,boolean fluidWater,boolean fluidAir,
                        boolean legacy,boolean islands) {
         boolean layered=fill.cellCount()>0;

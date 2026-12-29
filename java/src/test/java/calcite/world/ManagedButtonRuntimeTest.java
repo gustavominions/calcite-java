@@ -354,10 +354,123 @@ public final class ManagedButtonRuntimeTest {
         try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
         System.out.println("eight copper bulb stock kinds, actual 16 rising and 16 falling edges from 16 saved observer drivers; native on/off packet ordering, constant pitch, silent falls, all physical emissions, compound cut and 3 cold readmissions across 8 turns");
     }
+    private record Wire(BlockPos pos,String north,String east,String south,String west){}
+    private record TorchCircuit(String name,BlockPos torch,BlockPos support,BlockPos repeater,List<Wire> wires){}
+    private static final List<TorchCircuit> TORCHES=List.of(
+        new TorchCircuit("redstone_wall_torch",new BlockPos(41,30,40),new BlockPos(40,30,40),new BlockPos(40,30,41),List.of(
+                new Wire(new BlockPos(41,30,41),"side","none","side","none"),
+                new Wire(new BlockPos(41,30,42),"side","none","none","side"),
+                new Wire(new BlockPos(40,30,42),"side","side","none","none"))));
+    private static final TorchCircuit UNSUPPORTED_STEP=new TorchCircuit("redstone_torch",new BlockPos(40,8,40),new BlockPos(40,7,40),new BlockPos(40,7,41),List.of(
+                new Wire(new BlockPos(41,8,40),"none","none","side","side"),
+                new Wire(new BlockPos(41,8,41),"side","none","side","none"),
+                new Wire(new BlockPos(41,8,42),"side","none","none","side"),
+                new Wire(new BlockPos(40,7,42),"side","up","none","none")));
+    private static final Button FLOOR_DRIVER=new Button("stone_button","wall","west",new BlockPos(39,7,40),new BlockPos(40,7,40),new BlockPos(40,8,40),5,true);
+    private static final BlockPos FLOOR_TORCH=new BlockPos(40,8,40);
+    private static int torchState(TorchCircuit c,boolean lit){
+        return c.name.equals("redstone_torch")?state(c.name,Map.of("lit",Boolean.toString(lit))):state(c.name,Map.of("lit",Boolean.toString(lit),"facing","east"));
+    }
+    private static int repeaterState(boolean powered){return state("repeater",Map.of("powered",Boolean.toString(powered),"locked","false","delay","1","facing","south"));}
+    private static int wireState(Wire w,int power){return state("redstone_wire",Map.of("power",Integer.toString(power),"north",w.north,"east",w.east,"south",w.south,"west",w.west));}
+    private static void authorTorches(Path root,boolean vertical)throws Exception{
+        var area=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();for(var at:HALO)area.put(at,SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw(root,at)),BOUNDS));
+        var writes=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();var blocks=new LinkedHashMap<BlockPos,Integer>();var drivers=new ArrayList<Saved>();
+        if(!vertical){
+        blocks.put(FLOOR_DRIVER.support,id("stone"));blocks.put(FLOOR_DRIVER.pos,button(FLOOR_DRIVER,true));
+        blocks.put(FLOOR_TORCH,state("redstone_torch",Map.of("lit","true")));
+        drivers.add(new Saved(id("redstone_torch"),new calcite.game.BlockPos(FLOOR_TORCH.x(),FLOOR_TORCH.y(),FLOOR_TORCH.z()),1,0));
+        drivers.add(new Saved(id("stone_button"),new calcite.game.BlockPos(FLOOR_DRIVER.pos.x(),FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()),5,0));
+        }
+        var circuits=new ArrayList<>(TORCHES);if(vertical)circuits.add(UNSUPPORTED_STEP);
+        for(var c:circuits){
+            blocks.put(c.support,id("stone"));blocks.put(c.torch,torchState(c,true));
+            blocks.put(new BlockPos(c.repeater.x(),c.repeater.y()-1,c.repeater.z()),id("stone"));blocks.put(c.repeater,repeaterState(true));
+            for(int i=0;i<c.wires.size();i++){var w=c.wires.get(i);blocks.put(new BlockPos(w.pos.x(),w.pos.y()-1,w.pos.z()),id("stone"));blocks.put(w.pos,wireState(w,15-i));}
+            drivers.add(new Saved(id(c.name),new calcite.game.BlockPos(c.torch.x(),c.torch.y(),c.torch.z()),1,0));
+        }
+        for(var row:blocks.entrySet()){
+            var edit=LiveChunkEditor.replace(area,row.getKey(),row.getValue(),true).orElseThrow();
+            for(var changed:edit.changes()){area.put(changed.position(),SavedChunkFeed.decodeStock(changed.document(),BOUNDS));writes.put(changed.position(),changed.document());}
+        }
+        var doc=area.get(AT).originalDocument();var old=CODEC.read(AT,doc.tag());var bt=new ArrayList<Saved>();var ft=new ArrayList<Saved>();
+        for(var t:old.blocks())bt.add(new Saved(t.kind(),t.position(),300,t.priority()));
+        for(var t:old.fluids())ft.add(new Saved(t.kind(),t.position(),300,t.priority()));
+        bt.addAll(drivers);
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.putAll(CODEC.pack(100,new SavedChunkTicks.Queues(bt,ft)).children());writes.put(AT,doc.withTag(new CompoundTag(fields)));
+        try(var file=AnvilRegionFile.open(folder(root).resolve("region"),0,0,false)){
+            for(var row:writes.entrySet())file.writePreflightCompressed(row.getKey(),AnvilCompression.DEFLATE.compress(row.getValue().bytes()),AnvilCompression.DEFLATE,1);
+            file.force();
+        }
+    }
+    private static void torchCheckpoint(Path root,int elapsed)throws Exception{
+        var doc=ChunkNbtDocument.read(raw(root,AT));var loaded=SavedChunkFeed.decodeStock(doc,BOUNDS);var world=loaded.world();var q=CODEC.read(AT,doc.tag());
+        var expected=new HashSet<Saved>();
+        int ft=world.block(FLOOR_TORCH.x()&15,FLOOR_TORCH.y(),FLOOR_TORCH.z()&15);
+        check(ft==state("redstone_torch",Map.of("lit","true")),"floor torch relight lost "+elapsed);
+        check(world.block(FLOOR_DRIVER.pos.x()&15,FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()&15)==button(FLOOR_DRIVER,elapsed==0),"native floor support button");
+        if(elapsed==0){
+            expected.add(new Saved(id("redstone_torch"),new calcite.game.BlockPos(FLOOR_TORCH.x(),FLOOR_TORCH.y(),FLOOR_TORCH.z()),1,0));
+            expected.add(new Saved(id("stone_button"),new calcite.game.BlockPos(FLOOR_DRIVER.pos.x(),FLOOR_DRIVER.pos.y(),FLOOR_DRIVER.pos.z()),5,0));
+        }
+        for(var c:TORCHES){
+            boolean lit=elapsed==0||elapsed>=217;
+            boolean repeater=elapsed==0||elapsed>=219;
+            var p=c.torch;int actual=world.block(p.x()&15,p.y(),p.z()&15),want= torchState(c,lit);
+            check(actual==want,"physical torch "+c.name+" "+elapsed+": "+R.commandText(actual));
+            var light=loaded.block().get((p.y()>>4)-(BOUNDS.minY()>>4)+1);int emission=light==null?0:light.get(p.x()&15,p.y()&15,p.z()&15);
+            check(emission==BULB_LIGHT.emission(want),"physical torch emission "+elapsed+" "+emission);
+            p=c.repeater;actual=world.block(p.x()&15,p.y(),p.z()&15);
+            check(actual==repeaterState(repeater),"physical repeater "+c.name+" "+elapsed+": "+R.commandText(actual));
+            for(int i=0;i<c.wires.size();i++){var w=c.wires.get(i);p=w.pos;actual=world.block(p.x()&15,p.y(),p.z()&15);
+                check(actual==wireState(w,lit?15-i:0),"physical wire "+c.name+" "+i+" at "+elapsed+": "+R.commandText(actual));}
+            if(elapsed<217)expected.add(new Saved(id(c.name),new calcite.game.BlockPos(c.torch.x(),c.torch.y(),c.torch.z()),elapsed==0?1:217-elapsed,0));
+            if(elapsed==217)expected.add(new Saved(id("repeater"),new calcite.game.BlockPos(c.repeater.x(),c.repeater.y(),c.repeater.z()),2,-1));
+        }
+        check(new HashSet<>(q.blocks().stream().filter(t->t.position().y()>=0).toList()).equals(expected),"wrong torch continuation "+q.blocks()+" expected "+expected);
+        check(q.blocks().stream().filter(t->t.position().y()<0).count()==2&&q.blocks().stream().filter(t->t.position().y()<0).allMatch(t->t.delay()==300-elapsed)&&
+                q.fluids().size()==2&&q.fluids().stream().allMatch(t->t.delay()==300-elapsed)&&doc.tag().children().get("LastUpdate").equals(new LongTag(100+elapsed)),"unrelated rows changed");
+        var clocks=clocks();for(int i=0;i<elapsed;i++)clocks=clocks.tick(true,true);
+        check(ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks().clocks().equals(clocks.clocks())&&
+                COW.equals(new ItemEntityAnvil(folder(root).resolve("entities")).read(AT).entities().getFirst().children().get("UUID")),"actual clock/resident changed");
+    }
+    private static void torches(Path root,Path assets,Path fixture,Path journal)throws Exception{
+        setup(root,assets,fixture,List.of());authorTorches(root,false);torchCheckpoint(root,0);byte[] old=raw(root,AT);
+        try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);for(int i=0;i<59;i++)h.residentTick();
+            lease.residentWitness(()->{throw new IOException("controlled torch burnout cut");});
+        }catch(IOException failure){check(failure.toString().contains("controlled torch burnout")||failure.toString().contains("retained"),failure.toString());}
+        check(Arrays.equals(old,raw(root,AT)),"managed torch changed physical file before journal recovery");torchCheckpoint(root,0);
+        int elapsed=59;
+        for(int checkpoint:List.of(149,217)){
+            try(var save=SavedWorldStart.open(root);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,journal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+                torchCheckpoint(root,elapsed);await(world,h);for(int i=elapsed;i<checkpoint;i++)h.residentTick();
+            }
+            elapsed=checkpoint;torchCheckpoint(root,checkpoint);
+        }
+        try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
+        Path vertical=root.resolveSibling("vertical-feedback"),verticalJournal=journal.resolveSibling("vertical-journal");
+        setup(vertical,assets,fixture,List.of());authorTorches(vertical,true);
+        byte[] verticalTerrain=raw(vertical,AT),verticalClock=Files.readAllBytes(clock(vertical));
+        var storage=new ItemEntityAnvil(folder(vertical).resolve("entities"));var bodies=storage.read(AT).digest();
+        try(var save=SavedWorldStart.open(vertical);var lease=save.openManagedRuntime("local",NAME,DESC,assets,AT,verticalJournal,true,Set.of(AT));var world=world(save,assets);var h=world.openManaged(lease)){
+            await(world,h);
+            try{h.residentTick();throw new AssertionError("unsupported vertical feedback admitted");}
+            catch(IOException refused){check(refused.getMessage().contains("unsupported due block/fluid"),refused.toString());}
+            check(h.localState().clock().totalTicks()==600,"refused step circuit advanced time");
+        }
+        check(Arrays.equals(verticalTerrain,raw(vertical,AT))&&Arrays.equals(verticalClock,Files.readAllBytes(clock(vertical)))&&storage.read(AT).digest().equals(bodies),"refused step circuit changed the physical source");
+        System.out.println("actual floor support off/relight and wall torch oscillator with delayed repeater feedback; eight wall off edges within 56 ticks, native burnout 1502/160 and physical retry after cold compound recovery; exact wires, lighting, queue, entity and clock across 217 turns; unsupported stepped-wire feedback refused before turn");
+    }
     public static void main(String[] args)throws Exception{
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-button"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
+            if(args.length>=1&&args[0].equals("torches")){
+                Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
+                if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});
+                torches(root,assets,fixture,journal);return;
+            }
             if(args.length>=1&&args[0].equals("bulbs")){
                 Path fixture=args.length==2?Path.of(args[1]):tmp.resolve("fixture");
                 if(args.length!=2)ManagedAdoptedOverworldRuntimeTest.main(new String[]{"prepare",fixture.toString()});

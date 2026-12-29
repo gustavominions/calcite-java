@@ -39,6 +39,23 @@ final class NativeWorldgenPlan {
     private static IllegalArgumentException invalid(String reason){return new IllegalArgumentException("native plan: "+reason);}
     private static ByteBuffer little(byte[] bytes){return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);}
 
+    /** Native translate's selected-stock data layout. Inputs are freshly
+     * constructed by the actual Java reference owners. No external plans
+     * are consulted, compiled or dispatched. */
+    static NativeWorldgenPlan stock(String source,NativeNoiseLayers.Construction layers,int columns,
+                                   NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill){
+        int n=layers.tableCount(),nx=grid.across(),ny=grid.up(),flat=nx*nx,points=flat*ny;
+        int result=fill.end()*4,height=grid.height(),cells=fill.cellCount();
+        var once=List.of(n*ny*4,n*ny*8);
+        var each=List.of(n*2*nx*4,n*2*nx*4,columns*flat*4,result,
+                ((height+15)/16)*256*4,27*19*4,Math.max(1,cells)*32);
+        var passes=stockPasses(n,ny,flat,points,columns,cells,height);
+        var plan=new NativeWorldgenPlan(source,"-cl-fp32-correctly-rounded-divide-sqrt",true,
+                layers.constants(),once,each,passes,List.of(11),Math.max(1,Math.min(256,CHUNK_BYTES/result)));
+        plan.stockLayout(grid,fill);
+        return plan;
+    }
+
     /** Native write/read fields in exact order; reject trailing data and
      * unreasonable sizes in this standalone (non-helper) reader. */
     static NativeWorldgenPlan read(byte[] frame) {
@@ -98,6 +115,12 @@ final class NativeWorldgenPlan {
             throw invalid("stock scratch/stride differs");
         if(fill.states()!=grid.words()||most!=Math.max(1,Math.min(256,CHUNK_BYTES/result)))
             throw invalid("stock result batch differs");
+        var expected=stockPasses(tableLayers,ny,flat,points,columns,cells,height);
+        if(!passes.equals(expected))throw invalid("stock pass order/arguments differ");
+        return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
+    }
+
+    private static List<Pass> stockPasses(int tableLayers,int ny,int flat,int points,int columns,int cells,int height){
         var expected=new ArrayList<Pass>();
         if(tableLayers>0){
             expected.add(new Pass("axisy",tableLayers,ny,List.of(2,4,5,6,7)));
@@ -111,8 +134,7 @@ final class NativeWorldgenPlan {
         }
         expected.add(new Pass("blocks",256,0,List.of(1,2,0,11,14,12,11)));
         expected.add(new Pass("across",height*16,0,List.of(12,11)));
-        if(!passes.equals(expected))throw invalid("stock pass order/arguments differ");
-        return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
+        return expected;
     }
 
     boolean stockProgramTextMatches(String generated){return source.equals(generated);}

@@ -190,6 +190,11 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
         int damageCooldown,fireTicks;
+        // The canonical short saved fire lane can never reach an on_fire
+        // damage pulse. Any different incoming fire or unknown turn retires
+        // its private constructor/ambient stream before new side effects.
+        int shortBurnExpected=-1,extinguishCooldown;
+        boolean shortBurnTurn,lateRainFireShown;
         final ResidentDamageEffects wards;
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
@@ -239,6 +244,7 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy savedAmbientRandom;
         void retireSavedAmbient(){
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
+            shortBurnExpected=-1;shortBurnTurn=false;
         }
         // A body whose previous alive turn was outside the proven idle
         // scope may not restart a partly unknown native timer/RNG stream.
@@ -382,7 +388,7 @@ final class LiveResidentMobs {
             return bounds;
         }
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
-                (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
+                (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
                 hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence);}
         CompoundTag save(){
@@ -925,7 +931,8 @@ final class LiveResidentMobs {
                 mob.breathingKind=ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound());
                 mob.breathingAmbient=new ResidentIdleAmbient();
             }
-        }else if(savedAmbientSeeds!=null&&canonicalSavedAmbient(mob)){
+        }else if(savedAmbientSeeds!=null&&(canonicalSavedAmbient(mob,false)
+                ||world.stockSlimeRainSupported()&&canonicalSavedAmbient(mob,true))){
             var seed=savedAmbientSeeds.apply(id);
             if(seed.isPresent()){
                 var nativeBirth=ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong());
@@ -934,6 +941,7 @@ final class LiveResidentMobs {
                 // A missing field keeps precisely that constructor value.
                 if(mob.chickenEgg!=null&&!f.containsKey("EggLayTime"))mob.eggTime=nativeBirth.eggTime();
                 mob.savedAmbientRandom=WorldgenRandom.Legacy.fromState(nativeBirth.state());
+                if(mob.fireTicks>0)mob.shortBurnExpected=mob.fireTicks;
             }
         }
         add(mob);return true;
@@ -978,7 +986,7 @@ final class LiveResidentMobs {
         }else if(f.containsKey("Type"))return false;
         return ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound())!=null;
     }
-    private static boolean canonicalSavedAmbient(Mob mob){
+    private static boolean canonicalSavedAmbient(Mob mob,boolean shortBurn){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||
                 mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep")||mob.name.equals("minecraft:chicken")))return false;
         if(!mob.noAi()||!mob.noGravity||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked())return false;
@@ -998,8 +1006,14 @@ final class LiveResidentMobs {
             if(!savedAmbientDefault(f.get(key),new IntTag(0)))return false;
         for(String key:List.of("AgeLocked","Invulnerable","OnGround"))
             if(!savedAmbientDefault(f.get(key),new ByteTag((byte)0)))return false;
-        for(String key:List.of("DeathTime","HurtTime","Fire"))
+        for(String key:List.of("DeathTime","HurtTime"))
             if(!savedAmbientDefault(f.get(key),new ShortTag((short)0)))return false;
+        if(shortBurn){
+            // Fire ticks below 20 can only decrease to zero on this ordinary
+            // saved adult. The established damage and all chicken/slime/AI
+            // paths are separate; no clock is guessed after a damage pulse.
+            if(mob.chickenEgg!=null||!(f.get("Fire") instanceof ShortTag t&&t.value()>0&&t.value()<20))return false;
+        }else if(!savedAmbientDefault(f.get("Fire"),new ShortTag((short)0)))return false;
         if(!savedAmbientDefault(f.get("fall_distance"),new DoubleTag(0)))return false;
         if(!savedAmbientDefault(f.get("Air"),new ShortTag((short)300)))return false;
         if(!savedAmbientBoolean(f.get("Silent")))return false;
@@ -1236,6 +1250,9 @@ final class LiveResidentMobs {
             }
             m.beforeSunWear=null;
             m.visualFireShown=m.presentation.visualFire();
+            m.lateRainFireShown=false;m.shortBurnTurn=false;
+            if(m.extinguishCooldown>0)m.extinguishCooldown--;
+            if(m.shortBurnExpected>=0&&m.shortBurnExpected!=m.fireTicks)m.retireSavedAmbient();
             if(m.invulnerableTime>0)m.invulnerableTime--;
             if(m.fireTicks>0){
                 if(m.blaze!=null)m.fireTicks=0;
@@ -1244,6 +1261,7 @@ final class LiveResidentMobs {
                     if(pulse&&m.health>0&&!world.residentInLava(m.box()))owner.mobBurned(targetRow(m));
                 }
             }
+            if(m.shortBurnExpected>=0)m.shortBurnExpected=m.fireTicks;
             tickNativeBreathingBase(m,owner);
             if(m.hurtTime>0)m.hurtTime--;
             if(m.damageCooldown>0)m.damageCooldown--;
@@ -1411,7 +1429,8 @@ final class LiveResidentMobs {
                         finishLivingLanding(m,owner,inside.fall(),pushed);
                     }
                     if(!lid)finishOrdinaryBodyRain(m,accepted);
-                }
+                    else if(m.shortBurnTurn)m.retireSavedAmbient();
+                }else if(m.shortBurnTurn)m.retireSavedAmbient();
                 world.discardNativeResidentReads();
                 if(m.slime!=null){
                     var sound=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
@@ -1634,8 +1653,10 @@ final class LiveResidentMobs {
         // In particular do not omit an unknown hurt reset and restart the clock.
         var f=m.original.children();
         var zero=new Vec3(0,0,0);
+        boolean shortBurn=privateSaved&&m.shortBurnExpected>0&&m.shortBurnExpected==m.fireTicks
+                &&world.stockSlimeRainSupported();
         boolean plain=m.noAi()&&m.noGravity&&!m.baby()&&m.health==m.type.health()
-                &&m.fireTicks==0&&m.wards==null&&m.impulse==null&&m.protection==null
+                &&(m.fireTicks==0||shortBurn)&&m.wards==null&&m.impulse==null&&m.protection==null
                 &&m.hurtTime==0&&m.lastLivingAttacker==null&&m.lastPlayer==null
                 &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&m.fallDistance==0
                 &&m.velocity.equals(zero)&&m.panicTicks==0&&!m.jockey
@@ -1664,6 +1685,7 @@ final class LiveResidentMobs {
         }
         var sound=m.ambient.tick(m.ambientKind,m.pos,privateSaved?m.savedAmbientRandom:m.aiRandom,m.presentation.silent());
         if(sound!=null)ambientSounds.accept(sound);
+        m.shortBurnTurn=shortBurn;
     }
     // The pinned stock gift table can produce exactly one egg of each admitted
     // vanilla variant. Do not extend the seeded witness to a fallback/custom
@@ -1676,7 +1698,7 @@ final class LiveResidentMobs {
         // Native ordinary active body inside effects also run with NoAI
         // after its disabled travel, even for the chicken/zombie/blaze.
         if(owner==null||m.baby()||m.jockey||m.wards!=null||m.impulse!=null||!m.equipment.isEmpty()
-                ||m.fireTicks!=0||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||m.fireTicks!=0&&!m.shortBurnTurn||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null||m.lastPlayer!=null
                 ||m.panicTicks!=0||!Double.isFinite(m.fallDistance)||m.fallDistance<0)return false;
         if(m.growth!=null&&(m.growth.age()!=0||m.growth.inLove()!=0))return false;
         if(m.name.equals("minecraft:chicken")&&(m.chickenEgg==null||!stockEggVariant(m)))return false;
@@ -1904,11 +1926,30 @@ final class LiveResidentMobs {
     }
     // Mob.inside_walk_resolved always tests Body.in_rain after
     // check_fall_dy/fall_hurt, even for a dead body with no inside contacts.
-    // Only an exact accepted ordinary body can contribute that actual
-    // held-read suffix. The ordinary in_rain is not the no-fire fast
-    // ask_rain used by the short loose-item/slime path. Fire/freezing
-    // extinguish side effects and unsupported body owners stay separate.
+    // Ordinary in_rain is not the no-fire fast ask_rain of loose items/slimes.
     private void finishOrdinaryBodyRain(Mob m,boolean accepted){
+        if(m.shortBurnTurn){
+            if(!accepted||m.savedAmbientRandom==null||m.fireTicks!=m.shortBurnExpected||!knownCarryPeer(m)
+                    ||m.pendingLidMove){m.retireSavedAmbient();return;}
+            var raining=world.ordinaryNativeBodyRain(m.pos,(float)m.height());
+            if(raining.isEmpty()){m.retireSavedAmbient();return;}
+            if(raining.orElseThrow()){
+                // Body.fire_before observed the already decremented fire at
+                // entry. Its normal base tick set the shared fire flag
+                // before inside_walk; keep that flag until the next tick.
+                m.fireTicks=0;m.shortBurnExpected=0;m.shortBurnTurn=false;m.lateRainFireShown=true;
+                if(m.extinguishCooldown<=0){
+                    m.extinguishCooldown=20;
+                    if(!m.presentation.silent()){
+                        float a=m.savedAmbientRandom.nextFloat(),b=m.savedAmbientRandom.nextFloat();
+                        ambientSounds.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                                "minecraft:entity.generic.extinguish_fire",calcite.wire.PlaySoundPackets.Source.NEUTRAL,.7F,0),
+                                m.pos,1.6F+(a-b)*.4F));
+                    }
+                }
+            }
+            return;
+        }
         if(accepted&&m.fireTicks==0&&knownCarryPeer(m)&&!m.pendingLidMove)
             world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
     }

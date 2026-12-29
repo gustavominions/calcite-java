@@ -31,6 +31,13 @@ public final class NativeWorldgenPlanTest {
         }
         check(sha(nativeBytes).equals("fa624b259a2ebdde1ff06eb4bb1f69e195a8cbaf79258a09a6edfe4de57e1134"),"native translated-plan fixture hash");
         var names=List.of("overworld","large_biomes","amplified","nether","end","caves","floating_islands");
+        ByteBuffer signedNative=null;
+        if(args.length>=4){
+            byte[] signed=Files.readAllBytes(Path.of(args[3]));
+            check(sha(signed).equals("200cad1d6d2b0376048cc785d6848f7d6ef246de76733078742ee845a15c3814"),"signed-seed native fixture hash");
+            signedNative=little(signed);
+        }
+        var independentPlans=new ByteArrayOutputStream();var signedPlans=new ByteArrayOutputStream();
         var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
         var axisBytes=new ByteArrayOutputStream();var cornerBytes=new ByteArrayOutputStream();
         var surfaceText=new ByteArrayOutputStream();
@@ -57,6 +64,24 @@ public final class NativeWorldgenPlanTest {
             check(Arrays.equals(offsets,new int[]{layout.states(),layout.marks(),layout.markWords(),layout.heights(),layout.cells(),layout.cellCount()}),"stock fill offsets "+name);
             check(layout.end()==layout.cells()+1+2*layout.cellCount(),"native reserved stride word "+name);
             var stock=plan.stockLayout(grid,layout);
+            byte[] independent=owner.nativeStockPlan(cut,-3,5,level).write();
+            check(Arrays.equals(raw,independent),"independently constructed full native plan "+name+" at "+Arrays.mismatch(raw,independent));
+            independentPlans.writeBytes(independent);
+            // A different signed seed cannot share any baked-in layer
+            // constants with the first reference. Run the Java constructor
+            // again and verify the digest independently sampled by Calx.
+            var signedOwner=new NoiseTerrain(name,-730301232145667L);
+            var signedCut=signedOwner.cpuFillReference(-3,5,level);
+            byte[] signedPlan=signedOwner.nativeStockPlan(signedCut,-3,5,level).write();
+            signedPlans.writeBytes(signedPlan);
+            if(signedNative!=null){
+                check(new String(bytes(signedNative),StandardCharsets.UTF_8).equals(name),"signed native stock order");
+                for(int i=0;i<6;i++)signedNative.getInt();
+                skipSizes(signedNative);
+                for(int i=0;i<6;i++)signedNative.getInt();
+                byte[] expected=bytes(signedNative);
+                check(Arrays.equals(expected,signedPlan),"signed seed independent native plan "+name+" at "+Arrays.mismatch(expected,signedPlan));
+            }
             int[] words=cut.nativeWords();
             for(int i=0;i<layout.states();i++){
                 int word=words[i];cornerBytes.write(word);cornerBytes.write(word>>>8);cornerBytes.write(word>>>16);cornerBytes.write(word>>>24);
@@ -115,19 +140,24 @@ public final class NativeWorldgenPlanTest {
                 check(!plan.stockBlockTextMatches(lowered+" "),"changed block text");
                 check(!plan.stockProgramTextMatches(program.replace("#define SEA (63)","#define SEA (62)")),"changed assembled stock facts");
                 refuses(()->owner.nativeProgramText(cut,-2,5,level,noise));
+                refuses(()->owner.nativeStockPlan(cut,-2,5,level));
+                refuses(()->signedOwner.nativeStockPlan(cut,-3,5,level));
             }
             if(layout.cellCount()==0)check(cut.nativeWords()[layout.cells()]==0,"unused CPU carrier word");
             layers+=stock.permutationLayers();tables+=stock.tableLayers();passes+=stock.passes();total+=stock.resultBytes();bytes+=raw.length;
             System.out.printf("%s: %d grids, %d permutation layers, %d table layers, %d columns, %d passes, %d result bytes/%d chunks%n",
                     name,grids,stock.permutationLayers(),stock.tableLayers(),stock.columns(),stock.passes(),stock.resultBytes(),stock.most());
         }
-        check(!b.hasRemaining(),"extra fixture records");
+        check(!b.hasRemaining()&&(signedNative==null||!signedNative.hasRemaining()),"extra fixture records");
+        byte[] signed=signedPlans.toByteArray(),built=independentPlans.toByteArray();
+        check(built.length==503023&&signed.length==503023&&sha(signed).equals("c686b82435b6e5dd7c00cc921f0a6e4f5462c55150c4613f76e22a0a46478782"),"signed seed native Plan.write SHA");
+        System.out.printf("native independent stock plan construction: %d exact serialized bytes, 14 plans across two seeds%n",built.length+signed.length);
         byte[] axes=axisBytes.toByteArray();
         check(axes.length==619808&&sha(axes).equals("9538f6e067b655eceac9b0840d17b79d9bade3916c48f43b1a891069295b0f10"),"native CPU axes transcript");
         if(args.length>=2)check(Arrays.equals(axes,Files.readAllBytes(Path.of(args[1]))),"native CPU axes bytes");
         byte[] corners=cornerBytes.toByteArray(),text=blockText.toByteArray();
         check(corners.length==81228&&sha(corners).equals("605aca2a985c6ae7f72ce99b9356a7fb522a585587c98915ecde203311bd83ca"),"native Program corner order/words");
-        if(args.length==3)check(Arrays.equals(corners,Files.readAllBytes(Path.of(args[2]))),"native Program corner bytes");
+        if(args.length>=3)check(Arrays.equals(corners,Files.readAllBytes(Path.of(args[2]))),"native Program corner bytes");
         check(text.length==16241&&sha(text).equals("baf06ee878c168c82fedcd45cf8662910ed0fb95a229a665ad17c5019391013b"),"native block source suffix sha");
         System.out.printf("native Program corners: %d exact raw f32; generated edge/blocks/across: %d exact native source bytes%n",corners.length/4,text.length);
         byte[] ct=cornerText.toByteArray(),sp=splineText.toByteArray(),aq=aquiferText.toByteArray();

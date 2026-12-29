@@ -1509,6 +1509,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             return rain;
         });
     }
+    @Override public java.util.Optional<Boolean> ordinaryNativeBodyRain(Vec3 feet,float height){
+        if(nativeRainClimate==null||grazingEdits==null||!grazingEdits.stablePassiveSupport())return java.util.Optional.empty();
+        var block=readBlock(feet,0);var top=new BlockPos(block.x(),floor(feet.y()+(double)height),block.z());
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        if(block.y()<minY||top.y()>=maxY||level.fullResidencyOrder(column)==0)return java.util.Optional.empty();
+        if(!nativeRainActive.getAsBoolean())return java.util.Optional.of(false);
+        var rain=residentReadPlan();
+        boolean rained=slimeRainsOn(block,rain)||slimeRainsOn(top,rain);
+        return level.acceptNativeSlimeRain(column,false,()->rain)?java.util.Optional.of(rained):java.util.Optional.empty();
+    }
     // Native rains_on: light is not a chunk-cache read; rain_top asks
     // FULL first, then biome_at asks BIOMES even where precipitation is snow.
     private boolean slimeRainsOn(BlockPos at,NativeResidentChunkReads.Plan rain){

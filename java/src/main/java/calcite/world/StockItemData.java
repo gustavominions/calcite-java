@@ -825,6 +825,9 @@ public final class StockItemData {
                     Double value=nbtNumber(input);
                     if(value!=null) decoded=new Utility(new FlagValue(value!=0),null);
                 }
+                // These two descriptors contain no child stack or loot/recipe
+                // execution; their persistent codecs are item-independent.
+                case RECIPES,CONTAINER_LOOT -> decoded=readContents(type,input,true,new StockTree(true),0);
                 default -> { }
             }
             if(decoded!=null&&decoded.error()==null&&decoded.value()!=null)

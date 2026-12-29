@@ -22,7 +22,7 @@ import java.util.*;
 final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
-    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),DAYLIGHT=id("daylight_detector"),FURNACE=id("furnace"),BLAST=id("blast_furnace"),SMOKER=id("smoker"),BREW=id("brewing_stand"),HOPPER=id("hopper"),BARREL=id("barrel"),CHEST=id("chest"),JUKEBOX=id("jukebox"),CAMPFIRE=id("campfire"),SOUL_CAMPFIRE=id("soul_campfire"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE_BUTTON=id("stone_button"),BLACKSTONE_BUTTON=id("polished_blackstone_button"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
+    private static final int TARGET=id("target"),LAMP=id("redstone_lamp"),OBSERVER=id("observer"),ROD=id("lightning_rod"),REPEATER=id("repeater"),COMPARATOR=id("comparator"),DAYLIGHT=id("daylight_detector"),FURNACE=id("furnace"),BLAST=id("blast_furnace"),SMOKER=id("smoker"),BREW=id("brewing_stand"),HOPPER=id("hopper"),BARREL=id("barrel"),CHEST=id("chest"),JUKEBOX=id("jukebox"),CAMPFIRE=id("campfire"),SOUL_CAMPFIRE=id("soul_campfire"),WIRE=id("redstone_wire"),LEVER=id("lever"),POWER=id("redstone_block"),STONE_BUTTON=id("stone_button"),BLACKSTONE_BUTTON=id("polished_blackstone_button"),TORCH=id("redstone_torch"),WALL_TORCH=id("redstone_wall_torch"),STONE=id("stone"),COBBLE=id("cobblestone"),OBSIDIAN=id("obsidian"),WATER=id("water"),LAVA=id("lava");
     private final TicketedStockWorld owner;
     private final TicketedStockLevel level;
     private final ManagedRuntimeLease lease;
@@ -57,7 +57,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     private boolean blockPhase,fluidPhase;
     private final Set<BlockPos> expectedFizz=new HashSet<>();
-    private final LiveBlockPublications buttonEffects=new LiveBlockPublications(),receiverEffects=new LiveBlockPublications(),plateEffects=new LiveBlockPublications(),bulbEffects=new LiveBlockPublications();
+    private final LiveBlockPublications buttonEffects=new LiveBlockPublications(),receiverEffects=new LiveBlockPublications(),plateEffects=new LiveBlockPublications(),bulbEffects=new LiveBlockPublications(),torchEffects=new LiveBlockPublications();
     private final java.util.function.LongSupplier buttonSoundSeeds;
     private BlockPos expectedButton;
     private boolean buttonSound,buttonPost;
@@ -70,6 +70,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     private record BulbSound(BlockPos pos,int before,int after,String key,long seed){}
     private final Map<BlockPos,BulbSound> bulbSoundPending=new LinkedHashMap<>();
     private final List<BulbSound> bulbSounds=new ArrayList<>();
+    private record TorchCheck(BlockPos pos,int before,int after,boolean burnout){}
+    private final Map<BlockPos,ArrayDeque<Long>> torchHistory=new HashMap<>();
+    private TorchCheck expectedTorch;
+    private boolean torchWritten,torchEvent,torchRetry;
     private static final class ReceiverSwing{
         final BlockPos pos;final int before;final boolean open,oldState;
         boolean sounded;
@@ -168,7 +172,8 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         return live.blocks().with(state,"half","lower".equals(live.blocks().prop(state,"half"))?"upper":"lower");
     }
     private static boolean plate(int kind){return LivePressurePlateSupport.handles(kind);}
-    private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR||button(kind)||plate(kind);}
+    private static boolean torch(int kind){return kind==TORCH||kind==WALL_TORCH;}
+    private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR||button(kind)||plate(kind)||torch(kind);}
     private static boolean heat(int kind){return kind==FURNACE||kind==BLAST||kind==SMOKER;}
     private static boolean station(int kind){return heat(kind)||kind==BREW;}
     private static boolean hopperStoreKind(int kind){return kind==HOPPER||kind==BARREL||kind==CHEST;}
@@ -181,6 +186,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             var pos=fifo.removeFirst();int s=state(pos),kind=live.blocks().blockKind(s);
             if(!component(kind)||!ticking(pos)||"true".equals(live.blocks().prop(s,"waterlogged")))throw unsupported();
             if(bulb(kind)&&!scheduledReceivers)throw unsupported();
+            if(torch(kind)){
+                var facing=live.blocks().facing(s);
+                if(!scheduledReceivers||kind==WALL_TORCH&&facing==null||
+                        state((kind==TORCH?Direction.DOWN:facing.opposite()).move(pos))!=STONE)throw unsupported();
+            }
             if(receiver(kind)){
                 if(!scheduledReceivers||trapdoor(kind)&&!"false".equals(live.blocks().prop(s,"waterlogged"))||
                         gate(kind)&&!"false".equals(live.blocks().prop(s,"in_wall"))||live.blocks().facing(s)==null)throw unsupported();
@@ -238,6 +248,15 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                 }
             }
         }
+        // The ordinary wire owner has no proved stepped-column feedback
+        // convergence. Do not admit the missing vertical propagation through
+        // a newly supported torch oscillator.
+        if(components.containsValue(TORCH)||components.containsValue(WALL_TORCH))
+            for(var cell:components.entrySet())if(cell.getValue()==WIRE){
+                int wire=state(cell.getKey());
+                for(String side:List.of("north","south","east","west"))
+                    if("up".equals(live.blocks().prop(wire,side)))throw unsupported();
+            }
         return new Circuit(Map.copyOf(components),Set.copyOf(closure),footprint(components.keySet()));
     }
     private long ownClock()throws IOException{
@@ -456,13 +475,18 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     throw new IllegalStateException("private plate changed outside its physical scheduled count");
                 plateWritten=true;
             }
-            List<String> mutable=bulb(kind)?List.of("powered","lit"):plate(kind)?List.of(live.blocks().prop(before,"power")==null?"powered":"power"):kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP||heat(kind)?List.of("lit"):kind==HOPPER?List.of("enabled"):kind==BREW?List.of("has_bottle_0","has_bottle_1","has_bottle_2"):kind==OBSERVER||kind==ROD||kind==COMPARATOR||button(kind)?List.of("powered"):
+            List<String> mutable=torch(kind)?List.of("lit"):bulb(kind)?List.of("powered","lit"):plate(kind)?List.of(live.blocks().prop(before,"power")==null?"powered":"power"):kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP||heat(kind)?List.of("lit"):kind==HOPPER?List.of("enabled"):kind==BREW?List.of("has_bottle_0","has_bottle_1","has_bottle_2"):kind==OBSERVER||kind==ROD||kind==COMPARATOR||button(kind)?List.of("powered"):
                     kind==REPEATER?List.of("powered","locked"):kind==WIRE?List.of("power","north","south","west","east"):
                     receiver(kind)?List.of("open","powered"):List.of();
             int expected=before;for(String prop:mutable)expected=live.blocks().with(expected,prop,live.blocks().prop(next,prop));
             if(expected!=next||expected==before)throw new IllegalStateException("private circuit changed unrelated block facts");
             if(receiver(kind))receiverPublished(pos,before,next,kind);
             if(bulb(kind))bulbPublished(pos,before,next);
+            if(torch(kind)){
+                if(expectedTorch==null||torchWritten||!expectedTorch.pos.equals(pos)||expectedTorch.before!=before||
+                        expectedTorch.after!=next||live.world().updateFlags()!=3)throw new IllegalStateException("private torch changed outside its scheduled support check");
+                torchWritten=true;
+            }
             return;
         }
         if(active instanceof FluidPlan fluid&&fluid.basin!=null&&fluid.basin.cells.contains(pos)){
@@ -488,6 +512,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         throw new IllegalStateException("unexpected private scheduled terrain publication");
     }
     private void fluidEvent(BlockPos pos,int id,int data){
+        if(id==1502){
+            if(expectedTorch==null||!expectedTorch.burnout||!expectedTorch.pos.equals(pos)||!torchWritten||torchEvent||data!=0)
+                throw new IllegalStateException("private torch burnout outside the real off edge");
+            torchEvent=true;torchEffects.levelEvent(lease.generator().dimension(),pos,id,data);return;
+        }
         // Existing realm is private and has no recipients. Account for the
         // native fizz at the actual committed conversion location, never an
         // arbitrary effect and never discard a real expected conversion.
@@ -502,6 +531,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             // Native checkRepeater/checkComparator, observer pulse, lamp
             // release. The actual scheduler records accepted kind/order,
             // priority and trigger; no synthesized continuation.
+            if(torch(kind)&&priority==0){
+                if(delay==2)return;
+                if(delay==160&&expectedTorch!=null&&expectedTorch.burnout&&expectedTorch.pos.equals(tick.position())&&torchEvent&&!torchRetry){
+                    torchRetry=true;return;
+                }
+            }
             if(plate(kind)&&expectedPlate!=null&&!plateScheduled&&expectedPlate.pos.equals(tick.position())&&platePower(expectedPlate.after)>0&&
                     priority==0&&delay==(live.blocks().prop(expectedPlate.before,"power")==null?20:10))return;
             if(kind==REPEATER&&delay>=2&&delay<=8&&(delay&1)==0&&(priority==-3||priority==-2||priority==-1)||
@@ -662,6 +697,38 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         }
         bulbSounds.clear();
     }
+    private void expectTorch(BlockPos pos,int before){
+        long now=owner.gameTime();
+        // Native Level's recent toggles are ephemeral (including on a
+        // cold owner reopen). Forget only entries strictly older than 60.
+        for(var it=torchHistory.values().iterator();it.hasNext();){
+            var times=it.next();while(!times.isEmpty()&&now-times.getFirst()>60)times.removeFirst();
+            if(times.isEmpty())it.remove();
+        }
+        boolean lit=lit(before),powered=live.blocks().managedTorchPowered(before,pos);
+        var times=torchHistory.get(pos);int count=times==null?0:times.size();
+        int after=before;boolean burnout=false;
+        if(lit&&powered){
+            after=live.blocks().with(before,"lit","false");
+            torchHistory.computeIfAbsent(pos,unused->new ArrayDeque<>()).addLast(now);
+            burnout=count+1>=8;
+        }else if(!lit&&!powered&&count<8)after=live.blocks().with(before,"lit","true");
+        expectedTorch=new TorchCheck(pos,before,after,burnout);
+    }
+    private void torchReceipt()throws IOException{
+        var packets=torchEffects.drain();
+        boolean changed=expectedTorch!=null&&expectedTorch.before!=expectedTorch.after;
+        boolean burned=expectedTorch!=null&&expectedTorch.burnout;
+        if(changed!=torchWritten||burned!=torchEvent||burned!=torchRetry||packets.size()!=(burned?1:0))throw unsupported();
+        if(expectedTorch!=null&&live.world().state(expectedTorch.pos).orElse(-1)!=expectedTorch.after)throw unsupported();
+        if(burned){
+            var p=packets.getFirst();var pos=expectedTorch.pos;
+            if(!p.dimension().equals(lease.generator().dimension())||p.light()||p.except()!=-1||p.radius()!=64||
+                    !(calcite.wire.PlayBlockActionPackets.readResponse(p.body()) instanceof calcite.wire.PlayBlockActionPackets.LevelEvent event)||
+                    event.kind()!=1502||event.packedPosition()!=pos.pack()||event.data()!=0||event.global())throw unsupported();
+        }
+        expectedTorch=null;torchWritten=false;torchEvent=false;torchRetry=false;
+    }
     private LiveItemEntities physicalPlateRoster(){
         return owner.liveItems(lease.generator().dimension()).orElseThrow(()->new IllegalStateException("managed plate has no resident owner"));
     }
@@ -776,11 +843,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             active=plan;if(!expectedFizz.isEmpty())throw new IOException("previous native fluid conversion still outstanding");lease.beginAdoptedCallback(plan.due(),plan.terrain(),owner.gameTime());
             if(plan instanceof BlockPlan block){
                 if(!Objects.equals(block.circuit.components.get(tick.position()),live.blocks().blockKind(state(tick.position()))))throw unsupported();
-                if(!bulbSoundPending.isEmpty()||!bulbSounds.isEmpty()||expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw unsupported();
-                if(block.circuit.components.values().stream().anyMatch(kind->receiver(kind)||bulb(kind)))receiverRandom=WorldgenRandom.Legacy.fromState(levelRandom.snapshot());
+                if(expectedTorch!=null||torchWritten||torchEvent||torchRetry||!bulbSoundPending.isEmpty()||!bulbSounds.isEmpty()||expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw unsupported();
+                if(block.circuit.components.values().stream().anyMatch(kind->receiver(kind)||bulb(kind)||torch(kind)))receiverRandom=WorldgenRandom.Legacy.fromState(levelRandom.snapshot());
                 if(button(tick.kind())&&"true".equals(live.blocks().prop(state(tick.position()),"powered")))expectedButton=tick.position();
                 if(plate(tick.kind()))expectPlate(tick.position(),state(tick.position()));
-                live.block(owned);plateReceipt();buttonReceipt();receiverReceipt();bulbReceipt();
+                if(torch(tick.kind()))expectTorch(tick.position(),state(tick.position()));
+                live.block(owned);torchReceipt();plateReceipt();buttonReceipt();receiverReceipt();bulbReceipt();
             }else {live.fluid(owned);if(!expectedFizz.isEmpty())throw new IOException("native liquid conversion event missing");}
             lease.completedAdoptedCallback(plan.due(),owner.gameTime());batch.remove(key);
         }catch(IOException failure){throw new UncheckedIOException(failure);}
@@ -789,7 +857,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     @Override public void block(Owned owned){callback(false,owned);}
     @Override public void fluid(Owned owned){callback(true,owned);}
     void completedTurn()throws IOException{
-        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||!bulbSoundPending.isEmpty()||!bulbSounds.isEmpty()||expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
+        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||expectedTorch!=null||torchWritten||torchEvent||torchRetry||!bulbSoundPending.isEmpty()||!bulbSounds.isEmpty()||expectedPlate!=null||plateWritten||plateScheduled||plateSound||platePost||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||doorFollower!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
         blockPhase=false;fluidPhase=false;
     }
     @Override public void blockEntities(Set<BlockPos.ChunkPos> columns)throws IOException{

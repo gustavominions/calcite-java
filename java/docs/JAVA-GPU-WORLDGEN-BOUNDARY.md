@@ -148,8 +148,37 @@ corner and fill lowering. All seven complete source texts from native
 `88378cf5b7adab36071495209b406bcfdfab9719db7a6c6140e252f49f0554f1`.
 This covers the complete emitted text for the seven verified stock
 presets at the pinned fixture, with distinct checks for each selected
-source and its full stock material/layout facts. It still requires the
-bound native layer/table data; general data-pack translation, independent
-layer ordering and plan construction, actual device proof and execution,
-and live admission remain separate. No shader execution or compilation
-is invoked by this source comparison.
+source and its full stock material/layout facts. The same lowered graph
+can also be used to construct the plan independently, as described below.
+General data-pack translation, actual device proof and execution, and
+live admission remain separate. No shader execution or compilation is
+invoked by this source comparison.
+
+The Java-only stock construction derives the original noise-owner order
+from the same verified vanilla archive as its density graph. Native
+`Functions.pass_one/prepare` compiles a cache's input before the enclosing
+root; Java's compact graph has erased those wrappers. The extractor's
+`--native-noise-order --terrain --blend` mode retains only these ordered
+existing DAG node IDs (194 compressed bytes), not a native plan, any
+numeric results, seed constants or source text. The Java owner verifies
+each listed node is reachable from its selected stock density/aquifer
+roots and every reachable noise owner is covered.
+
+`NativeNoiseLayers.Construction` writes fresh permutation and layer
+constants from actual seeded Java samplers, with the two native aquifer
+seed slots, and records the original writer's first-use corner-table
+spans. The complete source, pass order, arguments, byte strides, scratch
+sizes and batch cap are then assembled without reading a native plan.
+The original strict native-plan reader and independent CPU axis/corner
+reference remain separate validation routes.
+
+Fourteen complete plans (seven presets, seed 3070 and signed seed
+-730301232145667) match native CPU `translate/Plan.write` exactly, totaling
+1,006,046 bytes. The second seed alone covers 503,023 plan bytes and has
+SHA-256 `c686b82435b6e5dd7c00cc921f0a6e4f5462c55150c4613f76e22a0a46478782`.
+The optional fourth Java test argument accepts that second native fixture
+to compare every byte, not only its pinned independent digest. Generate
+the reference with the local verified native CPU oracle and arguments
+`<verified vanilla jar> plan -730301232145667`. Neither constructor nor
+test opens a device, compiles a shader, launches a helper, or chooses a
+server runtime path.

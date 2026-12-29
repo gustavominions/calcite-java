@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -23,21 +22,6 @@ import static calcite.pack.OrdinaryRegistryCodec.string;
 
 final class SavedWorldRegistries {
     private record Field(String name,boolean required,Function<Object,Tag> read) {}
-    private static final Set<String> COLORS=Set.of(
-            "minecraft:visual/fog_color","minecraft:visual/water_fog_color","minecraft:visual/sky_color",
-            "minecraft:visual/block_light_tint","minecraft:visual/sky_light_color",
-            "minecraft:visual/night_vision_color","minecraft:visual/ambient_light_color");
-    private static final Set<String> ALPHA_COLORS=Set.of("minecraft:visual/sunrise_sunset_color","minecraft:visual/cloud_color");
-    private static final Set<String> VISUAL_FLOATS=Set.of(
-            "minecraft:visual/fog_start_distance","minecraft:visual/fog_end_distance",
-            "minecraft:visual/sky_fog_end_distance","minecraft:visual/cloud_fog_end_distance",
-            "minecraft:visual/water_fog_start_distance","minecraft:visual/water_fog_end_distance",
-            "minecraft:visual/cloud_height","minecraft:visual/moon_angle",
-            "minecraft:visual/star_angle","minecraft:visual/star_brightness","minecraft:visual/sky_light_factor",
-            "minecraft:audio/music_volume");
-    private static final Set<String> NONNEGATIVE=Set.of("minecraft:visual/fog_end_distance","minecraft:visual/sky_fog_end_distance",
-            "minecraft:visual/cloud_fog_end_distance","minecraft:visual/water_fog_end_distance");
-    private static final Set<String> UNIT=Set.of("minecraft:visual/star_brightness","minecraft:visual/sky_light_factor","minecraft:audio/music_volume");
     private static final List<String> EFFECT_COLORS=List.of("water_color","foliage_color","dry_foliage_color","grass_color");
 
     private SavedWorldRegistries() {}
@@ -139,42 +123,15 @@ final class SavedWorldRegistries {
     private static Tag floating(Object input){return new FloatTag(SavedDimensions.finiteFloat(input));}
 
     private static Tag attributes(Object input){
-        var out=new HashMap<String,Tag>();
-        for(var field:map(input).entrySet()){
-            String name=identifier((String)field.getKey());
-            if(out.putIfAbsent(name,visualAttribute(name,field.getValue()))!=null)
-                throw new UnsupportedOperationException("duplicate biome attribute");
-        }
-        return out.isEmpty()?null:new CompoundTag(out);
-    }
-
-    /** Bare positional visual attributes only, as NETWORK_CODEC keeps the synced fields.
-     * Explicit override is normalized by native unwrap_override. Other modifiers or gameplay
-     * attributes are still refused: this codec is not a server environment evaluator. */
-    private static Tag visualAttribute(String name,Object raw){
-        Object value=raw;
-        if(value instanceof Map<?,?> fields){
-            if(!fields.keySet().equals(Set.of("modifier","argument"))||!"override".equals(fields.get("modifier")))
-                throw new UnsupportedOperationException("unsupported biome attribute modifier");
-            value=fields.get("argument");
-        }
-        if(COLORS.contains(name))return color(value,false);
-        if(ALPHA_COLORS.contains(name))return color(value,true);
-        if(VISUAL_FLOATS.contains(name)){
-            float f=SavedDimensions.finiteFloat(value);
-            if((NONNEGATIVE.contains(name)&&f<0)||(UNIT.contains(name)&&(f<0||f>1)))
-                throw new UnsupportedOperationException("biome attribute outside range: "+name);
-            return new FloatTag(f);
-        }
-        if(name.equals("minecraft:visual/has_sky_occluder"))return SavedDimensions.flag(value);
-        throw new UnsupportedOperationException("unsupported biome attribute: "+name);
+        var projected=SavedVisualAttributes.attributes(input);
+        return projected.children().isEmpty()?null:projected;
     }
 
     private static Tag effects(Object input){
         var row=map(input);
         var out=new HashMap<String,Tag>();
         for(String name:EFFECT_COLORS)
-            if(row.containsKey(name)||name.equals("water_color"))out.put(name,color(required(row,name),false));
+            if(row.containsKey(name)||name.equals("water_color"))out.put(name,SavedVisualAttributes.color(required(row,name),false));
         if(row.containsKey("grass_color_modifier")){
             Tag mod=choice(row.get("grass_color_modifier"),Set.of("none","dark_forest","swamp"));
             if(mod!=null)out.put("grass_color_modifier",mod);
@@ -186,35 +143,6 @@ final class SavedWorldRegistries {
         String name=string(input);
         if(!valid.contains(name))throw new IllegalArgumentException("Unknown element name: "+name);
         return name.equals("none")?null:new StringTag(name);
-    }
-
-    // STRING_RGB_COLOR and RGB/ARGB vector codecs yield lowercase encoded colors. The
-    // vector's channels are red/green/blue[/alpha], each floor(f32*255) & 255.
-    private static Tag color(Object input,boolean alpha){
-        int n=alpha?8:6;
-        if(input instanceof String text&&text.matches(alpha?"#[0-9A-Fa-f]{8}":"#[0-9A-Fa-f]{6}"))
-            return new StringTag(text.toLowerCase(Locale.ROOT));
-        int packed;
-        if(input instanceof NumberToken token){
-            try{
-                var decimal=new java.math.BigDecimal(token.text());
-                if(decimal.scale()<=-10000||decimal.scale()>=10000)throw new ArithmeticException();
-                long value=decimal.longValueExact();
-                if(value<Integer.MIN_VALUE||value>0xffff_ffffL)throw new ArithmeticException();
-                packed=(int)value;
-            }catch(ArithmeticException|NumberFormatException invalid){throw new UnsupportedOperationException("biome color integral range",invalid);}
-        }else if(input instanceof List<?> values&&values.size()==(alpha?4:3)){
-            int[] channels=new int[values.size()];
-            for(int i=0;i<channels.length;i++){
-                float v=SavedDimensions.finiteFloat(values.get(i));
-                if(Math.abs(v)>1_000_000)throw new UnsupportedOperationException("biome color vector range");
-                channels[i]=(int)Math.floor((double)(v*255.0f))&255;
-            }
-            packed=(channels[0]<<16)|(channels[1]<<8)|channels[2];
-            if(alpha)packed|=channels[3]<<24;
-        }else throw new UnsupportedOperationException("unsupported biome color");
-        if(!alpha)packed&=0xffffff;
-        return new StringTag(String.format(Locale.ROOT,"#%0"+n+"x",packed));
     }
 
     private static Map<?,?> map(Object value){

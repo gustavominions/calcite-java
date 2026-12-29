@@ -214,6 +214,9 @@ public final class LiveItemEntities {
         default void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){}
         default boolean stockSlimeRainSupported(){return false;}
         default void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){}
+        /** Actual held stock body precipitation; absent means the owner
+         * could not prove the source, never synthetic dry weather. */
+        default Optional<Boolean> ordinaryNativeBodyRain(Vec3 feet,float height){return Optional.empty();}
         default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean grounded,StockSlimeAi.Turn move){return false;}
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
         default void freezeNativeResidentReads(Move accepted){}

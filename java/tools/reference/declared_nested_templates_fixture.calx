@@ -1,0 +1,57 @@
+/// Actual native ItemStackTemplate-owning saved component codecs (CAL-2676).
+/// Uses only detached local named registry data and local vanilla assets.
+module test.declared_nested_templates_probe
+import nbt.snbt.{parse}
+import registry.components.{bind_item_views,ItemCodecs}
+import registry.registries.{ItemExtensions}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import server.log.{Entry}
+import std.env.{args}
+
+pub fn main() {
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    var regs=load_registries(resources,none,mut logs) ?? panic("native registries")
+    let at=regs.find_builtin(String("item")) ?? panic("native item registry")
+    for name in ["probe:carrier","probe:gem","probe:bag"] {
+        regs.builtin[at].add(Identifier.parse(String(name))!,none)
+    }
+    var ext=ItemExtensions{}
+    ext.defaults.insert(String("probe:carrier"),parse(String(#"{"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default"}"#))!)
+    ext.defaults.insert(String("probe:gem"),parse(String(#"{"minecraft:max_stack_size":1,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default"}"#))!)
+    ext.defaults.insert(String("probe:bag"),parse(String(#"{"minecraft:max_stack_size":16,"minecraft:enchantments":{},"minecraft:repair_cost":0,"minecraft:dispense_behavior":"minecraft:default","minecraft:bundle_contents":[{id:"probe:gem",components:{"minecraft:rarity":"common"}}],"minecraft:container":[{slot:2,item:{id:"minecraft:paper"}}],"minecraft:use_remainder":{id:"probe:gem"},"minecraft:recipes":["minecraft:bread","probe:recipe"],"minecraft:container_loot":{loot_table:"probe:loot",seed:17L}}"#))!)
+    regs.item_extensions=some(Shared(ext))
+    let bound=bind_item_views(regs)!
+    let codecs=ItemCodecs.new(Shared(bound))
+    let fixtures:List<(str,str)>=[
+        ("defaults",#"{id:"probe:bag",count:1,components:{bundle_contents:[{id:"probe:gem",count:1,components:{rarity:"common"}}],container:[{slot:2,item:"paper"}],use_remainder:"probe:gem",recipes:["bread","probe:recipe"],container_loot:{loot_table:"probe:loot",seed:17L}}}"#),
+        ("defaults-patch-changed",#"{id:"probe:bag",components:{bundle_contents:[{id:"probe:gem",components:{"!waxed":{}}}]}}"#),
+        ("defaults-remove",#"{id:"probe:bag",components:{"!bundle_contents":{},"!container":{},"!use_remainder":{},"!recipes":{},"!container_loot":{},"!charged_projectiles":{}}}"#),
+        ("count-one",#"{id:"probe:carrier",count:1,components:{use_remainder:{id:"probe:gem",count:1,components:{}}}}"#),
+        ("bare",#"{id:"probe:carrier",components:{use_remainder:"probe:gem",sulfur_cube_content:"paper"}}"#),
+        ("range-template-not-stack",#"{id:"probe:carrier",components:{sulfur_cube_content:{id:"probe:gem",count:99,components:{"!waxed":{},max_stack_size:1,rarity:"common"}}}}"#),
+        ("stock-child",#"{id:"probe:carrier",components:{use_remainder:{id:"paper",count:72,components:{max_stack_size:64,rarity:"common",item_model:"probe:model"}}}}"#),
+        ("bundle-mixed",#"{id:"probe:carrier",components:{bundle_contents:["stone","probe:gem",{id:"probe:bag",components:{use_remainder:"probe:gem"}}]}}"#),
+        ("charged",#"{id:"probe:carrier",components:{charged_projectiles:["probe:gem",{id:"minecraft:arrow",count:1,components:{enchantment_glint_override:0b}}]}}"#),
+        ("pot-partial",#"{id:"probe:carrier",components:{pot_decorations:{back:"probe:gem",front:{id:"minecraft:brick",count:2}}}}"#),
+        ("container-sorted",#"{id:"probe:carrier",components:{container:[{slot:255,item:"probe:gem"},{slot:2,item:"stone"},{slot:0,item:"paper"},{slot:2,item:{id:"probe:bag",count:3}}]}}"#),
+        ("container-depth",#"{id:"probe:carrier",components:{container:[{slot:4,item:{id:"probe:bag",components:{bundle_contents:["probe:gem","paper"]}}}]}}"#),
+        ("recipes-ordered",#"{id:"probe:carrier",components:{recipes:["bread","probe:other","minecraft:bread"]}}"#),
+        ("loot-zero",#"{id:"probe:carrier",components:{container_loot:{loot_table:"chests/spawn_bonus_chest",seed:0L}}}"#),
+        ("loot-seed",#"{id:"probe:carrier",components:{container_loot:{loot_table:"probe:table",seed:-7414588233037L}}}"#),
+        ("empty-components",#"{id:"probe:carrier",components:{container:[],bundle_contents:[],charged_projectiles:[],pot_decorations:{},recipes:[]}}"#),
+        ("template-removal",#"{id:"probe:carrier",components:{use_remainder:{id:"probe:gem",components:{"!bundle_contents":{},"!container":{},"!rarity":{}}}}}"#),
+        ("all",#"{id:"probe:carrier",count:12,components:{use_remainder:{id:"probe:gem",components:{custom_name:"retained"}},sulfur_cube_content:"stone",charged_projectiles:["arrow","probe:gem"],bundle_contents:["probe:bag",{id:"paper",count:2}],pot_decorations:{left:"probe:gem",right:"minecraft:brick"},container:[{slot:5,item:"probe:bag"},{slot:0,item:"probe:gem"}],recipes:["probe:recipe"],container_loot:{loot_table:"probe:table",seed:19L}}}"#),
+        ("own-empty-overrides",#"{id:"probe:bag",components:{bundle_contents:[],container:[],recipes:[]}}"#)
+    ]
+    for (name,raw) in fixtures {
+        let t=parse(String(raw))!
+        let (saved,error)=codecs.stack_reporting(t)
+        if let why=error {panic("{name}: {why}")}
+        let result=saved ?? panic("missing named stack: {name}")
+        println("{name}\t{t.to_snbt()}\t{result.to_snbt()}")
+    }
+}
