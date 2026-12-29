@@ -86,7 +86,7 @@ public final class CarverTerrain {
         documents.put(pos,document);
         var old=documents.values();
         var filter=LegacyCarvingFilter.fromDocuments(pos,old);
-        var blender=new LegacyTerrainBlender.Region(old).at(pos);
+        var blender=new LegacyTerrainBlender.Region(old,level).at(pos);
         var generated=blendedChunk(pos.x(),pos.z(),BELOW_ZERO,level,true,null,filter,blender,null);
         return ChunkRetrogen.read(document,level).apply(level,generated);
     }

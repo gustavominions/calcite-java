@@ -4,6 +4,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.DoubleTag;
 import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.ListTag;
+import calcite.wire.NbtCodec.LongArrayTag;
 import calcite.wire.NbtCodec.StringTag;
 
 import java.util.ArrayList;
@@ -29,7 +30,9 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         private final Map<ChunkPos,ChunkNbtDocument> old=new HashMap<>();
         private final Set<ChunkPos> areas=new java.util.HashSet<>();
         private final Map<ChunkPos,Data> initialized=new HashMap<>();
-        public Region(Collection<ChunkNbtDocument> documents) {
+        private final NoiseTerrain.Level world;
+        public Region(Collection<ChunkNbtDocument> documents,NoiseTerrain.Level world) {
+            this.world=java.util.Objects.requireNonNull(world);
             for(var doc:documents) if(doc.tag().children().get("blending_data") instanceof CompoundTag) {
                 if(!areas.add(doc.position())) throw new IllegalArgumentException("duplicate blending chunk");
                 String status=doc.status().orElse("");
@@ -52,10 +55,10 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             var doc=old.get(pos);
             var tag=(CompoundTag)doc.tag().children().get("blending_data");
             var range=LegacyCarvingFilter.OldArea.read(pos,tag);
-            var level=new NoiseTerrain.Level(range.minSection()*16,(range.maxSection()-range.minSection())*16);
-            int[] blocks=SavedTerrainColumns.blocks(doc,level);
-            var quarts=SavedTerrainColumns.quarts(doc,level);
+            int[] blocks=SavedTerrainColumns.blocks(doc,world);
+            var quarts=SavedTerrainColumns.quarts(doc,world);
             var data=new Data(pos,range.minSection()*2,range.maxSection()*2);
+            int[] surface=primedSurface(doc,world,blocks);
             if(tag.children().get("heights") instanceof ListTag heights) {
                 if(heights.elements().size()!=COUNT) throw new IllegalArgumentException("invalid blending heights");
                 for(int i=0;i<COUNT;i++) {
@@ -72,15 +75,41 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             boolean s=areas.contains(new ChunkPos(pos.x(),pos.z()+1));
             boolean ne=areas.contains(new ChunkPos(pos.x()+1,pos.z()-1));
             boolean se=areas.contains(new ChunkPos(pos.x()+1,pos.z()+1));
-            if(!n||!w||!nw) column(data,0,0,0,blocks,quarts,level);
-            if(!n) for(int i=1;i<4;i++) column(data,3-i,i*4,0,blocks,quarts,level);
-            if(!w) for(int i=1;i<4;i++) column(data,3+i,0,i*4,blocks,quarts,level);
-            if(!e) for(int i=1;i<4;i++) column(data,7+4+4-i,15,i*4,blocks,quarts,level);
-            if(!s) for(int i=0;i<4;i++) column(data,7+i,i*4,15,blocks,quarts,level);
-            if(!e&&!ne) column(data,15,15,0,blocks,quarts,level);
-            if(!e&&!s&&!se) column(data,11,15,15,blocks,quarts,level);
+            if(!n||!w||!nw) column(data,3,0,0,blocks,quarts,world,surface);
+            if(!n) for(int i=1;i<4;i++) column(data,3-i,i*4,0,blocks,quarts,world,surface);
+            if(!w) for(int i=1;i<4;i++) column(data,3+i,0,i*4,blocks,quarts,world,surface);
+            if(!e) for(int i=1;i<4;i++) column(data,7+4+4-i,15,i*4,blocks,quarts,world,surface);
+            if(!s) for(int i=0;i<4;i++) column(data,7+i,i*4,15,blocks,quarts,world,surface);
+            if(!e&&!ne) column(data,15,15,0,blocks,quarts,world,surface);
+            if(!e&&!s&&!se) column(data,11,15,15,blocks,quarts,world,surface);
             return data;
         }
+    }
+
+    /** Native old_chunk_of: FULL is an imposter proto without WG maps.
+     * Other saves retain a valid primed WORLD_SURFACE_WG; an invalid length
+     * or a pre-terrain missing map is regenerated from the world bounds. */
+    private static int[] primedSurface(ChunkNbtDocument doc,NoiseTerrain.Level world,int[] blocks){
+        if(SavedTerrainColumns.full(doc))return null;
+        var tag=doc.tag().children().get("Heightmaps");
+        var raw=tag instanceof CompoundTag maps?maps.children().get("WORLD_SURFACE_WG"):null;
+        if(raw instanceof LongArrayTag words){
+            int bits=32-Integer.numberOfLeadingZeros(world.height());
+            try{
+                var storage=new BitStorage(bits,256,words.value());
+                var heights=new int[256];
+                for(int i=0;i<256;i++)heights[i]=world.minY()+storage.get(i);
+                return heights;
+            }catch(IllegalArgumentException invalid){/* vanilla reprimes the invalid length */}
+        }else if(raw==null&&!LegacyProtoCompletion.preTerrainStage(doc))return null;
+        var heights=new int[256];
+        Arrays.fill(heights,world.minY());
+        for(int c=0;c<256;c++)for(int y=world.topExclusive()-1;y>=world.minY();y--){
+            if(BLOCKS.height(blocks[((y-world.minY())<<8)|c],WorldChunk.Heightmap.WORLD_SURFACE_WG.mask())){
+                heights[c]=y+1;break;
+            }
+        }
+        return heights;
     }
 
     private static boolean atLeastBiomes(String status) {
@@ -118,13 +147,17 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         var registry=VanillaWorldRegistries.v26_4_1();
         return registry.blockName(registry.blockType(state)).replace("minecraft:","");
     }
-    private static void column(Data d,int index,int x,int z,int[] blocks,List<RuntimePalette> quarts,NoiseTerrain.Level level) {
-        int bottom=level.minY(),top=level.topExclusive();
+    private static int stateAt(int[] blocks,NoiseTerrain.Level world,int x,int y,int z){
+        return y<world.minY()||y>=world.topExclusive()?0:blocks[((y-world.minY())<<8)|(z<<4)|x];
+    }
+    private static void column(Data d,int index,int x,int z,int[] blocks,List<RuntimePalette> quarts,NoiseTerrain.Level world,int[] surface) {
+        int bottom=d.bottom*8,top=d.top*8;
         float h=d.heights[index];
         if(h==NONE) {
             h=bottom;
-            for(int y=top-1;y>bottom;y--) {
-                int state=blocks[((y-bottom)<<8)|(z<<4)|x];
+            int high=surface==null?top-1:Math.min(top-1,surface[z*16+x]-1);
+            for(int y=high;y>bottom;y--) {
+                int state=stateAt(blocks,world,x,y,z);
                 if(SURFACE.contains(blockName(state))) { h=y; break; }
             }
             d.heights[index]=h;
@@ -133,10 +166,10 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         Arrays.fill(density,-1);
         int y=top;
         float previous=0;
-        for(int j=0;j<7;j++) previous+=collidable(blocks,level,x,--y,z);
+        for(int j=0;j<7;j++) previous+=collidable(blocks,world,bottom,top,x,--y,z);
         for(int i=density.length-2;i>=0;i--) {
-            float center=collidable(blocks,level,x,--y,z),next=0;
-            for(int j=0;j<7;j++) next+=collidable(blocks,level,x,--y,z);
+            float center=collidable(blocks,world,bottom,top,x,--y,z),next=0;
+            for(int j=0;j<7;j++) next+=collidable(blocks,world,bottom,top,x,--y,z);
             density[i]=(previous+center+next)/15.0f;
             previous=next;
         }
@@ -150,17 +183,21 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         var biome=new String[(top-bottom)/4];
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         for(int q=0;q<biome.length;q++) {
-            int id=quarts.get(q>>2).get(x>>2,q&3,z>>2);
+            int quart=Math.clamp((bottom>>2)+q,world.minY()>>2,(world.topExclusive()>>2)-1);
+            int id=quarts.get((quart-(world.minY()>>2))>>2).get(x>>2,quart&3,z>>2);
             if(registry.encode(id) instanceof StringTag t) biome[q]=t.value();
         }
         d.biomes[index]=biome;
     }
-    private static float collidable(int[] blocks,NoiseTerrain.Level level,int x,int y,int z) {
-        if(y<level.minY()||y>=level.topExclusive()) return -1;
-        int state=blocks[((y-level.minY())<<8)|(z<<4)|x];
+    private static float collidable(int[] blocks,NoiseTerrain.Level world,int bottom,int top,int x,int y,int z) {
+        if(y<bottom||y>=top) return -1;
+        int state=stateAt(blocks,world,x,y,z);
         if(BLOCKS.air(state)||SpawnTerrain.collisionEmpty(state)) return -1;
         String name=blockName(state);
-        return name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")||name.endsWith("_hyphae")
+        // SpawnTerrain's table deliberately treats liquid as solid for
+        // player spawn collision. Native BlendingData uses the ordinary
+        // block collision shape, so pure water/lava are not ground.
+        return name.equals("water")||name.equals("lava")||name.endsWith("_leaves")||name.endsWith("_log")||name.endsWith("_wood")||name.endsWith("_hyphae")
                 ||name.equals("crimson_stem")||name.equals("warped_stem")||name.equals("stripped_crimson_stem")
                 ||name.equals("stripped_warped_stem")||name.equals("bamboo_block")||name.equals("stripped_bamboo_block")
                 ||name.equals("brown_mushroom_block")||name.equals("red_mushroom_block") ? -1 : 1;

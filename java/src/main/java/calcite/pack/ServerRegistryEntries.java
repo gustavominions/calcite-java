@@ -99,6 +99,17 @@ public final class ServerRegistryEntries {
         return new IOException("Unbound "+kind+" in registry ResourceKey[minecraft:root / "+first.getKey()+"]: "+values);
     }
 
+    private static void verifyInstrumentDescription(String id,CompoundTag selected,NbtCodec.Tag pinned)throws IOException{
+        if(!(pinned instanceof CompoundTag stock)||!selected.children().containsKey("description")
+                ||!stock.children().containsKey("description"))
+            throw new IOException("unverified stock instrument label: "+id);
+        var original=new HashMap<>(stock.children());
+        var replacement=new HashMap<>(selected.children());
+        original.remove("description");replacement.remove("description");
+        if(!original.equals(replacement))
+            throw new IOException("instrument sound, duration, range and durability are pinned: "+id);
+    }
+
     private static Decoded decode(ServerDataPacks packs,PinnedVanillaRegistrySnapshot base)throws IOException{
         var stock = new RegistrySnapshotOracle(base);
         var result = new HashMap<String, Map<String, CompoundTag>>();
@@ -121,8 +132,11 @@ public final class ServerRegistryEntries {
                     throw new IOException("filtered synchronized registry entry is unsupported: " + registry + " / " + name);
             }
             if (resources.isEmpty()) continue;
-            if (!OrdinaryRegistryCodec.supports(group))
+            boolean stockInstrument=group.equals("instrument");
+            if (!stockInstrument&&!OrdinaryRegistryCodec.supports(group))
                 throw new IOException("unsupported synchronized registry in world packs: " + registry);
+            if(stockInstrument&&!base.pristineVerifiedExport())
+                throw new IOException("instrument labels require the pristine verified stock registry");
             if(SavedStockAppearance.supports(group)){
                 if(!appearanceInputsChecked){SavedStockAppearance.verifyStockInputs(base,packs);appearanceInputsChecked=true;}
                 SavedStockAppearance.verifyReplacements(group,resources,base);
@@ -132,6 +146,7 @@ public final class ServerRegistryEntries {
             StockItemOrnaments.Registry ornament=switch(group){
                 case "trim_pattern" -> StockItemOrnaments.Registry.PATTERN;
                 case "trim_material" -> StockItemOrnaments.Registry.MATERIAL;
+                case "instrument" -> StockItemOrnaments.Registry.INSTRUMENT;
                 default -> null;
             };
             if(ornament!=null){
@@ -143,14 +158,17 @@ public final class ServerRegistryEntries {
                 for(String name:resources.keySet())if(!stockNames.contains(name))
                     throw new IOException("new ornament registry ID is unsupported: "+registry+" / "+name);
             }
+            var stockInstruments=stockInstrument?stock.entryData(registry):Map.<String,NbtCodec.Tag>of();
             var entries = new HashMap<String, CompoundTag>();
             for (var resource : resources.entrySet()) {
                 try {
-                    var decoded = OrdinaryRegistryCodec.read(group, resource.getValue(), stock, bindings);
+                    var decoded = stockInstrument?OrdinaryRegistryCodec.readStockInstrument(resource.getValue()):
+                            OrdinaryRegistryCodec.read(group, resource.getValue(), stock, bindings);
                     if (decoded.error() != null)
                         throw new IOException("invalid " + registry + " / " + resource.getKey() + ": " + decoded.error());
                     if (!(NbtCodec.readNetwork(decoded.packet()) instanceof CompoundTag data))
                         throw new IOException("expected registry compound for " + resource.getKey());
+                    if(stockInstrument)verifyInstrumentDescription(resource.getKey(),data,stockInstruments.get(resource.getKey()));
                     entries.put(resource.getKey(), data);
                 } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
                     throw new IOException("unsupported " + registry + " / " + resource.getKey(), unsupported);

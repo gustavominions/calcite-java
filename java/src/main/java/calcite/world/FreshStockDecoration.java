@@ -305,7 +305,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 &&(!name.equals("minecraft:overworld")||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
             throw new UnsupportedOperationException("parked retrogen still requires an initial-mob generation step");
         savedRetroDecorated=savedTerrain&&decoratedStatus(centerInput);
-        blendRegion=new LegacyTerrainBlender.Region(saved.values());
+        blendRegion=new LegacyTerrainBlender.Region(saved.values(),level);
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
         this.surfaces=Objects.requireNonNull(surfaces);

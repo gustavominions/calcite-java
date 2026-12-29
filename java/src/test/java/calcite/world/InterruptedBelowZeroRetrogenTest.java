@@ -904,7 +904,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
             var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
             var cohort=(FreshStockDecoration)read.cohort();
-            var blend=new LegacyTerrainBlender.Region(disk.neighbors(CENTER)).at(CENTER);
+            var blend=new LegacyTerrainBlender.Region(disk.neighbors(CENTER),LEVEL).at(CENTER);
             long seed=((LongTag)generator.settings().children().get("seed")).value();
             var fallback=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"))
                     .resolver(new ClimateRouter("minecraft:overworld",seed));
@@ -1220,7 +1220,7 @@ public final class InterruptedBelowZeroRetrogenTest {
                     var co=(FreshStockDecoration)read.cohort();var inputs=disk.neighbors(pos);
                     var carver=new CarverTerrain(surfaces,carvers,DIM,seed,biomeSource,null,null);
                     var base=carver.blendedRetrogen(pos.x(),pos.z(),LEVEL,ChunkRetrogen.read(initial,LEVEL),null,
-                            LegacyCarvingFilter.fromDocuments(pos,inputs),new LegacyTerrainBlender.Region(inputs).at(pos),
+                            LegacyCarvingFilter.fromDocuments(pos,inputs),new LegacyTerrainBlender.Region(inputs,LEVEL).at(pos),
                             (x,y,z)->((StringTag)REG.biomes().encode(co.quart(new ChunkPos(x>>2,z>>2))
                                     .get((y-(LEVEL.minY()>>2))>>2).get(x&3,y&3,z&3))).value());
                     reached=terrainCutFromBase(initial,base,co,seed);

@@ -1,0 +1,71 @@
+/// Native instrument network metadata: eight stock identities with authored passive labels.
+module stock_instrument_labels_fixture
+import json.tree.{Member,parse,parse_object,write_object}
+import pack.vanilla.{vanilla_jar,vanilla_language,vanilla_only}
+import registry.load.{load_registries}
+import registry.codec.{Codecs,Refs}
+import registry.network.{network_codec}
+import registry.registries.{Registries}
+import protocol.wire.{Writer}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+
+fn emit(codecs:Codecs,codec:usize,registries:Registries,id:String,json:String,valid:bool=true){
+    var refs=Refs.new()
+    let result=codecs.read(codec,parse(json)!,registries,mut refs)
+    if let why=result.error{
+        assert(not valid,why)
+        println("error\t{id}\t{hex(json.to_bytes())}\t{hex(why.to_bytes())}")
+        return
+    }
+    assert(valid,"expected native instrument error")
+    var out=Writer.new()
+    out.nbt(result.value!)
+    if let why=out.problem(){panic(why)}
+    println("entry\t{id}\t{hex(json.to_bytes())}\t{hex(out.into_bytes())}")
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let resources=vanilla_only(jar.copy())
+    let registries=load_registries(resources,some(lang),mut logs)!
+    var codecs=Codecs.new()
+    let codec=network_codec(mut codecs,String("instrument"))!
+    let prefix="data/minecraft/instrument/"
+    var files=List<String>()
+    for i in 0..jar.len(){let n=jar.name(i);if n.starts_with(prefix) and n.ends_with(".json"){files.push(n.copy())}}
+    files.sort()
+    let labels:List<String>=[
+        #""preview label""#,
+        #"{"text":"preview","color":"gray","italic":false}"#,
+        #"{"keybind":"key.jump","bold":true}"#,
+        #"{"translate":"fixture.horn","with":[true,127,-129]}"#,
+        #"{"sprite":"fixture:icon","fallback":"preview"}"#,
+        #"["preview",{"text":"label","color":"red"}]"#,
+        #"{"type":"object","object":"atlas","atlas":"fixture:atlas","sprite":"fixture:icon","shadow_color":-1}"#,
+        #"{"translate":"fixture.label","with":[{"keybind":"key.jump"}],"font":"uniform"}"#
+    ]
+    var count:usize=0
+    for name in files{
+        let id=name[prefix.len()..name.len()-5]
+        let supplied=parse_object(String.from_utf8(jar.read_named(name)!)!)!
+        var authored=List<Member>()
+        for member in supplied{
+            let value=if member.key=="description"{parse(labels[count])!}else{member.value.copy()}
+            authored.push(Member { key:member.key.copy(),value:value })
+        }
+        // Explicit zero and omitted durability use the same native default.
+        if count==0{authored.push(Member {key:"durability_damage",value:parse("0")!})}
+        var raw=List<u8>()
+        write_object(mut raw,authored)
+        emit(codecs,codec,registries,"minecraft:{id}",String.from_utf8(raw)!)
+        count+=1
+    }
+    assert(count==8,"all stock instruments")
+    emit(codecs,codec,registries,"missing-label",#"{"sound_event":"minecraft:item.goat_horn.sound.0","use_duration":7,"range":256}"#,false)
+    emit(codecs,codec,registries,"negative-duration",#"{"sound_event":"minecraft:item.goat_horn.sound.0","use_duration":-1,"range":256,"description":"label"}"#,false)
+    emit(codecs,codec,registries,"zero-range",#"{"sound_event":"minecraft:item.goat_horn.sound.0","use_duration":7,"range":0,"description":"label"}"#,false)
+    emit(codecs,codec,registries,"negative-damage",#"{"sound_event":"minecraft:item.goat_horn.sound.0","use_duration":7,"range":256,"description":"label","durability_damage":-1}"#,false)
+}

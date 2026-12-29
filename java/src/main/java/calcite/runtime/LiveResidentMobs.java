@@ -1881,10 +1881,6 @@ final class LiveResidentMobs {
                     return;
                 }
             }
-            // Other retained travel modes do not yet own their movement
-            // emission clock, so don't infer a later step from an incomplete
-            // sequence. NoAI doesn't emit or change that clock.
-            if(!m.noAi())m.movementEmissionLost=true;
             if(owner==null)return; // no held peer/column proof for the extended lane
             // CAL-3051: immobile suppresses all AI inputs, not travel. The
             // unmodified adult zombie has these same default carry factors;
@@ -1910,8 +1906,13 @@ final class LiveResidentMobs {
                 if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
                 if(witness==null&&!m.ground&&knownCarryPeer(m))
                     witness=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),still);
+                boolean vine=false;
+                if(witness==null&&ownReads&&adultAnimal&&!chicken&&!m.ground){
+                    witness=world.simpleDryCorpseClimb(m.pos,m.width(),m.height(),still);vine=witness!=null;
+                }
                 if(witness==null)return;
                 boolean accepted=ownReads&&world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                if(vine&&!accepted)return;
                 finishOrdinaryBodyRain(m,accepted);
                 // Native Chicken.aiStep scales the falling delta only AFTER
                 // the snap and (disabled here) travel. Its alive-only egg clock
@@ -1922,6 +1923,32 @@ final class LiveResidentMobs {
                 return;
             }
             var ask=new Vec3(clipped.x()+0.0,clipped.y()+0.0,clipped.z()+0.0);
+            if(ownReads&&adultAnimal&&!chicken&&!m.ground&&!m.pendingLidMove&&!m.movementEmissionLost
+                    &&ask.x()==0&&ask.z()==0){
+                // Native climb_clamp forgets the whole prior fall before
+                // travel. Dead inside_walk skips reset contacts, so the
+                // later check_fall_dy sees only this turn's actual descent.
+                var climbAsk=new Vec3(0,Math.max(ask.y(),-(double).15F),0);
+                if(isolatedDryCarry(m,climbAsk)&&owner.simpleCarryResidents(m.box(),climbAsk)){
+                    var climb=world.simpleDryCorpseClimb(m.pos,m.width(),m.height(),climbAsk);
+                    if(climb!=null){
+                        var sound=neutralAdultStep(m,climb.position());
+                        float distance=m.moveEmissionDistance+(float)(Math.sqrt(climbAsk.y()*climbAsk.y())*(double).6F);
+                        boolean step=distance>m.nextEmissionStep;
+                        if(sound==null||step&&(ambientSounds==null||!owner.noSlimeReceivers(climb.position()))
+                                ||!world.acceptNativeCorpseClimb(m.uuid,climb,m.pos,(float)m.width(),(float)m.height(),climbAsk,step))return;
+                        m.moveEmissionDistance=distance;
+                        if(step){m.nextEmissionStep=(float)((int)distance+1L);if(!m.presentation.silent())ambientSounds.accept(sound);}
+                        double down=climb.position().y()-m.pos.y();
+                        var carried=new Vec3(0,(climbAsk.y()-(m.noGravity?0:.08))*(double)(1F-(1F-.98F)*1F),0);
+                        finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(climb.position(),carried,false),down<0?-down:0);
+                        finishOrdinaryBodyRain(m,true);if(step)world.finishNativeHitGround();return;
+                    }
+                }
+            }
+            // Other retained travel modes don't yet own the whole movement
+            // emission clock; never infer a later step from a partial sequence.
+            m.movementEmissionLost=true;
             if(!isolatedDryCarry(m,ask)||!owner.simpleCarryResidents(m.box(),ask))return;
             boolean entryGround=m.ground;
             var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;

@@ -26,7 +26,7 @@ import java.util.Set;
 final class OrdinaryRegistryCodec {
     private record Field(String name,Value value,boolean required,Tag defaults) {}
     private enum Value { STRING, IDENTIFIER, PAINTING_SIZE, FLOAT, DAMAGE_SCALING, DAMAGE_EFFECT, DEATH_MESSAGE,
-        VISUAL_LABEL, BOOL_ALWAYS, SOUND, POSITIVE_FLOAT, REDSTONE_LEVEL }
+        VISUAL_LABEL, BOOL_ALWAYS, SOUND, POSITIVE_FLOAT, NONNEGATIVE_FLOAT, NONNEGATIVE_INT, REDSTONE_LEVEL }
     private static final Set<String> LABEL_STRINGS=Set.of("text","translate","fallback","color","font");
     private static final Set<String> LABEL_FLAGS=Set.of("bold","italic","underlined","strikethrough","obfuscated");
     private static final List<String> LABEL_WIRE_ORDER=List.of("text","translate","fallback","with","extra",
@@ -45,6 +45,11 @@ final class OrdinaryRegistryCodec {
             "trim_material",List.of(required("palette_id",Value.IDENTIFIER),required("description",Value.VISUAL_LABEL)),
             "world_clock",List.of());
 
+    private static final List<Field> STOCK_INSTRUMENT=List.of(
+            required("sound_event",Value.SOUND),required("use_duration",Value.NONNEGATIVE_FLOAT),
+            required("range",Value.POSITIVE_FLOAT),new Field("durability_damage",Value.NONNEGATIVE_INT,false,new IntTag(0)),
+            required("description",Value.VISUAL_LABEL));
+
     private OrdinaryRegistryCodec() {}
 
     static boolean supports(String registry){
@@ -59,8 +64,20 @@ final class OrdinaryRegistryCodec {
     record Decoded(byte[] packet,String error) {}
 
     static Decoded read(String registry,byte[] bytes,RegistrySnapshotOracle stock,SavedDimensions.Bindings bindings)throws IOException {
-        var schema=SCHEMAS.get(registry);
-        if(!supports(registry)||bytes.length>65536)throw new UnsupportedOperationException("outside the ordinary registry codec");
+        return read(registry,bytes,stock,bindings,false);
+    }
+
+    /** Only the stock-ID physical owner may ask for this codec. It verifies
+     * that the decoded non-description fields match the authenticated stock value. */
+    static Decoded readStockInstrument(byte[] bytes)throws IOException{
+        return read("instrument",bytes,null,null,true);
+    }
+
+    private static Decoded read(String registry,byte[] bytes,RegistrySnapshotOracle stock,SavedDimensions.Bindings bindings,
+                                boolean stockInstrument)throws IOException {
+        var schema=stockInstrument?STOCK_INSTRUMENT:SCHEMAS.get(registry);
+        if((!stockInstrument&&!supports(registry))||bytes.length>65536)
+            throw new UnsupportedOperationException("outside the ordinary registry codec");
         String json=new String(bytes,StandardCharsets.UTF_8);
         Object decoded;
         try{decoded=JsonReader.parseDocument(json);}
@@ -119,6 +136,12 @@ final class OrdinaryRegistryCodec {
                 if(result<=0.0f)throw new IllegalArgumentException("Value must be positive: "+result);
                 yield new FloatTag(result);
             }
+            case NONNEGATIVE_FLOAT -> {
+                float result=SavedDimensions.finiteFloat(value);
+                if(result<0.0f)throw new IllegalArgumentException("Value must be non-negative: "+result);
+                yield new FloatTag(result);
+            }
+            case NONNEGATIVE_INT -> SavedDimensions.boundedInt(value,0,Integer.MAX_VALUE,"Value must be non-negative: ");
             case REDSTONE_LEVEL -> SavedDimensions.boundedInt(value,0,15,"Value must be within range [0;15]: ");
         };
     }

@@ -1,0 +1,94 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_corpse_climb_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_corpse_climb_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {stone:u32,vine:u32,reads:ChunkReads}
+
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if x==8 and y>=65 and y<90 {
+            if z==7{return some(self.stone)}
+            if z==8{return some(self.vine)}
+        }
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    var lf=LivingFacts.new(f)
+    let vine_kind=f.block_named(String("minecraft:vine"))!
+    lf.climbable.add(vine_kind)
+    let vine=f.with_name(f.default_state(vine_kind),String("north"),String("true"))!
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let stone=block(f,"minecraft:stone")
+
+        for (case_id,velocity,no_gravity,no_ai) in [(0,-0.45,false,false),(1,-0.45,true,false),(2,0.5,false,false),(3,0.5,true,false),(4,-0.0029,false,true)] {
+            let cache=ChunkReads.new()
+            let w=Floor{stone:stone,vine:vine,reads:cache}
+            var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,8.5,72.5,8.5)
+            mob.living.set_health(lf,0.0f32)
+            mob.living.body.vy=velocity;mob.living.body.fall=4.25;mob.living.body.no_gravity=no_gravity
+            for tick in 1..=16 {
+                w.reads.clear();w.reads.taken()
+                var sounds=List<EntitySound>()
+                let old=mob.living.body.y
+                _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                _=mob.living.ai_start_as(true,true)
+                mob.living.ai_rest(lf,f,m,t,w,false,not no_ai,mut sounds)
+                let dy=mob.living.body.y-old
+                mob.living.check_fall_dy(lf,f,m,t,w,dy,mut sounds)
+                let posts=mob.living.take_game_events()
+                if posts.len()>1 {panic("too many posts")}
+                for (event,at,state,by,asked) in posts {
+                    if event!="minecraft:step" or at!=(mob.living.body.x,mob.living.body.y,mob.living.body.z) or state!=some(vine) or not by.untargetable or not asked {panic("unexpected event {event}")}
+                }
+                if sounds.len()!=posts.len(){panic("step sound count")}
+                mob.living.body.first_tick=false
+                print("{kind_name} {case_id} {tick} {bits(mob.living.body.x)} {bits(mob.living.body.y)} {bits(mob.living.body.z)} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)} {posts.len()}")
+                for sound in sounds {print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+                if not posts.is_empty() {
+                    for i in 0usize..4 {if let (packed,_)=w.reads.slot(i){print(" {packed}")}}
+                }
+                println("")
+            }
+        }
+    }
+}

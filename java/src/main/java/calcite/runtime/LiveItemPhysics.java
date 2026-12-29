@@ -2011,13 +2011,26 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return contact;
     }
     @Override public LiveItemEntities.Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 wanted){
+        return unblockedDryClimb(feet,width,height,wanted,false);
+    }
+    @Override public LiveItemEntities.Move simpleDryCorpseClimb(Vec3 feet,double width,double height,Vec3 wanted){
+        if(!headlessFrameAudienceFree()||wanted.x()!=0||wanted.z()!=0||wanted.y()>.6)return null;
+        return unblockedDryClimb(feet,width,height,wanted,true);
+    }
+    private boolean stockVine(int state){
+        return state>=0&&state<shapes.stateCount()&&registry.blockType(state)==registry.blockTypeId("minecraft:vine")
+                &&ResidentFallContact.stockClimbableState(state)&&shapes.byState(state).boxes().isEmpty()
+                &&shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT);
+    }
+    private LiveItemEntities.Move unblockedDryClimb(Vec3 feet,double width,double height,Vec3 wanted,boolean continuousVine){
         if(residentFluids==null||!shapes.pinnedStock())return null;
         // Ordinary air/floor stays on its existing path: don't build
         // the expanded shell unless the held feet cell is climbable.
         var entry=level.block(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())));
         if(entry.isEmpty()||!ResidentFallContact.stockClimbableState(entry.getAsInt()))return null;
         var cover=simpleDryCover(feet,width,height,wanted);
-        if(cover==null||wanted.equals(new Vec3(0,0,0)))return null;
+        if(cover==null||!continuousVine&&wanted.equals(new Vec3(0,0,0)))return null;
+        if(continuousVine&&(!stockVine(entry.getAsInt())||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)))return null;
         double most=(double).15F;
         if(Math.abs(wanted.x())>most||Math.abs(wanted.z())>most||wanted.y() < -most)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
@@ -2032,7 +2045,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // unported climbing step sounds/events regardless of counters.
             var exit=reads.state(new BlockPos(floor(end.x()),floor(end.y()),floor(end.z())));
             var standing=reads.state(new BlockPos(floor(end.x()),floor(end.y()-(double)1.0e-5F),floor(end.z())));
-            if(exit.isEmpty()||standing.isEmpty()||!climbExitAir(exit.getAsInt())||!climbExitAir(standing.getAsInt()))return null;
+            if(exit.isEmpty()||standing.isEmpty())return null;
+            if(continuousVine){
+                // Both native standing/effect offsets are the identical
+                // ordinary climbable state, including when crossing a Y face.
+                var effect=reads.state(new BlockPos(floor(end.x()),floor(end.y()-(double).2F),floor(end.z())));
+                if(effect.isEmpty()||exit.getAsInt()!=entry.getAsInt()||standing.getAsInt()!=entry.getAsInt()
+                        ||effect.getAsInt()!=entry.getAsInt())return null;
+            }else if(!climbExitAir(exit.getAsInt())||!climbExitAir(standing.getAsInt()))return null;
             for(int z=cover.z0;z<=cover.z1;z++)for(int y=cover.y0;y<=cover.y1;y++)for(int x=cover.x0;x<=cover.x1;x++){
                 var value=reads.state(new BlockPos(x,y,z));
                 if(value.isEmpty())return null;
@@ -2042,7 +2062,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
                 String key=registry.commandText(id);
                 int type=registry.blockType(id);
-                boolean climbable=ResidentFallContact.stockClimbableState(id)
+                boolean climbable=continuousVine?id==entry.getAsInt():ResidentFallContact.stockClimbableState(id)
                         &&type!=registry.blockTypeId("minecraft:scaffolding");
                 boolean inert=key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
                         ||key.equals("minecraft:grass_block[snowy=false]");
@@ -2055,6 +2075,24 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         var moved=moveBody(feet,wanted,width,height);
         return !moved.onGround()&&moved.position().equals(end)&&moved.velocity().equals(wanted)?moved:null;
+    }
+    @Override public boolean acceptNativeCorpseClimb(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){
+        if(!headlessFrameAudienceFree()||move.onGround()||move!=tracedResidentMove||readAlive||readEntryGround||!readTravel)return false;
+        var end=move.position();
+        if(step&&(groundPost==null||!noSlimeReceivers(end)&&(slimeEventReceiver==null||!slimeEventReceiver.test(end))))return false;
+        int standing=level.block(StockLanding.onBlock(level,end,null,1.0e-5F)).orElse(-1);
+        int effect=level.block(StockLanding.onBlock(level,end,null)).orElse(-1);
+        if(!stockVine(standing)||standing!=effect)return false;
+        var plan=baseResidentReads;var geometry=tracedResidentReads;
+        if(!(captureResidentReads||frozenResidentReads)||plan==null||geometry==null)return false;
+        plan.append(geometry);
+        var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        if(!fallAndSpeedReads(plan,move,feet,width,false,true,false,height,wanted,actual,step,false)||!level.acceptResidentReads(plan)){
+            discardNativeResidentReads();return false;
+        }
+        discardNativeResidentReads();
+        if(step)bodyReceipts.addLast(new GroundLanding(source,end,standing,height,"minecraft:step"));
+        return true;
     }
     private boolean climbExitAir(int state){
         if(state==0)return true;
@@ -2076,8 +2114,41 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
                 &&moved.velocity().equals(wanted)?moved:null;
     }
+    private static final int WEB_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:cobweb");
+    @Override public LiveItemEntities.DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean())return null;
+        // Cheap dry admission negative: the native inside walk is bounded
+        // by the swept body. Do not scan its large collider shell for every
+        // ordinary saved item when no web could have been touched.
+        if(!consumed){
+            if(!LiveItemEntities.boundedDryCarry(wanted))return null;
+            var swept=body.sweep(wanted.x(),wanted.y(),wanted.z());
+            boolean possible=false;
+            findWeb: for(int y=floor(swept.minY());y<=floor(swept.maxY());y++)
+                for(int z=floor(swept.minZ());z<=floor(swept.maxZ());z++)
+                    for(int x=floor(swept.minX());x<=floor(swept.maxX());x++){
+                        int state=level.block(new BlockPos(x,y,z)).orElse(-1);
+                        if(state>=0&&registry.blockType(state)==WEB_TYPE){possible=true;break findWeb;}
+                    }
+            if(!possible)return null;
+        }
+        var cover=simpleDryCover(feet,.25,.25,wanted);
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
+        var hit=simpleDryInside(body,feet,.25F,.25F,wanted,prior,consumed,true);
+        if(hit==null)return null;
+        // All look/base fluid/collider/inside/speed and final fluid
+        // observations are of this same already-held FULL cache key.
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));
+        return admission||level.acceptResidentReads(plan)?hit:null;
+    }
     @Override public LiveItemEntities.DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
                                                                  boolean consumed){
+        return simpleDryInside(body,feet,width,height,wanted,prior,consumed,false);
+    }
+    private LiveItemEntities.DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
+                                                                 boolean consumed,boolean itemWebOnly){
         if(!Double.isFinite(prior)||prior<0)return null;
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;
@@ -2096,7 +2167,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     int state=value.getAsInt();
                     if(state<0||state>=shapes.stateCount())return null;
                     if(climbExitAir(state))continue;
-                    if(!ResidentFallContact.dryStickyState(state,noBerryHurt)||!shapes.byState(state).boxes().isEmpty()
+                    if(!(itemWebOnly?registry.blockType(state)==WEB_TYPE:ResidentFallContact.dryStickyState(state,noBerryHurt))||!shapes.byState(state).boxes().isEmpty()
                             ||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
                             ||shapes.factors(registry.blockType(state)).speedFactor()!=1F)return null;
                 }
