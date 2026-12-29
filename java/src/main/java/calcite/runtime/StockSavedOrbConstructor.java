@@ -11,7 +11,11 @@ final class StockSavedOrbConstructor {
             "fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
     private static final Set<String> OPTIONAL=Set.of("NoGravity","Silent");
     private StockSavedOrbConstructor(){}
-    static boolean canonical(CompoundTag row){
+    static boolean canonical(CompoundTag row){return canonical(row,false);}
+    /** Only the actual source-lava owner admits its native surviving cold
+     * Fire300/Health1 image; ordinary dry push/escape gates stay unchanged. */
+    static boolean canonicalLava(CompoundTag row){return canonical(row,true);}
+    private static boolean canonical(CompoundTag row,boolean lava){
         var f=row.children();
         if(!new StringTag("minecraft:experience_orb").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED))return false;
         for(String name:f.keySet())if(!REQUIRED.contains(name)&&!OPTIONAL.contains(name))return false;
@@ -21,7 +25,7 @@ final class StockSavedOrbConstructor {
                 !(f.get("Value") instanceof ShortTag value)||value.value()<=0||
                 !(f.get("Count") instanceof IntTag count)||count.value()<=0||
                 !(f.get("fall_distance") instanceof DoubleTag fall)||!canonicalNumber(fall.value())||fall.value()<0||
-                !(f.get("Fire") instanceof ShortTag fire)||(fire.value()!=-1&&fire.value()!=0)||
+                !(f.get("Fire") instanceof ShortTag fire)||(fire.value()!=-1&&fire.value()!=0&&!(lava&&fire.value()==300&&health.value()==1))||
                 !new ShortTag((short)300).equals(f.get("Air"))||!new ByteTag((byte)0).equals(f.get("Invulnerable"))||
                 !new IntTag(0).equals(f.get("PortalCooldown"))||!flag(f.get("OnGround")))return false;
         for(String name:OPTIONAL)if(f.containsKey(name)&&!flag(f.get(name)))return false;

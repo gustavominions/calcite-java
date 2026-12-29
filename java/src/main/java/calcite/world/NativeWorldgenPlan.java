@@ -45,11 +45,11 @@ final class NativeWorldgenPlan {
     static NativeWorldgenPlan stock(String source,NativeNoiseLayers.Construction layers,int columns,
                                    NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill){
         int n=layers.tableCount(),nx=grid.across(),ny=grid.up(),flat=nx*nx,points=flat*ny;
-        int result=fill.end()*4,height=grid.height(),cells=fill.cellCount();
+        boolean filling=fill!=null;
+        int result=(filling?fill.end():grid.words())*4,height=grid.height(),cells=filling?fill.cellCount():0;
         var once=List.of(n*ny*4,n*ny*8);
-        var each=List.of(n*2*nx*4,n*2*nx*4,columns*flat*4,result,
-                ((height+15)/16)*256*4,27*19*4,Math.max(1,cells)*32);
-        var passes=stockPasses(n,ny,flat,points,columns,cells,height);
+        var each=stockEach(n,nx,columns,flat,result,height,cells,filling);
+        var passes=stockPasses(n,ny,flat,points,columns,cells,height,filling);
         var plan=new NativeWorldgenPlan(source,"-cl-fp32-correctly-rounded-divide-sqrt",true,
                 layers.constants(),once,each,passes,List.of(11),Math.max(1,Math.min(256,CHUNK_BYTES/result)));
         plan.stockLayout(grid,fill);
@@ -95,10 +95,12 @@ final class NativeWorldgenPlan {
     /** Verify the actual translated stock graph's buffer geometry against
      * an independently generated CPU receipt. No shader translation is
      * asserted here, and the plan is never used by the terrain owner. */
+    StockLayout stockCornerLayout(NativeTerrainCorners.Layout grid){return stockLayout(grid,null);}
     StockLayout stockLayout(NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill) {
+        boolean filling=fill!=null;
         if(!doubles||!options.equals("-cl-fp32-correctly-rounded-divide-sqrt")||source.isEmpty()
-                ||constants.size()!=5||once.size()!=2||each.size()!=7||!outputs.equals(List.of(11)))
-            throw invalid("not the stock fill buffer layout");
+                ||constants.size()!=5||once.size()!=2||each.size()!=(filling?7:4)||!outputs.equals(List.of(11)))
+            throw invalid("not the stock buffer layout");
         int nx=grid.across(),ny=grid.up(),points=nx*nx*ny,flat=nx*nx;
         int perms=constants.get(0).length,lay=constants.get(1).length,
             amps=constants.get(2).length,places=constants.get(3).length,scales=constants.get(4).length;
@@ -108,19 +110,29 @@ final class NativeWorldgenPlan {
             throw invalid("layer table counts differ");
         verifyLayers(permutationLayers,tableLayers);
         if(each.get(2)%(flat*4)!=0)throw invalid("partial column buffer");
-        int columns=each.get(2)/(flat*4),result=fill.end()*4,height=grid.height(),cells=fill.cellCount();
+        int columns=each.get(2)/(flat*4),result=(filling?fill.end():grid.words())*4,height=grid.height(),cells=filling?fill.cellCount():0;
+        if(!filling){
+            var metadata=little(constants.get(1));
+            for(int k=0;k<metadata.capacity();k+=64)if(metadata.getLong(k+48)!=0||metadata.getLong(k+56)!=0)
+                throw invalid("corner-only plan contains aquifer seeds");
+        }
         if(!once.equals(List.of(tableLayers*ny*4,tableLayers*ny*8))||
-           !each.equals(List.of(tableLayers*2*nx*4,tableLayers*2*nx*4,columns*flat*4,result,
-                    ((height+15)/16)*256*4,27*19*4,Math.max(1,cells)*32)))
+           !each.equals(stockEach(tableLayers,nx,columns,flat,result,height,cells,filling)))
             throw invalid("stock scratch/stride differs");
-        if(fill.states()!=grid.words()||most!=Math.max(1,Math.min(256,CHUNK_BYTES/result)))
+        if((filling&&fill.states()!=grid.words())||most!=Math.max(1,Math.min(256,CHUNK_BYTES/result)))
             throw invalid("stock result batch differs");
-        var expected=stockPasses(tableLayers,ny,flat,points,columns,cells,height);
+        var expected=stockPasses(tableLayers,ny,flat,points,columns,cells,height,filling);
         if(!passes.equals(expected))throw invalid("stock pass order/arguments differ");
         return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
     }
 
-    private static List<Pass> stockPasses(int tableLayers,int ny,int flat,int points,int columns,int cells,int height){
+    private static List<Integer> stockEach(int n,int nx,int columns,int flat,int result,int height,int cells,boolean filling){
+        var each=new ArrayList<>(List.of(n*2*nx*4,n*2*nx*4,columns*flat*4,result));
+        if(filling)each.addAll(List.of(((height+15)/16)*256*4,27*19*4,Math.max(1,cells)*32));
+        return each;
+    }
+
+    private static List<Pass> stockPasses(int tableLayers,int ny,int flat,int points,int columns,int cells,int height,boolean filling){
         var expected=new ArrayList<Pass>();
         if(tableLayers>0){
             expected.add(new Pass("axisy",tableLayers,ny,List.of(2,4,5,6,7)));
@@ -128,6 +140,7 @@ final class NativeWorldgenPlan {
         }
         if(columns>0)expected.add(new Pass("columns",flat,0,List.of(1,2,0,10)));
         expected.add(new Pass("corners",points,0,List.of(1,2,3,4,0,8,9,6,7,10,11)));
+        if(!filling)return expected;
         if(cells>0){
             expected.add(new Pass("levels",27*19,0,List.of(1,2,0,13)));
             expected.add(new Pass("cells",cells,0,List.of(1,2,0,13,14,11)));

@@ -587,9 +587,12 @@ public final class ClimateRouter {
     /** Offline native layer/axis binding of the actual compiled stock
      * sampler instances, not a new graph or a new source of terrain. */
     NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound) {
+        return nativeCornerText(grid,bound,true);
+    }
+    NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound,boolean aquifer) {
         if(bulkFinal==null||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
             throw new IllegalArgumentException("not a stock corner compiler root");
-        return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),index->noises[index],endNoise,fields);
+        return NativeStockCornerText.emit(data.nodes,grid,bound,index->blendedNoises[index].nativeParts(),index->noises[index],endNoise,fields,aquifer);
     }
     List<String> nativeAquiferNoiseText(NativeNoiseLayers.Bound bound) {
         if(fields.length<14)throw new IllegalArgumentException("stock root has no layered aquifer");
@@ -614,7 +617,9 @@ public final class ClimateRouter {
     /** Prepared cache order is extracted from the verified stock archive.
      * The rows reference the existing compiled Java graph, not native
      * serialized constants. Grid/layer data are then computed from them. */
-    NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer){
+    NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer){return nativeNoiseConstruction(aquifer,aquifer);}
+    NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer,boolean seededAquifer){
+        if(seededAquifer&&!aquifer)throw new IllegalArgumentException("aquifer seeds without owner");
         var used=new boolean[functions.length];
         nativeReachable(fields[6],used);
         if(aquifer)for(int i=8;i<fields.length;i++)nativeReachable(fields[i],used);
@@ -644,7 +649,7 @@ public final class ClimateRouter {
             };
             if(!covered)throw new IllegalArgumentException("native stock preparation misses a reachable noise");
         }
-        long[] seeds=nativeAquiferSeeds(aquifer);
+        long[] seeds=nativeAquiferSeeds(seededAquifer);
         return new NativeNoiseLayers.Construction(seeds[0],seeds[1],order);
     }
 

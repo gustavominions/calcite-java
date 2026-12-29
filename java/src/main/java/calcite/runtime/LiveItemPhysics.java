@@ -1061,6 +1061,30 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private boolean heldAirSweep(ColliderBounds bounds,HeldCollisionReads reads){
         return heldAirRows(bounds)&&(reads==null||reads.rememberAirSweep(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1));
     }
+    private static final int SOURCE_LAVA=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:lava"));
+    @Override public boolean nativeOrbLavaShell(Vec3 feet,boolean admission){
+        if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)||nativeRainActive.getAsBoolean()
+                ||!Double.isFinite(feet.x())||!Double.isFinite(feet.y())||!Double.isFinite(feet.z()))return false;
+        // A source lava cell at the orb's feet replaces the preceding
+        // fluid current and gravity with the synchronized ±.2F,+.2F bob.
+        // Positively prove every cell the .5F body could sweep through;
+        // no mixed fluid, block effect, collision, boundary or guess.
+        double reach=.25+(double).2F;
+        var swept=new Aabb(feet.x()-reach,feet.y(),feet.z()-reach,feet.x()+reach,feet.y()+.5+(double).2F,feet.z()+reach);
+        var column=ChunkPos.containing(feet.x(),feet.z());
+        if(!column.equals(ChunkPos.containing(swept.minX(),swept.minZ()))||!column.equals(ChunkPos.containing(swept.maxX(),swept.maxZ()))
+                ||swept.minY()<minY||swept.maxY()>=maxY||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return false;
+        var border=growthBorder.get();if(border==null||!border.contains(swept)||border.close(feet.x(),feet.z(),swept))return false;
+        try(var reads=new HeldCollisionReads(level)){
+            int x0=floor(swept.minX()),x1=floor(swept.maxX()),z0=floor(swept.minZ()),z1=floor(swept.maxZ());
+            for(int y=floor(swept.minY());y<=floor(swept.maxY());y++){
+                int uniform=reads.uniformPlane(x0,z0,x1,z1,y);
+                if(uniform>=0){if(uniform!=SOURCE_LAVA)return false;}
+                else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)if(reads.state(new BlockPos(x,y,z)).orElse(-1)!=SOURCE_LAVA)return false;
+            }
+        }
+        return true;
+    }
     @Override public boolean underwaterEyes(calcite.game.ExperienceOrb orb){
         var p=orb.position();return fluid(new Vec3(p.x(),p.y()+calcite.game.ExperienceOrb.EYES-.125,p.z()))==LiveItemEntities.Fluid.WATER;
     }

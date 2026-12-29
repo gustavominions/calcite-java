@@ -37,6 +37,13 @@ public final class NativeWorldgenPlanTest {
             check(sha(signed).equals("200cad1d6d2b0376048cc785d6848f7d6ef246de76733078742ee845a15c3814"),"signed-seed native fixture hash");
             signedNative=little(signed);
         }
+        ByteBuffer cornerNative=null;
+        if(args.length>=5){
+            byte[] raw=Files.readAllBytes(Path.of(args[4]));
+            check(sha(raw).equals("d6d03acb283745706cc39df0f41012c7fefc524c80dba248cb59eb2d9ced8cf4"),"native corner-only fixture hash");
+            cornerNative=little(raw);
+        }
+        var cornerPlans=new ByteArrayOutputStream();int cornerResults=0,cornerPasses=0;
         var independentPlans=new ByteArrayOutputStream();var signedPlans=new ByteArrayOutputStream();
         var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
         var axisBytes=new ByteArrayOutputStream();var cornerBytes=new ByteArrayOutputStream();
@@ -83,6 +90,34 @@ public final class NativeWorldgenPlanTest {
                 check(Arrays.equals(expected,signedPlan),"signed seed independent native plan "+name+" at "+Arrays.mismatch(expected,signedPlan));
             }
             int[] words=cut.nativeWords();
+            // The native facts:none variant returns only the native corner
+            // words: no material, marks, levels, cells, or fill kernels.
+            var noFill=owner.nativeStockCornerPlan(-3,5,level);
+            byte[] noFillBytes=noFill.plan().write();
+            check(noFill.reference().layout().equals(grid),"corner-only CPU grid equals fill prefix "+name);
+            check(Arrays.equals(noFill.reference().nativeWords(),Arrays.copyOf(words,layout.states())),"exact corner-only CPU result "+name);
+            var noFillLayout=NativeWorldgenPlan.read(noFillBytes).stockCornerLayout(grid);
+            check(noFillLayout.resultBytes()==layout.states()*4&&noFillLayout.permutationLayers()==stock.permutationLayers()
+                    &&noFillLayout.tableLayers()==stock.tableLayers()&&noFillLayout.columns()==stock.columns(),"corner-only native geometry "+name);
+            cornerResults+=noFillLayout.resultBytes();cornerPasses+=noFillLayout.passes();cornerPlans.writeBytes(noFillBytes);
+            if(cornerNative!=null){
+                check(new String(bytes(cornerNative),StandardCharsets.UTF_8).equals(name),"native corner-only order");
+                for(int i=0;i<6;i++)cornerNative.getInt();
+                skipSizes(cornerNative);
+                for(int i=0;i<6;i++)check(cornerNative.getInt()==0,"native no fill receipt geometry");
+                byte[] expected=bytes(cornerNative);
+                check(Arrays.equals(expected,noFillBytes),"independent native corner-only plan "+name+" at "+Arrays.mismatch(expected,noFillBytes));
+            }
+            if(name.equals("overworld")){
+                refuses(()->noFill.plan().stockLayout(grid,layout));
+                refuses(()->plan.stockCornerLayout(grid));
+                refuses(()->owner.nativeStockCornerPlan(-3,5,new NoiseTerrain.Level(low,height-16)));
+                byte[] nonzeroSeed=noFillBytes.clone();var in=little(nonzeroSeed);
+                skipBytes(in);skipBytes(in);in.getInt();in.getInt();skipBytes(in);
+                check(in.getInt()>=64,"corner-only layer metadata");
+                in.putLong(in.position()+48,1L);
+                refuses(()->NativeWorldgenPlan.read(nonzeroSeed).stockCornerLayout(grid));
+            }
             for(int i=0;i<layout.states();i++){
                 int word=words[i];cornerBytes.write(word);cornerBytes.write(word>>>8);cornerBytes.write(word>>>16);cornerBytes.write(word>>>24);
             }
@@ -148,7 +183,11 @@ public final class NativeWorldgenPlanTest {
             System.out.printf("%s: %d grids, %d permutation layers, %d table layers, %d columns, %d passes, %d result bytes/%d chunks%n",
                     name,grids,stock.permutationLayers(),stock.tableLayers(),stock.columns(),stock.passes(),stock.resultBytes(),stock.most());
         }
-        check(!b.hasRemaining()&&(signedNative==null||!signedNative.hasRemaining()),"extra fixture records");
+        check(!b.hasRemaining()&&(signedNative==null||!signedNative.hasRemaining())&&(cornerNative==null||!cornerNative.hasRemaining()),"extra fixture records");
+        byte[] noFill=cornerPlans.toByteArray();
+        check(noFill.length==450394&&sha(noFill).equals("b5ab78902a43ad2247117936d54df0d03edc3eaf43d0684e9eaa8b4a7359c1fb"),"native corner-only Plan.write SHA");
+        check(cornerResults==81228&&cornerPasses==25,"native corner-only result geometry");
+        System.out.printf("native corner-only stock plans: %d exact serialized bytes, %d CPU result bytes, %d passes%n",noFill.length,cornerResults,cornerPasses);
         byte[] signed=signedPlans.toByteArray(),built=independentPlans.toByteArray();
         check(built.length==503023&&signed.length==503023&&sha(signed).equals("c686b82435b6e5dd7c00cc921f0a6e4f5462c55150c4613f76e22a0a46478782"),"signed seed native Plan.write SHA");
         System.out.printf("native independent stock plan construction: %d exact serialized bytes, 14 plans across two seeds%n",built.length+signed.length);

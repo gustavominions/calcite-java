@@ -298,6 +298,14 @@ public final class ExperienceOrb {
         return true;
     }
 
+    /** The native inside-lava receipt owns exactly one LavaHurt and the
+     * orb's own burn voice draw, even when that hurt removes the orb. */
+    public java.util.Optional<Float> nativeLavaHurt(boolean silent){
+        if(bodyRandom==null)throw new IllegalStateException("missing exact orb body source");
+        if(!hurt(4F,false,false,false)||silent)return java.util.Optional.empty();
+        return java.util.Optional.of(2F+bodyRandom.nextFloat()*.4F);
+    }
+
     public Saved saveFields() { return new Saved((short) health, (short) age, (short) value, count); }
 
     public void restoreFields(Saved data) {

@@ -15,14 +15,7 @@ final class NativeStockProgramText {
         if(lowered.aquifer().size()!=(layered?6:0))
             throw new IllegalArgumentException("stock source aquifer functions differ");
         int fluid=fluidAir?0:fluidLava?3:2;
-        var out=new StringBuilder();
-        out.append("#define NX ").append(grid.across()).append("\n#define NY ").append(grid.up())
-            .append("\n#define NVL ").append(layers.tableCount()).append("\n#define STEP ").append(grid.xz())
-            .append("\n#define RISE ").append(grid.ys()).append("\n#define MINY (").append(grid.floorY())
-            .append(")\n#define STRIDE ").append(fill.end()).append('\n');
-        out.append(HEAD);
-        if(islands)out.append(ISLANDS);
-        out.append(TABLES).append(lowered.curves()).append(lowered.kernels());
+        var out=prefix(grid,fill.end(),layers,lowered,islands);
         out.append("#define UPS ").append((grid.height()+15)/16).append("\n#define SEA (").append(sea)
             .append(")\n#define FLUID ").append(fluid).append("\n#define LAVA 3\n#define STATES_AT ")
             .append(fill.states()).append('\n').append(DOWN).append(FLUIDS);
@@ -38,6 +31,27 @@ final class NativeStockProgramText {
             out.append(AQUIFER);
         }
         return out.append(blocks).toString();
+    }
+
+    /** No fill facts: native translate only describes corner words. */
+    static String emitCorners(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping layers,
+                              NativeStockCornerText.Generated lowered,boolean islands){
+        if(!lowered.aquifer().isEmpty())throw new IllegalArgumentException("corner-only source has fill functions");
+        var out=prefix(grid,grid.words(),layers,lowered,islands);
+        return out.substring(0,out.length()-1);
+    }
+
+    private static StringBuilder prefix(NativeTerrainCorners.Layout grid,int stride,NativeNoiseLayers.Mapping layers,
+                                         NativeStockCornerText.Generated lowered,boolean islands){
+        var out=new StringBuilder();
+        out.append("#define NX ").append(grid.across()).append("\n#define NY ").append(grid.up())
+            .append("\n#define NVL ").append(layers.tableCount()).append("\n#define STEP ").append(grid.xz())
+            .append("\n#define RISE ").append(grid.ys()).append("\n#define MINY (").append(grid.floorY())
+            .append(")\n#define STRIDE ").append(stride).append('\n');
+        out.append(HEAD);
+        if(islands)out.append(ISLANDS);
+        out.append(TABLES).append(lowered.curves()).append(lowered.kernels());
+        return out;
     }
 
     // Verbatim stock templates from pinned native gpu_program.calx at 0a957126.

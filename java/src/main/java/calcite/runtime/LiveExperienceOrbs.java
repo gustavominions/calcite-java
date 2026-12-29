@@ -39,11 +39,13 @@ final class LiveExperienceOrbs {
         Vec3 pistonDeltas=new Vec3(0,0,0);
         boolean nativePushCandidate,pendingLidMove;
         double pendingLidDy;
-        boolean savedEscapeSeed,savedEscapeRetired;
+        boolean savedEscapeSeed,savedEscapeRetired,lavaOwner,lavaTurn,lavaObserved;
+        int lavaFire;
         void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
         double fallDistance;
         Resident(ExperienceOrb orb,CompoundTag original,float pitch){
             this.orb=orb;this.original=original;this.pitch=pitch;selectorTags=StockSelectorTags.read(original);
+            lavaFire=EntityNumbers.shortOr(original.children().get("Fire"),0);
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -56,6 +58,7 @@ final class LiveExperienceOrbs {
             fields.put("Rotation",new ResidentRotation(orb.spin(),pitch).save());
             fields.put("OnGround",new ByteTag((byte)(orb.onGround()?1:0)));
             fields.put("fall_distance",new DoubleTag(fallDistance));
+            if(lavaObserved)fields.put("Fire",new ShortTag((short)lavaFire));
             return new CompoundTag(fields);
         }
     }
@@ -74,6 +77,9 @@ final class LiveExperienceOrbs {
                 ||(((int)Math.floor(before.z()))>>4)!=(((int)Math.floor(after.z()))>>4)
                 ||ResidentTurns.section(before.y())!=ResidentTurns.section(after.y()))r.pushAdmission=pushAdmission.getAsLong();
     }
+    private java.util.function.Consumer<ResidentIdleAmbient.Sound> lavaBurnSound;
+    void bindLavaBurnSound(java.util.function.Consumer<ResidentIdleAmbient.Sound> sink){lavaBurnSound=Objects.requireNonNull(sink);}
+    private static final ResidentIdleAmbient.Kind LAVA_BURN=new ResidentIdleAmbient.Kind("minecraft:entity.generic.burn",calcite.wire.PlaySoundPackets.Source.AMBIENT,.4F,0);
     private java.util.function.IntToLongFunction bodySeeds;
     private java.util.function.IntFunction<java.util.OptionalLong> savedBodySeeds;
     private java.util.function.Predicate<ExperienceOrb> savedEscapeOwnerGate=ignored->false;
@@ -165,8 +171,11 @@ final class LiveExperienceOrbs {
         boolean floating=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         var saved=new ExperienceOrb.Saved(EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
                 EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1));
+        boolean canonical=StockSavedOrbConstructor.canonical(tag);
+        boolean lavaCandidate=savedBodySeeds!=null&&StockSavedOrbConstructor.canonicalLava(tag)
+                &&EntityNumbers.byteOr(f.get("OnGround"),0)==0&&terrain.nativeOrbLavaShell(p,true);
         var seed=bodySeeds!=null?java.util.OptionalLong.of(bodySeeds.applyAsLong(id)):
-                savedBodySeeds!=null&&StockSavedOrbConstructor.canonical(tag)?savedBodySeeds.apply(id):java.util.OptionalLong.empty();
+                savedBodySeeds!=null&&(canonical||lavaCandidate)?savedBodySeeds.apply(id):java.util.OptionalLong.empty();
         // Both existing restore paths have the same position, saved UUID,
         // rotation, counts and current movement. restoreSeeded additionally
         // retains Body.made's post-UUID source for this specific constructor.
@@ -174,8 +183,9 @@ final class LiveExperienceOrbs {
                 ExperienceOrb.restoreSeeded(id,seed.getAsLong(),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         var resident=new Resident(orb,tag,rotation.pitch());
-        resident.nativePushCandidate=StockSavedOrbConstructor.canonical(tag);
-        resident.savedEscapeSeed=seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
+        resident.lavaOwner=lavaCandidate&&seed.isPresent();
+        resident.nativePushCandidate=canonical&&!resident.lavaOwner;
+        resident.savedEscapeSeed=!resident.lavaOwner&&seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
         admit(resident);return true;
     }
     static boolean nativeRejectedPosition(Tag pos){
@@ -354,6 +364,18 @@ final class LiveExperienceOrbs {
                 physics.applyBlockEffects(o,old,requested);
                 var resident=orbs.get(o.uuid());
                 if(resident==null)throw new IllegalStateException("orb body is not resident");
+                if(resident.lavaTurn){
+                    // The full source-lava proof ensures no collision or
+                    // other inside effect, and native Collector pairs one
+                    // LAVA_IGNITE with one LavaHurt. Source pitch uses the
+                    // actor's private constructor stream, not the bob RNG.
+                    if(o.onGround()||!o.position().equals(new Vec3(old.x()+requested.x(),old.y()+requested.y(),old.z()+requested.z())))
+                        throw new IllegalStateException("checked source-lava orb sweep changed");
+                    resident.lavaFire=Math.max(resident.lavaFire,300);resident.lavaObserved=true;
+                    boolean silent=EntityNumbers.intOr(resident.original.children().get("Silent"),0)!=0;
+                    var pitch=o.nativeLavaHurt(silent);
+                    if(pitch.isPresent())lavaBurnSound.accept(new ResidentIdleAmbient.Sound(LAVA_BURN,o.position(),pitch.get()));
+                }
                 // Own turn consumes any prior lid recording; piston never adds one.
                 settleFall(resident,old,requested,true);
             }
@@ -361,6 +383,17 @@ final class LiveExperienceOrbs {
         };
         for(var r:turns.snapshot(orbs,relisted,Resident::column,o->ResidentTurns.section(o.orb.position().y()))){
             var o=r.orb;if(o.removed()||!active.contains(r.column()))continue;
+            r.lavaTurn=false;
+            if(r.lavaOwner){
+                // No general lava, air/fire or peer transition is inferred
+                // if the physical cut changes after the last certified row.
+                if(lavaBurnSound==null||!players.isEmpty()||o.following()!=null||o.onGround()||o.bodyRandomState().isEmpty()
+                        ||!savedEscapeOwnerGate.test(o)||!isolatedSavedEscape(o)||!terrain.nativeOrbLavaShell(o.position(),false))continue;
+                // Native baseTick observes source lava before fire_tick,
+                // which counts down without the out-of-lava burn pulse.
+                if(r.lavaFire>0)r.lavaFire--;
+                r.lavaTurn=true;
+            }
             var from=r.column();var before=o.position();
             o.tick(world,gameTime,players,roster::retained);terrain.finishNativeHitGround();var to=r.column();movedSection(r,before);
             if(!from.equals(to)){

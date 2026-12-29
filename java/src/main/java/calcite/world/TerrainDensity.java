@@ -77,6 +77,8 @@ public final class TerrainDensity {
 
     NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer){return graph.nativeNoiseLayers(aquifer);}
     NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer){return graph.nativeNoiseConstruction(aquifer);}
+    NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer,boolean seededAquifer){return graph.nativeNoiseConstruction(aquifer,seededAquifer);}
+    NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound,boolean aquifer){return graph.nativeCornerText(grid,bound,aquifer);}
     NativeStockCornerText.Generated nativeCornerText(NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound){return graph.nativeCornerText(grid,bound);}
     java.util.List<String> nativeAquiferNoiseText(NativeNoiseLayers.Bound bound){return graph.nativeAquiferNoiseText(bound);}
 

@@ -285,6 +285,9 @@ public final class LiveItemEntities {
             snowballBlockHit(hit);
         }
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
+        /** Newly loaded ordinary orb's own full-source-lava sweep. A cold
+         * holder may read its local FULL shell before a future tick promotes it. */
+        default boolean nativeOrbLavaShell(Vec3 feet,boolean admission){return false;}
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
@@ -2785,7 +2788,7 @@ public final class LiveItemEntities {
         mobs.follow(id,entity,player,mainHand,offHand,sight,scoreboardName,naturalInLevel);
     }
     void bindResidentIdleAmbient(java.util.function.Consumer<ResidentIdleAmbient.Sound> sink){
-        check();mobs.bindIdleAmbient(sink);
+        check();mobs.bindIdleAmbient(sink);orbs.bindLavaBurnSound(sink);
     }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
         check();mobs.bindResidentTeams(save);

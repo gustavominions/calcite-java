@@ -11,7 +11,7 @@ import resources.identifier.{Identifier}
 import world.chunk.{BlockStates}
 import world.states.{StateCodec}
 import worldgen.density.{Functions, data_json}
-import worldgen.gpu_program.{GridProgram, translate}
+import worldgen.gpu_program.{FillFacts, GridProgram, translate}
 import gpu.plan.{put_count, put_text, put_u32, u32_of}
 import std.io.{write, flush}
 import std.env.{args}
@@ -89,9 +89,9 @@ fn axis_words(g: GridProgram, cx: i32, cz: i32) -> List<u8> {
 
 pub fn main() {
     let argv = args()
-    assert(argv.len() >= 1 and argv.len() <= 3, "expected verified local vanilla server jar [plan|axes|corners] [signed seed]")
+    assert(argv.len() >= 1 and argv.len() <= 3, "expected verified local vanilla server jar [plan|corner-plan|axes|corners] [signed seed]")
     let mode = if argv.len() >= 2 { argv[1].copy() } else { String("plan") }
-    assert(mode == "plan" or mode == "axes" or mode == "corners", "unknown offline oracle mode")
+    assert(mode == "plan" or mode == "corner-plan" or mode == "axes" or mode == "corners", "unknown offline oracle mode")
     let seed: i64 = if argv.len() == 3 { i64.parse(argv[2].copy()) ?? panic("invalid signed seed") } else { 3070 }
     let axes = mode == "axes"
     let corners = mode == "corners"
@@ -104,9 +104,10 @@ pub fn main() {
         var shape = read_shape(mut functions, zip, members, StateCodec.new(blocks()), states)!
         precompile_shape(mut functions, mut shape)
         let root = shape.density_root() ?? panic("{name}'s density isn't compiled")
-        match translate(functions.program, root, shape.min_y, shape.height, shape.fill_facts(states)) {
+        let facts: FillFacts? = if mode == "corner-plan" { none } else { shape.fill_facts(states) }
+        match translate(functions.program, root, shape.min_y, shape.height, facts) {
             ok(made) => {
-                let f = made.fill ?? panic("the card leaves blocks of {name}")
+                if mode != "corner-plan" and made.fill == none { panic("the card leaves blocks of {name}") }
                 if axes {
                     // Ordinary signed and near wrapping world-edge chunks.
                     write(axis_words(made, -3, 5))
@@ -137,7 +138,11 @@ pub fn main() {
                 put_u32(mut out, u32.wrap(made.up))
                 put_count(mut out, made.ids.len())
                 for id in made.ids { put_count(mut out, id) }
-                for n in [f.states, f.marks, f.mark_words, f.heights, f.cells, f.cell_count] { put_count(mut out, n) }
+                if let f = made.fill {
+                    for n in [f.states, f.marks, f.mark_words, f.heights, f.cells, f.cell_count] { put_count(mut out, n) }
+                } else {
+                    for _ in 0..6 { put_count(mut out, 0) }
+                }
                 put_count(mut out, plan.len())
                 out.extend(plan)
                 write(out)

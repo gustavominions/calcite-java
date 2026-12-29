@@ -1,0 +1,97 @@
+module test.stock_orb_lava_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.experience_orb.{ExperienceOrb,Follower}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub stone:u32; pub lava:u32 }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    return some(if y>=64 and y<=66 {self.lava} else if y<=63 {self.stone} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+ let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+ let lava=f.default_state(f.block_named(String("minecraft:lava"))!)
+ let shaft=Shaft{stone:stone,lava:lava}
+ for key in [1i64,33i64,99i64] {for health in [1,3,5] {for silent in [false,true] {for cold in [false,true] {for nog in [false,true] {
+   if cold and health!=5 {continue}
+   var data=compound(snbt("\{Pos:[8.5d,64.2d,8.5d],Motion:[0.012d,-0.022d,0.006d],Rotation:[0.0f,0.0f],Health:{health}s,Age:20s,Value:7s,Count:2,Fire:-1s,Air:300s,fall_distance:4.25d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+   data.insert(String("UUID"),uuid_tag((1785i64,key)))
+   if silent {data.insert(String("Silent"),Tag.Byte(1i8))}
+   if nog {data.insert(String("NoGravity"),Tag.Byte(1i8))}
+   var lines=List<Entry>()
+   var o=ExperienceOrb.loaded(1,2811729812990449635i64,data,mut lines) ?? panic("orb load failed")
+   var sounds=List<EntitySound>()
+   for tick in 1..=2 {
+      if cold and tick==2 {
+         let Tag.Compound(saved)=o.saved() else panic("saved shape")
+         o=ExperienceOrb.loaded(1,2811729812990449635i64,saved,mut lines) ?? panic("cold load failed")
+      }
+      o.tick_start(f,m,t,types,shaft,-64,false,i64(tick))
+      o.tick_rest(f,m,t,types,shaft,List<Follower>(),List<Follower>(),mut sounds)
+      let pitch=if sounds.len()==0 {0u32} else {sounds[sounds.len()-1usize].pitch.to_bits()}
+      println("{key} {health} {silent} {cold} {nog} {tick} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.fall.to_bits()} {o.health} {o.body.fire} {o.age} {o.value} {o.count} {o.body.removed} {o.body.random.raw_seed()} {sounds.len()} {pitch}")
+      if o.body.removed {break}
+   }
+ }}}}}
+}

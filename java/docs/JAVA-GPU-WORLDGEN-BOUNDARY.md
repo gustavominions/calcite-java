@@ -182,3 +182,24 @@ the reference with the local verified native CPU oracle and arguments
 `<verified vanilla jar> plan -730301232145667`. Neither constructor nor
 test opens a device, compiles a shader, launches a helper, or chooses a
 server runtime path.
+
+
+The independent stock constructor also covers native
+`translate(facts:none)`, the actual corner-only variant when block fill
+is not described. Its precompiled noise owner order is unchanged, but
+its aquifer seed slots are all zero and it omits fill-function lowering,
+all three fill scratch buffers, material/cell passes and packed-block
+results. The Java producer returns the matching owner-bound CPU corners,
+not detoured through material generation. Its 25 passes across the seven
+presets describe exactly 81,228 result bytes (20,307 raw f32 words),
+matching both the native CPU corner reference and the complete-fill
+corner prefix. The seven independently constructed native corner-only
+plans total 450,394 matching serialized bytes, SHA-256
+`b5ab78902a43ad2247117936d54df0d03edc3eaf43d0684e9eaa8b4a7359c1fb`.
+The native CPU oracle accepts `<verified vanilla jar> corner-plan`; its
+optional fifth Java test argument checks all the native fixture bytes,
+while the ordinary test checks the same native digest. The reader
+rejects a corner-only layout presented as full fill, the reverse,
+nonzero aquifer seed slots, and incomplete stock extents. These plans
+remain inert: the producer gives only CPU-owned words, not a device
+result or an admission change.

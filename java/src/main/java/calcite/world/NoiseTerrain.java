@@ -177,6 +177,24 @@ public final class NoiseTerrain {
         return NativeWorldgenPlan.stock(source,built,lowered.columns(),cut.corners(),cut.layout());
     }
 
+    record CornerPlan(NativeWorldgenPlan plan,NativeTerrainCorners reference){}
+
+    /** Native translate(facts:none): only the independently owned CPU
+     * corner grid, no material fill, surface levels or aquifer seed slots.
+     * No device, executable or externally supplied result is involved. */
+    CornerPlan nativeStockCornerPlan(int cx,int cz,Level level){
+        if(level.minY()!=settings.minY||level.height()!=settings.height)
+            throw new IllegalArgumentException("not a complete stock corner plan extent");
+        var corners=density.cpuCornerReference(cx,cz,level.minY(),level.height());
+        var grid=corners.layout();
+        // Native precompile_shape still compiles the aquifer's samplers,
+        // while translate(facts:none) leaves the seed slots zero.
+        var built=density.nativeNoiseConstruction(settings.localAquifer,false);
+        var lowered=density.nativeCornerText(grid,built,false);
+        var source=NativeStockProgramText.emitCorners(grid,built,lowered,settings==Setting.END);
+        return new CornerPlan(NativeWorldgenPlan.stock(source,built,lowered.columns(),grid,null),corners);
+    }
+
     String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){
         cut.verify(this,cx,cz,level);
         var facts=ChunkProperties.vanilla26_4_1();

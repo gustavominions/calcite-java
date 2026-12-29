@@ -398,7 +398,7 @@ final class NativeStockCornerText {
     }
 
     static Generated emit(List<?> nodes,NativeTerrainCorners.Layout grid,NativeNoiseLayers.Mapping bound,
-                        IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,int[] fields){
+                        IntFunction<DensityBlended.Parts> old,IntFunction<TerrainNoise> noises,TerrainNoise islands,int[] fields,boolean aquifer){
         if(grid.grids().size()!=1&&grid.grids().size()!=5)throw unsupported("not a pinned stock interpolation root");
         var curves=new NativeStockSplineText(nodes);
         var corner=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.CORNERS,false,"by");
@@ -422,7 +422,7 @@ final class NativeStockCornerText {
         for(int i=0;i<cornerValues.size();i++)out.append("  o[").append(i*points).append("+i]=").append(cornerValues.get(i)).append(";\n");
         out.append("}\n");
         var aq=new ArrayList<String>();
-        if(fields.length>=14&&grid.grids().size()==5){
+        if(aquifer&&fields.length>=14&&grid.grids().size()==5){
             String[] names={"wall","flooded","spread","lavas","exclusion"};
             for(int i=0;i<names.length;i++){
                 var point=new NativeStockCornerText(nodes,bound,old,noises,islands,curves,Place.ANYWHERE,true,"by");
