@@ -207,6 +207,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * step/swim emission, collision or future re-entry is guessed. */
     @Override public LiveItemEntities.NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){
+        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated);
+    }
+    @Override public LiveItemEntities.NativeLivingWater nativeCorpseWaterTravel(Vec3 feet,float width,float height,float eyes,
+            Vec3 velocity,boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){
+        return nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,true,noAi,movedDistance,isolated);
+    }
+    private LiveItemEntities.NativeLivingWater nativeStockWaterTravel(Vec3 feet,float width,float height,float eyes,
+            Vec3 velocity,boolean noGravity,boolean corpse,boolean still,float movedDistance,java.util.function.Predicate<Vec3> isolated){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
                 ||!LiveItemEntities.boundedDryCarry(velocity)||!Float.isFinite(movedDistance)||movedDistance<0||movedDistance>1)return null;
         var body=new Aabb(feet.x()-width/2F,feet.y(),feet.z()-width/2F,feet.x()+width/2F,feet.y()+height,feet.z()+width/2F);
@@ -220,10 +228,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!any)return null;
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(feet.x()),feet.y()+(double)eyes,floor(feet.z())));
-        if(!reads.valid||!(fluid.waterDepth()>0)||fluid.waterDepth()>.4||fluid.lavaDepth()>0||fluid.waterEyes()||fluid.lavaEyes())return null;
+        if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()
+                ||!corpse&&(fluid.waterDepth()>.4||fluid.waterEyes()))return null;
         var pushed=fluid.waterCurrent().push(.014,false,velocity);
-        var wanted=new Vec3(cutLivingTiny(pushed.x())+0.0,cutLivingTiny(pushed.y())+0.0,cutLivingTiny(pushed.z())+0.0);
-        if(!LiveItemEntities.boundedDryCarry(wanted)||!isolated.test(wanted))return null;
+        var snapped=new Vec3(cutLivingTiny(pushed.x())+0.0,cutLivingTiny(pushed.y())+0.0,cutLivingTiny(pushed.z())+0.0);
+        var wanted=still?new Vec3(0,0,0):snapped;
+        if(!LiveItemEntities.boundedDryCarry(snapped)||!isolated.test(wanted))return null;
         var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
         var shell=LiveItemEntities.dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
         // All source base/geometry/standing/speed/inside reads share one
@@ -246,12 +256,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         float distance=movedDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
         if(distance>1F)return null; // Living.emit may then swim and draw body RNG.
-        var move=moveBody(feet,wanted,width,height);
+        var move=still?new LiveItemEntities.Move(feet,wanted,false):moveBody(feet,wanted,width,height);
         if(move.onGround()||!move.position().equals(end)||!move.velocity().equals(wanted))return null;
         // Source Body.collide_move/emit/slow_by_block and inside_walk read
         // ordinary feet/standing and the effect block in this same owner.
         plan.load(StockLanding.onBlock(level,end,null));
         if(!level.acceptResidentReads(plan))return null;
+        // Native NoAI still has Entity.updateFluidInteraction and ai_start_as
+        // but skips travel: no gravity or drag of the snapped current.
+        if(still)return new LiveItemEntities.NativeLivingWater(move,wanted,snapped,distance);
         double y=wanted.y()*(double).8F,gravity=noGravity?0:.08;
         if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
         var carried=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);

@@ -142,6 +142,12 @@ public final class NoiseTerrain {
         return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
     }
     NativeNoiseLayers.Inventory nativeNoiseLayers(){return density.nativeNoiseLayers(settings.localAquifer);}
+    String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){
+        cut.verify(this,cx,cz,level);
+        var facts=ChunkProperties.vanilla26_4_1();
+        return density.nativeBlockText(cut.corners(),cut.layout(),facts.fluid(fluid),facts.fluid(LAVA));
+    }
+
 
     /** CPU producer of the stock, unblended D2619 packed fill. No device or disk input. */
     NativeTerrainFill cpuFillReference(int cx,int cz,Level level) {

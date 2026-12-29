@@ -189,6 +189,16 @@ public final class BlockLightLayerStore {
         return layer == null ? 0 : layer.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
     }
 
+    boolean visibleHorizontalRows(ChunkPos column,int firstSection,int sections,byte[] rows){
+        var seen=visible; // exact published, never queued/updating/save-only layers
+        for(int i=0;i<sections;i++){
+            var layer=seen.get(new Section(column.x(),firstSection+i,column.z()));
+            if(layer==null)java.util.Arrays.fill(rows,i<<4,(i+1)<<4,(byte)0);
+            else if(!layer.copyHorizontalRows(rows,i<<4))return false;
+        }
+        return true;
+    }
+
     /** A voxel write updates the owner map without altering the published snapshot. */
     public void setStoredLevel(BlockPos input, int value) {
         if (value < 0 || value > 15) throw new IllegalArgumentException("light value must be 0..15");

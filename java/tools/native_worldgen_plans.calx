@@ -16,6 +16,7 @@ import gpu.plan.{put_count, put_text, put_u32, u32_of}
 import std.io.{write, flush}
 import std.env.{args}
 import worldgen.terrain.{precompile_shape, read_shape}
+import worldgen.sampler.{Context, corner_values, volume}
 
 fn blocks() -> Registry {
     let names = builtin_names()
@@ -88,8 +89,9 @@ fn axis_words(g: GridProgram, cx: i32, cz: i32) -> List<u8> {
 
 pub fn main() {
     let argv = args()
-    assert(argv.len() == 1 or (argv.len() == 2 and argv[1] == "axes"), "expected verified local vanilla server jar [axes]")
-    let axes = argv.len() == 2
+    assert(argv.len() == 1 or (argv.len() == 2 and (argv[1] == "axes" or argv[1] == "corners")), "expected verified local vanilla server jar [axes|corners]")
+    let axes = argv.len() == 2 and argv[1] == "axes"
+    let corners = argv.len() == 2 and argv[1] == "corners"
     let zip = Data.of_zip(vanilla_jar(argv[0].copy())!)
     let states = BlockStates.new([], [], 64u32)
     for name in ["overworld", "large_biomes", "amplified", "nether", "end", "caves", "floating_islands"] {
@@ -106,6 +108,18 @@ pub fn main() {
                     // Ordinary signed and near wrapping world-edge chunks.
                     write(axis_words(made, -3, 5))
                     write(axis_words(made, -1874999, 1874998))
+                    continue
+                }
+                if corners {
+                    var ctx = Context.new(true)
+                    let whole = volume(16, made.height, 16, -48, made.low, 80, 1, 1, 1)!
+                    var words = List<u8>()
+                    for id in made.ids {
+                        for value in corner_values(functions.program, mut ctx, id, whole)! {
+                            put_u32(mut words, value.to_bits())
+                        }
+                    }
+                    write(words)
                     continue
                 }
                 var plan = List<u8>()

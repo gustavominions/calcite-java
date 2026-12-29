@@ -87,6 +87,12 @@ public final class SavedChunkFeed {
         if(view.syncedBiomes()!=null)throw new IOException("declared stock document requires pinned stock biomes");
         return view.project(configuredFeed(Path.of("."),dimension,view).fromDocument(document));
     }
+    /** Existing source document's declared block entity delta through the same
+     * approved recipient as its FULL. No reads, changes or live scheduling. */
+    public static Optional<byte[]> projectStoredDeclaredBlockEntityUpdate(ChunkNbtDocument document,Dimension dimension,
+            StockChunkBlockView view,BlockPos at)throws IOException{
+        return view.declaredEntityUpdate(document,dimension,at);
+    }
     private static SavedChunkFeed configuredFeed(Path regionFolder,Dimension dimension,StockChunkBlockView view) {
         var registry=view.registry();var props=registry.properties();
         ChunkSectionNbt.Registry biomes=VanillaWorldRegistries.v26_4_1().biomes();

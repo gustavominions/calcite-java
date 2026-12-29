@@ -21,7 +21,8 @@ public final class LocalDirectoryBundlePreflight {
     private LocalDirectoryBundlePreflight(){}
     public static final long UPLOAD_MAX=134217728L;
     public static final int ENTRIES_MAX=8192,DIRECTORY_MAX=2097152,METADATA_MAX=16384,PROBLEMS_MAX=100;
-    private static final int PIECE=65536;
+    private static final int PIECE=65536,MAX_BATCH=64;
+    static final LocalPackageInspectionGate LOCAL_GATE=new LocalPackageInspectionGate();
     public record Inspection(int files,long packed,long raw,String sha256,List<String> problems,int omittedProblems) {}
     public record BuildInspection(Inspection archive,List<LocalNativeBuildInspection.Report> nativeBuilds,boolean wasmPresent){
         public BuildInspection{nativeBuilds=List.copyOf(nativeBuilds);}
@@ -195,7 +196,7 @@ public final class LocalDirectoryBundlePreflight {
         parents(path.getParent());var before=attrs(path);
         if(!before.isRegularFile()||before.size()<22||before.size()>UPLOAD_MAX)throw new IOException("local bundle is not a regular ZIP within 128 MiB");
         var problems=new Problems();var digest=sha();
-        try(var file=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS)){
+        try(var lease=LOCAL_GATE.start();var file=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS)){
             long size=before.size(),endAt=size-22;
             if(file.size()!=size||!same(before,attrs(path)))throw new IOException("local bundle changed before inspection");
             var end=at(file,endAt,22);
@@ -206,6 +207,10 @@ public final class LocalDirectoryBundlePreflight {
             if(directory>endAt||directoryBytes!=endAt-directory)throw new IOException("central directory extent is invalid");
             var central=at(file,directory,(int)directoryBytes);
             var entries=layout(file,central,count,directory,problems);
+            // All local record names, local/central headers and declared raw
+            // lengths have already been checked before any payload is inflated.
+            long declared=0;for(var entry:entries)declared+=entry.row.size();
+            lease.admitDeclared(declared);
             byte[] input=new byte[PIECE],plain=new byte[PIECE];long raw=0;
             var builds=new ArrayList<LocalNativeBuildInspection.Report>();boolean wasm=false,anyBuild=false;
             String manifest=null;
@@ -226,6 +231,7 @@ public final class LocalDirectoryBundlePreflight {
                     for(var problem:report.problems())problems.add(problem);
                 }
             }
+            if(raw!=declared)throw new IOException("local package declared extent differs from completed inspection");
             if(checkBuilds&&!anyBuild)problems.add("targets: the bundle has neither plugin.wasm nor a native library");
             equal(at(file,directory,(int)directoryBytes),central,"central directory reread");
             equal(at(file,endAt,22),end,"end record reread");
@@ -263,6 +269,91 @@ public final class LocalDirectoryBundlePreflight {
             return new Checked(new BuildInspection(archiveReport,builds,wasm),metadata);
         }
     }
+    public enum BatchMode{
+        STRUCTURAL(false,false),BUILDS(true,false),METADATA(false,true),ALL(true,true);
+        final boolean builds,metadata;
+        BatchMode(boolean builds,boolean metadata){this.builds=builds;this.metadata=metadata;}
+    }
+    public record BatchEntry(Path path,Optional<Inspection> archive,Optional<BuildInspection> builds,
+                             Optional<MetadataInspection> metadata,Optional<String> refusal){
+        public boolean clean(){
+            return refusal.isEmpty()&&archive.isPresent()&&archive.orElseThrow().problems.isEmpty()
+                    &&metadata.map(m->m.metadataProblems.isEmpty()).orElse(true);
+        }
+    }
+    private record Indexed(int index,BatchEntry result){}
+
+    /** Explicit offline local files, no unbounded submit queue. Two active tasks
+     * use the same global inspection owner as the single-file entry points.
+     * Completion order only affects scheduling, never the returned report order. */
+    public static List<BatchEntry> inspectBatch(List<Path> archives,BatchMode mode)throws IOException,InterruptedException{
+        Objects.requireNonNull(mode);if(archives.isEmpty()||archives.size()>MAX_BATCH)
+            throw new IOException("select 1 to "+MAX_BATCH+" local package files");
+        var paths=new ArrayList<Path>(archives.size());var seen=new HashSet<Path>();
+        for(Path archive:archives){
+            Path path=Objects.requireNonNull(archive).toAbsolutePath().normalize();
+            if(!seen.add(path))throw new IOException("duplicate selected local package");
+            paths.add(path);
+        }
+        var results=new BatchEntry[paths.size()];
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(LocalPackageInspectionGate.WORKERS)){
+            var completions=new java.util.concurrent.ExecutorCompletionService<Indexed>(pool);
+            var pending=new HashSet<java.util.concurrent.Future<Indexed>>();
+            int started=0,done=0;
+            try{
+                while(done<paths.size()){
+                    while(started<paths.size()&&pending.size()<LocalPackageInspectionGate.WORKERS){
+                        final int index=started++;Path path=paths.get(index);
+                        pending.add(completions.submit(()->new Indexed(index,inspectOne(path,mode))));
+                    }
+                    var future=completions.take();pending.remove(future);
+                    var indexed=future.get();
+                    results[indexed.index]=indexed.result;done++;
+                }
+            }catch(java.util.concurrent.ExecutionException failure){
+                throw new IOException("local package inspection worker failed",failure.getCause());
+            }finally{
+                // The canonical file/lease scopes retain ownership until the
+                // actual worker exits; cancellation never gives its slot away early.
+                for(var future:pending)future.cancel(true);
+                if(!pending.isEmpty())pool.shutdownNow();
+            }
+        }
+        return List.of(results);
+    }
+    private static BatchEntry inspectOne(Path path,BatchMode mode){
+        try{
+            var result=inspect(path,mode.builds,mode.metadata);
+            return new BatchEntry(path,Optional.of(result.builds.archive),
+                    mode.builds?Optional.of(result.builds):Optional.empty(),Optional.ofNullable(result.metadata),Optional.empty());
+        }catch(IOException|IllegalArgumentException invalid){
+            return new BatchEntry(path,Optional.empty(),Optional.empty(),Optional.empty(),Optional.ofNullable(invalid.getMessage()).or(()->Optional.of("local package refused")));
+        }
+    }
+    public static int runBatch(String[] args){
+        if(args.length<3){System.err.println("Usage: --inspect-plugin-batch structural|builds|metadata|all LOCAL_CALCITE ...");return 2;}
+        try{
+            var mode=BatchMode.valueOf(args[1].toUpperCase(Locale.ROOT));var files=new ArrayList<Path>();
+            for(int i=2;i<args.length;i++)files.add(Path.of(args[i]));
+            var result=inspectBatch(files,mode);int clean=0;
+            for(var item:result){
+                String name=visibleMetadata(item.path.getFileName());
+                if(item.refusal.isPresent()){System.err.println(name+": refused: "+visibleMetadata(item.refusal.orElseThrow()));continue;}
+                var archive=item.archive.orElseThrow();
+                System.out.printf(Locale.ROOT,"%s: %d files / %d raw bytes / SHA-256 %s%n",name,archive.files,archive.raw,archive.sha256);
+                item.metadata.ifPresent(m->System.out.println("  manifest "+m.manifest.id()+" "+m.manifest.version()));
+                item.builds.ifPresent(b->System.out.println("  native targets inspected: "+b.nativeBuilds.size()+"; Wasm present: "+b.wasmPresent));
+                for(var p:archive.problems)System.out.println("  problem: "+visibleMetadata(p));
+                if(archive.omittedProblems>0)System.out.println("  more problems: "+archive.omittedProblems);
+                item.metadata.ifPresent(m->m.metadataProblems.forEach(p->System.out.println("  metadata: "+visibleMetadata(p))));
+                if(item.clean())clean++;
+            }
+            System.out.println(clean+"/"+result.size()+" local files clean within selected checks. No plugin activation, trust approval or upload.");
+            return clean==result.size()?0:1;
+        }catch(InterruptedException interrupted){Thread.currentThread().interrupt();System.err.println("Local package batch interrupted.");return 1;}
+        catch(IOException|IllegalArgumentException invalid){System.err.println("Local package batch refused: "+visibleMetadata(invalid.getMessage()));return 1;}
+    }
+
     private static String visibleMetadata(Object value){
         var result=new StringBuilder();
         String.valueOf(value).codePoints().forEach(cp->{

@@ -93,30 +93,74 @@ public final class DeclaredBlockEntityOwnerTest {
         String[] ownerBlocks={"probe:cold","probe:box","probe:mixed","probe:ordinary","probe:machine"};
         for(int i=0;i<ownerBlocks.length;i++)rows.set(i,3,0,codec.defaultState(codec.blockType(ownerBlocks[i])));
         rows.set(5,3,0,STOCK.blockStates().decode(new StringTag("minecraft:barrel")));
+        rows.set(6,3,0,codec.defaultState(codec.blockType("probe:box")));
+        rows.set(7,3,0,codec.defaultState(codec.blockType("probe:box"))); // missing saved entity; no live constructor
+        rows.set(8,3,0,codec.defaultState(codec.blockType("probe:unknown")));
         world.restoreSection(0,rows,null);
         var doc=ChunkNbtDocument.createFull(POS,0);
         var fields=new HashMap<String,Tag>(doc.tag().children());fields.put("isLightOn",new ByteTag((byte)1));
+        var fallbackTag=new LinkedHashMap<>(savedEntity(6,"probe:container").children());
+        fallbackTag.remove("calcite:client");
         var saved=List.<Tag>of(savedEntity(0,"probe:unsynced"),savedEntity(1,"probe:container"),
                 savedEntity(2,"probe:mixed_type"),savedEntity(3,"probe:orphan"),savedEntity(4,"probe:machine_type"),
-                tag(Map.of("id",new StringTag("minecraft:barrel"),"x",new IntTag(5),"y",new IntTag(3),"z",new IntTag(0))));
+                tag(Map.of("id",new StringTag("minecraft:barrel"),"x",new IntTag(5),"y",new IntTag(3),"z",new IntTag(0))),
+                tag(fallbackTag));
         fields.put("block_entities",new ListTag(10,saved));
         doc=doc.withTag(tag(fields)).withSection(world.copySectionPalettes(ChunkSectionNbt.create(0),registry.names(),STOCK.biomes()));
         var folder=Files.createTempDirectory("declared-block-entity-view");
         try{
             try(var f=AnvilRegionFile.open(folder,0,0,true)){doc.writeTo(f,AnvilCompression.DEFLATE,1);}
             var dim=new SavedChunkFeed.Dimension(0,1,false);
+            var path=folder.resolve(POS.regionFilename());byte[] physical=Files.readAllBytes(path);
             for(var recipient:List.of(view,remapped)){
                 var visible=SavedChunkFeed.forStockClient(folder,dim,recipient).read(POS).orElseThrow().blockEntities();
-                eq(visible.size(),2);
+                eq(visible.size(),3);
                 eq(visible.get(0).x(),1);eq((int)visible.get(0).y(),3);
                 eq(visible.get(0).kind(),recipient==view?chest:barrel);
                 eq(visible.get(0).data(),tag(Map.of("shown",new IntTag(1))));
                 eq(visible.get(1).x(),5);eq(visible.get(1).kind(),recipient==view?barrel:chest);
+                eq(visible.get(2).x(),6);eq(visible.get(2).kind(),recipient==view?chest:barrel);
+                eq(visible.get(2).data(),tag(Map.of("private",new IntTag(99))));
             }
             var reopened=SavedChunkFeed.readStored(folder,dim,POS,registry).orElseThrow();
             eq(reopened.document().tag().children().get("block_entities"),fields.get("block_entities"));
             for(int i=0;i<ownerBlocks.length;i++)eq(reopened.world().block(i,3,0),codec.defaultState(codec.blockType(ownerBlocks[i])));
+            // Source counterpart of native block_entity_update followed by the
+            // already-approved recipient view. No caller supplies a kind/tag.
+            for(var recipient:List.of(view,remapped)){
+                int client=recipient==view?chest:barrel;
+                for(int x:new int[]{1,6}){
+                    var at=new BlockPos(x,3,0);
+                    var expected=new PlayBlockEntityDataPacket(at,client,x==1?tag(Map.of("shown",new IntTag(1))):tag(Map.of("private",new IntTag(99))));
+                    var packet=SavedChunkFeed.projectStoredDeclaredBlockEntityUpdate(reopened.document(),dim,recipient,at).orElseThrow();
+                    check(Arrays.equals(packet,expected.encode()),"native typed standalone bytes");
+                    eq(PlayBlockEntityDataPacket.decode(packet),expected);
+                }
+                for(int x:new int[]{0,2,3,4,5,7,8})
+                    eq(SavedChunkFeed.projectStoredDeclaredBlockEntityUpdate(reopened.document(),dim,recipient,new BlockPos(x,3,0)),Optional.empty());
+            }
+            var manual=StockChunkBlockView.ofDeclared(blocks,approved).withBlockEntities(entities.viewTypes());
+            refusesUpdate(reopened.document(),dim,manual,new BlockPos(1,3,0));
+            refusesUpdate(reopened.document(),dim,view,new BlockPos(16,3,0));
+            refusesUpdate(reopened.document(),dim,view,new BlockPos(1,16,0));
+            var bad=new LinkedHashMap<>(reopened.document().tag().children());bad.put("isLightOn",new ByteTag((byte)0));
+            refusesUpdate(reopened.document().withTag(tag(bad)),dim,view,new BlockPos(1,3,0));
+            var duplicate=new ArrayList<Tag>(saved);duplicate.add(saved.get(1));
+            bad=new LinkedHashMap<>(reopened.document().tag().children());bad.put("block_entities",new ListTag(10,duplicate));
+            refusesUpdate(reopened.document().withTag(tag(bad)),dim,view,new BlockPos(1,3,0));
+            for(var edit:List.<Map<String,Tag>>of(Map.of("id",new StringTag("probe:machine_type")),
+                    Map.of("calcite:client",new StringTag("not a compound")))){
+                var wrong=new ArrayList<Tag>(saved);var record=new LinkedHashMap<>(((CompoundTag)saved.get(1)).children());
+                record.putAll(edit);wrong.set(1,tag(record));
+                bad=new LinkedHashMap<>(reopened.document().tag().children());bad.put("block_entities",new ListTag(10,wrong));
+                refusesUpdate(reopened.document().withTag(tag(bad)),dim,view,new BlockPos(1,3,0));
+            }
+            check(Arrays.equals(physical,Files.readAllBytes(path)),"read-only delta/source receipts did not mutate MCA");
         }finally{try(var files=Files.walk(folder)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
-        System.out.println("declared block entity view: five ordered typed IDs, actual block associations, mixed/unreferenced and unsynced hidden, two physical FULL recipients, storage unchanged");
+        System.out.println("declared block entity view: five ordered typed IDs; two physical FULL recipients; four exact state-derived standalone updates, fourteen absent/unsynced/stock requests and seven invalid controls; storage unchanged");
+    }
+    private static void refusesUpdate(ChunkNbtDocument doc,SavedChunkFeed.Dimension bounds,StockChunkBlockView view,BlockPos at)throws Exception{
+        try{SavedChunkFeed.projectStoredDeclaredBlockEntityUpdate(doc,bounds,view,at);throw new AssertionError("invalid declared source accepted");}
+        catch(java.io.IOException expected){}
     }
 }

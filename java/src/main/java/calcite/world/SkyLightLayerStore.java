@@ -128,6 +128,35 @@ public final class SkyLightLayerStore {
         return 15;
     }
 
+    /** Same visible inheritance as visibleLevel, including absent sky
+     * sections which repeat the bottom row of the first layer above. */
+    boolean visibleHorizontalRows(ChunkPos column,int firstSection,int sections,byte[] rows){
+        Visible seen=visible;
+        int top=seen.tops.getOrDefault(column,seen.lowest);
+        byte[] inherited=null;
+        for(int i=0;i<sections;i++){
+            int sy=firstSection+i,offset=i<<4;
+            if(top==seen.lowest||sy>=top){
+                java.util.Arrays.fill(rows,offset,offset+16,(byte)15);continue;
+            }
+            var direct=seen.layers.get(new Section(column.x(),sy,column.z()));
+            if(direct!=null){
+                if(!direct.copyHorizontalRows(rows,offset))return false;
+                continue;
+            }
+            byte value=15;
+            for(int y=sy+1;y<top;y++){
+                var above=seen.layers.get(new Section(column.x(),y,column.z()));
+                if(above==null)continue;
+                if(inherited==null)inherited=new byte[16];
+                if(!above.copyHorizontalRows(inherited,0))return false;
+                value=inherited[0];break;
+            }
+            java.util.Arrays.fill(rows,offset,offset+16,value);
+        }
+        return true;
+    }
+
     private static ChunkPos column(Section section) { return new ChunkPos(section.x(), section.z()); }
     static Section section(BlockPos pos) { return new Section(pos.x() >> 4, pos.y() >> 4, pos.z() >> 4); }
 }

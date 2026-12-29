@@ -8,7 +8,7 @@ public final class NativeCornerReferenceTest {
     private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     private static void refuses(Runnable r){try{r.run();throw new AssertionError("accepted stale/foreign/bad corner cut");}catch(IllegalArgumentException expected){}}
     private static void nativeOrder(){
-        // Independent literal D2619 indexing witness: node order, then
+        // Independent literal D2619 indexing witness: selected compiler order, then
         // z, x, y. Asymmetric axes and signed bottom catch transposition
         // even if the same producer/consumer otherwise round-tripped it.
         var bindings=List.of(new NativeTerrainCorners.Binding(9,8,1,4,8),
@@ -17,7 +17,7 @@ public final class NativeCornerReferenceTest {
                 (source,x,y,z)->source*100000f+x*1000f+z*10f+y);
         var layout=capture.layout();var words=capture.nativeWords();int at=0;
         check(layout.floorY()==-8&&layout.across()==5&&layout.up()==4,"literal native corner dimensions");
-        for(int source:new int[]{1,8})for(int z=0;z<5;z++)for(int x=0;x<5;x++)for(int y=0;y<4;y++)
+        for(int source:new int[]{8,1})for(int z=0;z<5;z++)for(int x=0;x<5;x++)for(int y=0;y<4;y++)
             check(words[at++]==Float.floatToRawIntBits(source*100000f+(-16+x*4)*1000f+(32+z*4)*10f-8+y*8),
                     "native ordered corner word");
     }
@@ -27,7 +27,7 @@ public final class NativeCornerReferenceTest {
         var layout=given.layout();var words=given.nativeWords();
         check(words.length==layout.words()&&layout.index(0,1,2,1)==(layout.across()+1)*layout.up()+2,"native Z/X/Y layout");
         check(layout.floorY()==Math.floorDiv(low,layout.ys())*layout.ys(),"native floor division");
-        for(int i=1;i<layout.grids().size();i++)check(layout.grids().get(i-1).node()<layout.grids().get(i).node(),"grid order");
+        check(layout.grids().stream().map(NativeTerrainCorners.Binding::node).distinct().count()==layout.grids().size(),"local grid uniqueness");
         for(int word:words)check(Float.isFinite(Float.intBitsToFloat(word)),"finite corner reference");
         // Exposed words are a copy; no mutation can change the frozen cut.
         words[0]=Integer.MIN_VALUE;

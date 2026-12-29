@@ -10,13 +10,13 @@ import java.util.*;
 public final class StockBlockEntityView {
     private static final VanillaWorldRegistries STOCK=VanillaWorldRegistries.v26_4_1();
     private static final int BASE=STOCK.blockEntityTypeCount();
-    static final StockBlockEntityView EMPTY=new StockBlockEntityView(Map.of(),new int[0],new boolean[0],Map.of());
-    private final Map<String,Integer> custom;
+    static final StockBlockEntityView EMPTY=new StockBlockEntityView(Map.of(),Map.of(),new int[0],new boolean[0],Map.of());
+    private final Map<String,Integer> custom,owners;
     private final int[] shown;
     private final boolean[] synced;
     private final Map<Integer,Integer> remap;
-    private StockBlockEntityView(Map<String,Integer> custom,int[] shown,boolean[] synced,Map<Integer,Integer> remap) {
-        this.custom=custom;this.shown=shown;this.synced=synced;this.remap=remap;
+    private StockBlockEntityView(Map<String,Integer> custom,Map<String,Integer> owners,int[] shown,boolean[] synced,Map<Integer,Integer> remap) {
+        this.custom=custom;this.owners=owners;this.shown=shown;this.synced=synced;this.remap=remap;
     }
 
     /** Entries are in the frozen custom block_entity_type registry order.
@@ -58,7 +58,7 @@ public final class StockBlockEntityView {
         }
         if(!seen.equals(owner.keySet()))throw new IllegalArgumentException("unknown block entity owner");
         for(int i=0;i<match.length;i++)if(match[i]<0)match[i]=-1;
-        return new StockBlockEntityView(Map.copyOf(names),match,synced,Map.of());
+        return new StockBlockEntityView(Map.copyOf(names),Map.copyOf(owner),match,synced,Map.of());
     }
 
     /** A stock client may reorder known types; no modded type is ever a wire target. */
@@ -66,7 +66,7 @@ public final class StockBlockEntityView {
         var keys=Map.copyOf(mapping);
         if(!keys.keySet().equals(new HashSet<>(keys.values()))||keys.keySet().stream().anyMatch(k->k<0||k>=BASE))
             throw new IllegalArgumentException("expected stock block entity permutation");
-        return new StockBlockEntityView(custom,shown,synced,keys);
+        return new StockBlockEntityView(custom,owners,shown,synced,keys);
     }
 
     /** Native CAL-2676 custom_update_tag: the explicit client view replaces
@@ -79,6 +79,7 @@ public final class StockBlockEntityView {
         return new CompoundTag(update);
     }
 
+    int typeForBlock(String name){var at=owners.get(name);return at==null?-1:BASE+at;}
     int serverId(String name) { return custom.getOrDefault(name,-1); }
     /** Native full chunk source includes only custom block-entity types with sync on. */
     boolean serverSynced(int id) {

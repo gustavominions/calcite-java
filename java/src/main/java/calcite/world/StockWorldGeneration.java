@@ -147,6 +147,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     /** Same pinned state-fact asset as this actual generation owner. */
     public StockFluidFacts stockFluidFacts()throws IOException{return StockFluidFacts.open(facts);}
     public boolean matchesDryFlatGround(WorldChunk chunk){return ground!=null&&ground.matchesDryBlocks(chunk);}
+    public boolean ownsUniformFlatLight(){return ground!=null;}
+    public WorldLighting.HorizontalRows uniformFlatLightRows(){return ground==null?null:ground.lightRows();}
     /** First exact regional animal lane: stock noise Overworld, modern region RNG, no ceiling. */
     public boolean stockInitialFarmGeneration() {
         return kind==Kind.NOISE&&sky&&"minecraft:overworld".equals(dimensionType)&&!surfaces.readSettings(noise).legacy();

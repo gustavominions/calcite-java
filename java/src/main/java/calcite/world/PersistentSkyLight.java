@@ -47,6 +47,7 @@ public final class PersistentSkyLight {
     public boolean lightEnabled(ChunkPos chunk) { return store.lightEnabled(chunk); }
     public void checkBlock(BlockPos position) { checks.add(position.pack()); }
     public int lightValue(BlockPos pos) { return store.visibleLevel(pos); }
+    boolean visibleHorizontalRows(ChunkPos at,int first,int sections,byte[] rows){return store.visibleHorizontalRows(at,first,sections,rows);}
     public Optional<NibbleLayer> dataForPacket(Section section) { return store.dataForPacket(section); }
     public Set<Section> visibleSections() { return store.visibleSections(); }
 

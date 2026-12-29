@@ -81,3 +81,22 @@ regenerate this binary transcript; the Java test accepts the resulting
 file as its optional second argument after the original plans envelope.
 This remains an offline CPU data-layout reference; it does not produce
 or run shader code or alter the ordinary sampler's dispatch.
+
+The Java stock compiler now emits the complete native `edge`, `blocks`
+and `across` source suffix from the selected root DAG, including native
+float literal spelling, scoped conditional lowering, right-side interval
+bounds, clamped loop dimensions and packed fill offsets. Across all seven
+stock plans the emitted 16,241 UTF-8 bytes equal native `translate`
+byte-for-byte (SHA-256
+`baf06ee878c168c82fedcd45cf8662910ed0fb95a229a665ad17c5019391013b`).
+The local root compiler order, rather than global multi-preset Java node
+indices, also fixes the Overworld and Large Biomes corner order. All
+20,307 actual native Program `corner_values` f32 words now match the
+Java CPU corner prefixes, including signed-zero bits (81,228 bytes,
+SHA-256
+`605aca2a985c6ae7f72ce99b9356a7fb522a585587c98915ecde203311bd83ca`).
+The native fixture emitter's `corners` argument reproduces this last
+transcript, and the test accepts it as an optional third file argument.
+This is the inert stock post-interpolation lowering subset only: corner,
+aquifer and other source compilation, actual OpenCL execution and device
+admission are not claimed.

@@ -572,6 +572,13 @@ public final class ClimateRouter {
 
     /** Offline native layer/axis binding of the actual compiled stock
      * sampler instances, not a new graph or a new source of terrain. */
+    String nativeBlockText(NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill,boolean fluidFlows,boolean lavaFlows) {
+        if(bulkFinal==null||!Arrays.equals(bulkFinal.gridNodes(),grid.grids().stream().mapToInt(NativeTerrainCorners.Binding::node).toArray()))
+            throw new IllegalArgumentException("stock root/grid text differs");
+        return NativeStockBlockText.emit(data.nodes,fields[6],grid,fill,fluidFlows,lavaFlows,
+                index->noises[index].normalParametersRange());
+    }
+
     NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer) {
         if(bulkFinal==null)throw new IllegalArgumentException("no stock density plan");
         long lo=0,hi=0;

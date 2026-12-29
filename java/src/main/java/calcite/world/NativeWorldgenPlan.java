@@ -115,6 +115,11 @@ final class NativeWorldgenPlan {
         return new StockLayout(permutationLayers,tableLayers,columns,result,most,passes.size());
     }
 
+    boolean stockBlockTextMatches(String generated) {
+        int at=source.indexOf("float edge(global const float*g,");
+        return at>=0&&source.substring(at).equals(generated);
+    }
+
     NativeNoiseLayers.Bound bindStockNoise(NoiseTerrain owner) {
         if(constants.size()!=5)throw invalid("not a stock layer table");
         int permutations=constants.get(0).length,amps=constants.get(2).length;

@@ -31,7 +31,10 @@ final class StockBulkRoot {
     private final int root;
     private StockBulkRoot(Builder b,int root) { this.code=b.code.toArray(Instr[]::new); this.root=root; }
     Scratch scratch() { return new Scratch(code.length); }
-    int[] gridNodes(){return Arrays.stream(code).filter(i->i.op==Op.GRID).mapToInt(Instr::a).sorted().distinct().toArray();}
+    // The native compiler assigns ids while lowering each selected
+    // root, not while building the global seven-preset Java table.
+    // Its sorted compiled ids therefore correspond to this postorder.
+    int[] gridNodes(){return Arrays.stream(code).filter(i->i.op==Op.GRID).mapToInt(Instr::a).distinct().toArray();}
 
     static StockBulkRoot compile(List<?> table,int root) {
         var b=new Builder(table);

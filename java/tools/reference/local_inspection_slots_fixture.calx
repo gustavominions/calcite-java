@@ -1,0 +1,24 @@
+/// Native inspection worker ceiling, as a pure local accounting fixture.
+/// No service, requests, accounts, network or credentials are exercised.
+module local_inspection_slots_fixture
+import directory.limits.{Limits, Inspections}
+
+pub fn main(){
+    // One inert offline fixture label; the comparison is global worker count only.
+    let limits = Limits {account_inspections:2}
+    var inspect = Inspections.new(limits)
+    println("{inspect.in_use()}")
+    assert(inspect.take(String("local")) == none, "first worker")
+    println("{inspect.in_use()}")
+    assert(inspect.take(String("local")) == none, "second worker")
+    println("{inspect.in_use()}")
+    assert(inspect.take(String("local")) != none, "global ceiling")
+    println("{inspect.in_use()}")
+    inspect.give_back("local")
+    println("{inspect.in_use()}")
+    assert(inspect.take(String("local")) == none, "reuse worker")
+    println("{inspect.in_use()}")
+    inspect.give_back("local")
+    inspect.give_back("local")
+    println("{inspect.in_use()}")
+}

@@ -41,6 +41,19 @@ public final class LiveChunkLighting {
         check();sourceOwners=owners;sourceWorkers=Objects.requireNonNull(workers);
     }
     private final LightUpdateBatch batch;
+    private java.util.function.Supplier<WorldLighting.HorizontalRows> flatRowsSource;
+    private WorldLighting.HorizontalRows flatRows;
+    private final Map<ChunkPos,Boolean> flatRowsMatch=new HashMap<>();
+    private long flatRowsProofs;
+    /** Bound only by the actual stock uniform generator, before any admission. */
+    public void bindUniformFlatRows(java.util.function.Supplier<WorldLighting.HorizontalRows> source){
+        check();
+        if(flatRowsSource!=null||flatRows!=null||!columns.isEmpty()||!dimension.hasSky())
+            throw new IllegalStateException("uniform flat light binding after admission or wrong dimension");
+        flatRowsSource=Objects.requireNonNull(source);
+    }
+    public boolean uniformFlatRowsCached(ChunkPos at){check();return Boolean.TRUE.equals(flatRowsMatch.get(at));}
+    public long uniformFlatRowsProofs(){check();return flatRowsProofs;}
     private final Map<ChunkPos, Set<Integer>> lightSections = new HashMap<>();
     private final Map<ChunkPos, Set<Integer>> blockSections = new HashMap<>();
     private final Map<ChunkPos, Marks> notifications = new TreeMap<>(ORDER);
@@ -182,6 +195,7 @@ public final class LiveChunkLighting {
         if (readyLightDependsOn(at))
             throw new IllegalStateException("finish ready light before withdrawing its initialized halo");
         if (columns.remove(at) == null) return;
+        flatRowsMatch.remove(at);
         initialized.remove(at);
         awaitingLight.remove(at);
         sources.remove(at);
@@ -196,7 +210,27 @@ public final class LiveChunkLighting {
 
     public int lightValue(boolean sky, BlockPos pos) {
         check();
-        return columns.containsKey(pos.chunk()) ? lighting.lightValue(sky, pos) : sky ? 15 : 0;
+        if(sky&&!dimension.hasSky())return 0;
+        var at=pos.chunk();
+        if(!columns.containsKey(at))return sky?15:0;
+        int y=pos.y()-dimension.minY();
+        if((flatRowsSource!=null||flatRows!=null)&&y>=0&&y<(dimension.sections()<<4)
+                &&pos.x()>=-30_000_000&&pos.x()<30_000_000&&pos.z()>=-30_000_000&&pos.z()<30_000_000){
+            var match=flatRowsMatch.get(at);
+            if(match==null&&!awaitingLight.contains(at)){
+                if(flatRowsSource!=null){
+                    try{flatRows=flatRowsSource.get();}
+                    catch(IllegalArgumentException|IllegalStateException unsupported){flatRows=null;}
+                    finally{flatRowsSource=null;} // also remember an uneven or refused reference
+                }
+                if(flatRows!=null){
+                    match=flatRows.matches(lighting.horizontalRows(at));flatRowsProofs++;
+                    flatRowsMatch.put(at,match);
+                }
+            }
+            if(Boolean.TRUE.equals(match))return flatRows.value(sky,y);
+        }
+        return lighting.lightValue(sky,pos);
     }
 
     /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */
@@ -405,12 +439,22 @@ public final class LiveChunkLighting {
     }
 
     private void published(WorldLighting.Run run) {
+        // Native note_light_flag's equivalent: only proven current visible
+        // bodies lend the shared rows. Changes or removals revoke the receipt
+        // (including inherited sky top changes) before another query.
+        invalidateFlatRows(run.block().changed());invalidateFlatRows(run.block().removed());
         recordLayers(run.block().changed());
         recordNotifications(run.block().notificationTargets(), false);
         run.sky().ifPresent(s -> {
+            invalidateFlatRows(s.changed());invalidateFlatRows(s.removed());
             recordLayers(s.changed());
             recordNotifications(s.notificationTargets(), true);
         });
+    }
+
+    private void invalidateFlatRows(Set<Section> sections){
+        if(flatRowsMatch.isEmpty())return;
+        for(var s:sections)flatRowsMatch.remove(new ChunkPos(s.x(),s.z()));
     }
 
     private void recordLayers(Set<Section> sections) {

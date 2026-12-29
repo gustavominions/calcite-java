@@ -96,6 +96,24 @@ public final class NibbleLayer {
         } else if (fill != 0) Arrays.fill(out, (byte) (fill * 17));
         return out;
     }
+    /** Native even_layer proof on the actual owner-visible layer.
+     * Fill and horizontal representations are already proven; sparse
+     * rows have at least one real mixed plane. Dense live rows are checked
+     * once, including the low/high nibble equality. */
+    boolean copyHorizontalRows(byte[] into,int offset){
+        Objects.checkFromIndexSize(offset,16,into.length);
+        if(slices!=null){System.arraycopy(slices,0,into,offset,16);return true;}
+        if(sparse!=null)return false;
+        if(bytes==null){Arrays.fill(into,offset,offset+16,(byte)fill);return true;}
+        for(int y=0;y<16;y++){
+            int start=y<<7,row=bytes[start]&255,nibble=row&15;
+            if(row!=nibble*17)return false;
+            for(int i=start+1;i<start+128;i++)if((bytes[i]&255)!=row)return false;
+            into[offset+y]=(byte)nibble;
+        }
+        return true;
+    }
+
     public NibbleLayer copy() {
         NibbleLayer result = new NibbleLayer(fill);
         result.explicitZero = explicitZero;

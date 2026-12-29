@@ -127,6 +127,7 @@ public final class FreshStockLighting {
         private final NibbleLayer[] sky,block;
         private final List<ChunkPacket.Heightmap> heightmaps;
         private final byte[] packetSections;
+        final WorldLighting.HorizontalRows rows;
         private FlatLight(EngineLight settled,WorldChunk world){
             this.packet=settled.packet();this.bottom=(world.minY()>>4)-1;
             var body=ChunkPacket.fromWorld(settled.center(),world,packet,List.of());
@@ -136,6 +137,14 @@ public final class FreshStockLighting {
                 var s=settled.savedLayer(true,this.bottom+i);if(s!=null)sky[i]=s.copy();
                 var b=settled.savedLayer(false,this.bottom+i);if(b!=null)block[i]=b.copy();
             }
+            // Native even_layers checks the entire supplied flat light,
+            // including its explicit upper/lower boundary arrays.
+            var proven=settled.engine().horizontalRows(settled.center());
+            var scratch=new byte[16];
+            for(int i=0;proven!=null&&i<sky.length;i++)
+                if(sky[i]!=null&&!sky[i].copyHorizontalRows(scratch,0)
+                        ||block[i]!=null&&!block[i].copyHorizontalRows(scratch,0))proven=null;
+            this.rows=proven;
         }
         public ChunkPacket.Light packet(){return packet;}
         @Override public ChunkPacket packetFor(ChunkPos at,WorldChunk world,List<ChunkPacket.BlockEntity> projected){
@@ -147,6 +156,16 @@ public final class FreshStockLighting {
             var layer=(forSky?sky:block)[y-bottom];
             return layer==null?null:layer.copy();
         }
+    }
+
+    /** The same immutable stock flat template may be needed by a reopened
+     * world before its first new region generation. Build it at most once,
+     * via the very same private settled engine; no live ticket or file. */
+    static WorldLighting.HorizontalRows flatReferenceRows(UniformFlatGround owner){
+        var center=new ChunkPos(0,0);var cohort=owner.begin(center);
+        while(cohort.advance()){}
+        var reference=settle(center,cohort.take().orElseThrow(),true,GeneratedBlockRegistry.stock());
+        return reference instanceof FlatLight flat?flat.rows:null;
     }
 
     private static SettledLight settle(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,

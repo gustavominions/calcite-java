@@ -55,11 +55,20 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     }
     private boolean blockPhase,fluidPhase;
     private final Set<BlockPos> expectedFizz=new HashSet<>();
-    private final LiveBlockPublications buttonEffects=new LiveBlockPublications();
+    private final LiveBlockPublications buttonEffects=new LiveBlockPublications(),receiverEffects=new LiveBlockPublications();
     private final java.util.function.LongSupplier buttonSoundSeeds;
     private BlockPos expectedButton;
     private boolean buttonSound,buttonPost;
-    private long buttonSoundCount;
+    private long managedSoundCount,buttonExpectedSeed;
+    private static final class ReceiverSwing{
+        final BlockPos pos;final int before;final boolean open,trapdoor;
+        boolean sounded;
+        ReceiverSwing(BlockPos pos,int before,boolean open,boolean trapdoor){this.pos=pos;this.before=before;this.open=open;this.trapdoor=trapdoor;}
+    }
+    private record ReceiverSound(BlockPos pos,String key,float pitch,long seed){}
+    private final Map<BlockPos,ReceiverSwing> receiverSwings=new LinkedHashMap<>();
+    private final List<ReceiverSound> receiverSounds=new ArrayList<>();
+    private WorldgenRandom.Legacy receiverRandom;
     ManagedScheduledBlocks(TicketedStockWorld owner,ManagedRuntimeLease lease,StockLevelRandom random,StockGameRules rules)throws IOException{
         this.owner=owner;this.lease=lease;level=owner.level();levelRandom=random;buttonSoundSeeds=buttonEffects.soundSeeds(lease.generator().dimension());
         live=new LiveSimulationHooks(owner,true,MovementShapeCatalog.builtin(),lease.generator().stockFluidFacts(),lease.ticks(),
@@ -70,11 +79,12 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
                     public boolean displace(BlockPos pos,int next,int limit){return replaceLiquid(pos,next);}
                     public void event(BlockPos pos,int id,int data){fluidEvent(pos,id,data);}
                     public void sound(BlockPos pos,String id){throw denied();}
-                    public void stockSound(BlockPos pos,String id,float volume,float pitch,int except){managedButtonSound(pos,id,volume,pitch,except);}
+                    public void stockSound(BlockPos pos,String id,float volume,float pitch,int except){managedStockSound(pos,id,volume,pitch,except);}
                     public void blockChanged(BlockPos pos){throw denied();}
                 },this::published);
         live.blocks().bindManagedHopperRows();
         live.bindManagedStoneButtonPosts(buttonEffects,lease.generator().dimension(),this::managedButtonPost);
+        live.bindManagedPoweredReceivers(receiverEffects,lease.generator().dimension(),this::managedGatePost,this::managedTrapdoorCandidate);
     }
     private static IOException unsupported(){return new IOException("adopted resident turn would execute unsupported due block/fluid work");}
     private int state(BlockPos pos)throws IOException{return level.block(pos).orElseThrow(ManagedScheduledBlocks::unsupported);}
@@ -132,17 +142,26 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         return new Basin(Set.copyOf(cells),Set.copyOf(shell),footprint(cells));
     }
     private static boolean button(int kind){return kind==STONE_BUTTON||kind==BLACKSTONE_BUTTON;}
+    private static boolean trapdoor(int kind){return LiveBlockUpdates.trapdoorMaterial(REG.blockType(kind))!=null;}
+    private static boolean gate(int kind){return LiveBlockUpdates.fenceGateItem(REG.blockName(REG.blockType(kind)));}
+    private static boolean receiver(int kind){return trapdoor(kind)||gate(kind);}
     private static boolean scheduledKind(int kind){return kind==TARGET||kind==LAMP||kind==OBSERVER||kind==ROD||kind==REPEATER||kind==COMPARATOR||button(kind);}
     private static boolean heat(int kind){return kind==FURNACE||kind==BLAST||kind==SMOKER;}
     private static boolean station(int kind){return heat(kind)||kind==BREW;}
     private static boolean hopperStoreKind(int kind){return kind==HOPPER||kind==BARREL||kind==CHEST;}
     private static boolean campfire(int kind){return kind==CAMPFIRE||kind==SOUL_CAMPFIRE;}
-    private static boolean component(int kind){return scheduledKind(kind)||campfire(kind)||hopperStoreKind(kind)||station(kind)||kind==DAYLIGHT||kind==JUKEBOX||kind==WIRE||kind==LEVER||kind==POWER;}
+    private static boolean component(int kind){return scheduledKind(kind)||campfire(kind)||hopperStoreKind(kind)||station(kind)||kind==DAYLIGHT||kind==JUKEBOX||kind==WIRE||kind==LEVER||kind==POWER||receiver(kind);}
     private Circuit circuit(BlockPos start)throws IOException{
-        var components=new LinkedHashMap<BlockPos,Integer>();var closure=new LinkedHashSet<BlockPos>();var fifo=new ArrayDeque<BlockPos>();fifo.add(start);components.put(start,live.blocks().blockKind(state(start)));
+        int startKind=live.blocks().blockKind(state(start));boolean scheduledReceivers=scheduledKind(startKind);
+        var components=new LinkedHashMap<BlockPos,Integer>();var closure=new LinkedHashSet<BlockPos>();var fifo=new ArrayDeque<BlockPos>();fifo.add(start);components.put(start,startKind);
         while(!fifo.isEmpty()){
             var pos=fifo.removeFirst();int s=state(pos),kind=live.blocks().blockKind(s);
             if(!component(kind)||!ticking(pos)||"true".equals(live.blocks().prop(s,"waterlogged")))throw unsupported();
+            if(receiver(kind)){
+                if(!scheduledReceivers||trapdoor(kind)&&!"false".equals(live.blocks().prop(s,"waterlogged"))||
+                        gate(kind)&&!"false".equals(live.blocks().prop(s,"in_wall"))||live.blocks().facing(s)==null)throw unsupported();
+                requireButtonDispatch(pos);
+            }
             // Ordinary support and existing native state readers; no players,
             // item frames, moving supports, mod states or door/loot receivers.
             if(kind==REPEATER||kind==COMPARATOR||kind==WIRE){
@@ -399,9 +418,11 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             if(button(kind)&&(!pos.equals(expectedButton)||!"true".equals(live.blocks().prop(before,"powered"))||!"false".equals(live.blocks().prop(next,"powered"))))
                 throw new IllegalStateException("private button changed outside its actual release");
             List<String> mutable=kind==TARGET||kind==DAYLIGHT?List.of("power"):kind==LAMP||heat(kind)?List.of("lit"):kind==HOPPER?List.of("enabled"):kind==BREW?List.of("has_bottle_0","has_bottle_1","has_bottle_2"):kind==OBSERVER||kind==ROD||kind==COMPARATOR||button(kind)?List.of("powered"):
-                    kind==REPEATER?List.of("powered","locked"):kind==WIRE?List.of("power","north","south","west","east"):List.of();
+                    kind==REPEATER?List.of("powered","locked"):kind==WIRE?List.of("power","north","south","west","east"):
+                    receiver(kind)?List.of("open","powered"):List.of();
             int expected=before;for(String prop:mutable)expected=live.blocks().with(expected,prop,live.blocks().prop(next,prop));
             if(expected!=next||expected==before)throw new IllegalStateException("private circuit changed unrelated block facts");
+            if(receiver(kind))receiverPublished(pos,before,next,kind);
             return;
         }
         if(active instanceof FluidPlan fluid&&fluid.basin!=null&&fluid.basin.cells.contains(pos)){
@@ -468,11 +489,75 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             }
         }
     }
+    private long nextManagedSoundSeed(){
+        long seed=buttonSoundSeeds.getAsLong();
+        if(seed!=RegionCounters.mix(++managedSoundCount*RegionCounters.GOLDEN))throw new IllegalStateException("managed stock sound seed order differs");
+        return seed;
+    }
+    private void managedStockSound(BlockPos pos,String id,float volume,float pitch,int except){
+        if(pos.equals(expectedButton)&&id.equals("minecraft:block.stone_button.click_off")){managedButtonSound(pos,id,volume,pitch,except);return;}
+        var swing=receiverSwings.get(pos);
+        if(swing==null||swing.sounded||receiverRandom==null||volume!=1f||except!=-1)throw new IllegalStateException("unexpected private powered receiver sound");
+        int kind=live.blocks().blockKind(swing.before);
+        String material=swing.trapdoor?LiveBlockUpdates.trapdoorMaterial(REG.blockType(kind)):switch(REG.blockType(kind)){
+            case 695->"cherry_wood_";case 700->"bamboo_wood_";case 993,994->"nether_wood_";default->"";};
+        String key="minecraft:block."+material+(swing.trapdoor?"_trapdoor.":"fence_gate.")+(swing.open?"open":"close");
+        float wanted=receiverRandom.nextFloat()*.1f+.9f;
+        if(!key.equals(id)||Float.floatToRawIntBits(wanted)!=Float.floatToRawIntBits(pitch))throw new IllegalStateException("private receiver native sound/pitch differs");
+        swing.sounded=true;
+        long seed=nextManagedSoundSeed();receiverSounds.add(new ReceiverSound(pos,key,pitch,seed));
+        receiverEffects.stockBlockSound(lease.generator().dimension(),pos,key,volume,pitch,seed,except);
+    }
+    private LiveSavedVibrations.Candidate managedTrapdoorCandidate(BlockPos pos,int before,boolean opened){
+        if(!(active instanceof BlockPlan plan)||receiverRandom==null||!Objects.equals(plan.circuit.components.get(pos),live.blocks().blockKind(before))||
+                !trapdoor(live.blocks().blockKind(before))||Boolean.toString(opened).equals(live.blocks().prop(before,"open"))||
+                live.world().state(pos).orElse(-1)!=before||receiverSwings.putIfAbsent(pos,new ReceiverSwing(pos,before,opened,true))!=null)
+            throw new IllegalStateException("private trapdoor candidate not from its actual old state");
+        return null; // existing native old-state source-less dispatcher follows in bound owner
+    }
+    private void receiverPublished(BlockPos pos,int before,int after,int kind){
+        String open=live.blocks().prop(after,"open"),powered=live.blocks().prop(after,"powered");
+        if(!(active instanceof BlockPlan)||receiverRandom==null||!Objects.equals(open,powered)||powered.equals(live.blocks().prop(before,"powered")))
+            throw new IllegalStateException("unexpected private receiver power edge");
+        if(open.equals(live.blocks().prop(before,"open"))){
+            if(receiverSwings.containsKey(pos))throw new IllegalStateException("silent receiver has a swing");
+            return;
+        }
+        boolean opened=Boolean.parseBoolean(open);
+        if(trapdoor(kind)){
+            var pending=receiverSwings.remove(pos);
+            // Native trapdoor sound/candidate precedes this committed write.
+            if(pending==null||!pending.trapdoor||pending.before!=before||pending.open!=opened||!pending.sounded)
+                throw new IllegalStateException("private trapdoor published before its native feedback");
+        }else if(receiverSwings.putIfAbsent(pos,new ReceiverSwing(pos,before,opened,false))!=null)
+            throw new IllegalStateException("private gate released a second unresolved swing");
+    }
+    private void managedGatePost(BlockPos pos,boolean opened){
+        var pending=receiverSwings.remove(pos);int after=live.world().state(pos).orElse(-1);
+        if(pending==null||pending.trapdoor||pending.open!=opened||!pending.sounded||after<0||live.blocks().blockKind(after)!=live.blocks().blockKind(pending.before)||
+                !Boolean.toString(opened).equals(live.blocks().prop(after,"open"))||!Boolean.toString(opened).equals(live.blocks().prop(after,"powered")))
+            throw new IllegalStateException("private gate posted before its native new-state sound");
+        // Existing source-less new-state dispatcher follows.
+    }
+    private void receiverReceipt()throws IOException{
+        var packets=receiverEffects.drain();
+        if(!receiverSwings.isEmpty()||packets.size()!=receiverSounds.size()||
+                receiverRandom!=null&&!receiverRandom.snapshot().equals(levelRandom.snapshot()))throw unsupported();
+        for(int i=0;i<packets.size();i++){
+            var p=packets.get(i);var want=receiverSounds.get(i);var decoded=calcite.wire.PlaySoundPackets.decode(p.body());
+            int id=calcite.wire.ScalarItemStacks.builtin().stockSoundId(want.key());
+            if(!p.dimension().equals(lease.generator().dimension())||p.light()||p.except()!=-1||
+                    !(decoded instanceof calcite.wire.PlaySoundPackets.At at)||!at.holder().equals(new calcite.wire.PlaySoundPackets.Registered(id))||
+                    at.source()!=calcite.wire.PlaySoundPackets.Source.BLOCKS||!at.position().equals(calcite.wire.PlaySoundPackets.Position.fromBlocks(want.pos().x()+.5,want.pos().y()+.5,want.pos().z()+.5))||
+                    at.volume()!=1f||Float.floatToRawIntBits(at.pitch())!=Float.floatToRawIntBits(want.pitch())||at.seed()!=want.seed())throw unsupported();
+        }
+        receiverRandom=null;receiverSounds.clear();
+    }
     private void managedButtonSound(BlockPos pos,String id,float volume,float pitch,int except){
         if(!pos.equals(expectedButton)||buttonSound||buttonPost||!id.equals("minecraft:block.stone_button.click_off")||volume!=1f||pitch!=1f||except!=-1)
             throw new IllegalStateException("unexpected private button sound");
         buttonSound=true;
-        buttonEffects.stockBlockSound(lease.generator().dimension(),pos,id,volume,pitch,buttonSoundSeeds.getAsLong(),except);
+        buttonExpectedSeed=nextManagedSoundSeed();buttonEffects.stockBlockSound(lease.generator().dimension(),pos,id,volume,pitch,buttonExpectedSeed,except);
     }
     private void managedButtonPost(BlockPos pos){
         if(!pos.equals(expectedButton)||!buttonSound||buttonPost||!"false".equals(live.blocks().prop(live.world().state(pos).orElseThrow(),"powered")))
@@ -490,7 +575,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
         if(!p.dimension().equals(lease.generator().dimension())||p.light()||p.except()!=-1||
                 !(decoded instanceof calcite.wire.PlaySoundPackets.At at)||!at.holder().equals(new calcite.wire.PlaySoundPackets.Registered(sound))||
                 at.source()!=calcite.wire.PlaySoundPackets.Source.BLOCKS||!at.position().equals(calcite.wire.PlaySoundPackets.Position.fromBlocks(expectedButton.x()+.5,expectedButton.y()+.5,expectedButton.z()+.5))||
-                at.volume()!=1f||at.pitch()!=1f||at.seed()!=RegionCounters.mix(++buttonSoundCount*RegionCounters.GOLDEN))throw unsupported();
+                at.volume()!=1f||at.pitch()!=1f||at.seed()!=buttonExpectedSeed)throw unsupported();
         expectedButton=null;buttonSound=false;buttonPost=false;
     }
     private void callback(boolean fluid,Owned owned){
@@ -501,9 +586,10 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
             active=plan;if(!expectedFizz.isEmpty())throw new IOException("previous native fluid conversion still outstanding");lease.beginAdoptedCallback(plan.due(),plan.terrain(),owner.gameTime());
             if(plan instanceof BlockPlan block){
                 if(!Objects.equals(block.circuit.components.get(tick.position()),live.blocks().blockKind(state(tick.position()))))throw unsupported();
-                if(expectedButton!=null||buttonSound||buttonPost)throw unsupported();
+                if(expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw unsupported();
+                if(block.circuit.components.values().stream().anyMatch(ManagedScheduledBlocks::receiver))receiverRandom=WorldgenRandom.Legacy.fromState(levelRandom.snapshot());
                 if(button(tick.kind())&&"true".equals(live.blocks().prop(state(tick.position()),"powered")))expectedButton=tick.position();
-                live.block(owned);buttonReceipt();
+                live.block(owned);buttonReceipt();receiverReceipt();
             }else {live.fluid(owned);if(!expectedFizz.isEmpty())throw new IOException("native liquid conversion event missing");}
             lease.completedAdoptedCallback(plan.due(),owner.gameTime());batch.remove(key);
         }catch(IOException failure){throw new UncheckedIOException(failure);}
@@ -512,7 +598,7 @@ final class ManagedScheduledBlocks implements TicketedStockSimulation.Hooks {
     @Override public void block(Owned owned){callback(false,owned);}
     @Override public void fluid(Owned owned){callback(true,owned);}
     void completedTurn()throws IOException{
-        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||expectedButton!=null||buttonSound||buttonPost)throw new IOException("private managed scheduled batch did not fully execute");
+        if(!batch.isEmpty()||active!=null||activeDaylight!=null||activeStation!=null||activeHopperCircuit!=null||activeJukebox!=null||activeCampfire!=null||!campfireRows.isEmpty()||!jukeboxRows.isEmpty()||!daylightRows.isEmpty()||!stationRows.isEmpty()||!hopperRows.isEmpty()||!expectedFizz.isEmpty()||expectedButton!=null||buttonSound||buttonPost||receiverRandom!=null||!receiverSwings.isEmpty()||!receiverSounds.isEmpty())throw new IOException("private managed scheduled batch did not fully execute");
         blockPhase=false;fluidPhase=false;
     }
     @Override public void blockEntities(Set<BlockPos.ChunkPos> columns)throws IOException{

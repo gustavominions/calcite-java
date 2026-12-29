@@ -197,7 +197,7 @@ final class LiveResidentMobs {
         // Native Living movement emission is transient; never restart a clock after an unproved move.
         float moveEmissionDistance,nextEmissionStep=1F;
         boolean movementEmissionLost;
-        boolean nativeShallowWater;float shallowWaterDistance;
+        boolean nativeShallowWater,nativeCorpseWater;float shallowWaterDistance,corpseWaterDistance;
         int air=300;boolean airObserved;
         long drownSequence,drownDamageSequence;
         WorldgenRandom.Legacy breathingRandom;
@@ -1709,6 +1709,24 @@ final class LiveResidentMobs {
         boolean knownReadSpecies=m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")||m.name.equals("minecraft:sheep")
                 ||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:zombie")||m.noAi()&&(chicken||blaze);
         boolean ownReads=knownReadSpecies&&owner!=null&&knownCarryPeer(m)&&plainLifecycle(fields)&&m.fireTicks==0;
+        // Continuous retained dying stock bodies have no FloatGoal or
+        // breathing. The base fluid current still precedes ai_start_as,
+        // and the fall accumulator observes water even with NoAI/no move.
+        // No later re-entry/splash, floor collision, wing, special fluid,
+        // or unproved peer owner can enter this restricted receipt.
+        if(ownReads&&!chicken&&!blaze&&!m.baby()&&!m.ground&&(m.age==0||m.nativeCorpseWater)
+                &&(m.growth==null||m.growth.age()==0&&m.growth.inLove()==0)
+                &&m.impulse==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove
+                &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0){
+            var wet=world.nativeCorpseWaterTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),v,m.noGravity,m.noAi(),
+                    m.corpseWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+            if(wet!=null){
+                m.nativeCorpseWater=true;m.corpseWaterDistance=wet.movedDistance();
+                var next=new LiveItemEntities.Move(wet.move().position(),wet.velocity(),false);
+                finishCorpseTravel(m,from,activate,next,0);return;
+            }
+        }
+        m.nativeCorpseWater=false;
         if(ownReads)world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),false,m.ground,!m.noAi());
         try{
             // Keep the established default grounded neutral-floor death path.

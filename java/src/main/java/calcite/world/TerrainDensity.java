@@ -76,6 +76,10 @@ public final class TerrainDensity {
     }
 
     NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer){return graph.nativeNoiseLayers(aquifer);}
+    String nativeBlockText(NativeTerrainCorners.Layout grid,NativeTerrainFill.Layout fill,boolean fluidFlows,boolean lavaFlows) {
+        return graph.nativeBlockText(grid,fill,fluidFlows,lavaFlows);
+    }
+
 
     NativeTerrainCorners cpuCornerReference(int chunkX,int chunkZ,int low,int height){
         return graph.cpuCornerReference(chunkX,chunkZ,low,height);

@@ -578,6 +578,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         this.becameFull=Objects.requireNonNull(becameFull);
         this.lightPublished=Objects.requireNonNull(lightPublished);
         lighting=new LiveChunkLighting(dimension);
+        if(generate instanceof StockWorldGeneration stock&&stock.ownsUniformFlatLight()&&dimension.hasSky()
+                &&dimension.minY()==stock.level().minY()&&dimension.sections()*16==stock.level().height())
+            lighting.bindUniformFlatRows(stock::uniformFlatLightRows);
     }
 
     void bindGenerationCpuRoom(GenerationCpuRoom room){

@@ -382,6 +382,24 @@ public final class WorldLighting {
         return !forSky ? block.lightValue(pos) : sky == null ? 0 : sky.lightValue(pos);
     }
 
+    /** Immutable native flat light row pair; published stores determine
+     * equivalence before the level lends this one shared reference. */
+    public static final class HorizontalRows {
+        private final byte[] sky,block;
+        private HorizontalRows(byte[] sky,byte[] block){this.sky=sky;this.block=block;}
+        boolean matches(HorizontalRows other){
+            return other!=null&&java.util.Arrays.equals(sky,other.sky)&&java.util.Arrays.equals(block,other.block);
+        }
+        int value(boolean forSky,int y){return (forSky?sky:block)[y];}
+    }
+
+    HorizontalRows horizontalRows(ChunkPos column){
+        var blockRows=new byte[sections<<4];var skyRows=new byte[sections<<4];
+        if(!block.visibleHorizontalRows(column,minSection,sections,blockRows)
+                ||sky!=null&&!sky.visibleHorizontalRows(column,minSection,sections,skyRows))return null;
+        return new HorizontalRows(skyRows,blockRows);
+    }
+
     public Optional<NibbleLayer> dataForPacket(boolean forSky, Section section) {
         return !forSky ? block.dataForPacket(section) : sky == null ? Optional.empty() : sky.dataForPacket(section);
     }

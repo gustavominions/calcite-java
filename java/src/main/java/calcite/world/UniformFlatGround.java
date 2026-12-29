@@ -76,6 +76,11 @@ final class UniformFlatGround {
         }
     }
 
+    WorldLighting.HorizontalRows lightRows(){
+        var current=light;
+        return current==null?FreshStockLighting.flatReferenceRows(this):current.rows;
+    }
+
     StockWorldGeneration.Cohort begin(ChunkPos center) {
         return new StockWorldGeneration.Cohort() {
             private final List<ChunkPos> positions=FeatureDependencyPlan.window(center,1);

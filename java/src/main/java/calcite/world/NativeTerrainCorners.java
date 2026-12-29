@@ -25,12 +25,14 @@ final class NativeTerrainCorners {
     private NativeTerrainCorners(Object owner,Layout layout,int[] words,int[] gridForSlot){
         this.owner=owner;this.layout=layout;this.words=words;this.gridForSlot=gridForSlot;
     }
+    /** The selected compiler's local grid order; Java global node ids
+     * can differ where another preset compiled shared caves earlier. */
     static NativeTerrainCorners capture(Object owner,List<Binding> input,int slots,int cx,int cz,int low,int height,Source source){
         // Native whole chunk, same cell size, bounded signed coordinates.
         if(input.isEmpty()||height<=0||height>4096||Math.abs((long)cx)>1875000||Math.abs((long)cz)>1875000
                 ||low< -4096||(long)low+height>4096)
             throw new IllegalArgumentException("unsupported stock corner extent");
-        var grids=input.stream().sorted(Comparator.comparingInt(Binding::node)).toList();
+        var grids=List.copyOf(input);
         int xz=grids.getFirst().xz,ys=grids.getFirst().ys;
         if(xz<=1||16%xz!=0||ys<=0)throw new IllegalArgumentException("unsupported stock interpolation cell");
         int top=Math.addExact(low,height-1);
@@ -41,12 +43,12 @@ final class NativeTerrainCorners {
         if((long)across*across*up*grids.size()>StockCornerGrid.LIMIT)
             throw new IllegalArgumentException("stock corner word budget exceeded");
         var words=new int[layout.words()];
-        var gridForSlot=new int[slots];Arrays.fill(gridForSlot,-1);int previous=-1;
+        var gridForSlot=new int[slots];Arrays.fill(gridForSlot,-1);var seenNodes=new HashSet<Integer>();
         for(int i=0;i<grids.size();i++){
             var g=grids.get(i);
-            if(g.xz!=xz||g.ys!=ys||g.node<=previous||g.slot<0||g.slot>=slots||gridForSlot[g.slot]>=0)
+            if(g.xz!=xz||g.ys!=ys||g.node<0||!seenNodes.add(g.node)||g.slot<0||g.slot>=slots||gridForSlot[g.slot]>=0)
                 throw new IllegalArgumentException("inconsistent stock interpolation bindings");
-            previous=g.node;gridForSlot[g.slot]=i;
+            gridForSlot[g.slot]=i;
             for(int z=0;z<across;z++)for(int x=0;x<across;x++)for(int y=0;y<up;y++){
                 float value=source.at(g.source,cx*16+x*xz,floorY+y*ys,cz*16+z*xz);
                 if(!Float.isFinite(value))throw new IllegalArgumentException("non-finite stock corner reference");

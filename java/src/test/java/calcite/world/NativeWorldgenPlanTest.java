@@ -32,7 +32,8 @@ public final class NativeWorldgenPlanTest {
         check(sha(nativeBytes).equals("fa624b259a2ebdde1ff06eb4bb1f69e195a8cbaf79258a09a6edfe4de57e1134"),"native translated-plan fixture hash");
         var names=List.of("overworld","large_biomes","amplified","nether","end","caves","floating_islands");
         var b=little(nativeBytes);int total=0,layers=0,tables=0,passes=0,bytes=0;
-        var axisBytes=new ByteArrayOutputStream();
+        var axisBytes=new ByteArrayOutputStream();var cornerBytes=new ByteArrayOutputStream();
+        var blockText=new ByteArrayOutputStream();
         for(String name:names){
             check(new String(bytes(b),StandardCharsets.UTF_8).equals(name),"native setting order");
             int low=b.getInt(),height=b.getInt(),xz=b.getInt(),ys=b.getInt(),across=b.getInt(),up=b.getInt();
@@ -43,7 +44,8 @@ public final class NativeWorldgenPlanTest {
             var plan=NativeWorldgenPlan.read(raw);
             check(Arrays.equals(raw,plan.write()),"native byte-for-byte Plan.write roundtrip "+name);
             var owner=new NoiseTerrain(name,3070);
-            var cut=owner.cpuFillReference(-3,5,new NoiseTerrain.Level(low,height));
+            var level=new NoiseTerrain.Level(low,height);
+            var cut=owner.cpuFillReference(-3,5,level);
             var grid=cut.corners();var layout=cut.layout();
             // The stock Java and native compact graph node indices need
             // not be identical; their output grid count and dimensions do.
@@ -52,6 +54,13 @@ public final class NativeWorldgenPlanTest {
             check(Arrays.equals(offsets,new int[]{layout.states(),layout.marks(),layout.markWords(),layout.heights(),layout.cells(),layout.cellCount()}),"stock fill offsets "+name);
             check(layout.end()==layout.cells()+1+2*layout.cellCount(),"native reserved stride word "+name);
             var stock=plan.stockLayout(grid,layout);
+            int[] words=cut.nativeWords();
+            for(int i=0;i<layout.states();i++){
+                int word=words[i];cornerBytes.write(word);cornerBytes.write(word>>>8);cornerBytes.write(word>>>16);cornerBytes.write(word>>>24);
+            }
+            String lowered=owner.nativeBlockText(cut,-3,5,level);
+            check(plan.stockBlockTextMatches(lowered),"actual native edge/blocks/across text "+name);
+            blockText.writeBytes(lowered.getBytes(StandardCharsets.UTF_8));
             var noise=plan.bindStockNoise(owner);
             check(noise.layers()==stock.permutationLayers()&&noise.tableCount()==stock.tableLayers(),"actual stock noise/layer binding "+name);
             var edge=new NativeTerrainCorners.Layout(-1874999,1874998,grid.low(),grid.height(),grid.xz(),grid.ys(),
@@ -67,6 +76,9 @@ public final class NativeWorldgenPlanTest {
                 rejects(raw,grid,layout);
                 refuses(()->plan.bindStockNoise(new NoiseTerrain("overworld",3071)));
                 refuses(()->plan.bindStockNoise(new NoiseTerrain("end",3070)));
+                refuses(()->owner.nativeBlockText(cut,-2,5,level));
+                refuses(()->new NoiseTerrain(name,3070).nativeBlockText(cut,-3,5,level));
+                check(!plan.stockBlockTextMatches(lowered+" "),"changed block text");
             }
             if(layout.cellCount()==0)check(cut.nativeWords()[layout.cells()]==0,"unused CPU carrier word");
             layers+=stock.permutationLayers();tables+=stock.tableLayers();passes+=stock.passes();total+=stock.resultBytes();bytes+=raw.length;
@@ -76,7 +88,12 @@ public final class NativeWorldgenPlanTest {
         check(!b.hasRemaining(),"extra fixture records");
         byte[] axes=axisBytes.toByteArray();
         check(axes.length==619808&&sha(axes).equals("9538f6e067b655eceac9b0840d17b79d9bade3916c48f43b1a891069295b0f10"),"native CPU axes transcript");
-        if(args.length==2)check(Arrays.equals(axes,Files.readAllBytes(Path.of(args[1]))),"native CPU axes bytes");
+        if(args.length>=2)check(Arrays.equals(axes,Files.readAllBytes(Path.of(args[1]))),"native CPU axes bytes");
+        byte[] corners=cornerBytes.toByteArray(),text=blockText.toByteArray();
+        check(corners.length==81228&&sha(corners).equals("605aca2a985c6ae7f72ce99b9356a7fb522a585587c98915ecde203311bd83ca"),"native Program corner order/words");
+        if(args.length==3)check(Arrays.equals(corners,Files.readAllBytes(Path.of(args[2]))),"native Program corner bytes");
+        check(text.length==16241&&sha(text).equals("baf06ee878c168c82fedcd45cf8662910ed0fb95a229a665ad17c5019391013b"),"native block source suffix sha");
+        System.out.printf("native Program corners: %d exact raw f32; generated edge/blocks/across: %d exact native source bytes%n",corners.length/4,text.length);
         System.out.printf("native stock axes: %d exact i32/f32 words; real layer/scale binding of all seven presets%n",axes.length/4);
         System.out.printf("native stock plans: %d exact serialized bytes, %d layers, %d table bindings, %d passes, %d CPU result bytes, seven presets%n",
                 bytes,layers,tables,passes,total);

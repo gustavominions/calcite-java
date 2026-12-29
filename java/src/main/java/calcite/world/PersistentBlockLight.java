@@ -85,6 +85,7 @@ public final class PersistentBlockLight {
 
     public boolean hasLightWork() { return engine.hasLightWork() || store.hasPendingPublication(); }
     public int lightValue(BlockPos position) { return store.visibleLevel(position); }
+    boolean visibleHorizontalRows(ChunkPos at,int first,int sections,byte[] rows){return store.visibleHorizontalRows(at,first,sections,rows);}
     public Optional<NibbleLayer> dataForPacket(Section section) { return store.dataForPacket(section); }
     public Optional<NibbleLayer> visibleLayer(Section section) { return store.visibleLayer(section); }
     public Set<Section> visibleSections() { return store.visibleSections(); }
