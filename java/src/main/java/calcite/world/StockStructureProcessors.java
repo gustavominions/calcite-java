@@ -114,11 +114,15 @@ final class StockStructureProcessors {
     }
 
     private boolean matches(Object holder,int state) {
-        String block=FeatureFacts.block(state);
         if(holder instanceof List<?> list) {
             for(Object value:list)if(matches(value,state))return true;
             return false;
         }
+        if(holder instanceof String id){
+            if(id.startsWith("#"))return facts.inRequiredBlockTag(state,id.substring(1));
+            return FeatureFacts.block(state).equals(ClimateRouter.qualified(id));
+        }
+        String block=FeatureFacts.block(state);
         for(String name:facts.resolve("block",holder))if(name.equals(block))return true;
         return false;
     }

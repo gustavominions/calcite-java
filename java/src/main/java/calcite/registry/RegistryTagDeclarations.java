@@ -7,6 +7,8 @@ import calcite.pack.PackResourceStacks.Id;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.IntFunction;
@@ -24,6 +26,41 @@ public final class RegistryTagDeclarations {
     public record Decoded(State state, Optional<RegistryTags.Declaration> declaration) {}
     public record Collected(RegistryTags tags, List<String> errors) {
         public Collected { errors = List.copyOf(errors); }
+    }
+
+    /** Native TagFiles preparation: captured decoded layers and diagnostics,
+     * independent of the registry whose IDs will eventually bind them.
+     * Both projections are immutable and built lazily at most once. */
+    public static final class Prepared {
+        private final List<RegistryTags.Fragment> fragments;
+        private final List<String> errors;
+        private volatile Collected collected;
+        private volatile Set<Id> declared;
+
+        private Prepared(List<RegistryTags.Fragment> fragments,List<String> errors){
+            this.fragments=List.copyOf(fragments);this.errors=List.copyOf(errors);
+        }
+        public List<RegistryTags.Fragment> fragments(){return fragments;}
+        public Collected collected(){
+            var result=collected;
+            if(result!=null)return result;
+            synchronized(this){
+                if(collected==null)collected=new Collected(RegistryTags.merge(fragments),errors);
+                return collected;
+            }
+        }
+        public boolean declares(Id name){
+            var index=declared;
+            if(index==null)synchronized(this){
+                if(declared==null){
+                    var names=new HashSet<Id>();
+                    for(var fragment:fragments)names.add(fragment.name());
+                    declared=Set.copyOf(names);
+                }
+                index=declared;
+            }
+            return index.contains(name);
+        }
     }
 
     /** A malformed JSON value and a valid JSON non-declaration have different loader semantics. */
@@ -74,6 +111,17 @@ public final class RegistryTagDeclarations {
     /** Collects tag definitions low to high. Invalid JSON doesn't declare a tag; other JSON does. */
     public static Collected collect(String group, List<PackResourceStacks.Stack<byte[]>> stacks,
                                     IntFunction<String> packName) {
+        var read=read(group,stacks,packName);
+        return new Collected(RegistryTags.merge(read.fragments()),read.errors());
+    }
+
+    public static Prepared prepare(String group,List<PackResourceStacks.Stack<byte[]>> stacks,IntFunction<String> packName){
+        var read=read(group,stacks,packName);
+        return new Prepared(read.fragments(),read.errors());
+    }
+
+    private record Read(List<RegistryTags.Fragment> fragments,List<String> errors){}
+    private static Read read(String group,List<PackResourceStacks.Stack<byte[]>> stacks,IntFunction<String> packName){
         var errors = new ArrayList<String>();
         var fragments = new ArrayList<RegistryTags.Fragment>();
         for (var stack : stacks) {
@@ -89,7 +137,7 @@ public final class RegistryTagDeclarations {
                 }
             }
         }
-        return new Collected(RegistryTags.merge(fragments), errors);
+        return new Read(fragments,errors);
     }
 
     private static String text(Id id) { return id.namespace() + ":" + id.path(); }

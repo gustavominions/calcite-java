@@ -1,6 +1,5 @@
 package calcite.world;
 
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -47,8 +46,8 @@ final class TerrainAquifer {
     private final Map<Long,Integer> pointSurfaces=new HashMap<>();
     private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
     private final int[] bulkSurfaces;
-    private final Cell[] nearby=new Cell[12], top=new Cell[4];
-    private final int[] keys=new int[4], horizontalSquared=new int[12];
+    private final Cell[] nearby=new Cell[12];
+    private final int[] nearY=new int[12],distanceKeys=new int[12],horizontalSquared=new int[12];
     private int cachedX,cachedZ;
     private boolean horizontalValid;
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
@@ -168,48 +167,67 @@ final class TerrainAquifer {
             }
             cachedX=x;cachedZ=z;horizontalValid=true;
         }
-        Arrays.fill(keys,Integer.MAX_VALUE);
-        for (int i=0;i<nearby.length;i++) {
-            Cell cell=nearby[i];
-            int dy=cell.y-y;
-            int key=((horizontalSquared[i]+dy*dy)<<4)|(15-i);
-            for(int slot=0;slot<4;slot++) {
-                if (key>=keys[slot]) continue;
-                for(int j=3;j>slot;j--) { keys[j]=keys[j-1]; top[j]=top[j-1]; }
-                keys[slot]=key; top[slot]=cell;
-                break;
-            }
-        }
-        int d1=keys[0]>>4, d2=keys[1]>>4;
-        Status a=learn(top[0]);
+        // Native terrain_fast.aquifer_nearest12 finds the two closest
+        // first, retaining the packed keys for the optional later queries.
+        // A larger source index wins an equal-distance tie (15-i).
+        long pair=nearestKeys(nearY,horizontalSquared,y,distanceKeys);
+        int k1=(int)pair,k2=(int)(pair>>32);
+        int d1=k1>>4,d2=k2>>4;
+        Status a=learn(nearby[15-(k1&15)]);
         int result=a.at(y,air);
         int diff12=d2-d1;
         if (diff12>=45) return result;
         if (diff12>=25) {
-            if(result!=air) marked=!a.equals(learn(top[1]));
+            if(result!=air) marked=!a.equals(learn(nearby[15-(k2&15)]));
             return result;
         }
         if (result==water && global(y-1).at(y-1,air)==lava) {
             marked=true;
             return result;
         }
-        Status b=learn(top[1]);
+        Status b=learn(nearby[15-(k2&15)]);
         double similarity=similarity(diff12);
         barrier=Double.NaN;
         if (!a.equals(b)&&density+similarity*pressure(x,y,z,a,b)>0.0) return solid;
 
-        int d3=keys[2]>>4, diff13=d3-d1, diff23=d3-d2;
+        int k3=nextKey(distanceKeys,k2);
+        int d3=k3>>4,diff13=d3-d1,diff23=d3-d2;
         if (diff13<45 || diff23<45) {
-            Status c=learn(top[2]);
+            Status c=learn(nearby[15-(k3&15)]);
             if (diff13<25&&!a.equals(c)&&density+similarity*similarity(diff13)*pressure(x,y,z,a,c)>0.0) return solid;
             if (diff23<25&&!b.equals(c)&&density+similarity*similarity(diff23)*pressure(x,y,z,b,c)>0.0) return solid;
             if (result!=air) marked=!a.equals(b)||(diff23<45&&!b.equals(c))||(diff13<45&&!a.equals(c));
         } else if (result!=air) {
             marked=!a.equals(b);
         }
-        if (result!=air && !marked && diff13<45 && (keys[3]>>4)-d1<45)
-            marked=!a.equals(learn(top[3]));
+        if(result!=air&&!marked&&diff13<45){
+            int k4=nextKey(distanceKeys,k3);
+            if((k4>>4)-d1<45)marked=!a.equals(learn(nearby[15-(k4&15)]));
+        }
         return result;
+    }
+
+    /** Scalar JVM counterpart of the native packed 12-lane minimum
+     * reduction. The scratch belongs to this aquifer (not a global cache). */
+    static long nearestKeys(int[] nearY,int[] xzSquared,int y,int[] keys){
+        int first=Integer.MAX_VALUE,second=Integer.MAX_VALUE;
+        for(int i=0;i<12;i++){
+            int dy=nearY[i]-y,key=((xzSquared[i]+dy*dy)<<4)|(15-i);
+            keys[i]=key;
+            second=Math.min(second,Math.max(first,key));
+            first=Math.min(first,key);
+        }
+        return (first&0xffffffffL)|((long)second<<32);
+    }
+
+    /** Native aquifer_next12: minimum key strictly greater than previous. */
+    static int nextKey(int[] keys,int previous){
+        int next=Integer.MAX_VALUE;
+        for(int i=0;i<12;i++){
+            int key=keys[i];
+            if(key>previous&&key<next)next=key;
+        }
+        return next;
     }
 
     private double pressure(int x,int y,int z,Status a,Status b) {
@@ -236,7 +254,8 @@ final class TerrainAquifer {
     private void ensureNearby(int gx,int gy,int gz) {
         int i=0;
         for(int dx=0;dx<2;dx++) for(int dy=-1;dy<2;dy++) for(int dz=0;dz<2;dz++) {
-            nearby[i++]=cell(gx+dx,gy+dy,gz+dz);
+            Cell c=cell(gx+dx,gy+dy,gz+dz);
+            nearby[i]=c;nearY[i++]=c.y;
         }
         gridX=gx; gridY=gy; gridZ=gz;horizontalValid=false;
     }

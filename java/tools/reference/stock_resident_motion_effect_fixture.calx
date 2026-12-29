@@ -1,0 +1,104 @@
+// Build in the pinned 0a957126 checkout as src/test/stock_resident_motion_effect_fixture.calx;
+// run from the upstream root with its stock registries. Stdout is the committed TSV.
+// These are direct Living.ai_rest/check_fall_dy calls, not a Java-generated oracle.
+module test.stock_resident_motion_effect_fixture
+
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.body.{BodyFacts,EntitySound}
+import world.collision.{CollisionBlocks}
+import world.living.{LivingFacts}
+import world.effects.{ActiveEffect,SLOW_FALLING,LEVITATION}
+import world.mob.{Mob,COW,PIG,SHEEP,MOOSHROOM}
+import world.variants.{MobFacts}
+fn key(name: String) -> Identifier { return Identifier {namespace:"minecraft",path:name.copy()} }
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(key(String(name)),false)
+    for e in builtin_entries(index) {r.add(key(e),none)}
+    return r
+}
+fn block(f: Facts,name: str) -> u32 {return f.default_state(f.block_named(String(name))!)}
+struct Floor {stone:u32,reads:ChunkReads}
+
+impl CollisionBlocks for Floor {
+    fn collision_state(self,x:i32,y:i32,z:i32) -> u32? {
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if x < -32 or x >= 48 or z < -32 or z >= 48 {return none}
+        if y==48{return some(self.stone)}
+        return some(0)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool { _=(x,y,z);return true }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true,false);return true}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool {_=(cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool {_=y;_=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+
+}
+fn bits(v:f64)->u64 {return v.to_bits()}
+pub fn main() {
+    let f = match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)) {
+        ok(v)=>v, err(e)=>panic(e)
+    }
+    let m=MovementStates.new(f)
+    let t=BodyFacts.new(f)
+    let lf=LivingFacts.new(f)
+    let names=builtin_entries(7)
+    let mf=MobFacts.vanilla(4,[1],[2])
+    for (kind_name,species) in [("cow",COW),("pig",PIG),("sheep",SHEEP),("mooshroom",MOOSHROOM)] {
+        var kind=0u32
+        for i in 0..names.len() {if names[i]==kind_name {kind=u32.wrap(i);break}}
+        let stone=block(f,"minecraft:stone")
+
+        for route in 0..5 {for vy in [-0.22,0.3] {for mode in 0..4 {
+            let no_ai=mode>=2
+            let no_gravity=mode%2==1
+            let w=Floor{stone:stone,reads:ChunkReads.new()}
+            var mob=Mob.made(lf,mf,species,kind,1,2811729812990449635i64,8.5,72.0,8.5)
+            mob.living.set_health(lf,4.0f32)
+            mob.living.body.vy=vy;mob.living.body.fall=4.25;mob.living.body.no_gravity=no_gravity
+            var sounds=List<EntitySound>()
+            // Same native ActiveEffect/update and per-tick effect_act/end
+            // as Mob.tick_effects. These types have no periodic action.
+            if route==0 or route==3{
+                _=mob.living.add_effect(lf,ActiveEffect.new(SLOW_FALLING,4,0),mut sounds)
+            }else if route==4{
+                _=mob.living.add_effect(lf,ActiveEffect.new(SLOW_FALLING,-1,0),mut sounds)
+            }
+            if route==1 or route==3{
+                _=mob.living.add_effect(lf,ActiveEffect.new(LEVITATION,5,1),mut sounds)
+            }else if route==2{
+                _=mob.living.add_effect(lf,ActiveEffect.new(LEVITATION,7,0),mut sounds)
+                _=mob.living.add_effect(lf,ActiveEffect.new(LEVITATION,3,2),mut sounds)
+            }
+            for tick in 1..=8{
+                w.reads.clear();w.reads.taken()
+                let old=mob.living.body.y
+                _=mob.living.body.update_fluids_pushed(f,t,w,false,true,true,mut sounds)
+                var i=0usize
+                while i<mob.living.effects.len(){
+                    let (kept,_,amount)=mob.living.effect_act(lf,i,false)
+                    if amount!=0.0f32{panic("unexpected periodic effect")}
+                    if mob.living.effect_end(lf,i,kept){i+=1}
+                }
+                _=mob.living.ai_start_as(false,true)
+                mob.living.ai_rest(lf,f,m,t,w,false,not no_ai,mut sounds)
+                let dy=mob.living.body.y-old
+                mob.living.check_fall_dy(lf,f,m,t,w,dy,mut sounds)
+                if not mob.living.take_game_events().is_empty() or not sounds.is_empty(){panic("unexpected movement event")}
+                mob.living.body.first_tick=false
+                print("{kind_name} {route} {bits(vy)} {mode} {tick} {bits(mob.living.body.x)} {bits(mob.living.body.y)} {bits(mob.living.body.z)} {bits(mob.living.body.vx)} {bits(mob.living.body.vy)} {bits(mob.living.body.vz)} {bits(mob.living.body.fall)}")
+                for e in mob.living.effects{
+                    print(" {e.id}:{e.duration()}:{e.amplifier()}")
+                    for h in e.hidden{print(":{h.duration}:{h.amplifier}")}
+                }
+                println("")
+            }
+        }}}
+    }
+}

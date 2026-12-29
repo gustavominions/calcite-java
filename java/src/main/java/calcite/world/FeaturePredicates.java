@@ -50,9 +50,7 @@ final class FeaturePredicates {
                 var selected=declared==null?null:declared.declaredBlockMatcher(holder,tagOnly);
                 if(selected!=null)yield stateTest(offset,selected);
                 Object key=tagOnly?"#"+SurfaceAssets.text(holder):holder;
-                var states=Set.copyOf(facts.resolve("block",key));
-                for(var block:states) SurfaceAssets.state(block);
-                yield stateTest(offset,s->states.contains(FeatureFacts.block(s)));
+                yield stateTest(offset,facts.blockMatcher(key));
             }
             case "minecraft:matching_biomes" -> {
                 var biomes=Set.copyOf(facts.resolve("worldgen/biome",m.get("biomes")));
@@ -493,7 +491,7 @@ final class FeaturePredicates {
     }
 
     boolean member(int state,String tag) {
-        return facts.hasTag("block",tag)&&facts.resolve("block","#"+tag).contains(FeatureFacts.block(state));
+        return facts.inBlockTag(state,tag);
     }
 
     static Offset vec(Object raw) {

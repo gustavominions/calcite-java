@@ -232,8 +232,7 @@ public final class ServerRegistryEntries {
         for (var ref : deferred) {
             String registry = "minecraft:" + ref.registry();
             if (ref.tag()) {
-                boolean declared = packs.tagFragments(ref.registry()).stream()
-                        .anyMatch(f -> f.name().namespace().equals(namespace(ref.id())) && f.name().path().equals(path(ref.id())));
+                boolean declared=packs.hasTagDeclaration(ref.registry(),key(ref.id()));
                 if (!declared && !stock.containsTag(registry, ref.id()) && stock.entryNames(registry) != null)
                     throw new IOException("missing registry tag " + registry + " / " + ref.id());
             } else {

@@ -1,0 +1,54 @@
+/// Native single-capture TagFiles: selected-only, stock+selected, and changed capture.
+module selected_tag_prepare_fixture
+import pack.resources.{Pack,Resources}
+import pack.meta.{read_filter}
+import registry.tags.{read_tag_files,tag_entries,build_tags}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+
+fn folder(root:String,name:String)->Pack{
+    var logs=List<Entry>()
+    let id="file/{name}"
+    let filter=read_filter(id,some(read("{root}/{name}/pack.mcmeta")!),mut logs)
+    return Pack.folder(id,["{root}/{name}"],filter,logs)
+}
+fn encoded(names:List<String>)->String{
+    let text=names.join(",")
+    return if text.is_empty(){String("-")}else{hex(text.to_bytes())}
+}
+pub fn main(){
+    let base=args()[0].copy()
+    for mode in ["selected","stock","refresh"]{
+        let root=if mode=="refresh"{"{base}/refresh"}else{"{base}/initial"}
+        var logs=List<Entry>()
+        var packs:List<Pack>=[]
+        if mode=="stock"{packs.push(Pack.folder("vanilla",["{root}/stock"],none,[]))}
+        packs.push(Pack.folder("vanilla",["{root}/vanilla"],none,[]))
+        packs.push(folder(root,"a"));packs.push(folder(root,"z"))
+        let resources=Resources.new([],packs,mut logs)
+        let files=read_tag_files(resources,String("tags/timeline"),mut logs)!
+        for e in logs{println("read_error\t{mode}\t{hex(e.message.to_bytes())}")}
+        logs.clear()
+        for name in ["absent","empty","from_stock","hidden","leaf","optional","parent","recovered","shape"]{
+            let id=Identifier.parse("fixture:{name}")!
+            if let entries=tag_entries(files,id){
+                let values=entries.map(|e|e.to_string())
+                println("declaration\t{mode}\tfixture:{name}\tpresent\t{encoded(values)}")
+            }else{println("declaration\t{mode}\tfixture:{name}\tabsent\t-")}
+        }
+        var registry=Registry.new(Identifier.parse(String("minecraft:timeline"))!,true)
+        for name in ["fixture:a","fixture:b","fixture:c"]{registry.add(Identifier.parse(name)!,none)}
+        let unbound=build_tags(files,mut registry,mut logs)
+        for t in registry.tags{
+            var names=List<String>()
+            for n in t.values{names.push(registry.entries[usize.wrap(n)].to_string())}
+            println("bound\t{mode}\t{t.name.to_string()}\t{encoded(names)}")
+        }
+        for e in logs{println("bind_error\t{mode}\t{hex(e.message.to_bytes())}")}
+        println("unbound\t{mode}\t{encoded(unbound.map(|e|e.to_string()))}")
+    }
+}

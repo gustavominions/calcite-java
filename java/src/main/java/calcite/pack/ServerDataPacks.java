@@ -49,6 +49,16 @@ public final class ServerDataPacks {
     private final List<String> disabled;
     private final List<PackOrder.Line> logs;
     private final List<Pack<byte[]>> layers;
+    // A captured world pack set is immutable. Never retain a mutable
+    // caller-supplied stock layer's decoded state in this cache.
+    private static final int PREPARED_TAG_GROUP_LIMIT=128,PREPARED_TAG_RESOURCE_LIMIT=16_384;
+    private static final long PREPARED_TAG_BYTES_LIMIT=4L<<20;
+    private final Object preparedTagBudget=new Object();
+    private int preparedTagGroups,preparedTagResources;
+    private long preparedTagBytes;
+    private static final RegistryTagDeclarations.Prepared EMPTY_TAG_GROUP=RegistryTagDeclarations.prepare("tags/empty",List.of(),i->"");
+    private final java.util.concurrent.ConcurrentHashMap<String,RegistryTagDeclarations.Prepared> preparedTags=
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Id, byte[]> overrides;
     // One contiguous path-sorted key list over captured winners. Direct
     // resource lookup keeps the existing constant-time immutable map.
@@ -354,6 +364,7 @@ public final class ServerDataPacks {
 
     /** Lists tag declarations in pack order, including any caller-supplied stock layers. */
     public RegistryTagDeclarations.Collected tags(String group, List<Pack<byte[]>> stock) {
+        if(stock.isEmpty())return selectedTagGroup(group).collected();
         var packs = new ArrayList<>(stock);
         packs.addAll(layers);
         String folder = "tags/" + group;
@@ -362,21 +373,47 @@ public final class ServerDataPacks {
                 i -> i < stock.size() ? "vanilla" : enabled.get(i - stock.size()));
     }
 
-    /** Decoded tag layers in their original pack order. */
+    /** Decoded selected tag layers in their original pack order. */
     public List<RegistryTags.Fragment> tagFragments(String group) {
-        var fragments = new ArrayList<RegistryTags.Fragment>();
-        for (var stack : PackResourceStacks.stacks(layers, "tags/" + group, ".json")) {
-            String prefix = "tags/" + group + "/";
-            var name = new Id(stack.id().namespace(),
-                    stack.id().path().substring(prefix.length(), stack.id().path().length() - 5));
-            for (var resource : stack.resources()) {
-                var decoded = RegistryTagDeclarations.decode(resource.reference());
-                if (decoded.state() == RegistryTagDeclarations.State.INVALID_JSON) continue;
-                var declaration = decoded.declaration().orElseGet(() -> new RegistryTags.Declaration(List.of(), false));
-                fragments.add(new RegistryTags.Fragment(name, declaration, enabled.get(resource.pack())));
-            }
+        return selectedTagGroup(group).fragments();
+    }
+
+    /** The same declarations used for final binding; malformed JSON and
+     * valid-but-malformed declarations retain their native distinction. */
+    boolean hasTagDeclaration(String group,Id name){
+        return selectedTagGroup(group).declares(name);
+    }
+
+    private RegistryTagDeclarations.Prepared selectedTagGroup(String group){
+        var cached=preparedTags.get(group);
+        if(cached!=null)return cached;
+        String folder="tags/"+group;
+        var stacks=PackResourceStacks.stacks(layers,folder,".json");
+        if(stacks.isEmpty())return EMPTY_TAG_GROUP;
+        // The prepared graph is an optimization, not a second admission
+        // limit. Bound retained groups, source references and raw bytes;
+        // a larger capture still performs the exact uncached read.
+        long bytes=0;int resources=0;
+        for(var stack:stacks)for(var resource:stack.resources()){
+            bytes+=resource.reference().length;resources++;
         }
-        return List.copyOf(fragments);
+        final long reserveBytes=bytes;final int reserveResources=resources;
+        var made=preparedTags.computeIfAbsent(group,g->{
+            synchronized(preparedTagBudget){
+                if(preparedTagGroups>=PREPARED_TAG_GROUP_LIMIT
+                        ||reserveBytes>PREPARED_TAG_BYTES_LIMIT-preparedTagBytes
+                        ||reserveResources>PREPARED_TAG_RESOURCE_LIMIT-preparedTagResources)return null;
+                preparedTagGroups++;preparedTagBytes+=reserveBytes;preparedTagResources+=reserveResources;
+            }
+            try{return RegistryTagDeclarations.prepare(folder,stacks,enabled::get);}
+            catch(RuntimeException|Error failure){
+                synchronized(preparedTagBudget){
+                    preparedTagGroups--;preparedTagBytes-=reserveBytes;preparedTagResources-=reserveResources;
+                }
+                throw failure;
+            }
+        });
+        return made!=null?made:RegistryTagDeclarations.prepare(folder,stacks,enabled::get);
     }
 
     private static List<Entry<byte[]>> entries(Map<String, byte[]> files, String prefix) {

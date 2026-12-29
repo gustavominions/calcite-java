@@ -24,10 +24,25 @@ final class FeatureFacts {
     private static final String PAYLOAD_SHA="53a645d5c8147f9e74b8c0c705148348831f7354616b36d190211a4f69a83da5";
     private static final int LIMIT=1024*1024,STATE_COUNT=37840;
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
+    // Native Facts.blocks_of: one immutable stock state-to-block index.
+    private static final short[] BLOCK_TYPES=blockTypes();
+
+    private static short[] blockTypes(){
+        var types=new short[STATE_COUNT];
+        for(int type=0;type<REGISTRY.blockTypeCount();type++){
+            int from=REGISTRY.definitionAt(type).first();
+            int to=type+1==REGISTRY.blockTypeCount()?STATE_COUNT:REGISTRY.definitionAt(type+1).first();
+            java.util.Arrays.fill(types,from,to,(short)type);
+        }
+        return types;
+    }
     private final int[] flags=new int[STATE_COUNT];
     private final byte[] fluid=new byte[STATE_COUNT],entity=new byte[STATE_COUNT];
     private final short[] poi=new short[STATE_COUNT];
     private final Map<?,?> tags;
+    // Immutable per authenticated catalog, as native Facts.tags. The bits
+    // never escape; all nested holder resolution is done before placement.
+    private final Map<String,java.util.BitSet> blockTagMasks;
     private final byte[] treeDistances=new byte[STATE_COUNT];
     private final int[] distanceStride;
     private final java.util.BitSet flammable=new java.util.BitSet();
@@ -39,6 +54,12 @@ final class FeatureFacts {
             flags[i]=input.readInt(); fluid[i]=input.readByte(); entity[i]=input.readByte(); poi[i]=input.readShort();
         }
         tags=SurfaceAssets.map(JsonReader.parseFrame(new String(input.readAllBytes(),StandardCharsets.US_ASCII)));
+        var compiled=new java.util.HashMap<String,java.util.BitSet>();
+        for(Object raw:stockBlockTagDefinitions().keySet()){
+            String tag=SurfaceAssets.text(raw);
+            compiled.put(tag,blockMask(resolve("block","#"+tag)));
+        }
+        blockTagMasks=Map.copyOf(compiled);
         var keeps=Set.copyOf(resolve("block","#minecraft:prevents_nearby_leaf_decay"));
         var shapes=ClimateRouter.list(tags.get("shape_classes"));
         distanceStride=new int[REGISTRY.blockTypeCount()];
@@ -119,18 +140,42 @@ final class FeatureFacts {
     int fluidAmount(int state) { return fluid[state]&15; }
     boolean fluidSource(int state) { return (fluid[state]&128)!=0; }
     int poi(int state) { return poi[state]; }
-    static String block(int state) { return REGISTRY.blockAt(state).name(); }
-    static int blockId(int state) {
-        var b=REGISTRY.blockAt(state);
-        int lo=0,hi=REGISTRY.blockTypeCount()-1;
-        while(lo<=hi) {
-            int m=(lo+hi)>>>1;
-            var def=REGISTRY.definitionAt(m);
-            if(def.first()<b.first()) lo=m+1;
-            else if(def.first()>b.first()) hi=m-1;
-            else return m;
+    static String block(int state) { return REGISTRY.blockName(blockId(state)); }
+    static int blockId(int state) { return Short.toUnsignedInt(BLOCK_TYPES[state]); }
+
+    private static java.util.BitSet blockMask(List<String> names){
+        var mask=new java.util.BitSet(REGISTRY.blockTypeCount());
+        for(String name:names){
+            int type=REGISTRY.blockTypeId(name);
+            if(type>=0)mask.set(type);
+            else SurfaceAssets.state(name); // preserve holder read rejection
         }
-        throw new IllegalArgumentException("unknown pinned state");
+        return mask;
+    }
+
+    java.util.function.IntPredicate blockMatcher(Object holder){
+        if(holder instanceof String id&&id.startsWith("#")){
+            var mask=requiredBlockTag(id.substring(1));
+            return state->mask.get(blockId(state));
+        }
+        var mask=blockMask(resolve("block",holder));
+        return state->mask.get(blockId(state));
+    }
+
+    boolean inBlockTag(int state,String name){
+        var mask=blockTagMasks.get(ClimateRouter.qualified(name));
+        return mask!=null&&mask.get(blockId(state));
+    }
+
+    private java.util.BitSet requiredBlockTag(String name){
+        String tag=ClimateRouter.qualified(name);
+        var mask=blockTagMasks.get(tag);
+        if(mask==null)throw new IllegalArgumentException("unknown or cyclic feature holder tag: "+tag);
+        return mask;
+    }
+
+    boolean inRequiredBlockTag(int state,String name){
+        return requiredBlockTag(name).get(blockId(state));
     }
 
     static int property(int state,String key,String value) {

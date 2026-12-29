@@ -196,6 +196,8 @@ final class LiveResidentMobs {
         int shortBurnExpected=-1,extinguishCooldown;
         boolean shortBurnTurn,lateRainFireShown;
         final ResidentDamageEffects wards;
+        final ResidentMotionEffects motionEffects;
+        boolean motionEffectsLost;
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
@@ -318,6 +320,7 @@ final class LiveResidentMobs {
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
             fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
             wards=ResidentDamageEffects.read(fields.get("active_effects"));
+            motionEffects=ResidentMotionEffects.read(fields.get("active_effects"));
             if(wards!=null)effects=wards.effectView();
             appearance=Appearance.load(name,fields);
             chickenEgg=appearance==null?null:appearance.egg();
@@ -409,6 +412,7 @@ final class LiveResidentMobs {
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(wards!=null)wards.save(f);
+            if(motionEffects!=null)motionEffects.save(f);
             if(absorption!=null)absorption.save(f);
             if(fireTicks>0||f.containsKey("Fire"))f.put("Fire",new ShortTag((short)fireTicks));
             if(lastLivingAttacker!=null){
@@ -1458,6 +1462,12 @@ final class LiveResidentMobs {
                 var v=m.velocity;
                 double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+                if(m.motionEffects!=null&&!m.motionEffectsLost){
+                    if(tickNativeMotionEffects(m,from,owner,true)){
+                        tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                    }
+                    m.motionEffectsLost=true;
+                }
                 // Native NoAI skips travel, not finish_moves/inside_walk.
                 // Witness the dry stationary, nonlanding ordinary body.
                 var still=new Vec3(0,0,0);
@@ -1522,6 +1532,14 @@ final class LiveResidentMobs {
                 continue;
             }
             if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
+            if(m.motionEffects!=null&&!m.motionEffectsLost){
+                if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
+                        &&m.mate==null&&tickNativeMotionEffects(m,from,owner,false)){
+                    tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.motionEffectsLost=true;
+            }
             var v=m.velocity;
             double vy;
             if(m.blaze!=null){
@@ -1731,6 +1749,53 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+    }
+    /** D515: only a vertical stock adult air move (or stationary NoAI
+     * turn), with the effect countdown committed before its exact travel.
+     * Do not make these effect-bearing bodies generic known peers. */
+    private boolean tickNativeMotionEffects(Mob m,ChunkPos from,LiveItemEntities owner,boolean still)throws IOException{
+        if(owner==null||!world.headlessFrameAudienceFree()||m.ground||m.baby()||m.growth==null||m.growth.age()!=0
+                ||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null||m.fireTicks!=0||m.protection!=null
+                ||!m.equipment.isEmpty()||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.hurtTime!=0
+                ||m.lastLivingAttacker!=null||m.lastPlayer!=null||m.panicTicks!=0||!Double.isFinite(m.fallDistance)||m.fallDistance<0
+                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")))return false;
+        var fields=m.original.children();
+        for(String excluded:List.of("attributes","equipment","ArmorItems","HandItems","Scale","scale","Pose","Passengers","RootVehicle","Vehicle",
+                "sleeping_pos","SleepingX","Leash","leash","NoPhysics","FallFlying"))if(fields.containsKey(excluded))return false;
+        var snapped=new Vec3(snapSmall(m.velocity.x())+0.0,snapSmall(m.velocity.y())+0.0,snapSmall(m.velocity.z())+0.0);
+        if(!still&&(snapped.x()!=0||snapped.z()!=0))return false;
+        var wanted=still?new Vec3(0,0,0):snapped;
+        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,false,!still);
+        try{
+            var moved=world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
+            if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+            var actual=new Vec3(moved.position().x()-m.pos.x(),moved.position().y()-m.pos.y(),moved.position().z()-m.pos.z());
+            if(!world.acceptNativeResidentReads(still?null:moved,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            var next=m.motionEffects.advance();
+            // Native effect_end happens before ai_rest: an effect expiring
+            // now no longer changes this turn, a hidden successor does.
+            double fall=next.resetsFall()?0:m.fallDistance;
+            if(actual.y()<0)fall-=actual.y();
+            var velocity=snapped;
+            if(!still){
+                double my=wanted.y();
+                int levitation=next.amplifier(Kind.LEVITATION);
+                if(levitation>=0)my=my+(.05*(double)(levitation+1)-my)*.2;
+                else{
+                    double gravity=m.noGravity?0:(next.amplifier(Kind.SLOW_FALLING)>=0&&my<=0?.01:.08);
+                    my-=gravity;
+                }
+                velocity=new Vec3(0,my*(double)(1F-(1F-.98F)*1F),0);
+                if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
+            }
+            m.motionEffects.commit(next);m.effects=next.effectView();
+            relocate(m,moved.position());m.velocity=velocity;m.ground=false;m.fallDistance=fall;dirty.add(from);
+            // Same existing ordinary rain key; these effect-only bodies are
+            // deliberately excluded from the generic knownCarryPeer gate.
+            world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
+            return true;
+        }finally{world.discardNativeResidentReads();}
     }
     private boolean tickNativeFloatGoal(Mob m,LiveItemEntities owner){
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()

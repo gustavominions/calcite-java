@@ -291,6 +291,9 @@ public final class LiveItemEntities {
         /** A witnessed ordinary grounded corpse travel; absent outside the supported stock case. */
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
+        /** True/false is an actual native block ray hit/miss; absent is
+         * outside the bounded ordinary free rocket collision owner. */
+        default Optional<Boolean> nativeFreeRocketRay(Vec3 from,Vec3 asked,Move moved){return Optional.empty();}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
         default OrderedProjectileLand prepareDamagingFireballLand(ResidentProjectileRay.Hit hit,Vec3 from,Vec3 victim,UUID source,UUID owner,UUID damaged,long time){return null;}
         default ArrowLandPost prepareEntityProjectileLand(ResidentProjectileRay.Hit hit,Vec3 from,UUID source,UUID owner,long time){return null;}
@@ -1052,6 +1055,7 @@ public final class LiveItemEntities {
         this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
         this.orbs.bindPushAdmission(this::nextPushAdmission);
         this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty);
+        this.fireworks.bindOrdinaryRayGate(this::isolatedRocketRay);
         this.fireworks.bindPushAdmission(this::nextPushAdmission);
         this.mobs=new LiveResidentMobs(world,this.ids,uuids,dirty);
         this.mobs.bindPushAdmission(this::nextPushAdmission);
@@ -3646,7 +3650,7 @@ public final class LiveItemEntities {
             NativeItemCactus cactusTurn=null;
             if(i.nativeCactusCandidate){
                 if(!i.ground&&!hadLid&&nativePortal==0&&fluid==Fluid.NONE&&i.bodyRandom!=null&&i.unhurt==0
-                        &&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v)&&isolatedCactusObservers(old,v))
+                        &&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v)&&isolatedBodyEventObservers(old,v))
                     cactusTurn=world.nativeItemCactus(box(old),old,v,i.data.health(),i.noGravity,false);
                 if(cactusTurn==null){i.nativeCactusCandidate=false;i.retireSavedEscape();}
             }
@@ -3892,8 +3896,13 @@ public final class LiveItemEntities {
                 &&mobs.views().isEmpty()&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()
                 &&snowballs.views().isEmpty()&&arrows.count()==0;
     }
-    private boolean isolatedCactusObservers(Vec3 feet,Vec3 wanted){
-        // No loaded opaque entity in the actual source-less damage event's
+    private boolean isolatedRocketRay(Vec3 feet,Vec3 wanted){
+        if(!items.isEmpty()||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||
+                !orbs.views().isEmpty()||!snowballs.views().isEmpty()||arrows.count()!=0||fireworks.views().size()!=1)return false;
+        return simpleCarryResidents(box(feet),wanted)&&isolatedBodyEventObservers(feet,wanted);
+    }
+    private boolean isolatedBodyEventObservers(Vec3 feet,Vec3 wanted){
+        // No loaded opaque entity in the actual stock event's
         // entire possible radius. Other admitted body types are excluded
         // by isolatedSavedItemEscape; no listener or player is fabricated.
         int x0=(int)Math.floor(Math.min(feet.x(),feet.x()+wanted.x())-16)>>4;

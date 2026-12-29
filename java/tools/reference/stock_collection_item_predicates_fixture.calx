@@ -1,0 +1,34 @@
+/// CAL-255 / CAL-355: actual command ItemTest and Loot item_test_holds against
+/// bounded passive stock stack components, read from the shared Java TSV.
+module stock_collection_item_predicates_fixture
+import command.item_test.{read_item_test}
+import command.reader.{Reader}
+import nbt.snbt.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{read}
+import world.loot.{Loot,item_test_holds}
+
+pub fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs) ?? panic("registries")
+    let loot=Loot.new(Shared(regs))
+    let text=String.from_utf8(read(a[1].copy())!)!
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("\t")
+        assert(row.len()==3)
+        let stack=loot.items.stack(parse(row[1].copy())!,false) ?? panic("stack {row[0]}")
+        for form in [row[2].copy(),row[2].replace("minecraft:","")]{
+            var r=Reader.new(form)
+            let test=read_item_test(mut r,loot.items)!
+            var missing=List<String>()
+            let got=item_test_holds(loot,test,stack,mut missing)
+            assert(missing.is_empty(),"{row[0]}: missing {missing.len()}")
+            println("{row[0]}\t{got}")
+        }
+    }
+}

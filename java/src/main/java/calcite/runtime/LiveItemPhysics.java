@@ -2840,6 +2840,37 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
         return known[0]?hit.missed():null;
     }
+    @Override public java.util.Optional<Boolean> nativeFreeRocketRay(Vec3 from,Vec3 asked,LiveItemEntities.Move moved){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||asked.y()<=0||moved.onGround()
+                ||moved.position().y()!=from.y()+asked.y())return java.util.Optional.empty();
+        var cover=simpleDryCover(from,.25,.25,asked);var column=ChunkPos.containing(from.x(),from.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.blocksTicking(column)||!column.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return java.util.Optional.empty();
+        var body=new Aabb(from.x()-.125,from.y(),from.z()-.125,from.x()+.125,from.y()+.25,from.z()+.125);
+        // Neutral stone wall or air only; no special inside, struck,
+        // portals, fluid, body collision or ground effects are added.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0)return java.util.Optional.empty();
+                if(climbExitAir(state))continue;
+                if(state!=EMBEDDED_STONE||new Aabb(x,y,z,x+1.0,y+1.0,z+1.0).intersects(body.deflate(1e-7)))return java.util.Optional.empty();
+            }
+        }
+        var end=new Vec3(from.x()+asked.x(),from.y()+asked.y(),from.z()+asked.z());
+        var ray=traceProjectile(from,end);
+        if(ray.border()||!noSlimeReceivers(moved.position()))return java.util.Optional.empty();
+        var plan=residentReadPlan();plan.load(readBlock(from,0));
+        if(!ray.missed()){
+            var at=ray.block();int state=level.block(at).orElse(-1);
+            var center=new Vec3(at.x()+.5,at.y()+.5,at.z()+.5);
+            if(state!=EMBEDDED_STONE||!noSlimeReceivers(center))return java.util.Optional.empty();
+            // With no receivers, native Projectile.onHit still asks the
+            // surrounding held chunks after the visible burst.
+            eventNowReads(plan,center);
+        }
+        return level.acceptResidentReads(plan)?java.util.Optional.of(!ray.missed()):java.util.Optional.empty();
+    }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
             public java.util.List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){

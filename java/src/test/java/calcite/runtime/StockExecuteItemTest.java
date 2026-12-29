@@ -327,6 +327,30 @@ public final class StockExecuteItemTest {
             assert predicate.kind() instanceof CommandTreePacket.Argument p&&p.parser()==25&&predicate.executable()&&predicate.redirect().isPresent();
         }
     }
+    private static void collections(Owner owner)throws Exception{
+        var selected=java.util.Set.of("element-count","nested-enchantment","bundle-count","plain-book-metadata","writable-count","exact-enchant");
+        int tested=0;
+        try(var rows=new java.io.BufferedReader(new java.io.InputStreamReader(java.util.Objects.requireNonNull(
+                StockExecuteItemTest.class.getResourceAsStream("stock-collection-item-cases.tsv"))))){
+            for(String line;(line=rows.readLine())!=null;){
+                var row=line.split("\t");
+                if(!selected.contains(row[0]))continue;
+                var held=saved(row[1]);owner.put(owner.tester.id(),0,held);owner.reset();
+                String condition=" items entity @s hotbar.0 "+row[2];
+                count(owner.run("execute if"+condition,2,true).orElseThrow(),"commands.execute.conditional.pass_count",1);
+                assert owner.reads==1&&owner.trace.isEmpty():row[0];
+                owner.reset();
+                assert owner.run("execute if"+condition+" run say collection",2,true).isPresent();
+                assert owner.reads==1&&owner.trace.equals(List.of("Tester say collection")):row[0];
+                tested++;
+            }
+        }
+        assert tested==selected.size();
+        owner.reset();
+        assert owner.run("execute unless items entity @s hotbar.0 *[!bundle_contents~{items:{count:[{test:{predicates:{unknown:{}}},count:0}]}}] run say no",2,true).isEmpty();
+        assert owner.reads==0&&owner.trace.isEmpty();
+        System.out.println(tested+" shared native collection predicates through real independent execute-if-items owner");
+    }
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
@@ -371,7 +395,7 @@ public final class StockExecuteItemTest {
         response(owner.run("execute unless items entity @s hotbar.8 *",2,true).orElseThrow(),"commands.execute.conditional.pass");
         owner.reset();
         for(String unsupported:List.of(
-                "*[!container~{items:{count:[{test:{},count:0}]}}]",
+                "*[!container~{items:{count:[{test:{unknown:{}},count:0}]}}]",
                 "*[!written_book_content~{pages:{unknown:1}}]",
                 "*[!custom_name={text:x,color:unavailable}]",
                 "*[!trim~{pattern:coast}]",
@@ -383,7 +407,7 @@ public final class StockExecuteItemTest {
         response(owner.run("execute unless items entity Nobody hotbar.0 *",2,true).orElseThrow(),"argument.entity.notfound.entity");
         assert owner.reads==0&&owner.trace.isEmpty();
         assert owner.run("execute if items entity @s hotbar.0 *",2,false).orElseThrow().isEmpty();
-        enchantments(owner);potionFacts();potions(owner);fireworks(owner);tree();
+        enchantments(owner);collections(owner);potionFacts();potions(owner);fireworks(owner);tree();
         System.out.println(passed+" native CAL-2783 rows through real read-only slot cuts, numeric query feedback, nested branches, tag/count and refusal guards");
     }
 }

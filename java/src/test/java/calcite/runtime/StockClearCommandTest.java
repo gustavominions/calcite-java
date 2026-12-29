@@ -245,7 +245,7 @@ public final class StockClearCommandTest {
         reply(owner.execute("clear Tester *[custom_data~{list:[]}] 0"),"clear.failed.single");
         assert owner.sent.isEmpty();
         owner.reset();
-        for(String malformed:List.of("damage~{damage:{min:3,max:1}}","damage~abc","custom_data~'{oops'","!container~{items:{count:[]}}")){
+        for(String malformed:List.of("damage~{damage:{min:3,max:1}}","damage~abc","custom_data~'{oops'","!container~{items:{count:[{test:{unknown:{}},count:0}]}}")){
             reply(owner.execute("clear Tester *["+malformed+"]"),"command.unknown.argument");
             assert owner.calls==0&&owner.sent.isEmpty();
         }
@@ -324,6 +324,84 @@ public final class StockClearCommandTest {
         var packet=PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec());
         assert packet.slot()==36&&packet.stack().equals(remaining);
     }
+    /** Actual stock clear command on both native spellings, no stack mutation
+     * during count queries, then selected destructive edits and cold inventory save. */
+    private static void collections(StockBlockLoot loot)throws Exception{
+        var owner=new Owner(loot);var inventory=owner.first().inventory();
+        var samples=new java.util.LinkedHashMap<String,Stack>();
+        try(var inputs=new java.io.BufferedReader(new java.io.InputStreamReader(java.util.Objects.requireNonNull(
+                StockClearCommandTest.class.getResourceAsStream("stock-collection-item-cases.tsv"))));
+            var expect=new java.io.BufferedReader(new java.io.InputStreamReader(java.util.Objects.requireNonNull(
+                StockClearCommandTest.class.getResourceAsStream("stock-collection-item-native.tsv"))))){
+            for(String line;(line=inputs.readLine())!=null;){
+                var row=line.split("\t",-1);var read=calcite.world.CommandSnbtPrefix.read(row[1],0).orElseThrow();
+                assert read.end()==row[1].length();
+                var stack=StockItemData.fromSavedPlay((CompoundTag)read.value());
+                Stack held;
+                boolean detachedStyled=row[0].startsWith("book-")&&stack.status()==StockItemData.Read.DecodedStatus.UNSUPPORTED;
+                if(detachedStyled){
+                    // The existing live codec refuses composite styled pages on
+                    // slot packets. Evaluate its already typed passive projection
+                    // separately, like the read-only execute-items witness.
+                    var one=new calcite.wire.StockBookCodec.Page(new StringTag("one"),null);
+                    var two=new calcite.wire.StockBookCodec.Page(new CompoundTag(Map.of(
+                            "text",new StringTag("two"),"color",new StringTag("red"))),new StringTag("two-filtered"));
+                    var book=new calcite.wire.StockBookCodec.StyledBook(new BookText("Title","T"),"Ada",2,List.of(one,two,one),true);
+                    held=new Stack(StockItemData.id("minecraft:written_book"),1,List.of(new Change(Component.WRITTEN_BOOK,book)));
+                }else{
+                    assert stack.status()==StockItemData.Read.DecodedStatus.OK&&!stack.partial()&&stack.stack()!=null:row[0]+" "+stack;
+                    held=stack.stack();
+                }
+                samples.put(row[0],held);
+                if(!detachedStyled){inventory.setSlot(0,0,held);owner.seed();}
+                long epoch=inventory.handEpoch();
+                for(String form:List.of(row[2],row[2].replace("minecraft:",""))){
+                    var nativeRow=expect.readLine().split("\t");assert nativeRow[0].equals(row[0]);
+                    if(detachedStyled){
+                        var predicate=calcite.command.StockItemTest.compile(form,loot::itemTagIds,loot::enchantmentTagIds);
+                        assert predicate.test(held)==nativeRow[1].equals("true"):row[0]+" "+form;
+                        continue;
+                    }
+                    var result=owner.execute("clear Tester "+form+" 0");
+                    try{
+                        if(nativeRow[1].equals("true"))count(result,"commands.clear.test.single",held.count());
+                        else reply(result,"clear.failed.single");
+                    }catch(AssertionError failure){throw new AssertionError(row[0]+" "+form+" "+result,failure);}
+                    assert inventory.slot(0,0).equals(held)&&inventory.handEpoch()==epoch&&owner.sent.isEmpty();
+                }
+            }
+            assert expect.readLine()==null;
+        }
+        int slot=0;
+        for(String label:List.of("contains","bundle-match","plain-book-metadata","writable-count","exact-enchant"))
+            inventory.setSlot(slot++,0,samples.get(label));
+        owner.seed();long epoch=inventory.handEpoch();
+        for(String invalid:List.of(
+                "!bundle_contents~{items:{count:[{test:{predicates:{unknown:{}}},count:0}]}}",
+                "!container~{items:{count:[{test:{components:{enchantments:{missing:1}}},count:0}]}}",
+                "!container~{items:{contains:[{items:'#minecraft:missing'}]}}",
+                "!written_book_content~{pages:{count:[{test:{text:'x'},count:{min:4,max:2}}]}}",
+                "!written_book_content~{generation:'wrong'}")){
+            reply(owner.execute("clear Tester *["+invalid+"]"),"command.unknown.argument");
+            assert owner.calls==0&&owner.sent.isEmpty()&&inventory.handEpoch()==epoch:invalid;
+        }
+        count(owner.execute("clear Tester *[bundle_contents~{items:{count:[{test:{items:diamond_sword},count:1}]}}]"),"commands.clear.success.single",1);
+        assert inventory.slot(1,0)==null&&inventory.slot(0,0).equals(samples.get("contains"))&&owner.sent.size()==1;
+        assert PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec()).slot()==37;
+        owner.reset();
+        count(owner.execute("clear Tester *[written_book_content~{title:'Title',generation:2,pages:{size:3}}]"),"commands.clear.success.single",1);
+        assert inventory.slot(2,0)==null&&inventory.slot(3,0).equals(samples.get("writable-count"))&&owner.sent.size()==1;
+        assert PlayContainerPackets.readSlot(owner.sent.getFirst().body(),ITEMS.stockMapCodec()).slot()==38;
+        Path folder=java.nio.file.Files.createTempDirectory("stock-collection-clear");
+        try{
+            var saves=new PlayerSaveFiles(folder,java.time.Clock.systemUTC());var id=owner.tester.id();
+            saves.save(id,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION))),inventory,0));
+            var cold=StockPlayerSlots.restore(PlayerSaveFiles.readOnly(folder).load(id).orElseThrow().data());
+            for(int i=0;i<5;i++)assert java.util.Objects.equals(inventory.slot(i,0),cold.slot(i,0));
+            assert cold.slot(0,0).equals(samples.get("contains"))&&cold.slot(4,0).equals(samples.get("exact-enchant"));
+        }finally{try(var files=java.nio.file.Files.walk(folder)){for(var f:files.sorted(java.util.Comparator.reverseOrder()).toList())java.nio.file.Files.deleteIfExists(f);}}
+        System.out.println("native typed collection items/pages: 60 live count queries + 22 detached styled-page cases, nested refusals, two selective physical removals and cold stack persistence");
+    }
     private static void tree()throws Exception{
         var tree=CommandTreePacket.read(CommandTreePacket.write(StockCommandTree.player(2)));
         var root=tree.nodes().get(tree.root());
@@ -338,7 +416,7 @@ public final class StockClearCommandTest {
     public static void main(String[] args)throws Exception{
         var loot=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
                 PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
-        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);enchantments(loot);potions(loot);fireworks(loot);tree();
+        physical(loot);equipmentAndTable(loot);equipmentOrder(loot);predicates(loot);enchantments(loot);potions(loot);fireworks(loot);collections(loot);tree();
         System.out.println("native clear: count/no mutation, per-player cap, physical slot/grid/cursor order, open table isolation, raw damage/custom_data predicates and hand epochs");
     }
 }

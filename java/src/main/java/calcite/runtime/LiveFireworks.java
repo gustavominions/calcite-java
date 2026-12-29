@@ -49,7 +49,7 @@ final class LiveFireworks {
         final StockSelectorTags selectorTags;
         int life, lifetime;
         double fallDistance,pendingLidDy;
-        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision,nativeRayCandidate,nativeRayObserved;
         boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
         long pushAdmission,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -76,6 +76,7 @@ final class LiveFireworks {
             fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             fields.put("Life",new IntTag(life));fields.put("LifeTime",new IntTag(lifetime));
             fields.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));
+            if(nativeRayObserved)fields.put("LeftOwner",new ByteTag((byte)1));
             fields.put("fall_distance",new DoubleTag(fallDistance));
             if(pushObserved||nativePushCandidate&&original.children().containsKey("OnGround"))fields.put("OnGround",new ByteTag((byte)(ground?1:0)));
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
@@ -104,6 +105,15 @@ final class LiveFireworks {
         r.position=at;
     }
     private void admit(Rocket r){r.pushAdmission=pushAdmission.getAsLong();rockets.put(r.uuid,r);}
+    private java.util.function.BiPredicate<Vec3,Vec3> ordinaryRayGate=(a,b)->false;
+    void bindOrdinaryRayGate(java.util.function.BiPredicate<Vec3,Vec3> gate){ordinaryRayGate=java.util.Objects.requireNonNull(gate);}
+    private static boolean ordinaryRayRoot(Rocket r,CompoundTag item)throws IOException{
+        return r.attached==null&&r.owner==null&&r.life>0&&r.life<r.lifetime&&r.stack.count()==1&&explosions(r)>0
+                &&r.stack.patch().size()==1&&r.stack.patch().getFirst().component()==Component.FIREWORKS
+                &&StockSavedProjectileFluid.common(r.original,Set.of("Life","LifeTime","FireworksItem","ShotAtAngle"),false)
+                &&StockSavedProjectileFluid.def(r.original,"ShotAtAngle",new ByteTag((byte)0))
+                &&item.equals(StockItemData.toSavedPlay(r.stack));
+    }
     private static boolean ordinaryPushRoot(Rocket r){
         var f=r.original.children();
         if(r.attached!=null||r.owner!=null||r.life<=0||r.life>=r.lifetime||explosions(r)!=0
@@ -159,6 +169,7 @@ final class LiveFireworks {
         rocket.yaw=rotation.yaw();
         rocket.pitch=rotation.pitch();
         rocket.nativePushCandidate=ordinaryPushRoot(rocket);
+        rocket.nativeRayCandidate=ordinaryRayRoot(rocket,item);
         rocket.nativeFluidCandidate=splash&&body!=null&&rocket.nativePushCandidate;rocket.privateSplashSeed=selected;
         admit(rocket);
         return true;
@@ -245,6 +256,9 @@ final class LiveFireworks {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
         var ticking=Set.copyOf(active);
+        // Do not turn a multi-rocket wave into a new isolated receipt
+        // just because an earlier legacy rocket retired this same turn.
+        boolean isolatedRound=rockets.size()==1;
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
             if(!r.shot){
@@ -294,10 +308,20 @@ final class LiveFireworks {
             boolean accepted=world.available(to);
             if(!accepted){move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
             if(!from.equals(to))activate.at(to);
-            // A rocket with a visual explosion bursts on contact with a block.
+            // Legacy unsupported lanes keep their original behavior.
             boolean hit=Math.abs(move.position().y()-r.position.y()-next.y())>1e-7
                     ||Math.abs(move.position().x()-r.position.x()-next.x())>1e-7
                     ||Math.abs(move.position().z()-r.position.z()-next.z())>1e-7;
+            if(r.nativeRayCandidate){
+                // Body clipping and projectile hit are different operations.
+                // The native rocket traces before its move, then resolves
+                // the hit at its actual moved position. A wall may touch
+                // the .25-wide body while its center ray still misses.
+                var ray=isolatedRound&&accepted&&!r.ground&&!r.pendingLidMove&&!r.pushObserved&&r.life<r.lifetime
+                        &&ordinaryRayGate.test(r.position,next)?world.nativeFreeRocketRay(r.position,next,move):Optional.<Boolean>empty();
+                if(ray.isPresent()){hit=ray.orElseThrow();r.nativeRayObserved=true;}
+                else r.nativeRayCandidate=false;
+            }
             // CAL-3046: the free rocket has a 0.25-by-0.25 body. `rocket_move`
             // applies block effects (including Body.land) after the actual self
             // move, then restores its requested motion. The unavailable-owner

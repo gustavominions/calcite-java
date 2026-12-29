@@ -5,6 +5,8 @@ import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockItemLock;
+import calcite.wire.StockBookCodec;
+import calcite.wire.StockComponentEquality;
 import calcite.wire.StockEnchantmentRegistry;
 import calcite.wire.StockItemEnchantments;
 import calcite.wire.StockPotionContents;
@@ -28,11 +30,14 @@ public final class StockItemTest {
     private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
     private static final Set<Component> EXACT=Set.of(Component.CUSTOM_NAME,Component.ITEM_NAME,Component.LORE,
             Component.CUSTOM_DATA,Component.DAMAGE,Component.REPAIR_COST,Component.MAX_DAMAGE,Component.MAX_STACK_SIZE);
+    private static final Set<Component> EXACT_TYPED=Set.of(Component.ENCHANTMENTS,Component.STORED_ENCHANTMENTS);
+    private static final Set<Component> ANY_NESTED=Set.of(Component.MAX_DAMAGE,Component.MAX_STACK_SIZE,
+            Component.REPAIR_COST,Component.CUSTOM_NAME,Component.ITEM_NAME,Component.LORE,Component.UNBREAKABLE);
     private static final Map<String,Component> COMPONENTS=java.util.Arrays.stream(Component.values())
             .collect(java.util.stream.Collectors.toUnmodifiableMap(Component::key,c->c));
     private static final String COUNT="minecraft:count";
     private static final Set<String> PARTIAL=Set.of(COUNT,"minecraft:damage","minecraft:custom_data",
-            "minecraft:written_book_content","minecraft:container","minecraft:enchantments",
+            "minecraft:written_book_content","minecraft:writable_book_content","minecraft:container","minecraft:bundle_contents","minecraft:enchantments",
             "minecraft:stored_enchantments","minecraft:potion_contents","minecraft:firework_explosion","minecraft:fireworks");
     private static final class CompletionTypes {
         static final List<String> VALUE=java.util.stream.Stream.concat(java.util.stream.Stream.of(COUNT),
@@ -41,12 +46,12 @@ public final class StockItemTest {
                 })).distinct().sorted().toList();
     }
     static List<String> completionTypes(){return CompletionTypes.VALUE;}
-    static boolean completionExact(String name){var component=COMPONENTS.get(name);return name.equals(COUNT)||component!=null&&EXACT.contains(component);}
+    static boolean completionExact(String name){var component=COMPONENTS.get(name);return name.equals(COUNT)||component!=null&&(EXACT.contains(component)||EXACT_TYPED.contains(component));}
     static boolean completionPartial(String name){return PARTIAL.contains(name);}
     /** Use the existing live predicate compiler, not an independent permissive
      * validator. Nested enchantment tags require the real loot owner's lookup. */
     static boolean completionValue(String name,Tag value,boolean partial,Function<String,Set<Integer>> enchantmentTags){
-        try{valueTest(name,value,partial,enchantmentTags);return true;}
+        try{valueTest(name,value,partial,enchantmentTags,k->{throw bad();},0);return true;}
         catch(IllegalArgumentException|UnsupportedOperationException invalid){return false;}
     }
 
@@ -76,7 +81,7 @@ public final class StockItemTest {
                 if(!take(reader,']')){
                     do{
                         var terms=new ArrayList<Predicate<Stack>>();
-                        do{terms.add(term(reader,enchantmentTags));}while(take(reader,'|'));
+                        do{terms.add(term(reader,enchantmentTags,itemTags));}while(take(reader,'|'));
                         var alternatives=List.copyOf(terms);
                         clauses.add(stack->{for(var test:alternatives)if(test.test(stack))return true;return false;});
                     }while(take(reader,','));
@@ -93,14 +98,15 @@ public final class StockItemTest {
             };
         }catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid){throw bad();}
     }
-    private static Predicate<Stack> term(CommandReader reader,Function<String,Set<Integer>> enchantmentTags){
+    private static Predicate<Stack> term(CommandReader reader,Function<String,Set<Integer>> enchantmentTags,
+                                         Function<String,Set<Integer>> itemTags){
         boolean negate=take(reader,'!');
         String name=identifier(reader);
         Predicate<Stack> test;
         if(take(reader,'=')){
-            space(reader);test=valueTest(name,reader.snbt(false),false,enchantmentTags);
+            space(reader);test=valueTest(name,reader.snbt(false),false,enchantmentTags,itemTags,0);
         }else if(take(reader,'~')){
-            space(reader);test=valueTest(name,reader.snbt(false),true,enchantmentTags);
+            space(reader);test=valueTest(name,reader.snbt(false),true,enchantmentTags,itemTags,0);
         }else if(name.equals(COUNT))test=stack->true;
         else{
             var c=COMPONENTS.get(name);
@@ -109,14 +115,24 @@ public final class StockItemTest {
         }
         return negate?test.negate():test;
     }
-    private static Predicate<Stack> valueTest(String name,Tag value,boolean partial,Function<String,Set<Integer>> enchantmentTags){
+    private static Predicate<Stack> valueTest(String name,Tag value,boolean partial,Function<String,Set<Integer>> enchantmentTags,
+                                              Function<String,Set<Integer>> itemTags,int depth){
+        if(depth>12)throw bad();
         if(name.equals(COUNT)){validateRange(value);return lock(Map.of("count",value));}
-        if(!partial){validateExact(name,value);return lock(Map.of("components",new CompoundTag(Map.of(name,value))));}
+        if(!partial){
+            var type=COMPONENTS.get(name);
+            if(type!=null&&EXACT_TYPED.contains(type))return exactTyped(type,value);
+            validateExact(name,value);return lock(Map.of("components",new CompoundTag(Map.of(name,value))));
+        }
         if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
             return enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
         if(name.equals("minecraft:potion_contents"))return potionTest(value);
         if(name.equals("minecraft:firework_explosion"))return explosionTest(value);
         if(name.equals("minecraft:fireworks"))return fireworksTest(value);
+        if(name.equals("minecraft:container")||name.equals("minecraft:bundle_contents"))
+            return containedStacks(COMPONENTS.get(name),value,enchantmentTags,itemTags,depth+1);
+        if(name.equals("minecraft:writable_book_content"))return writableBook(value);
+        if(name.equals("minecraft:written_book_content"))return writtenBook(value);
         if(name.equals("minecraft:custom_data"))value=customData(value);
         validatePartial(name,value,0);
         return lock(Map.of("predicates",new CompoundTag(Map.of(name,value))));
@@ -356,6 +372,142 @@ public final class StockItemTest {
         return stack->ITEMS.effective(stack,Component.FIREWORKS) instanceof Fireworks rocket
                 &&flight.holds(rocket.flight())&&(explosions==null||explosions.holds(rocket.explosions()));
     }
+    /** A typed exact enchantment value is decoded before it can enter a
+     * negation or nested count clause. Both stack encodings use the same
+     * saved codec and native component comparison. */
+    private static Predicate<Stack> exactTyped(Component component,Tag raw){
+        var holder=new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),
+                "components",new CompoundTag(Map.of(component.key(),raw))));
+        var read=StockItemData.fromSavedPlay(holder);
+        if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.partial()||read.stack()==null)throw bad();
+        var expected=ITEMS.effective(read.stack(),component);
+        if(expected==null)throw bad();
+        Tag saved=StockItemData.savedComponent(expected);
+        return stack->{
+            var actual=ITEMS.effective(stack,component);
+            return actual!=null&&(expected.equals(actual)||
+                    StockComponentEquality.component(component.key(),StockItemData.savedComponent(actual),saved));
+        };
+    }
+    private record CollectionCount<T>(Predicate<T> test,IntRange bounds){}
+    /** CAL-355: a contains test can be fulfilled by the same element as
+     * another test; counts measure matching collection entries, not stack counts. */
+    private record CollectionRule<T>(List<Predicate<T>> contains,List<CollectionCount<T>> counts,IntRange size){
+        boolean holds(java.util.Collection<T> values){
+            if(!size.holds(values.size()))return false;
+            for(var test:contains){
+                boolean found=false;
+                for(var value:values)if(test.test(value)){found=true;break;}
+                if(!found)return false;
+            }
+            for(var rule:counts){
+                int n=0;for(var value:values)if(rule.test().test(value))n++;
+                if(!rule.bounds().holds(n))return false;
+            }
+            return true;
+        }
+    }
+    private static <T> CollectionRule<T> collectionRule(Tag value,Function<Tag,Predicate<T>> compile){
+        var fields=compound(value);
+        if(!Set.of("contains","count","size").containsAll(fields.keySet()))throw bad();
+        var contains=new ArrayList<Predicate<T>>();
+        if(fields.containsKey("contains"))for(var entry:list(fields.get("contains")))contains.add(compile.apply(entry));
+        var counts=new ArrayList<CollectionCount<T>>();
+        if(fields.containsKey("count"))for(var item:list(fields.get("count"))){
+            var entry=compound(item);
+            if(!entry.keySet().equals(Set.of("test","count")))throw bad();
+            counts.add(new CollectionCount<>(compile.apply(entry.get("test")),range(entry.get("count"))));
+        }
+        return new CollectionRule<>(List.copyOf(contains),List.copyOf(counts),fields.containsKey("size")?range(fields.get("size")):IntRange.ANY);
+    }
+    private static Predicate<Stack> containedStacks(Component component,Tag value,
+            Function<String,Set<Integer>> enchantmentTags,Function<String,Set<Integer>> itemTags,int depth){
+        if(depth>12)throw bad();
+        var fields=compound(value);
+        if(!Set.of("items").containsAll(fields.keySet()))throw bad();
+        CollectionRule<Stack> rule=fields.containsKey("items")?
+                collectionRule(fields.get("items"),v->nestedItem(v,enchantmentTags,itemTags,depth)):null;
+        return stack->{
+            var actual=ITEMS.effective(stack,component);
+            java.util.Collection<Stack> contents;
+            if(actual instanceof ScalarItemStacks.ContainerValue box)contents=box.occupied().values();
+            else if(actual instanceof ScalarItemStacks.BundleValue bundle)contents=bundle.contents();
+            else return false;
+            return rule==null||rule.holds(contents);
+        };
+    }
+    private static Predicate<Stack> nestedItem(Tag value,Function<String,Set<Integer>> enchantmentTags,
+                                                Function<String,Set<Integer>> itemTags,int depth){
+        if(depth>12)throw bad();
+        var fields=compound(value);
+        if(!Set.of("items","count","components","predicates").containsAll(fields.keySet()))throw bad();
+        var rules=new ArrayList<Predicate<Stack>>();
+        if(fields.containsKey("items")){
+            var raw=fields.get("items");
+            var ids=new java.util.HashSet<Integer>();
+            if(raw instanceof StringTag id&&id.value().startsWith("#")){
+                ids.addAll(itemTags.apply(qualify(id.value().substring(1))));
+                if(ids.stream().anyMatch(i->i<0||i>=ITEMS.itemCount()))throw bad();
+            }else for(var ref:raw instanceof ListTag?list(raw):List.of(raw)){
+                if(!(ref instanceof StringTag key)||key.value().startsWith("#"))throw bad();
+                ids.add(StockItemData.id(qualify(key.value())));
+            }
+            var members=Set.copyOf(ids);rules.add(stack->members.contains(stack.item()));
+        }
+        if(fields.containsKey("count")){var bounds=range(fields.get("count"));rules.add(stack->bounds.holds(stack.count()));}
+        if(fields.containsKey("components"))
+            compound(fields.get("components")).forEach((key,raw)->rules.add(valueTest(qualify(key),raw,false,enchantmentTags,itemTags,depth)));
+        if(fields.containsKey("predicates"))for(var entry:compound(fields.get("predicates")).entrySet()){
+            String name=qualify(entry.getKey());var raw=entry.getValue();
+            if(PARTIAL.contains(name)){
+                if(name.equals(COUNT))throw bad(); // count belongs to the item predicate, not its component map
+                rules.add(valueTest(name,raw,true,enchantmentTags,itemTags,depth));
+            }else{
+                var type=COMPONENTS.get(name);
+                // Native AnyValue for a known saved non-predicate component.
+                if(type==null||!ANY_NESTED.contains(type)||!compound(raw).isEmpty())throw bad();
+                rules.add(stack->ITEMS.effective(stack,type)!=null);
+            }
+        }
+        return stack->{for(var rule:rules)if(!rule.test(stack))return false;return true;};
+    }
+    private static String plain(Tag raw){if(raw instanceof StringTag text)return text.value();throw bad();}
+    private static Tag styled(Tag raw){
+        var parsed=BlockSavedText.read(raw);if(parsed.tag()==null||parsed.error()!=null)throw bad();
+        return parsed.tag();
+    }
+    private static Predicate<Tag> page(Tag raw){
+        var expected=styled(raw);
+        return actual->StockComponentEquality.texts(styled(actual),expected);
+    }
+    private static Predicate<Stack> writableBook(Tag value){
+        var fields=compound(value);
+        if(!Set.of("pages").containsAll(fields.keySet()))throw bad();
+        CollectionRule<ScalarItemStacks.BookText> pages=fields.containsKey("pages")?
+                collectionRule(fields.get("pages"),raw->{String text=plain(raw);return p->text.equals(p.raw());}):null;
+        return stack->ITEMS.effective(stack,Component.WRITABLE_BOOK) instanceof ScalarItemStacks.WritableBook book
+                &&(pages==null||pages.holds(book.pages()));
+    }
+    private static Predicate<Stack> writtenBook(Tag value){
+        var fields=compound(value);
+        if(!Set.of("pages","author","title","generation","resolved").containsAll(fields.keySet()))throw bad();
+        String title=fields.containsKey("title")?plain(fields.get("title")):null,author=fields.containsKey("author")?plain(fields.get("author")):null;
+        var generation=fields.containsKey("generation")?range(fields.get("generation")):IntRange.ANY;
+        Boolean resolved=fields.containsKey("resolved")?flag(fields.get("resolved")):null;
+        CollectionRule<Tag> pages=fields.containsKey("pages")?collectionRule(fields.get("pages"),StockItemTest::page):null;
+        return stack->{
+            var actual=ITEMS.effective(stack,Component.WRITTEN_BOOK);
+            if(actual instanceof ScalarItemStacks.WrittenBook book)
+                return (title==null||title.equals(book.title().raw()))&&(author==null||author.equals(book.author()))&&
+                        generation.holds(book.generation())&&(resolved==null||resolved==book.resolved())&&
+                        (pages==null||pages.holds(book.pages().stream().<Tag>map(p->new StringTag(p.raw())).toList()));
+            if(actual instanceof StockBookCodec.StyledBook book)
+                return (title==null||title.equals(book.title().raw()))&&(author==null||author.equals(book.author()))&&
+                        generation.holds(book.generation())&&(resolved==null||resolved==book.resolved())&&
+                        (pages==null||pages.holds(book.pages().stream().map(StockBookCodec.Page::raw).toList()));
+            return false;
+        };
+    }
     private static Predicate<Stack> lock(Map<String,Tag> fields){
         var test=StockItemLock.fromFields(fields);
         if(test==null)throw bad();
@@ -389,14 +541,6 @@ public final class StockItemTest {
                 if(!Set.of("damage","durability").containsAll(fields.keySet()))throw bad();
                 for(var bound:fields.values())validateRange(bound);
             }
-            case "minecraft:written_book_content" -> {
-                if(!Set.of("pages").containsAll(fields.keySet()))throw bad();
-                if(fields.containsKey("pages"))validateCollection(fields.get("pages"),StockItemTest::validateText);
-            }
-            case "minecraft:container" -> {
-                if(!Set.of("items").containsAll(fields.keySet()))throw bad();
-                if(fields.containsKey("items"))validateCollection(fields.get("items"),item->validateNested(item,depth+1));
-            }
             default -> throw bad();
         }
     }
@@ -408,29 +552,6 @@ public final class StockItemTest {
         }
         if(raw instanceof CompoundTag fields)return fields;
         throw bad();
-    }
-    private static void validateNested(Tag raw,int depth){
-        var fields=compound(raw);
-        if(!Set.of("items","count","components","predicates").containsAll(fields.keySet()))throw bad();
-        if(fields.containsKey("items")){
-            var items=fields.get("items");
-            for(var ref:items instanceof ListTag?list(items):List.of(items)){
-                if(!(ref instanceof StringTag name)||name.value().startsWith("#"))throw bad();
-                StockItemData.id(qualify(name.value()));
-            }
-        }
-        if(fields.containsKey("count"))validateRange(fields.get("count"));
-        if(fields.containsKey("components"))compound(fields.get("components")).forEach((k,v)->validateExact(qualify(k),v));
-        if(fields.containsKey("predicates"))
-            compound(fields.get("predicates")).forEach((k,v)->validatePartial(qualify(k),v,depth+1));
-    }
-    private static void validateCollection(Tag raw,java.util.function.Consumer<Tag> validate){
-        var fields=compound(raw);
-        // Native count-of-tests requires the full nested codec. A missing nested evaluator
-        // is never treated as a zero match.
-        if(!Set.of("contains","size").containsAll(fields.keySet()))throw bad();
-        if(fields.containsKey("contains"))for(var item:list(fields.get("contains")))validate.accept(item);
-        if(fields.containsKey("size"))validateRange(fields.get("size"));
     }
     private static void validateRange(Tag raw){
         if(number(raw)!=null)return;
