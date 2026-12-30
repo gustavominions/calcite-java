@@ -136,6 +136,7 @@ public final class LiveBlockUseIngress {
     private PreparedWorldPlay.BlockPlacementHandler placement;
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
+    private boolean stripOffhand;
     private Consumer<byte[]> output;
     private java.util.function.BiConsumer<BlockPos,String> placedState=(at,state)->{};
     void onPlaced(Consumer<String> listener){Objects.requireNonNull(listener);onPlaced((at,state)->listener.accept(state));}
@@ -312,7 +313,7 @@ public final class LiveBlockUseIngress {
             throw new ProtocolException("invalid block use face or hand");
         output = Objects.requireNonNull(send); sent = Objects.requireNonNull(visible);
         try { binding.receive(body); }
-        finally { output = null; sent = null; }
+        finally { output = null; sent = null;stripOffhand=false; }
     }
     private void check() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("block use belongs to its player owner");
@@ -324,7 +325,18 @@ public final class LiveBlockUseIngress {
             return new PlayerBlockUse.View(0, current.loaded() && body.alive(), current.position(), body.pose(),
                     body.scale(), 4.5, current.profile().mode(), current.awaitingTeleport(), sneaking.getAsBoolean(), false);
         }
-        @Override public Stack held(Hand hand) { return hand == Hand.MAIN ? inventory.held() : null; }
+        @Override public void prepareHeldInteraction(PlayerBlockUse.Hit hit){
+            // Do not expose a general offhand block-use path: native axe
+            // strip is this packet's sole additional admitted use.
+            stripOffhand=false;
+            if(hit.hand()!=Hand.OFF||playerEntity<0)return;
+            var actual=inventory.inventory().menuSlot(45);
+            stripOffhand=StockAxeStrip.plan(world.state(hit.pos()).orElse(-1),actual,Hand.OFF,
+                    actual,player().shift(),player().mode())>=0;
+        }
+        @Override public Stack held(Hand hand) {
+            return hand==Hand.MAIN?inventory.held():stripOffhand?inventory.inventory().menuSlot(45):null;
+        }
         @Override public java.util.OptionalInt blockAt(int dimension, BlockPos pos) { return world.state(pos); }
         @Override public int minimumY(int dimension) { return minY; }
         @Override public int maximumY(int dimension) { return maxY - 1; }
@@ -441,6 +453,9 @@ public final class LiveBlockUseIngress {
                     &&blocks.flintLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:fire_charge")
                     &&blocks.chargeLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
+            if(StockAxeStrip.target(click.state())>=0&&blocks.stripAxe(click.hit().pos(),click.state(),click.held(),
+                    click.hit().hand(),inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),
+                    playerEntity,playerId,inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&LiveCopperTrapdoorTransforms.handles(click.state())&&blocks.copperTrapdoorItem(click.hit().pos(),click.held(),
                     player().mode(),playerEntity,inventory))return true;
             if (click.hit().hand()==Hand.MAIN && click.held()!=null

@@ -193,6 +193,18 @@ final class LiveSavedVibrations {
         // Stock ordinary ice is not in the pinned dampens/occludes tags.
         return prepareSourceLess(from,"minecraft:block_destroy");
     }
+    /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
+     * not a command/source-less edit. Existing exact isolated sensor only. */
+    void postStockAxeStrip(BlockPos from,int before,int after,UUID source){
+        if(particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source)||
+                !StockAxeStrip.valid(before,after)||world.state(from).orElse(-1)!=after)return;
+        var candidate=prepareEvent(from,new Vec3(from.x()+.5,from.y()+.5,from.z()+.5),"minecraft:block_change",source,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock axe strip lost its checked receiver");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     /** Native source-less new-state BLOCK_CHANGE of an ordinary committed soil-to-dirt turn. */
     void soilDirtChanged(BlockPos from,int before,int after){
         if(particle==null||!LiveSoilCover.validDirtConversion(before,after)||world.state(from).orElse(-1)!=after)return;

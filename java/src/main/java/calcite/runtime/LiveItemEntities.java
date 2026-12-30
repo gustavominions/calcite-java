@@ -264,6 +264,7 @@ public final class LiveItemEntities {
         /** Airborne neutral full-cube contact, with native signed restitution. */
         default Move simpleDryCollision(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         default boolean nativeAirborneMeleeSpace(Vec3 feet,double width,double height){return false;}
+        default boolean nativeBlazeLandUnsupported(List<calcite.game.BlockPos> trials){return false;}
         /** Dry airborne retained dead body through inert web/berry cells;
          * native Mob.inside_walk gives a corpse no living contacts. */
         default Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){return null;}
@@ -2622,6 +2623,7 @@ public final class LiveItemEntities {
     }
     UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
     StockZombieMeleeGoal.View airborneMeleeView(UUID victim){check();return mobs.airborneMeleeView(victim);}
+    LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}
     void mobVoid(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,4,LiveResidentMobs.HitKind.VOID),target.position(),null,false,null);
         if(effect!=null)effect.run();

@@ -81,6 +81,9 @@ public final class PlayerBlockUse<S, P> {
         default boolean withinBorder(int dimension, BlockPos pos) { return true; }
         default boolean listensForInteraction() { return false; }
         default boolean interactionCancelled(Hit hit) { return false; }
+        /** A verified owner may expose an otherwise unavailable hand only
+         * for this already range/border/protection checked interaction. */
+        default void prepareHeldInteraction(Hit hit) {}
         default boolean demoOver() { return false; }
         default boolean cooling(S stack) { return false; }
         default boolean blockItem(S stack) { return false; }
@@ -186,6 +189,7 @@ public final class PlayerBlockUse<S, P> {
     private boolean runUse(Hit hit, int minimum, int maximum) {
         Hand hand = hit.hand();
         int y = hit.pos().y();
+        world.prepareHeldInteraction(hit);
         Swing animation = world.interactAnimation(hand);
         S before = world.held(hand);
         var effects = new Effects<S>();

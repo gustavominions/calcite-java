@@ -884,6 +884,32 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try{world.replacePoweredTrapdoor(pos,s,next,before,after,swing?()->trapdoorVibrations.prepare(pos,s,powered):null);}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    @FunctionalInterface interface AxeStripEvent{
+        void post(BlockPos pos,int before,int after,java.util.UUID source);
+    }
+    private AxeStripEvent axeStripEvents=(p,b,a,source)->{};
+    void axeStripEvents(AxeStripEvent output){axeStripEvents=Objects.requireNonNull(output);}
+    /** The actual held stock axe owner, not a block-name command or a
+     * placement fallback. State and tool are checked before the physical edit. */
+    boolean stripAxe(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            PlayerBlockUse.Hand hand,calcite.wire.ScalarItemStacks.Stack offhand,boolean shift,
+            calcite.game.AuthoritativeMovement.Mode mode,int player,java.util.UUID source,StockPlayInventoryOwner inventory){
+        if(player<0||source==null||world.state(pos).orElse(-1)!=expected)return false;
+        int slot=hand==PlayerBlockUse.Hand.MAIN?36+inventory.selected():45;
+        if(!Objects.equals(held,inventory.inventory().menuSlot(slot))||
+                !Objects.equals(offhand,inventory.inventory().menuSlot(45)))return false;
+        int next=StockAxeStrip.plan(expected,held,hand,offhand,shift,mode);
+        if(next<0)return false;
+        try{if(world.replace(pos,next,11).isEmpty())return false;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+        if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&
+                !inventory.wearInHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,1))
+            throw new IllegalStateException("stock axe changed during committed strip");
+        fluids.stockSound(pos,"minecraft:item.axe.strip",1f,1f,player);
+        axeStripEvents.post(pos,expected,next,source);
+        inventory.countUsed(held.item());
+        return true;
+    }
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;

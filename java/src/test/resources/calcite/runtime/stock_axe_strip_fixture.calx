@@ -1,0 +1,112 @@
+/// Pinned actual axe transformer matching and copy_properties, native sound and selector bytes.
+module stock_axe_strip_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.songs.{JukeboxSong}
+import resources.identifier.{Identifier}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts}
+import worldgen.predicates.{PredAccess,Readers}
+import worldgen.survive.{Env}
+import worldgen.providers.{GenContext}
+import worldgen.interval.{Thrown}
+import world.chunk.{BlockStates}
+import world.transformers.{Transformers,transform_at}
+import world.vibrations.{Carried,Vibration}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import protocol.play.{ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.env.{args}
+import std.bytes.{hex}
+
+struct Held{state_id:u32}
+impl BlockAccess for Held{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts;assert(x==0 and y==0 and z==0);return self.state_id
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=block;_=x+y+z+delay+priority;panic("unexpected tick")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)! Thrown{_=facts;_=state;_=x+y+z;panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=fluid;_=x+y+z;panic("fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=block;_=x+y+z;panic("block tick")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=facts;_=x+y+z;panic("block entity")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=x+y+z;panic("block entity tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=sky_light;_=x+y+z;panic("light")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=record;panic("jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=x+y+z+dir;panic("frame signal")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("detector output")}
+}
+impl PredAccess for Held{
+    fn pred_biome(self,x:i32,y:i32,z:i32)->i32 ! Thrown{_=x+y+z;panic("biome")}
+    fn pred_outside(self,y:i32)->bool{_=y;panic("height")}
+}
+fn seed(n:i32)->i64{
+    var z=u64.wrap(n)*0x9e3779b97f4a7c15u64
+    z=(z^(z>>30))*0xbf58476d1ce4e5b9u64
+    z=(z^(z>>27))*0x94d049bb133111ebu64
+    return i64.wrap(z^(z>>31))
+}
+fn packet(id:i32,x:i32,y:i32,z:i32,n:i32)->String{
+    var w=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:id+1},source:4,x:x*8+4,y:y*8+4,z:z*8+4,volume:1.0f32,pitch:1.0f32,seed:seed(n)},State.Play,mut w)
+    assert(w.problem()==none)
+    return hex(w.into_bytes())
+}
+fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    let regs=load_registries(resources.copy(),none,mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let sound=regs.builtin[regs.find_builtin(String("sound_event"))!].id(Identifier.parse(String("minecraft:item.axe.strip"))!)!
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes}
+    var tr=Transformers.new()
+    let axe=tr.read(resources.data([(String("block_transformer"),String(".json"))]),f,rd,String("minecraft:axe"))!
+    assert(tr.list[axe][0].damage==1 and tr.list[axe][0].loot==none and tr.list[axe][0].event==0 and tr.list[axe][0].update_shape)
+    assert(tr.list[axe][0].sound==some(String("minecraft:item.axe.strip")))
+    var rand=LegacyRandom.new(42)
+    let names=["oak_wood","oak_log","dark_oak_wood","dark_oak_log","pale_oak_wood","pale_oak_log","poplar_wood","poplar_log","acacia_wood","acacia_log","cherry_wood","cherry_log","birch_wood","birch_log","jungle_wood","jungle_log","spruce_wood","spruce_log","warped_stem","warped_hyphae","crimson_stem","crimson_hyphae","mangrove_wood","mangrove_log","bamboo_block"]
+    let axes=["x","y","z"]
+    var carried=Carried{}
+    var physical=0
+    for i in 0..names.len(){
+        let name=names[i]
+        let old=f.default_state(f.block_named("minecraft:{name}")!)
+        let stripped=f.default_state(f.block_named("minecraft:stripped_{name}")!)
+        for j in 0..axes.len(){
+            let axis=String(axes[j])
+            let before=f.with_name(old,String("axis"),axis.copy())!
+            let after=f.with_name(stripped,String("axis"),axis.copy())!
+            for face in 0..6{
+                let actual=transform_at(env,tr,Held{state_id:before},mut rand,axe,face,0,0,0)!
+                assert(actual==some((0usize,after)))
+                assert(transform_at(env,tr,Held{state_id:after},mut rand,axe,face,0,0,0)! == none)
+            }
+            println("state\t{name}\t{axis}\t{before}\t{after}")
+            if j==i%3{
+                let x=2+i32.wrap(i%5)*2
+                let z=2+i32.wrap(i/5)*2
+                let y=80
+                let dx=f64(14-x)
+                let dz=f64(10-z)
+                let distance=f32.nearest((dx*dx+dz*dz).sqrt())
+                if distance<=8.0f32{carried.selector.add(Vibration{event:String("minecraft:block_change"),distance:distance,
+                    x:f64(x)+0.5,y:f64(y)+0.5,z:f64(z)+0.5,source:some((63i64,889i64))},0)}
+                physical+=1
+                println("physical\t{name}\t{axis}\t{x}\t{y}\t{z}\t{packet(sound,x,y,z,physical)}")
+            }
+        }
+    }
+    var fresh=LegacyRandom.new(42)
+    assert(rand.next_int()==fresh.next_int(),"axe consumed source RNG")
+    var bytes=List<u8>()
+    carried.to_tag().write_any(mut bytes)!
+    println("listener\t{hex(bytes)}")
+}

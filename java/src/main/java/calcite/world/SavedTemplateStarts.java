@@ -215,6 +215,57 @@ final class SavedTemplateStarts {
         return true;
     }
 
+    /** Canonical native single-piece start, with exact stock anchor and
+     * native settled height/flags, or the already reconstructed monument
+     * building. Old malformed or mixed piece graphs are never repaired in
+     * this terminal owner: its physical saved metadata must already match. */
+    static java.util.Optional<StructureStarts.Start> exactStockScatteredStart(String name,ChunkPos at,
+                                                      CompoundTag saved,SavedTemplateGeometry geometry){
+        String kind=geometry.stockScatteredKind(name);
+        if(kind==null||!(saved.children().get("references") instanceof IntTag references)||references.value()<0
+                ||!(saved.children().get("Children") instanceof ListTag children)||children.elementType()!=10
+                ||children.elements().size()!=1||!(children.elements().getFirst() instanceof CompoundTag piece))
+            return java.util.Optional.empty();
+        var fields=piece.children();
+        if(!new StringTag("minecraft:"+kind).equals(fields.get("id"))||!new IntTag(0).equals(fields.get("GD"))
+                ||!(fields.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                ||!(fields.get("O") instanceof IntTag direction))return java.util.Optional.empty();
+        int[] b=bb.value();
+        if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                ||b[1]<-2048||b[4]>2047||b[0]>b[3]||b[1]>b[4]||b[2]>b[5])return java.util.Optional.empty();
+        int x=at.x()<<4,z=at.z()<<4,d=direction.value();
+        boolean valid=switch(kind){
+            // Native buried_treasure mutates the one-cell BB to the actual
+            // chest height; the horizontal start anchor is unchanged.
+            case "btp" -> d==-1&&b[0]==x+9&&b[3]==x+9&&b[2]==z+9&&b[5]==z+9
+                    &&b[1]==b[4]&&b[1]>=-64&&b[1]<=320;
+            case "omb" -> d>=0&&d<=3&&b[0]==x-29&&b[1]==39&&b[2]==z-29
+                    &&b[3]==x+28&&b[4]==61&&b[5]==z+28;
+            case "tedp" -> scatteredShape(fields,b,x,z,d,21,15,21,2,
+                    "hasPlacedChest0","hasPlacedChest1","hasPlacedChest2","hasPlacedChest3");
+            case "tejp" -> scatteredShape(fields,b,x,z,d,12,10,15,0,
+                    "placedMainChest","placedHiddenChest","placedTrap1","placedTrap2");
+            case "tesh" -> scatteredShape(fields,b,x,z,d,7,7,9,0,"Witch","Cat");
+            default -> false;
+        };
+        if(!valid||!saved.equals(start(name,at,saved,geometry,OptionalLong.empty())))return java.util.Optional.empty();
+        var extra=new LinkedHashMap<>(fields);
+        for(var key:List.of("id","BB","O","GD"))extra.remove(key);
+        var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),
+                List.of(new StructureStarts.Piece("minecraft:"+kind,box(b),d,0,Map.copyOf(extra))));
+        return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
+    private static boolean scatteredShape(Map<String,Tag> fields,int[] b,int x,int z,int direction,
+                                          int width,int height,int depth,int sink,String... flags){
+        if(direction<0||direction>3||b[0]!=x||b[2]!=z||b[3]-b[0]+1!=((direction&1)==0?width:depth)
+                ||b[5]-b[2]+1!=((direction&1)==0?depth:width)||b[4]-b[1]+1!=height
+                ||!new IntTag(width).equals(fields.get("Width"))||!new IntTag(height).equals(fields.get("Height"))
+                ||!new IntTag(depth).equals(fields.get("Depth"))||!(fields.get("HPos") instanceof IntTag h))return false;
+        if(h.value()==-1)return b[1]==64&&java.util.Arrays.stream(flags).allMatch(k->new ByteTag((byte)0).equals(fields.get(k)));
+        return h.value()>=0&&h.value()<=320&&b[1]<=h.value()&&b[1]>=h.value()-sink;
+    }
+
     /** The other ordinary immutable terminal stock templates. Native reload
      * reconstructs their boxes from each authenticated template; evaluate
      * exactly that saved shape, never place the piece or trust a stale box. */

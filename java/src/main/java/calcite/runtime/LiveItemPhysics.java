@@ -2389,6 +2389,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     /** Dry stationary zombie ground-navigation refusal. The body is
      * physically unsupported; a held neutral wall elsewhere in its shell
      * may occlude its target but cannot affect the zero displacement. */
+    /** LandRandomPos rejects these ten actual unsupported cells before
+     * evaluating path type/malus or walk target value. Do not guess a
+     * missing holder, support, fluid, or a different candidate owner. */
+    @Override public boolean nativeBlazeLandUnsupported(List<BlockPos> trials){
+        if(trials.size()!=10)return false;
+        try(var reads=new HeldCollisionReads(level)){
+            for(var p:trials){
+                if(p.y()<=minY||p.y()>=maxY)return false;
+                var below=reads.state(p.offset(0,-1,0));
+                if(below.isEmpty()||!climbExitAir(below.getAsInt()))return false;
+            }
+        }
+        return true;
+    }
     @Override public boolean nativeAirborneMeleeSpace(Vec3 feet,double width,double height){
         var zero=SavedBodyMotion.REST;
         var cover=simpleDryCover(feet,width,height,zero);

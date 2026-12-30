@@ -63,6 +63,28 @@ final class SavedTemplateGeometry {
                 &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty()?type:-1;
     }
 
+    /** The remaining ordinary single-piece Overworld structures. The
+     * canonical piece may have moved vertically during native placement. */
+    String stockScatteredKind(String name){
+        String kind=switch(name){
+            case "minecraft:desert_pyramid" -> "tedp";
+            case "minecraft:jungle_pyramid" -> "tejp";
+            case "minecraft:swamp_hut" -> "tesh";
+            case "minecraft:buried_treasure" -> "btp";
+            case "minecraft:monument" -> "omb";
+            default -> null;
+        };
+        if(kind==null||!assets.registryOrder().contains(name))return null;
+        String type=switch(kind){
+            case "tejp" -> "minecraft:jungle_temple";
+            case "omb" -> "minecraft:ocean_monument";
+            default -> name;
+        };
+        String resource="worldgen/structure/"+name.substring(10)+".json";
+        return type.equals(assets.definition(name).get("type"))
+                &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty()?kind:null;
+    }
+
     /** Exact ordinary Overworld template family, using the current stock
      * definition and no generated or selected-pack replacement. */
     String stockTemplateStructure(String name){

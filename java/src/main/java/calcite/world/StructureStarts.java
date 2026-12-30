@@ -207,6 +207,11 @@ final class StructureStarts {
                 if(loaded.isPresent())return loaded.orElseThrow();
                 throw new UnsupportedOperationException("saved start has no exact stock mineshaft loader proof at "+pos+" for "+name);
             }
+            if(allowTerminalTemplates&&geometry.stockScatteredKind(name)!=null){
+                var loaded=SavedTemplateStarts.exactStockScatteredStart(name,pos,raw,geometry);
+                if(loaded.isPresent())return loaded.orElseThrow();
+                throw new UnsupportedOperationException("saved start has no exact stock scattered loader proof at "+pos+" for "+name);
+            }
             if(allowTerminalTemplates&&geometry.stockTemplateStructure(name)!=null){
                 var loaded=SavedTemplateStarts.exactStockTemplateStart(name,pos,raw,geometry,templates);
                 if(loaded.isPresent())return loaded.orElseThrow();

@@ -142,3 +142,30 @@ over item IDs, counts, and persisted random sequences. The 112 actual
 Calx table rolls also passed. This is a shared-host Java-only microbenchmark;
 the allocation reduction is 23.8%, the median time reduction 18.2%.
 It does not establish live server TPS or Java-versus-Calx throughput parity.
+
+## pinned terrain comparison (2026-12-30)
+
+Same sealed two-frame sweep (terrain/amplified-origin and
+terrain/overworld-origin) and surface/carver assets as the previous
+three-way comparison. Input SHA-256
+`cb4ce3c101468928fb50fb31ab488b2bc897f0b044f99f26e9d863bfdb758321`.
+Calx source `0a957126` / reference Calx compiler `ff3db0faa92327a95489169732761d34c24ce9a7`;
+Java correctness `371b39c25b611caae6b4ba7abc17b50839bf90bf`,
+perf-hot-paths `87ae848d0017`. Shared cloud CPU8, JDK21, Xms/Xmx512m,
+three independent forks each, 300 warmup and 100 measured sweeps,
+interleaved A/J/C/C/J/A/A/C/J. All 7,236 binary frames matched
+the pinned native outputs exactly.
+
+| revision | median elapsed | p95 elapsed | median process CPU per sweep |
+|---|---:|---:|---:|
+| Calx | 15.063 ms | 35.802 ms | 18.4 ms |
+| perf-hot-paths | 26.621 ms | 58.043 ms | 27.6 ms |
+| java-port | 98.843 ms | 211.407 ms | 96.6 ms |
+
+Fork medians vary substantially on the shared host, especially on the
+correctness branch (74.783/92.909/115.680 ms). The perf baseline remains
+1.77× slower than Calx in this experiment; correctness and performance
+branches intentionally remain separate. This does not establish a
+regression across different days/hosts, TPS, or an improvement against
+Calx. Future work must transfer the already validated optimized terrain
+owners only after source parity and measure the same workload again.

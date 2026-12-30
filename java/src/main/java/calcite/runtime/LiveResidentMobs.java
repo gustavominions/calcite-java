@@ -277,6 +277,7 @@ final class LiveResidentMobs {
         StockZombieMeleeGoal airborneMelee;
         boolean airborneMeleeLost;
         final LiveBlazeBehavior blaze;
+        StockBlazeAir.State blazeAir;
         boolean blazeRunning;
         WorldgenRandom.Legacy aiRandom;
         int panicTicks, targetScan, unseen;
@@ -549,7 +550,8 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());if(mob!=null&&mob.id==target.entity())mob.retireSavedAmbient();
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
-        var mob=mobs.get(uuid);if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
+        var mob=mobs.get(uuid);if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
+        if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
         if(mob!=null&&mob.freezeRandom!=null)return Optional.of(mob.freezeRandom.snapshot());
@@ -971,6 +973,17 @@ final class LiveResidentMobs {
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
+        // A continuous exact seeded stock Blaze can take the full
+        // private dry-air selector only from this actual saved constructor.
+        if(canonicalBlazeAir(mob)&&ambientSounds!=null){
+            if(birth!=null)mob.blazeAir=StockBlazeAir.State.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.blazeAir=StockBlazeAir.State.initial(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.blazeAir==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         // The no-travel, below-world ordinary body has the complete
         // base/voice/death owner independent of the dry terrain witness.
         if(canonicalSavedVoid(mob)&&!world.mobDrops()&&ambientSounds!=null){
@@ -1049,6 +1062,14 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    private boolean canonicalBlazeAir(Mob m){
+        return m.blaze!=null&&!m.noAi()&&!m.ground&&m.health==m.type.health()&&m.home==null&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.death==0&&m.hurtTime==0&&m.damageCooldown==0
+                &&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.velocity.x()==0&&m.velocity.z()==0&&LiveItemEntities.boundedDryCarry(m.velocity)
+                &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
+                &&plainLifecycle(m.original.children())&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE;
+    }
     private boolean canonicalSavedVoid(Mob m){
         if(m.slime!=null||m.pos.y()>world.minY()-64||!m.noAi()||!m.noGravity||m.ground||m.baby()||m.jockey
                 ||m.fireTicks!=0||m.air!=300||m.fallDistance!=0||!m.velocity.equals(SavedBodyMotion.REST)
@@ -1532,6 +1553,13 @@ final class LiveResidentMobs {
                 // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
                 brightIdle(m);
             }
+            if(m.blazeAir!=null){
+                if(tickNativeBlazeAir(m,from,owner,blazeWet)){
+                    finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();
+                    m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.blazeAir=null;m.ambientUnproved=true;
+            }
             // The complete owned native zero-input float turn is a
             // separate route. No approximate wandering/float random is
             // consumed if its actual held physical candidate succeeds.
@@ -1982,6 +2010,73 @@ final class LiveResidentMobs {
             world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
             return true;
         }finally{world.discardNativeResidentReads();}
+    }
+    LiveBlazeBehavior.View blazeAirView(UUID id){
+        var m=mobs.get(id);return m==null||m.blazeAir==null?null:m.blaze.view(m.blazeAir.attacking());
+    }
+    private boolean tickNativeBlazeAir(Mob m,ChunkPos from,LiveItemEntities owner,boolean wet)throws IOException{
+        if(owner==null||ambientSounds==null||wet||inRain(m)||!canonicalBlazeAir(m)
+                ||!m.path.isEmpty()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
+                ||!Objects.equals(m.target,m.blazeAir.target())||!world.residentSearchAccessible(from))return false;
+        // LookAtPlayer has no candidate in this entire ordinary roster;
+        // the selected hostile players can still be in native follow range.
+        for(var p:nearbyPlayers.values())if(distanceSquared(m.pos,p.position())<=64)return false;
+        teams.refresh();
+        // The existing strict held-collider sight witness is shared by
+        // stock slime contacts. A missing/custom/unreadable ray is not
+        // evidence that a potential player is absent from the native search.
+        var sight=new HashMap<UUID,Boolean>();
+        var eye=new Vec3(m.pos.x(),m.pos.y()+m.eyeHeight(),m.pos.z());
+        for(var e:players.entrySet()){
+            var p=e.getValue();if(!mayTarget(m,e.getKey(),p))continue;
+            if(!Objects.equals(e.getKey(),m.target)&&!Double.isFinite(p.sight().score(true,m.pos,eye.y(),p.position(),m.followRange)))continue;
+            if(!p.sight().equals(ResidentHostileSight.PLAIN))return false;
+            Boolean visible=world.stockSlimeSight(eye,new Vec3(p.position().x(),p.position().y()+p.eyes(),p.position().z()));
+            if(visible==null)return false;
+            sight.put(e.getKey(),visible);
+        }
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        var step=StockBlazeAir.step(m.blazeAir,m.id,m.age+1,m.noAction+1,m.pos,m.eyeHeight(),m.velocity.y(),m.followRange,
+                voice,m.presentation.silent(),new StockBlazeAir.Search(){
+                    public StockBlazeAir.Aim existing(UUID id){
+                        var p=players.get(id);return p!=null&&mayTarget(m,id,p)
+                                ?new StockBlazeAir.Aim(id,p.position(),p.eyes(),Boolean.TRUE.equals(sight.get(id))):null;
+                    }
+                    public StockBlazeAir.Aim nearest(){
+                        double best=Double.POSITIVE_INFINITY;StockBlazeAir.Aim found=null;
+                        for(var e:players.entrySet()){
+                            var p=e.getValue();if(!mayTarget(m,e.getKey(),p))continue;
+                            double d=p.sight().score(true,m.pos,m.pos.y()+m.eyeHeight(),p.position(),m.followRange);
+                            if(d<best&&Boolean.TRUE.equals(sight.get(e.getKey()))){best=d;found=new StockBlazeAir.Aim(e.getKey(),p.position(),p.eyes(),true);}
+                        }
+                        return found;
+                    }
+                    public boolean allLandUnsupported(List<BlockPos> trials){return world.nativeBlazeLandUnsupported(trials);}
+                });
+        if(step==null)return false;
+        var wanted=new Vec3(0,step.wantedY(),0);
+        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        var moved=world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
+        if(moved==null||moved.onGround()||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        // Commit only after candidate RNG, selection and the actual held
+        // body sweep prove the whole turn.
+        if(step.ambient()!=null)ambientSounds.accept(step.ambient());
+        m.noAction++;m.target=step.next().target();m.nearestPlayerGoal=m.target!=null;
+        m.unseen=step.next().unseen();m.blazeRunning=step.next().attacking();m.blaze.restore(step.next().behavior());
+        m.dx=m.dz=0;
+        if(m.look==null)m.look=new ResidentLookControl(m.yaw);
+        if(step.aim()!=null)m.look.at(step.aim().at(),step.aim().eyes(),10F,10F);
+        else if(step.idleLook()!=null){
+            var look=step.idleLook();m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+        }
+        m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);m.look.body(m.pos,moved.position(),m.yaw);
+        double dy=moved.position().y()-m.pos.y();
+        if(dy<0)m.fallDistance-=dy;
+        relocate(m,moved.position());m.ground=false;
+        m.velocity=new Vec3(0,(wanted.y()-(m.noGravity?0:.08))*(double)(1F-(1F-.98F)*1F),0);
+        m.blazeAir=step.next();
+        if(m.nativeBodyRandom)m.aiRandom.restore(m.blazeAir.random());
+        return true;
     }
     private boolean tickNativeDryStroll(Mob m,LiveItemEntities owner){
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
@@ -3067,7 +3162,7 @@ final class LiveResidentMobs {
         if(species.empty())kinSections.remove(mob.name);
     }
     private void relocate(Mob mob,Vec3 at){
-        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();mob.voidRandom=null;}
+        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();mob.voidRandom=null;mob.blazeAir=null;}
         long before=kinKey(mob.pos),after=kinKey(at);
         if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
         mob.pos=at;
@@ -3954,6 +4049,7 @@ final class LiveResidentMobs {
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.ambientUnproved=true;mob.retireSavedAmbient();
         if(!mob.voidStriking)mob.voidRandom=null;
+        mob.blazeAir=null;
         if(!mob.breathingStriking)mob.retireBreathing();
         if(!mob.cactusStriking)mob.retireCactus();
         if(!mob.freezeStriking)mob.retireFreeze();

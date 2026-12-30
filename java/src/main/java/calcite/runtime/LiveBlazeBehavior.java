@@ -20,6 +20,13 @@ final class LiveBlazeBehavior {
     private int hoverTime;
     private float hoverOffset;
 
+    record View(boolean running,int step,int time,int unseen,boolean charged,int hoverTime,float hoverOffset) {}
+    View view(boolean running){return new View(running,step,time,unseen,charged,hoverTime,hoverOffset);}
+    LiveBlazeBehavior copy(){var out=new LiveBlazeBehavior();out.restore(this);return out;}
+    void restore(LiveBlazeBehavior before){
+        step=before.step;time=before.time;unseen=before.unseen;charged=before.charged;
+        hoverTime=before.hoverTime;hoverOffset=before.hoverOffset;
+    }
     void start() {
         step = 0;
     }

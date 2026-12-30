@@ -1,0 +1,240 @@
+module test.stock_blaze_air_goal_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.goals.{Goal}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb,CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub stone:u32; pub ticking:bool; pub listing:bool}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=x+z
+        return some(if y==63{self.stone}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> { _=set; return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _=stack;return List<(i32,JavaHashMap<String,Tag>)>()
+    }
+}
+fn row(mode:i32,silent:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=match parse(String(#"{id:"minecraft:blaze",Pos:[8.5d,200.0d,8.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:0b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:20.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,NoGravity:1b}"#)){ok(v)=>v,err(e)=>panic("{e}")} else panic("tag")
+    var r=data.copy();r.insert(String("UUID"),uuid_tag((3171i64,1i64)))
+    if mode==0{r.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(-0.2),Tag.Double(0.0)]))}
+    if mode==1{_=r.remove(String("NoGravity"))}
+    if mode==2{r.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(0.06),Tag.Double(0.0)]))}
+    if silent{r.insert(String("Silent"),Tag.Byte(1i8))}
+    return r
+}
+fn player(id:i32,y:f64,enemy:bool)->Follower{
+    let a=Aabb{min_x:8.5-f64(0.6f32)/2.0,min_y:y,min_z:8.5-f64(0.6f32)/2.0,max_x:8.5+f64(0.6f32)/2.0,max_y:y+f64(1.8f32),max_z:8.5+f64(0.6f32)/2.0}
+    return Follower{id:id,x:8.5,y:y,z:8.5,eyes:1.62f32,spectator:not enemy,dead:false,enemy:enemy,seen_as_enemy:enemy,bounds:some(a)}
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="blaze"{kind=u32.wrap(i);break}}
+    for mode in 0..=6{for start_id in [1,2]{
+        var es=Entities.new();var seeds=Seeds{base:some(1785i64)};es.mob_drops=false;es.mob_griefing=false
+        var lines=List<Entry>();var id=start_id
+        let silent=start_id==2
+        es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(mode,silent),mut lines)!)
+        es.tick_again(id,0u64)
+        for turn in 1..=46{
+            let time=i64(turn)
+            if mode==5 and turn==24{
+                let Tag.Compound(saved)=es.saved(id) else panic("cold")
+                es=Entities.new();es.mob_drops=false;es.mob_griefing=false;id+=1
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),saved,mut lines)!)
+                es.tick_again(id,0u64)
+            }
+            let feet=es.mob(id).living.body.y
+            var players=List<Follower>()
+            if mode==2 or mode==5 or (mode==6 and turn>=14){players.push(player(100,feet-24.0,true))}
+            if mode==3{players.push(player(100,feet+24.0,true))}
+            if mode==4{players.push(player(100,feet-24.0,true));players.push(player(101,feet+24.0,true));players.push(player(102,feet+16.0,false))}
+            es.game_time=time
+            let air=Air{stone:stone,ticking:true,listing:true}
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,players,mut sounds){}
+            es.end_tick()
+            let a=es.mob(id)
+            for (_,running,g) in a.live_goals().debug_entries(){
+                if let Goal.BlazeAttack(state)=g{
+                    print("{mode} {start_id} {turn} {id} {feet.to_bits()} {a.target_unchecked() ?? -1} {running} {state.step} {state.time} {state.last_seen} {a.no_action_time} {a.blaze_next} {a.blaze_offset.to_bits()} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {sounds.len()}")
+                    for s in sounds{print(" {s.sound} {s.volume.to_bits()} {s.pitch.to_bits()}")}
+                    println("")
+                }
+            }
+        }
+    }}
+}
