@@ -2773,7 +2773,15 @@ final class LiveResidentMobs {
         var before=sheep?sheepBefore.stroll():m.pigStroll;
         if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
-        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
+        // The native selected adult has no new path/receiver authority.
+        // In dry flight with no retained path it can touch absent rows
+        // while its own center stays in the already admitted column.
+        var edgeAsk=StockGroundMotion.control(m.pos,m.velocity,m.yaw,false,null,0,StockGroundMotion.Jump.REST).wanted();
+        boolean edge=!m.ground&&before.nav().done()&&before.fence()==null
+                &&owner.missingReadResidents(m.box(),edgeAsk)&&isolatedDryCarry(m,edgeAsk);
+        if(edge){
+            if(!world.beginNativeLivingEdgeReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),edgeAsk))return false;
+        }else world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             var upper=sheep?StockSheepTravel.step(sheepBefore,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
                     nativeFarmSearch(m),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
@@ -2808,9 +2816,17 @@ final class LiveResidentMobs {
             var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
             if(control.lifted()||control.jump().moving())return false;
             var wanted=control.wanted();
-            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+            if(!isolatedDryCarry(m,wanted))return false;
             LiveItemEntities.Move move;
-            if(sheep){
+            if(edge){
+                // A new path/control or a movement beyond the accepted
+                // held-center air witness cannot consume this prefix.
+                if(!wanted.equals(edgeAsk)||!nav.done()||turn.started()
+                        ||!owner.missingReadResidents(m.box(),wanted))return false;
+                move=world.simpleDryLivingEdge(m.pos,(float)m.width(),(float)m.height(),wanted);
+                if(move==null)return false;
+            }else if(!owner.simpleCarryResidents(m.box(),wanted))return false;
+            else if(sheep){
                 // Sheep may eat its grass into a real dirt cell. The
                 // already owned neutral full-cube collector proves the
                 // complete mixed floor sweep, not a uniform-plane guess.

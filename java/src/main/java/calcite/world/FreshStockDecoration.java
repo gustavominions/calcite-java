@@ -612,6 +612,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     @Override public List<StockWorldGeneration.LateDecoration> lateDecorations(){return late;}
+    @Override public List<LegacyTerrainBlender.PackedReceipt> blended(){return taken?blendRegion.packedReceipts():List.of();}
 
     public List<ChunkPos> decorationOrder() { return decorationPlan; }
 

@@ -2943,6 +2943,30 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             for(var world:dimensions.values())world.flushItems();
         }
+        private TicketedStockWorld queuedTerrainWorld;
+        public boolean beginOrdinaryTerrainCheckpoint(java.util.concurrent.ExecutorService lane)throws IOException{
+            check();
+            if(lane==null||queuedTerrainWorld!=null||queuedEntityWorld!=null||!emptyPregenRoster()
+                    ||!managed.isEmpty()||pregen!=null&&pregen.pending()||hasOrdinaryEntityCheckpointWork()||
+                    !save.ordinaryTerrainSidecarsIdle())return false;
+            TicketedStockWorld candidate=null;
+            for(var world:dimensions.values()){
+                if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers()))return false;
+                if(world.simulation.periodicTerrainWork(timeline.gameTime)){
+                    if(candidate!=null)return false;candidate=world;
+                }
+            }
+            if(candidate==null||!candidate.simulation.beginPeriodicTerrain(timeline.gameTime,lane))return false;
+            queuedTerrainWorld=candidate;return true;
+        }
+        public boolean collectOrdinaryTerrainCheckpoint(boolean wait)throws IOException{
+            check();var world=queuedTerrainWorld;if(world==null)return true;
+            try{
+                if(!world.level.collectPeriodicTerrain(wait))return false;
+            }catch(IOException|RuntimeException|Error failure){queuedTerrainWorld=null;throw failure;}
+            queuedTerrainWorld=null;return true;
+        }
+
         /** Persist the live block and fluid queues in every dimension at the same game time. */
         public void checkpointChunks()throws IOException {checkpointChunks(false);}
         public void checkpointChunks(boolean ordinaryPeriodic)throws IOException{

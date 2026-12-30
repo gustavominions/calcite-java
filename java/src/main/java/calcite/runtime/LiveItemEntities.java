@@ -242,6 +242,10 @@ public final class LiveItemEntities {
         default Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){return Optional.empty();}
         default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean grounded,StockSlimeAi.Turn move){return false;}
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
+        /** Already selected ordinary farm travel at a missing neighbor;
+         * this private source prefix must precede its actual goal pass. */
+        default boolean beginNativeLivingEdgeReads(Vec3 feet,float width,float height,float eyes,Vec3 wanted){return false;}
+        default Move simpleDryLivingEdge(Vec3 feet,float width,float height,Vec3 wanted){return null;}
         default void freezeNativeResidentReads(Move accepted){}
         default void discardNativeResidentReads(){}
         default boolean acceptNativeResidentReads(Move move,Vec3 feet,float width,float height,Vec3 ask,Vec3 actual){return false;}
@@ -4292,10 +4296,11 @@ public final class LiveItemEntities {
         }
         return true;
     }
-    /** The item already moved under the held-center collision owner.
-     * Missing neighbors have no active resident body; do not treat a stale
-     * or opaque parked entity column as proof of an empty one. */
-    private boolean missingReadResidents(Aabb body,Vec3 wanted){
+    /** An existing admitted body at its held-center edge. Missing neighbors
+     * have no active resident body; a stale or opaque parked column is not
+     * evidence of an empty one. Actual read/movement authorization is separate. */
+    boolean missingReadResidents(Aabb body,Vec3 wanted){
+        check();
         if(!boundedDryCarry(wanted))return false;
         var shell=dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
         var low=ChunkPos.containing(shell.minX(),shell.minZ());

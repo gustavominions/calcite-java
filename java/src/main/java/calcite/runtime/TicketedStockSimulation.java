@@ -461,6 +461,24 @@ public final class TicketedStockSimulation implements AutoCloseable {
         return true;
     }
     record QueueSnapshot(ChunkPos position,SavedChunkTicks.Queues queues){}
+    private java.util.List<QueueSnapshot> periodicSnapshots(long gameTime)throws IOException{
+        var snapshots=new java.util.ArrayList<QueueSnapshot>();
+        for(var at:List.copyOf(registered)){
+            var b=blocks.save(at,gameTime).orElseThrow();var f=fluids.save(at,gameTime).orElseThrow();
+            var pos=new calcite.world.ChunkPos(at.x(),at.z());
+            var previous=level.full(pos).orElseThrow(()->new IOException("checkpoint tick column is no longer held")).ticks();
+            if(b.isEmpty()&&f.isEmpty()&&previous.blocks().isEmpty()&&previous.fluids().isEmpty())continue;
+            snapshots.add(new QueueSnapshot(at,new SavedChunkTicks.Queues(b,f)));
+        }
+        return java.util.List.copyOf(snapshots);
+    }
+    boolean periodicTerrainWork(long time)throws IOException{
+        check();return level.periodicTerrainWork()||!periodicSnapshots(time).isEmpty();
+    }
+    boolean beginPeriodicTerrain(long time,java.util.concurrent.ExecutorService lane)throws IOException{
+        check();return hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()&&
+                live.beginPeriodicTerrain(periodicSnapshots(time),time,lane);
+    }
     void checkpoint(long gameTime,boolean ordinaryPeriodic)throws IOException{
         check();
         if(ordinaryPeriodic&&hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()){

@@ -1,0 +1,66 @@
+/// Actual native Scheduler.peeked_old/blender_at/blended receipt and
+/// PackedRest's exact named NBT blending_data entry for physical sources.
+module native_held_blending_receipt
+
+import std.fs.{read}
+import std.io.{write,flush}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData,ChunkRest,PackedRest}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.blending.{old_chunk_of}
+import worldgen.generator.{blend_tables_of}
+import worldgen.scheduler.{Scheduler,Saved}
+import worldgen.structures.{Structures,RingSearch}
+
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let data=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(data,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let format=ChunkFormat.new(reg)!
+    var scheduler=Scheduler.new(Structures {sets:[],registered:0,structures:[],structure_ids:Map<String,usize>()},List<RingSearch>())
+    scheduler.set_blend_tables(blend_tables_of(f))
+    var out=List<u8>()
+    word(mut out,0x424c4e44u32);word(mut out,4u32)
+    for (x,z,file) in [(36,32,"old0.nbt"),(36,33,"old1.nbt"),(37,32,"old2.nbt"),(36,31,"old3.nbt")] {
+        let raw=read(file)!
+        // Native's fast parser deliberately defers blending_data to the
+        // ordinary complete NBT load, just as the physical saved reader does.
+        var offset=0usize
+        var accounter=Accounter.unlimited()
+        let Tag.Compound(fields)=read_unnamed(raw,mut offset,mut accounter)! else panic("native old saved root")
+        let made=ChunkData.parse(format,-4,24,fields,mut logs)!!
+        let old=old_chunk_of(format,table,made,-4,24)!
+        if not old.blends or not old.biomes_done {panic("native stock old FULL receipt")}
+        scheduler.peeked_old(x,z,Saved.Full,none,some(old))
+        word(mut out,u32.wrap(x));word(mut out,u32.wrap(z));word(mut out,u32.wrap(raw.len()));out.extend(raw)
+    }
+    _=scheduler.blender_at(32,32)!
+    if scheduler.blended.len()!=4 {panic("native scheduler did not calculate the four old sources")}
+    word(mut out,u32.wrap(scheduler.blended.len()))
+    for (x,z,packed) in scheduler.blended {
+        var rest=ChunkRest.empty(24)
+        rest.blending=some(packed.copy())
+        var bytes=List<u8>()
+        PackedRest.of(rest).write_blending_entry(mut bytes)
+        word(mut out,u32.wrap(x));word(mut out,u32.wrap(z));word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+    }
+    // The native scheduler works old data once, not each subsequent job.
+    scheduler.blended.clear()
+    _=scheduler.blender_at(32,32)!
+    if not scheduler.blended.is_empty() {panic("native held old source recalculated")}
+    write(out);flush()
+}

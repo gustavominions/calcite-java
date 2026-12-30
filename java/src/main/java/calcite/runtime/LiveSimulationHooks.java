@@ -304,6 +304,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         }
     }
     boolean groupsPeriodicQueueRegion(){return world.stablePassiveSupport()&&level.groupsPeriodicQueueRegion();}
+    boolean beginPeriodicTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
+            java.util.concurrent.ExecutorService lane)throws IOException{
+        return level.beginPeriodicTerrain(snapshots,time,codec,lane,blocks::unloadBlockEntities);
+    }
     void checkpointQueueRegions(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time)throws IOException{
         if(!world.stablePassiveSupport())throw new IOException("periodic tick batch has pending live terrain publications");
         level.checkpointQueueRegions(snapshots,time,codec,blocks::unloadBlockEntities);

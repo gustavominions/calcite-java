@@ -445,9 +445,7 @@ public final class LiveStockStations {
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts,
               LiveSavedVibrations vibrations,LiveSavedJukeboxes jukeboxes,LiveBells bells,StockEmptyCrafter crafters) throws IOException {
         for(var column:columns) {
-            var full=level.full(new calcite.world.ChunkPos(column.x(),column.z()));
-            if(full.isEmpty()||full.orElseThrow().document()==null)continue;
-            var entities=full.orElseThrow().document().tag().children().get("block_entities");
+            var entities=level.stationScanRows(new calcite.world.ChunkPos(column.x(),column.z())).orElse(null);
             if(!(entities instanceof ListTag list))continue;
             for(var raw:list.elements()) {
                 if(!(raw instanceof CompoundTag entity))continue;

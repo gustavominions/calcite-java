@@ -144,6 +144,7 @@ public final class SavedWorldStart implements AutoCloseable {
         return ordinaryRegionRead(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
     }
     private <T> T ordinaryRegionRead(StockRegionInbox.ReadScope scope,StockRegionInbox.Read<T> operation)throws IOException {
+        awaitTerrainScope(scope);
         // Nested operations already own the physical lock and cannot wait on the lane.
         if(Thread.holdsLock(this))return operation.run();
         var pending=stockRegionInbox.askWithin(scope,operation);
@@ -2420,6 +2421,12 @@ public final class SavedWorldStart implements AutoCloseable {
         private StockTicketSave(String dimension,WorldTimeFiles.Image image,CompoundTag payload){
             this.dimension=dimension;this.image=image;this.payload=payload;
         }
+        public boolean pending(Map<Long,Long> timers)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                return image.bytes()==null||!stockPortalSnapshot(payload,timers).equals(payload);
+            }
+        }
         public void checkpoint(Map<Long,Long> timers)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
@@ -2542,6 +2549,13 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockEntityCheckpoint stockEntityCheckpoint;
     private StockSavedDataCheckpoint stockSavedDataCheckpoint;
     private volatile StockPoiCheckpoint stockPoiCheckpoint;
+    private volatile StockTerrainCheckpoint stockTerrainCheckpoint;
+    private Runnable stockTerrainCheckpointWriteWitness;
+    synchronized void observeStockTerrainCheckpointWrite(Runnable witness)throws IOException{
+        active();if(stockTerrainCheckpoint!=null||stockTerrainCheckpointWriteWitness!=null)
+            throw new IOException("periodic terrain witness already active");
+        stockTerrainCheckpointWriteWitness=Objects.requireNonNull(witness);
+    }
     private int portalPoiReaders;
     // Package-local physical test witness after the complete writable-file
     // compare and immediately before the actual sidecar payload publication.
@@ -2604,7 +2618,7 @@ public final class SavedWorldStart implements AutoCloseable {
             StockRandomSequenceSave sequences,StockStopwatchSave stopwatches,
             java.util.concurrent.ExecutorService lane)throws IOException{
         active();requireKnownSave();
-        if(lane==null||stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||!canQueueStockEntityCheckpoint()
+        if(lane==null||stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null||!canQueueStockEntityCheckpoint()
                 ||ordinaryRandomSequenceOwner!=null||schedule.scope!=this||sequences.scope!=this||stopwatches.scope!=this)
             return false;
         stopwatches.check();
@@ -2754,7 +2768,7 @@ public final class SavedWorldStart implements AutoCloseable {
             calcite.runtime.LiveItemEntities.EntityCheckpointImages images,int timestamp,
             java.util.concurrent.ExecutorService lane)throws IOException {
         active();requireKnownSave();
-        if(lane==null||stockEntityCheckpoint!=null||stockSavedDataCheckpoint!=null||stockPoiCheckpoint!=null||!canQueueStockEntityCheckpoint()
+        if(lane==null||stockEntityCheckpoint!=null||stockSavedDataCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null||!canQueueStockEntityCheckpoint()
                 ||!(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
                 ||stockEntityStores.get(dimension)!=store||!images.claim(store))return Optional.empty();
         var old=images.before();var next=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
@@ -2844,12 +2858,86 @@ public final class SavedWorldStart implements AutoCloseable {
         return uncertain;
     }
 
+    /** The earlier ordinary terrain cut must not overtake a pending
+     * sidecar or map write which the old synchronous path ordered after it. */
+    public synchronized boolean ordinaryTerrainSidecarsIdle(){
+        return (stockMapStore==null||stockMapStore.dirtyFrames.isEmpty())
+                &&pendingStockPois.values().stream().allMatch(Map::isEmpty);
+    }
+
+    private final class StockTerrainCheckpoint implements TicketedStockChunks.Storage.PeriodicReceipt{
+        private final Thread owner=Thread.currentThread();
+        private final StockTerrainPeriodicCut cut;
+        private final java.util.concurrent.FutureTask<Void> task;
+        private final Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources;
+        private volatile SaveWriteUncertain fence;
+        private TicketedStockChunks.Storage.PeriodicResult result;
+        private boolean accepted;
+        private StockTerrainCheckpoint(StockTerrainPeriodicCut cut,int timestamp,StockTerrainPeriodicCut.Lease lease,
+                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources,Runnable witness){
+            this.cut=cut;this.transferSources=transferSources;
+            task=new java.util.concurrent.FutureTask<>(()->{
+                cut.write(timestamp,()->{
+                    if(stockTerrainCheckpoint!=this||closed||!lock.isValid()||lock.isShared()||rescue!=null||uncertainSave!=null)
+                        throw new IOException("periodic terrain lease changed",uncertainSave);
+                    lease.verify();
+                },failure->fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure),witness);
+                return null;
+            });
+        }
+        @Override public boolean done(){return task.isDone();}
+        @Override public TicketedStockChunks.Storage.PeriodicResult await()throws IOException{
+            if(Thread.currentThread()!=owner||Thread.holdsLock(SavedWorldStart.this))
+                throw new IOException("foreign periodic terrain collector");
+            synchronized(SavedWorldStart.this){
+                active();if(stockTerrainCheckpoint!=this||result!=null)throw new IOException("periodic terrain receipt changed");
+            }
+            boolean interrupted=false;Throwable failure=null;
+            try{
+                for(;;)try{task.get();break;}
+                catch(InterruptedException waiting){interrupted=true;}
+                catch(java.util.concurrent.ExecutionException failed){failure=fence==null?failed.getCause():fence;break;}
+                result=new TicketedStockChunks.Storage.PeriodicResult(cut.accepted(),failure);
+                return result;
+            }finally{if(interrupted)Thread.currentThread().interrupt();}
+        }
+        @Override public void finish(boolean liveAccepted)throws IOException{
+            if(Thread.currentThread()!=owner)throw new IOException("foreign periodic terrain owner");
+            synchronized(SavedWorldStart.this){
+                if(stockTerrainCheckpoint!=this||result==null||!task.isDone())
+                    throw new IOException("periodic terrain result not definitive");
+                if(fence!=null&&uncertainSave==null)uncertainSave=fence;
+                try{
+                    if(liveAccepted)transferSources.accept(result.accepted());
+                    else if(!result.accepted().isEmpty()&&uncertainSave==null)
+                        uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,new IOException("periodic terrain lost a live accepted holder"));
+                    accepted=liveAccepted&&result.failure()==null;
+                }catch(RuntimeException|Error lost){
+                    if(uncertainSave==null)uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,lost);
+                    throw lost;
+                }finally{stockTerrainCheckpoint=null;}
+            }
+        }
+    }
+
+    private void awaitTerrainScope(StockRegionInbox.ReadScope scope)throws IOException{
+        var receipt=stockTerrainCheckpoint;
+        if(receipt!=null){receipt.cut.awaitScope(scope);requireHealthySave();}
+    }
+    private void awaitTerrainRegion(String dimension,ChunkPos pos)throws IOException{
+        awaitTerrainScope(new StockRegionInbox.Region(dimension,pos.regionX(),pos.regionZ()));
+    }
+    private void awaitTerrainAll()throws IOException{
+        var receipt=stockTerrainCheckpoint;
+        if(receipt!=null){receipt.cut.awaitAll();requireHealthySave();}
+    }
+
     /** Native POI-only ordinary periodic owner: no competing earlier
      * ancillary/entity receipt, no peers/rescue/provider, no active portal
      * physical reader. A refused capture keeps the original sync route. */
     public synchronized boolean beginStockPoiCheckpoint(java.util.concurrent.ExecutorService lane)throws IOException{
         active();requireKnownSave();
-        if(lane==null||stockPoiCheckpoint!=null||stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null
+        if(lane==null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null||stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null
                 ||portalPoiReaders!=0||!canQueueStockEntityCheckpoint())return false;
         var sources=new ArrayList<StockPoiPeriodicCut.Source>();
         try{
@@ -3077,6 +3165,10 @@ public final class SavedWorldStart implements AutoCloseable {
         var earlyPois=startupPoiReads.remove(dimension);
         stockStorageOpened.add(dimension);
         return new calcite.runtime.TicketedStockChunks.Storage() {
+            private Optional<byte[]> readTerrain(ChunkPos pos)throws IOException{
+                awaitTerrainRegion(dimension,pos);
+                return VoidChunkFrontier.read(region,pos);
+            }
             private final Map<ChunkPos,StartupChunkRead> startupSlots=early==null?new HashMap<>():new HashMap<>(early.slots());
             private Map<ChunkPos,StartupChunkRead> startupProtos=early==null||early.protos().isEmpty()?null:new HashMap<>(early.protos());
             private Map<ChunkPos,StartupChunkRead> startupOuterFulls=early==null||early.outerFulls().isEmpty()?null:new HashMap<>(early.outerFulls());
@@ -3156,6 +3248,22 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean stockLocateUnkeyed()throws IOException{
                 synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges();}
             }
+            @Override public boolean proveHeldBlending(ChunkNbtDocument source)throws IOException{
+                var at=source.position();
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        if(!dimension.equals(OVERWORLD)||!realm.type().equals(OVERWORLD)||!unkeyed||rescue!=null||
+                                declaredRegistryPresent||declaredBlockStorage!=null||managedRuntime!=null||managedPlayerSource!=null||
+                                managedProviderQueue!=null||!ticks.isStockOwner()||!feed.usesVanillaRegistries()||
+                                !dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges()||
+                                !LegacyTerrainBlender.heldPackedSource(source,realm.bounds())||sourceForPromotion.containsKey(source)||
+                                normalizedForPoi.containsKey(source)||pendingEntities.containsKey(source)||pendingPois.containsKey(at))return false;
+                        var now=readTerrain(at);
+                        return now.isPresent()&&Arrays.equals(now.orElseThrow(),source.bytes());
+                    }
+                });
+            }
             @Override public boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{
                 var scope=new StockRegionInbox.RegionSpan(dimension,(center.x()-1)>>5,(center.x()+1)>>5,
                         (center.z()-1)>>5,(center.z()+1)>>5);
@@ -3172,7 +3280,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             if(Math.abs((long)at.x()-center.x())>1||Math.abs((long)at.z()-center.z())>1||!seen.add(at)||
                                     !SavedDryUpgrade.source(doc,realm.bounds(),chestCenter&&at.equals(center))||sourceForPromotion.containsKey(doc)||
                                     normalizedForPoi.containsKey(doc)||pendingEntities.containsKey(doc)||pendingPois.containsKey(at))return false;
-                            var now=VoidChunkFrontier.read(region,at);
+                            var now=readTerrain(at);
                             if(now.isEmpty()||!Arrays.equals(now.orElseThrow(),doc.bytes()))return false;
                         }
                         return true;
@@ -3186,7 +3294,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null)return TicketedStockChunks.StartsRead.Empty.REFUSED;
-                        var raw=VoidChunkFrontier.read(region,at);
+                        var raw=readTerrain(at);
                         var early=takeStartupProto(at,raw.orElse(null));
                         if(early==null)early=takeStartupOuterFull(at,raw.orElse(null));
                         if(raw.isEmpty())return TicketedStockChunks.StartsRead.Empty.MISSING;
@@ -3207,7 +3315,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null||!permit.get())return Optional.empty();
-                        byte[] terrain=VoidChunkFrontier.read(region,at).orElse(null);
+                        byte[] terrain=readTerrain(at).orElse(null);
                         awaitPoiRegion(dimension,at);
                         byte[] priorPoi=VoidChunkFrontier.read(poi,at).orElse(null);
                         if(generated){
@@ -3232,7 +3340,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(!used.compareAndSet(false,true))throw new IOException("consumed proto POI acceptance");
                                 if(!permit.get()||!unkeyed||dataPacks.hasWorldChanges()||rescue!=null||
                                         currentPendingPoi(pendingPois,at)!=previous||
-                                        !java.util.Arrays.equals(terrain,VoidChunkFrontier.read(region,at).orElse(null))||
+                                        !java.util.Arrays.equals(terrain,readTerrain(at).orElse(null))||
                                         !java.util.Arrays.equals(priorPoi,VoidChunkFrontier.read(poi,at).orElse(null)))
                                     return false;
                                 // Same ordinary POI checkpoint owner as full-column loads.
@@ -3252,8 +3360,9 @@ public final class SavedWorldStart implements AutoCloseable {
                             integer(document.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
                         throw new IOException("invalid starts-only parked document");
                     awaitPoiRegion(dimension,at);
-                    if(VoidChunkFrontier.read(region,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())return false;
+                    if(readTerrain(at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())return false;
                     byte[] encoded=AnvilCompression.DEFLATE.compress(document.bytes());boolean writing=false;
+                    awaitTerrainRegion(dimension,at);
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe starts-only region");
                         // Never replace another owner's newer stage, even if the original scan missed it.
@@ -3274,7 +3383,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();
-                        var raw=VoidChunkFrontier.read(region,at);
+                        var raw=readTerrain(at);
                         if(raw.isEmpty())return calcite.runtime.StockLocateStarts.unknown(at);
                         var document=ChunkNbtDocument.read(raw.orElseThrow());
                         // Native starts_scan applies a partial datafix. The full-chunk migration
@@ -3299,7 +3408,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();
-                        var raw=VoidChunkFrontier.read(region,at);
+                        var raw=readTerrain(at);
                         if(raw.isEmpty())return Optional.empty();
                         var document=normalizedInput(raw.orElseThrow(),at);
                         if(!LegacyProtoCompletion.hasSavedStarts(document))return Optional.empty();
@@ -3316,7 +3425,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 boolean active=false;
                 synchronized(SavedWorldStart.this){
                     check();
-                    var bytes=VoidChunkFrontier.read(region,position);
+                    var bytes=readTerrain(position);
                     if(bytes.isPresent()){
                         var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                         active=doc.position().equals(position)&&resumableActivePlainRetrogen(doc);
@@ -3334,7 +3443,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(!(generator instanceof StockWorldGeneration stock)||!dimension.equals(stock.dimension())
                             ||!expectedSettings.equals(stock.settings()))
                         throw new IOException("finalized plain retrogen requires its stock generation owner");
-                    if(!Arrays.equals(center.bytes(),VoidChunkFrontier.read(region,center.position()).orElse(null)))
+                    if(!Arrays.equals(center.bytes(),readTerrain(center.position()).orElse(null)))
                         throw new IOException("finalized plain retrogen physical source changed");
                     return Optional.of(stock.resumeFinalizedPlainRetrogen(center,physical));
                 }
@@ -3343,7 +3452,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 boolean activeZero;
                 synchronized(SavedWorldStart.this){
                     check();
-                    var bytes=VoidChunkFrontier.read(region,position);
+                    var bytes=readTerrain(position);
                     if(bytes.isEmpty())return List.of();
                     var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!doc.position().equals(position)||!resumableZeroStructureRetrogen(doc))return List.of();
@@ -3355,7 +3464,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 boolean activeGap;
                 synchronized(SavedWorldStart.this){
                     check();
-                    var bytes=VoidChunkFrontier.read(region,position);
+                    var bytes=readTerrain(position);
                     if(bytes.isEmpty())return List.of();
                     var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!doc.position().equals(position)||!resumablePositiveStructureBorder(doc))return List.of();
@@ -3371,7 +3480,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(!permitted.get()||!resumablePositiveStructureBorder(center)
                             ||!(generator instanceof StockWorldGeneration stock)||!dimension.equals(stock.dimension())
                             ||!expectedSettings.equals(stock.settings()))return Optional.empty();
-                    if(!Arrays.equals(center.bytes(),VoidChunkFrontier.read(region,center.position()).orElse(null)))
+                    if(!Arrays.equals(center.bytes(),readTerrain(center.position()).orElse(null)))
                         return Optional.empty();
                     return Optional.of(stock.resumePositiveStructureBorder(center,physical,realm.bounds(),savedTemplateGeometry));
                 }
@@ -3412,6 +3521,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
                         var regionKey=new ChunkPos(rx,rz);
                         var indexed=oldAreas.get(regionKey);
+                        awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
                         try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
                             if(!file.diagnostics().isEmpty())throw new IOException("unsafe generation neighborhood region");
                             var discovered=indexed==null?new java.util.HashSet<ChunkPos>():null;
@@ -3456,7 +3566,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // A direct/proto/generated mutation may have side effects that
             // cross a region. Retain its conservative owner-wide epoch.
             // Ordinary disjoint region passes instead have exclusive keys.
-            private long regionWriteEpoch;
+            private volatile long regionWriteEpoch;
             private List<CompoundTag> named(ChunkNbtDocument doc){
                 return namedEnd&&new IntTag(MinecraftProtocol.DATA_VERSION).equals(doc.tag().children().get("DataVersion"))
                         &&emptySpawn.test(doc.position())?SavedProtoCrystals.named(doc,realm.bounds().minY(),realm.bounds().maxY()):List.of();
@@ -3588,6 +3698,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero||positive,positive,exactOrdinaryFull)))return false;
                     byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
                     boolean writing=false;
+                    awaitTerrainRegion(dimension,at);
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe retrogen parked region");
                         if(!Arrays.equals(before,file.read(at).orElse(null))||!permitted.get())return false;
@@ -3610,7 +3721,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         return ordinaryRegionRead(dimension,at,()->{
                             synchronized(SavedWorldStart.this){
                                 check();
-                                var bytes=VoidChunkFrontier.read(region,at);
+                                var bytes=readTerrain(at);
                                 var early=takeStartupProto(at,bytes.orElse(null));
                                 if(early==null)early=takeStartupOuterFull(at,bytes.orElse(null));
                                 if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
@@ -3666,7 +3777,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
-                var raw=VoidChunkFrontier.read(region,at);
+                var raw=readTerrain(at);
                 if(raw.isEmpty())return Optional.empty();
                 return loaded(at,ChunkNbtDocument.read(raw.orElseThrow()));
             }
@@ -3746,7 +3857,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 awaitPoiRegion(dimension,at);
                 synchronized(SavedWorldStart.this){
                     check();
-                    var bytes=VoidChunkFrontier.read(region,at);
+                    var bytes=readTerrain(at);
                     if(bytes.isEmpty()||!permitted.get())return Optional.empty();
                     var original=ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
@@ -3794,7 +3905,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();
-                        var bytes=VoidChunkFrontier.read(region,at);
+                        var bytes=readTerrain(at);
                         if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
                         // A newly demanded FULL must use the ordinary physical
                         // decoder, never a formerly outer read-only receipt.
@@ -3845,7 +3956,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 boolean fromTerrain,guardedPreTerrain,strictLegacyHeld,zeroStructureRetrogen,ordinaryZero,activeZero,activePlain,exactPlain;
                 synchronized(SavedWorldStart.this) {
                     check();
-                    var bytes=VoidChunkFrontier.read(region,at);
+                    var bytes=readTerrain(at);
                     if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
                     var early=takeStartupProto(at,bytes.orElse(null));
                     if(bytes.isEmpty())return new SavedRead.Loaded(Optional.empty());
@@ -4085,7 +4196,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 ||!Files.notExists(entities.resolve(at.externalFilename()),NOFOLLOW_LINKS))
                             return Optional.empty();
                     }else if(delta.marked()!=null)throw new IOException("marked late receipt for ordinary border: "+at);
-                    var current=VoidChunkFrontier.read(region,at);
+                    var current=readTerrain(at);
                     if(current.isEmpty())return Optional.empty();
                     // A server-owned newer partial save's timestamps and stage survive
                     // late decoration. A full save or changed generation input wins:
@@ -4097,6 +4208,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         merged=newest.orElseThrow();
                     }
                     var encoded=AnvilCompression.DEFLATE.compress(merged.bytes());
+                    awaitTerrainRegion(dimension,at);
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe late decoration region");
                         file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
@@ -4112,6 +4224,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 // No play updates: as in D2571 these partially generated chunks do not enter the rescue journal.
                 for(var write:writes){
                     boolean writing=false;
+                    awaitTerrainRegion(dimension,write.at());
                     try(var file=AnvilRegionFile.open(region,write.at().regionX(),write.at().regionZ(),false)){
                         file.checkEncodedReplacePreflight(write.at(),write.encoded().length,AnvilCompression.DEFLATE);
                         writing=true;
@@ -4157,6 +4270,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         writeLate(writes.orElseThrow(),(int)timestamp);
                     }
                     var publication=new SavePublication();
+                    awaitTerrainRegion(dimension,at);
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
                         if(!file.diagnostics().isEmpty()||file.hasChunk(at))throw new IOException("stock chunk slot is not empty");
                         if(!permitted.get())return Optional.empty();
@@ -4241,6 +4355,59 @@ public final class SavedWorldStart implements AutoCloseable {
                 return beginOrdinaryRegion(requests,true);
             }
 
+            @Override public Optional<TicketedStockChunks.Storage.PeriodicReceipt> beginPeriodicTerrain(
+                    List<TicketedStockChunks.Storage.PeriodicSave> requests,
+                    java.util.concurrent.ExecutorService lane)throws IOException{
+                if(Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
+                synchronized(SavedWorldStart.this){
+                    check();
+                    if(lane==null||requests.isEmpty()||requests.size()>128||stockTerrainCheckpoint!=null||
+                            stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||
+                            !canQueueStockEntityCheckpoint()||stockRegionInbox.diagnostic().total()!=0||
+                            !ordinaryTerrainSidecarsIdle()||!groupsPeriodicQueueRegion())
+                        return Optional.empty();
+                    var rows=new ArrayList<StockTerrainPeriodicCut.Row>();long held=0;
+                    for(var item:requests){
+                        var request=item.request();
+                        if(!request.permit().get()||!request.position().equals(request.expected().position())||
+                                !request.position().equals(request.updated().position())||!plainOrdinary(request,item.queues())||
+                                !item.queues()&&!OrdinaryTerrainBeforeImage.clockOnly(request.expected(),request.updated()))
+                            return Optional.empty();
+                        byte[] before=request.expected().bytes(),after=request.updated().bytes();
+                        var verified=ChunkNbtDocument.read(after);
+                        feed.fromDocument(verified);ticks.read(request.position(),verified.tag());
+                        byte[] packed=AnvilCompression.DEFLATE.compress(after);
+                        if((packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
+                                (held+=before.length+(long)after.length+packed.length)>(16L<<20))return Optional.empty();
+                        rows.add(new StockTerrainPeriodicCut.Row(request,before,
+                                new AnvilRegionFile.EncodedChunk(request.position(),packed),after.length));
+                    }
+                    var cut=StockTerrainPeriodicCut.capture(root,dimension,region,rows);
+                    if(cut==null)return Optional.empty();
+                    long epoch=regionWriteEpoch,now=Clock.systemUTC().instant().getEpochSecond();
+                    if(now<0||now>0xffff_ffffL)throw new IOException("invalid periodic terrain write timestamp");
+                    var receipt=new StockTerrainCheckpoint(cut,(int)now,()->{
+                        if(epoch!=regionWriteEpoch||!groupsPeriodicQueueRegion())
+                            throw new IOException("periodic terrain owner changed before physical write");
+                    },accepted->{
+                        for(var row:rows)if(accepted.contains(row.request())){
+                            var request=row.request();var listed=readForPoi.remove(request.expected());
+                            if(listed!=null)readForPoi.put(request.updated(),listed);
+                        }
+                    },stockTerrainCheckpointWriteWitness);
+                    // Reservation has its own monitor. The no-peer check and
+                    // handoff must be atomic with that original reservation.
+                    synchronized(playerSessions){
+                        if(!groupsPeriodicQueueRegion())return Optional.empty();
+                        stockTerrainCheckpoint=receipt;
+                        try{lane.execute(receipt.task);return Optional.of(receipt);}
+                        catch(java.util.concurrent.RejectedExecutionException refused){
+                            stockTerrainCheckpoint=null;throw new IOException("periodic terrain lane refused",refused);
+                        }
+                    }
+                }
+            }
+
             @Override public boolean groupsOrdinaryRegion(){return true;}
             @Override public boolean groupsOrdinaryLightRegion(){return true;}
             @Override public boolean groupsOrdinaryTerrainRegion(){return true;}
@@ -4298,6 +4465,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                     // Capture the actual stored source cut without any target
                     // creation or stage publication. The worker rechecks this.
+                    awaitTerrainRegion(dimension,first);
                     try(var file=AnvilRegionFile.openReadOnly(region,first.regionX(),first.regionZ())){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock region pass source");
                         for(var row:rows){
@@ -4412,6 +4580,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             permits();
                             // Never recreate a disappeared region during preflight.
                             boolean singleFence=coalesceOrdinaryRegionSync&&journal!=null;
+                            awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
                             try(var file=singleFence?AnvilRegionFile.openExistingInlineDeferred(region,rx,rz)
                                     :AnvilRegionFile.openForReplay(region,rx,rz,false)){
                                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock region pass");
@@ -4485,6 +4654,7 @@ public final class SavedWorldStart implements AutoCloseable {
              * inline slot or a new MCA. Unsupported bodies keep the prior
              * synchronous writer; a changed selected source fails closed. */
             private DirectRegion openDirectRegion(ChunkPos at,boolean candidate)throws IOException{
+                awaitTerrainRegion(dimension,at);
                 if(candidate){
                     var file=AnvilRegionFile.openExistingInlineDeferred(region,at.regionX(),at.regionZ());
                     boolean selected=false;
@@ -4957,7 +5127,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     plan.seal(ignored->{
                         if(rescue!=null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint);
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint);
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -4979,12 +5149,13 @@ public final class SavedWorldStart implements AutoCloseable {
             private final StockEntityCheckpoint entities;
             private final StockSavedDataCheckpoint savedData;
             private final StockPoiCheckpoint pois;
+            private final StockTerrainCheckpoint terrain;
             private boolean retired;
             private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
-                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData,StockPoiCheckpoint pois){
+                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData,StockPoiCheckpoint pois,StockTerrainCheckpoint terrain){
                 this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
-                this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;this.savedData=savedData;this.pois=pois;
+                this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;this.savedData=savedData;this.pois=pois;this.terrain=terrain;
             }
 
             public void publish()throws IOException{
@@ -4993,6 +5164,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(entities!=null&&!entities.accepted)throw new IOException("stock clock checkpoint awaits accepted entity image");
                     if(savedData!=null&&!savedData.accepted)throw new IOException("stock clock checkpoint awaits accepted saved data");
                     if(pois!=null&&!pois.accepted)throw new IOException("stock clock checkpoint awaits accepted POI");
+                    if(terrain!=null&&!terrain.accepted)throw new IOException("stock clock checkpoint awaits accepted terrain");
                     var publication=new SavePublication();
                     try(plan){
                         active();requireKnownSave();
@@ -5457,6 +5629,10 @@ public final class SavedWorldStart implements AutoCloseable {
     private synchronized Prepared prepare(Result verified,PlayerSession session)throws IOException {
         active();
         requireKnownSave();
+        // The earlier no-peer cut can finish outside this monitor. A new
+        // verified reservation remains cheap, but cannot prepare live data
+        // while that old physical owner can still be writing.
+        awaitTerrainAll();
         var profile=Objects.requireNonNull(verified).profile();
         Optional<PlayerSaveFiles.Loaded> original;
         PlayerSaveFiles.PreparedMigration migration=null;
@@ -6676,6 +6852,7 @@ public final class SavedWorldStart implements AutoCloseable {
         for(int cx=((x-radius)>>4)-area;cx<=((x+radius)>>4)+area;cx++)
             for(int cz=((z-radius)>>4)-area;cz<=((z+radius)>>4)+area;cz++){
                 var p=new ChunkPos(cx,cz);
+                awaitTerrainRegion(realm.name(),p);
                 var source=feed.readLoaded(p);
                 if(source.isEmpty()&&ticketedBootstrap){
                     generateBootstrap(realm.name(),p);
@@ -7347,6 +7524,8 @@ public final class SavedWorldStart implements AutoCloseable {
         var failed=uncertainSave;
         var pois=stockPoiCheckpoint;
         if(failed==null&&pois!=null)failed=pois.fence;
+        var terrain=stockTerrainCheckpoint;
+        if(failed==null&&terrain!=null)failed=terrain.fence;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
         var journalFailed=rescueFailure();
         if(journalFailed!=null)throw new IOException("saved world is fenced after a failed rescue journal write",journalFailed);
@@ -7442,6 +7621,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(stockEntityCheckpoint!=null)throw new IOException("stock entity checkpoint must drain before closing saved world lease");
         if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint must drain before closing saved world lease");
         if(stockPoiCheckpoint!=null)throw new IOException("stock POI checkpoint must drain before closing saved world lease");
+        if(stockTerrainCheckpoint!=null)throw new IOException("stock terrain checkpoint must drain before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();

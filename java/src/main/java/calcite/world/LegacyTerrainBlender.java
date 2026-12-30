@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.CompoundTag;
+import calcite.wire.NbtCodec.ByteTag;
+import calcite.wire.NbtCodec.IntTag;
+import calcite.wire.NbtCodec.Tag;
 import calcite.wire.NbtCodec.DoubleTag;
 import calcite.wire.NbtCodec.FloatTag;
 import calcite.wire.NbtCodec.ListTag;
@@ -11,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,11 +64,43 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     static boolean groundState(int state){return BlendTables.GROUND[state];}
     static boolean surfaceState(int state){return BlendTables.SURFACE_BLOCKS[state];}
 
+    /** Native scheduler.blended receipt: already-calculated old heights,
+     * with the exact saved source. It is not a save or read request. */
+    public static final class PackedReceipt {
+        private final ChunkNbtDocument source;
+        private final CompoundTag packed;
+        private PackedReceipt(ChunkNbtDocument source,CompoundTag packed){this.source=source;this.packed=packed;}
+        public ChunkPos position(){return source.position();}
+        public CompoundTag packed(){return packed;}
+        public boolean matches(ChunkNbtDocument current)throws java.io.IOException{
+            return source==current||source.position().equals(current.position())&&Arrays.equals(source.bytes(),current.bytes());
+        }
+    }
+    /** Only ordinary current stock FULL old source; no normalization or
+     * introduction of an unknown packed range/opaque field. */
+    public static boolean heldPackedSource(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))||
+                !SavedTerrainColumns.full(doc)||!new ByteTag((byte)1).equals(f.get("isLightOn"))||
+                !new IntTag(dim.minSection()).equals(f.get("yPos"))||f.containsKey("retrogen")||
+                f.containsKey("below_zero_retrogen")||f.containsKey("calcite:provider_biomes")||
+                !(f.get("blending_data") instanceof CompoundTag row))return false;
+        var fields=row.children();
+        if(!Set.of("min_section","max_section","heights").containsAll(fields.keySet())||
+                !(fields.get("min_section") instanceof IntTag min)||!(fields.get("max_section") instanceof IntTag max)||
+                min.value()<dim.minSection()||max.value()>dim.minSection()+dim.sections()||min.value()>=max.value())return false;
+        if(fields.containsKey("heights")){
+            if(!(fields.get("heights") instanceof ListTag heights)||heights.elementType()!=5||heights.elements().size()!=COUNT)return false;
+            for(var raw:heights.elements())if(!(raw instanceof FloatTag h)||!Float.isFinite(h.value()))return false;
+        }
+        return true;
+    }
+
     /** Read-only neighborhood. Reduced edge data is shared across target chunks. */
     public static final class Region {
         private final Map<ChunkPos,ChunkNbtDocument> old=new HashMap<>();
         private final Set<ChunkPos> areas=new java.util.HashSet<>();
-        private final Map<ChunkPos,Data> initialized=new HashMap<>();
+        private final Map<ChunkPos,Data> initialized=new LinkedHashMap<>();
         private final NoiseTerrain.Level world;
         public Region(Collection<ChunkNbtDocument> documents,NoiseTerrain.Level world) {
             this.world=java.util.Objects.requireNonNull(world);
@@ -85,6 +121,26 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
                 if(old.containsKey(pos)) data.add(initialized.computeIfAbsent(pos,this::initialize));
             }
             return new LegacyTerrainBlender(target,data);
+        }
+        /** The existing ordinary holder may retain the already-initialized
+         * pack on its next actual save. No missing source is calculated here. */
+        public List<PackedReceipt> packedReceipts(){
+            var dim=new SavedChunkFeed.Dimension(world.minY(),world.height()/16,true);
+            var out=new ArrayList<PackedReceipt>();
+            for(var entry:initialized.entrySet()){
+                var source=old.get(entry.getKey());if(source==null||!heldPackedSource(source,dim))continue;
+                var data=entry.getValue();
+                var values=new ArrayList<Tag>(COUNT);boolean any=false;
+                for(float h:data.heights){values.add(new FloatTag(h+0.0f));any|=h!=NONE;}
+                if(!any)continue;
+                var original=(CompoundTag)source.tag().children().get("blending_data");
+                // Native blending_tag uses JavaHashMap freshly populated
+                // with the range and the canonical float list.
+                var fields=new HashMap<String,Tag>();fields.put("min_section",original.children().get("min_section"));
+                fields.put("max_section",original.children().get("max_section"));fields.put("heights",new ListTag(5,values));
+                out.add(new PackedReceipt(source,new CompoundTag(fields)));
+            }
+            return List.copyOf(out);
         }
         private Data initialize(ChunkPos pos) {
             var doc=old.get(pos);

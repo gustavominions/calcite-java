@@ -227,6 +227,13 @@ public final class LiveChunkLighting {
         return awaitingLight.contains(at);
     }
 
+    /** No pending light edit will produce a document older than the
+     * handed periodic terrain snapshot. Does not advance the light owner. */
+    public boolean settledForPeriodicSave(){
+        check();return !hasReadyLight()&&!lighting.hasLightWork()&&lightSections.isEmpty()
+                &&blockSections.isEmpty()&&notifications.isEmpty()&&relit.isEmpty();
+    }
+
     /** Read-only proof that no admitted light/edit work may still change
      * the requested snapshot. Do not advance the light engine for a resend. */
     public boolean settledForResend(ChunkPos at) {

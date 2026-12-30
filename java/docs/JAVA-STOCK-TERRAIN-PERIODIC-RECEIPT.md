@@ -1,0 +1,42 @@
+# Ordinary periodic terrain receipt
+
+Native CAL-1811/D2679 separates accepted tick-owned immutable FULL bodies from
+the region worker. Earlier physical terrain writes precede an overlapping
+saved read and the level/backup receipt, while disjoint reads and subsequent
+world ticks can proceed.
+
+The existing ordinary no-peer stock periodic owner now captures the complete
+selected dimension's dirty registered block/fluid queues followed by remaining
+inhabited rows. It hands off bounded immutable, verified source/replacement
+rows to the serial checkpoint lane. The lane opens only the same already
+owned canonical inline MCA files (single-link inode and held directory
+identities), checks raw source and permit again, and groups contiguous native
+region passes. It does not hold the world monitor while writing or forcing.
+No holder, queue invalidation or level metadata accepts an unconfirmed write.
+Clean refusal retains dirty rows and accepts only the verified disjoint
+successor; ambiguous body/header/force/close immediately fences the terrain
+owner. Subsequent tick-owned queue/age accrual remains independent of a captured
+cut. Overlapping physical reads wait for only their earlier region, while
+mutable light/edit/eviction and verified new player preparation drain before
+taking a conflicting image. The native retained old FULL blending metadata
+uses the existing synchronous serializer, not this queue/clock-only cut.
+
+Actual production cut witness: four held FULLs across two signed physical MCA
+groups, worker held at first actual file open; independent saved read returned,
+overlapping read waited, two subsequent tick turns ran, and younger queue/
+inhabited work remained separate. The captured level/backup waited for all
+actual accepted terrain. A stale first region refused without losing the
+healthy successor; retry used the exact restored source. Real Linux
+RLIMIT_FSIZE=8192 forced EFBIG in the physical terrain writer: old whole MCA
+and metadata unchanged, untouched suffix, immediate sticky refusal, four
+exact uncapped cold retries. Native pinned LevelTicks and RegionStorage
+companion compared eight actual Java physical FULL bodies over the two cuts:
+3166 raw bytes identical; reference executable SHA-256
+528a133522b6e990c9d6eb7ef430fe71bc68bb631bd4db44a5ffdc31558eb08b.
+
+The stock-only admission is intentionally conservative: only one selected
+existing ordinary dimension, no competing entity/POI/map/saved-data receipts,
+peer, rescue/provider/managed storage, replay, fault-recovery, pending light,
+external chunk or unknown physical identity. Unsupported cuts use the previous
+synchronous route. This is not global native asynchronous storage/provider
+closure or an elapsed/TPS improvement claim.

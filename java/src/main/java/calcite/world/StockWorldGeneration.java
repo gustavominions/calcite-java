@@ -23,6 +23,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         Optional<Map<ChunkPos,FreshStockDecoration.Column>> take();
         /** Detached replacement of already saved feature-stage borders, after take(). */
         default List<LateDecoration> lateDecorations(){return List.of();}
+        /** Old FULL metadata already calculated by this actual native-shaped cohort. */
+        default List<LegacyTerrainBlender.PackedReceipt> blended(){return List.of();}
     }
 
     /** The actual stock generator issues this only after its marked
@@ -275,6 +277,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 public ChunkPos nextDecoration(){return cohort.nextDecoration();}
                 public boolean advance(){return cohort.advance();}
                 public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return cohort.take();}
+                public List<LegacyTerrainBlender.PackedReceipt> blended(){return cohort.blended();}
                 public List<LateDecoration> lateDecorations(){
                     return cohort.lateDecorations().stream().map(delta->delta.before().tag().children().containsKey("retrogen")
                             ?new LateDecoration(delta.before(),delta.after(),new MarkedLateReceipt(

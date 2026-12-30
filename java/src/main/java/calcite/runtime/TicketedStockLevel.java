@@ -831,6 +831,12 @@ public final class TicketedStockLevel implements AutoCloseable {
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
         check();chunks.checkpointQueueRegions(snapshots,time,codec,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
     }
+    boolean periodicTerrainWork(){check();return chunks.periodicTerrainWork();}
+    boolean beginPeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            java.util.concurrent.ExecutorService lane,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        check();return chunks.beginPeriodicTerrain(snapshots,time,codec,lane,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
+    }
+    boolean collectPeriodicTerrain(boolean wait)throws IOException{check();return chunks.collectPeriodicTerrain(wait);}
     void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
     boolean beginInhabitedCheckpoint(long time)throws IOException{check();return chunks.beginInhabitedCheckpoint(time);}
     boolean pollInhabitedCheckpoint()throws IOException{check();return chunks.pollInhabitedCheckpoint();}
@@ -995,6 +1001,8 @@ public final class TicketedStockLevel implements AutoCloseable {
         return true;
     }
     public java.util.Optional<calcite.world.FreshStockLighting.Full> full(ChunkPos at){check();return chunks.full(at);}
+    java.util.Optional<calcite.wire.NbtCodec.Tag> stationScanRows(ChunkPos at){check();return chunks.stationScanRows(at);}
+
     /** Only a ticketed, published FULL holder counts; no load or generation is started. */
     public boolean fullResident(ChunkPos at) { check(); return chunks.readyOrder(at) != 0; }
 

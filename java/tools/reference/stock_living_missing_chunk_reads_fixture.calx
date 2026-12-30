@@ -1,0 +1,300 @@
+/// CAL-3242: native stock farm Mob/Entities, scalar CollisionBlocks and
+/// original ChunkReads. Each ordinary adult starts with a complete held
+/// local air shell, then approaches a missing horizontal chunk edge
+/// without leaving its current holder. The native path/goal stream is real;
+/// unsupported path selections are not forged. The scalar source is used
+/// because the pinned compiler lacks the newer Level dependency SQLite ABI.
+module test.stock_living_missing_chunk_reads_fixture
+
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.chunk_reads.{ChunkReads,READ_FULL,HELD_NONE,NOT_HELD}
+import world.inside.{GatewayExit,Gateways,Rain}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+import world.goals.{Goal}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+import world.movement.{MovementStates}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+
+struct Plain {}
+impl StackSizes for Plain {
+    fn stack_most(self,stack:Tag)->i32{_=stack
+        return 64}
+}
+impl Wearing for Plain {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? { _ = stack
+        _ = name
+        return none }
+    fn worn_types(self, set: Tag) -> List<i32> { _ = set
+        return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> { _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>() }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c+1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+fn registry(index: usize, name: str) -> Registry {
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+struct Cut { cache: ChunkReads; cx:i32; cz:i32; time:i64 }
+// Each move's known flat row (above the floor); its adjacent chunks are not
+// FULL. The only entity admitted is this already-held ordinary item.
+impl Cut {
+    fn full(self,k:i64)->bool{return k==ChunkPos{x:self.cx,z:self.cz}.pack()}
+    fn state(self,k:i64,y:i32)->u32?{
+        if self.full(k) and y>=-64 and y<320{return some(if y< -60 {10u32}else{0u32})}
+        return none
+    }
+    fn peek(self,k:i64)->bool{
+        let h=self.cache.peek_full(k)
+        if h==NOT_HELD{
+            self.cache.miss(k,READ_FULL,self.full(k),false)
+            return true
+        }
+        return h!=HELD_NONE
+    }
+}
+impl CollisionBlocks for Cut {
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{return self.state(ChunkPos{x:x>>4,z:z>>4}.pack(),y)!=none}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        let held=self.cache.peek_full(k)
+        if held==HELD_NONE{return false}
+        if held==NOT_HELD and self.full(k){self.cache.miss(k,READ_FULL,true,false)}
+        return self.state(k,y)!=none
+    }
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if y>=-64 and y<320{_=self.cache.get(k,READ_FULL,self.full(k),true)}
+        return self.state(k,y)
+    }
+    fn swept_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if not self.peek(k){return none}
+        return self.state(k,y)
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{
+        let k=ChunkPos{x:cx,z:cz}.pack()
+        return self.peek(k) and self.state(k,y)!=none
+    }
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{
+        _=(cx,cz,y0,y1)
+        return false
+    }
+    fn look_about(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        if x0>>4==x1>>4 and z0>>4==z1>>4{
+            let k=ChunkPos{x:x0>>4,z:z0>>4}.pack()
+            let held=self.cache.peek_full(k)
+            if held!=NOT_HELD{return held!=HELD_NONE}
+            if not self.full(k){return false}
+            self.cache.miss(k,READ_FULL,true,false)
+            return true
+        }
+        for cz in (z0>>4)..=(z1>>4){
+            for cx in (x0>>4)..=(x1>>4){
+                if not self.cache.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}
+            }
+        }
+        return true
+    }
+}
+impl Rain for Cut {
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+}
+impl Gateways for Cut {
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=(x,y,z)
+        return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return true}
+    fn end_leads_within(self)->bool{return false}
+    fn end_exit_within(self)->(f64,f64,f64,f32,f32)?{return none}
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+}
+impl MobLight for Cut {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Cut {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Cut {
+    fn level_time(self) -> i64 {
+        return self.time
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0u64
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        _=i
+        panic("no changed terrain")
+    }
+}
+
+impl EntityTicking for Cut{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.cx==chunk_x and self.cz==chunk_z}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.cx==chunk_x and self.cz==chunk_z}
+}
+fn snapshot(cache: ChunkReads)->String{
+    let s=cache.slots()
+    var out=String("[")
+    for i in 0usize..12{
+        if i>0{out.push_str(", ")}
+        out.push_str("{s[i]}")
+    }
+    out.push_str("]\tslots=[")
+    for i in 0usize..4{
+        if i>0{out.push_str(",")}
+        if let (k,st)=cache.slot(i){out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}:{st}")}
+        else{out.push_str("none")}
+    }
+    out.push_str("] pending=[")
+    for i in 0..cache.pending(){
+        if i>0{out.push_str(",")}
+        let (k,lv)=cache.pending_at(i)
+        out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}@{lv}")
+    }
+    out.push_str("]")
+    return out
+}
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+fn row(species:str,x:f64,z:f64,vx:f64,vz:f64,nog:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=parse(String(#"{id:"minecraft:cow",Pos:[8.5d,80.0d,8.5d],Motion:[0.0d,-0.05d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:0b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:10.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,Age:0,ForcedAge:0,InLove:0}"#))! else panic("saved")
+    var r=data.copy()
+    r.insert(String("id"),Tag.Str("minecraft:{species}"))
+    r.insert(String("UUID"),uuid_tag((3242i64,81i64)))
+    r.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(80.0),Tag.Double(z)]))
+    r.insert(String("Motion"),Tag.List([Tag.Double(vx),Tag.Double(-0.05),Tag.Double(vz)]))
+    if nog{r.insert(String("NoGravity"),Tag.Byte(1i8))}
+    if species=="sheep"{
+        r.insert(String("Health"),Tag.Float(8.0f32));r.insert(String("Color"),Tag.Byte(5i8));r.insert(String("Sheared"),Tag.Byte(1i8))
+    }
+    return r
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    for species in ["cow","pig","mooshroom","sheep"]{
+        var kind=0u32
+        for (i,name) in builtin_entries(7).enumerate(){if name==species{kind=u32.wrap(i);break}}
+        for (i,(x,z,vx,vz,nog)) in [
+            (13.4,8.5,0.6,0.0,false),
+            (2.6,8.5,-0.6,0.0,true),
+            (13.4,13.4,0.6,0.6,true),
+            (2.6,2.6,-0.6,-0.6,false),
+            (13.4,2.6,0.6,-0.6,true),
+            (2.6,13.4,-0.6,0.6,false)
+        ].enumerate(){
+            let cx=i32.saturate(x.floor())>>4;let cz=i32.saturate(z.floor())>>4
+            var level=Cut{cache:ChunkReads.new(),cx:cx,cz:cz,time:0i64}
+            var es=Entities.new();es.mob_drops=false;es.mob_griefing=false
+            var seeds=Seeds{base:some(1785i64)};var lines=List<Entry>();let id=1361
+            es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(species,x,z,vx,vz,nog),mut lines)!)
+            es.tick_again(id,0u64)
+            for turn in 1..=5{
+                es.game_time=i64(turn)
+                level.time=i64(turn)
+                var sounds=List<EntitySound>()
+                es.begin_tick()
+                while es.tick_next_live(u64.MAX,f,m,t,lf,Plain{},mut level,-64,false,List<Follower>(),mut sounds,none){}
+                es.end_tick()
+                let a=es.mob(id)
+                if i32.saturate(a.living.body.x.floor())>>4!=cx or i32.saturate(a.living.body.z.floor())>>4!=cz{panic("left held center")}
+                if a.living.body.on_ground{panic("unexpected landing")}
+                for (_,active,g) in a.live_goals().debug_entries(){if active{
+                    if let Goal.Stroll(_)=g{panic("unexpected path")}
+                    if let Goal.EatBlock(_)=g{panic("unexpected meal")}
+                }}
+                let nav=a.live_navigation()
+                let shown=es.take_shown()
+                _=shown
+                let b=a.living.body
+                println("{species}\t{i}\t{turn}\t{b.x.to_bits()}\t{b.y.to_bits()}\t{b.z.to_bits()}\t{b.vx.to_bits()}\t{b.vy.to_bits()}\t{b.vz.to_bits()}\t{b.fall.to_bits()}\t{b.random.raw_seed()}\t{a.no_action_time}\t{b.y_rot.to_bits()}\t{b.x_rot.to_bits()}\t{a.living.y_head_rot.to_bits()}\t{nav.next}\t{nav.paths_made()}\t{sounds.len()}\t{snapshot(level.cache)}")
+            }
+        }
+    }
+}

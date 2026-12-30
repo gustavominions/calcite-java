@@ -365,7 +365,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             for(var p:attempts){
                 if(p.y()<=minY||p.y()>=maxY-1)return null;
                 var below=p.offset(0,-1,0);var state=reads.state(below);
-                if(state.isEmpty())return null;
+                if(state.isEmpty()){
+                    // The actual airborne Stroll support test reads FULL
+                    // even where no holder exists. paths.state_at returns
+                    // AIR_STATE, hence stable_within rejects before malus;
+                    // no invented path or success at an unloaded candidate.
+                    if(!readMissingBlocks||level.fullResident(new ChunkPos(below.x()>>4,below.z()>>4)))return null;
+                    baseResidentReads.load(below);continue;
+                }
                 baseResidentReads.load(below);
                 int s=state.getAsInt();
                 // stable_within's solid-render test precedes path type,
@@ -1970,7 +1977,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }else if(baseBodyReads(fluid,at,.25F,.25F,0,false))level.acceptResidentReads(fluid);
     }
     private static void dryItemFluidReads(NativeResidentChunkReads.Plan plan,Vec3 feet){
-        var inner=box(feet).deflate(.001);
+        dryBodyFluidReads(plan,feet,.25F,.25F);
+    }
+    private static void dryBodyFluidReads(NativeResidentChunkReads.Plan plan,Vec3 feet,float width,float height){
+        double half=width/2F;
+        var inner=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half).deflate(.001);
         int x0=floor(inner.minX()),z0=floor(inner.minZ());
         int x1=(int)Math.ceil(inner.maxX())-1,z1=(int)Math.ceil(inner.maxZ())-1;
         plan.dryFluid((x0-1)>>4,(z0-1)>>4,(x1+1)>>4,(z1+1)>>4);
@@ -2076,7 +2087,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 floor(a.maxX()+1e-7)+1,y1,floor(a.maxZ()+1e-7)+1);
     }
 
-    private boolean captureResidentReads,frozenResidentReads,readAlive,readEntryGround,readTravel;
+    private boolean captureResidentReads,frozenResidentReads,readAlive,readEntryGround,readTravel,readMissingBlocks;
     private NativeResidentChunkReads.Plan baseResidentReads,tracedResidentReads;
     private LiveItemEntities.Move tracedResidentMove;
     @Override public void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){
@@ -2094,12 +2105,59 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         captureResidentReads=true;readAlive=alive;readEntryGround=grounded;readTravel=travel;baseResidentReads=plan;
     }
+    private ColliderBounds nativeLivingEdgeCover(Vec3 feet,float width,float height,Vec3 wanted){
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||!(residentFluids instanceof LiveFluidCurrents)
+                ||wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z()>=1)return null;
+        var center=ChunkPos.containing(feet.x(),feet.z());
+        if(!center.equals(ChunkPos.containing(feet.x()+wanted.x(),feet.z()+wanted.z()))||!level.fullResident(center))return null;
+        var cover=simpleDryCover(feet,width,height,wanted);
+        return cover!=null&&!heldAirRows(cover)&&heldOrMissingAirRows(cover)?cover:null;
+    }
+    /** Native baseTick for the already-selected ordinary dry farm body:
+     * fluid no-load peeks stop at the first missing chunk; living isInWall
+     * reads every eye cell with load=true even where no block is returned.
+     * The enclosing physically held air proof excludes effects and shapes. */
+    @Override public boolean beginNativeLivingEdgeReads(Vec3 feet,float width,float height,float eyes,Vec3 wanted){
+        discardNativeResidentReads();
+        if(nativeLivingEdgeCover(feet,width,height,wanted)==null)return false;
+        var plan=residentReadPlan(true);
+        dryBodyFluidReads(plan,feet,width,height);
+        double eye=feet.y()+(double)eyes,half=(double)(width*.8F)/2.0;
+        for(int y=floor(eye-1e-6/2);y<=floor(eye+1e-6/2);y++)
+            for(int z=floor(feet.z()-half);z<=floor(feet.z()+half);z++)
+                for(int x=floor(feet.x()-half);x<=floor(feet.x()+half);x++)plan.load(new BlockPos(x,y,z));
+        // The goal's actual ordered support probes precede climb_clamp.
+        captureResidentReads=true;readAlive=true;readEntryGround=false;readTravel=true;readMissingBlocks=true;baseResidentReads=plan;
+        return true;
+    }
+    @Override public LiveItemEntities.Move simpleDryLivingEdge(Vec3 feet,float width,float height,Vec3 wanted){
+        if(!captureResidentReads||!readMissingBlocks||nativeLivingEdgeCover(feet,width,height,wanted)==null)return null;
+        baseResidentReads.load(readBlock(feet,0)); // actual post-goal climb_clamp
+        // Resolve the actual held-center physical move independently of
+        // requests. Java's conservative collision shell may probe outer
+        // triple-edge corners which native Cursor3D expressly omits.
+        // Here every present row is air and all others truly absent, so
+        // the native logical sweep gives the exact no-load source order.
+        LiveItemEntities.Move moved;
+        captureResidentReads=false;
+        try{moved=moveBody(feet,wanted,width,height,false,0,true,true);}
+        finally{captureResidentReads=true;}
+        if(moved.onGround()||!moved.position().equals(new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z()))
+                ||!moved.velocity().equals(wanted))return null;
+        var geometry=residentReadPlan(true);
+        if(wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z()!=0){
+            double half=width/2F;
+            var from=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
+            slimeAskBox(geometry,from.sweep(wanted.x(),wanted.y(),wanted.z()));
+        }
+        return tracedMove(moved,geometry);
+    }
     @Override public void freezeNativeResidentReads(LiveItemEntities.Move accepted){
         frozenResidentReads=captureResidentReads&&accepted==tracedResidentMove;
         captureResidentReads=false;
     }
     @Override public void discardNativeResidentReads(){
-        frozenResidentReads=false;captureResidentReads=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
+        frozenResidentReads=false;captureResidentReads=false;readMissingBlocks=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
     }
     private LiveItemEntities.Move tracedMove(LiveItemEntities.Move move,NativeResidentChunkReads.Plan plan){
         if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;}
