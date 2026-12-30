@@ -253,6 +253,29 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
+    private java.util.function.BiConsumer<PeerState,LiveSnowballs.View> peerStockSnowball;
+    void withCohortStockSnowball(java.util.function.BiConsumer<PeerState,LiveSnowballs.View> audience){
+        if(peerUsed.get()||peerStockSnowball!=null)throw new IllegalStateException("stock snowball audience already bound");
+        peerStockSnowball=Objects.requireNonNull(audience);
+    }
+    private List<byte[]> pairStockSnowballPackets(PeerState source,LiveSnowballs.View shot){
+        bindOwner();
+        var viewer=peerState().orElse(null);
+        if(viewer==null||ticketLevel==null||snowballTracker==null||!viewer.dimension().equals(source.dimension())
+                ||!shot.nativeLaunch()||!Objects.equals(shot.owner(),source.tab().id()))return List.of();
+        try{
+            var items=ticketWorld.liveItems(viewer.dimension()).orElse(null);
+            if(items==null)return List.of();
+            var bursts=items.snowballBursts();
+            long currentBurst=bursts.isEmpty()?0:bursts.getLast().serial();
+            return snowballTracker.pairStockLaunch(shot,viewer.motion().position(),play.preparedViewRadius(),
+                    play::preparedViewContains,ticketLevel::entitiesListed,source.entity(),currentBurst);
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+    void pairStockSnowball(PeerState source,LiveSnowballs.View shot){
+        var packets=pairStockSnowballPackets(source,shot);
+        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+    }
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
     private LiveBlockPublications consumePublications;
     void withConsumablePublications(LiveBlockPublications publications){
@@ -1576,7 +1599,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(snowballTracker!=null){
-                        var packets=snowballTracker.refresh(items.snowballViews(),items.snowballBursts(),motion.position(),play::preparedViewContains);
+                        var packets=ticketLevel==null?snowballTracker.refresh(items.snowballViews(),items.snowballBursts(),motion.position(),play::preparedViewContains):
+                                snowballTracker.refresh(items.snowballViews(),items.snowballBursts(),motion.position(),play.preparedViewRadius(),
+                                        play::preparedViewContains,ticketLevel::entitiesListed,
+                                        uuid->uuid.equals(peerId())?entry.join().entityId():arrowOwners.getOrDefault(uuid,0));
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(arrowTracker!=null&&ticketLevel!=null){
@@ -2319,6 +2345,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
             use.withMapBannerUse(world.stockMapScaling(),dimension,ticketWorld::authoritativeGameTime);
         var mapSoundSeeds=hooks.stockLevelSoundSeeds();
+        var snowballRandom=ticketWorld.commandLootRandom(dimension).orElse(null);
+        if(mapSoundSeeds!=null&&punch!=null&&peerStockSnowball!=null&&snowballRandom!=null&&
+                world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+            use.withStockSnowballLaunch(snowballRandom,mapSoundSeeds,()->{
+                        var online=new java.util.HashSet<>(arrowOwners.keySet());online.add(peerId());return java.util.Set.copyOf(online);
+                    },body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},
+                    (shot,send)->peerState().ifPresent(state->{
+                        // Same current user's output buffer: sound, then
+                        // projectile pairing, then the inventory receipt.
+                        pairStockSnowballPackets(state,shot).forEach(send);
+                        peerStockSnowball.accept(state,shot);
+                    }),
+                    hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
         if(mapSoundSeeds!=null&&punch!=null)use.withEmptyMapUse(world.stockMapScaling(),dimension,mapSoundSeeds,
                 body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},
                 hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));

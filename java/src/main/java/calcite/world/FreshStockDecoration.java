@@ -77,7 +77,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
-    private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs, ordinaryStructuredFullInputs;
+    private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs, ordinaryFullInputs;
     private final boolean strictFullHalo,positiveGap;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
@@ -186,6 +186,23 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 world,null,documents,List.of(center),null,Map.of(),false,proof);
     }
 
+    /** Whether the existing active cut includes an ordinary finalized
+     * FULL candidate. Other indexed old sources do not select this mode. */
+    static boolean hasFinalizedPlainInput(ChunkPos center,Collection<ChunkNbtDocument> documents){
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
+        return documents.stream().anyMatch(doc->!doc.position().equals(center)&&required.contains(doc.position())
+                &&LegacyProtoCompletion.finalizedFullWithoutNoise(doc));
+    }
+
+    /** Explicit current structure-disabled source receipt. This is never
+     * selected by the legacy generic resume/fresh fallback. */
+    static FreshStockDecoration finalizedPlainRetrogen(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            Collection<ChunkNbtDocument> documents,boolean strictLegacyBorder)throws IOException{
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,null,documents,List.of(center),null,Map.of(),strictLegacyBorder,null,true);
+    }
+
     static FreshStockDecoration strictLegacyBorder(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,Collection<ChunkNbtDocument> documents)throws IOException{
         return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
@@ -261,6 +278,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
             List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
             FreshWorldTerrain.StructureProof structureReceipt) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,sharedBasis,suppliedBases,
+                strictLegacyBorder,structureReceipt,false);
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
+            List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
+            FreshWorldTerrain.StructureProof structureReceipt,boolean finalizedPlainRetrogen) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()>1;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -297,7 +323,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ||structureReceipt.source()!=source||!center.equals(structureReceipt.position())
                 ||!LegacyProtoCompletion.emptyStructures(structureReceipt.structures())||structureReceipt.adapted()))
             throw new UnsupportedOperationException("wrong zero-structure retrogen receipt");
-        strictFullHalo=structureReceipt!=null||strictLegacyBorder||reachedTerrain||reachedOrdinary
+        if(finalizedPlainRetrogen&&(centerInput==null||structureReceipt!=null||structureCheck!=null||templates!=null||sharedFresh
+                ||!name.equals("minecraft:overworld")||!LegacyProtoCompletion.activeEmptyStructureTerrainSource(centerInput,level.minY(),level.height()/16)))
+            throw new UnsupportedOperationException("wrong finalized plain retrogen receipt");
+        strictFullHalo=structureReceipt!=null||strictLegacyBorder||finalizedPlainRetrogen||reachedTerrain||reachedOrdinary
                 ||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
         boolean reached=reachedTerrain||reachedOrdinary||savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy terrain/decoration needs unstructured stock generation");
@@ -326,22 +355,22 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // dependencies retain their original owners.
         var structuredFull=new java.util.HashSet<ChunkPos>();
         boolean activeZero=structureReceipt!=null&&!positiveGap
-                &&LegacyProtoCompletion.activeZeroStructureTerrainSource(centerInput,level.minY(),level.height()/16);
-        if(positiveGap||activeZero){
+                &&LegacyProtoCompletion.activeEmptyStructureTerrainSource(centerInput,level.minY(),level.height()/16);
+        if(positiveGap||activeZero||finalizedPlainRetrogen){
             var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,true);
             for(var pos:required)if(!pos.equals(center)){
                 var doc=saved.get(pos);
                 boolean outer=Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8;
                 boolean finalized=LegacyProtoCompletion.finalizedFullWithoutNoise(doc);
-                if(!finalized&&!(positiveGap&&outer))continue;
-                if(!LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,bounds)
-                        ||activeZero&&!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures")))
-                    throw new UnsupportedOperationException((positiveGap?"village gap":"zero-structure retrogen")
+                if(!finalized&&!finalizedPlainRetrogen&&!(positiveGap&&outer))continue;
+                if(!finalized||!LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,bounds)
+                        ||(activeZero||finalizedPlainRetrogen)&&!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures")))
+                    throw new UnsupportedOperationException((positiveGap?"village gap":activeZero?"zero-structure retrogen":"finalized plain retrogen")
                             +" needs a complete "+(outer?"outer ":"")+"physical FULL dependency at "+pos);
                 structuredFull.add(pos);
             }
         }
-        ordinaryStructuredFullInputs=Set.copyOf(structuredFull);
+        ordinaryFullInputs=Set.copyOf(structuredFull);
         for(var pos:required){
             var doc=saved.get(pos);
             if(doc!=null&&LegacyProtoCompletion.preTerrainStage(doc)
@@ -478,7 +507,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=new FeatureRegion.Chunk(base);
-                if(ordinaryStructuredFullInputs.contains(pos))
+                if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
                 else if(strictFullHalo&&!pos.equals(center))body.restoreSaved(document,true);

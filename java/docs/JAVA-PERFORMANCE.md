@@ -169,3 +169,23 @@ branches intentionally remain separate. This does not establish a
 regression across different days/hosts, TPS, or an improvement against
 Calx. Future work must transfer the already validated optimized terrain
 owners only after source parity and measure the same workload again.
+
+### Pre-surface repeat after biome/section integration
+
+Published correctness revision `d4a30a38f74e51bec12754346523d614b22dad36`,
+same perf reference and pinned Calx/input as above, identical registered
+A/J/C/C/J/A/A/C/J CPU8 protocol. Same 7,236 binary frames exact.
+The benchmark invokes TerrainOracle's pre-surface stoneChunk/stoneColumn,
+not stock climate, material, carving, packet handoff or full live TPS.
+
+| revision | median elapsed | p95 elapsed | median process CPU per sweep |
+|---|---:|---:|---:|
+| Calx | 17.900 ms | 40.035 ms | 21.6 ms |
+| perf-hot-paths | 24.405 ms | 47.391 ms | 30.2 ms |
+| java-port | 94.191 ms | 147.484 ms | 97.0 ms |
+
+Correctness branch fork medians 94.797/81.273/93.669ms, shared workload
+variance. The perf branch is 1.36× slower than Calx in this run.
+The current gains in downstream climate/material/handoff do not resolve
+the raw density/fill bottleneck; target the actual pre-surface owner next.
+Do not interpret cross-run differences on this shared host as improvements.

@@ -51,6 +51,45 @@ public final class LiveBlockUseIngress {
     private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
     private LiveStockStations stations;
+    private java.util.random.RandomGenerator stockSnowballLevelRandom;
+    private java.util.function.LongSupplier stockSnowballSoundSeed;
+    private Supplier<java.util.Set<java.util.UUID>> stockSnowballOwners;
+    private Consumer<byte[]> stockSnowballOtherSound;
+    private java.util.function.BiConsumer<LiveSnowballs.View,Consumer<byte[]>> stockSnowballPair;
+    private Consumer<Hand> stockSnowballSwing;
+    void withStockSnowballLaunch(java.util.random.RandomGenerator levelRandom,java.util.function.LongSupplier soundSeed,
+            Supplier<java.util.Set<java.util.UUID>> owners,Consumer<byte[]> otherSound,java.util.function.BiConsumer<LiveSnowballs.View,Consumer<byte[]>> pair,Consumer<Hand> swing){
+        check();if(stockSnowballLevelRandom!=null)throw new IllegalStateException("snowball launch already bound");
+        stockSnowballLevelRandom=Objects.requireNonNull(levelRandom);stockSnowballSoundSeed=Objects.requireNonNull(soundSeed);
+        stockSnowballOwners=Objects.requireNonNull(owners);stockSnowballOtherSound=Objects.requireNonNull(otherSound);
+        stockSnowballPair=Objects.requireNonNull(pair);stockSnowballSwing=Objects.requireNonNull(swing);
+    }
+    private boolean exactSnowball(Hand hand,Snapshot current,Stack held,int slot,Consumer<byte[]> send,String chargedGroup)throws IOException{
+        if(stockSnowballLevelRandom==null||playerEntity<0)return false;
+        var p=current.position();
+        var nativeShot=items.launchStockSnowball(playerId,held,current,stockSnowballLevelRandom,stockSnowballOwners.get(),pitch->{
+            try{
+                int id=calcite.wire.ScalarItemStacks.builtin().stockSoundId("minecraft:entity.snowball.throw");
+                byte[] packet=new calcite.wire.PlaySoundPackets.At(new calcite.wire.PlaySoundPackets.Registered(id),
+                        calcite.wire.PlaySoundPackets.Source.NEUTRAL,calcite.wire.PlaySoundPackets.Position.fromBlocks(p.x(),p.y(),p.z()),
+                        .5F,pitch,stockSnowballSoundSeed.getAsLong()).encode();
+                send.accept(packet);stockSnowballOtherSound.accept(packet);
+            }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+        });
+        if(nativeShot.isEmpty())return false;
+        // The actual cohort gets the birth before ITEM_USED/hand consumption.
+        stockSnowballPair.accept(nativeShot.orElseThrow(),send);
+        inventory.countUsed(held.item());
+        if(current.profile().mode()!=calcite.game.AuthoritativeMovement.Mode.CREATIVE){
+            var carried=inventory.inventory();
+            if(!Objects.equals(carried.menuSlot(slot),held))throw new IllegalStateException("stock snowball changed during launch");
+            carried.setMenuSlot(slot,held.count()==1?null:new Stack(held.item(),held.count()-1,held.patch()));
+            inventory.ingress().repair(send);
+        }
+        inventory.startUseCooldown(held,send,chargedGroup);
+        stockSnowballSwing.accept(hand);
+        return true;
+    }
     private StockMapScaling emptyMapOwner;
     private String emptyMapDimension;
     private java.util.function.LongSupplier emptyMapSoundSeed;
@@ -238,6 +277,7 @@ public final class LiveBlockUseIngress {
         if(StockItemData.name(held.item()).equals("minecraft:snowball")){
             if(items==null)return false;
             try{
+                if(exactSnowball(hand,current,held,slot,send,chargedGroup))return true;
                 if(!items.launchSnowball(playerId,held,current,java.util.concurrent.ThreadLocalRandom.current()))return false;
             }catch(IOException failure){throw new UncheckedIOException(failure);}
             inventory.countUsed(held.item());

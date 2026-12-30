@@ -293,6 +293,12 @@ public final class LiveItemEntities {
         /** Actual native neutral full-cube path body sweep with resolved travel for emissions. */
         default NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean lifted){return null;}
 
+        /** Ordinary stationary sheep's actual known food cell and neutral support. */
+        default StockSheepEat.Food nativeSheepFood(Vec3 feet){return null;}
+        default NativeGroundCarry nativeSheepStill(Vec3 feet,double width,double height,Vec3 wanted,StockSheepEat.Food food,StockSheepEat.Turn turn){return null;}
+        /** Same actual EAT post and ordinary grazing terrain owner, never a synthetic meal. */
+        default boolean nativeSheepMeal(UUID source,Vec3 feet,float height,StockSheepEat.Food food)throws IOException{return false;}
+
         /** Static ordinary stock slab geometry, with the actual living step and restitution. */
         default DryFloor simpleDryNeutralShapeCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){return null;}
 
@@ -2633,6 +2639,8 @@ public final class LiveItemEntities {
     UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
     StockZombieMeleeGoal.View airborneMeleeView(UUID victim){check();return mobs.airborneMeleeView(victim);}
     boolean nativeGroundMotion(UUID victim){check();return mobs.nativeGroundMotion(victim);}
+    StockSheepEat.State nativeSheepEat(UUID victim){check();return mobs.nativeSheepEat(victim);}
+
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}
@@ -2902,6 +2910,24 @@ public final class LiveItemEntities {
         activate(pos);
         if(!snowballs.launch(owner,stack,player,random))return false;
         pendingTransfers=true;return true;
+    }
+    /** The authentic stock player launch may select only the exact current
+     * constructor reservation, after opening its already held column. Other
+     * projectile families and existing fallback sources are unchanged. */
+    Optional<LiveSnowballs.View> launchStockSnowball(UUID owner,Stack stack,calcite.game.AuthoritativeMovement.Snapshot player,
+                           java.util.random.RandomGenerator levelRandom,Set<UUID> online,java.util.function.Consumer<Float> sound)throws IOException{
+        check();var pos=columnOf(player.position());
+        if(owner==null||!online.contains(owner)||stack==null||stack.count()<1||stack.count()>16||!stack.patch().isEmpty()||
+                !StockItemData.name(stack.item()).equals("minecraft:snowball")||constructorReservations==null||
+                !constructorReservations.precise()||!world.available(pos)||!player.loaded()||player.awaitingTeleport()||
+                !player.profile().body().alive()||player.profile().mode()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
+            return Optional.empty();
+        activate(pos);
+        if(!constructorReservations.precise()||!columns.containsKey(pos))return Optional.empty();
+        var view=snowballs.launchStock(owner,stack,player,levelRandom,this::takeSelectedConstructor,
+                uuid->!online.contains(uuid)&&slimeBirthIdentity(uuid,pos),sound);
+        if(view==null)return Optional.empty();
+        pendingTransfers=true;return Optional.of(view);
     }
     boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random)throws IOException {
         return launchFirework(stack,position,random,null);

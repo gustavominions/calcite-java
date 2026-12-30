@@ -2846,6 +2846,27 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public LiveItemEntities.NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,
             Vec3 wanted,boolean entryGround,boolean lifted){
+        return nativeGroundAnimalCarry(feet,width,height,wanted,entryGround,lifted,false);
+    }
+    @Override public LiveItemEntities.NativeGroundCarry nativeSheepStill(Vec3 feet,double width,double height,Vec3 wanted,
+            StockSheepEat.Food food,StockSheepEat.Turn turn){
+        if(wanted.x()!=0||wanted.z()!=0||wanted.y()>=0||!captureResidentReads||nativeSheepFood(feet)!=food)return null;
+        // Native canUse/meal reads are inside the same body turn.
+        // They happen before the actual collision and inside-tail reads;
+        // only the one already held center column precedes this event.
+        if(turn.checkedFood()){
+            var at=readBlock(feet,0);
+            baseResidentReads.load(at);
+            if(food!=StockSheepEat.Food.PLANT)baseResidentReads.load(at.offset(0,-1,0));
+        }
+        if(turn.meal()!=StockSheepEat.Food.NONE){
+            if(groundPost==null||!noSlimeReceivers(feet))return null;
+            eventNowReads(baseResidentReads,feet);
+        }
+        return nativeGroundAnimalCarry(feet,width,height,wanted,true,false,true);
+    }
+    private LiveItemEntities.NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,
+            Vec3 wanted,boolean entryGround,boolean lifted,boolean sheep){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,
@@ -2859,6 +2880,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
                 if(state<0||state>=shapes.stateCount())return null;
                 if(climbExitAir(state))continue;
+                // Stock short grass is an ordinary noncolliding food,
+                // only witnessed in this stationary sheep's feet cell.
+                if(sheep&&x==floor(feet.x())&&y==floor(feet.y())&&z==floor(feet.z())&&shortSheepGrass(state))continue;
                 if(!inertEscapeCube(state)||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
                         ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
                         ||!shapes.byState(state).boxes().equals(java.util.List.of(NEUTRAL_FULL)))return null;
@@ -3524,6 +3548,40 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var state=level.block(at.offset(0,-1,0));if(state.isEmpty())return false;
         String text=registry.commandText(state.getAsInt());
         return text.equals("minecraft:mycelium")||text.startsWith("minecraft:mycelium[");
+    }
+    private boolean shortSheepGrass(int state){
+        return state>=0&&state<shapes.stateCount()&&registry.commandText(state).equals("minecraft:short_grass")
+                &&shapes.byState(state).boxes().isEmpty()
+                &&residentFluids.fluid(state).id()==residentFluids.emptyFluid()
+                &&shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT);
+    }
+    @Override public StockSheepEat.Food nativeSheepFood(Vec3 feet){
+        if(!headlessFrameAudienceFree()||feet.y()!=Math.floor(feet.y())||residentFluids==null)return null;
+        var at=readBlock(feet,0);
+        int here=level.block(at).orElse(-1),below=level.block(at.offset(0,-1,0)).orElse(-1);
+        if(!inertEscapeCube(below)||here<0||here>=shapes.stateCount())return null;
+        if(shortSheepGrass(here))return StockSheepEat.Food.PLANT;
+        if(!climbExitAir(here))return null;
+        return registry.commandText(below).equals("minecraft:grass_block[snowy=false]")
+                ?StockSheepEat.Food.GROUND:StockSheepEat.Food.NONE;
+    }
+    @Override public boolean nativeSheepMeal(java.util.UUID source,Vec3 feet,float height,StockSheepEat.Food food)throws IOException{
+        if(source==null||groundPost==null||food==StockSheepEat.Food.NONE||food!=nativeSheepFood(feet)
+                ||!noSlimeReceivers(feet))return false;
+        // The current body turn already accepted the actual native food
+        // and EAT event reads. Do not publish a second dispatcher walk.
+        var at=readBlock(feet,0);
+        // Same existing grazing edit path, neutral full support or
+        // exact noncolliding short grass. Its native level notification
+        // has no connected audience or potential saved receiver here.
+        if(mobGriefing()){
+            var target=food==StockSheepEat.Food.GROUND?at.offset(0,-1,0):at;
+            int next=registry.blockStates().decode(new StringTag(food==StockSheepEat.Food.GROUND?"minecraft:dirt":"minecraft:air"));
+            graze(food==StockSheepEat.Food.GROUND?SheepGrazing.Change.GRASS_TO_DIRT:SheepGrazing.Change.BREAK_WITHOUT_DROPS,target);
+            if(level.block(target).orElse(-1)!=next)return false;
+        }
+        bodyReceipts.addLast(new GroundLanding(source,feet,-1,height,"minecraft:eat"));
+        return true;
     }
     @Override public boolean grassBlock(BlockPos at){
         var s=level.block(at);

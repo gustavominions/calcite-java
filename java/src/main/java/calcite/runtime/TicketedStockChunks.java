@@ -161,6 +161,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
         }
+        /** Same ordinary terrain cut; a stock physical storage owner may
+         * prove current finalized FULL input before normalizing it. */
+        default List<ChunkNbtDocument> neighborsForPlainRetrogenBorder(ChunkPos position)throws IOException{
+            return neighbors(position);
+        }
+        default Optional<StockWorldGeneration.Cohort> resumeFinalizedPlainRetrogenBorder(
+                ChunkNbtDocument center,List<ChunkNbtDocument> physical,Generate generator,AtomicBoolean permitted)throws IOException{
+            return Optional.empty();
+        }
         /** Only an actual zero-structure border request may use an extended
          * read-only physical starts/ref window. Never create missing slots. */
         default java.util.List<ChunkNbtDocument> neighborsForZeroStructureBorder(ChunkPos position)throws IOException {
@@ -918,7 +927,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var neighbors=input instanceof TerrainInput t&&t.positiveStructureBorder()
                     ?storage.neighborsForPositiveStructureBorder(at)
-                    :input instanceof TerrainInput t&&t.zeroStructureBorder()?storage.neighborsForZeroStructureBorder(at):storage.neighbors(at);
+                    :input instanceof TerrainInput t&&t.zeroStructureBorder()?storage.neighborsForZeroStructureBorder(at)
+                    :input instanceof TerrainInput?storage.neighborsForPlainRetrogenBorder(at):storage.neighbors(at);
             if(!permit.get())return CompletableFuture.completedFuture(null);
             if(input instanceof TerrainInput terrain){
                 var center=neighbors.stream().filter(doc->at.equals(doc.position())).findFirst();
@@ -935,8 +945,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         var decoration=(StockWorldGeneration.PositiveBorderDecoration)positive.orElseThrow();
                         cohort=decoration.cohort();positiveReceipt=decoration.receipt();
                     }else{
-                        cohort=terrain.zeroStructureBorder()?generate.resumeZeroStructureRetrogen(at,neighbors)
-                                :terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);
+                        if(terrain.zeroStructureBorder())cohort=generate.resumeZeroStructureRetrogen(at,neighbors);
+                        else{
+                            var finalized=storage.resumeFinalizedPlainRetrogenBorder(center.get(),neighbors,generate,permit);
+                            cohort=finalized.isPresent()?finalized.orElseThrow()
+                                    :terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);
+                        }
                         positiveReceipt=null;
                     }
                 }catch(UnsupportedOperationException unsupported){return CompletableFuture.completedFuture(null);}

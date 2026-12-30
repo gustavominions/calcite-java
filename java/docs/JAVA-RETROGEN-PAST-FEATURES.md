@@ -455,3 +455,55 @@ equals the direct FULL/packet result. Three physical sweeps retain
 provider biome metadata, nonempty exterior references and a missing
 required outer slot refuse without writing the center. No positive
 structure placement, provider or ordinary unknown input admission.
+
+### Structure-disabled native ordinary FULL active source
+
+The existing stock structure-disabled guarded preterrain, parked TERRAIN
+and strict legacy-border owners now have an explicit finalized-FULL
+receipt. It is selected only by the matching physical storage owner's
+known current raw active empty-structure center, never by the generic
+legacy resume/fresh/historical fallback. The same ordinary native FULL
+contract as the earlier positive/zero structure work requires the
+complete current lit block/biome/final-heightmap input, empty explicit
+structures and empty sidecars, with no provider or legacy metadata.
+All required non-center slots must meet this contract when any native
+finalized ordinary FULL input selects this new mode. Legacy two-palette
+inputs still use their former independent route; mixed input is refused
+by the new owner rather than guessing missing transient palettes.
+
+The existing rank-ordered terrain cut is unchanged, with no additional
+17×17 start window, ticket or slot acquisition. Physical raw DataVersion
+is checked before normalization, the worker acquires the same exact
+current source and complete read-only terrain cut, strict imposter
+writes remain refused, and the same source bytes are rechecked at
+definitive FULL publication or existing level-34 withdrawal. The
+already-decorated terminal light owner and historical generic fallback
+remain separate. A strict legacy-border probe can recognize the new
+complete native FULL cut without creating missing columns.
+
+`InterruptedBelowZeroRetrogenTest plain_native_full <native-rows>`
+reuses the native actual lit FULL rows from
+`native_retained_full_imposters.calx`, raw SHA-256
+`10195e6b2352f57cc0a1ee0c6cf194ceab32fb7692eb7f598685fd86d86bdae1`.
+The rank-6 fixture (4,10) puts the genuine native stock FULL body at only
+the 224 required non-center terrain positions, with physical coordinates
+assigned; no starts window is needed. The native rank geometry was
+already established by the village witness. An independent previous
+structure-disabled owner uses the same saved blocks/biomes projected to
+its transient quart fixture.
+
+Three physical demanded FULL/packet pairs match exactly, including
+cold reopen: guarded preterrain 44,424 / 41,097 bytes, parked TERRAIN
+44,427 / 41,098 and strict past-SPAWN with positive ordinary first mob
+draw 53,073 / 49,314. In the guarded case a stale exterior level-34
+park is refused, an actual valid withdrawal parks at INITIALIZE_LIGHT,
+and cold completion reproduces the direct result without another
+feature pass. In the strict past-SPAWN case the existing physical park
+eligibility refuses that particular body without changing the source;
+the exact same held FULL result remains demand-promotable. The park
+eligibility was not weakened. Five physical sweeps retain 1,120
+unchanged neighbor records; an unrelated physical slot remains absent.
+Obsolete raw versions, provider biome metadata, nonempty structures,
+mixed new/legacy input, missing required exterior slot, and a foreign
+generator are refused. No new structure, provider, legacy normalization,
+original-mob or sidecar authority is claimed.

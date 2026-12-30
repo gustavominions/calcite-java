@@ -512,6 +512,19 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&receipt.proof.structures().equals(doc.tag().children().get("structures"));
     }
 
+    /** Only the matching physical storage owner selects the explicit native
+     * finalized FULL halo. Generic resume and its historical fallback keep
+     * their previous behavior. */
+    Cohort resumeFinalizedPlainRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> neighbors)throws IOException{
+        var physical=neighbors.stream().filter(doc->doc.position().equals(center.position())).findFirst().orElse(null);
+        if(!guardedPreTerrainOwner()||!LegacyProtoCompletion.activeEmptyStructureTerrainSource(center,level.minY(),level.height()/16)
+                ||!FreshStockDecoration.hasFinalizedPlainInput(center.position(),neighbors)
+                ||physical==null||!java.util.Arrays.equals(physical.bytes(),center.bytes()))
+            throw new UnsupportedOperationException("finalized plain retrogen requires its matching stock active source");
+        return FreshStockDecoration.finalizedPlainRetrogen(center.position(),noise,seed,level,source,surfaces,carvers,facts,
+                neighbors,LegacyProtoCompletion.strictLegacyBorderInput(center,level.minY(),level.height()/16));
+    }
+
     @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(!guardedPreTerrainOwner()||neighbors.stream().noneMatch(doc->doc.position().equals(pos)
                 &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))

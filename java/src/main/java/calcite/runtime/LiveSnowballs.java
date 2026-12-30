@@ -20,7 +20,11 @@ final class LiveSnowballs {
     private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
     void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
 
-    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity,int frozenTicks) {
+    record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity,int frozenTicks,
+                UUID owner,boolean nativeLaunch) {
+        View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity,int frozenTicks){
+            this(entity,uuid,position,velocity,stack,yaw,pitch,noGravity,frozenTicks,null,false);
+        }
         View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity){
             this(entity,uuid,position,velocity,stack,yaw,pitch,noGravity,0);
         }
@@ -40,7 +44,7 @@ final class LiveSnowballs {
         final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age,portalCooldown,unhurt;
         boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
-        boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved,nativeLaunch;
         double fallDistance,pendingLidDy;
         long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -59,8 +63,23 @@ final class LiveSnowballs {
         }
         void tickTimers(){if(unhurt>0)unhurt--;if(portalCooldown>0)portalCooldown--;}
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
-        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks);}
+        View view(){return new View(id,uuid,pos,velocity,stack,yaw,pitch,noGravity,frozenTicks,owner,nativeLaunch);}
         CompoundTag save()throws IOException{
+            if(nativeLaunch){
+                // Fresh ThrownItem.saved uses the complete native root in
+                // JavaHashMap order, not an invented seed or compact tag.
+                var f=new HashMap<String,Tag>();
+                f.put("id",new StringTag("minecraft:snowball"));f.put("Pos",vector(pos));f.put("Motion",vector(velocity));
+                f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+                f.put("fall_distance",new DoubleTag(fallDistance));f.put("Fire",new ShortTag((short)0));f.put("Air",new ShortTag((short)300));
+                f.put("OnGround",new ByteTag((byte)(ground?1:0)));f.put("Invulnerable",new ByteTag((byte)0));f.put("PortalCooldown",new IntTag(portalCooldown));
+                if(unhurt>0)f.put("invulnerable_time",new IntTag(unhurt));
+                f.put("UUID",LiveItemEntities.uuidTag(uuid));
+                f.put("Owner",LiveItemEntities.uuidTag(owner));
+                if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));
+                f.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));f.put("Item",StockItemData.toSavedPlay(stack));
+                return new CompoundTag(f);
+            }
             var f=new LinkedHashMap<String,Tag>(original.children());
             f.put("id",new StringTag("minecraft:snowball"));f.put("UUID",LiveItemEntities.uuidTag(uuid));
             if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));else f.remove("Owner");
@@ -215,15 +234,36 @@ final class LiveSnowballs {
         ball.nativePushCandidate=canonicalSavedPush(root,stack,vel);admit(ball);return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
+        return launchOwned(owner,held,player,random,null,null,null)!=null;
+    }
+    /** Only the ordinary held canonical launch receives a selected constructor
+     * from its existing current-world owner, not a generic seed binding. */
+    View launchStock(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator levelRandom,
+                     java.util.function.IntFunction<java.util.OptionalLong> selected,java.util.function.Predicate<UUID> identity,
+                     java.util.function.Consumer<Float> pitch)throws IOException{
+        return launchOwned(owner,held,player,levelRandom,java.util.Objects.requireNonNull(selected),
+                java.util.Objects.requireNonNull(identity),java.util.Objects.requireNonNull(pitch));
+    }
+    private View launchOwned(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random,
+                             java.util.function.IntFunction<java.util.OptionalLong> selected,java.util.function.Predicate<UUID> identity,
+                             java.util.function.Consumer<Float> pitchSound)throws IOException{
         var p=player.position();var b=player.profile().body();
         var at=new Vec3(p.x(),p.y()+b.pose().eyeHeight(b.scale())-.1F,p.z());
         var column=ChunkPos.containing(at.x(),at.z());
-        if(!world.available(column)||!StockItemData.name(held.item()).equals("minecraft:snowball"))return false;
+        if(!world.available(column)||!StockItemData.name(held.item()).equals("minecraft:snowball"))return null;
         var stack=new Stack(held.item(),1,held.patch());
-        if(StockItemData.toSavedPlay(stack)==null)return false;
+        if(StockItemData.toSavedPlay(stack)==null)return null;
         float soundPitch=.4F/(random.nextFloat()*.4F+.8F);
+        // Native throw_snowball sends the sound before the constructor.
+        if(pitchSound!=null)pitchSound.accept(soundPitch);
         int id=-1;UUID uuid=null;Legacy body=null;
-        if(bodySeeds!=null){
+        if(selected!=null){
+            id=ids.getAsInt();if(id<0)throw new IOException("invalid stock snowball identity");
+            var seed=selected.apply(id);
+            if(seed.isEmpty())throw new IOException("stock snowball lost selected constructor");
+            body=new Legacy(seed.getAsLong());uuid=ResidentBodyRandom.uuid(body);
+            if(!identity.test(uuid))throw new IOException("duplicate or unproved stock snowball UUID");
+        }else if(bodySeeds!=null){
             id=ids.getAsInt();if(id<0)throw new IOException("invalid snowball identity");
             body=madeBody(id);uuid=ResidentBodyRandom.uuid(body);
         }
@@ -243,10 +283,11 @@ final class LiveSnowballs {
         if(body==null){uuid=uuids.get();id=ids.getAsInt();}
         if(id<0||uuid==null||balls.containsKey(uuid))throw new IOException("invalid snowball identity");
         var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),stack,at,velocity,body);
+        ball.nativeLaunch=selected!=null;
         ball.yaw=ResidentRotation.direction(x,z);ball.pitch=ResidentRotation.direction(y,Math.sqrt(x*x+z*z));
         admit(ball);dirty.add(column);
-        event(id,p,false,soundPitch);
-        return true;
+        if(pitchSound==null)event(id,p,false,soundPitch);
+        return ball.view();
     }
     private static final double SINE_SCALE=10430.378350470453;
     private static double spread(java.util.random.RandomGenerator random){

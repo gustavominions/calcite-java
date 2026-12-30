@@ -263,8 +263,10 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy savedAmbientRandom;
         StockFloatGoal.State floatGoal;
         StockDryStroll.State dryStroll;
+        StockSheepEat.State sheepEat;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
+            if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -556,6 +558,7 @@ final class LiveResidentMobs {
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         var mob=mobs.get(uuid);if(mob!=null&&mob.groundMotion!=null)return Optional.of(mob.groundMotion.random());
+        if(mob!=null&&mob.sheepEat!=null)return Optional.of(mob.sheepEat.voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
@@ -991,6 +994,16 @@ final class LiveResidentMobs {
             if(mob.groundMotion==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
+        if(ambientSounds!=null&&canonicalSheepEat(mob)){
+            if(birth!=null)mob.sheepEat=StockSheepEat.State.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.sheepEat=StockSheepEat.State.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.sheepEat==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         // A continuous exact seeded stock Blaze can take the full
         // private dry-air selector only from this actual saved constructor.
         if(canonicalBlazeAir(mob)&&ambientSounds!=null){
@@ -1100,6 +1113,17 @@ final class LiveResidentMobs {
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0&&!m.growth.locked()
                 &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<=0
                 &&ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound())!=null;
+    }
+    private boolean canonicalSheepEat(Mob m){
+        return m.name.equals("minecraft:sheep")&&m.ground&&m.persistent()&&!m.noAi()&&!m.noGravity
+                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&m.growth.inLove()==0
+                &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
+                &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                &&m.velocity.x()==0&&m.velocity.z()==0&&m.velocity.y()<0&&m.velocity.y()>=-.2
+                &&Double.doubleToRawLongBits(m.fallDistance)==0
+                &&world.nativeSheepFood(m.pos)!=null;
     }
     private boolean canonicalBlazeAir(Mob m){
         return m.blaze!=null&&!m.noAi()&&!m.ground&&m.health==m.type.health()&&m.home==null&&m.fireTicks==0
@@ -1598,6 +1622,12 @@ final class LiveResidentMobs {
                     m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.blazeAir=null;m.ambientUnproved=true;
+            }
+            if(m.sheepEat!=null){
+                if(tickNativeSheepEat(m,from,owner)){
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.sheepEat=null;m.ambientUnproved=true;
             }
             // The complete owned native zero-input float turn is a
             // separate route. No approximate wandering/float random is
@@ -2262,6 +2292,53 @@ final class LiveResidentMobs {
         m.blazeAir=step.next();
         if(m.nativeBodyRandom)m.aiRandom.restore(m.blazeAir.random());
         return true;
+    }
+    StockSheepEat.State nativeSheepEat(UUID id){var m=mobs.get(id);return m==null?null:m.sheepEat;}
+    private boolean tickNativeSheepEat(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalSheepEat(m)||mobs.size()!=1
+                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()
+                ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null
+                ||!m.path.isEmpty()||m.wanderTarget!=null||inRain(m))return false;
+        var food=world.nativeSheepFood(m.pos);
+        if(food==null)return false;
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        var turn=StockSheepEat.step(m.sheepEat,m.id,m.age+1,m.noAction+1,food,voice,m.pos,m.presentation.silent());
+        if(turn==null)return false;
+        var wanted=new Vec3(0,m.velocity.y(),0);
+        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        try{
+            var carried=world.nativeSheepStill(m.pos,m.width(),m.height(),wanted,food,turn);
+            if(carried==null)return false;
+            var move=carried.move();
+            if(!move.onGround()||!move.position().equals(m.pos)||!from.equals(ChunkPos.containing(move.position().x(),move.position().z()))
+                    ||!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,SavedBodyMotion.REST))return false;
+            if(turn.meal()!=StockSheepEat.Food.NONE&&
+                    (!owner.noSlimeReceivers(m.pos)||!world.nativeSheepMeal(m.uuid,m.pos,(float)m.height(),turn.meal())))return false;
+            // All actual terrain/body/event authority is accepted. Carry
+            // the existing public goal counter and wool state forward.
+            if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
+            m.noAction++;
+            if(turn.started()){m.grazing.start();m.grazes++;}
+            if(turn.goalTick()){
+                var at=navTarget(m.pos);
+                // The real food observation precedes the level mutation;
+                // the adult's existing goal clock still advances once.
+                var observed=new SheepGrazing.Terrain(){
+                    public boolean edible(BlockPos b){return b.equals(at)&&food==StockSheepEat.Food.PLANT;}
+                    public boolean grassBlock(BlockPos b){return b.equals(at.offset(0,-1,0))&&food==StockSheepEat.Food.GROUND;}
+                };
+                var meal=m.grazing.tick(at,m.pos,observed,false,(byte)(m.color|(m.sheared?16:0)),m.growth);
+                if(meal!=null)m.sheared=(meal.wool()&16)!=0;
+            }
+            if(m.grazing.remaining()!=turn.next().remaining())throw new IllegalStateException("stock sheep goal clock lost");
+            var look=turn.next().look();
+            if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);m.look.body(m.pos,move.position(),m.yaw);
+            m.velocity=StockGroundMotion.velocity(move.velocity(),true,false);
+            m.sheepEat=turn.next();if(m.nativeBodyRandom)m.aiRandom.restore(m.sheepEat.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
+        }finally{world.discardNativeResidentReads();}
     }
     private boolean tickNativeDryStroll(Mob m,LiveItemEntities owner){
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()

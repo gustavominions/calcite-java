@@ -23,6 +23,8 @@ final class PluginDataStore {
     private final Path file;
     private final PluginRecordTombstone deletion;
     private String persisted;
+    private Object persistedKey;
+    private boolean anew; // the preceding physical write failed, even if the new name is visible
     // Native plugin.storage keeps transient records out of the saved-file
     // map. Keep the same split here and account the existing combined
     // conservative quota once per changed record rather than once per tick
@@ -128,6 +130,7 @@ final class PluginDataStore {
             throw new IOException("Invalid plugin state key", e);
         }
         if(!persisted.equals(deletion.image()))throw new IOException("Plugin record image changed during load");
+        persistedKey=attributes(file).fileKey();
     }
 
     Optional<byte[]> get(PluginDataKey key) {
@@ -180,43 +183,127 @@ final class PluginDataStore {
         sessions.clear();sessionCost=0;
     }
 
-    void flush() throws IOException {
-        if (!dirty) return;
+    private static java.nio.file.attribute.BasicFileAttributes attributes(Path path)throws IOException{
+        var a=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!a.isRegularFile()||a.size()>MAX_FILE_BYTES)throw new IOException("invalid plugin-owned record image");
+        return a;
+    }
+    private static boolean same(java.nio.file.attribute.BasicFileAttributes a,java.nio.file.attribute.BasicFileAttributes b){
+        return java.util.Objects.equals(a.fileKey(),b.fileKey())&&a.size()==b.size()
+                &&a.lastModifiedTime().equals(b.lastModifiedTime());
+    }
+    private record Source(java.nio.file.attribute.BasicFileAttributes attributes,String digest){}
+    private static boolean same(Source a,Source b){
+        return a==null?b==null:b!=null&&same(a.attributes,b.attributes)&&a.digest.equals(b.digest);
+    }
+
+    /** Native replace_file opens the existing name writable even on a no-op.
+     * Do not create a previously absent name here: the existing Java
+     * publication still stages and atomically creates its whole snapshot. */
+    private Source writableSource()throws IOException{
         requireDirectoryOwner();
-        // Replay a committed intent before starting a newer checkpoint.
-        // The local owner's persisted baseline may already be physically gone.
-        if(deletion.recoverPending())persisted=null;
-        if(saved.isEmpty()){
-            deletion.delete(persisted);requireDirectoryOwner();persisted=null;dirty=false;return;
+        java.nio.file.attribute.BasicFileAttributes a;
+        try{a=attributes(file);}catch(java.nio.file.NoSuchFileException absent){
+            if(persisted!=null)throw new IOException("Plugin record image changed before checkpoint",absent);
+            return null;
         }
-        if(!java.util.Objects.equals(persisted,deletion.image()))
+        if(persisted==null||persistedKey!=null&&!persistedKey.equals(a.fileKey()))
             throw new IOException("Plugin record image changed before checkpoint");
-        requireDirectoryOwner();
-        var temp = Files.createTempFile(file.getParent(), ".plugin-state-", ".bin");
-        try {
-            try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
-                output.writeInt(MAGIC);
-                output.writeInt(saved.size());
-                for (var entry : new TreeMap<>(saved).entrySet()) {
-                    var key = entry.getKey();
-                    output.writeByte(key.owner().ordinal());
-                    output.writeUTF(key.ownerId());
-                    output.writeUTF(key.name());
-                    output.writeInt(entry.getValue().length);
-                    output.write(entry.getValue());
+        try(var channel=java.nio.channels.FileChannel.open(file,java.nio.file.StandardOpenOption.READ,
+                java.nio.file.StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)){
+            if(channel.size()!=a.size())throw new IOException("Plugin record image changed before checkpoint");
+            var hash=java.security.MessageDigest.getInstance("SHA-256");
+            var block=java.nio.ByteBuffer.allocate(8192);
+            long total=0;
+            for(int n;(n=channel.read(block))!=-1;){
+                if(n<=0||(total+=n)>a.size())throw new IOException("Plugin record image changed before checkpoint");
+                block.flip();hash.update(block);block.clear();
+            }
+            var after=attributes(file);
+            String digest=java.util.HexFormat.of().formatHex(hash.digest());
+            if(total!=a.size()||channel.size()!=a.size()||!same(a,after)||!persisted.equals(digest))
+                throw new IOException("Plugin record image changed before checkpoint");
+            requireDirectoryOwner();
+            return new Source(after,digest);
+        }catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+
+    private static void encode(DataOutputStream output,Map<PluginDataKey,byte[]> ordered)throws IOException{
+        output.writeInt(MAGIC);output.writeInt(ordered.size());
+        for(var entry:ordered.entrySet()){
+            var key=entry.getKey();
+            output.writeByte(key.owner().ordinal());output.writeUTF(key.ownerId());output.writeUTF(key.name());
+            output.writeInt(entry.getValue().length);output.write(entry.getValue());
+        }
+    }
+    private static final class Different extends IOException{
+        @Override public synchronized Throwable fillInStackTrace(){return this;}
+    }
+    /** Compare the actual existing bytes in bounded chunks. No temporary
+     * file, whole second image, or trusting a digest alone for equality. */
+    private boolean unchanged(Map<PluginDataKey,byte[]> ordered)throws IOException{
+        try(var input=new BufferedInputStream(Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS))){
+            var sink=new java.io.OutputStream(){
+                final byte[] block=new byte[8192];
+                @Override public void write(int b)throws IOException{if(input.read()!=(b&255))throw new Different();}
+                @Override public void write(byte[] b,int off,int len)throws IOException{
+                    for(int left=len;left>0;){
+                        int n=Math.min(left,block.length);
+                        if(input.readNBytes(block,0,n)!=n||!java.util.Arrays.equals(block,0,n,b,off,off+n))throw new Different();
+                        off+=n;left-=n;
+                    }
                 }
+            };
+            var output=new DataOutputStream(new BufferedOutputStream(sink));
+            try{encode(output,ordered);output.flush();}
+            catch(Different different){return false;}
+            return input.read()==-1;
+        }
+    }
+
+    void flush()throws IOException{
+        if(!dirty)return;
+        try{flushDirty();anew=false;}
+        catch(IOException|RuntimeException failure){anew=true;dirty=true;throw failure;}
+    }
+
+    private void flushDirty()throws IOException{
+        requireDirectoryOwner();
+        // Replay a committed deletion intent before starting the next
+        // nonempty checkpoint. Its previous physical name may be gone.
+        if(deletion.recoverPending()){persisted=null;persistedKey=null;}
+        if(saved.isEmpty()){
+            if(persistedKey!=null&&!persistedKey.equals(attributes(file).fileKey()))
+                throw new IOException("Plugin record image changed before deletion");
+            deletion.delete(persisted);requireDirectoryOwner();persisted=null;persistedKey=null;dirty=false;return;
+        }
+        var previous=writableSource();
+        var ordered=new TreeMap<>(saved);
+        if(previous!=null&&!anew&&unchanged(ordered)){
+            if(!same(previous,writableSource()))throw new IOException("Plugin record image changed before checkpoint");
+            dirty=false;return;
+        }
+        requireDirectoryOwner();
+        var temp=Files.createTempFile(file.getParent(),".plugin-state-",".bin");
+        try{
+            try(var output=new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))){
+                encode(output,ordered);
             }
             PluginRecordTombstone.forceFile(temp);
-            String expected=deletion.digest(temp);
-            if(!java.util.Objects.equals(persisted,deletion.image()))throw new IOException("Plugin record image changed before publication");
+            String expected=deletion.digest(temp);var staged=attributes(temp);
+            if(!same(previous,writableSource()))throw new IOException("Plugin record image changed before publication");
             requireDirectoryOwner();
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            persisted=expected;
-            if(!expected.equals(deletion.image()))throw new IOException("Plugin record snapshot publication differs");
+            Files.move(temp,file,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            // Publication may be visible but not durable. Retain its exact
+            // new source for the native anew reissue, not a no-op receipt.
+            persisted=expected;persistedKey=staged.fileKey();
+            var moved=writableSource();
+            if(moved==null||!same(staged,moved.attributes))throw new IOException("Plugin record snapshot publication differs");
             PluginRecordTombstone.forceDirectory(file.getParent());
             requireDirectoryOwner();
-            dirty = false;
-        } finally {
+            if(!same(moved,writableSource()))throw new IOException("Plugin record image changed after publication");
+            dirty=false;
+        }finally{
             // Never clean up a path in a substituted plugin directory.
             requireDirectoryOwner();
             Files.deleteIfExists(temp);

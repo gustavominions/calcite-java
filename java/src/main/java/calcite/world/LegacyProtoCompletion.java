@@ -225,10 +225,10 @@ final class LegacyProtoCompletion {
                 ||reachedLegacyDecoration(doc,minY,sections)||ordinaryDecoratedDependency(doc,minY,sections);
     }
 
-    /** Only sources that still own terrain or an actual feature pass. An
-     * already-decorated zero-structure source keeps its independent light
-     * owner and does not acquire this active cut. */
-    static boolean activeZeroStructureTerrainSource(ChunkNbtDocument doc,int minY,int sections){
+    /** Empty-structure sources that still own terrain or an actual
+     * feature pass. Already-decorated sources retain their independent
+     * light owner and do not acquire this active cut. */
+    static boolean activeEmptyStructureTerrainSource(ChunkNbtDocument doc,int minY,int sections){
         return guardedPreTerrainInput(doc,minY,sections)||strictLegacyBorderInput(doc,minY,sections)
                 ||reachedLegacyTerrain(doc,minY,sections)
                 ||path(doc.tag().children().get("status")).equals("terrain")&&parkedRetrogen(doc,minY,sections);

@@ -128,6 +128,7 @@ public final class SurfaceTerrain {
     private final TerrainNoise primary;
     private final int[] bands;
     private final Rule root;
+    private final StockOreVeins stockVeins;
     private String missingRuleNoise;
     private boolean oreRule;
 
@@ -149,6 +150,7 @@ public final class SurfaceTerrain {
         position=legacy==null?modern::at:legacy::at;
         primary=noise("minecraft:surface");
         bands=clayBands(fromHash("minecraft:clay_bands"));
+        stockVeins=custom==null?StockOreVeins.stock(assets,settings,this::noise):null;
         root=compileRule(custom==null?settings.rule():custom,0);
     }
 
@@ -232,7 +234,7 @@ public final class SurfaceTerrain {
         if(oreRule)for(int x=0;x<16;x++)for(int z=0;z<16;z++)
             oreTop=Math.max(oreTop,Math.min(hi,from.worldSurface(x,z)));
         var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,
-                quartLookup,preliminaryVolume,lo,Math.max(lo+1,oreTop),hi);
+                quartLookup,preliminaryVolume,lo,Math.max(lo+1,oreTop),hi,blender==null);
         int[] ceiling=new int[hi-lo];
         var spans=new Spans(hi-lo);
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
@@ -406,18 +408,28 @@ public final class SurfaceTerrain {
         final int[] biomeEpoch;
         final SurfaceTemperatures.Column temperatures=new SurfaceTemperatures.Column(assets);
         private java.util.IdentityHashMap<Object,OreFields> preparedOres;
+        final boolean stockOreCut;
+        private StockOreVeins.Buffers oreBuffers;
         final double[] noise2=new double[columnNoiseSlots.size()];
         final int[] noiseEpoch=new int[columnNoiseSlots.size()];
         int epoch;
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
-               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,int oreBottom,int oreTop,int high) {
+               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,int oreBottom,int oreTop,int high,boolean unblended) {
             this.preliminaryVolume=preliminaryVolume;
             this.oreBottom=oreBottom;this.oreTop=oreTop;
+            int bx=preliminaryVolume.x(),bz=preliminaryVolume.z();
+            stockOreCut=stockVeins!=null&&unblended&&oreTop-oreBottom>=8
+                    &&bx>=-30_000_000&&bx<=30_000_000-16&&bz>=-30_000_000&&bz<=30_000_000-16;
             blockBiomes=new String[high-oreBottom+1];biomeEpoch=new int[blockBiomes.length];
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.quartLookup=quartLookup;
+        }
+        StockOreVeins.Buffers stockOres(){
+            if(!stockOreCut)return null;
+            if(oreBuffers==null)oreBuffers=stockVeins.fill(preliminaryVolume.x(),preliminaryVolume.z(),oreBottom,oreTop);
+            return oreBuffers;
         }
         OreFields prepare(Object id,java.util.function.Supplier<OreFields> factory) {
             if(preparedOres==null)preparedOres=new java.util.IdentityHashMap<>();
@@ -514,16 +526,38 @@ public final class SurfaceTerrain {
                 int ore=state(fields.get("ore_block")), raw=state(fields.get("raw_ore_block")), filler=state(fields.get("filler_block"));
                 float chance=SurfaceRuleCodec.floatRange(fields.get("raw_ore_chance"),0f,1f);
                 Positional rnd=factory("minecraft:ore");
-                yield cursor->{
-                    int x=cursor.x,y=cursor.y,z=cursor.z;
-                    var chosen=original.privateSamplers?cursor.prepare(oreId,factory):original;
-                    float valueAt=chosen.shape.at(x,y,z,y>=cursor.oreBottom&&y<cursor.oreTop);
-                    if(valueAt<=0f) return NONE;
-                    var source=rnd.at(x,y,z);
-                    if(source.nextFloat()>valueAt) return NONE;
-                    if(source.nextFloat()<chosen.richness.at(x,y,z,false)&&chosen.gap.at(x,y,z,false)<0f)
-                        return source.nextFloat()<chance?raw:ore;
-                    return filler;
+                int kind=stockVeins==null?-1:StockOreVeins.kind(fields);
+                yield new Rule(){
+                    public int choose(Cursor cursor){
+                        var chosen=original.privateSamplers?cursor.prepare(oreId,factory):original;
+                        int x=cursor.x,y=cursor.y,z=cursor.z;
+                        var stock=kind<0?null:cursor.stockOres();
+                        float valueAt=stock!=null&&stock.inside(x,y,z)?stock.density(kind,x,y,z)
+                                :chosen.shape.at(x,y,z,y>=cursor.oreBottom&&y<cursor.oreTop);
+                        if(valueAt<=0f)return NONE;
+                        var source=rnd.at(x,y,z);
+                        if(source.nextFloat()>valueAt)return NONE;
+                        if(source.nextFloat()<chosen.richness.at(x,y,z,false)&&chosen.gap.at(x,y,z,false)<0f)
+                            return source.nextFloat()<chance?raw:ore;
+                        return filler;
+                    }
+                    public void paint(Cursor c,SolidRun run,BitSet remaining,Spans scratch,int depth){
+                        var stock=kind<0?null:c.stockOres();
+                        if(stock==null||run.base<stock.low||run.top>=stock.high){
+                            Rule.super.paint(c,run,remaining,scratch,depth);return;
+                        }
+                        // Native apply_spans skips every non-positive density
+                        // and still consumes the original positional draws.
+                        int base=stock.maskStart(kind);
+                        for(long bits=stock.mask(kind,c.x,c.z);bits!=0;){
+                            int top=63-Long.numberOfLeadingZeros(bits);
+                            bits^=1L<<top;
+                            int i=base+top-run.base;
+                            if(i<0||i>run.top-run.base||!remaining.get(i))continue;
+                            run.at(c,i);int state=choose(c);
+                            if(state!=NONE){scratch.made[i]=state;remaining.clear(i);}
+                        }
+                    }
                 };
             }
             case "minecraft:condition","condition" -> {

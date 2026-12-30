@@ -1,0 +1,265 @@
+module test.stock_ground_sheep_eat_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.goals.{Goal}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var short=0u32
+    for (i,n) in builtin_entries(5).enumerate(){if n=="short_grass"{short=u32.wrap(i);break}}
+    blocks.tags.push(RegistryTag{name:full(String("edible_for_sheep")),values:[i32.wrap(short)]})
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+struct Air{pub stone:u32; pub ground:u32; pub ticking:bool; pub listing:bool; pub plant:u32}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=z
+        return some(if y==63{if x==8 and z==8{self.ground}else{self.stone}}else if y==64 and x==8 and z==8{self.plant}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> { _=set; return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _=stack;return List<(i32,JavaHashMap<String,Tag>)>()
+    }
+}
+
+fn row(silent:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=match parse(String(#"{id:"minecraft:sheep",Pos:[8.5d,64.0d,8.5d],Motion:[0.0d,-0.08d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:1b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:8.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,Age:0,ForcedAge:0,InLove:0,Color:5b,Sheared:1b}"#)){ok(v)=>v,err(e)=>panic("{e}")} else panic("tag")
+    var r=data.copy();r.insert(String("UUID"),uuid_tag((3171i64,72i64)))
+    if silent{r.insert(String("Silent"),Tag.Byte(1i8))}
+    return r
+}
+pub fn main(){
+    let belt=facts();let m=MovementStates.new(belt);let t=BodyFacts.new(belt);let lf=LivingFacts.new(belt);let mf=MobFacts.vanilla(4,[1],[2])
+    let stone=belt.default_state(belt.block_named(String("minecraft:stone"))!)
+    let grass=belt.default_state(belt.block_named(String("minecraft:grass_block"))!)
+    let dirt=belt.default_state(belt.block_named(String("minecraft:dirt"))!)
+    let plant=belt.default_state(belt.block_named(String("minecraft:short_grass"))!)
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="sheep"{kind=u32.wrap(i);break}}
+    for mode in 0..=3{for start_id in [99,1781,2336]{
+        var es=Entities.new();var seeds=Seeds{base:some(1785i64)}
+        let grief=mode==1 or mode==2
+        es.mob_drops=false;es.mob_griefing=grief
+        var lines=List<Entry>();var id=start_id
+        let silent=start_id==1781
+        es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(silent),mut lines)!)
+        es.tick_again(id,0u64)
+        var floor_state=if mode==0 or mode==1{grass}else{stone}
+        var plant_state=if mode==2{plant}else{0u32}
+        let length=if mode==3{12}else{44}
+        for turn in 1..=length{
+            if mode==1 and turn==42{
+                let Tag.Compound(saved)=es.saved(id) else panic("cold")
+                es=Entities.new();es.mob_drops=false;es.mob_griefing=grief;id+=1
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),saved,mut lines)!)
+                es.tick_again(id,0u64)
+            }
+            es.game_time=i64(turn)
+            let air=Air{stone:stone,ground:floor_state,ticking:true,listing:true,plant:plant_state}
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,belt,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){}
+            es.end_tick()
+            let a=es.mob(id)
+            var started=0
+            var grazed=0
+            var eaten=0
+            var whole=false
+            let who=es.shown_by.copy();let shown=es.take_shown()
+            for (i,event) in shown.enumerate(){
+                if let Shown.Event(value)=event{if value==10i8{started+=1}}
+                if let Shown.Grazed(g)=event{
+                    if who[i]!=id or g.x!=8 or g.z!=8{panic("unowned actual graze")}
+                    grazed+=1;whole=g.whole
+                    if grief{if g.whole{plant_state=0}else{floor_state=dirt}}
+                }
+                if let Shown.GameEvent((name,(x,y,z),state,_,asked))=event{
+                    if name=="minecraft:eat"{
+                        if who[i]!=id or x!=a.living.body.x or y!=a.living.body.y or z!=a.living.body.z or state!=none or not asked{panic("unowned eat event")}
+                        eaten+=1
+                    }
+                }
+            }
+            var remaining=0
+            var running=false
+            var stroll=false
+            for (_,active,g) in a.live_goals().debug_entries(){
+                if let Goal.EatBlock(state)=g{remaining=state.tick;running=active}
+                if let Goal.Stroll(_)=g{stroll=active}
+            }
+            if stroll{break}
+            print("{mode} {start_id} {turn} {id} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {remaining} {running} {started} {grazed} {eaten} {whole} {a.sheared()} {floor_state} {plant_state} {sounds.len()}")
+            for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+            println("")
+        }
+    }}
+}

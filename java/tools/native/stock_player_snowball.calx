@@ -1,0 +1,83 @@
+module stock_player_snowball
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import registry.streams.{Streams}
+import server.log.{Entry}
+import world.item.{ItemStack}
+import world.thrown.{ThrownItem}
+import world.item_tracker.{Tracker}
+import protocol.play.{ClientboundSound,ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import random.xoroshiro.{mix_stafford13}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+fn packet<T:Wire+Packet>(w:mut Writer,p:T){
+    var body=Writer.new();write_packet(p,State.Play,mut body)
+    let bytes=body.into_bytes();w.i32(i32.wrap(bytes.len()));w.raw(bytes)
+}
+fn item(count:i32)->Tag{
+    var m=JavaHashMap<String,Tag>();m.insert(String("id"),Tag.Str(String("minecraft:snowball")))
+    m.insert(String("count"),Tag.Int(count));return Tag.Compound(m)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()))
+    let streams=Streams.new()
+    let sound_id=items.builtin_id("sound_event",String("minecraft:entity.snowball.throw"))!
+    let entity_type=items.builtin_id("entity_type",String("minecraft:snowball"))!
+    var level=LegacyRandom.new(431i64)
+    var sound_seed=0i64
+    var seeds=12346i64-7046029254386353131 // the existing player constructor, entity 1
+    var all=Writer.new()
+    for i in 0..64{
+        var row=Writer.new()
+        let yaw=[0.0f32,90.0f32,-90.0f32,179.9f32,23.5f32,-45.2f32,126.75f32,-179.9f32][usize.wrap(i%8)]
+        let pitch=[0.0f32,12.25f32,-30.0f32,65.0f32,-72.0f32,89.0f32,-89.0f32,15.2f32][usize.wrap((i/8+i)%8)]
+        let ground=i%2==0
+        let creative=i%5==0
+        let count=if i%3==0{1}else{16}
+        let x=5.25+f64(i%4)*0.125
+        let y=80.5
+        let z=7.375+f64((i/4)%4)*0.125
+        let held=item(count)
+        let loud=0.4f32/(level.next_float()*0.4f32+0.8f32)
+        sound_seed+=-7046029254386353131
+        packet(mut row,ClientboundSound{sound:SoundHolder{id:sound_id+1},source:6,x:i32.saturate(x*8.0),y:i32.saturate(y*8.0),z:i32.saturate(z*8.0),
+            volume:0.5f32,pitch:loud,seed:mix_stafford13(sound_seed)})
+        seeds+=-7046029254386353131
+        let id=i+2
+        var ball=ThrownItem.snowball_thrown(id,mix_stafford13(seeds),x,y+f64(1.62f32)-f64(0.1f32),z,(63i64,889i64),held)
+        ball.shoot_from_rotation(yaw,pitch,0.0f32,1.5f32,1.0f32,(0.06,-0.12,0.04),ground)
+        var values=Writer.new()
+        if let base=ball.data.pack_non_default(){for k in 0..base.len()-1{values.u8(base[k])}}
+        values.u8(8);values.varint(7)
+        ItemStack.from_saved(ball.item.copy()).sent(streams,regs).write(mut values)
+        values.u8(255)
+        let data=values.into_bytes()
+        let tracker=Tracker.of_thrown(ball.body,some(data.copy()))
+        packet(mut row,ClientboundBundleDelimiter{})
+        packet(mut row,ClientboundAddEntity{entity_id:id,body:tracker.add_entity_with(ball.body,entity_type,1)})
+        packet(mut row,ClientboundSetEntityData{entity_id:id,items:data})
+        packet(mut row,ClientboundBundleDelimiter{})
+        let saved=ball.saved();var bytes=List<u8>();saved.write_any(mut bytes)!
+        row.i32(i32.wrap(bytes.len()));row.raw(bytes)
+        row.i64(ball.body.random.next_long())
+        row.i32(if creative{count}else{count-1})
+        let data_row=row.into_bytes()
+        println("row\t{i}\t{data_row.len()}\t{hex(sha256(data_row))}")
+        if i==0{println("first\t{hex(data_row)}")}
+        all.raw(data_row)
+    }
+    all.i64(level.next_long());all.i64(seeds)
+    let bytes=all.into_bytes()
+    println("64\t{bytes.len()}\t{hex(sha256(bytes))}")
+}
