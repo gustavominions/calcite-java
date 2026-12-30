@@ -1,0 +1,77 @@
+/// Real native retained quart sources, production CachedChunkBiomes upscaling,
+/// native packet and packed disk palettes. Synthetic controls use stock IDs.
+module native_stock_biome_upscale
+import json.tree.{Json,Member,get,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import worldgen.biome_manager.{SourceBiomes,CachedChunkBiomes,obfuscate_seed,upscale_single_chunk}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import std.io.{write,flush}
+fn word(out: mut List<u8>,v: u32){for i in 0..4u32 {out.push(u8.wrap(v>>(8*i)))}}
+fn wide(out: mut List<u8>,v: i64){for i in 0..8u32 {out.push(u8.wrap(v>>>(8*i)))}}
+fn object(j:Json)->List<Member>{match j{Json.Object(m)=>return m.copy(),_=>panic("expected object")}}
+fn emit(out:mut List<u8>,id:i32,cx:i32,cz:i32,lo:i32,h:i32,seed:i64,reg:u32,quarts:List<Shared<List<i32>>>,single:bool){
+    word(mut out,u32.wrap(id));word(mut out,u32.wrap(cx));word(mut out,u32.wrap(cz));word(mut out,u32.wrap(lo));word(mut out,u32.wrap(h));wide(mut out,seed);word(mut out,reg)
+    for c in quarts{for v in c.value{word(mut out,u32.wrap(v))}}
+    let scaled=if single {upscale_single_chunk(cx,cz,lo,h,quarts[4].value.copy(),obfuscate_seed(seed),reg)!}
+        else {CachedChunkBiomes.upscale_chunk(cx,cz,lo,h,quarts,obfuscate_seed(seed),reg)!}
+    for p in scaled{
+        var wire=List<u8>();p.write(mut wire);word(mut out,u32.wrap(wire.len()));out.extend(wire)
+        let packed=p.pack();word(mut out,u32.wrap(packed.palette.len()))
+        for v in packed.palette{word(mut out,v)}
+        if let data=packed.data {word(mut out,u32.wrap(data.len()));for w in data{wide(mut out,w)}}else{word(mut out,0u32)}
+    }
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let count=u32.wrap(biomes.entries.len())
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>();word(mut out,14u32)
+    var id=0
+    for (preset,seed,cx,cz,lo,h,text) in [
+        ("overworld",42i64,0,0,-64,384,String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#)),
+        ("overworld",42i64,-3,5,-64,384,String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)),
+        ("overworld",-47i64,81,-27,-64,384,String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)),
+        ("nether",3070i64,-15,-9,0,256,String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#)),
+        ("end",42i64,65,-2,0,256,String(#"{"type":"minecraft:the_end"}"#)),
+        ("overworld",-4709632231339109725i64,133,70,-64,384,String(#"{"type":"minecraft:checkerboard","biomes":["minecraft:frozen_ocean","minecraft:eroded_badlands","minecraft:snowy_slopes","minecraft:plains","minecraft:desert","minecraft:swamp","minecraft:frozen_peaks"],"scale":1}"#))
+    ]{
+        let members=object(data_json(data,"minecraft:{preset}",String("noise_settings"))!)
+        let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+        var functions=Functions.new(legacy,seed)
+        let source=read_source(data,biomes,parse(text)!)!
+        let climate=climate_of(mut functions,data,object(get(members,"noise_router")!))!
+        var sb=SourceBiomes.new(source,climate,seed)
+        var quarts=List<Shared<List<i32>>>()
+        for dz in -1..2{for dx in -1..2{
+            var q=List<i32>();sb.chunk(functions.program,cx+dx,cz+dz,lo,h,mut q)!;quarts.push(Shared(q))
+        }}
+        emit(mut out,id,cx,cz,lo,h,seed,count,quarts,false);id+=1
+    }
+    // Uniform halo, sparse one-corner and isolated-section gaps, dense 2/4/16/17/68 ID palettes.
+    for profile in 0..8{
+        let lo=if profile==7{-64}else{-32}
+        let h=if profile==7{384}else{64}
+        var quarts=List<Shared<List<i32>>>()
+        for col in 0..9{
+            var q=List<i32>()
+            for s in 0..h/16{for x in 0..4{for y in 0..4{for z in 0..4{
+                let n=if profile==2{2}else if profile==3{4}else if profile==4{16}else if profile==5{17}else{68}
+                let v=if profile==0 {42} else if profile==1 {
+                    if col==0 and s==1 and x==3 and y==3 and z==3 {17}else{42}
+                } else if profile==7 {
+                    if s%3==1{(x*31+y*17+z*7+s*11+col*3)%68}else{42}
+                } else {(x*31+y*17+z*7+s*11+col*3)%n}
+                q.push(v)
+            }}}}
+            quarts.push(Shared(q))
+        }
+        emit(mut out,id,-1874997+profile,1874997-profile,lo,h,-101827123i64+i64(profile),count,quarts,profile==7);id+=1
+    }
+    write(out);flush()
+}

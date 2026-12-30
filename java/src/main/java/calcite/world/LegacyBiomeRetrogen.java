@@ -66,7 +66,7 @@ final class LegacyBiomeRetrogen {
                 int y=Math.clamp(qy-(min>>2),0,count*4-1);
                 return quart[y>>2].get(x,y&3,z);
             };
-            var scaled=BiomeZoom.forSeed(seed).upscale(source,pos,min,count,registry.size());
+            var scaled=BiomeZoom.forSeed(seed).upscaleRetained(source,pos,min,count,registry.size(),i->quart[i].get(0));
             var output=new ArrayList<Tag>();
             for(var section:doc.sections()) {
                 int i=section.y()-(min>>4);

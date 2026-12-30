@@ -1037,6 +1037,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     itemUseWorld.onConsumed(stack->{
                         if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.consumed(stack,advancementTime));
                     });
+                    // Keep the same held, ordinary vanilla damage owner; no
+                    // external or custom death_protection descriptors admitted.
+                    if(world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+                        vitals.bindStockTotem(new StockTotemOwner(stockInventory,
+                                ()->!stopped&&!deathSettled&&play.hasActivePreparedPlay(),this::gameplayRandom,
+                                stack->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.usedTotem(stack,advancementTime));},
+                                ()->{try{ticketWorld.liveHooks(currentDimension(joined.dimension())).ifPresent(hooks->
+                                        hooks.postStockTotemUse(peerId(),motion.snapshot().position(),play.residentShift()));}
+                                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}},()->{
+                                    // Effect-origin lethal hits do not have an inventory packet loop.
+                                    try{stockInventory.broadcastCommandInventory(itemOutput);}
+                                    catch(ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+                                    var event=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(joined.entityId(),(byte)35));
+                                    itemOutput.accept(event);publishTracked(event);
+                                }));
                     session.withItemUse(itemUseWorld);
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
                             currentDimension(joined.dimension())).orElse(null),joined.entityId()).withWake(this::wakeFromSleep)

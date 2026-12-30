@@ -1,0 +1,134 @@
+module stock_totem_owner
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import registry.components.{ItemCodecs}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.attributes.{Attributes}
+import world.living.{LivingFacts,cooldown_rule,HIT_IGNORE,HIT_FULL}
+import world.consume_effects.{ConsumeEffect,death_effects}
+import world.effects.{ActiveEffect,ABSORPTION,WITHER_HURT}
+import world.entity_data.{ABSORPTION as ABSORPTION_AMOUNT,HEALTH,Value,player_data}
+import world.player_status.{Status,set_health}
+import world.player_effects.{PlayerEffects,EffectEvent}
+import world.vibrations.{Carried,Vibration}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import random.legacy.{LegacyRandom}
+import protocol.wire.{Writer}
+
+fn full(name:String)->Identifier{
+    if let c=name.find(":"){return Identifier{namespace:name[..c],path:name[c+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:str)->Registry{
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+fn facts()->Facts{return Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!}
+fn stack()->Tag{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str(String("minecraft:totem_of_undying")))
+    m.insert(String("count"),Tag.Int(1))
+    return Tag.Compound(m)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()))
+    let lf=LivingFacts.new(facts())
+    let protection=death_effects(items.component(stack(),String("minecraft:death_protection"))!)
+    let poison=items.builtin_id("mob_effect",String("minecraft:poison"))!
+    let wither=items.builtin_id("mob_effect",String("minecraft:wither"))!
+    for shape in 0..8{
+        var out=Writer.new()
+        for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+            var random=LegacyRandom.new(seed)
+            var primary=shape==0 or shape==2 or shape==4 or shape==5 or shape==6
+            var off=shape==1 or shape==2 or shape==4 or shape==7
+            var attributes=Attributes()
+            attributes.set_base(lf.max_health,20.0)
+            attributes.set_base(lf.max_absorption,0.0)
+            var data=player_data()
+            var chain=PlayerEffects()
+            if shape==6{
+                data.set(HEALTH,Value.Float(1.0f32))
+                _=chain.add(lf,ActiveEffect.new(wither,40,0),none,mut attributes,mut data)
+            }else{
+                data.set(HEALTH,Value.Float(10.0f32))
+                _=chain.add(lf,ActiveEffect.new(poison,91,0),none,mut attributes,mut data)
+            }
+            if shape==7{_=chain.add(lf,ActiveEffect.new(ABSORPTION,250,1),none,mut attributes,mut data)}
+            chain.told.clear()
+            var pops=0
+            var last=0.0f32
+            var cooldown=0
+            var time=0
+            let amounts=if shape==4{[2.0f32,2.0f32]}else if shape==5{[2.0f32,20.0f32]}else if shape==6{
+                var status=Status()
+                let (_,kind,hurt)=chain.act(lf,0,attributes,data,mut status,1,false,false,false)
+                assert(kind==WITHER_HURT)
+                [hurt,0.0f32]
+            }else{[20.0f32,0.0f32]}
+            for k in 0..if shape==4 or shape==5{2}else{1}{
+                let amount=amounts[usize.wrap(k)]
+                let (hit,next)=cooldown_rule(amount,last,cooldown,false)
+                if hit!=HIT_IGNORE{
+                    let portion=if hit==HIT_FULL{amount}else{amount-last}
+                    last=amount
+                    if hit==HIT_FULL{cooldown=next;time=10}
+                    let absorbed=data.float(ABSORPTION_AMOUNT).min(portion)
+                    let absorb_left=data.float(ABSORPTION_AMOUNT)-absorbed
+                    data.set(ABSORPTION_AMOUNT,Value.Float(absorb_left))
+                    let health_left=data.float(HEALTH)-(portion-absorbed)
+                    set_health(mut data,health_left,20.0f32)
+                    if data.float(HEALTH)<=0.0f32 and (primary or off){
+                        if primary{primary=false}else{off=false}
+                        set_health(mut data,1.0f32,20.0f32)
+                        for effect in protection{
+                            match effect{
+                                ConsumeEffect.ClearAll=>{_=chain.remove_all(lf,mut attributes,mut data)},
+                                ConsumeEffect.Apply(list,p)=>{if random.next_float()<p{
+                                    for e in list{_=chain.add(lf,e.copy(),none,mut attributes,mut data)}
+                                }},
+                                _=>panic("not stock")
+                            }
+                        }
+                        pops+=1
+                    }
+                }
+            }
+            out.i32(if primary{1}else{0});out.i32(if off{1}else{0})
+            out.f32(data.float(HEALTH));out.f32(data.float(ABSORPTION_AMOUNT));out.i32(time)
+            out.i32(pops);out.i32(i32.wrap(chain.list.len()))
+            for e in chain.list{out.i32(e.id);out.i32(e.duration());out.i32(e.amplifier())}
+            var told=List<i32>()
+            for event in chain.told{
+                match event{
+                    EffectEvent.Added(e)=>told.push(e.id+100),
+                    EffectEvent.Removed(k)=>told.push(k),
+                    _=>{}
+                }
+            }
+            out.i32(i32.wrap(told.len()))
+            for e in told{out.i32(e)}
+            out.i32(random.next_int())
+        }
+        let bytes=out.into_bytes()
+        println("{shape}\t8\t{bytes.len()}\t{hex(sha256(bytes))}")
+    }
+    var carried=Carried{}
+    carried.selector.add(Vibration{event:String("minecraft:item_interact_finish"),distance:5.0f32,
+        x:5.5,y:80.5,z:5.5,source:some((63i64,889i64))},0)
+    var bytes=List<u8>();carried.to_tag().write_any(mut bytes)!
+    println("listener\t{hex(bytes)}")
+}

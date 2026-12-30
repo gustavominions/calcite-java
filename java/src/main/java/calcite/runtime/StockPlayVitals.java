@@ -46,6 +46,17 @@ public final class StockPlayVitals {
         if(hasPluginHealthCap())status.heal(amount,pluginHealthBase);
     }
     private PlayerHurt hurt;
+    private StockTotemOwner totem;
+    void bindStockTotem(StockTotemOwner owner){
+        check();if(totem!=null)throw new IllegalStateException("stock totem owner already bound");
+        totem=java.util.Objects.requireNonNull(owner);
+    }
+    /** Invoked only after the existing source/permission/cooldown owner accepted
+     * an actual lethal hit. A refused death offer never spends a totem. */
+    private PlayerHurt.Result deathProtection(PlayerHurt.Result result){
+        if(!result.lethal()||totem==null||!totem.recover(this))return result;
+        return new PlayerHurt.Result(result.hit(),result.absorbed(),result.healthDamage(),false);
+    }
     private int ticks;
     private boolean pendingPluginXp, includeScore;
     private calcite.wire.PlayEntityMetadata.Field scoreField(){
@@ -191,7 +202,7 @@ public final class StockPlayVitals {
         check();
         if(invulnerable()||!Float.isFinite(amount)||amount<=0||fireImmune(source))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
-        return hurt.apply(amount,false,Float.MAX_VALUE,0,value->reduce(value,inventory,source,armor,true));
+        return deathProtection(hurt.apply(amount,false,Float.MAX_VALUE,0,value->reduce(value,inventory,source,armor,true)));
     }
     void bindEffects(int entity,java.util.function.Consumer<byte[]> output,
             java.util.function.Supplier<Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack>> equipment){
@@ -215,9 +226,9 @@ public final class StockPlayVitals {
     void effectHit(float amount,boolean poison){
         check();if(invulnerable()||!Float.isFinite(amount)||amount<=0)return;
         float damage=poison?Math.min(amount,Math.max(0,status.health()-1)):amount;
-        if(damage>0)hurt.apply(damage,false,Float.MAX_VALUE,0,value->
+        if(damage>0)deathProtection(hurt.apply(damage,false,Float.MAX_VALUE,0,value->
                 CombatRules.afterProtection(resisted(value),
-                        LiveCombatEnchantments.protection(effectEquipment.get(),LiveCombatEnchantments.Source.MAGIC)));
+                        LiveCombatEnchantments.protection(effectEquipment.get(),LiveCombatEnchantments.Source.MAGIC))));
     }
     private float resisted(float damage){
         int amplifier=effects.chain().amplifier(calcite.game.MobEffects.Kind.RESISTANCE);
@@ -248,7 +259,7 @@ public final class StockPlayVitals {
         if(invulnerable()||!Float.isFinite(damage)||damage<=0||fireImmune(source)
                 ||(!allowDeath&&reduce(damage,inventory,source,true,false)>=status.health()+status.absorption()))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
-        return hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true));
+        return deathProtection(hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true)));
     }
     PlayerHurt.Offer mobMeleeOffer(float amount){
         return mobDamageOffer(amount,LiveCombatEnchantments.Source.MOB_MELEE);
@@ -268,8 +279,8 @@ public final class StockPlayVitals {
         check();
         if(invulnerable()||!allowDeath||fireImmune(source))return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         // An amount edited to zero still follows the original cooldown, but does not consume armor.
-        return hurt.applyEdited(offer,amount,Float.MAX_VALUE,.1F,value->value==0?0:
-                reduce(value,inventory,source,true,true));
+        return deathProtection(hurt.applyEdited(offer,amount,Float.MAX_VALUE,.1F,value->value==0?0:
+                reduce(value,inventory,source,true,true)));
     }
 
     private boolean invulnerable(){

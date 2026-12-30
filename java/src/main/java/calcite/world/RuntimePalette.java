@@ -47,6 +47,37 @@ public final class RuntimePalette {
         add(initialValue);
     }
 
+    /** Native BiomeContainer.from_values_scratch small generated palette
+     * path. Keep the old relist behavior if the initial (quart) palette seed
+     * is not the first actual block, or more than 16 IDs occur. */
+    static RuntimePalette generatedBiomes(int registry,int first,int[] generated){
+        if(generated.length!=4096)throw new IllegalArgumentException("expected generated biome section");
+        var result=new RuntimePalette(Kind.BIOMES,registry,first);
+        if(generated[0]==first){
+            int[] keys=new int[16];keys[0]=first;int n=1,last=first;
+            for(int v:generated)if(v!=last){
+                last=v;int j=0;while(j<n&&keys[j]!=v)j++;
+                if(j==n){result.checkValue(v);if(n==16){n=17;break;}keys[n++]=v;}
+            }
+            if(n==1)return result;
+            if(n<=16){
+                int bits=bitsFor(n),per=64/bits;
+                long[] words=new long[(4096+per-1)/per];
+                int local=0;last=first;
+                for(int i=0;i<generated.length;i++){
+                    int v=generated[i];
+                    if(v!=last){last=v;local=0;while(keys[local]!=v)local++;}
+                    int w=i/per;words[w]|=(long)local<<((i-w*per)*bits);
+                }
+                for(int j=1;j<n;j++)result.add(keys[j]);
+                result.values=new BitStorage(bits,4096,words);
+                return result;
+            }
+        }
+        for(int i=0;i<generated.length;i++)result.set(i,generated[i]);
+        return result;
+    }
+
     /** Preserve the live packet palette, including currently unused local slots.
      * DiskData.pack() deliberately removes unused slots and is not a live clone. */
     RuntimePalette copyExact(){

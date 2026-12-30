@@ -204,6 +204,19 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock elytra glide lost its checked receiver");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Authentic ordinary totem popped after a real lethal hit, with the
+     * existing checked player source and isolated sensor receiver. */
+    void postStockTotemUse(UUID source,Vec3 origin,boolean careful){
+        // ITEM_INTERACT_FINISH is in #ignore_vibrations_sneaking. Keep
+        // the existing isolated-sensor gate; avoided criteria are separate.
+        if(careful||particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source))return;
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:item_interact_finish",source,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock totem use lost its checked receiver");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

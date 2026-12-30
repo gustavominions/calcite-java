@@ -101,7 +101,9 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                 vitals.effectHit(action.amount(), effects.effects().get(i).kind() == MobEffects.Kind.POISON);
             else if (action.hurt() != PlayerEffects.Hurt.NONE)
                 throw new IllegalStateException("unsupported effect damage");
-            if (revision != effects.modCount()) continue;
+            // Native CAL-1417: a totem popped during effect damage replaces the
+            // chain. Do not tick the new chain again in this same turn.
+            if (revision != effects.modCount()) break;
             if (effects.end(i, action.kept(), this)) i++;
         }
     }

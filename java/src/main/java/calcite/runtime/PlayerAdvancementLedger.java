@@ -383,6 +383,11 @@ final class PlayerAdvancementLedger {
         return event("consume_item",now,c->Set.of("item").containsAll(c.keySet())
                 &&(!c.containsKey("item")||catalog.item(c.get("item"),stack)));
     }
+    /** Only the already-consumed authentic stock totem issues this receipt. */
+    List<Reward> usedTotem(Stack stack,long now){
+        return event("used_totem",now,c->Set.of("item").containsAll(c.keySet())
+                &&(!c.containsKey("item")||catalog.item(c.get("item"),stack)));
+    }
     List<Reward> recipe(String id,long now){
         var candidates=catalog.recipeCandidates(id);
         if(candidates.isEmpty())return List.of();
