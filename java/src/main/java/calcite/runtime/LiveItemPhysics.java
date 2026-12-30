@@ -1036,6 +1036,64 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(hit==null||hit.border()||!hit.missed()&&(!hit.block().equals(floorPos)||hit.face()!=calcite.game.FlowingFluid.Direction.UP))return null;
         return hit;
     }
+    /** CAL-3051/CAL-3053: actual retained stone arrow tick_start,
+     * step_acts before backoff, tick_end fluid peeks and delayed land
+     * dispatcher cache. No receiver is committed by the read receipt. */
+    @Override public boolean acceptNativeArrowBodyReads(Vec3 before,Vec3 motion,calcite.game.BlockRaycast.Hit ray,
+            Vec3 after,boolean embeddedEntry,boolean removed){
+        if(!headlessFrameAudienceFree()||nativeRainClimate==null||!(residentFluids instanceof LiveFluidCurrents)
+                ||embeddedEntry!=(ray==null)||!LiveItemEntities.boundedDryCarry(motion))return false;
+        var moved=embeddedEntry?SavedBodyMotion.REST:motion;
+        var bounds=simpleDryCover(before,.5,.5,moved);if(bounds==null)return false;
+        // Only actual stock stone or air throughout this accepted dry shaft.
+        if(!heldAirRows(bounds))try(var reads=new HeldCollisionReads(level)){
+            for(int y=bounds.y0;y<=bounds.y1;y++)for(int z=bounds.z0;z<=bounds.z1;z++)for(int x=bounds.x0;x<=bounds.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state!=0&&state!=EMBEDDED_STONE)return false;
+            }
+        }
+        var prefix=residentReadPlan();prefix.load(readBlock(before,0));
+        var body=residentReadPlan();var suffix=residentReadPlan();
+        Vec3 stepEnd=before;
+        if(embeddedEntry){
+            // Native shouldFall probes the tiny point box only where the
+            // stored stone differs from the current block. This exact
+            // same-column short query cannot reorder a second column.
+            if(level.block(readBlock(before,0)).orElse(-1)!=EMBEDDED_STONE){
+                int x=floor(before.x()-.0600001)-1,z=floor(before.z()-.0600001)-1;
+                int x1=floor(before.x()+.0600001)+1,z1=floor(before.z()+.0600001)+1;
+                if((x>>4)!=(x1>>4)||(z>>4)!=(z1>>4))return false;
+                body.peek(new BlockPos(x,floor(before.y()),z));
+            }
+        }else{
+            if(ray.border()||motion.x()!=0||motion.z()!=0||motion.y()>0||motion.y()< -4)return false;
+            var end=new Vec3(before.x(),before.y()+motion.y(),before.z());
+            var checked=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+                public List<Aabb> boxes(BlockPos p,calcite.game.BlockRaycast.ShapeKind kind){
+                    body.load(p);
+                    return level.block(p).orElse(-1)==EMBEDDED_STONE?List.of(NEUTRAL_FULL):List.of();
+                }
+            },before,end,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+            if(!checked.equals(ray))return false;
+            stepEnd=ray.point();
+            var back=ray.missed()?stepEnd:new Vec3(stepEnd.x(),stepEnd.y()-Math.signum(motion.y())*(double).05F,stepEnd.z());
+            if(!after.equals(back))return false;
+            if(!baseBodyReads(suffix,after,.5F,.5F,0,false))return false;
+            if(!ray.missed())eventNowReads(suffix,new Vec3(ray.block().x()+.5,ray.block().y()+.5,ray.block().z()+.5));
+        }
+        if(!removed){
+            var fallback=residentReadPlan();
+            NativeInsideReads.direct(fallback,before,stepEnd,.5F,.5F,minY,maxY);
+            NativeInsideReads.append(level,body,fallback,before,stepEnd,.5F,.5F,minY,maxY);
+        }
+        // Actual source order: current block, rain, (shouldFall / ray),
+        // inside, rain again, then the baseTick fluid / delayed impact reads.
+        if(!level.acceptResidentReads(prefix))return false;
+        acceptNativeSlimeRain(before,.5F,false);
+        if(!level.acceptResidentReads(body))return false;
+        if(!removed)acceptNativeSlimeRain(stepEnd,.5F,false);
+        return embeddedEntry||level.acceptResidentReads(suffix);
+    }
     @Override public boolean embeddedArrowContact(Vec3 p){
         return embeddedArrowContact(p,false);
     }

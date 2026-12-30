@@ -46,7 +46,7 @@ public final class StockArrowSupportFallTest {
         eq(f.get("life"),new ShortTag(Short.parseShort(row[9])));eq(f.get("shake"),new ByteTag(Byte.parseByte(row[10])));
         eq(items.bodyRandomState(ARROW).orElseThrow().seed(),Long.parseLong(row[11]));
         eq(sounds.size(),Integer.parseInt(row[12]));if(!sounds.isEmpty())eq(Float.floatToRawIntBits(sounds.getLast()),Integer.parseUnsignedInt(row[13]));
-        eq(f.get("fall_distance"),new DoubleTag(0));eq(f.get("HasBeenShot"),new ByteTag((byte)1));
+        eq(bits(((DoubleTag)f.get("fall_distance")).value()),Long.parseUnsignedLong(row[14]));eq(f.get("HasBeenShot"),new ByteTag((byte)1));
         check(LiveEmbeddedArrows.stoneState(f.get("inBlockState")),"native retained landing-state row");
         eq(items.embeddedArrowViews().getFirst().position(),p);
     }

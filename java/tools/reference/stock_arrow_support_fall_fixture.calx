@@ -88,7 +88,7 @@ pub fn main(){
           a.tick_end(f,t,shaft,0,false,mut sounds)
       }
       let pitch=if sounds.len()==0 {0u32} else {sounds[sounds.len()-1usize].pitch.to_bits()}
-      println("{floor_y} {angle} {cold} {tick} {a.body.y.to_bits()} {a.body.vy.to_bits()} {a.body.y_rot.to_bits()} {a.body.x_rot.to_bits()} {a.in_ground()} {a.life} {a.shake} {a.body.random.raw_seed()} {sounds.len()} {pitch}")
+      println("{floor_y} {angle} {cold} {tick} {a.body.y.to_bits()} {a.body.vy.to_bits()} {a.body.y_rot.to_bits()} {a.body.x_rot.to_bits()} {a.in_ground()} {a.life} {a.shake} {a.body.random.raw_seed()} {sounds.len()} {pitch} {a.body.fall.to_bits()}")
    }
  }}}
 }

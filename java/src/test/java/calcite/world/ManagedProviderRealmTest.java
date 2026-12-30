@@ -77,7 +77,7 @@ public final class ManagedProviderRealmTest {
                             if(delay>0)try{Thread.sleep(delay);}catch(InterruptedException cancelled){throw new InterruptedIOException("fixture write interrupted");}
                             trace("write "+k+" "+nextSequence);
                             if(Integer.getInteger("calcite.test.provider.faultX",Integer.MIN_VALUE)==x)throw new IOException("fixture checkpoint instance fault");
-                            if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1||Integer.getInteger("calcite.test.provider.refuseX",Integer.MIN_VALUE)==x){answer=new byte[]{3,0,0,0,0,0};break;}
+                            if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1||Boolean.getBoolean("calcite.test.provider.refuseChunk")&&k==0||Integer.getInteger("calcite.test.provider.refuseX",Integer.MIN_VALUE)==x){answer=new byte[]{3,0,0,0,0,0};break;}
                             trace("take "+k+" "+sha(payload));
                             pending.put(path,ByteBuffer.allocate(16+payload.length).put(next).put(payload).array());sequence=nextSequence;
                             answer=ByteBuffer.allocate(17).put((byte)0).put(next).array();

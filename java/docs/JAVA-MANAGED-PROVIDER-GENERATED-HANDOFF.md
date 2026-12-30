@@ -50,9 +50,27 @@ checks, **not** a physical 192-column/32 MiB stress test. Re-run with
 Remaining native scope: the general concurrent IO-to-saver owner, dynamic
 guest world/provider registration, arbitrary generator stages (including
 unrequested generated FULL), subsequent edits to already present generated
-records, native shared multi-pending journal admission while a provider
-refuses, pin/direct section variants, and full server stop/unload/hot-restart
-barriers. This private queue has one active durable pending batch; later
-disjoint generated copies stay packed until it recovers. Queue close and cold
-reopen are genuine local lease boundaries, not a claim of native concurrent
-hot restart. D2648's full production revision is therefore still partial.
+records, pin/direct section variants, same-key revision chains and the full
+server stop/unload/hot-restart barriers. Queue close and cold reopen are genuine
+local lease boundaries, not a claim of native concurrent hot restart.
+
+The existing private queue additionally admits independent authentic absent
+source keys into the **same complete pinned journal** while an older provider
+batch remains refused. This is a native CRC frame append/force, not a new
+journal or provider operation. Current payload (including old held rows) and
+the current row count are bounded by the existing local half/forced budgets.
+No same-key mutation is appended, no incomplete final tail is reopened for
+append, and no memory copy is acknowledged until the exact frame is durable.
+Recovery remains the existing read-only canonical verifier applying the
+complete named file; no native asynchronous provider/public authority is added.
+
+`ManagedProviderGeneratedAppendTest` is an actual child-process crash cut of
+two independent seed-0 generated cohorts. It keeps a first refused three-row
+journal unchanged, appends three new independent rows to the same file and
+preserves its exact prefix and identity. All six read through the journal.
+A same-key older source and a future incomplete tail cannot add a mutation;
+the additional actual source stays memory-only. The child halts without
+cleaning up its refusal. The physical provider has refused all six bodies at process loss; cold recovery
+actually writes all six once. Recovery and reopening verify six exact physical
+rows, an absent memory-only seventh, the untouched root seed and retirement of
+the real journal. This does not claim complete native D2648 production parity.

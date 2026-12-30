@@ -320,6 +320,60 @@ public final class ManagedProviderRealm {
             return new Commit(result.accepted(),0,result.unchanged(),false);
         }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
     }
+    record GeneratedAppend(Set<Key> accepted,Map<Key,String> dropped,int journaled){
+        GeneratedAppend{accepted=Set.copyOf(accepted);dropped=Map.copyOf(dropped);}
+    }
+    /** D2648 permits independent generated saves to take bounded journal room while
+     * an earlier provider batch is refused. Admit only fresh disjoint source keys
+     * into the same canonical complete pinned file. This never lends provider writes;
+     * the ordinary exact recovery owner subsequently applies the whole journal. */
+    static GeneratedAppend appendGenerated(Path root,Path folder,String id,CompoundTag expected,Path journal,FileLock lease,
+                                           PluginHost host,List<Edit> edits,long tick,QueueStamp queueStamp,boolean force)throws IOException{
+        var binding=bind(root,folder,id,expected,journal,lease,false,true);binding.recoveryClock=false;
+        try{
+            if(!queueStamp.equals(stamp(binding))||!host.hasTrustedLocalStorage(binding.provider()))throw new IOException("generated append provider owner changed");
+            binding.pending=ManagedProviderJournal.reopenForAppend(binding.journal,root.toString(),binding.levelImage.digest(),binding.world(),id);
+            var requested=List.copyOf(edits);var unique=new HashSet<Key>();
+            if(requested.isEmpty()||requested.size()>ManagedProviderJournal.MAX_ROWS)throw new IOException("invalid generated append count");
+            for(var edit:requested){
+                if(!unique.add(edit.key())||binding.pending.contains(edit.key())||edit.key().kind()!=Kind.CHUNK||edit.base().isPresent()||edit.payload().isEmpty())
+                    throw new IOException("generated append requires disjoint absent source keys");
+                validatePayload(edit.key(),edit.payload());
+                if(!ChunkNbtDocument.read(edit.payload().orElseThrow().bytes()).status().filter("minecraft:initialize_light"::equals).isPresent())
+                    throw new IOException("generated append requires exact retained INIT_LIGHT source");
+            }
+            var accepted=new LinkedHashSet<Key>();var dropped=new LinkedHashMap<Key,String>();
+            var ready=host.readManagedStorage(binding,view->{
+                var mutations=new ArrayList<ManagedProviderJournal.Mutation>();var entropy=new java.security.SecureRandom();
+                long raw=binding.pending.payloadBytes();int count=binding.pending.count();
+                for(var edit:requested){
+                    int size=edit.payload().orElseThrow().bytes().length;
+                    if(count>=ManagedProviderJournal.MAX_ROWS||!ManagedProviderSaveQueue.generatedJournalRoom(raw,size,force))break;
+                    Current present;
+                    try{present=current(view,edit.key());}
+                    catch(BrokenGeneratedBase bad){dropped.put(edit.key(),Objects.toString(bad.getMessage(),"unreadable provider record"));continue;}
+                    if(present.revision().isPresent()||present.payload().isPresent()){
+                        if(present.payload().equals(edit.payload()))accepted.add(edit.key());
+                        else dropped.put(edit.key(),""); // an advanced physical source is not a broken record
+                        continue;
+                    }
+                    byte[] revision=new byte[16];entropy.nextBytes(revision);
+                    mutations.add(new ManagedProviderJournal.Mutation(edit.key(),edit.base(),new Revision(revision),edit.payload()));
+                    raw+=size;count++;
+                }
+                return mutations;
+            });
+            binding.requireCurrent();
+            if(!host.hasTrustedLocalStorage(binding.provider()))throw new IOException("generated append provider no longer trusted");
+            binding.pending.verifyAll();
+            if(!ready.isEmpty()){
+                binding.pending.append(tick,binding.world(),id,ready);
+                binding.pending.verifyAll();
+                for(var row:ready)accepted.add(row.key());
+            }
+            return new GeneratedAppend(accepted,dropped,binding.pending.count());
+        }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
+    }
     private static void confirmAndRetire(Binding binding,PluginHost host)throws IOException{
         if(binding.pending!=null){
             host.readManagedStorage(binding,view->{

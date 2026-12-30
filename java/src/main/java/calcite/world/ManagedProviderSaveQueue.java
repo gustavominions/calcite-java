@@ -300,6 +300,24 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
             else generatedDropped++;
         }
     }
+    private boolean appendGeneratedWhileHeld(ManagedProviderRealm.QueueSource before,boolean forced)throws IOException{
+        if(generatedWaiting()==0)return false;
+        var owners=new LinkedHashMap<Key,Packed>();var rows=new ArrayList<ManagedProviderRealm.Edit>();long raw=0;
+        for(var packed:aside.values()){
+            if(!packed.generated()||before.pending().containsKey(packed.key()))continue;
+            if(!rows.isEmpty()&&(raw+packed.raw>DRAIN_BYTES||rows.size()>=ManagedProviderJournal.MAX_ROWS))break;
+            owners.put(packed.key(),packed);rows.add(packed.edit());raw+=packed.raw;
+        }
+        if(rows.isEmpty())return false;
+        var result=save.queuedGeneratedProviderAppend(this,rows,forced);
+        journaled=result.journaled();
+        for(var key:result.accepted())remove(owners.get(key),true);
+        for(var item:result.dropped().entrySet()){
+            if(!item.getValue().isEmpty())warnedGenerated(item.getValue());
+            remove(owners.get(item.getKey()),false);
+        }
+        return !result.accepted().isEmpty()||!result.dropped().isEmpty();
+    }
     private void drain(boolean forced)throws IOException{drain(forced,forced);}
     private void drain(boolean forced,boolean now)throws IOException{
         requireOpen();if(!waiting()&&!forced)return;
@@ -308,7 +326,15 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
         try{
             var current=source(List.of());
             if(!current.pending().isEmpty()){
-                save.queuedProviderWrite(this,List.of(),true);journaled=0;progress=true;
+                try{save.queuedProviderWrite(this,List.of(),true);journaled=0;progress=true;}
+                catch(IOException refusal){
+                    // Native half-made copies can use half the journal room even while
+                    // the earlier provider batch refuses. No same-key journal chain,
+                    // no torn-tail append, and no acknowledgement before exact force.
+                    try{progress=appendGeneratedWhileHeld(current,forced);}
+                    catch(IOException appendFailure){refusal.addSuppressed(appendFailure);}
+                    throw refusal;
+                }
             }
             if(!aside.isEmpty()){
                 var batch=new ArrayList<ManagedProviderRealm.Edit>();var owners=new ArrayList<Packed>();long raw=0;

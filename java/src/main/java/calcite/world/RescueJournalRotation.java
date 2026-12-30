@@ -50,10 +50,13 @@ final class RescueJournalRotation implements AutoCloseable {
     static final class MetadataBase {
         private final Source prior;
         private final long generation;
-        private final String levelHash;
-        private MetadataBase(Source prior,long generation,String levelHash){
-            this.prior=prior;this.generation=generation;this.levelHash=levelHash;
+        private final byte[] priorHash;
+        private String levelHash;
+        private boolean pendingLevel;
+        private MetadataBase(Source prior,long generation,String levelHash,byte[] priorHash){
+            this.prior=prior;this.generation=generation;this.levelHash=levelHash;this.priorHash=priorHash;
         }
+        boolean canKeepLevel(){return priorHash!=null;}
     }
     private Source activeSource(){return new Source(path,size,activeFileKey,activeHeader);}
 
@@ -82,7 +85,14 @@ final class RescueJournalRotation implements AutoCloseable {
     }
 
     private boolean append(long tick,List<Entry> entries,boolean compact)throws IOException{
+        return append(tick,entries,compact,false);
+    }
+
+    private boolean append(long tick,List<Entry> entries,boolean compact,boolean newestPendingLevel)throws IOException{
         requireActive();
+        if(newestPendingLevel&&(writingBase==null||!writingBase.pendingLevel||entries.size()!=1||
+                !entries.getFirst().record().key().equals("level.dat")))
+            throw new IOException("not a held newest ordinary level image");
         var changes = new LinkedHashMap<String, Meta>();
         var records = new ArrayList<RescueJournalFrames.Record>();
         Long batchOldest = null;
@@ -94,7 +104,7 @@ final class RescueJournalRotation implements AutoCloseable {
             crc.update(payload, 0, payload.length);
             var meta = new Meta(record.tick(), payload.length, crc.getValue(), entry.generation);
             var previous = changes.getOrDefault(record.key(), metadata.get(record.key()));
-            if(writingBase!=null&&(record.key().equals("level.dat")
+            if(writingBase!=null&&(record.key().equals("level.dat")&&!newestPendingLevel
                     ||Long.compareUnsigned(entry.generation,writingBase.generation)<0
                     ||previous!=null&&spatial(record.key())&&Long.compareUnsigned(previous.tick,meta.tick)>0))
                 throw new IOException("record cannot cross the held metadata base");
@@ -127,6 +137,11 @@ final class RescueJournalRotation implements AutoCloseable {
      * batch is durable before the unnamed successor can become active. The
      * small-journal and already-deferred paths keep their existing writer. */
     synchronized MetadataBase appendMetadataBase(long tick,List<Entry> entries,long generation,String levelHash)throws IOException{
+        return appendMetadataBase(tick,entries,generation,levelHash,false);
+    }
+
+    synchronized MetadataBase appendMetadataBase(long tick,List<Entry> entries,long generation,String levelHash,
+            boolean exactOrdinaryLevel)throws IOException{
         requireActive();
         if(writingBase!=null)throw new IOException("metadata journal base already held");
         if(generation<=0||levelHash==null||!levelHash.matches("[0-9a-f]{64}"))
@@ -155,16 +170,22 @@ final class RescueJournalRotation implements AutoCloseable {
             checkCheckpointFile();
             var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
             metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
-            // Before allowing the actual target writer to start, make sure
-            // the older journal still contains all exact live source records.
-            try(var checked=retain(activeSource(),expected)){checked.verifySource();}
+            // Only the existing exact level-only owner may keep this base
+            // through a target refusal. Capture the original committed chain
+            // before closing the old descriptor, never infer it from disk.
+            byte[] priorHash=exactOrdinaryLevel&&entries.size()==1&&activeFileKey!=null?
+                    file.committedSourceHash(size,activeFileKey):null;
+            // Before allowing the actual target writer to start, verify all
+            // live source records and the exact prior chain when available.
+            try(var checked=retain(activeSource(),expected,priorHash)){checked.verifySource();}
             long number=nextApart(prior.getLast().number);
             Path next=directory.resolve(prefix+"-"+Long.toUnsignedString(number)+".bin");
             var named=headers.current();
             if(named.levelHash().isEmpty())throw new IOException("current level identity unavailable before metadata base");
             var unnamed=new RescueJournalFrames.Header(named.level(),named.dataVersion(),named.id(),"",named.startedMs());
             byte[] header=RescueJournalWriter.start(unnamed);
-            try{replacement=RescueJournalFile.createForCompaction(next,unnamed);}
+            try{replacement=priorHash==null?RescueJournalFile.createForCompaction(next,unnamed):
+                    RescueJournalFile.createForHeldOrdinaryMetadata(next,unnamed);}
             catch(RescueJournalFile.OpenRefused refused){
                 if(!canDeferCompaction(prior,next))throw refused;
                 compactionDeferred=true;compactAt=saturatedAdd(size,maxBytes);
@@ -174,7 +195,7 @@ final class RescueJournalRotation implements AutoCloseable {
             if(!identity.isRegularFile()||identity.size()!=header.length)
                 throw new IOException("unnamed journal changed before publication");
             syncDirectory();
-            var base=new MetadataBase(activeSource(),generation,levelHash);
+            var base=new MetadataBase(activeSource(),generation,levelHash,identity.fileKey()==null?null:priorHash);
             file.close();
             file=replacement;replacement=null;
             path=next;size=header.length;activeHeader=header;activeFileKey=identity.fileKey();
@@ -197,9 +218,69 @@ final class RescueJournalRotation implements AutoCloseable {
         return new RescueJournalRetained.Expected(m.tick,m.length,m.checksum);
     }
     private static RescueJournalRetained retain(Source source,Map<String,RescueJournalRetained.Expected> expected)throws IOException{
-        return RescueJournalRetained.open(source.path,source.size,source.key,source.header,expected);
+        return retain(source,expected,null);
+    }
+    private static RescueJournalRetained retain(Source source,Map<String,RescueJournalRetained.Expected> expected,byte[] hash)throws IOException{
+        return RescueJournalRetained.open(source.path,source.size,source.key,source.header,expected,hash);
     }
     private record Run(boolean later,List<String> keys) {}
+    private List<Named> requireHeldSet(MetadataBase exact)throws IOException{
+        var logs=listed();
+        if(logs.size()!=2||!logs.getFirst().path.equals(exact.prior.path)||!logs.getLast().path.equals(path))
+            throw new IOException("metadata base journal set changed");
+        return logs;
+    }
+    private byte[] heldActiveHash(MetadataBase exact)throws IOException{
+        if(exact==null||writingBase!=exact||exact.priorHash==null||activeFileKey==null||
+                exact.prior.key==null||activeFileKey.equals(exact.prior.key))
+            throw new IOException("held ordinary metadata has no distinct committed source pair");
+        var hash=file.committedSourceHash(size,activeFileKey);
+        if(hash==null)throw new IOException("held ordinary metadata active chain unavailable");
+        return hash;
+    }
+    private void verifyHeldLevel(MetadataBase exact,byte[] intended)throws IOException{
+        requireActive();
+        if(!exact.levelHash.equals(SavedWorldWritePlan.digest(intended)))
+            throw new IOException("held ordinary level image changed");
+        requireHeldSet(exact);
+        var activeHash=heldActiveHash(exact);
+        var meta=metadata.get("level.dat");
+        if(meta==null)throw new IOException("held ordinary level record missing");
+        boolean later=afterBase.containsKey("level.dat");
+        var expected=Map.of("level.dat",expectation(meta));
+        try(var before=retain(exact.prior,later?Map.of():expected,exact.priorHash);
+                var active=retain(activeSource(),later?expected:Map.of(),activeHash)){
+            (later?active:before).verifyExactPayload("level.dat",intended);
+            before.verifySource();active.verifySource();
+        }
+        requireHeldSet(exact);
+    }
+
+    synchronized void holdPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
+        if(exact==null||writingBase!=exact||exact.pendingLevel)
+            throw new IOException("stale held pending level receipt");
+        verifyHeldLevel(exact,intended);
+        exact.pendingLevel=true;
+    }
+
+    synchronized boolean verifyPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
+        if(exact==null)return verifyPendingLevel(intended);
+        if(writingBase!=exact||!exact.pendingLevel)throw new IOException("held pending level owner changed");
+        verifyHeldLevel(exact,intended);return true;
+    }
+
+    synchronized void appendHeldPendingLevel(MetadataBase exact,long tick,Entry entry,byte[] previous)throws IOException{
+        if(exact==null||writingBase!=exact||!exact.pendingLevel||entry.generation()!=exact.generation||
+                !entry.record().key().equals("level.dat")||!entry.force())
+            throw new IOException("held pending level receipt changed");
+        verifyHeldLevel(exact,previous);
+        byte[] next=entry.record().payload();
+        if(!java.util.Arrays.equals(previous,next)){
+            if(!append(tick,List.of(entry),false,true))throw new IOException("newest held level journal receipt missing");
+            exact.levelHash=SavedWorldWritePlan.digest(next);
+        }
+        verifyHeldLevel(exact,next);
+    }
 
     /** The actual metadata files are durable. Name their current level, then
      * retain every latest record from both checked extents. This is not a
@@ -209,9 +290,8 @@ final class RescueJournalRotation implements AutoCloseable {
         if(exact==null||writingBase!=exact)throw new IOException("stale metadata journal base receipt");
         RescueJournalFile replacement=null;
         try{
-            var prior=listed();
-            if(prior.size()!=2||!prior.getFirst().path.equals(exact.prior.path)||!prior.getLast().path.equals(path))
-                throw new IOException("metadata base journal set changed");
+            var prior=requireHeldSet(exact);
+            byte[] activeHash=exact.priorHash==null?null:heldActiveHash(exact);
             var header=headers.current();
             if(header.levelHash().isEmpty()||!header.levelHash().equals(exact.levelHash))
                 throw new IOException("published level identity differs from held metadata base");
@@ -231,9 +311,10 @@ final class RescueJournalRotation implements AutoCloseable {
             Path next=directory.resolve(prefix+"-"+Long.toUnsignedString(number)+".bin");
             byte[] nextHeader=RescueJournalWriter.start(header);
             long nextSize=nextHeader.length;
-            try(var old=retain(exact.prior,before);var active=retain(activeSource(),later)){
+            try(var old=retain(exact.prior,before,exact.priorHash);var active=retain(activeSource(),later,activeHash)){
                 long tick=Long.compareUnsigned(old.tick(),active.tick())>=0?old.tick():active.tick();
-                replacement=RescueJournalFile.create(next,header);
+                replacement=activeHash==null?RescueJournalFile.create(next,header):
+                        RescueJournalFile.createForOrdinaryCompaction(next,header);
                 for(var part:runs){
                     var source=part.later?active:old;
                     for(var piece:source.piecesFor(part.keys)){
@@ -247,6 +328,25 @@ final class RescueJournalRotation implements AutoCloseable {
             if(!identity.isRegularFile()||identity.size()!=nextSize)
                 throw new IOException("named metadata base journal changed before publication");
             syncDirectory();
+            if(activeHash!=null){
+                if(identity.fileKey()==null||identity.fileKey().equals(activeFileKey)||identity.fileKey().equals(exact.prior.key))
+                    throw new IOException("named ordinary metadata successor has no distinct physical identity");
+                // The successor cannot authorize retirement until its actual
+                // forced bytes and both original committed chains are proved.
+                replacement.activateCompactedOrdinary(nextSize,identity.fileKey());
+                try(var old=retain(exact.prior,before,exact.priorHash);
+                        var active=retain(activeSource(),later,activeHash)){
+                    old.verifySource();active.verifySource();
+                }
+                var logs=listed();
+                if(logs.size()!=3||!logs.get(0).path.equals(exact.prior.path)||
+                        !logs.get(1).path.equals(path)||!logs.getLast().path.equals(next))
+                    throw new IOException("held ordinary level journal set changed before retirement");
+                var exactHeader=headers.current();
+                if(!exactHeader.levelHash().equals(header.levelHash())||!exactHeader.level().equals(header.level())||
+                        exactHeader.dataVersion()!=header.dataVersion()||!exactHeader.id().equals(header.id()))
+                    throw new IOException("held ordinary level header identity changed");
+            }
             file.close();
             file=replacement;replacement=null;
             path=next;size=nextSize;activeHeader=nextHeader;activeFileKey=identity.fileKey();

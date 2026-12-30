@@ -81,7 +81,17 @@ final class RescueJournalFile implements AutoCloseable {
         return create(path,header,true,true);
     }
 
+    /** The active unnamed metadata journal tracks exact committed bytes,
+     * but retains the existing non-recoverable append path while held. */
+    static RescueJournalFile createForHeldOrdinaryMetadata(Path path,RescueJournalFrames.Header header)throws IOException{
+        return create(path,header,true,false,true);
+    }
+
     private static RescueJournalFile create(Path path,RescueJournalFrames.Header header,boolean classifyOpen,boolean prepareOrdinary)throws IOException{
+        return create(path,header,classifyOpen,prepareOrdinary,!classifyOpen);
+    }
+
+    private static RescueJournalFile create(Path path,RescueJournalFrames.Header header,boolean classifyOpen,boolean prepareOrdinary,boolean trackCommitted)throws IOException{
         byte[] start = RescueJournalWriter.start(header);
         FileChannel channel;
         try{
@@ -92,7 +102,7 @@ final class RescueJournalFile implements AutoCloseable {
             throw refused;
         }
         try {
-            var journal = new RescueJournalFile(path,channel,!classifyOpen,prepareOrdinary);
+            var journal = new RescueJournalFile(path,channel,trackCommitted,prepareOrdinary);
             journal.writeDurably(start);
             journal.committed(start);
             if(journal.pendingProof!=null)journal.pendingHeader=start;

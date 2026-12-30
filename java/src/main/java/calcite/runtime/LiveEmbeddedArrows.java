@@ -31,11 +31,12 @@ final class LiveEmbeddedArrows {
     private static final class Arrow {
         final int entity; final UUID uuid,owner;Vec3 pos,motion;CompoundTag original;final Legacy body;boolean flying,released;
         int life,shake;long trackerTurns,updates;
+        double fallDistance;
         ResidentRotation rotation;
         Arrow(int entity,UUID uuid,UUID owner,Vec3 pos,CompoundTag root,int life,int shake,Legacy body,Vec3 motion,boolean flying){
             this.entity=entity;this.uuid=uuid;this.owner=owner;this.pos=pos;this.original=root;this.life=life;this.shake=shake;this.body=body;this.motion=motion;this.flying=flying;
             var turn=ResidentRotation.load(root.children().get("Rotation"));
-            rotation=turn;
+            rotation=turn;fallDistance=((DoubleTag)root.children().get("fall_distance")).value();
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(entity,uuid,pos,life,shake);}
@@ -44,6 +45,7 @@ final class LiveEmbeddedArrows {
         CompoundTag save(){
             var fields=new LinkedHashMap<>(original.children());
             fields.put("life",new ShortTag((short)life));fields.put("shake",new ByteTag((byte)shake));
+            fields.put("fall_distance",new DoubleTag(fallDistance));
             return new CompoundTag(fields);
         }
     }
@@ -88,11 +90,13 @@ final class LiveEmbeddedArrows {
                 !(f.get("shake") instanceof ByteTag shake)||
                 !byteValue(f,"OnGround",0)||!byteValue(f,"Invulnerable",0)||
                 !new ShortTag((short)0).equals(f.get("Fire"))||!new ShortTag((short)300).equals(f.get("Air"))||
-                !new IntTag(0).equals(f.get("PortalCooldown"))||!new DoubleTag(0.).equals(f.get("fall_distance")))return false;
+                !new IntTag(0).equals(f.get("PortalCooldown"))||!(f.get("fall_distance") instanceof DoubleTag fall)
+                ||!Double.isFinite(fall.value())||fall.value()<0||Double.doubleToRawLongBits(fall.value())==Long.MIN_VALUE)return false; // retained ordinary source history
         var state=f.get("inBlockState");
         boolean flying=byteValue(f,"inGround",0);
         boolean stone=stoneState(state);
         boolean released=flying&&stone;
+        if(flying&&!released&&fall.value()!=0)return false;
         if(flying?state!=null&&!released:state==null||!stone&&f.containsKey("Owner"))return false;
         if(!(f.get("Pos") instanceof ListTag pv)||pv.elementType()!=6||pv.elements().size()!=3||
                 !(f.get("Motion") instanceof ListTag mv)||mv.elementType()!=6||mv.elements().size()!=3||
@@ -152,6 +156,9 @@ final class LiveEmbeddedArrows {
                 f.put("Pos",new ListTag(6,List.of(new DoubleTag(landed.x()),new DoubleTag(landed.y()),new DoubleTag(landed.z()))));
                 f.put("Motion",new ListTag(6,List.of(new DoubleTag(0.),new DoubleTag(0.),new DoubleTag(0.))));
                 f.put("inGround",new ByteTag((byte)1));f.put("inBlockState",post.get().struckState());
+                // Native step_acts runs to the actual ray point before
+                // hit_block backs away by .05; inGround is not OnGround.
+                accumulateFall(arrow,p.y()-arrow.pos.y());
                 arrow.pos=landed;arrow.motion=new Vec3(0,0,0);arrow.original=new CompoundTag(f);arrow.flying=false;
                 arrow.shake=7;dirty.add(arrow.column());
                 float pitch=1.2F/(arrow.body.nextFloat()*.2F+.9F);
@@ -172,6 +179,9 @@ final class LiveEmbeddedArrows {
                     var v=arrow.motion;arrow.motion=new Vec3(v.x()*(double)(arrow.body.nextFloat()*.2F),
                             v.y()*(double)(arrow.body.nextFloat()*.2F),v.z()*(double)(arrow.body.nextFloat()*.2F));
                     arrow.life=0;arrow.flying=arrow.released=true;
+                    // Entry was inGround: stationary inside/rain, no
+                    // tick_end, no gravity or another fluid pass.
+                    world.acceptNativeArrowBodyReads(arrow.pos,arrow.motion,null,arrow.pos,true,false);
                     storePose(arrow,false);dirty.add(arrow.column());
                 }
                 continue;
@@ -179,6 +189,8 @@ final class LiveEmbeddedArrows {
             // AbstractArrow.tick order: shake first, then life and removal.
             if(arrow.shake>0)arrow.shake--;
             arrow.life++;dirty.add(arrow.column());
+            if(stoneState(arrow.original.children().get("inBlockState"))&&releaseClear.test(at(arrow.pos)))
+                world.acceptNativeArrowBodyReads(arrow.pos,arrow.motion,null,arrow.pos,true,arrow.life>=LIFE);
             if(arrow.life>=LIFE){
                 destroyed.accept(arrow.uuid);rows.remove(arrow.uuid);
                 if(arrow.owner!=null){
@@ -198,6 +210,9 @@ final class LiveEmbeddedArrows {
         while(to-from< -180F)from-=360F;
         while(to-from>=180F)from+=360F;
         return from+.2F*(to-from);
+    }
+    private static void accumulateFall(Arrow arrow,double dy){
+        if(dy<0)arrow.fallDistance-=dy;
     }
     private static void storePose(Arrow arrow,boolean inGround){
         var f=new LinkedHashMap<>(arrow.original.children());f.put("Pos",vector(arrow.pos));f.put("Motion",vector(arrow.motion));
@@ -224,6 +239,8 @@ final class LiveEmbeddedArrows {
             post=receipt.get();
         }
         if(arrow.shake>0)arrow.shake--;
+        world.acceptNativeArrowBodyReads(arrow.pos,v,hit,next,false,false);
+        accumulateFall(arrow,hit.point().y()-arrow.pos.y());
         arrow.pos=next;arrow.rotation=rotation;
         if(post!=null){
             arrow.motion=new Vec3(0,0,0);arrow.shake=7;arrow.flying=arrow.released=false;

@@ -163,15 +163,22 @@ final class StockWorldRescue implements AutoCloseable {
     synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
         return rotation.verifyPendingSavedData(kind,exact);
     }
-    synchronized boolean verifyPendingLevel(byte[] exact)throws IOException{
-        return rotation.verifyPendingLevel(exact);
+    synchronized boolean verifyPendingLevel(RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{
+        return rotation.verifyPendingLevel(base,exact);
     }
-    /** The previous exact pending primary is still in the named active
-     * journal. Append its newest complete typed replacement without
-     * opening an unnamed metadata base that needs an already durable level. */
-    synchronized void pendingLevelImage(byte[] previous,byte[] intended,long capturedTick)throws IOException{
-        if(!rotation.verifyPendingLevel(previous))throw new IOException("pending level cannot cross held journal base");
+    synchronized void holdPendingLevel(RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{
+        rotation.holdPendingLevel(base,exact);
+    }
+    /** Append only the proved previous receipt's newest typed replacement;
+     * an existing exact held base stays unnamed until physical acceptance. */
+    synchronized void pendingLevelImage(RescueJournalRotation.MetadataBase base,byte[] previous,byte[] intended,long capturedTick)throws IOException{
         RescueJournalPlan.validateTimedFile("level.dat",intended);
+        if(base!=null){
+            var record=new RescueJournalFrames.Record(1,capturedTick,"level.dat",intended);
+            rotation.appendHeldPendingLevel(base,capturedTick,new RescueJournalRotation.Entry(record,generation,true),previous);
+            return;
+        }
+        if(!rotation.verifyPendingLevel(previous))throw new IOException("pending level cannot cross held journal base");
         if(!java.util.Arrays.equals(previous,intended)){
             var record=new RescueJournalFrames.Record(1,capturedTick,"level.dat",intended);
             if(!rotation.append(capturedTick,List.of(new RescueJournalRotation.Entry(record,generation,true))))
@@ -208,6 +215,9 @@ final class StockWorldRescue implements AutoCloseable {
     // Journal the already captured immutable metadata images before the
     // target writer is allowed to advance. Only the owned world paths qualify.
     synchronized RescueJournalRotation.MetadataBase metadataImages(java.util.Map<Path,byte[]> images,long capturedTick)throws IOException {
+        return metadataImages(images,capturedTick,false);
+    }
+    synchronized RescueJournalRotation.MetadataBase metadataImages(java.util.Map<Path,byte[]> images,long capturedTick,boolean exactOrdinaryLevel)throws IOException {
         var records=new ArrayList<RescueJournalFrames.Record>();
         String levelHash=null;
         for(var image:images.entrySet()){
@@ -219,7 +229,7 @@ final class StockWorldRescue implements AutoCloseable {
         }
         if(generation==Long.MAX_VALUE)throw new IOException("stock rescue generation exhausted");
         var base=rotation.appendMetadataBase(capturedTick,records.stream()
-                .map(r->new RescueJournalRotation.Entry(r,generation,false)).toList(),generation+1,levelHash);
+                .map(r->new RescueJournalRotation.Entry(r,generation,false)).toList(),generation+1,levelHash,exactOrdinaryLevel);
         if(base!=null)generation++;
         return base;
     }

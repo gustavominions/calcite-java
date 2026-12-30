@@ -193,6 +193,11 @@ public final class LiveItemEntities {
         /** Retained stone arrow's actual bounded dry vertical corridor, headless only.
          * A missed ray is an admitted air turn, null an unsupported cut. */
         default calcite.game.BlockRaycast.Hit releasedArrowStep(Vec3 position,Vec3 motion,boolean release){return null;}
+        /** Native accepted ordinary stone arrow source: no new projectile,
+         * movement or notification permission is inferred by a read. */
+        default boolean acceptNativeArrowBodyReads(Vec3 before,Vec3 motion,calcite.game.BlockRaycast.Hit ray,
+                Vec3 after,boolean embeddedEntry,boolean removed){return false;}
+
         default boolean releasedArrowAdmission(Vec3 position,Vec3 motion,boolean release){return releasedArrowStep(position,motion,release)!=null;}
         default boolean embeddedArrowContact(Vec3 position){return false;}
         default boolean embeddedArrowContact(Vec3 position,Tag state){

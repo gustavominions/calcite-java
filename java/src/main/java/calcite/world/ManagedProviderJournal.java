@@ -143,6 +143,14 @@ final class ManagedProviderJournal implements AutoCloseable {
         uncertain=true;writeAt(channel,frame,length);channel.force(true);admit(new Frame(length,frame,List.copyOf(fresh)));uncertain=false;
     }
     static ManagedProviderJournal recover(Path directory,String level,String levelHash,String world,String dimension)throws IOException{
+        return recover(directory,level,levelHash,world,dimension,false);
+    }
+    /** A current leased saver may append only to a complete canonical journal, never a
+     * recovered torn suffix. Ordinary recovery remains read-only. */
+    static ManagedProviderJournal reopenForAppend(Path directory,String level,String levelHash,String world,String dimension)throws IOException{
+        return recover(directory,level,levelHash,world,dimension,true);
+    }
+    private static ManagedProviderJournal recover(Path directory,String level,String levelHash,String world,String dimension,boolean append)throws IOException{
         Path target=directory.resolve(NAME);List<Path> paths;try(var files=Files.list(directory)){paths=files.toList();}
         if(!paths.equals(List.of(target)))throw new IOException("managed provider recovery requires its one exact shared journal");
         if(!Files.isRegularFile(target,NOFOLLOW_LINKS)||Files.size(target)>MAX_FILE)throw new IOException("invalid provider rescue journal");
@@ -173,9 +181,13 @@ final class ManagedProviderJournal implements AutoCloseable {
             if(tail.length>=4){int announced=ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN).getInt();
                 if(announced<20||announced>MAX_FILE||8L+announced<=tail.length)throw new IOException("provider rescue complete frame damaged");}
         }
-        return new ManagedProviderJournal(target,header,frames,tail,false);
+        if(append&&tail.length!=0)throw new IOException("provider rescue append requires complete durable frames");
+        return new ManagedProviderJournal(target,header,frames,tail,append);
     }
     List<Mutation> rows(){return List.copyOf(rows);}
+    boolean contains(Key key){return index.containsKey(key);}
+    int count(){return rows.size();}
+    long payloadBytes(){return payloadBytes;}
     void verifyName()throws IOException{
         if(closed||uncertain||!Objects.equals(identity,fileIdentity(file))||channel.size()!=length)throw new IOException("provider rescue journal identity changed");
         try(var files=Files.list(file.getParent())){if(!files.toList().equals(List.of(file)))throw new IOException("provider rescue directory changed");}

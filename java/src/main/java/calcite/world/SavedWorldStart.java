@@ -1745,6 +1745,11 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("generated provider source requires existing structure-free stock settings");
         return ManagedAnvilRealm.generation(queue.dimension(),queue.request(),base.bounds(),false,surfaces,carvers,facts,assets);
     }
+    synchronized ManagedProviderRealm.GeneratedAppend queuedGeneratedProviderAppend(ManagedProviderSaveQueue queue,List<ManagedProviderRealm.Edit> edits,boolean force)throws IOException{
+        if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
+        return ManagedProviderRealm.appendGenerated(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
+                queue.journal(),lock,queue.host(),edits,metadata().time(),queue.stamp(),force);
+    }
     synchronized ManagedProviderRealm.Commit queuedProviderWrite(ManagedProviderSaveQueue queue,List<ManagedProviderRealm.Edit> edits,boolean recovery)throws IOException{
         if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
         var folder=queuedProviderFolder(queue.owner(),queue.dimension());
@@ -5252,6 +5257,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private StockGameRules.Snapshot publishedRules;
         private boolean levelRetryEnabled;
         private WorldTimeFiles.PendingLevel pendingLevel;
+        private RescueJournalRotation.MetadataBase pendingLevelBase;
         private LevelSnapshot pendingLevelSnapshot;
         private long levelRetryAt;
         private int levelRetryDelay;
@@ -5293,18 +5299,21 @@ public final class SavedWorldStart implements AutoCloseable {
             if(snapshot.borders!=null)publishedBorders=snapshot.borders;
             if(snapshot.difficulty!=null)persistedDifficulty=snapshot.difficulty;
             if(pendingLevel!=null)System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary level.dat save resumed");
-            pendingLevel=null;pendingLevelSnapshot=null;levelRetryDelay=0;
+            pendingLevel=null;pendingLevelBase=null;pendingLevelSnapshot=null;levelRetryDelay=0;
         }
-        private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted)throws IOException{
-            if(rescue==null||!rescue.verifyPendingLevel(receipt.intended()))throw new IOException("pending level has no exact named durable journal");
+        private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted,
+                RescueJournalRotation.MetadataBase base)throws IOException{
+            if(rescue==null||pendingLevel!=null&&pendingLevelBase!=base)throw new IOException("pending level journal owner changed");
+            if(base!=null&&pendingLevel==null)rescue.holdPendingLevel(base,receipt.intended());
+            else if(!rescue.verifyPendingLevel(base,receipt.intended()))throw new IOException("pending level has no exact durable journal");
             if(attempted){
                 if(pendingLevel==null){
                     levelRetryDelay=0;
-                    System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not publish ordinary level.dat; keeping its exact named durable journal: "+receipt.refusal());
+                    System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not publish ordinary level.dat; keeping its exact durable journal: "+receipt.refusal());
                 }else levelRetryDelay=Math.min(levelRetryDelay+1,LEVEL_RETRY_SECONDS.length-1);
                 levelRetryAt=now+LEVEL_RETRY_SECONDS[levelRetryDelay]*1_000_000_000L;
             }
-            sources=receipt.sources(sources);pendingLevel=receipt;pendingLevelSnapshot=snapshot;
+            sources=receipt.sources(sources);pendingLevel=receipt;pendingLevelBase=base;pendingLevelSnapshot=snapshot;
         }
         /** The existing serial metadata lane, not a new world/player owner. */
         public void retryPendingLevel(long now,boolean force)throws IOException{
@@ -5316,10 +5325,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!force&&now-levelRetryAt<0)return;
                 try{
                     pendingLevel.verify();
-                    if(!rescue.verifyPendingLevel(pendingLevel.intended()))throw new IOException("pending level named journal changed");
+                    if(!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level journal changed");
                     var result=WorldTimeFiles.retryPendingLevel(pendingLevel,sources,levelRetryWitness==null?ignored->{}:levelRetryWitness);
-                    if(result.pending()!=null)deferLevel(result.pending(),pendingLevelSnapshot,now,true);
+                    if(result.pending()!=null)deferLevel(result.pending(),pendingLevelSnapshot,now,true,pendingLevelBase);
                     else{
+                        if(pendingLevelBase!=null)rescue.endMetadataBase(pendingLevelBase);
                         sources=result.saved();acceptLevelSnapshot(pendingLevelSnapshot);
                     }
                 }catch(IOException|RuntimeException failure){throw fenceLevelRetry(failure);}
@@ -5375,7 +5385,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
                 if(pendingLevel!=null){
                     if(drained)throw new IOException("pending ordinary level must retry on the metadata lane before final drain");
-                    try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevel.intended()))throw new IOException("pending level named source changed");}
+                    try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level source changed");}
                     catch(IOException failure){throw fenceLevelRetry(failure);}
                 }
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
@@ -5405,12 +5415,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     RescueJournalRotation.MetadataBase[] base={null};
                     plan.seal(ignored->{
                         if(rescue!=null){
-                            if(predecessor==null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
-                            else{newestJournalAttempt[0]=true;rescue.pendingLevelImage(predecessor.intended(),plan.levelImage(),savedTick);}
+                            if(predecessor==null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick,plan.levelRetryEligible());
+                            else{
+                                newestJournalAttempt[0]=true;base[0]=pendingLevelBase;
+                                rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
+                            }
                         }
                     });
                     var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
-                            levelRetryEnabled&&!drained&&rescue!=null&&base[0]==null&&plan.levelRetryEligible());
+                            levelRetryEnabled&&!drained&&rescue!=null&&plan.levelRetryEligible()&&(base[0]==null||base[0].canKeepLevel()));
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -5458,7 +5471,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         WorldTimeFiles.PendingLevel deferred=null;boolean attempted=false;var now=System.nanoTime();
                         try(plan){
                             active();requireKnownSave();
-                            if(predecessor!=null&&(pendingLevel!=predecessor||rescue==null||!rescue.verifyPendingLevel(plan.levelImage())))
+                            if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||!rescue.verifyPendingLevel(base,plan.levelImage())))
                                 throw new IOException("newest pending level journal/owner changed");
                             if(predecessor!=null&&now-levelRetryAt<0)deferred=predecessor.newer(plan.levelImage());
                             else{
@@ -5466,16 +5479,16 @@ public final class SavedWorldStart implements AutoCloseable {
                                 try{
                                     sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,
                                             mayDeferLevel&&levelRetryWitness!=null?levelRetryWitness:ignored->{});
-                                    if(base!=null)rescue.endMetadataBase(base);
                                 }catch(IOException refusal){
                                     if(!mayDeferLevel)throw refusal;
                                     deferred=plan.pendingAfterRefusal(refusal);
                                 }
+                                if(deferred==null&&base!=null)rescue.endMetadataBase(base);
                             }
                         }
                         // A retained proof is visible only after both exact
                         // owned stage resources have definitively retired.
-                        if(deferred!=null)deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted);
+                        if(deferred!=null)deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base);
                         else acceptLevelSnapshot(snapshot);
                     }catch(IOException|RuntimeException failure){
                         if(!journaled&&publication.part==null)throw failure;

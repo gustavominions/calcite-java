@@ -167,6 +167,113 @@ public final class StockLevelPendingRetryTest {
         }finally{try{save.close();throw new AssertionError("uncertain level lease closed healthy");}catch(IOException expected){}}
         System.out.println(moved?"completed primary remains fenced, never reissued and old backup preserved":"same-byte foreign primary inode refused before actual level retry");
     }
+    private static RescueJournalFrames.Read physical(Path p)throws IOException{
+        var read=RescueJournalFrames.read(Files.readAllBytes(p));
+        check(read.header()!=null&&read.problem()==null&&read.torn()==0,"actual journal framing");
+        return read;
+    }
+    private static void latestRows(Map<String,RescueJournalFrames.Record> rows,RescueJournalFrames.Read read){
+        for(var batch:read.batches())for(var row:batch.records())rows.put(row.key(),row);
+    }
+    private static void sameRows(Map<String,RescueJournalFrames.Record> a,Map<String,RescueJournalFrames.Record> b){
+        check(new ArrayList<>(a.keySet()).equals(new ArrayList<>(b.keySet())),"retained actual latest key order changed");
+        for(var key:a.keySet()){
+            var x=a.get(key);var y=b.get(key);
+            check(x.tick()==y.tick()&&x.kind()==y.kind()&&Arrays.equals(x.payload(),y.payload()),"retained actual latest record differs "+key);
+        }
+    }
+    /** A historical frame can have a valid CRC and exact size while being
+     * different from the originally committed source. Never retire it on
+     * the strength of the remaining latest record alone. */
+    private static void changeHistory(Path path)throws IOException{
+        var read=physical(path);var batch=read.batches().getFirst();var rows=new ArrayList<>(batch.records());
+        var row=rows.getFirst();var payload=row.payload();payload[0]^=1;
+        rows.set(0,new RescueJournalFrames.Record(row.kind(),row.tick(),row.key(),payload));
+        byte[] frame=RescueJournalFrames.frame(new RescueJournalFrames.Batch(batch.sequence(),batch.tick(),rows));
+        long pos=RescueJournalWriter.start(read.header()).length;
+        try(var file=java.nio.channels.FileChannel.open(path,StandardOpenOption.WRITE)){
+            var buf=java.nio.ByteBuffer.wrap(frame);
+            while(buf.hasRemaining()){
+                int n=file.write(buf,pos);if(n<=0)throw new IOException("test historical frame write stalled");pos+=n;
+            }
+            file.force(true);
+        }
+        physical(path);
+    }
+    private static void heldBase(Fixture f,String ending)throws Exception{
+        var first=f.logs.resolve("journal-1.bin");var unnamed=f.logs.resolve("journal-3.bin");var named=f.logs.resolve("journal-5.bin");
+        var attempts=new AtomicInteger();byte[] latest,prior;
+        var expected=new LinkedHashMap<String,RescueJournalFrames.Record>();
+        var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",24L<<20);
+        try{
+            var o=bind(save);var clock=o.clock;
+            var storage=save.stockCommandStorage(f.world);
+            // Real bounded ordinary command images, not journal padding.
+            // A small latest alpha overwrites its older large history.
+            for(int i=0;i<16&&Files.size(first)<=(8L<<20);i++){
+                var bytes=new byte[900_000];new Random(i).nextBytes(bytes);save.rescueTick(30+i);
+                storage.write("alpha","state",new CompoundTag(Map.of("payload",new ByteArrayTag(bytes))));
+            }
+            check(Files.size(first)>(8L<<20),"actual large held journal threshold absent");
+            prior=Files.readAllBytes(f.world.resolve("level.dat"));
+            clock.observeLevelRetry(path->{if(path.getFileName().toString().equals("level.dat_old")){
+                int n=attempts.incrementAndGet();
+                if(n==1||n==3&&ending.equals("accepted"))throw new IOException("Resource temporarily unavailable");
+            }});
+            save.rescueTick(100);clock.checkpoint(120,o.clocks,10_000,Difficulty.HARD);
+            check(clock.hasPendingLevel()&&attempts.get()==1&&!save.checkpointDrainedRescue(),"large unnamed level refusal not retained");
+            var old=physical(first);check(!old.header().levelHash().isEmpty()&&physical(unnamed).header().levelHash().isEmpty()&&
+                    !Files.exists(named),"large base must retain exact prior and unnamed active");
+            byte[] preserved=Files.readAllBytes(first);
+            save.rescueTick(101);storage.write("alpha","state",new CompoundTag(Map.of("later",new IntTag(7))));
+            save.rescueTick(102);clock.checkpoint(122,o.clocks,10_002,Difficulty.EASY);
+            save.rescueTick(103);independent(save,f,13);
+            check(Arrays.equals(preserved,Files.readAllBytes(first))&&Arrays.equals(prior,Files.readAllBytes(f.world.resolve("level.dat")))&&
+                    attempts.get()==1&&!Files.exists(named),"newest actual pending capture crossed held physical base early");
+            var later=physical(unnamed);check(later.header().levelHash().isEmpty()&&later.batches().size()==3,"unnamed active did not accept new actual level and independent files");
+            latestRows(expected,old);latestRows(expected,later);latest=expected.get("level.dat").payload();
+            check(level(latest).time()==122&&expected.get("data/alpha/command_storage.dat").tick()==101L,"exact newest held local records");
+            if(ending.startsWith("tamper")){
+                var target=ending.equals("tamper-old")?first:unnamed;
+                long size=Files.size(target);changeHistory(target);check(Files.size(target)==size,"changed held source size");
+                try{clock.retryPendingLevel(deadline(clock),false);throw new AssertionError("changed held committed chain accepted");}
+                catch(SavedWorldStart.SaveWriteUncertain refused){check(refused.getCause().getMessage().contains("committed"),"actual source SHA refusal: "+refused.getCause());}
+                check(attempts.get()==1&&Files.exists(first)&&Files.exists(unnamed)&&!Files.exists(named)&&
+                        Arrays.equals(prior,Files.readAllBytes(f.world.resolve("level.dat"))),"changed held source caused physical publication or retirement");
+                System.out.println("actual held "+ending+" valid-frame same-size history SHA drift refused before any retry");
+                return;
+            }
+            if(ending.equals("accepted")){
+                clock.retryPendingLevel(deadline(clock),false);
+                check(!clock.hasPendingLevel()&&attempts.get()==2&&!Files.exists(first)&&!Files.exists(unnamed)&&Files.isRegularFile(named),
+                        "exact held level acceptance failed to name/retire ordered union");
+                var union=physical(named);
+                check(union.header().levelHash().equals(SavedWorldWritePlan.digest(latest))&&Arrays.equals(latest,Files.readAllBytes(f.world.resolve("level.dat")))&&
+                        Arrays.equals(prior,Files.readAllBytes(f.world.resolve("level.dat_old"))),"named newest physical source/backup differ");
+                var actual=new LinkedHashMap<String,RescueJournalFrames.Record>();latestRows(actual,union);sameRows(expected,actual);
+                byte[] accepted=latest;
+                // A real later named receipt must retain a committed chain
+                // after the streamed two-source successor.
+                save.rescueTick(104);clock.checkpoint(124,o.clocks,10_004,Difficulty.HARD);
+                check(clock.hasPendingLevel()&&attempts.get()==3&&Files.exists(named)&&Arrays.equals(accepted,Files.readAllBytes(f.world.resolve("level.dat"))),
+                        "named successor lost exact committed pending-level proof");
+                save.rescueTick(105);clock.checkpoint(125,o.clocks,10_005,Difficulty.NORMAL);
+                latestRows(expected,physical(named));latest=expected.get("level.dat").payload();
+                check(level(latest).time()==125&&attempts.get()==3,"named successor newest receipt");
+                clock.retryPendingLevel(deadline(clock),false);
+                check(!clock.hasPendingLevel()&&attempts.get()==4&&Arrays.equals(latest,Files.readAllBytes(f.world.resolve("level.dat")))&&
+                        Arrays.equals(accepted,Files.readAllBytes(f.world.resolve("level.dat_old"))),"named successor later exact pair");
+            }
+        }finally{
+            if(ending.equals("accepted"))save.close();
+            else try{save.close();throw new AssertionError("held pending/uncertain journal retired");}catch(IOException expectedFailure){}
+        }
+        try(var cold=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",24L<<20)){
+            check(cold.metadata().time()==(ending.equals("accepted")?125:122)&&Arrays.equals(latest,Files.readAllBytes(f.world.resolve("level.dat"))),"held exact newest cold level");
+            for(var row:expected.values())check(Arrays.equals(row.payload(),Files.readAllBytes(f.world.resolve(row.key()))),"held exact cold file "+row.key());
+        }
+        System.out.println("actual >8 MiB pending level "+ending+": exact prior and unnamed latest level/independent files; "+(ending.equals("accepted")?"named ordered union and exact physical pair/cold":"retained before any successful retry and exact cold"));
+    }
     private static void actualOnline(Fixture f,Path assets)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var factory=LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate());
@@ -199,6 +306,8 @@ public final class StockLevelPendingRetryTest {
         try{
             cadence(fixture(root.resolve("cadence"),null));compacted(fixture(root.resolve("compacted"),null));latestCold(fixture(root.resolve("latest-cold"),null));
             refused(fixture(root.resolve("foreign"),null),false);refused(fixture(root.resolve("moved"),null),true);
+            heldBase(fixture(root.resolve("held-accepted"),null),"accepted");heldBase(fixture(root.resolve("held-cold"),null),"cold");
+            heldBase(fixture(root.resolve("held-old"),null),"tamper-old");heldBase(fixture(root.resolve("held-active"),null),"tamper-active");
             String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
             if(assets!=null)actualOnline(fixture(root.resolve("actual"),Path.of(assets)),Path.of(assets));
             else calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");

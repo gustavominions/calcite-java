@@ -52,6 +52,8 @@ public final class StockArrowSpatialHitTest {
     private static CompoundTag embedded(Shot s,int life,int shake){
         var f=new LinkedHashMap<>(flying(s,true).children());f.put("inBlockState",new StringTag("minecraft:stone"));
         f.put("inGround",new ByteTag((byte)1));f.put("Pos",vec(s.landed()));f.put("Motion",vec(ZERO));
+        // Arrow.step_acts calls Body.land at the precise hit before the .05F backoff.
+        f.put("fall_distance",new DoubleTag(Math.max(0.,s.start.y()-s.hit.y())));
         f.put("life",new ShortTag((short)life));f.put("shake",new ByteTag((byte)shake));return new CompoundTag(f);
     }
     private static final CompoundTag EMPTY=new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0)));
