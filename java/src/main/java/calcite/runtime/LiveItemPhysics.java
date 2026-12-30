@@ -3347,6 +3347,24 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
+    private static final int GROUND_PATH_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
+    private static final int GROUND_PATH_DIRT=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
+    @Override public calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,BlockPos goal,float width,float height){
+        if(!stockGroundNavigation()||width<=0||width>=1||height<=0||height>2
+                ||feet.y()<minY+4||feet.y()>=maxY-4||goal.y()<minY+4||goal.y()>=maxY-4
+                ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z()))
+                ||!residentSearchAccessible(new ChunkPos(goal.x()>>4,goal.z()>>4)))return null;
+        // The native evaluator's source keeps its own read-only search
+        // region. Only known held neutral cells may complete this receipt;
+        // a missing holder is never substituted with air.
+        try(var reads=new HeldCollisionReads(level)){
+            return StockGroundPath.find(feet,goal,width,height,minY,shapes,at->{
+                int state=reads.state(at).orElse(-1);
+                if(state!=EMBEDDED_STONE&&state!=GROUND_PATH_GRASS&&state!=GROUND_PATH_DIRT&&!climbExitAir(state))throw StockGroundPath.Unproved.INSTANCE;
+                return state;
+            });
+        }catch(StockGroundPath.Unproved unproved){return null;}
+    }
     @Override public boolean stockGroundNavigation(){return shapes.pinnedStock();}
     @Override public BlockPos groundNavigationTarget(BlockPos at){
         // GroundPathNavigation.createPath first asks getChunkNow at min_y.

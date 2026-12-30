@@ -285,7 +285,7 @@ final class LiveResidentMobs {
         int parentRecalc;
         long parentRequests;
         BlockPos pathTarget;
-        boolean stockEntityPath;
+        boolean stockEntityPath,nativeGroundEntityPath;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
@@ -2011,6 +2011,9 @@ final class LiveResidentMobs {
             return true;
         }finally{world.discardNativeResidentReads();}
     }
+    List<BlockPos> nativeGroundEntityPath(UUID id){
+        var m=mobs.get(id);return m==null||!m.nativeGroundEntityPath?null:List.copyOf(m.path);
+    }
     LiveBlazeBehavior.View blazeAirView(UUID id){
         var m=mobs.get(id);return m==null||m.blazeAir==null?null:m.blaze.view(m.blazeAir.attacking());
     }
@@ -2769,7 +2772,7 @@ final class LiveResidentMobs {
     private boolean navigate(Mob mob,Vec3 target,double speed){
         if(mob.repath--<=0){
             mob.path=navigation.path(mob.pos,target,mob.width(),mob.height());mob.repath=10;
-            mob.pathTarget=mob.baby()?navTarget(target):null;mob.stockEntityPath=false;
+            mob.pathTarget=mob.baby()?navTarget(target):null;mob.stockEntityPath=false;mob.nativeGroundEntityPath=false;
         }
         return steerPath(mob,target,speed);
     }
@@ -2783,7 +2786,10 @@ final class LiveResidentMobs {
         var goal=world.groundNavigationTarget(navTarget(target));
         if(goal!=null&&mob.pos.y()>=world.minY()&&mob.ground){
             if(mob.path.isEmpty()||!mob.stockEntityPath||!goal.equals(mob.pathTarget)){
-                mob.path=navigation.path(mob.pos,new Vec3(goal.x()+.5,goal.y(),goal.z()+.5),mob.width(),mob.height());
+                var exact=mob.growth!=null&&mob.followRange==16&&knownCarryPeer(mob)
+                        ?navigation.nativeGroundAnimal(mob.pos,goal,(float)mob.width(),(float)mob.height()):null;
+                mob.nativeGroundEntityPath=exact!=null;
+                mob.path=exact!=null?exact:navigation.path(mob.pos,new Vec3(goal.x()+.5,goal.y(),goal.z()+.5),mob.width(),mob.height());
                 mob.pathTarget=goal;mob.stockEntityPath=true;mob.repath=0;
             }
         }
@@ -3262,7 +3268,7 @@ final class LiveResidentMobs {
                 var target=navTarget(adult.pos);
                 if(mob.path.isEmpty()||!target.equals(mob.pathTarget)){
                     mob.path=navigation.path(mob.pos,adult.pos,mob.width(),mob.height());
-                    mob.pathTarget=target;mob.stockEntityPath=false;
+                    mob.pathTarget=target;mob.stockEntityPath=false;mob.nativeGroundEntityPath=false;
                     mob.repath=0; // another goal may ask for a different target next
                 }
                 steerPath(mob,adult.pos,.085);

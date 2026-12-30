@@ -137,6 +137,7 @@ public final class LiveBlockUseIngress {
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
     private boolean stripOffhand;
+    private boolean cauldronHands;
     private Consumer<byte[]> output;
     private java.util.function.BiConsumer<BlockPos,String> placedState=(at,state)->{};
     void onPlaced(Consumer<String> listener){Objects.requireNonNull(listener);onPlaced((at,state)->listener.accept(state));}
@@ -313,7 +314,7 @@ public final class LiveBlockUseIngress {
             throw new ProtocolException("invalid block use face or hand");
         output = Objects.requireNonNull(send); sent = Objects.requireNonNull(visible);
         try { binding.receive(body); }
-        finally { output = null; sent = null;stripOffhand=false; }
+        finally { output = null; sent = null;stripOffhand=false;cauldronHands=false; }
     }
     private void check() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("block use belongs to its player owner");
@@ -326,16 +327,17 @@ public final class LiveBlockUseIngress {
                     body.scale(), 4.5, current.profile().mode(), current.awaitingTeleport(), sneaking.getAsBoolean(), false);
         }
         @Override public void prepareHeldInteraction(PlayerBlockUse.Hit hit){
-            // Do not expose a general offhand block-use path: native axe
-            // strip is this packet's sole additional admitted use.
+            // Expose the actual second hand only for these already verified
+            // current stock block interactions, not for general use.
             stripOffhand=false;
-            if(hit.hand()!=Hand.OFF||playerEntity<0)return;
+            cauldronHands=playerEntity>=0&&StockCauldronUse.handles(world.state(hit.pos()).orElse(-1));
+            if(cauldronHands||hit.hand()!=Hand.OFF||playerEntity<0)return;
             var actual=inventory.inventory().menuSlot(45);
             stripOffhand=StockAxeStrip.plan(world.state(hit.pos()).orElse(-1),actual,Hand.OFF,
                     actual,player().shift(),player().mode())>=0;
         }
         @Override public Stack held(Hand hand) {
-            return hand==Hand.MAIN?inventory.held():stripOffhand?inventory.inventory().menuSlot(45):null;
+            return hand==Hand.MAIN?inventory.held():(stripOffhand||cauldronHands)?inventory.inventory().menuSlot(45):null;
         }
         @Override public java.util.OptionalInt blockAt(int dimension, BlockPos pos) { return world.state(pos); }
         @Override public int minimumY(int dimension) { return minY; }
@@ -345,6 +347,9 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(cauldronHands&&StockCauldronUse.handles(click.state()))
+                return blocks.useStockCauldron(click.hit().pos(),click.state(),click.held(),click.hit().hand(),
+                        player().mode(),inventory,effects);
             if(StockCakeBites.candleCake(click.state())&&click.held()!=null){
                 var held=StockItemData.name(click.held().item());
                 // Native CandleCakeBlock lets ignition items pass directly to

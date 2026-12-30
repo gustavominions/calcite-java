@@ -546,6 +546,33 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     boolean quietEmptyLectern(int state,calcite.game.AuthoritativeMovement.Mode mode){
         return stockCakeCandles&&stockPlantUser(mode)&&StockLecternPlacement.empty(state);
     }
+    @FunctionalInterface interface CauldronUseEvents{void post(BlockPos at,int state,String event);}
+    private CauldronUseEvents cauldronUseEvents=(at,state,event)->{};
+    void cauldronUseEvents(CauldronUseEvents output){cauldronUseEvents=Objects.requireNonNull(output);}
+    /** The real stock cauldron interaction: native state, sound and
+     * source-less event ordering precede the reserved hand/stat receipt. */
+    PlayerBlockUse.BlockResult useStockCauldron(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            PlayerBlockUse.Hand hand,calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory,
+            PlayerBlockUse.Effects<calcite.wire.ScalarItemStacks.Stack> effects){
+        if(!stockCakeCandles||!stockPlantUser(mode)||world.state(pos).orElse(-1)!=expected)return PlayerBlockUse.BlockResult.REFUSED;
+        var above=world.state(pos.offset(0,1,0));
+        var plan=StockCauldronUse.plan(expected,above.isPresent()&&fluids.waterType(fluids.liquid(above.getAsInt()).id()),held,
+                mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE);
+        if(plan==null)return PlayerBlockUse.BlockResult.EMPTY;
+        try{
+            var receipt=inventory.prepareCauldronHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,plan);
+            if(receipt==null||!world.replaceStockCauldron(pos,expected,plan.state()))return PlayerBlockUse.BlockResult.REFUSED;
+            if(plan.handed()==StockCauldronUse.Handed.QUIET){effects.quiet();return PlayerBlockUse.BlockResult.DONE;}
+            if(plan.lower())cauldronUseEvents.post(pos,plan.state(),"minecraft:block_change");
+            if(plan.sound()!=null)fluids.stockSound(pos,"minecraft:"+plan.sound(),1f,1f);
+            if(plan.event()!=null)cauldronUseEvents.post(pos,plan.state(),"minecraft:"+plan.event());
+            receipt.commit().run();
+            if(receipt.replaced())effects.replace(null);
+            inventory.countCustom(plan.custom());
+            if(plan.used()!=null)inventory.countUsed(calcite.world.StockItemData.id(plan.used()));
+            return PlayerBlockUse.BlockResult.DONE;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Native LecternBlock.placeBook for ordinary writable book content. */
     PlayerBlockUse.BlockResult insertLecternBook(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){

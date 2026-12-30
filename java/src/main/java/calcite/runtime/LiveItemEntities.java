@@ -352,6 +352,7 @@ public final class LiveItemEntities {
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
+        default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default calcite.game.BlockPos groundNavigationTarget(calcite.game.BlockPos at){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
@@ -2623,6 +2624,7 @@ public final class LiveItemEntities {
     }
     UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
     StockZombieMeleeGoal.View airborneMeleeView(UUID victim){check();return mobs.airborneMeleeView(victim);}
+    List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}
     void mobVoid(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,4,LiveResidentMobs.HitKind.VOID),target.position(),null,false,null);

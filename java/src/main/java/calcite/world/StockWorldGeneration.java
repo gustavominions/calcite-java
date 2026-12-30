@@ -436,7 +436,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     // Native saved_of treats effective LIGHT/SPAWN as
                     // Saved.Full. The start/ref proof above still owns
                     // every physical slot and this private light reading.
-                    var terrain=pos.equals(at)||SavedTerrainColumns.full(doc)?TerrainHandoff.retainedForLighting(doc,bounds,pos.equals(at))
+                    var terrain=pos.equals(at)?TerrainHandoff.retainedStructuredCenterForLighting(doc,bounds)
+                            :SavedTerrainColumns.full(doc)?TerrainHandoff.retainedForLighting(doc,bounds,false)
                             :TerrainHandoff.retainedStructuredTerminalForLighting(doc,bounds);
                     var queues=pos.equals(at)?SavedChunkTicks.WORLDGEN.read(pos,doc.tag())
                             :new SavedChunkTicks.Queues(List.of(),List.of());
@@ -488,6 +489,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     }
     PositiveBorderResume resumePositiveStructureBorder(ChunkNbtDocument doc,List<ChunkNbtDocument> physical,
                    SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
+        if(doc.tag().children().get("block_entities") instanceof calcite.wire.NbtCodec.ListTag rows&&!rows.elements().isEmpty())
+            throw new UnsupportedOperationException("packed positive source needs its demanded FULL owner");
         boolean gap=LegacyProtoCompletion.structuredGapSource(doc,bounds.minY(),bounds.sections());
         if(LegacyProtoCompletion.structuredLitRetrogenSource(doc,bounds)
                 ||LegacyProtoCompletion.structuredReachedLightSource(doc,bounds)){

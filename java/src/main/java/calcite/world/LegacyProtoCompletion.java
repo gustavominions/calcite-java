@@ -304,13 +304,23 @@ final class LegacyProtoCompletion {
             return false;
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
                 ||words.value().length>4))return false;
-        return unlitDecoratedBody(doc,minY,sections);
+        return unlitDecoratedBody(doc,minY,sections,structured&&path(f.get("status")).equals("initialize_light"));
     }
 
     private static boolean unlitDecoratedBody(ChunkNbtDocument doc,int minY,int sections){
+        return unlitDecoratedBody(doc,minY,sections,false);
+    }
+
+    private static boolean retainedBlockEntities(ChunkNbtDocument doc,int minY,int sections,boolean allowed){
+        var rows=doc.tag().children().get("block_entities");
+        return emptyList(rows)||allowed&&SavedPendingBlockEntity.retainedPackedRows(doc,
+                new SavedChunkFeed.Dimension(minY,sections,true),false).isPresent();
+    }
+
+    private static boolean unlitDecoratedBody(ChunkNbtDocument doc,int minY,int sections,boolean allowPacked){
         var f=doc.tag().children();
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
-        for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
+        if(!emptyList(f.get("entities"))||!retainedBlockEntities(doc,minY,sections,allowPacked))return false;
         if(!tickRows(doc)||!SavedPostProcessing.supported(doc,minY,sections))return false;
         if(f.containsKey("isLightOn")&&!(f.get("isLightOn") instanceof ByteTag b&&b.value()==0))return false;
         if(doc.sections().size()!=sections)return false;
@@ -400,7 +410,7 @@ final class LegacyProtoCompletion {
                 ||f.containsKey("retrogen")||!Set.of("features","initialize_light").contains(path(f.get("status")))
                 ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
                     :!emptyStructures(f.get("structures"))))return false;
-        if(!unlitDecoratedBody(doc,minY,sections)||!(f.get("Heightmaps") instanceof CompoundTag maps)
+        if(!unlitDecoratedBody(doc,minY,sections,structured&&path(f.get("status")).equals("initialize_light"))||!(f.get("Heightmaps") instanceof CompoundTag maps)
                 ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
         var registry=VanillaWorldRegistries.v26_4_1();
         var shape=new WorldChunk(minY,sections,ChunkProperties.vanilla26_4_1());
@@ -691,7 +701,7 @@ final class LegacyProtoCompletion {
         for(var entry:stages.elements())if(!STAGES.contains(path(entry)))return false;
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
                 ||words.value().length>4))return false;
-        return litBody(doc,dim,false);
+        return litBody(doc,dim,false,structured&&stage.equals("light"));
     }
 
     /** Native LIGHT target has now removed its upgrade marker. The old saved
@@ -714,7 +724,7 @@ final class LegacyProtoCompletion {
                 ||f.containsKey("retrogen")||!path(f.get("status")).equals("light")
                 ||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
                     :!emptyStructures(f.get("structures")))||!canonicalReachedMetadata(doc))return false;
-        return litBody(doc,dim,true);
+        return litBody(doc,dim,true,structured);
     }
 
     /** Native saved_of returns Saved.Full for every effective LIGHT-or-later
@@ -791,9 +801,13 @@ final class LegacyProtoCompletion {
     }
 
     private static boolean litBody(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached){
+        return litBody(doc,dim,strictReached,false);
+    }
+
+    private static boolean litBody(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached,boolean allowPacked){
         var f=doc.tag().children();
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
-        for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
+        if(!emptyList(f.get("entities"))||!retainedBlockEntities(doc,dim.minY(),dim.sections(),allowPacked))return false;
         if(!tickRows(doc)||!SavedPostProcessing.supported(doc,dim.minY(),dim.sections()))return false;
         if(!(f.get("Heightmaps") instanceof CompoundTag maps))return false;
         var reg=VanillaWorldRegistries.v26_4_1();
@@ -854,6 +868,9 @@ final class LegacyProtoCompletion {
                 ||!generated.entities().isEmpty()||!generated.pois().isEmpty())
             throw new IOException("structured decorated retrogen lost its immutable source");
         var fields=new LinkedHashMap<>(litToFull(source).tag().children());
+        if(!emptyList(fields.get("block_entities")))fields.put("block_entities",
+                SavedPendingBlockEntity.retainedPackedRows(source,dim,true)
+                        .orElseThrow(()->new IOException("structured decorated retrogen lost its packed stock rows")));
         var sections=new ArrayList<Tag>();
         var reg=VanillaWorldRegistries.v26_4_1();
         for(int y=dim.minSection()-1;y<=dim.minSection()+dim.sections();y++){

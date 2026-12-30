@@ -1,0 +1,56 @@
+package calcite.runtime;
+
+import calcite.game.Aabb;
+import calcite.game.BlockPos;
+import calcite.game.MobPathSearch;
+import calcite.game.MovementShapeCatalog;
+import calcite.game.VanillaPathTerrain;
+import calcite.game.Vec3;
+import calcite.game.WalkNodeEvaluator;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+
+/** Actual stock GroundPathNavigation search on the admitted held neutral
+ * geometry; source WalkNodeEvaluator, not an inferred canStand graph. */
+final class StockGroundPath {
+    private StockGroundPath(){}
+    static final class Unproved extends RuntimeException {
+        static final Unproved INSTANCE=new Unproved();
+        private Unproved(){super(null,null,false,false);}
+    }
+    private static final VanillaPathTerrain.States STATES=states();
+    private static VanillaPathTerrain.States states(){
+        try{return VanillaPathTerrain.States.builtin();}
+        catch(IOException invalid){throw new ExceptionInInitializerError(invalid);}
+    }
+    static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
+                                   MovementShapeCatalog shapes,VanillaPathTerrain.Level held){
+        double half=width/2.0;
+        var bounds=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
+        var terrain=new VanillaPathTerrain(held,minY,STATES,shapes)
+                .forMob(new VanillaPathTerrain.Mob(feet,width,height,false,true,false,Map.of()));
+        var mob=new WalkNodeEvaluator.Seeker(feet,bounds,width,height,.6F,3,minY,false,true,false);
+        var walk=new WalkNodeEvaluator(terrain,mob,Map.of());
+        // WalkNodeEvaluator.getStart: grounded at floor(y + .5), then
+        // first viable corner of the actual body when its center rejects.
+        int y=floor(feet.y()+.5);
+        var from=new BlockPos(floor(feet.x()),y,floor(feet.z()));
+        var start=walk.candidate(from);
+        if(!startable(start)){
+            corners:for(double x:new double[]{bounds.minX(),bounds.maxX()})
+                for(double z:new double[]{bounds.minZ(),bounds.maxZ()}){
+                    var next=walk.candidate(new BlockPos(floor(x),y,floor(z)));
+                    if(startable(next)){start=next;break corners;}
+                }
+        }
+        // Ordinary unmodified stock farm follow-range base 16, required
+        // length 16, one reachable block and 16 * follow base visited.
+        var limits=new MobPathSearch.Limits(16,1,256,1,false,false);
+        return MobPathSearch.find(start,List.of(goal),walk,limits).orElse(null);
+    }
+    private static boolean startable(MobPathSearch.Candidate node){
+        return node.kind()!=WalkNodeEvaluator.Type.OPEN.ordinal()&&node.malus()>=0;
+    }
+    private static int floor(double d){return (int)Math.floor(d);}
+}

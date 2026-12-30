@@ -3227,6 +3227,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections());
             }
             private boolean resumablePositiveStructureBorder(ChunkNbtDocument doc){
+                if(doc.tag().children().get("block_entities") instanceof ListTag packed&&!packed.elements().isEmpty())return false;
                 return zeroStructureOwner()&&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()))
                         &&(LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections())
                         ||LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections())

@@ -928,6 +928,38 @@ public final class StockPlayInventoryOwner {
             if(destination>=0)inventory.setSlot(destination,selectedBefore,milk);
         });
     }
+    record CauldronHand(boolean replaced,Runnable commit){}
+    /** Native Handed.Filled/Changed, with existing real player slots only.
+     * Reserve the entire ordinary result before accepting the terrain edit.
+     * A survival overflow still requires a separate durable cross-owner drop. */
+    CauldronHand prepareCauldronHand(int hand,Stack observed,StockCauldronUse.Plan use)throws IOException{
+        check();
+        int slot=hand==1?45:36+selected;
+        if(tableOpen()||observed==null||!Objects.equals(observed,inventory.menuSlot(slot))||!StockCauldronUse.resultOwned(use))return null;
+        boolean infinite=creativeMode();
+        if(use.handed()==StockCauldronUse.Handed.QUIET)return new CauldronHand(false,()->{});
+        Stack result=use.result();
+        int selectedAt=selected;
+        var snapshot=inventory.snapshot(selected);
+        if(use.handed()==StockCauldronUse.Handed.CHANGED||!infinite&&observed.count()==1){
+            boolean replaced=use.handed()!=StockCauldronUse.Handed.CHANGED;
+            return new CauldronHand(replaced,()->{
+                if(selected!=selectedAt||!inventory.snapshot(selected).equals(snapshot))
+                    throw new IllegalStateException("cauldron hand changed");
+                inventory.setMenuSlot(slot,result);
+            });
+        }
+        // Native creative limit tests all ordinary physical equipment and
+        // storage slots, with exact item+component equality.
+        if(infinite&&use.handed()==StockCauldronUse.Handed.FILLED)
+            for(int n=5;n<=45;n++)if(sameMenuComponents(inventory.menuSlot(n),result))
+                return new CauldronHand(false,()->{});
+        var give=prepareLootInsert(result).orElse(null);
+        if(give==null||!give.overflow().isEmpty())return null;
+        return new CauldronHand(false,()->{
+            if(infinite)give.commit();else give.consumeOneAndCommit(slot,observed);
+        });
+    }
     /** Reserve the complete bucket result before the world is changed. */
     Runnable prepareBucketExchange(Stack observed,Stack result,boolean creative,boolean pickup) {
         check();

@@ -88,3 +88,12 @@ Scoped Java A/B measured independently on CPU6, three fresh JVM forks and 21 mat
 ## #1644 — native recorded carver reference
 
 - Native source-chunk Corners recording/replay: 72 independent exact masks (5,627,904 cells;83,162 carved), five native fused frames/16 columns,412,360 wire bytes, actual eligible CPU structure handoff565,248 states. Source lookups20,808→5,885 (−71.72%), bounded retained payload1,531,832 bytes. CPU6 15 paired 36-adjacent mask sweeps had 15/15 wins (3.879× median paired elapsed); fresh nine-chunk complete generation did not improve (0.970× elapsed pair median), so recording is opt-in to the existing explicit CPU reference worker only, no normal production/default/GPU change. See [recorded carvers](../JAVA-STOCK-RECORDED-CARVERS.md).
+
+## #1769 — retained packed stock terminal rows
+
+- Actual native prepare / lit_as_saved / saved_block_entities order for 41 ordinary authenticated packed chest-like and DUMMY rows in existing marked LIGHT or INITIALIZE_LIGHT terminal promotion. Native INIT reorders pending map/set, LIGHT retains packed row order, 12 real FULL/packet cold pairs and 864 unchanged neighbor slots, 15,621 exact canonical bytes. Invalid flags/type/position/loot/extra/duplicate, active FEATURES, level34 occupancy and withdrawn source/lease refuse; no live row or arbitrary custom activation. See [retained packed stock rows](../JAVA-RETAINED-PACKED-STOCK-ROWS.md).
+
+## Additional native ordinary gameplay
+
+- #1785 native actual grounded animal Navigation.create_path owner: 120 Calx traces × fresh/cold = 240 physical searches, 1,624 ordered nodes identical including type/malus/closed/weighted path cost raw f32, exact target/reach/remaining distance. Real cow temptation consumes native partial wall detour; old goal chose (14,64,7) instead of native (13,64,9). Missing holder/non-neutral terrain refuses, no arbitrary navigation authority. See [stock ground path](../JAVA-STOCK-GROUND-ANIMAL-PATH.md).
+- Native actual ordinary stock cauldron dispatcher: all eight states, 67 physical/native turns,51 successful,34 offhand,39 exact positional sound bodies; correct water/lava/powder snow/bottles/dyed armor/banner/shulker washing, creative retention, real hand/stat/typed event, cold player/stats per turn and terrain. Existing held protection/capacity gating, overflow without owner refused. See [cauldron use](../JAVA-STOCK-CAULDRON-USE.md).

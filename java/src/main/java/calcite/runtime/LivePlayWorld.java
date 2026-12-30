@@ -471,6 +471,15 @@ public final class LivePlayWorld {
     private static calcite.world.BlockPos position(BlockPos pos) {
         return new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
     }
+    /** A native same-fill pour has a real held owner but no redundant
+     * block publication. A changed fill follows the ordinary flags3 edit. */
+    boolean replaceStockCauldron(BlockPos pos,int before,int after)throws IOException{
+        check();flush();
+        if(!StockCauldronUse.handles(before)||!StockCauldronUse.handles(after)||level.block(pos).orElse(-1)!=before)return false;
+        var body=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        if(body.isEmpty()||!LiveChunkEditor.canReplace(body.get(),position(pos),after))return false;
+        return before==after||replace(pos,after,3).isPresent();
+    }
     /** Apply and persist an ordinary block edit, publishing only after the affected columns save. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) throws IOException {
         return replace(pos, state, 3);

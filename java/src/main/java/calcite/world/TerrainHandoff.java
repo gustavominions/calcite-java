@@ -78,6 +78,20 @@ public final class TerrainHandoff {
         return decodeRetainedForLighting(doc,dim,center);
     }
 
+    /** The independently proved positive center owns the exact packed
+     * rows outside the private lighting projection. Strip them only from
+     * that projection, never from the source or the resulting FULL save. */
+    static Unlit retainedStructuredCenterForLighting(ChunkNbtDocument source,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        var fields=new LinkedHashMap<>(source.tag().children());
+        var rows=fields.get("block_entities");
+        if(rows instanceof calcite.wire.NbtCodec.ListTag list&&!list.elements().isEmpty()){
+            if(SavedPendingBlockEntity.retainedPackedRows(source,dim,false).isEmpty())
+                throw new java.io.IOException("retained light has unsupported packed rows");
+            fields.remove("block_entities");
+        }
+        return decodeRetainedForLighting(source.withTag(new calcite.wire.NbtCodec.CompoundTag(fields)),dim,true);
+    }
+
     private static Unlit decodeRetainedForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,
                                                    boolean center)throws java.io.IOException{
         for(var key:List.of("block_entities","entities")){

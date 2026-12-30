@@ -69,6 +69,62 @@ public final class SavedPendingBlockEntity {
         }catch(IllegalArgumentException malformed){return false;}
     }
 
+    // Existing native stock placement owners author these ordinary loot
+    // tables. No arbitrary inline, foreign or unverified table is admitted.
+    private static final Set<String> RETAINED_STRUCTURE_LOOT=Set.of(
+            "minecraft:chests/desert_pyramid","minecraft:chests/jungle_temple","minecraft:chests/jungle_temple_dispenser",
+            "minecraft:chests/buried_treasure","minecraft:chests/igloo_chest","minecraft:chests/woodland_mansion",
+            "minecraft:chests/shipwreck_map","minecraft:chests/shipwreck_treasure","minecraft:chests/shipwreck_supply",
+            "minecraft:chests/underwater_ruin_big","minecraft:chests/underwater_ruin_small","minecraft:chests/simple_dungeon",
+            "minecraft:chests/spawn_bonus_chest","minecraft:chests/stronghold_corridor","minecraft:chests/stronghold_crossing",
+            "minecraft:chests/stronghold_library","minecraft:chests/abandoned_mineshaft","minecraft:chests/end_city_treasure");
+
+    /** The positive old terminal source may retain an all-or-none bounded
+     * list of already packed ordinary stock container rows. Validate the
+     * existing loaded field codec against the actual saved block palette.
+     * There is no materialization, pending activation, or new live type. */
+    static Optional<ListTag> retainedPackedRows(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean decorated){
+        if(!(doc.tag().children().get("block_entities") instanceof ListTag list)||list.elementType()!=10
+                ||list.elements().isEmpty()||list.elements().size()>1024||SavedPostProcessing.hasMarks(doc))return Optional.empty();
+        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        var byPlace=new HashMap<FeatureRegion.Pos,CompoundTag>();
+        var pending=new GeneratedBlockEntityOrder.PendingPositions();
+        var palettes=new HashMap<Integer,RuntimePalette>();
+        try{
+            for(var candidate:list.elements()){
+                var tag=row(doc,candidate,true);
+                if(tag==null)return Optional.empty();
+                var f=tag.children();var pos=position(tag);
+                if(pos==null||pos.y()<dim.minY()||pos.y()>=dim.maxY()
+                        ||!new ByteTag((byte)1).equals(f.get("keepPacked")))return Optional.empty();
+                var at=new FeatureRegion.Pos(pos.x(),pos.y(),pos.z());
+                if(byPlace.putIfAbsent(at,tag)!=null)return Optional.empty();
+                var palette=palettes.computeIfAbsent(pos.y()>>4,
+                        y->doc.section(y).flatMap(sec->sec.palette(RuntimePalette.Kind.BLOCK_STATES,registry)).orElseThrow());
+                String type=type(palette.get(pos.x()&15,pos.y()&15,pos.z()&15));
+                if(type==null||!CONTAINERS.contains(type))return Optional.empty();
+                var saved=ownFields(type,tag);
+                if(saved==null)return Optional.empty();
+                if(!new StringTag("DUMMY").equals(f.get("id"))){
+                    // Ordinary persisted typed rows are canonical already;
+                    // do not silently normalize items, names or loot fields.
+                    var own=new HashMap<>(f);
+                    for(String field:List.of("id","x","y","z","keepPacked","components"))own.remove(field);
+                    if(!own.equals(saved)||own.get("LootTable") instanceof StringTag table
+                            &&!RETAINED_STRUCTURE_LOOT.contains(table.value()))return Optional.empty();
+                }
+                pending.put(at);
+            }
+            // Native lit_as_saved retains PackedRest as read. Native saved
+            // RegionChunk -> saved_block_entities rebuilds the pending map,
+            // LevelChunk's reserved putAll map and save-position set.
+            if(!decorated)return Optional.of(list);
+            var ordered=new ArrayList<Tag>();
+            for(var at:GeneratedBlockEntityOrder.save(null,pending,Set.of()))ordered.add(byPlace.get(at));
+            return Optional.of(new ListTag(10,ordered));
+        }catch(IllegalArgumentException|NoSuchElementException invalid){return Optional.empty();}
+    }
+
     static void writePacked(Map<String,Tag> fields,ChunkNbtDocument source){
         var f=new HashMap<>(Objects.requireNonNull(row(source,false)).children());
         f.put("keepPacked",new ByteTag((byte)1));

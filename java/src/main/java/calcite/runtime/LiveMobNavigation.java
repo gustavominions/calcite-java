@@ -11,6 +11,15 @@ final class LiveMobNavigation {
     private static final int[][] DIRECTIONS={{0,1},{-1,0},{1,0},{0,-1},{-1,-1},{1,-1},{-1,1},{1,1}};
     private static final int[] HEIGHT_ORDER={0,1,-1,-2,-3};
     LiveMobNavigation(LiveItemEntities.World world){this.world=world;}
+    // Preserve the native ordered path and its first (start) node boundary;
+    // the existing goal/steering owner consumes the remaining nodes.
+    ArrayDeque<BlockPos> nativeGroundAnimal(Vec3 from,BlockPos goal,float width,float height){
+        var found=world.nativeGroundAnimalPath(from,goal,width,height);
+        if(found==null)return null;
+        var out=new ArrayDeque<BlockPos>();
+        for(int i=1;i<found.nodes().size();i++)out.addLast(found.nodes().get(i).pos());
+        return out;
+    }
     ArrayDeque<BlockPos> path(Vec3 from,Vec3 target,double width,double height){
         var start=cell(from);var goal=cell(target);
         var limits=new MobPathSearch.Limits(32,1,512,1,false,false);

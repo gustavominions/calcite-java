@@ -205,6 +205,14 @@ final class LiveSavedVibrations {
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
 
+    /** Only the existing ordinary held cauldron's source-less receipt:
+     * washing/lowerFillLevel, fluid place or pickup. */
+    void stockCauldronUsed(BlockPos from,int state,String event){
+        if(particle==null||!StockCauldronUse.handles(state)||world.state(from).orElse(-1)!=state)return;
+        if(event.equals("minecraft:block_change")||event.equals("minecraft:fluid_place")||event.equals("minecraft:fluid_pickup"))
+            postSourceLess(from,event);
+    }
+
     /** Native source-less new-state BLOCK_CHANGE of an ordinary committed soil-to-dirt turn. */
     void soilDirtChanged(BlockPos from,int before,int after){
         if(particle==null||!LiveSoilCover.validDirtConversion(before,after)||world.state(from).orElse(-1)!=after)return;

@@ -1,0 +1,95 @@
+/// Stock pending containers through the actual saved LIGHT and unlit RegionChunk owners.
+module native_retained_packed_stock_rows
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import storage.chunk.{ChunkData,ChunkRest,ChunkFormat}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import server.chunk_jobs.{ChunkContext,Loaded,prepare,pending_read,lit_as_saved}
+import world.chunk.{Chunk,BlockStates}
+import world.pos.{ChunkPos}
+import world.light.{LightStates}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn emit(out: mut List<u8>,rows: List<Tag>) {
+    var bytes=List<u8>()
+    Tag.List(rows.copy()).write_any(mut bytes)!
+    word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+}
+fn make_row(cx: i32,cz: i32,i: i32,name: String) -> Tag {
+    var m=JavaHashMap<String,Tag>()
+    let x=(cx<<4)+((i*11+3)&15)
+    let z=(cz<<4)+((i*7+5)&15)
+    let y=60+i/16
+    m.insert("x",Tag.Int(x));m.insert("y",Tag.Int(y));m.insert("z",Tag.Int(z))
+    m.insert("keepPacked",Tag.Byte(1))
+    if i%3==0 {
+        m.insert("id",Tag.Str(String("DUMMY")))
+    } else {
+        m.insert("id",Tag.Str(name.copy()))
+        m.insert("components",Tag.Compound(JavaHashMap<String,Tag>()))
+        if i%3==2 and (name=="minecraft:chest" or name=="minecraft:trapped_chest" or name=="minecraft:dispenser") {
+            m.insert("LootTable",Tag.Str(String(if name=="minecraft:dispenser" {"minecraft:chests/jungle_temple_dispenser"}else{"minecraft:chests/desert_pyramid"})))
+            m.insert("LootTableSeed",Tag.Long(i64(i)*-173+9))
+        }else{
+            var a=JavaHashMap<String,Tag>()
+            a.insert("Slot",Tag.Byte(2));a.insert("id",Tag.Str(String("minecraft:stone")));a.insert("count",Tag.Int(3+i%5))
+            var b=JavaHashMap<String,Tag>()
+            b.insert("Slot",Tag.Byte(5));b.insert("id",Tag.Str(String("minecraft:apple")));b.insert("count",Tag.Int(1))
+            m.insert("Items",Tag.List([Tag.Compound(a),Tag.Compound(b)]))
+        }
+    }
+    return Tag.Compound(m)
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let format=ChunkFormat.new(reg)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let ctx=ChunkContext {format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    let light=LightStates.new()
+    var out=List<u8>()
+    for (cx,cz,n) in [(-19,-11,1),(15,8,7),(11,-5,33)] {
+        let pos=ChunkPos {x:cx,z:cz}
+        var chunk=Chunk.new(table,-64,24,format.plains)
+        var rest=ChunkRest.empty(24)
+        for j in 0..n {
+            let i=n-1-j
+            let kind=String(["chest","trapped_chest","barrel","dispenser","dropper"][usize.wrap(i%5)])
+            let state=f.default_state(f.named_block(kind.copy())!)
+            _=chunk.set_block(table,((i*11+3)&15),60+i/16,((i*7+5)&15),state)
+            rest.block_entities.push(make_row(cx,cz,i,"minecraft:{kind}"))
+        }
+        emit(mut out,rest.block_entities)
+        var lit=ChunkData.generated(format,pos,chunk,rest.copy())
+        lit.status=format.unspawned_status()
+        lit.light_correct=true
+        var bytes=List<u8>()
+        lit.write_bytes(format,mut bytes)!
+        let stored=pending_read(encode(bytes,Compression.Stored))
+        let prepared=prepare(pos,ChunkRead.Stored(stored),ctx,light,mut logs)
+        let Loaded.Saved(saved)=lit_as_saved(prepared,false,false) else panic("saved light not promoted")
+        emit(mut out,saved.rest!.block_entities())
+        var data=ChunkData.generated(format,pos,chunk,rest)
+        data.status=format.init_light_status()
+        let region=RegionChunk.saved(f,data,-64,384)
+        emit(mut out,region.saved_block_entities(f,mut logs))
+    }
+    write(out);flush()
+}

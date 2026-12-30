@@ -1,0 +1,130 @@
+module test.stock_ground_animal_path_fixture
+
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb, CollisionBlocks}
+import world.entity_facts.{path_block_tag_blocks, path_block_tag_names, path_fluid_tag_fluids, path_fluid_tag_names}
+import world.movement.{MovementStates}
+import world.navigation.{NavFacts, Navigation, Walker}
+import world.living.{LivingFacts}
+import world.paths.{PathTypeCache}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The block facts, from the built-in block and fluid registries (5 and 2), with the tags
+// `getPathTypeFromState` reads and `#entity_floatable`, as vanilla's data has them.
+fn facts() -> Facts {
+    var blocks = Registry.new(full("block"), false)
+    for e in builtin_entries(5) {
+        blocks.add(full(e), none)
+    }
+    let names = path_block_tag_names()
+    let held = path_block_tag_blocks()
+    for i in 0..names.len() {
+        blocks.tags.push(Tag { name: full(names[i].copy()), values: held[i].copy() })
+    }
+    var fluids = Registry.new(full("fluid"), false)
+    for e in builtin_entries(2) {
+        fluids.add(full(e), none)
+    }
+    let fluid_names = path_fluid_tag_names()
+    let fluid_held = path_fluid_tag_fluids()
+    for i in 0..fluid_names.len() {
+        fluids.tags.push(Tag { name: full(fluid_names[i].copy()), values: fluid_held[i].copy() })
+    }
+    fluids.tags.push(Tag { name: full("entity_floatable"), values: [1] })
+    return match Facts.new(blocks, fluids, BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+fn default_of(f: Facts, name: str) -> u32 {
+    let b = f.block_named(String(name)) else panic("no block {name}")
+    return f.default_state(b)
+}
+
+
+struct Ground {
+    floor_state: u32
+    set: List<(i32, i32, i32, u32)>
+}
+impl CollisionBlocks for Ground {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        for (a,b,c,state) in self.set {
+            if x==a and y==b and z==c{return some(state)}
+        }
+        return some(if y==63{self.floor_state}else{0u32})
+    }
+}
+// Distinct native neutral scenes from the real evaluator, not synthetic
+// graph edges. All are directly reconstructible as held Anvil columns.
+fn scene(s:i32,ox:i32,oz:i32,stone:u32)->(List<(i32,i32,i32,u32)>,(f64,f64,f64),(i32,i32,i32)){
+    var cells=List<(i32,i32,i32,u32)>()
+    var start=(f64(ox)+8.5,64.0,f64(oz)+8.5)
+    var target=(ox+14,64,oz+8)
+    if s==1{cells.push((ox+11,64,oz+8,stone))}
+    if s==2{
+        for y in 64..=66{cells.push((ox+11,y,oz+8,stone))}
+    }
+    if s==3{
+        for z in 5..=11{for y in 64..=66{cells.push((ox+11,y,oz+z,stone))}}
+    }
+    if s==4{
+        for z in 7..=9{for x in 10..=12{cells.push((ox+x,64,oz+z,stone))}}
+    }
+    if s==5{
+        for z in 5..=11{for x in 10..=12{cells.push((ox+x,63,oz+z,0u32));cells.push((ox+x,60,oz+z,stone))}}
+    }
+    if s==6{
+        for z in 6..=10{for x in 10..=12{cells.push((ox+x,63,oz+z,0u32));cells.push((ox+x,59,oz+z,stone))}}
+    }
+    if s==7{
+        for x in 9..=13{cells.push((ox+x,65,oz+8,stone))}
+        for z in 7..=9{cells.push((ox+11,64,oz+z,stone))}
+    }
+    if s==8{
+        for x in 7..=9{for z in 7..=9{if x!=8 or z!=8{for y in 64..=67{cells.push((ox+x,y,oz+z,stone))}}}}
+    }
+    if s==9{
+        target=(ox+23,64,oz+23)
+    }
+    if s==10{
+        for y in 64..=67{cells.push((ox+8,y,oz+8,stone))}
+        start=(f64(ox)+8.02,64.0,f64(oz)+7.95)
+        target=(ox+8,64,oz+2)
+    }
+    if s==11{
+        for x in 8..=12{cells.push((ox+x,64,oz+8,stone))}
+        target=(ox+12,64,oz+8)
+    }
+    return (cells,start,target)
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let lf=LivingFacts.new(f)
+    let stone=default_of(f,"minecraft:stone");let grass=default_of(f,"minecraft:grass_block");let dirt=default_of(f,"minecraft:dirt")
+    for s in 0..=11{for base in [0,-16]{for kind in 0..5{
+        let (width,height)=[(0.9f32,1.4f32),(0.9f32,0.9f32),(0.9f32,1.3f32),(0.4f32,0.7f32),(0.6f32,1.95f32)][usize.wrap(kind)]
+        let (cells,(x,y,z),(tx,ty,tz))=scene(s,base,base,stone)
+        let ground=Ground{floor_state:if base==0{stone}else if s%2==0{grass}else{dirt},set:cells}
+        let h=f64(width)/2.0
+        let bounds=Aabb{min_x:x-h,min_y:y,min_z:z-h,max_x:x+h,max_y:y+f64(height),max_z:z+h}
+        let w=Walker{x:x,y:y,z:z,bounds:bounds,width:width,height:height,eyes:height*0.85f32,on_ground:true,in_liquid:false,floating:false,fall:0.0,step:0.6f32,speed:0.0f32,follow_range:16.0,movement_speed:0.25}
+        let nf=NavFacts{min_y:-64,top_y:319,time:0,floatable:2u32}
+        var nav=Navigation.new(16.0);nav.can_float=true
+        var random=LegacyRandom.new(1785);var cache=PathTypeCache.new()
+        let p=nav.create_path(lf,f,nf,m,ground,mut cache,mut random,w,tx,ty,tz,1) else panic("ground path")
+        print("{s} {base} {kind} {p.target.0},{p.target.1},{p.target.2} {p.reached} {p.dist_to_target.to_bits()} {random.raw_seed()} {p.nodes.len()}")
+        for n in p.nodes{print(" {n.x},{n.y},{n.z},{n.kind},{n.cost_malus.to_bits()},{n.closed},{n.walked.to_bits()},{n.cost().to_bits()}")}
+        println("")
+    }}}
+}
