@@ -30,7 +30,8 @@ public final class RescueOversizedStockEntityRecoveryTest {
     private static String key(ChunkPos at){return ENTITIES+"/c."+at.x()+"."+at.z()+".chunk";}
     public static void main(String[] args)throws Exception{
         if(args.length==3){
-            if(args[2].startsWith("mixed-"))mixedChild(Path.of(args[0]),Path.of(args[1]),args[2]);
+            if(args[2].startsWith("damaged-"))damagedChild(Path.of(args[0]),Path.of(args[1]),args[2]);
+            else if(args[2].startsWith("mixed-"))mixedChild(Path.of(args[0]),Path.of(args[1]),args[2]);
             else child(Path.of(args[0]),Path.of(args[1]),args[2]);
             return;
         }
@@ -38,11 +39,12 @@ public final class RescueOversizedStockEntityRecoveryTest {
         try{
             var source=fixture(root.resolve("source"));
             if(args.length==1&&args[0].equals("mixed")){mixed(source,root);return;}
+            if(args.length==1&&args[0].equals("damaged-neighbor")){damagedNeighbor(source,root);return;}
             direct(copy(source,root.resolve("direct")));
             matched(copy(source,root.resolve("matched")));
             for(String cut:List.of("marked","first-region","all-regions","moved","resurfaced"))resumed(copy(source,root.resolve(cut)),cut);
             for(String kind:CONTROLS)refused(copy(source,root.resolve(kind)),kind);
-            mixed(source,root);
+            mixed(source,root);damagedNeighbor(source,root);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("RescueOversizedStockEntityRecoveryTest: actual ItemEntityAnvil journal/physical ordinary stock items, 2 newest oversized + 1 readable, exact entity independent fallback, 5 killed JVMs, "+CONTROLS.size()+" integrity controls");
     }
@@ -295,6 +297,203 @@ public final class RescueOversizedStockEntityRecoveryTest {
         }
         System.out.println("mixed CAL-3208: 3 actual entity slots + 7 physical terrain slots; 9 replaced, retained newer raw/header, 3 halted JVM cuts and 3 stale-header controls");
     }
+    private static final ChunkPos DAMAGED_KEPT=new ChunkPos(70,0),DAMAGED_OTHER=new ChunkPos(71,0);
+    private static final String DAMAGED_FILE="r.2.0.mca",DAMAGED_KEY=terrainKey(DAMAGED_KEPT);
+    private record Damaged(Mixed mixed,byte[] journal,byte[] originalRegion,byte[] current,String witness){}
+    private static Path damagedPath(Path world){return world.resolve(TERRAIN).resolve(DAMAGED_FILE);}
+    private static Damaged damaged(Mixed f)throws Exception{
+        var world=f.owner.world;var folder=world.resolve(TERRAIN);byte[] current;
+        try(var mca=AnvilRegionFile.open(folder,2,0,true)){
+            mca.write(DAMAGED_KEPT,terrain(DAMAGED_KEPT,50L,5),AnvilCompression.DEFLATE,150);
+            current=mca.readJournalRecord(DAMAGED_KEPT).orElseThrow();
+        }
+        // Same physical out-of-range neighbor location as native cal_3208.
+        word(damagedPath(world),(DAMAGED_OTHER.x()&31)*4L,0x00ff0001);
+        byte[] original=Files.readAllBytes(damagedPath(world));
+        var parsed=RescueJournalFrames.read(f.journal);long seq=parsed.batches().getLast().sequence();
+        var older=raw(terrain(DAMAGED_KEPT,20L,1));var huge=large(terrain(DAMAGED_KEPT,60L,2));
+        try(var channel=FileChannel.open(f.owner.log,StandardOpenOption.WRITE,StandardOpenOption.APPEND)){
+            for(var frame:List.of(RescueJournalWriter.frame(seq+1,51,List.of(new RescueJournalFrames.Record(1,51,DAMAGED_KEY,older))),
+                    RescueJournalWriter.frame(seq+2,60,List.of(new RescueJournalFrames.Record(1,60,DAMAGED_KEY,huge))))){
+                var bytes=ByteBuffer.wrap(frame);while(bytes.hasRemaining())check(channel.write(bytes)>0,"damaged fixture append");
+            }
+            channel.force(true);
+        }
+        // Independent expected complete raw MCA and signed header digest,
+        // not the production observation helper.
+        var digest=java.security.MessageDigest.getInstance("SHA-256");
+        byte[] whole=digest.digest(original);digest.reset();
+        digest.update("calcite-oversized-damaged-inline-v1".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        digest.update(whole);digest.update(ByteBuffer.allocate(12).putInt(70).putInt(0).putInt(150).array());digest.update(current);
+        return new Damaged(f,Files.readAllBytes(f.owner.log),original,current,"damaged:"+HexFormat.of().formatHex(digest.digest()));
+    }
+    private static Damaged damagedCopy(Damaged f,Path root)throws IOException{
+        var m=f.mixed;
+        var copy=new Mixed(copy(m.owner,root),m.journal,m.originalRegion,m.result,m.originalDigests,m.notices,m.neighbor);
+        return new Damaged(copy,f.journal,f.originalRegion,f.current,f.witness);
+    }
+    private static void word(Path path,long offset,int value)throws IOException{
+        try(var c=FileChannel.open(path,StandardOpenOption.WRITE)){
+            var buf=ByteBuffer.allocate(4).putInt(value);buf.flip();
+            while(buf.hasRemaining()){int n=c.write(buf,offset);check(n>0,"damaged fixture word stalled");offset+=n;}
+            c.force(true);
+        }
+    }
+    private static StockRescueReplay.Preview damagedPreview(Damaged f)throws IOException{
+        var p=OfflineWorldRecovery.preview(f.mixed.owner.world,f.mixed.owner.logs,"world");
+        var expected=new LinkedHashMap<String,String>();var m=f.mixed;
+        for(var row:m.owner.slots.entrySet())expected.put(key(row.getKey()),SavedWorldWritePlan.digest(row.getValue().before));
+        for(var row:m.originalDigests.entrySet())expected.put(terrainKey(row.getKey()),row.getValue());
+        expected.put(DAMAGED_KEY,f.witness);
+        var notices=new ArrayList<>(m.notices);notices.add(new StockRescueReplay.LargeTerrain(DAMAGED_KEY,false));notices.sort(Comparator.comparing(StockRescueReplay.LargeTerrain::key));
+        check(p.files()==0&&p.records()==9&&p.oversized().equals(notices)&&p.oversizedEntityOriginals().equals(expected),"exact damaged independent native selection "+p);
+        return p;
+    }
+    private static void verifyDamaged(Damaged f,Path world)throws IOException{
+        mixedVerify(f.mixed,world);var path=damagedPath(world);
+        check(Arrays.equals(f.originalRegion,Files.readAllBytes(path)),"damaged observed whole MCA changed");
+        try(var region=AnvilRegionFile.openReadOnly(path.getParent(),2,0)){
+            check(region.diagnostics().size()==1&&Arrays.equals(f.current,region.readInlineRecord(DAMAGED_KEPT).orElseThrow())&&
+                    region.timestamp(DAMAGED_KEPT)==150&&!region.hasChunk(DAMAGED_OTHER),"damaged independent slot changed");
+        }
+    }
+    private static void verifyDamagedArchive(Damaged f)throws IOException{
+        var logs=f.mixed.owner.logs;Path archive;
+        try(var paths=Files.list(logs)){archive=paths.filter(x->x.getFileName().toString().startsWith("applied-")).findFirst().orElseThrow();}
+        check(Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(LOG)))&&
+                Arrays.equals(f.originalRegion,Files.readAllBytes(archive.resolve("replaced").resolve(TERRAIN).resolve(DAMAGED_FILE))),
+                "damaged observed exact source journal or MCA before-image missing");
+        check(Files.readString(archive.resolve("oversized-entities.bin")).contains("mixed-terrain="+f.witness+" "+DAMAGED_KEY+"\n"),
+                "damaged typed original witness not retained");
+    }
+    private static void coldDamaged(Damaged f,boolean measure)throws Exception{
+        var w=f.mixed.owner.world;var logs=f.mixed.owner.logs;var path=damagedPath(w);
+        var before=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        var capture=new ByteArrayOutputStream();var stderr=System.err;Path recording=logs.resolveSibling("damaged-recovery.jfr");
+        try(var out=new PrintStream(capture,true)){
+            System.setErr(out);
+            if(measure){
+                try(var jfr=new jdk.jfr.Recording()){
+                    jfr.enable("jdk.FileWrite").withThreshold(java.time.Duration.ZERO).withoutStackTrace();
+                    jfr.enable("jdk.FileForce").withThreshold(java.time.Duration.ZERO).withoutStackTrace();
+                    jfr.start();try(var owner=SavedWorldStart.openWithRescueJournal(w,logs,"world",16L<<20)){}jfr.stop();jfr.dump(recording);
+                }
+            }else try(var owner=SavedWorldStart.openWithRescueJournal(w,logs,"world",16L<<20)){}
+        }finally{System.setErr(stderr);}
+        check(capture.toString().contains(new StockRescueReplay.LargeTerrain(DAMAGED_KEY,false).notice()),"native damaged retained notice missing");
+        var after=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        check(Objects.equals(before.fileKey(),after.fileKey())&&before.lastModifiedTime().equals(after.lastModifiedTime()),"damaged MCA inode/mtime changed");
+        if(measure){
+            for(var event:jdk.jfr.consumer.RecordingFile.readAllEvents(recording)){
+                String type=event.getEventType().getName();
+                if(!type.equals("jdk.FileWrite")&&!type.equals("jdk.FileForce"))continue;
+                String name=event.getString("path");
+                check(name==null||!Path.of(name).toAbsolutePath().normalize().equals(path),"damaged observed MCA was written or forced");
+            }
+        }
+        verifyDamaged(f,w);verifyDamagedArchive(f);
+    }
+    private static void damagedNeighbor(Fixture source,Path root)throws Exception{
+        var template=damaged(mix(copy(source,root.resolve("damaged-template"))));
+        for(String cut:List.of("direct","damaged-observed","damaged-complete")){
+            var f=damagedCopy(template,root.resolve("neighbor-"+cut));var w=f.mixed.owner.world;var logs=f.mixed.owner.logs;
+            damagedPreview(f);
+            if(cut.equals("direct")){
+                Path copy=w.resolveSibling("private");
+                var report=OfflineWorldRecovery.recover(w,logs,copy,"world",150);
+                check(report.files()==0&&report.records()==9,"damaged private healthy recovery count");
+                verifyDamaged(f,copy);
+                check(Arrays.equals(f.originalRegion,Files.readAllBytes(damagedPath(w))),"damaged private source changed");
+            }else{
+                var jvm=Path.of(System.getProperty("java.home"),"bin","java").toString();
+                var child=new ProcessBuilder(jvm,"-Xmx400m","-XX:ActiveProcessorCount=2","-ea","-cp",System.getProperty("java.class.path"),
+                        RescueOversizedStockEntityRecoveryTest.class.getName(),w.toString(),logs.toString(),cut).inheritIO().start();
+                check(child.waitFor(60,java.util.concurrent.TimeUnit.SECONDS)&&child.exitValue()==91,"damaged observed physical cut absent");
+                check(Arrays.equals(f.originalRegion,Files.readAllBytes(damagedPath(w))),"damaged crash cut wrote MCA");
+            }
+            coldDamaged(f,cut.equals("direct"));
+        }
+        for(String fault:List.of("target","overlap","partial","truncated","older","external","ordinary-readable")){
+            var f=damagedCopy(template,root.resolve("neighbor-refuse-"+fault));var w=f.mixed.owner.world;var logs=f.mixed.owner.logs;var path=damagedPath(w);
+            int targetLocation=ByteBuffer.wrap(f.originalRegion).getInt((DAMAGED_KEPT.x()&31)*4);
+            switch(fault){
+                case "target" -> word(path,(DAMAGED_KEPT.x()&31)*4L,0x00ff0001);
+                case "overlap" -> word(path,(DAMAGED_OTHER.x()&31)*4L,targetLocation);
+                case "partial" -> word(path,(DAMAGED_OTHER.x()&31)*4L,(((int)((Files.size(path)+4095)/4096)-1)<<8)|2);
+                case "truncated" -> {try(var channel=FileChannel.open(path,StandardOpenOption.WRITE)){channel.truncate(4096);channel.force(true);}}
+                case "older" -> {
+                    // Restore a healthy temporary header, publish a true
+                    // older inline row, then reinstate native bad neighbor.
+                    word(path,(DAMAGED_OTHER.x()&31)*4L,0);
+                    try(var mca=AnvilRegionFile.open(path.getParent(),2,0,true)){
+                        mca.write(DAMAGED_KEPT,terrain(DAMAGED_KEPT,10L,5),AnvilCompression.DEFLATE,150);
+                    }
+                    word(path,(DAMAGED_OTHER.x()&31)*4L,0x00ff0001);
+                }
+                case "external" -> Files.write(path.resolveSibling(DAMAGED_KEPT.externalFilename()),new byte[]{1});
+                case "ordinary-readable" -> {
+                    var journal=RescueJournalFrames.read(f.journal);long seq=journal.batches().getLast().sequence()+1;
+                    var row=new RescueJournalFrames.Record(1,61,DAMAGED_KEY,raw(terrain(DAMAGED_KEPT,61L,9)));
+                    Files.write(f.mixed.owner.log,RescueJournalWriter.frame(seq,61,List.of(row)),StandardOpenOption.APPEND);
+                }
+            }
+            byte[] before=Files.readAllBytes(path),journal=Files.readAllBytes(f.mixed.owner.log);
+            try{OfflineWorldRecovery.preview(w,logs,"world");throw new AssertionError("damaged observed accepted "+fault);}catch(IOException expected){}
+            try{try(var owner=SavedWorldStart.openWithRescueJournal(w,logs,"world",16L<<20)){};throw new AssertionError("damaged cold accepted "+fault);}catch(IOException expected){}
+            check(Arrays.equals(before,Files.readAllBytes(path))&&Arrays.equals(journal,Files.readAllBytes(f.mixed.owner.log)),"damaged refusal rewrote source "+fault);
+            for(var row:f.mixed.owner.slots.entrySet())check(Arrays.equals(row.getValue().before,slot(f.mixed.owner.folder,row.getKey())),"damaged refusal published unrelated entity");
+        }
+        for(String fault:List.of("callback","repaired","kept")){
+            var f=damagedCopy(template,root.resolve("neighbor-rollback-"+fault));var w=f.mixed.owner.world;var logs=f.mixed.owner.logs;
+            var path=damagedPath(w);var p=damagedPreview(f);Path active;
+            try(var c=FileChannel.open(w.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+                active=NativeRecoveryAttempt.mark(w,logs,"world",held,Map.of(LOG,f.journal));
+                if(fault.equals("repaired")){
+                    word(path,(DAMAGED_OTHER.x()&31)*4L,0);
+                    try(var mca=AnvilRegionFile.open(path.getParent(),2,0,true)){
+                        mca.write(DAMAGED_KEPT,terrain(DAMAGED_KEPT,20L,1),AnvilCompression.DEFLATE,150);
+                    }
+                }else if(fault.equals("callback")){
+                    try{
+                        StockRescueReplay.applyOwnedOversizedEntityReport(w,held,"world",Map.of(LOG,f.journal),150,target->{
+                            keep(w,active,target);
+                            // Alter independent neighbor time after its exact
+                            // archive: selected raw and own time are unchanged.
+                            if(target.equals(path))word(path,4096L+(DAMAGED_OTHER.x()&31)*4L,161);
+                        },p.oversizedEntityOriginals());
+                        throw new AssertionError("changed entire damaged MCA callback accepted");
+                    }catch(IOException expected){}
+                    for(var row:f.mixed.owner.slots.entrySet())check(Arrays.equals(row.getValue().before,slot(f.mixed.owner.folder,row.getKey())),"damaged drift published entity");
+                    check(Arrays.equals(f.mixed.originalRegion,Files.readAllBytes(w.resolve(TERRAIN).resolve("r.0.0.mca"))),"damaged drift published healthy terrain");
+                }else{
+                    var applied=StockRescueReplay.applyOwnedOversizedEntityReport(w,held,"world",Map.of(LOG,f.journal),150,
+                            target->keep(w,active,target),p.oversizedEntityOriginals());
+                    check(applied.applied().records()==9,"damaged original application");
+                    word(active.resolve("replaced").resolve(TERRAIN).resolve(DAMAGED_FILE),4096L+(DAMAGED_OTHER.x()&31)*4L,161);
+                }
+            }
+            try{try(var owner=SavedWorldStart.openWithRescueJournal(w,logs,"world",16L<<20)){};throw new AssertionError("damaged typed current/kept accepted "+fault);}catch(IOException expected){}
+            check(Files.exists(active)&&Arrays.equals(f.journal,Files.readAllBytes(f.mixed.owner.log)),"damaged stale cut retired source");
+            // Restore only our explicit isolated fixture mutation. The
+            // actual held recovery reuses the original durable journal.
+            if(fault.equals("kept"))Files.write(active.resolve("replaced").resolve(TERRAIN).resolve(DAMAGED_FILE),f.originalRegion);
+            else Files.write(path,f.originalRegion);
+            coldDamaged(f,false);
+        }
+        System.out.println("native CAL-3208 mixed damaged-neighbor: one newer independent inline MCA retained byte/inode/time exact, 9 healthy replacements, private/cold, 2 killed JVM cuts, 7 refusals and 3 repaired fixture retry cuts; no observed MCA write or force");
+    }
+    private static void damagedChild(Path world,Path logs,String cut)throws Exception{
+        var p=OfflineWorldRecovery.preview(world,logs,"world");byte[] journal=Files.readAllBytes(logs.resolve(LOG));
+        try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+            var active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,journal));
+            var report=StockRescueReplay.applyOwnedOversizedEntityReport(world,held,"world",Map.of(LOG,journal),150,target->{
+                keep(world,active,target);
+                if(cut.equals("damaged-observed")&&target.equals(damagedPath(world)))Runtime.getRuntime().halt(91);
+            },p.oversizedEntityOriginals());
+            check(report.applied().records()==9,"damaged child replacement count");Runtime.getRuntime().halt(91);
+        }
+    }
+
     private static void changeMixedTime(Path region,int time)throws IOException{
         try(var c=FileChannel.open(region,StandardOpenOption.WRITE)){
             var data=ByteBuffer.allocate(4).putInt(time);data.flip();

@@ -234,7 +234,8 @@ final class NativeRecoveryAttempt {
             end=data.indexOf('\n',consumed);
             if(end<0)throw new IOException("invalid native timed written-past "+family+" witness");
             String[] fields=data.substring(consumed+rowPrefix.length(),end).split(" ",-1);
-            if(fields.length!=2||!fields[0].matches("[0-9a-f]{64}")||!keys.contains(fields[1])||
+            String digestPattern=family.equals("mixed-terrain-slots")?"(?:damaged:)?[0-9a-f]{64}":"[0-9a-f]{64}";
+            if(fields.length!=2||!fields[0].matches(digestPattern)||!keys.contains(fields[1])||
                     rows.putIfAbsent(fields[1],fields[0])!=null)
                 throw new IOException("invalid native timed written-past "+family+" witness");
             consumed=end+1;
@@ -425,9 +426,10 @@ final class NativeRecoveryAttempt {
             if(initialSelection!=null&&initialSelection.backupPlayers())
                 TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,initialSelection,false);
         };
+        var originalEntityImages=entityOriginals;
         var recovered=entityOriginals!=null?
                 StockRescueReplay.applyOwnedOversizedEntityReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
-                        target->keep(world,replaced,target),entityOriginals):selection==null?
+                        target->{keep(world,replaced,target);verifyDamagedArchiveTarget(world,replaced,plan,originalEntityImages,target);},entityOriginals):selection==null?
                 StockRescueReplay.applyOwnedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
                         target->keep(world,replaced,target)):
                 StockRescueReplay.applyOwnedTimedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
@@ -457,6 +459,26 @@ final class NativeRecoveryAttempt {
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
     }
 
+    /** An observed damaged MCA is archived before healthy writes. Verify
+     * that exact kept whole image immediately after its actual copy, not
+     * only at journal retirement. Other paths use the former keeper. */
+    private static void verifyDamagedArchiveTarget(Path world,Path replaced,RescueJournalPlan.Plan plan,
+            Map<String,String> originals,Path target)throws IOException{
+        if(originals.values().stream().noneMatch(DamagedOversizedTerrainObservation::marked))return;
+        for(var batch:plan.regions()){
+            if(batch.entities())continue;
+            var edits=batch.edits().stream().filter(edit->world.resolve(batch.folder())
+                    .resolve(edit.position().regionFilename()).equals(target)).toList();
+            if(edits.isEmpty()||edits.stream().noneMatch(edit->DamagedOversizedTerrainObservation.marked(
+                    originals.get(RescueJournalPlan.terrainKey(batch.folder(),edit.position())))))continue;
+            String relative=world.relativize(target).toString().replace('\\','/');
+            var kept=timedImage(replaced,relative,false);
+            var observed=DamagedOversizedTerrainObservation.capture(kept,batch.folder(),edits);
+            for(var row:observed.rows().entrySet())if(!row.getValue().equals(originals.get(row.getKey())))
+                throw new IOException("native damaged observed terrain kept whole MCA differs after copy: "+row.getKey());
+        }
+    }
+
     private static void verifyOversizedEntityBeforeImages(Path world,Path replaced,RescueJournalPlan.Plan plan,
                                                           Map<String,String> originals,boolean completed)throws IOException{
         var grouped=new LinkedHashMap<TimedRegion,java.util.List<RescueJournalPlan.RegionEdit>>();
@@ -472,8 +494,19 @@ final class NativeRecoveryAttempt {
             if(completed&&kept==null)throw new IOException("native oversized entity original MCA absent");
             try(var region=AnvilRegionFile.openReadOnly(current.getParent(),key.x(),key.z());
                 var prior=kept==null?null:AnvilRegionFile.openReadOnly(kept.getParent(),key.x(),key.z())){
-                if(!region.diagnostics().isEmpty()||prior!=null&&!prior.diagnostics().isEmpty())
-                    throw new IOException("native oversized entity before-image header differs");
+                if(!region.diagnostics().isEmpty()||prior!=null&&!prior.diagnostics().isEmpty()){
+                    // Existing mixed terrain witness family carries the
+                    // domain-separated digest of the whole observed damaged
+                    // MCA. Missing archive may be copied only from that exact
+                    // unchanged current image, never from a written region.
+                    var now=DamagedOversizedTerrainObservation.capture(current,key.folder(),entry.getValue());
+                    var old=kept==null?null:DamagedOversizedTerrainObservation.capture(kept,key.folder(),entry.getValue());
+                    for(var row:now.rows().entrySet())
+                        if(!row.getValue().equals(originals.get(row.getKey()))||
+                                old!=null&&!row.getValue().equals(old.rows().get(row.getKey())))
+                            throw new IOException("native damaged observed terrain current/kept whole MCA differs: "+row.getKey());
+                    continue;
+                }
                 for(var edit:entry.getValue()){
                     var at=edit.position();String slot=RescueJournalPlan.terrainKey(key.folder(),at),original=originals.get(slot);
                     if(RescueJournalPlan.mixedOversizedTerrainKey(slot)){
@@ -486,7 +519,8 @@ final class NativeRecoveryAttempt {
                         byte[] initial=prior==null?now:prior.readJournalRecord(at).orElse(null);
                         int initialTime=prior==null?region.timestamp(at):prior.timestamp(at);
                         boolean retained=edit.newestOversized()&&StockRescueReplay.newerSavedTerrain(at,initial,edit.payload());
-                        if(original==null||!original.equals(RescueJournalPlan.mixedOversizedTerrainDigest(initialTime,initial))
+                        if(original==null||DamagedOversizedTerrainObservation.marked(original)||
+                                !original.equals(RescueJournalPlan.mixedOversizedTerrainDigest(initialTime,initial))
                                 ||retained&&!original.equals(currentDigest)
                                 ||!retained&&!original.equals(currentDigest)&&(prior==null||!Arrays.equals(now,edit.payload()))
                                 ||completed&&!retained&&!Arrays.equals(now,edit.payload()))
