@@ -1205,6 +1205,7 @@ public final class PreparedCohortService {
                                         }
                                     }
                                 });
+                                if(publications!=null)owner.withConsumablePublications(publications);
                                 owner.withCohortSound((source,body)->{
                                     for(var slotView:gates.snapshot()){
                                         var viewer=slotView.owner;

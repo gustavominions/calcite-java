@@ -247,6 +247,21 @@ public final class LiveBlockPublications {
         if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
         positionalSound(dimension,pos,new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,volume,pitch,seed,-1);
     }
+    /** Native player consumable positional sounds in the existing level
+     * publication owner. Self exclusion and fixed holder range are preserved. */
+    void stockConsumeSound(String dimension,Vec3 position,LiveStockItemUseWorld.SoundRequest request){
+        checkOwner();
+        var sound=request.sound();
+        PlaySoundPackets.Holder holder=sound.direct()?
+                new PlaySoundPackets.Direct(sound.name(),java.util.Optional.ofNullable(sound.range())):
+                new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockSoundId(sound.name()));
+        Vec3 at=request.blockCenter()?new Vec3(Math.floor(position.x())+.5,Math.floor(position.y())+.5,Math.floor(position.z())+.5):position;
+        double radius=sound.direct()&&sound.range()!=null?sound.range():16*Math.max(1,request.volume());
+        var packet=new PlaySoundPackets.At(holder,PlaySoundPackets.Source.PLAYERS,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),request.volume(),request.pitch(),soundSeeds(dimension).getAsLong());
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,packet.encode(),at,radius,request.except()));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed,int except){
         positionalSound(dimension,pos,holder,PlaySoundPackets.Source.BLOCKS,volume,pitch,seed,except);
     }

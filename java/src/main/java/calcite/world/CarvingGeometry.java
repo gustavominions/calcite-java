@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.BitSet;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import static calcite.world.CarverProviders.f;
@@ -99,6 +100,8 @@ public final class CarvingGeometry {
             }
 
             float xRota=0f,yRota=0f;
+            p.beginPath(distance,thickness,0.0,widths);
+            try {
             for(int step=0;step<distance;step++) {
                 p.consume();
                 double radius=1.5+(double)(sin((float)step*HALF_TURN/(float)distance)*thickness);
@@ -120,6 +123,7 @@ public final class CarvingGeometry {
                     p.ellipsoid(x,y,z,radius,verticalRadius,0.0,widths);
                 }
             }
+            }finally{p.endPath();}
         }
     }
 
@@ -150,37 +154,208 @@ public final class CarvingGeometry {
 
     static Mask generate(long seed,int cx,int cz,NoiseTerrain.Level level,CarverProviders.Bounds gen,
                          boolean upgrading,Nearby nearby) {
+        return generate(seed,cx,cz,level,gen,upgrading,nearby,null);
+    }
+
+    private static Mask generate(long seed,int cx,int cz,NoiseTerrain.Level level,CarverProviders.Bounds gen,
+                                 boolean upgrading,Nearby nearby,RecordedPaths recorded){
         var mask=new Mask(level.minY(),level.height());
         int low=Math.max(gen.minY(),level.minY())+1;
         int high=Math.min(gen.minY()+gen.height()-1,level.topExclusive()-1)-(upgrading?0:PROTECTED_ON_TOP);
-        if(high<low) return mask;
-        var path=new Path(cx,cz,low,high,gen,mask);
+        if(high<low)return mask;
+        var path=new Path(cx,cz,low,high,gen,mask,null);
         var r=WorldgenRandom.legacy(0L);
-        for(int dx=-RANGE;dx<=RANGE;dx++) for(int dz=-RANGE;dz<=RANGE;dz++) {
-            int sx=cx+dx,sz=cz+dz,index=0;
-            for(var carver:nearby.at(sx,sz)) {
-                r.setLargeFeatureSeed(seed+index++,sx,sz);
-                if(r.nextFloat()<=carver.probability()) carver.run(r,path,sx,sz);
+        for(int dx=-RANGE;dx<=RANGE;dx++)for(int dz=-RANGE;dz<=RANGE;dz++){
+            int sx=cx+dx,sz=cz+dz;
+            var slot=recorded==null?null:recorded.at(sx,sz,cx,cz);
+            if(slot==null)start(seed,sx,sz,nearby.at(sx,sz),r,path);
+            else{
+                // Conservatively charge all recorded steps. If that would
+                // reach the old work limit, retry the entire private mask
+                // with the scalar caller's original exact budget accounting.
+                if(slot.work>path.budget)throw new RecordingLimit();
+                path.budget-=slot.work;slot.replay(path,cx,cz);
             }
         }
         return mask;
+    }
+
+    private static void start(long seed,int sx,int sz,List<Carver> carvers,WorldgenRandom r,Path path){
+        int index=0;for(var carver:carvers){
+            r.setLargeFeatureSeed(seed+index++,sx,sz);
+            if(r.nextFloat()<=carver.probability())carver.run(r,path,sx,sz);
+        }
+    }
+
+    /** Native Corners recording window, bound to one immutable stock seed,
+     * vertical anchors and biome-selection owner. No target mask is shared.
+     * The explicit CPU reference opts in; ordinary short-lived and
+     * explicitly written carver requests remain scalar. */
+    static final class RecordedPaths{
+        private static final int SIDE=32,ELL_BUDGET=32768,BYTE_BUDGET=4<<20;
+        private final long seed;
+        private final CarverProviders.Bounds gen;
+        private final Nearby nearby;
+        private final long[] keys=new long[SIDE*SIDE];
+        private final RecordedSlot[] slots=new RecordedSlot[keys.length];
+        private int retainedElls,retainedBytes;
+        RecordedPaths(long seed,CarverProviders.Bounds gen,Nearby nearby){this.seed=seed;this.gen=gen;this.nearby=nearby;}
+        Mask generate(int cx,int cz,NoiseTerrain.Level level,boolean upgrading){
+            if(Math.abs((long)cx)>1875000||Math.abs((long)cz)>1875000)
+                return CarvingGeometry.generate(seed,cx,cz,level,gen,upgrading,nearby);
+            try{return CarvingGeometry.generate(seed,cx,cz,level,gen,upgrading,nearby,this);}
+            catch(RecordingLimit limit){return CarvingGeometry.generate(seed,cx,cz,level,gen,upgrading,nearby);}
+        }
+        private void drop(int index){
+            var slot=slots[index];if(slot==null)return;
+            retainedElls-=slot.steps.length;retainedBytes-=slot.bytes;slots[index]=null;
+        }
+        private void trim(int cx,int cz){
+            for(int i=0;i<slots.length;i++)if(slots[i]!=null){
+                long key=keys[i];
+                if(Math.abs((long)(int)key-cx)>RANGE||Math.abs((long)(int)(key>>>32)-cz)>RANGE)drop(i);
+            }
+        }
+        private RecordedSlot at(int x,int z,int cx,int cz){
+            long key=(x&0xffffffffL)|((long)z<<32);
+            int i=(x&(SIDE-1))|((z&(SIDE-1))*SIDE);
+            if(slots[i]!=null&&keys[i]==key)return slots[i];
+            drop(i);
+            var recorder=new Recorder();
+            var path=new Path(0,0,0,0,gen,null,recorder);
+            try{start(seed,x,z,nearby.at(x,z),WorldgenRandom.legacy(0L),path);}
+            catch(RecordingLimit limit){return null;}
+            var slot=recorder.finish(MAX_STEPS-path.budget);
+            if(retainedElls+slot.steps.length>ELL_BUDGET||retainedBytes+slot.bytes>BYTE_BUDGET)trim(cx,cz);
+            if(retainedElls+slot.steps.length<=ELL_BUDGET&&retainedBytes+slot.bytes<=BYTE_BUDGET){
+                keys[i]=key;slots[i]=slot;retainedElls+=slot.steps.length;retainedBytes+=slot.bytes;
+            }
+            return slot;
+        }
+        int retainedEllipsoids(){return retainedElls;}
+        int retainedBytes(){return retainedBytes;}
+    }
+
+    private static final class RecordingLimit extends RuntimeException{
+        RecordingLimit(){super(null,null,false,false);}
+    }
+    // Per tunnel: conservative chunk bounds, distance, thickness bits, first
+    // ellipsoid, count, two branch indices, and parent. The five doubles per
+    // ellipsoid and its step are the native flat replay layout.
+    private static final int STRIDE=11,MIN_X=0,MAX_X=1,MIN_Z=2,MAX_Z=3,DIST=4,THICK=5,
+            FIRST=6,COUNT=7,LEFT=8,RIGHT=9,PARENT=10,MAX_RECORD=16384;
+    private static final class Recorder{
+        double[] ellipsoids=new double[80],floors=new double[4];
+        int[] steps=new int[16],tunnels=new int[4*STRIDE];
+        float[][] widths=new float[4][];
+        int nEll,nTun,current=-1,step=-1;
+        void begin(int distance,float thick,double floor,float[] width){
+            if(nTun>=MAX_RECORD)throw new RecordingLimit();
+            if(nTun==floors.length){int n=floors.length*2;floors=Arrays.copyOf(floors,n);widths=Arrays.copyOf(widths,n);tunnels=Arrays.copyOf(tunnels,n*STRIDE);}
+            int parent=current,index=nTun++,t=index*STRIDE;
+            tunnels[t+MIN_X]=tunnels[t+MIN_Z]=Integer.MAX_VALUE;
+            tunnels[t+MAX_X]=tunnels[t+MAX_Z]=Integer.MIN_VALUE;
+            tunnels[t+DIST]=distance;tunnels[t+THICK]=Float.floatToRawIntBits(thick);tunnels[t+FIRST]=nEll;
+            tunnels[t+LEFT]=tunnels[t+RIGHT]=-1;tunnels[t+PARENT]=parent;
+            floors[index]=floor;widths[index]=width;
+            if(parent>=0){
+                int at=parent*STRIDE;int child=tunnels[at+LEFT]==-1?LEFT:RIGHT;
+                if(tunnels[at+child]!=-1)throw new RecordingLimit();
+                tunnels[at+child]=index;
+            }
+            current=index;step=-1;
+        }
+        void end(){
+            int t=current*STRIDE,parent=tunnels[t+PARENT];current=parent;
+            if(parent>=0)include(parent*STRIDE,tunnels[t+MIN_X],tunnels[t+MAX_X],tunnels[t+MIN_Z],tunnels[t+MAX_Z]);
+        }
+        private void include(int t,int loX,int hiX,int loZ,int hiZ){
+            tunnels[t+MIN_X]=Math.min(tunnels[t+MIN_X],loX);tunnels[t+MAX_X]=Math.max(tunnels[t+MAX_X],hiX);
+            tunnels[t+MIN_Z]=Math.min(tunnels[t+MIN_Z],loZ);tunnels[t+MAX_Z]=Math.max(tunnels[t+MAX_Z],hiZ);
+        }
+        void append(double x,double y,double z,double h,double v,double floor,float[] width){
+            boolean room=current<0;if(room)begin(0,0,floor,width);
+            if(nEll>=MAX_RECORD)throw new RecordingLimit();
+            if(nEll==steps.length){int n=steps.length*2;steps=Arrays.copyOf(steps,n);ellipsoids=Arrays.copyOf(ellipsoids,5*n);}
+            int i=5*nEll,t=current*STRIDE;
+            ellipsoids[i]=x;ellipsoids[i+1]=y;ellipsoids[i+2]=z;ellipsoids[i+3]=h;ellipsoids[i+4]=v;steps[nEll++]=step;
+            tunnels[t+COUNT]++;
+            double a=Math.abs(h);
+            include(t,((int)Math.floor(x-a)-1)>>4,(int)Math.floor(x+a)>>4,
+                    ((int)Math.floor(z-a)-1)>>4,(int)Math.floor(z+a)>>4);
+            if(room)end();
+        }
+        RecordedSlot finish(int work){
+            if(current!=-1)throw new IllegalStateException("unclosed stock carver path");
+            return new RecordedSlot(Arrays.copyOf(ellipsoids,nEll*5),Arrays.copyOf(steps,nEll),
+                    Arrays.copyOf(tunnels,nTun*STRIDE),Arrays.copyOf(floors,nTun),Arrays.copyOf(widths,nTun),work);
+        }
+    }
+
+    private static final class RecordedSlot{
+        final double[] ellipsoids,floors;
+        final int[] steps,tunnels;
+        final float[][] widths;
+        final int work,bytes,loX,hiX,loZ,hiZ;
+        RecordedSlot(double[] ellipsoids,int[] steps,int[] tunnels,double[] floors,float[][] widths,int work){
+            this.ellipsoids=ellipsoids;this.steps=steps;this.tunnels=tunnels;this.floors=floors;this.widths=widths;this.work=work;
+            int bytes=128+ellipsoids.length*8+steps.length*4+tunnels.length*4+floors.length*16;
+            for(float[] w:widths)if(w!=null)bytes+=16+w.length*4;
+            this.bytes=bytes;
+            int a=Integer.MAX_VALUE,b=Integer.MIN_VALUE,c=a,d=b;
+            for(int t=0;t<tunnels.length;t+=STRIDE)if(tunnels[t+PARENT]<0){
+                a=Math.min(a,tunnels[t+MIN_X]);b=Math.max(b,tunnels[t+MAX_X]);
+                c=Math.min(c,tunnels[t+MIN_Z]);d=Math.max(d,tunnels[t+MAX_Z]);
+            }
+            loX=a;hiX=b;loZ=c;hiZ=d;
+        }
+        void replay(Path path,int cx,int cz){
+            if(cx<loX||cx>hiX||cz<loZ||cz>hiZ)return;
+            for(int t=0;t<tunnels.length;t+=STRIDE)if(tunnels[t+PARENT]<0)replay(path,cx,cz,t/STRIDE);
+        }
+        private void replay(Path path,int cx,int cz,int index){
+            int t=index*STRIDE;
+            if(cx<tunnels[t+MIN_X]||cx>tunnels[t+MAX_X]||cz<tunnels[t+MIN_Z]||cz>tunnels[t+MAX_Z])return;
+            int end=tunnels[t+FIRST]+tunnels[t+COUNT],distance=tunnels[t+DIST];
+            float thick=Float.intBitsToFloat(tunnels[t+THICK]);float[] width=widths[index];double floor=floors[index];
+            for(int i=tunnels[t+FIRST];i<end;i++){
+                int q=i*5;double x=ellipsoids[q],z=ellipsoids[q+2];
+                // It is essential to stop the whole parent (including its
+                // children), not merely skip the unreachable ellipsoid.
+                if(steps[i]>=0&&!path.reaches(x,z,steps[i],distance,thick))return;
+                path.ellipsoid(x,ellipsoids[q+1],z,ellipsoids[q+3],ellipsoids[q+4],floor,width);
+            }
+            int left=tunnels[t+LEFT],right=tunnels[t+RIGHT];
+            if(left>=0)replay(path,cx,cz,left);if(right>=0)replay(path,cx,cz,right);
+        }
     }
 
     private static final class Path {
         final int baseX,baseZ,low,high;
         final CarverProviders.Bounds gen;
         final Mask mask;
+        final Recorder recorder;
         int budget=MAX_STEPS;
-        Path(int cx,int cz,int low,int high,CarverProviders.Bounds gen,Mask mask) {
-            baseX=cx<<4; baseZ=cz<<4; this.low=low; this.high=high; this.gen=gen; this.mask=mask;
+        Path(int cx,int cz,int low,int high,CarverProviders.Bounds gen,Mask mask,Recorder recorder) {
+            baseX=cx<<4; baseZ=cz<<4; this.low=low; this.high=high; this.gen=gen; this.mask=mask;this.recorder=recorder;
         }
-        void consume() { if(--budget<0) throw new IllegalArgumentException("carver step budget exceeded"); }
+        void beginPath(int distance,float thickness,double floor,float[] widths){if(recorder!=null)recorder.begin(distance,thickness,floor,widths);}
+        void endPath(){if(recorder!=null)recorder.end();}
+        void consume() {
+            if(--budget<0){
+                if(recorder!=null)throw new RecordingLimit();
+                throw new IllegalArgumentException("carver step budget exceeded");
+            }
+        }
         boolean reaches(double x,double z,int step,int distance,float thickness) {
+            if(recorder!=null){recorder.step=step;return true;}
             double dx=x-(baseX+8),dz=z-(baseZ+8),remain=distance-step,r=thickness+2.0f+16.0f;
             return dx*dx+dz*dz-remain*remain<=r*r;
         }
         void tunnel(long seed,double x,double y,double z,double h,double v,float thickness,float yaw,float pitch,
                     int start,int distance,double yScale,double floor) {
+            beginPath(distance,thickness,floor,null);
+            try {
             var r=new WorldgenRandom.Legacy(seed);
             int split=r.nextInt(distance/2)+distance/4;
             boolean steep=r.nextInt(6)==0;
@@ -210,8 +385,10 @@ public final class CarvingGeometry {
                     ellipsoid(x,y,z,radius*h,vertical*v,floor,null);
                 }
             }
+            }finally{endPath();}
         }
         void ellipsoid(double x,double y,double z,double h,double v,double floor,float[] widths) {
+            if(recorder!=null){recorder.append(x,y,z,h,v,floor,widths);return;}
             double maxDelta=16.0+h*2.0;
             if(Math.abs(x-(baseX+8))>maxDelta||Math.abs(z-(baseZ+8))>maxDelta) return;
             int ax=Math.max((int)Math.floor(x-h)-baseX-1,0), bx=Math.min((int)Math.floor(x+h)-baseX,15);

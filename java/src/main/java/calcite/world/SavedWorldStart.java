@@ -99,6 +99,10 @@ public final class SavedWorldStart implements AutoCloseable {
     // may drain against this same still-healthy rescue lease.
     private record IsolatedTerrainFailure(SaveWriteUncertain fence,StockWorldRescue journal,StockWorldRescue.TerrainBatchReceipt receipt) {}
     private IsolatedTerrainFailure isolatedTerrainFailure;
+    private record LocalTerrainBefore(long through,OrdinaryTerrainBeforeImage image){}
+    private record LocalTerrainFailure(SaveWriteUncertain fence,LocalTerrainBefore before){}
+    private LocalTerrainFailure localTerrainFailure;
+
     private boolean coalesceOrdinaryRegionSync;
     enum OrdinaryRegionFencePhase { JOURNALED, WRITTEN, SYNCED }
     @FunctionalInterface interface OrdinaryRegionFenceWitness {
@@ -2479,6 +2483,39 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("stock entity checkpoint witness already active");
         stockEntityCheckpointWriteWitness=Objects.requireNonNull(observer);
     }
+    /** Existing ordinary stock lease only. Capturing an optional full
+     * physical before-image is justified only while independent verified
+     * player work is already queued, never on the normal save hot path. */
+    private boolean hasAcceptedLocalPlayerFamily(){
+        synchronized(playerSessions){
+            for(var families:pendingPlayerSaves.values())for(var family:families)if(family.acceptedLocal)return true;
+            return false;
+        }
+    }
+    private LocalTerrainBefore captureLocalTerrainBefore(Path regionPath,
+            List<TicketedStockChunks.Storage.SaveRequest> rows){
+        if(rescue!=null||uncertainSave!=null||lock.isShared()||editableContinuity||!level.initialized()
+                ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null||declaredRegistryPresent
+                ||declaredBlockStorage!=null||voidFrontier!=null||!dataPacks.enabled().equals(List.of("vanilla"))
+                ||dataPacks.hasWorldChanges())return null;
+        long cut;
+        synchronized(playerSessions){
+            if(pendingPlayerSaves.values().stream().flatMap(List::stream).noneMatch(f->f.acceptedLocal))return null;
+            cut=pendingPlayerSequence;
+        }
+        for(var request:rows)if(!OrdinaryTerrainBeforeImage.clockOnly(request.expected(),request.updated()))return null;
+        try{
+            var exact=OrdinaryTerrainBeforeImage.capture(regionPath);
+            return exact==null?null:new LocalTerrainBefore(cut,exact);
+        }catch(IOException unproven){return null;}
+    }
+    private void keepLocalPlayerDrain(SaveWriteUncertain fence,LocalTerrainBefore before){
+        if(before==null)return;
+        try{
+            if(before.image().stillExact())localTerrainFailure=new LocalTerrainFailure(fence,before);
+        }catch(IOException unreadable){fence.addSuppressed(unreadable);}
+    }
+
     private boolean canQueueStockEntityCheckpoint(){
         synchronized(playerSessions){
             return rescue==null&&(firstLevel==null||firstLevel.ready)&&!lock.isShared()&&!editableContinuity
@@ -4062,6 +4099,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         var key=new StockRegionInbox.Region(dimension,rx,rz);
                         if(retired||stagedStockRegions.get(key)!=this)throw new IOException("stock region pass already retired");
                         boolean writing=false;
+                        LocalTerrainBefore localBefore=null;
                         StockWorldRescue.TerrainBatchReceipt receipt=null;
                         try{
                             check();
@@ -4084,6 +4122,9 @@ public final class SavedWorldStart implements AutoCloseable {
                                     file.checkEncodedReplacePreflight(at,row.encoded.packed().length,AnvilCompression.DEFLATE);
                                 }
                                 permits();
+                                if(journal==null&&hasAcceptedLocalPlayerFamily()&&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END)))
+                                    localBefore=captureLocalTerrainBefore(region.resolve(rows.getFirst().request.position().regionFilename()),
+                                            rows.stream().map(OrdinaryRow::request).toList());
                                 if(journal!=null)receipt=journal.terrainBatch(folder+"/region",rows.stream().map(row->
                                         new StockWorldRescue.TerrainImage(row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList(),
                                         savedTick,generation);
@@ -4116,6 +4157,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 // batch's journal returned successfully.
                                 if(journal!=null&&journal==rescue&&journal.failure()==null&&receipt!=null)
                                     isolatedTerrainFailure=new IsolatedTerrainFailure(fenced,journal,receipt);
+                                else if(journal==null)keepLocalPlayerDrain(fenced,localBefore);
                                 throw fenced;
                             }
                             throw failure;
@@ -4173,6 +4215,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");
                     boolean writing=false;
+                    LocalTerrainBefore localBefore=null;
                     boolean writingPoi=false;
                     var pair=new SavePublication();
                     var transfer=pendingEntities.get(expected);
@@ -4199,6 +4242,13 @@ public final class SavedWorldStart implements AutoCloseable {
                             if(!Arrays.equals(current,before))throw new IOException("stock save chunk changed after loading: "+at);
                             file.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
                             if(!permitted.get())return;
+                            if(rescue==null&&hasAcceptedLocalPlayerFamily()&&transfer==null&&poiUpdate.isEmpty()
+                                    &&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
+                                    &&(compressed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES<256
+                                    &&!file.isExternal(at)&&Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)){
+                                var request=new TicketedStockChunks.Storage.SaveRequest(at,expected,updated,permitted);
+                                if(plainOrdinary(request))localBefore=captureLocalTerrainBefore(path,List.of(request));
+                            }
                             if(transfer!=null){
                                 if(!(updated.tag().children().get("LastUpdate") instanceof LongTag))
                                     throw new IOException("saved proto transfer requires a journalable LastUpdate");
@@ -4241,7 +4291,9 @@ public final class SavedWorldStart implements AutoCloseable {
                             uncertainSave=fenced;
                             throw fenced;
                         }
-                        if(writing)throw fenceVoidFrontier(failure);
+                        if(writing){
+                            var fenced=fenceVoidFrontier(failure);keepLocalPlayerDrain(fenced,localBefore);throw fenced;
+                        }
                         if(pair.part!=null)throw fenceStockEntityWrite(failure);
                         throw failure;
                     }
@@ -5226,6 +5278,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final byte[] advancements;
         private final long sequence,tick;
         private final StockWorldRescue acceptedJournal;
+        private final boolean acceptedLocal;
         private boolean writing,durable; // playerSessions monitor; durable only after exact terminal write
         private PendingPlayerSave(PlayerSession owner,java.util.concurrent.ExecutorService lane,
                 PlayerCheckpoint checkpoint,PlayerPoseWrite departure,String statistics,byte[] advancements,long sequence){
@@ -5233,6 +5286,8 @@ public final class SavedWorldStart implements AutoCloseable {
             this.statistics=statistics;this.advancements=advancements;this.sequence=sequence;
             var journal=rescue;
             acceptedJournal=uncertainSave==null&&journal!=null&&journal.failure()==null?journal:null;
+            acceptedLocal=uncertainSave==null&&journal==null&&!lock.isShared()&&!owner.editing&&owner.orbSection==null
+                    &&(departure==null||departure.terrain==null&&departure.entities==null);
             tick=departure==null?checkpoint.savedTick:departure.savedTick;
         }
         private boolean has(PendingPlayerFile file){
@@ -6998,10 +7053,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private void requirePendingPlayerWrite(PendingPlayerSave family)throws IOException{
         try{requireKnownSave();return;}
         catch(IOException fenced){
-            var cut=isolatedTerrainFailure;
-            if(family==null||cut==null||uncertainSave!=cut.fence()||rescue!=cut.journal()
-                    ||family.acceptedJournal!=cut.journal()||rescueFailure()!=null||closed||!lock.isValid()
-                    ||lock.isShared()||!level.initialized()||family.owner.editing||family.owner.orbSection!=null
+            if(family==null||closed||!lock.isValid()||lock.isShared()||!level.initialized()
+                    ||family.owner.editing||family.owner.orbSection!=null
                     ||family.departure!=null&&(family.departure.terrain!=null||family.departure.entities!=null)
                     ||stockClockSave!=null&&stockClockSave.inFlight!=null
                     ||ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)throw fenced;
@@ -7012,9 +7065,17 @@ public final class SavedWorldStart implements AutoCloseable {
                         ||playerSessions.get(id)!=family.owner||failedPlayerSessions.contains(id)
                         ||failedPlayerMigrations.contains(id))throw fenced;
             }
-            // A failure/partial append or changed descriptor must retain every
-            // previous record, not allow a new player to mask that failure.
-            if(!cut.journal().verifyIsolatedPlayerDrain(cut.receipt()))throw fenced;
+            var journalCut=isolatedTerrainFailure;
+            if(journalCut!=null&&uncertainSave==journalCut.fence()&&rescue==journalCut.journal()
+                    &&family.acceptedJournal==journalCut.journal()&&rescueFailure()==null
+                    &&journalCut.journal().verifyIsolatedPlayerDrain(journalCut.receipt()))return;
+            var local=localTerrainFailure;
+            if(local!=null&&uncertainSave==local.fence()&&rescue==null&&family.acceptedLocal
+                    &&family.sequence<=local.before().through()){
+                try{if(local.before().image().stillExact())return;}
+                catch(IOException unreadable){fenced.addSuppressed(unreadable);}
+            }
+            throw fenced;
         }
     }
 

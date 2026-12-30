@@ -5,7 +5,6 @@ import calcite.game.AuthoritativeMovement.Mode;
 import calcite.game.PlayerBlockUse.Hand;
 import calcite.wire.PlayItemUsePackets;
 import calcite.wire.PlayEntityMetadata;
-import calcite.wire.PlaySoundPackets;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.ProtocolException;
@@ -25,7 +24,17 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
             ScalarItemStacks.Component.OMINOUS_BOTTLE_AMPLIFIER);
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
-    private final RandomGenerator random = RandomGenerator.getDefault();
+    private final RandomGenerator detachedRandom=RandomGenerator.getDefault();
+    private Supplier<RandomGenerator> playerRandom=()->detachedRandom;
+    private Consumer<SoundRequest> soundRequest=ignored->{};
+    private boolean nativeConsumptionBound;
+    record SoundRequest(ConsumeEffects.Sound sound,float volume,float pitch,boolean blockCenter,int except){}
+    void bindConsumptionOwner(Supplier<RandomGenerator> random,Consumer<SoundRequest> sound){
+        if(nativeConsumptionBound)throw new IllegalStateException("consumption owner already bound");
+        nativeConsumptionBound=true;
+        playerRandom=java.util.Objects.requireNonNull(random);
+        soundRequest=java.util.Objects.requireNonNull(sound);
+    }
     private final Consumer<byte[]> output;
     private final java.util.function.Predicate<Stack> allowConsumption;
     private final Runnable inventoryRepair;
@@ -141,7 +150,8 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
         var use = super.consumable(stack);
-        if (use == null || !LiveConsumableEffects.supports(use.effects()) || stewEffects(stack) == null) return null;
+        if (use == null || !LiveConsumableEffects.supports(use.effects()) || stewEffects(stack) == null
+                || !knownSound(use.sound())||use.effects().stream().anyMatch(e->e instanceof ConsumeEffects.Sound sound&&!knownSound(sound))) return null;
         var items = ScalarItemStacks.builtin();
         var potion = items.effective(stack, ScalarItemStacks.Component.POTION_CONTENTS);
         if (potion instanceof ScalarItemStacks.PotionValue value && calcite.wire.StockPotionContents.effects(value).stream()
@@ -150,7 +160,13 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         if (items.effective(stack, ScalarItemStacks.Component.OMINOUS_BOTTLE_AMPLIFIER) != null) return null;
         return use;
     }
+    private static boolean knownSound(ConsumeEffects.Sound sound){
+        return sound==null||sound.direct()||ScalarItemStacks.builtin().stockSoundId(sound.name())>=0;
+    }
     @Override public void used(Stack stack) { inventory.countUsed(stack.item()); }
+    @Override public void finishedAnimation(){
+        output.accept(calcite.wire.PlayJoinBootstrap.writeEntityEvent(new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)9)));
+    }
 
     private static ScalarItemStacks.StewEffects stewEffects(Stack stack) {
         var component = ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.SUSPICIOUS_STEW_EFFECTS);
@@ -171,9 +187,16 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         var items = ScalarItemStacks.builtin();
         for (var component : order) {
             var value = items.effective(stack, component);
-            if (value instanceof ScalarItemStacks.FoodValue food && component == ScalarItemStacks.Component.FOOD)
-                status().addFood(food.nutrition(), food.saturation());
-            else if (value instanceof ScalarItemStacks.StewEffects stew && component == ScalarItemStacks.Component.SUSPICIOUS_STEW_EFFECTS) {
+            if (value instanceof ScalarItemStacks.FoodValue food && component == ScalarItemStacks.Component.FOOD) {
+                // FoodProperties.onConsume: a second sound and a burp.
+                // Both player draws happen even when the consumable has no sound.
+                var random=random();
+                float first=random.nextFloat(), second=random.nextFloat();
+                sound(consumable.sound(),1.0F,1.0F+0.4F*(first-second),false,entity);
+                status().addFood(food.nutrition(),food.saturation());
+                float burp=random.nextFloat()*(1.0F-0.9F)+0.9F;
+                sound(new ConsumeEffects.Sound("minecraft:entity.player.burp",null,false),0.5F,burp,false,entity);
+            } else if (value instanceof ScalarItemStacks.StewEffects stew && component == ScalarItemStacks.Component.SUSPICIOUS_STEW_EFFECTS) {
                 for (var entry : stew.effects())
                     effects().add(new MobEffects.Active(entry.kind(),entry.duration(),0),null,effectState());
             } else if (value instanceof ScalarItemStacks.PotionValue potion && component == ScalarItemStacks.Component.POTION_CONTENTS)
@@ -200,7 +223,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     public PlayerStatus status() { return vitals.status(); }
     public PlayerEffects<Stack> effects() { return vitals.effects().chain(); }
     public ItemCooldowns cooldowns() { return inventory.cooldowns(); }
-    public RandomGenerator random() { return random; }
+    public RandomGenerator random() { return playerRandom.get(); }
     public boolean spectator() { return mode.get() == Mode.SPECTATOR; }
     public boolean invulnerable() { return mode.get() == Mode.CREATIVE || mode.get() == Mode.SPECTATOR; }
     public boolean infiniteMaterials() { return mode.get() == Mode.CREATIVE; }
@@ -211,12 +234,11 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         vitals.flushEffects();
     }
     @Override public void playSound(ConsumeEffects.Sound sound) {
-        try { LiveConsumableEffects.sound(entity, sound.name(), sound.range(), this::publish); }
-        catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+        // ConsumeEffect.Sound is at block center, audible to the consumer too.
+        sound(sound,1,1,true,-1);
     }
-    private void publish(byte[] packet) {
-        output.accept(packet);
-        peerOutput.accept(packet);
+    private void sound(ConsumeEffects.Sound sound,float volume,float pitch,boolean centered,int except){
+        if(sound!=null)soundRequest.accept(new SoundRequest(sound,volume,pitch,centered,except));
     }
     @Override public void cooldownStarted(String group,int ticks) { sendCooldown(group,ticks); }
     @Override public void cooldownEnded(String group) { sendCooldown(group,0); }
@@ -252,14 +274,14 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         remainderDrop = null;
     }
     @Override public void emit(PlayerItemUse.Consumable use, int particles) {
-        if (use.sound() == null) return;
-        var sound = use.sound();
-        float volume = use.drinks() ? .5F : .5F + .5F * random.nextInt(2);
-        float pitch = use.drinks() ? .9F + random.nextFloat() * .1F
-                : 1F + (random.nextFloat() - random.nextFloat()) * .2F;
-        var packet = new PlaySoundPackets.FromEntity(new PlaySoundPackets.Direct(sound.name(), Optional.ofNullable(sound.range())),
-                PlaySoundPackets.Source.PLAYERS, entity, volume, pitch, random.nextLong());
-        try { publish(packet.encode()); }
-        catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+        var random=random();
+        // Native server emit_consume draws all particle values although the
+        // server itself makes no particle packet for this animation.
+        if(use.particles())for(int i=0;i<particles*4;i++)random.nextFloat();
+        if(use.sound()==null)return;
+        float volume=use.drinks()?0.5F:random.nextBoolean()?0.5F:1.0F;
+        float pitch=use.drinks()?random.nextFloat()*(1.0F-0.9F)+0.9F:
+                1.0F+0.2F*(random.nextFloat()-random.nextFloat());
+        sound(use.sound(),volume,pitch,false,entity);
     }
 }

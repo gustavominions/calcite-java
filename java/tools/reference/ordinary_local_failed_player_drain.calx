@@ -1,0 +1,84 @@
+// Native real ordinary RegionStorage and independent Saving file owner under
+// the same Linux file-size cap as the Java ordinary fault fixture. Not a
+// provider-ended test. Input: successful Java --local-group fixture world.
+module test.ordinary_local_failed_player_drain
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import storage.players.{PlayerFiles}
+import storage.progress.{ProgressFiles,Kind}
+import storage.world.{read_compressed}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.region.{Compression}
+import nbt.tag.{Accounter,Tag}
+import json.tree.{Json,get}
+import std.env.{args}
+import std.fs.{make_dir_all,read,write,temp_dir,remove_dir_all}
+import std.path.{join}
+import std.net.{Net}
+import java.uuid.{Uuid}
+import world.pos.{ChunkPos}
+import std.zlib.{decompress,Format}
+
+const PLAYER:str="00000000-0000-01fa-0000-00000002d052"
+
+pub fn main(){
+    assert(args().len()==1,"expected successful Java ordinary fault fixture")
+    let given=args()[0].copy()
+    let root=join(temp_dir()!,"local_failed_player_drain_{Uuid.random().to_string()}")
+    let terrain=join(root.copy(),"dimensions/minecraft/overworld/region")
+    let players=join(root.copy(),"players/data")
+    make_dir_all(terrain.copy())!;make_dir_all(players.copy())!
+    let region=join(terrain.copy(),"r.0.0.mca")
+    let original=read(join(given.copy(),"dimensions/minecraft/overworld/region/r.0.0.mca"))!
+    write(region.copy(),original.copy())!
+    let primary=join(players.copy(),"{PLAYER}.dat")
+    let wanted=join(given.copy(),"players/data/{PLAYER}.dat")
+    let prior=read(join(given.copy(),"players/data/{PLAYER}.dat_old"))!
+    write(primary.copy(),prior.copy())!
+    var quota=Accounter.unlimited()
+    let body=read_compressed(wanted.copy(),mut quota)!
+    let stats=ProgressFiles.at(Kind.Stats,join(root.copy(),"players/stats"))
+    let adv=ProgressFiles.at(Kind.Advancements,join(root.copy(),"players/advancements"))
+    let stat_path=join(given.copy(),"players/stats/{PLAYER}.json")
+    let adv_path=join(given.copy(),"players/advancements/{PLAYER}.json")
+    var logs=List<Entry>()
+    let Json.Object(stat_root)=stats.read_json(stat_path.copy(),mut logs) ?? panic("stats root") else panic("stats root")
+    let Json.Object(stat_rows)=get(stat_root,String("stats")) ?? panic("stat rows") else panic("stat rows")
+    let Json.Object(adv_rows)=adv.read_json(adv_path.copy(),mut logs) ?? panic("advancements root") else panic("advancements root")
+    assert(logs.is_empty(),"progress read diagnostics")
+    let id=Uuid.parse(String(PLAYER))!
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players.copy()},root.copy(),net.waker()!)
+    saving.hold()
+    saving.save(Save.Player(id,String("HealthySave"),Shared(Tag.Compound(body.copy()))),leaves:true)
+    saving.save(Save.Progress(id,stats.copy(),stats.file(String(PLAYER)),Shared(stat_rows)),leaves:true)
+    saving.save(Save.Progress(id,adv.copy(),adv.file(String(PLAYER)),Shared(adv_rows)),leaves:true)
+    // On this separate real native physical writer, appending the complete
+    // copy-on-write record exceeds the existing region length. The exact
+    // complete preimage must remain unchanged, not just its selected header.
+    var chunks=RegionStorage.new(terrain.copy(),true)
+    let pos=ChunkPos{x:0,z:0}
+    let Tag.Compound(before)=chunks.read(pos,mut logs)! ?? panic("physical source") else panic("FULL")
+    var after=before;after.insert("LastUpdate",Tag.Long(12013));after.insert("InhabitedTime",Tag.Long(14000))
+    match chunks.write([(pos,some(encode_tag(Tag.Compound(after),Compression.Deflate)))],3,mut logs){
+        ok=>panic("actual native region did not refuse file-size cap")
+        err(e)=>println("native physical refusal: {e}")
+    }
+    match chunks.close(){ok=>{},err(_) =>{}}
+    assert(read(region.copy())! == original,"native complete source file changed")
+    // Ordinary independent player files are still the saver's work.
+    saving.release();saving.wait()
+    let done=saving.take_done()
+    assert(done.len()==3,"missing independent native save receipts")
+    for lines in done{assert(lines.is_empty(),"independent native player write refused")}
+    assert(read(join(players.copy(),"{PLAYER}.dat_old"))! == prior,"native backup differs")
+    var quota2=Accounter.unlimited()
+    assert(read_compressed(primary.copy(),mut quota2)! == body,"native player root differs")
+    let native_raw=decompress(read(primary.copy())!,Format.Gzip,1048576)!
+    let java_raw=decompress(read(wanted)!,Format.Gzip,1048576)!
+    assert(read(stats.file(String(PLAYER)))! == read(stat_path)!,"native stats bytes differ")
+    assert(read(adv.file(String(PLAYER)))! == read(adv_path)!,"native advancements bytes differ")
+    assert(read(region.copy())! == original,"independent native save changed failed terrain")
+    println("ordinary native family saved, player raw exact={native_raw==java_raw}, player bytes={native_raw.len()}, stats+advancements exact")
+    remove_dir_all(root)!
+}

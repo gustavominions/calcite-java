@@ -33,16 +33,11 @@ public final class LiveConsumableStatisticsTest {
         var stats=new PlayerStatistics(true);
         inv.bindStatistics(stats);
         var sounds=new ArrayList<SoundState>();
-        int soundId=PacketRegistry.id(State.PLAY,PacketRegistry.Direction.CLIENTBOUND,"sound_entity");
-        var world=new LiveStockItemUseWorld(inv,vitals,1,body->{
-            try{
-                if(new PacketReader(body).varInt()==soundId){
-                    require(PlaySoundPackets.decode(body) instanceof PlaySoundPackets.FromEntity sound
-                            &&sound.holder().equals(new PlaySoundPackets.Direct("minecraft:entity.generic.eat",Optional.empty()))
-                            &&sound.entity()==1&&sound.source()==PlaySoundPackets.Source.PLAYERS,"ordinary apple sound packet");
-                    sounds.add(new SoundState(stats.value(USED,APPLE),vitals.status().food(),inv.held().count()));
-                }
-            }catch(java.io.IOException e){throw new AssertionError(e);}
+        var world=new LiveStockItemUseWorld(inv,vitals,1,ignored->{});
+        var random=new java.util.Random(27);
+        world.bindConsumptionOwner(()->random,request->{
+            require(request.except()==1&&!request.blockCenter(),"native consumption excludes its eater");
+            sounds.add(new SoundState(stats.value(USED,APPLE),vitals.status().food(),inv.held().count()));
         });
         var geometry=new MovementCollisionWorld.Geometry(){
             public List<BodyKinematics.Contact> blocks(AuthoritativeMovement.Snapshot s,Aabb a,MovementCollisionWorld.Query q){
@@ -85,8 +80,10 @@ public final class LiveConsumableStatisticsTest {
         require(apples.equals(inv.held())&&stats.takeDirty().isEmpty()&&vitals.status().food()==8,"before completion no use");
         int before=sounds.size();
         use.tick();
-        require(sounds.size()==before+1&&sounds.getLast().equals(new SoundState(0,8,2)),
-                "completion sound is still emitted before the stat, food and inventory changes");
+        require(sounds.size()==before+3&&sounds.get(before).equals(new SoundState(0,8,2))
+                        &&sounds.get(before+1).equals(new SoundState(1,8,2))
+                        &&sounds.get(before+2).equals(new SoundState(1,12,2)),
+                "completion sound, food listener sound and burp retain native order");
         require(inv.held().count()==1&&inv.held().item()==apples.item()&&vitals.status().food()==12,"ordinary apple completion");
         require(stats.takeDirty().equals(List.of(new PlayerStatistics.Count(USED,APPLE,1))),"one used statistic");
         require(stats.takeScored().equals(List.of(new PlayerStatistics.ScoreChange(

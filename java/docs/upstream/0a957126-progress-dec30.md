@@ -76,3 +76,15 @@ Scoped Java A/B measured independently on CPU6, three fresh JVM forks and 21 mat
 - #1769 remaining ordinary retained scattered shape families: five native official stock starts (desert/jungle pyramid, swamp hut, buried treasure, monument), nine full native saved states including actual chest/trap/spawn flags and height adjustments, 20 real terminal FULL/packet cold pairs, 1,440 neighbor slots unchanged, 2,287 canonical bytes. Active terrain and general retained packed-BE/live scope unchanged. See [retained scattered stock](../JAVA-RETAINED-STOCK-SCATTERED.md).
 
 - #1785 actual ordinary stock Blaze airborne goals: 644 native rows across both real stock construction sources (1,288 physical frames). Exact target/step/sight/idle/hover clocks, entity pose/rotation/ambient and next RNG, cold physical save with existing geometry/ray-withdrawal controls. No new shots, melee, grounded paths or generic target authority. See [stock Blaze air goal](../JAVA-STOCK-BLAZE-AIR-GOAL.md).
+
+## #1844 ordinary local failure prerequisite
+
+- Actual unjournaled existing ordinary clock/inhabited-only inline terrain failure may drain only previously accepted immutable verified player family after exact entire physical MCA identity/length/SHA proof. Three real Linux kernel file-size failures (group, single, changed header) at 73,728 bytes, exact old terrain, healthy player NBT/stats/advancements cold, changed header and new admission refused. Native actual RegionStorage failure EFBIG and independent Saving three receipts verified; native and Java full compound logically equal but root ordering differs, backup/stats/advancement raw exact. Broader provider-ended semantics remain absent. See [ordinary local failed player drain](../JAVA-ORDINARY-LOCAL-FAILED-PLAYER-DRAIN.md).
+
+## Native ordinary player consumption
+
+- Existing stock food/drink completion now draws real native gameplay RNG for particles, volume, extra food sound/burp and probability effects, publishes through the ordinary dimension positional sound owner, and retains direct self-completion event. 80 exact native stock consumptions across ten food/drink shapes, 696 real level positional sounds and 80 self finish events, ten physical cold player saves; exact hunger/saturation/effects/remainder and next RNG. EAT/DRINK event ownership and general player seed lifecycle still separate. See [stock consumption](../STOCK-CONSUMPTION-OWNER.md).
+
+## #1644 — native recorded carver reference
+
+- Native source-chunk Corners recording/replay: 72 independent exact masks (5,627,904 cells;83,162 carved), five native fused frames/16 columns,412,360 wire bytes, actual eligible CPU structure handoff565,248 states. Source lookups20,808→5,885 (−71.72%), bounded retained payload1,531,832 bytes. CPU6 15 paired 36-adjacent mask sweeps had 15/15 wins (3.879× median paired elapsed); fresh nine-chunk complete generation did not improve (0.970× elapsed pair median), so recording is opt-in to the existing explicit CPU reference worker only, no normal production/default/GPU change. See [recorded carvers](../JAVA-STOCK-RECORDED-CARVERS.md).

@@ -21,6 +21,9 @@ public final class CarverTerrain {
     private final CarverProviders.Bounds bounds;
     private final ClimateBiomeSource.Resolver climate;
     private final List<CarvingGeometry.Carver> fixed;
+    // Only the explicit CPU reference owns retained origin paths. A normal
+    // short-lived chunk/cohort still uses the existing scalar mask owner.
+    private CarvingGeometry.RecordedPaths referencePaths;
     private final Map<String,CarvingGeometry.Carver> references=new HashMap<>();
     private final Map<String,List<CarvingGeometry.Carver>> biomeLists=new HashMap<>();
     private record MaskKey(int x,int z,NoiseTerrain.Level level,boolean upgrading) {}
@@ -54,7 +57,7 @@ public final class CarverTerrain {
 
     NoiseTerrain.Chunk chunkWithCpuReference(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment) {
         return surface.chunkWithCpuReference(cx,cz,level,()->new SurfaceTerrain.CarvePlan(
-                mask(cx,cz,level,false),assets.uncarvable()),adjustment);
+                referenceMask(cx,cz,level),assets.uncarvable()),adjustment);
     }
 
     NoiseTerrain.Chunk decorationChunk(int cx,int cz,NoiseTerrain.Level level,NoiseTerrain.DensityAdjustment adjustment,
@@ -141,8 +144,13 @@ public final class CarverTerrain {
 
     private CarvingGeometry.Mask mask(int x,int z,NoiseTerrain.Level level,boolean upgrading) {
         var key=new MaskKey(x,z,level,upgrading);
-        return masks.computeIfAbsent(key,k->CarvingGeometry.generate(seed,k.x(),k.z(),k.level(),bounds,
-                k.upgrading(),this::carvers));
+        return masks.computeIfAbsent(key,k->CarvingGeometry.generate(seed,k.x(),k.z(),k.level(),bounds,k.upgrading(),this::carvers));
+    }
+
+    private CarvingGeometry.Mask referenceMask(int x,int z,NoiseTerrain.Level level){
+        if(fixed!=null)return mask(x,z,level,false);
+        if(referencePaths==null)referencePaths=new CarvingGeometry.RecordedPaths(seed,bounds,this::carvers);
+        return referencePaths.generate(x,z,level,false);
     }
 
     private List<CarvingGeometry.Carver> carvers(int x,int z) {

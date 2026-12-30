@@ -245,6 +245,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
+    private LiveBlockPublications consumePublications;
+    void withConsumablePublications(LiveBlockPublications publications){
+        if(peerUsed.get()||consumePublications!=null)throw new IllegalStateException("consumption publication already bound");
+        consumePublications=Objects.requireNonNull(publications);
+    }
     @FunctionalInterface interface PeerSweep {
         void sweep(PeerState source,calcite.game.Aabb primary,int excluded,float damage)throws IOException;
     }
@@ -1020,6 +1025,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             consumption==null?null:this::allowConsumption,
                             ()->stockInventory.ingress().repair(itemOutput),
                             ()->motion.snapshot().profile().mode(),this::publishTracked);
+                    itemUseWorld.bindConsumptionOwner(this::gameplayRandom,request->{
+                        if(consumePublications!=null)consumePublications.stockConsumeSound(
+                                currentDimension(joined.dimension()),motion.snapshot().position(),request);
+                    });
                     if(directItemUse!=null)itemUseWorld.bindDirectUse(listensForDirectItemUse,
                             ()->new LiveStockItemUseWorld.UsePlayer(currentDimension(joined.dimension()),motion.nextTeleportId(),
                                     motion.snapshot().profile().mode(),!stopped&&!deathSettled&&play.hasActivePreparedPlay()

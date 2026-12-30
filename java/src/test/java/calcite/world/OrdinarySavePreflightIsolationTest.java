@@ -34,6 +34,11 @@ public final class OrdinarySavePreflightIsolationTest {
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
 
     public static void main(String[] args)throws Exception {
+        if(args.length==2&&args[0].startsWith("--local-")){
+            var world=Path.of(args[1]);
+            if(args[0].equals("--local-seed")){localSeed(world);return;}
+            localFailedTerrainDrain(world,args[0]);return;
+        }
         Path root=Files.createTempDirectory("ordinary-save-isolation-");
         try{exercise(root);failedTerrainDrain(Files.createDirectory(root.resolve("failed-terrain")));}
         finally{try(var paths=Files.walk(root)){
@@ -147,6 +152,88 @@ public final class OrdinarySavePreflightIsolationTest {
             check(Arrays.equals(journal,Files.readAllBytes(archive.resolve(LOG))),"cold journal archive differs");
         }
         System.out.println("ordinary failed terrain descriptor: prequeued healthy player drains, late/invalid player refused, exact cold recovery");
+    }
+
+    /** Linux kernel file-size cap: the source MCA is completely full up to
+     * its existing end, and the actual new copy-on-write body cannot be
+     * appended. Use only fresh disposable worlds, no injected writer. */
+    private static void localSeed(Path world)throws Exception{
+        Files.createDirectory(world);SavedWorldStartTest.setUp(world);
+        setupPlayer(world,A,8.5);setupPlayer(world,B,8.75);setupPlayer(world,new UUID(506,184403),9);
+        System.out.println(Files.size(world.resolve(REGION).resolve(AT.regionFilename())));
+    }
+    private static void localFailedTerrainDrain(Path world,String mode)throws Exception{
+        boolean single=mode.equals("--local-single"),changed=mode.equals("--local-changed");
+        check(single||changed||mode.equals("--local-group"),"unknown local fault mode");
+        UUID lateId=new UUID(506,184403);var late=verified(lateId,"LateSave");
+        var before=new LinkedHashMap<String,byte[]>();
+        for(var id:List.of(A,B,lateId))for(var key:List.of(nbt(id),stats(id),adv(id)))before.put(key,Files.readAllBytes(world.resolve(key)));
+        var path=world.resolve(REGION).resolve(AT.regionFilename());byte[] old=Files.readAllBytes(path);
+        var saved=new LinkedHashMap<String,byte[]>();var owner=SavedWorldStart.openWithPlayerPoseContinuity(world);
+        try(var storage=Executors.newSingleThreadExecutor();var alpha=owner.reservePlayer(ALPHA);var beta=owner.reservePlayer(BETA);var third=owner.reservePlayer(late)){
+            var ap=storage.submit(alpha::prepare).get();var bp=storage.submit(beta::prepare).get();var cp=storage.submit(third::prepare).get();
+            var a=joined(ap,ALPHA,501);var b=joined(bp,BETA,502);var c=joined(cp,late,503);
+            var aa=ap.realmAnchor(ALPHA,a);var ba=bp.realmAnchor(BETA,b);var ca=cp.realmAnchor(late,c);
+            var settings=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(world.resolve("data/minecraft/world_gen_settings.dat"))).tag();
+            var disk=owner.openStockChunkStorage(DIM,(CompoundTag)settings.children().get("data"),TICKS,FreshStockLighting::project);
+            var requests=new ArrayList<TicketedStockChunks.Storage.SaveRequest>();
+            for(var at:List.of(AT,NEIGHBOR)){
+                var prior=disk.load(at).orElseThrow().document();var fields=new LinkedHashMap<>(prior.tag().children());
+                fields.put("LastUpdate",new LongTag(12013));fields.put("InhabitedTime",new LongTag(14000));
+                requests.add(new TicketedStockChunks.Storage.SaveRequest(at,prior,prior.withTag(new CompoundTag(fields)),new AtomicBoolean(true)));
+            }
+            var release=new java.util.concurrent.CountDownLatch(1);storage.submit(()->{release.await();return null;});
+            var bad=world.resolve(stats(A));
+            try{
+                var snapshot=alpha.checkpointLiveStockSnapshot(ALPHA,close(a,aa,8.625),new PlayerInventory<>(),0,
+                        new StockPlayVitals(a.savedData()),null,null,statistics(4).saveJson(),advancement("2026-12-23 11:00:01 +0000"));
+                var failed=alpha.queueCheckpoint(snapshot,storage);Files.delete(bad);Files.createDirectory(bad);
+                beta.drainedLiveStock(BETA,close(b,ba,8.875),new PlayerInventory<>(),null,0,new StockPlayVitals(b.savedData()));
+                beta.stageStatistics(BETA,statistics(9).saveJson());beta.stageAdvancements(BETA,advancement("2026-12-23 11:00:02 +0000"));
+                var accepted=beta.queueOrdinaryDeparture(storage).orElseThrow();
+                try{
+                    if(single){var row=requests.getFirst();disk.save(row.position(),row.expected(),row.updated(),row.permit());}
+                    else disk.beginOrdinaryRegion(requests).orElseThrow().await();
+                    throw new AssertionError("kernel size limit did not refuse terrain");
+                }catch(SavedWorldStart.SaveWriteUncertain fence){
+                    check(fence.part()==SavedWorldStart.SaveWriteUncertain.Part.TERRAIN,"wrong terrain fence");
+                    check(fence.getCause().toString().toLowerCase(java.util.Locale.ROOT).contains("file too large"),"not actual kernel refusal: "+fence.getCause());
+                }
+                check(Arrays.equals(old,Files.readAllBytes(path)),"full physical terrain before-image differs");
+                if(changed){
+                    // A changed timestamp, even though all selected chunk
+                    // bodies remain readable, is not the proven exact file.
+                    try(var file=java.nio.channels.FileChannel.open(path,java.nio.file.StandardOpenOption.WRITE)){
+                        file.write(java.nio.ByteBuffer.wrap(new byte[]{(byte)(old[4096]^1)}),4096);file.force(true);
+                    }
+                }
+                third.drainedLiveStock(late,close(c,ca,9.125),new PlayerInventory<>(),null,0,new StockPlayVitals(c.savedData()));
+                third.stageStatistics(late,statistics(11).saveJson());third.stageAdvancements(late,advancement("2026-12-23 11:00:03 +0000"));
+                var lateWrite=third.queueOrdinaryDeparture(storage).orElseThrow();
+                release.countDown();refuses(failed::get,null);
+                if(changed)refuses(accepted::get,"fenced");else check(accepted.get(),"preaccepted independent player did not drain");
+                refuses(lateWrite::get,"fenced");
+                if(!changed)for(var key:List.of(nbt(B),stats(B),adv(B))){
+                    var got=Files.readAllBytes(world.resolve(key));check(!Arrays.equals(before.get(key),got),"accepted player file unchanged");saved.put(key,got);
+                }
+                try{owner.reservePlayer(BETA).close();throw new AssertionError("new session admitted on fenced world");}
+                catch(IOException expected){check(expected.getMessage().contains("fenced"),expected.toString());}
+                try{disk.save(AT,requests.getFirst().expected(),requests.getFirst().updated(),new AtomicBoolean(true));
+                    throw new AssertionError("ordinary terrain writer lost its fence");}
+                catch(IOException expected){check(expected.getMessage().contains("fenced"),expected.toString());}
+            }finally{
+                release.countDown();
+                if(Files.isDirectory(bad)){Files.delete(bad);Files.write(bad,before.get(stats(A)));}
+            }
+        }finally{owner.close();}
+        if(changed)Files.write(path,old); // restore only the deliberately changed fixture byte
+        check(Arrays.equals(old,Files.readAllBytes(path)),"independent player changed terrain");
+        try(var cold=SavedWorldStart.openWithPlayerPoseContinuity(world)){
+            for(var row:before.entrySet())check(Arrays.equals(saved.getOrDefault(row.getKey(),row.getValue()),
+                    Files.readAllBytes(world.resolve(row.getKey()))),"cold player family differs "+row.getKey());
+            try(var next=cold.reservePlayer(BETA)){}
+        }
+        System.out.println("actual "+mode+" kernel terrain refusal, exact full before-image, "+(changed?"changed proof refused":"only preaccepted player family durable")+", cold metadata/terrain/player files");
     }
 
     private static LoginConfigurationSession.Result verified(UUID id,String name){

@@ -1,0 +1,110 @@
+module stock_consumption_owner
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.loot.{Loot}
+import world.consumable.{Consumable,read_consumable,read_food}
+import world.consume_effects.{ConsumeEffect,ConsumeSound}
+import world.effects.{ActiveEffect,contents_effects}
+import world.player_status.{Status}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{mix_stafford13}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import protocol.wire.{Writer}
+
+struct Cue{
+    sound:ConsumeSound
+    volume:f32
+    pitch:f32
+    centered:bool=false
+    except:i32=17
+}
+fn emit(c:Consumable,count:i32,r:mut LegacyRandom,cues:mut List<Cue>){
+    if c.particles{for _ in 0..count*4{_=r.next_float()}}
+    if let sound=c.sound.copy(){
+        var volume=0.5f32
+        var pitch=0.0f32
+        if c.drinks(){pitch=r.next_float()*(1.0f32-0.9f32)+0.9f32}
+        else{
+            volume=if r.next_boolean(){0.5f32}else{1.0f32}
+            let first=r.next_float();let second=r.next_float()
+            pitch=1.0f32+0.2f32*(first-second)
+        }
+        cues.push(Cue{sound,volume,pitch})
+    }
+}
+fn stack(name:str)->Tag{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str("minecraft:{name}"));m.insert(String("count"),Tag.Int(if name=="milk_bucket" or name=="potion" or name=="honey_bottle"{1}else{2}))
+    if name=="potion"{
+        var contents=JavaHashMap<String,Tag>();contents.insert(String("potion"),Tag.Str(String("minecraft:water_breathing")))
+        var patch=JavaHashMap<String,Tag>();patch.insert(String("minecraft:potion_contents"),Tag.Compound(contents))
+        m.insert(String("components"),Tag.Compound(patch))
+    }
+    return Tag.Compound(m)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let loot=Loot.new(Shared(regs.copy()))
+    for name in ["apple","rotten_flesh","chicken","spider_eye","pufferfish","golden_apple","enchanted_golden_apple","honey_bottle","milk_bucket","potion"]{
+        let item=stack(name)
+        let c=read_consumable(loot.items.component(item.copy(),String("minecraft:consumable"))!)!
+        var out=Writer.new()
+        for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+            var r=LegacyRandom.new(seed)
+            var cues=List<Cue>()
+            var status=Status{food:8,saturation:1.0f32}
+            var active=List<ActiveEffect>()
+            if name=="honey_bottle" or name=="milk_bucket"{
+                active.push(ActiveEffect.new(loot.items.builtin_id("mob_effect",String("minecraft:poison"))!,90,0))
+            }
+            for t in 0..c.ticks(){
+                if c.emits(c.ticks()-t){emit(c,5,mut r,mut cues)}
+            }
+            emit(c,16,mut r,mut cues)
+            if let food=read_food(loot.items.component(item.copy(),String("minecraft:food")) ?? Tag.End){
+                let first=r.next_float();let second=r.next_float()
+                if let sound=c.sound.copy(){cues.push(Cue{sound,volume:1.0f32,pitch:1.0f32+0.4f32*(first-second)})}
+                status.add(food.nutrition,food.saturation)
+                let pitch=r.next_float()*(1.0f32-0.9f32)+0.9f32
+                cues.push(Cue{sound:ConsumeSound{name:String("minecraft:entity.player.burp")},volume:0.5f32,pitch})
+            }
+            if let contents=loot.items.component(item.copy(),String("minecraft:potion_contents")){
+                for e in contents_effects(contents,1.0f32){active.push(e.copy())}
+            }
+            for effect in c.effects{
+                match effect{
+                    ConsumeEffect.Apply(list,p)=>{if r.next_float()<p{for e in list{active.push(e.copy())}}},
+                    ConsumeEffect.Remove(ids)=>{
+                        var kept=List<ActiveEffect>()
+                        for a in active{if not ids.contains(a.id){kept.push(a.copy())}}
+                        active=kept
+                    },
+                    ConsumeEffect.ClearAll=>{active=List<ActiveEffect>()},
+                    ConsumeEffect.Sound(sound)=>{cues.push(Cue{sound:sound.copy(),volume:1.0f32,pitch:1.0f32,centered:true,except:-1})},
+                    _=>panic("unadmitted effect")
+                }
+            }
+            var sound_seed=0i64
+            out.i32(i32.wrap(cues.len()))
+            for cue in cues{
+                out.raw_string(cue.sound.name.copy());out.i32(if cue.sound.direct(){1}else{0});out.f32(cue.volume);out.f32(cue.pitch)
+                out.i32(if cue.centered{1}else{0});out.i32(cue.except)
+                sound_seed+=-7046029254386353131
+                out.i64(mix_stafford13(sound_seed))
+            }
+            out.i32(status.food);out.f32(status.saturation)
+            out.i32(i32.wrap(active.len()))
+            for a in active{out.i32(a.id);out.i32(a.now.duration);out.i32(a.now.amplifier)}
+            out.i32(r.next_int())
+        }
+        let data=out.into_bytes()
+        println("{name}\t8\t{data.len()}\t{hex(sha256(data))}")
+    }
+}
