@@ -148,8 +148,9 @@ public final class StockRegionReadPriorityTest {
                 var read=inbox.ask(OTHER,()->{didRead.set(true);return over.load(INDEPENDENT).orElseThrow().document().bytes();});
                 assert read!=null;
                 now.set(StockRegionInbox.WRITE_WAIT_NS);release.countDown();w1.await();
-                assert enterSecond.await(5,TimeUnit.SECONDS)&&!didRead.get():"overdue region did not precede independent ask";
-                releaseSecond.countDown();w2.await();assert Arrays.equals(read.await(),raw(root,OVER,INDEPENDENT));
+                assert enterSecond.await(5,TimeUnit.SECONDS)&&didRead.get():"read waiting at first region completion missed its due turn";
+                assert Arrays.equals(read.await(),raw(root,OVER,INDEPENDENT));
+                releaseSecond.countDown();w2.await();
             }finally{release.countDown();releaseSecond.countDown();}
         }
     }
@@ -318,7 +319,7 @@ public final class StockRegionReadPriorityTest {
         try{
             var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
             SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);ticketReads(root,logs);neighborhoodReads(root,logs);closedAsk(root,logs);
-            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read and actual ticket FULL see only committed image; ticket absent/withdrawn do not publish; four-region neighborhood waits for overlapping durable image, disjoint reads pass; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
+            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read and actual ticket FULL see only committed image; ticket absent/withdrawn do not publish; four-region neighborhood waits for overlapping durable image, disjoint reads pass; completion-due read precedes next overdue region at exact native one-second boundary; closed lease refuses queued ask");
         }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
     }
 }

@@ -171,7 +171,7 @@ final class StockRegionInbox implements AutoCloseable {
             reads.remove(readable);activeKind=2;activeDimension=readable.scope.dimension();return readable.task;
         }
         if(oldest!=null){
-            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;activeKind=1;activeDimension=oldest.region.dimension();return oldest.task;
+            writes.removeFirst();heldBytes-=oldest.bytes;activeKind=1;activeDimension=oldest.region.dimension();return oldest.task;
         }
         return null;
     }
@@ -179,6 +179,11 @@ final class StockRegionInbox implements AutoCloseable {
         for(;;){
             FutureTask<?> task;
             synchronized(this){
+                // D2679 counts asks at region COMPLETION, not dispatch.
+                // Include reads that joined while its actual body/header
+                // force was outstanding. A later ask has a greater sequence
+                // and cannot extend this bounded turn before the next write.
+                if(activeKind==1)readsDueThrough=sequence;
                 activeKind=0;activeDimension=null;
                 while((task=next())==null){
                     running=false;publishDiagnostic();notifyAll();
