@@ -1041,19 +1041,18 @@ public final class LivePlayWorld {
 
     /** The successful ordinary system craft moves every output into the same
      * physical column before accepting the grid decrement. No unowned drop,
-     * another region, partial barrel insertion or mutable context can escape. */
+     * another region, partial destination insertion or mutable context can escape. */
     boolean completeStockCrafter(BlockPos pos,int before,int next,CompoundTag source,BlockPos dest,int destState,
             CompoundTag target,StockCrafterGrid.Plan plan)throws IOException{
         check();flush();
         if(!stockCrafterRecipes||!pos.chunk().equals(dest.chunk())||pos.equals(dest)||
                 state(pos).orElse(-1)!=before||state(dest).orElse(-1)!=destState||
                 !StockEmptyCrafter.canonical(pos,before,source,true)||!uniqueBlockEntity(pos,source)||
-                !StockCrafterGrid.canonicalBarrel(dest,target)||!uniqueBlockEntity(dest,target)||!containers.cloneIdle(dest)||
-                !calcite.world.VanillaWorldRegistries.v26_4_1().commandText(destState).startsWith("minecraft:barrel["))return false;
+                !StockCrafterGrid.canonicalDestination(dest,destState,target)||!uniqueBlockEntity(dest,target)||!containers.cloneIdle(dest))return false;
         var sourceFields=new LinkedHashMap<>(source.children());sourceFields.put("Items",plan.source());
         sourceFields.put("crafting_ticks_remaining",new IntTag(6));var updatedSource=new CompoundTag(sourceFields);
         var targetFields=new LinkedHashMap<>(target.children());targetFields.put("Items",plan.target());var updatedTarget=new CompoundTag(targetFields);
-        if(!StockEmptyCrafter.canonical(pos,next,updatedSource,true)||!StockCrafterGrid.canonicalBarrel(dest,updatedTarget))return false;
+        if(!StockEmptyCrafter.canonical(pos,next,updatedSource,true)||!StockCrafterGrid.canonicalDestination(dest,destState,updatedTarget))return false;
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
         if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
         if(next==before){

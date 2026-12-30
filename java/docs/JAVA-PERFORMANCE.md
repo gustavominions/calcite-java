@@ -202,3 +202,7 @@ Pinned current java-port tree 19ddbbe6dd7b5fa9cf9d87451bf82d32f7e1a9ec (commit 1
 - java-port current 62.360 / 163.977 / 78.9 ms.
 
 Elapsed ratios 1.598x and 3.133x native. Shared-host variation (native process medians 20.124/18.444/37.882) is substantial; do not compute cross-session absolute speedup. These measurements are raw pre-surface terrain, not full chunk generation, TPS, startup or the 11ms target.
+
+### Immutable terrain noise layer storage (allocation only)
+
+Current native contiguous layer plan represented by private immutable array rather than immutable-list iteration. No arithmetic or ordering change. Same actual two pre-surface TerrainOracle inputs, CPU8, ABBA fresh JVMs (60 warm/30 measured each,720 exact binary frames independently native): thread allocation median of process medians 11,303,856→7,384,848 bytes/sweep, reduction 3,919,008 bytes (34.67%). Separate six-fork ABBAAB p50 52.524→52.418 ms, p95 104.694→108.916, median CPU60.4→59.8; mixed performance, no meaningful latency speedup claim. Native 1,001 noise frames,891,648 f32 and14 independent native plans exact. Selected reachable graph experiment rejected (p50 52.465→59.281, CPU63.8→67.4); not promoted.

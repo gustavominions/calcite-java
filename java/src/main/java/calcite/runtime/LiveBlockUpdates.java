@@ -304,6 +304,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         }
     }
+    /** A multi-insert crafter destination must not collapse native visible
+     * intermediate comparator changes into a single final notification. */
+    boolean hasStockOutputComparator(BlockPos pos){
+        for(var d:HORIZONTAL){
+            var beside=d.move(pos);var cell=state(beside);if(cell.isEmpty())continue;
+            int s=cell.getAsInt();if(is(s,"comparator"))return true;
+            if(conductor(s,beside)){
+                var far=state(d.move(beside));if(far.isPresent()&&is(far.getAsInt(),"comparator"))return true;
+            }
+        }
+        return false;
+    }
     private static final Direction[] SHAPE_ORDER={Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH,Direction.DOWN,Direction.UP};
     void lidChanged(BlockPos pos,int state){
         for(var d:SHAPE_ORDER)neighbors.shape(d.move(pos),d.opposite(),state,3,512);

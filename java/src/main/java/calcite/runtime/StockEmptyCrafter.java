@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.util.*;
 
 /** Stock crafter pulse and countdown. Ordinary nonempty success is restricted to a verified
- * same-column barrel which can hold the complete plain result and remainders. */
+ * same-column idle barrel or crafter which can hold the complete plain result and remainders. */
 final class StockEmptyCrafter {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final int KIND=R.blockTypeId("minecraft:crafter"),FIRST=first(KIND),END=first(KIND+1);
@@ -117,10 +117,15 @@ final class StockEmptyCrafter {
             var facing=calcite.game.FlowingFluid.Direction.valueOf(orientation.substring(0,orientation.indexOf('_')).toUpperCase(Locale.ROOT));
             var target=facing.move(at);if(!at.chunk().equals(target.chunk()))return;
             int targetState=world.state(target).orElse(-1);
-            if(targetState<0||!"minecraft:barrel".equals(blocks.name(targetState)))return;
+            if(targetState<0)return;
             var targetRow=world.blockEntity(target).orElse(null);
-            if(!StockCrafterGrid.canonicalBarrel(target,targetRow)||!world.uniqueBlockEntity(target,targetRow))return;
-            var plan=StockCrafterGrid.craft(recipes,grid,StockCrafterGrid.read(targetRow,27));
+            if(!StockCrafterGrid.canonicalDestination(target,targetState,targetRow)||!world.uniqueBlockEntity(target,targetRow))return;
+            boolean balanced=handles(targetState);
+            // Native notifies target comparators after every inserted item. Do
+            // not coalesce an observable chain of intermediate signal states.
+            if(balanced&&blocks.hasStockOutputComparator(target))return;
+            var plan=StockCrafterGrid.craft(recipes,grid,StockCrafterGrid.read(targetRow,balanced?9:27),
+                    balanced?StockCrafterGrid.disabledMask(targetRow):0);
             if(plan==null)return; // no speculative spill, custom recipe or map post-processing
             int next=blocks.with(state,"crafting","true");
             if(world.completeStockCrafter(at,state,next,row,target,targetState,targetRow,plan)){

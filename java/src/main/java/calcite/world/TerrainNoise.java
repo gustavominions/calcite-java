@@ -41,7 +41,10 @@ public final class TerrainNoise {
     private static final double LAYER_DEVIATION = 0.2702247831245211, SQRT2 = 1.4142135623730951;
     private final Mode mode;
     private final NoiseLattice direct;
-    private final List<Layer> layers;
+    // Native Stack's fixed layer sequence: the seeded owner never changes it.
+    // Array iteration creates no per-sample iterator or virtual List.get.
+    private static final Layer[] NO_LAYERS=new Layer[0];
+    private final Layer[] layers;
     private final boolean smeared;
     private final double fudge;
     private final Range range, parametersRange;
@@ -49,7 +52,7 @@ public final class TerrainNoise {
     private TerrainNoise(Mode mode, WorldgenRandomBits random, boolean discardOffset, double fudge) {
         this.mode = mode;
         direct = new NoiseLattice(random, discardOffset);
-        layers = List.of();
+        layers = NO_LAYERS;
         smeared = mode == Mode.SMEARED;
         this.fudge = fudge;
         range = symmetric(smeared ? (float) (Math.abs(fudge)+2.0) : 2f);
@@ -59,11 +62,11 @@ public final class TerrainNoise {
     private TerrainNoise(List<Layer> layers, boolean smeared, Range parametersRange) {
         mode = Mode.STACK;
         direct = null;
-        this.layers = List.copyOf(layers);
+        this.layers = layers.toArray(Layer[]::new);
         this.smeared = smeared;
         fudge = 0.0;
         float min=0f, max=0f;
-        for (Layer l : layers) {
+        for (Layer l : this.layers) {
             float magnitude = smeared ? (float) (Math.abs(l.fudge)+2.0) : 2f;
             float reach = magnitude * Math.abs(l.amplitude);
             min += -reach;
@@ -178,10 +181,10 @@ public final class TerrainNoise {
     public Range normalParametersRange() { return parametersRange; }
 
     /** Native Noise.export_flat_pt (simplex carries only x/y offsets). */
-    int nativeLayerCount(){return mode==Mode.STACK?layers.size():1;}
+    int nativeLayerCount(){return mode==Mode.STACK?layers.length:1;}
 
     List<NativeNoiseLayers.Layer> nativeLayers() {
-        if(mode==Mode.STACK)return layers.stream().map(l->l.lattice.nativeLayer(l.frequency,l.amplitude,l.fudge,false)).toList();
+        if(mode==Mode.STACK)return java.util.Arrays.stream(layers).map(l->l.lattice.nativeLayer(l.frequency,l.amplitude,l.fudge,false)).toList();
         return List.of(direct.nativeLayer(1.0,1f,fudge,mode==Mode.SIMPLEX));
     }
 

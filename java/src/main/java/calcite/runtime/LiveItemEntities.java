@@ -298,6 +298,9 @@ public final class LiveItemEntities {
 
         /** Ordinary stationary sheep's actual known food cell and neutral support. */
         default StockSheepEat.Food nativeSheepFood(Vec3 feet){return null;}
+        default boolean nativeSheepTravelStart(Vec3 feet,float width,float height,boolean ground){return false;}
+        default StockSheepEat.Food nativeSheepTravelFood(Vec3 feet,boolean meal){return null;}
+        default boolean nativeSheepTravelMeal(UUID source,Vec3 feet,float height)throws IOException{return false;}
         default NativeGroundCarry nativeSheepStill(Vec3 feet,double width,double height,Vec3 wanted,StockSheepEat.Food food,StockSheepEat.Turn turn){return null;}
         /** Same actual EAT post and ordinary grazing terrain owner, never a synthetic meal. */
         default boolean nativeSheepMeal(UUID source,Vec3 feet,float height,StockSheepEat.Food food)throws IOException{return false;}
@@ -368,7 +371,8 @@ public final class LiveItemEntities {
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
-        default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land){return null;}
+        default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land,String species,
+                  java.util.function.ToDoubleFunction<BlockPos> light){return null;}
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         /** Current held neutral adult kin's ground-navigation target. */
         default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}
@@ -2702,6 +2706,7 @@ public final class LiveItemEntities {
     StockZombieMeleeGoal.View airborneMeleeView(UUID victim){check();return mobs.airborneMeleeView(victim);}
     boolean nativeGroundMotion(UUID victim){check();return mobs.nativeGroundMotion(victim);}
     StockSheepEat.State nativeSheepEat(UUID victim){check();return mobs.nativeSheepEat(victim);}
+    StockSheepTravel nativeSheepTravel(UUID victim){check();return mobs.nativeSheepTravel(victim);}
 
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     StockChickenTravel nativeChickenTravel(UUID victim){check();return mobs.nativeChickenTravel(victim);}

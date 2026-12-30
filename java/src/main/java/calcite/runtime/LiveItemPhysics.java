@@ -334,9 +334,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }finally{discardNativeResidentReads();}
     }
     private static final int STROLL_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
-    @Override public StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land){
-        if(!captureResidentReads||!headlessFrameAudienceFree())return null;
-        return searchDryStroll(attempts,land,true);
+    private static final int STROLL_DIRT=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
+    @Override public StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land,String species,
+            java.util.function.ToDoubleFunction<BlockPos> light){
+        if(!captureResidentReads||!headlessFrameAudienceFree()||light==null)return null;
+        return searchDryStroll(attempts,land,true,species,light);
     }
     @Override public StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){
         // Same native ten held neutral grass/air choices as the existing
@@ -349,7 +351,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return searchDryStroll(attempts,land,false);
     }
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam){
+        return searchDryStroll(attempts,land,cachedSeam,null,null);
+    }
+    private boolean strollSupport(int state,boolean sheep){
+        return (state==STROLL_GRASS||sheep&&state==STROLL_DIRT)&&ResidentSpawnPosition.fullCollision(state);
+    }
+    private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam,String species,
+            java.util.function.ToDoubleFunction<BlockPos> light){
         if(attempts.size()!=10||baseResidentReads==null)return null;
+        boolean sheep="minecraft:sheep".equals(species),mooshroom="minecraft:mooshroom".equals(species);
         var choices=new ArrayList<BlockPos>();
         try(var reads=new HeldCollisionReads(level)){
             for(var p:attempts){
@@ -361,7 +371,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 // stable_within's solid-render test precedes path type,
                 // and an air support rejects before any other block read.
                 if(climbExitAir(s))continue;
-                if(s!=STROLL_GRASS||!ResidentSpawnPosition.fullCollision(s))return null;
+                if(!strollSupport(s,sheep))return null;
                 // The three-by-three native PathTypeStatic neighborhood
                 // is all one FULL column here, so cache hit/miss changes no
                 // source chunk keys. Any seam malus probe stays unproved.
@@ -377,18 +387,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++){
                     int sample=reads.state(p.offset(dx,dy,dz)).orElse(-1);
-                    if(dy==-1?sample!=STROLL_GRASS:!climbExitAir(sample))return null;
+                    if(dy==-1?!strollSupport(sample,sheep):!climbExitAir(sample))return null;
                 }
                 // Both LandRandomPos (no solid rise, no water) and
                 // DefaultRandomPos now have native WALKABLE, malus zero.
                 choices.add(p);
             }
         }
-        // best_place visits all accepted trials, including ties, after
-        // their generation. It reads grass below each in its own order.
-        for(var p:choices)baseResidentReads.load(p.offset(0,-1,0));
-        if(choices.isEmpty())return new StockDryStroll.Selection(true,null);
-        var target=choices.getFirst();
+        // Native best_place visits every accepted attempt in order.
+        // Grass is preferred by ordinary farm animals, but NOT by
+        // mooshrooms (their mycelium geometry remains outside this cut).
+        // Nonpreferred actual support uses the real level magic-light cost,
+        // not an invented equal score. Ties retain the earliest attempt.
+        BlockPos target=null;float best=Float.NEGATIVE_INFINITY;
+        for(var p:choices){
+            var below=p.offset(0,-1,0);
+            baseResidentReads.load(below);
+            int state=level.block(below).orElse(-1);
+            if(!strollSupport(state,sheep))return null;
+            float score;
+            if(!mooshroom&&state==STROLL_GRASS)score=10F;
+            else{
+                if(light==null)return null;
+                score=(float)light.applyAsDouble(p)-.5F;
+                if(!Float.isFinite(score)||score<-.5F||score>.5F)return null;
+            }
+            if(score>best){best=score;target=p;}
+        }
+        if(target==null)return new StockDryStroll.Selection(true,null);
         // GroundPathNavigation.createPath asks now_at and normalizes the
         // grass surface. The airborne owner rejects before a path
         // search; the grounded owner must supply its actual held path.
@@ -3653,6 +3679,55 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!climbExitAir(here))return null;
         return registry.commandText(below).equals("minecraft:grass_block[snowy=false]")
                 ?StockSheepEat.Food.GROUND:StockSheepEat.Food.NONE;
+    }
+    /** The shared walking/flight lane owns neutral grass/dirt terrain
+     * only. The earlier isolated plant or stone-floor stationary owner
+     * stays on its own exact source path. */
+    @Override public boolean nativeSheepTravelStart(Vec3 feet,float width,float height,boolean ground){
+        if(!headlessFrameAudienceFree()||residentFluids==null)return false;
+        if(ground){
+            if(feet.y()!=Math.floor(feet.y()))return false;
+            var cell=readBlock(feet,0);
+            try(var reads=new HeldCollisionReads(level)){
+                for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++){
+                    if(!strollSupport(reads.state(cell.offset(x,-1,z)).orElse(-1),true)
+                            ||!climbExitAir(reads.state(cell.offset(x,0,z)).orElse(-1)))return false;
+                }
+            }
+        }
+        return nativeGroundAnimalCarry(feet,width,height,SavedBodyMotion.REST,ground,false)!=null;
+    }
+    @Override public StockSheepEat.Food nativeSheepTravelFood(Vec3 feet,boolean meal){
+        if(!captureResidentReads||!headlessFrameAudienceFree())return null;
+        var cell=readBlock(feet,0);int here=level.block(cell).orElse(-1);
+        if(here<0||!climbExitAir(here))return null; // ordinary plant owner stays separate
+        var below=cell.offset(0,-1,0);int state=level.block(below).orElse(-1);
+        if(state<0||!climbExitAir(state)&&!inertEscapeCube(state))return null;
+        baseResidentReads.load(cell);baseResidentReads.load(below);
+        if(state!=STROLL_GRASS)return StockSheepEat.Food.NONE;
+        if(meal){
+            if(groundPost==null||!noSlimeReceivers(feet))return null;
+            // Native Sheep.ate posts immediately in the goal, before
+            // Navigation.tick and travel/step. Preserve this cache prefix.
+            eventNowReads(baseResidentReads,feet);
+        }
+        return StockSheepEat.Food.GROUND;
+    }
+    @Override public boolean nativeSheepTravelMeal(java.util.UUID source,Vec3 feet,float height)throws IOException{
+        if(source==null||groundPost==null||!headlessFrameAudienceFree()||!noSlimeReceivers(feet))return false;
+        var cell=readBlock(feet,0);
+        if(!climbExitAir(level.block(cell).orElse(-1))||level.block(cell.offset(0,-1,0)).orElse(-1)!=STROLL_GRASS)return false;
+        // Only later accepted events of this very body may already be
+        // queued. Its pre-travel EAT must be published before them.
+        for(var post:bodyReceipts)if(!(post instanceof GroundLanding ground)||!source.equals(ground.source())
+                ||!ground.event().equals("minecraft:step")&&!ground.event().equals("minecraft:hit_ground"))return false;
+        if(mobGriefing()){
+            var target=cell.offset(0,-1,0);
+            graze(SheepGrazing.Change.GRASS_TO_DIRT,target);
+            if(level.block(target).orElse(-1)!=STROLL_DIRT)return false;
+        }
+        bodyReceipts.addFirst(new GroundLanding(source,feet,-1,height,"minecraft:eat"));
+        return true;
     }
     @Override public boolean nativeSheepMeal(java.util.UUID source,Vec3 feet,float height,StockSheepEat.Food food)throws IOException{
         if(source==null||groundPost==null||food==StockSheepEat.Food.NONE||food!=nativeSheepFood(feet)

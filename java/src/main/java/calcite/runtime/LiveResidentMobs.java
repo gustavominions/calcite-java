@@ -264,6 +264,7 @@ final class LiveResidentMobs {
         StockFloatGoal.State floatGoal;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
+        StockSheepTravel sheepTravel;
         StockPigStroll.State pigStroll; // shared ordinary dry farm Stroll; historical field name
         StockFollowParent nativeParent;
         StockAirBreed airBreed;
@@ -271,6 +272,7 @@ final class LiveResidentMobs {
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
+            if(sheepTravel!=null){sheepTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
@@ -567,6 +569,7 @@ final class LiveResidentMobs {
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         var mob=mobs.get(uuid);if(mob!=null&&mob.groundMotion!=null)return Optional.of(mob.groundMotion.random());
         if(mob!=null&&mob.sheepEat!=null)return Optional.of(mob.sheepEat.voice().random());
+        if(mob!=null&&mob.sheepTravel!=null)return Optional.of(mob.sheepTravel.stroll().voice().random());
         if(mob!=null&&mob.pigStroll!=null)return Optional.of(mob.pigStroll.voice().random());
         if(mob!=null&&mob.nativeParent!=null)return Optional.of(mob.nativeParent.stroll().voice().random());
         if(mob!=null&&mob.airBreed!=null)return Optional.of(mob.airBreed.voice().random());
@@ -1050,6 +1053,15 @@ final class LiveResidentMobs {
             if(mob.pigStroll==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
+        if(ambientSounds!=null&&canonicalSheepTravel(mob)&&world.nativeSheepTravelStart(mob.pos,(float)mob.width(),(float)mob.height(),mob.ground)){
+            if(birth!=null)mob.sheepTravel=StockSheepTravel.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.sheepTravel=StockSheepTravel.initial(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.sheepTravel==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         if(ambientSounds!=null&&canonicalSheepEat(mob)){
             if(birth!=null)mob.sheepEat=StockSheepEat.State.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1227,8 +1239,17 @@ final class LiveResidentMobs {
                 &&adult.stuck==LiveItemEntities.ResidentStuck.NONE&&!adult.pendingLidMove&&knownCarryPeer(adult);
     }
     private boolean canonicalFarmStroll(Mob m){
+        return (m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:pig"))
+                &&canonicalOrdinaryFarmTravel(m);
+    }
+    private boolean canonicalSheepTravel(Mob m){
         var fields=m.original.children();
-        if(!m.name.equals("minecraft:cow")&&!m.name.equals("minecraft:mooshroom")&&!m.name.equals("minecraft:pig"))return false;
+        return m.name.equals("minecraft:sheep")&&!fields.containsKey("Type")
+                &&(!fields.containsKey("Color")||fields.get("Color") instanceof ByteTag color&&color.value()>=0&&color.value()<16)
+                &&savedAmbientBoolean(fields.get("Sheared"))&&canonicalOrdinaryFarmTravel(m);
+    }
+    private boolean canonicalOrdinaryFarmTravel(Mob m){
+        var fields=m.original.children();
         if(m.appearance!=null){
             if(!m.appearance.sound().equals("minecraft:classic")
                     ||fields.containsKey("sound_variant")&&(!(fields.get("sound_variant") instanceof StringTag)
@@ -1790,6 +1811,13 @@ final class LiveResidentMobs {
                     tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.pigStroll=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+            }
+            if(m.sheepTravel!=null){
+                if(tickNativeFarmStroll(m,from,owner,gameTime)){
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.sheepTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
                 m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.sheepEat!=null){
@@ -2670,7 +2698,7 @@ final class LiveResidentMobs {
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             var turn=StockPigStroll.step(prior,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    world::nativeDryFarmStrollSelect);
+                    nativeFarmSearch(m));
             if(turn==null)return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
@@ -2734,18 +2762,22 @@ final class LiveResidentMobs {
     StockPigStroll.State nativeFarmStroll(UUID id){var m=mobs.get(id);return m==null?null:m.pigStroll;}
     StockPigStroll.State nativePigStroll(UUID id){return nativeFarmStroll(id);}
     private boolean tickNativeFarmStroll(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
-        if(owner==null||ambientSounds==null||m.look==null||!canonicalFarmStroll(m)||mobs.size()!=1||!owner.simpleVerticalResidents(from)
+        var sheepBefore=m.sheepTravel;boolean sheep=sheepBefore!=null;
+        if(owner==null||ambientSounds==null||m.look==null||!(sheep?canonicalSheepTravel(m):canonicalFarmStroll(m))
+                ||mobs.size()!=1||!owner.simpleVerticalResidents(from)
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()
                 ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null
                 ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
-        var before=m.pigStroll;
+        var before=sheep?sheepBefore.stroll():m.pigStroll;
         if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
-            var turn=StockPigStroll.step(before,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    world::nativeDryFarmStrollSelect);
-            if(turn==null)return false;
+            var upper=sheep?StockSheepTravel.step(sheepBefore,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
+                    nativeFarmSearch(m),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
+            var turn=sheep?(upper==null?null:upper.stroll()):StockPigStroll.step(before,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
+                    nativeFarmSearch(m));
+            if(turn==null||sheep&&upper.meal()!=StockSheepEat.Food.NONE&&!owner.noSlimeReceivers(m.pos))return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
                 // The held Stroll choice already proved air over the
@@ -2770,12 +2802,21 @@ final class LiveResidentMobs {
                 if(y==null||y!=m.pos.y()||!m.ground)return false;
                 nav.groundedWanted(y);
             }
-            nav.controls(m.pos,m.name.equals("minecraft:pig")?.25:(double).2F);
+            nav.controls(m.pos,sheep?(double).23F:m.name.equals("minecraft:pig")?.25:(double).2F);
             var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
             if(control.lifted()||control.jump().moving())return false;
             var wanted=control.wanted();
             if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
-            var move=m.ground?null:world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
+            LiveItemEntities.Move move;
+            if(sheep){
+                // Sheep may eat its grass into a real dirt cell. The
+                // already owned neutral full-cube collector proves the
+                // complete mixed floor sweep, not a uniform-plane guess.
+                var carried=world.nativeGroundAnimalCarry(m.pos,m.width(),m.height(),wanted,m.ground,false);
+                if(carried==null||carried.displacement().x()!=wanted.x()||carried.displacement().z()!=wanted.z())return false;
+                move=carried.move();
+                if(!move.onGround()&&carried.displacement().y()!=wanted.y())return false;
+            }else move=m.ground?null:world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
             if(move==null){
                 var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
                 if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
@@ -2795,6 +2836,24 @@ final class LiveResidentMobs {
                 if(step&&sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
                         (float)m.width(),(float)m.height(),wanted,step,fall.landedDistance().isPresent()))return false;
             }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            if(sheep){
+                // The actual food reads and its event receipt came from
+                // the upper selector BEFORE travel. Publish its authorized
+                // terrain mutation only after the complete candidate held.
+                if(upper.meal()!=StockSheepEat.Food.NONE&&!world.nativeSheepTravelMeal(m.uuid,m.pos,(float)m.height()))
+                    throw new IOException("lost checked native sheep meal");
+                if(upper.started()){m.grazing.start();m.grazes++;}
+                if(upper.goalTick()){
+                    var cell=navTarget(m.pos);
+                    var observed=new SheepGrazing.Terrain(){
+                        public boolean edible(BlockPos b){return false;}
+                        public boolean grassBlock(BlockPos b){return b.equals(cell.offset(0,-1,0))&&upper.meal()==StockSheepEat.Food.GROUND;}
+                    };
+                    var meal=m.grazing.tick(cell,m.pos,observed,false,(byte)(m.color|(m.sheared?16:0)),m.growth);
+                    if(meal!=null)m.sheared=(meal.wool()&16)!=0;
+                }
+                if(m.grazing.remaining()!=upper.remaining())throw new IllegalStateException("shared native sheep goal clock lost");
+            }
             if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
             if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
             m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
@@ -2807,13 +2866,26 @@ final class LiveResidentMobs {
             m.fallDistance=fall.pendingDistance();
             // The authoritative self-move alone continues this private
             // history. Generic/foreign relocation still retires it.
-            m.pigStroll=null;relocate(m,at);m.ground=move.onGround();
-            m.pigStroll=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence);
-            if(m.nativeBodyRandom)m.aiRandom.restore(m.pigStroll.voice().random());
+            m.pigStroll=null;m.sheepTravel=null;relocate(m,at);m.ground=move.onGround();
+            var next=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence);
+            if(sheep)m.sheepTravel=new StockSheepTravel(next,upper.remaining(),upper.running());
+            else m.pigStroll=next;
+            if(m.nativeBodyRandom)m.aiRandom.restore(next.voice().random());
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}
     }
-    StockSheepEat.State nativeSheepEat(UUID id){var m=mobs.get(id);return m==null?null:m.sheepEat;}
+    StockSheepTravel nativeSheepTravel(UUID id){var m=mobs.get(id);return m==null?null:m.sheepTravel;}
+    StockSheepEat.State nativeSheepEat(UUID id){
+        var m=mobs.get(id);if(m==null)return null;
+        var travel=m.sheepTravel;
+        return travel==null?m.sheepEat:new StockSheepEat.State(travel.stroll().voice(),travel.remaining(),travel.running(),travel.stroll().look());
+    }
+    private StockDryStroll.Search nativeFarmSearch(Mob m){
+        return (attempts,land)->{
+            int darkening=magicDarkening.getAsInt();
+            return world.nativeDryFarmStrollSelect(attempts,land,m.name,p->magicLight(p,darkening));
+        };
+    }
     private boolean tickNativeSheepEat(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
         if(owner==null||ambientSounds==null||m.look==null||!canonicalSheepEat(m)||mobs.size()!=1
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()
