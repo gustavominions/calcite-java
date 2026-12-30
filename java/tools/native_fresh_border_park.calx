@@ -1,0 +1,53 @@
+/// Actual native level-34 decorated_saved → Whole.init_only → journal_bytes.
+/// The input is the physical ordinary generated Java border receipt, not an
+/// invented marker or FULL promotion. Native reads all six stored heightmaps.
+module native_fresh_border_park
+
+import std.fs.{read}
+import std.io.{write,flush}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Whole,decorated_saved,journal_bytes}
+import storage.chunk.{ChunkData,ChunkFormat}
+import storage.region.{Compression}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import world.chunk.{BlockStates}
+import world.light.{LightStates}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+import worldgen.generator.{Parked}
+import worldgen.blending.{chunk_biomes}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let format=ChunkFormat.new(reg)!
+    let context=ChunkContext {format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let raw=read("physical-parked.nbt")!
+    var at=0usize
+    var budget=Accounter.unlimited()
+    let Tag.Compound(root)=read_unnamed(raw,mut at,mut budget)! else panic("native ordinary initial light root")
+    let input=ChunkData.parse(format,-4,24,root,mut logs)!!
+    if input.status!=format.init_light_status() or input.light_correct {panic("not actual level-34 physical cut")}
+    let pos=input.pos
+    let update=input.last_update
+    let structures=input.structures.copy()
+    let quart=chunk_biomes(format,input,-4,24)
+    let made=RegionChunk.saved(f,input,-64,384)
+    let saved=decorated_saved(context,LightStates.new(),Parked {x:pos.x,z:pos.z,made:made,biomes:quart,structures:structures,decorated:true})
+    if not saved.init_only or not saved.fresh or not saved.whole or saved.lighted {panic("not native fresh level-34 holder")}
+    let whole=Whole {chunk:saved.chunk,rest:saved.rest!,last_update:update,init_only:saved.init_only,light_on:false}
+    let bytes=journal_bytes(context,pos,whole)!
+    if bytes[4]!=3u8 {panic("native stored save framing")}
+    write(bytes);flush()
+}

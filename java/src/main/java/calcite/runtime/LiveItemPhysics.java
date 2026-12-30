@@ -3364,6 +3364,57 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground,hitX||hitZ),plan);
         }
     }
+    /** Thrown.tick_start/go/tick_end: first box bubble query, actual
+     * center ray, one direct inside movement and final fluid peeks. Every
+     * present row of the complete dry shell is physically held air, and
+     * missing rows can only contribute ordinary absent block reads.
+     * The already accepted Java ray/end is never replaced. */
+    @Override public LiveItemEntities.NativeSnowballReads acceptNativeSnowballDryReads(Vec3 from,Vec3 to,calcite.game.BlockRaycast.Hit ray,boolean first){
+        var none=LiveItemEntities.NativeSnowballReads.NONE;
+        if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||!(residentFluids instanceof LiveFluidCurrents)
+                ||ray==null||!ray.missed()||ray.border()||!ray.point().equals(to))return none;
+        var wanted=new Vec3(to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+        if(wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z()>=4)return none;
+        var center=ChunkPos.containing(from.x(),from.z());
+        if(!center.equals(ChunkPos.containing(to.x(),to.z()))||!level.fullResident(center))return none;
+        var cover=simpleDryCover(from,.25,.25,wanted);
+        if(cover==null||!heldOrMissingAirRows(cover))return none;
+        var plan=residentReadPlan(true);
+        if(first){
+            var b=box(from);int x0=floor(b.minX()),x1=floor(b.maxX()),y=floor(b.minY());
+            int z0=floor(b.minZ()),z1=floor(b.maxZ());
+            // Native BlockScanUtils: section X then Z then Y. Within
+            // each section its source FULL key never changes.
+            for(int x=x0>>4;x<=x1>>4;x++)for(int z=z0>>4;z<=z1>>4;z++)
+                plan.load(new BlockPos(Math.max(x0,x<<4),y,Math.max(z0,z<<4)));
+        }
+        var exactRay=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public java.util.List<Aabb> boxes(BlockPos at,calcite.game.BlockRaycast.ShapeKind kind){
+                plan.load(at);
+                return java.util.List.of(); // complete actual held-air/absent proof above
+            }
+        },from,to,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+        if(!exactRay.equals(ray))return none;
+        // Reuse the independently native-audited direct geometry owner
+        // (not the living axis legs). The two-block bound precludes the
+        // native 16-step inside budget. Here every met block/fluid is
+        // actually air or absent, so only its ordered load reads remain.
+        var direct=calcite.game.InsideTraversal.intersected(from,to,box(to).deflate((double)1.0e-5F));
+        for(var met:direct.met()){
+            var at=met.position();if(at.y()>=minY&&at.y()<maxY)plan.load(at);
+        }
+        dryItemFluidReads(plan,to);
+        if(!level.acceptResidentReads(plan))return none;
+        // Keep an already-existing seeded fluid continuation only where
+        // the old ordinary fluid owner had every actual required holder
+        // and its genuine callbacks. No new future splash authority.
+        var inner=box(to).deflate(.001);
+        int x0=(floor(inner.minX())-1)>>4,x1=((int)Math.ceil(inner.maxX()))>>4;
+        int z0=(floor(inner.minZ())-1)>>4,z1=((int)Math.ceil(inner.maxZ()))>>4;
+        boolean full=groundPost!=null&&projectileSplashSound!=null;
+        for(int z=z0;z<=z1&&full;z++)for(int x=x0;x<=x1&&full;x++)full=level.fullResident(new ChunkPos(x,z))&&level.loadedColumn(x,z);
+        return full?LiveItemEntities.NativeSnowballReads.DRY_FLUID_CONTINUITY:LiveItemEntities.NativeSnowballReads.DRY;
+    }
     private static final double PRECISE_DISTANCE=0.9999900000002526;
     @Override public double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){
         // The first-tick scan uses the full inclusive box. The inside walk uses deflated end

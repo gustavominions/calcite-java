@@ -43,7 +43,7 @@ final class LiveSnowballs {
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age,portalCooldown,unhurt;
-        boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed;
+        boolean inWater,leftOwner,shot,nativeFluidCandidate,privateSplashSeed,nativeReadCandidate;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved,nativeLaunch;
         double fallDistance,pendingLidDy;
         long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
@@ -132,7 +132,7 @@ final class LiveSnowballs {
     private void applyPush(Ball b,LiveItemEntities.Move moved){
         relocate(b,moved.position());b.velocity=moved.velocity();b.ground=moved.onGround();b.pushObserved=true;
         // New physical geometry invalidates the old uninterrupted splash receipt.
-        b.nativeFluidCandidate=false;dirty.add(b.column());
+        b.nativeFluidCandidate=false;b.nativeReadCandidate=false;dirty.add(b.column());
     }
     boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int id,Vec3 wanted){
         var b=nativePushBall(id);if(b==null||wanted.x()!=0||wanted.z()!=0||wanted.y()>=0||!owner.simpleCarryResidents(box(b),wanted))return false;
@@ -208,6 +208,19 @@ final class LiveSnowballs {
         return StockSavedProjectileFluid.common(root,Set.of("Item"),false)&&stack.count()==1&&stack.patch().isEmpty()
                 &&root.children().get("Item").equals(StockItemData.toSavedPlay(stack));
     }
+    private static boolean canonicalSavedRead(CompoundTag root,Stack stack)throws IOException{
+        var f=root.children();
+        // Native Body.load can restore accumulated airborne fall. The
+        // separate seeded splash lane keeps its original zero-fall gate.
+        if(!(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0
+                ||Double.doubleToRawLongBits(fall.value())==Long.MIN_VALUE||!new ByteTag((byte)0).equals(f.get("OnGround"))
+                ||!new ShortTag((short)0).equals(f.get("Fire"))||!new ShortTag((short)300).equals(f.get("Air"))
+                ||!(f.get("Rotation") instanceof ListTag angles)||angles.elementType()!=5||angles.elements().size()!=2
+                ||!(angles.elements().get(0) instanceof FloatTag yaw)||!(angles.elements().get(1) instanceof FloatTag pitch)
+                ||!Float.isFinite(yaw.value())||!Float.isFinite(pitch.value()))return false;
+        var normalized=new LinkedHashMap<>(f);normalized.put("fall_distance",new DoubleTag(0));
+        return canonicalSavedSplash(new CompoundTag(normalized),stack);
+    }
     private Legacy madeBody(int id){
         return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));
     }
@@ -231,6 +244,7 @@ final class LiveSnowballs {
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,stack,pos,vel,body);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();
         ball.nativeFluidCandidate=splash&&body!=null;ball.privateSplashSeed=selected;
+        ball.nativeReadCandidate=canonicalSavedRead(root,stack);
         ball.nativePushCandidate=canonicalSavedPush(root,stack,vel);admit(ball);return true;
     }
     boolean launch(UUID owner,Stack held,AuthoritativeMovement.Snapshot player,java.util.random.RandomGenerator random)throws IOException{
@@ -326,7 +340,7 @@ final class LiveSnowballs {
             if(ball.age==0){
                 // ThrowableProjectile handles bubble columns in its constructor box before gravity.
                 double up=world.snowballBubbleY(ball.pos,ball.pos,previous.y(),true);
-                if(up!=previous.y()){previous=new Vec3(previous.x(),up,previous.z());ball.nativeFluidCandidate=false;}
+                if(up!=previous.y()){previous=new Vec3(previous.x(),up,previous.z());ball.nativeFluidCandidate=false;ball.nativeReadCandidate=false;}
             }
             var v=new Vec3(previous.x()*inertia,(previous.y()-(ball.noGravity?0:.03))*inertia,previous.z()*inertia);
             var end=new Vec3(ball.pos.x()+v.x(),ball.pos.y()+v.y(),ball.pos.z()+v.z());
@@ -387,7 +401,7 @@ final class LiveSnowballs {
                 // hit callback cancels. That temporary native hit pose
                 // is not represented by this Java cancellation path.
                 if(ball.pendingLidMove){ball.age--;return;}
-                ball.shot=true;ball.nativeFluidCandidate=false;
+                ball.shot=true;ball.nativeFluidCandidate=false;ball.nativeReadCandidate=false;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)){impact(ball,from,gameTime);return;}
@@ -398,14 +412,33 @@ final class LiveSnowballs {
             relocate(ball,end);ball.nativePushCandidate=false;
             double pushed=world.snowballBubbleY(old,end,v.y(),false);
             ball.velocity=pushed==v.y()?v:new Vec3(v.x(),pushed,v.z());
-            if(pushed!=v.y())ball.nativeFluidCandidate=false;
+            if(pushed!=v.y()){ball.nativeFluidCandidate=false;ball.nativeReadCandidate=false;}
             // Native Thrown.go precedes tick_end; shoot starts at the
             // actual accepted endpoint, before the base fluid read.
             firstShot(ball);
-            var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,ball.pos,ball.velocity,.25F,.25F,.2125F,ball.inWater,ball.age==1,
-                    EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
-            if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();}
-            else{ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
+            var dryReads=LiveItemEntities.NativeSnowballReads.NONE;
+            if(ball.nativeReadCandidate&&!ball.inWater&&!ball.ground&&!ball.pendingLidMove&&from.equals(to)&&hit==null&&!solid
+                    &&ball.shot&&ball.owner==null&&owner.isolatedSnowballDryReads(new Aabb(old.x()-.125,old.y(),old.z()-.125,
+                            old.x()+.125,old.y()+.25,old.z()+.125),v))
+                dryReads=world.acceptNativeSnowballDryReads(old,end,block,ball.age==1);
+            if(dryReads!=LiveItemEntities.NativeSnowballReads.NONE){
+                // Body.land accumulates the actual dry airborne direct
+                // motion. No support, damage, splash or receiver exists.
+                ball.fallDistance=calcite.game.BodyKinematics.fall(ball.fallDistance,end.y()-old.y(),false,false,false).pendingDistance();
+                ball.pushObserved=true;ball.inWater=false;
+                ball.nativeFluidCandidate&=dryReads==LiveItemEntities.NativeSnowballReads.DRY_FLUID_CONTINUITY;
+            }else{
+                ball.nativeReadCandidate=false;
+                var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,ball.pos,ball.velocity,.25F,.25F,.2125F,ball.inWater,ball.age==1,
+                        EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
+                if(immersed!=null){
+                    ball.inWater=immersed.wet();ball.velocity=immersed.velocity();
+                    // The existing accepted nonliving base-water owner
+                    // resets fall, including a previously written dry fall.
+                    if(ball.inWater&&ball.pushObserved)ball.fallDistance=0;
+                }
+                else{ball.inWater=world.fluid(ball.pos)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
+            }
             double horizontal=Math.sqrt(v.x()*v.x()+v.z()*v.z());
             ball.pitch=turn(ball.pitch,ResidentRotation.direction(v.y(),horizontal));
             ball.yaw=turn(ball.yaw,ResidentRotation.direction(v.x(),v.z()));

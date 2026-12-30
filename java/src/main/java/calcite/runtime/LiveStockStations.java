@@ -26,6 +26,7 @@ public final class LiveStockStations {
     private static final class Entry {
         final StockStationMenu menu;
         CompoundTag saved;
+        int shownBottles=-1;
         Entry(StockStationMenu menu,CompoundTag saved) { this.menu=menu;this.saved=saved; }
     }
     private final LivePlayWorld world;
@@ -34,9 +35,16 @@ public final class LiveStockStations {
     private final StockStationRecipes recipes;
     private final Map<BlockPos,Entry> active=new HashMap<>();
     private Drops drops=(pos,stacks)->null;
+    private Drops brewingDrops=(pos,stacks)->drops.reserve(pos,stacks);
 
     LiveStockStations(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,StockStationRecipes recipes) {
         this.world=world;this.level=level;this.blocks=blocks;this.recipes=recipes;
+        if(blocks!=null)blocks.stationLifecycle(active::remove,chunk->active.keySet().removeIf(pos->pos.chunk().equals(chunk)));
+    }
+    void bindNativeBrewingSpills(LiveItemEntities items){
+        if(blocks!=null&&blocks.stationLevelRandom() instanceof StockLevelRandom random){
+            brewingDrops=(pos,stacks)->items.prepareOrdinaryBrewRemainder(pos,stacks,random).map(drop->(Runnable)drop::commit).orElse(null);
+        }
     }
     void drops(Drops sink) { drops=java.util.Objects.requireNonNull(sink); }
     /** Create the per-view state of a station without a block entity. */
@@ -259,6 +267,13 @@ public final class LiveStockStations {
         int bracket=text.indexOf('[');
         return (bracket<0?text:text.substring(0,bracket)).equals(block(kind));
     }
+    private static float savedSpeed(Tag speed){
+        return switch(speed){
+            case FloatTag f->f.value();case DoubleTag d->(float)d.value();case IntTag i->i.value();
+            case LongTag l->l.value();case ShortTag s->s.value();case ByteTag b->b.value();
+            case null,default->1;
+        };
+    }
     private boolean restore(Entry entry,CompoundTag tag) {
         var fields=tag.children();
         var stacks=new Stack[entry.menu.size()];
@@ -271,7 +286,7 @@ public final class LiveStockStations {
             stacks[slot]=read.stack();
         }
         for(int i=0;i<stacks.length;i++)entry.menu.setSlot(i,stacks[i]);
-        float speed=fields.get("speed_multiplier") instanceof FloatTag n?n.value():1;
+        float speed=savedSpeed(fields.get("speed_multiplier"));
         var used=new LinkedHashMap<String,Integer>();
         if(fields.get("RecipesUsed") instanceof CompoundTag c)
             c.children().forEach((key,value)->used.put(key,number(value,0)));
@@ -279,7 +294,7 @@ public final class LiveStockStations {
                 ?new int[]{number(fields.get("lit_time_remaining"),0),number(fields.get("lit_total_time"),0),
                     number(fields.get("cooking_time_spent"),0),number(fields.get("cooking_total_time"),200)}
                 :new int[]{number(fields.get("BrewTime"),0),number(fields.get("Fuel"),0)};
-        entry.menu.restoreData(data,speed,used);
+        entry.menu.restoreData(data,speed,used,entry.saved==null);
         if(!entry.menu.kind().furnace())
             entry.menu.brewingTotals(number(fields.get("total_brew_time"),400),number(fields.get("total_fuel"),20));
         entry.saved=tag;
@@ -324,18 +339,13 @@ public final class LiveStockStations {
         var current=world.blockEntity(pos);
         if(current.isEmpty()||!current.get().equals(entry.saved)||current.get().children().containsKey("LootTable"))return false;
         var before=entry.saved;
-        var speed=before.children().get("speed_multiplier");
-        float savedSpeed=switch(speed){
-            case FloatTag f->f.value();case DoubleTag d->(float)d.value();case IntTag i->i.value();
-            case LongTag l->l.value();case ShortTag s->s.value();case ByteTag b->b.value();
-            case null,default->1;
-        };
+        float savedSpeed=savedSpeed(before.children().get("speed_multiplier"));
         boolean touch=expected.commandSetSlot(slot,stack,savedSpeed);
         try {
-            var list=new ArrayList<Tag>();
-            for(int n=0;n<expected.size();n++)if(expected.slot(n)!=null)list.add(slotted(expected.slot(n),n));
+            var slots=new ArrayList<Stack>(expected.size());
+            for(int n=0;n<expected.size();n++)slots.add(expected.slot(n));
             var changes=new LinkedHashMap<String,Tag>();
-            changes.put("Items",new ListTag(list.isEmpty()?0:10,list));
+            changes.put("Items",StockCrafterGrid.pack(slots));
             if(touch&&expected.kind().furnace()){
                 var data=expected.data();
                 changes.put("cooking_time_spent",new IntTag(data[2]));
@@ -351,7 +361,8 @@ public final class LiveStockStations {
     }
 
     /** Commit menu edits to the block entity and notify nearby comparators. */
-    public boolean save(BlockPos pos) throws IOException {
+    public boolean save(BlockPos pos) throws IOException {return save(pos,true);}
+    private boolean save(BlockPos pos,boolean notifyInventory)throws IOException {
         var entry=active.get(pos);
         if(entry==null||!valid(pos,entry.menu.kind()))return false;
         var current=world.blockEntity(pos);
@@ -378,10 +389,15 @@ public final class LiveStockStations {
         boolean inventoryChanged=!changes.get("Items").equals(entry.saved.children().get("Items"));
         boolean changed=world.blockEntityFields(pos,changes);
         entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("station lost its block entity"));
-        if(inventoryChanged&&changed)blocks.analogChanged(pos);
+        if(notifyInventory&&inventoryChanged&&changed)blocks.analogChanged(pos);
         return true;
     }
-    private void visual(BlockPos pos,StockStationMenu menu) throws IOException {
+    private void visual(BlockPos pos,Entry entry) throws IOException {
+        var menu=entry.menu;int bottleMask=-1;
+        if(menu.kind()==StockStationMenu.Kind.BREWING_STAND){
+            bottleMask=0;for(int i=0;i<3;i++)if(menu.slot(i)!=null)bottleMask|=1<<i;
+            if(bottleMask==entry.shownBottles)return;
+        }
         var state=world.state(pos);
         if(state.isEmpty())return;
         var registry=VanillaWorldRegistries.v26_4_1();
@@ -407,20 +423,38 @@ public final class LiveStockStations {
         if(changed) {
             var next=registry.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(text.substring(0,bracket)),
                     "properties",new CompoundTag(props))));
-            world.replace(pos,next,menu.kind().furnace()?3:2);
+            if(world.replace(pos,next,menu.kind().furnace()?3:2).isEmpty())return;
         }
+        if(bottleMask>=0)entry.shownBottles=bottleMask;
     }
     /** Existing actual ordinary station row evaluation, shared by the
      * bounded private managed station owner; its preflight proves no drop path. */
     private void tickStation(BlockPos pos,boolean strict)throws IOException{
         var live=menu(pos);
         if(live.isEmpty()){if(strict)throw new IOException("managed stock station owner disappeared");return;}
-        var menu=live.orElseThrow();
+        var entry=active.get(pos);var menu=live.orElseThrow();var before=entry.saved;
+        boolean brew=menu.kind()==StockStationMenu.Kind.BREWING_STAND;
+        var kept=brew?menu.brewingRuntime():null;
         var remainders=menu.tick(StockStationMenu.stockFuel(menu.kind()));
-        Runnable commit=remainders.isEmpty()?()->{}:strict?null:drops.reserve(pos,remainders);
-        if(commit==null){restore(active.get(pos),active.get(pos).saved);if(strict)throw new IOException("private station cannot publish drops");return;}
-        if(save(pos)){commit.run();visual(pos,menu);}
-        else if(strict)throw new IOException("managed station row lost saved source");
+        var turn=menu.brewingTurn();
+        Runnable commit;
+        try{commit=remainders.isEmpty()?()->{}:strict?null:(brew?brewingDrops:drops).reserve(pos,remainders);}
+        catch(IOException failure){restoreFailedTick(entry,before,kept);throw failure;}
+        if(commit==null){restoreFailedTick(entry,before,kept);if(strict)throw new IOException("private station cannot publish drops");return;}
+        try{
+            // A brewing completion's spill and event precede its comparator
+            // notification and bottle state. Never publish before the actual
+            // checked station row has accepted the result.
+            if(!save(pos,!brew||strict)){
+                if(strict)throw new IOException("managed station row lost saved source");restoreFailedTick(entry,before,kept);return;
+            }
+        }catch(IOException failure){restoreFailedTick(entry,before,kept);throw failure;}
+        commit.run();
+        if(brew&&!strict){if(turn.completed())blocks.brewingFinished(pos);if(turn.changed())blocks.analogChanged(pos);}
+        visual(pos,entry);
+    }
+    private void restoreFailedTick(Entry entry,CompoundTag before,StockStationMenu.BrewRuntime kept){
+        restore(entry,before);if(kept!=null)entry.menu.restoreBrewingRuntime(kept);
     }
     void tickManagedStation(BlockPos pos,CompoundTag row)throws IOException{
         if(!calcite.world.ManagedHeatStation.canonicalStation(row)||!world.uniqueBlockEntity(pos,row)||kind(row)==null||!kind(row).furnace()&&kind(row)!=StockStationMenu.Kind.BREWING_STAND)

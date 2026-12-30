@@ -32,6 +32,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final BlockIds ids;
     private final LiveFluidWorld fluids;
     private final LiveWaterBlocks waterBlocks;
+    private java.util.function.Consumer<BlockPos> stationRetired=p->{};
+    private java.util.function.Consumer<BlockPos.ChunkPos> stationUnloaded=p->{};
+    void stationLifecycle(java.util.function.Consumer<BlockPos> retired,java.util.function.Consumer<BlockPos.ChunkPos> unloaded){
+        stationRetired=Objects.requireNonNull(retired);stationUnloaded=Objects.requireNonNull(unloaded);
+    }
+    java.util.random.RandomGenerator stationLevelRandom(){return fluids.random();}
+    void brewingFinished(BlockPos pos){fluids.eventFrom(pos,1035,0,-1);}
     @FunctionalInterface interface NaturalPlantRemoval{
         boolean remove(BlockPos pos,int state,int replacement,java.util.random.RandomGenerator random);
     }
@@ -263,6 +270,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         var pos = new BlockPos(packed.x(), packed.y(), packed.z());
         int next = edit.block().stateId();
         if (!name(world.previousState()).equals(name(next))) {
+            stationRetired.accept(pos);
             if(StockBellShape.handles(world.previousState()))bells.forget(pos);
             waterBlocks.placed(pos,next);
             fluidPlaced(pos,next);
@@ -342,7 +350,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void bindManagedHopperRows(){hoppers.bindManagedRows();}
     void tickManagedHopper(BlockPos pos,int state,java.util.Set<BlockPos> stores,LiveItemEntities.ManagedHopperItem suction,calcite.world.ManagedRuntimeLease lease)throws IOException{hoppers.tickManaged(pos,state,stores,suction,lease);}
     void resumeBlockEntity(calcite.wire.NbtCodec.CompoundTag entity) { pistons.resume(entity); hoppers.resume(entity); }
-    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk);bells.unload(chunk); }
+    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk);bells.unload(chunk);stationUnloaded.accept(chunk); }
     int noteInstrument(BlockPos pos,int state){
         return calcite.world.StockNoteInstruments.update(state,read(pos.offset(0,1,0)),read(pos.offset(0,-1,0)));
     }

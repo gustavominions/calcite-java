@@ -304,6 +304,46 @@ public final class FreshStockLighting {
                 update.isEmpty()?null:new CompoundTag(update)));
     }
 
+    /** Native decorated_saved → Whole.init_only → generated_for_save:
+     * no transient NOISE_BIOMES or false isLightOn key, all six stock
+     * heightmaps, actual proto ticks/marks, current save time. */
+    static ChunkNbtDocument parkOrdinaryInitializeLight(FreshStockDecoration.Column column,long gameTime)throws java.io.IOException{
+        if(!column.entities().isEmpty()||!column.blockEntities().isEmpty()||!column.pois().isEmpty()
+                ||!LegacyProtoCompletion.emptyStructures(column.structures()))
+            throw new java.io.IOException("fresh partial column requires additional storage owners");
+        var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();int bottom=world.minY()>>4;
+        var sections=new ArrayList<Tag>();
+        for(int y=bottom;y<bottom+world.sectionCount();y++)
+            sections.add(terrain.storageSection(y,GeneratedBlockRegistry.stock(),false).tag());
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:List.of(WorldChunk.Heightmap.OCEAN_FLOOR,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.WORLD_SURFACE,
+                WorldChunk.Heightmap.OCEAN_FLOOR_WG,WorldChunk.Heightmap.WORLD_SURFACE_WG))
+            heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
+        var post=new ArrayList<Tag>();
+        for(var offsets:terrain.postProcessing()){
+            var marks=new ArrayList<Tag>();for(int offset:offsets)marks.add(new ShortTag((short)offset));
+            post.add(new ListTag(marks.isEmpty()?0:2,marks));
+        }
+        var empty=new ListTag(0,List.of());
+        var fields=new LinkedHashMap<String,Tag>(ChunkNbtDocument.createFull(pos,bottom).tag().children());
+        fields.put("LastUpdate",new LongTag(gameTime));fields.put("status",new StringTag("minecraft:initialize_light"));
+        var structures=new LinkedHashMap<String,Tag>();
+        for(var name:List.of("References","starts")){var tag=column.structures().children().get(name);if(tag!=null)structures.put(name,tag);}
+        fields.put("structures",new CompoundTag(structures));fields.put("Heightmaps",new CompoundTag(heights));
+        fields.put("sections",new ListTag(10,sections));
+        // Writer emits the proto entity list just after sections, before ticks.
+        var ordered=new LinkedHashMap<String,Tag>();
+        var packed=SavedChunkTicks.WORLDGEN.pack(gameTime,column.ticks()).children();
+        fields.put("block_ticks",packed.get("block_ticks"));fields.put("fluid_ticks",packed.get("fluid_ticks"));
+        fields.put("PostProcessing",new ListTag(9,post));
+        for(var row:fields.entrySet()){
+            ordered.put(row.getKey(),row.getValue());
+            if(row.getKey().equals("sections"))ordered.put("entities",empty);
+        }
+        return ChunkNbtDocument.createFull(pos,bottom).withTag(new CompoundTag(ordered));
+    }
+
     /** Serialize the actual generated decorated column before any lighting operation.
      * Empty entity/POI/structure state only: the narrow managed Anvil owner has no
      * live sidecar authority. All six unlit heightmaps and quart palettes are retained. */

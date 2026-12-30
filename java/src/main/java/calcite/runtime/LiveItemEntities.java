@@ -131,6 +131,7 @@ public final class LiveItemEntities {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
     enum NativeItemReads { NONE,FAST,NORMAL,NORMAL_EDGE }
+    enum NativeSnowballReads { NONE,DRY,DRY_FLUID_CONTINUITY }
     public record ItemSurface(float speed,float friction) {}
     /** Stock dry movement proof: support friction at entry, speed at the resolved position. */
     public record DryFloor(Move move,float friction,float speed,boolean honey) {
@@ -341,6 +342,9 @@ public final class LiveItemEntities {
             snowballBlockHit(hit);
         }
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
+        /** A saved, already-shot ordinary ownerless body, after the actual
+         * accepted dry local ray. No hit or new audience is authorized. */
+        default NativeSnowballReads acceptNativeSnowballDryReads(Vec3 from,Vec3 to,calcite.game.BlockRaycast.Hit ray,boolean first){return NativeSnowballReads.NONE;}
         /** Newly loaded ordinary orb's own full-source-lava sweep. A cold
          * holder may read its local FULL shell before a future tick promotes it. */
         default NativeItemWater nativeItemWater(Vec3 feet,Vec3 velocity,boolean noGravity,boolean admission){return null;}
@@ -1878,6 +1882,20 @@ public final class LiveItemEntities {
         check();var col=new ChunkPos(block.x()>>4,block.z()>>4);
         if(!nativeSavedRootSource()||!world.available(col)||!columns.containsKey(col)||stacks.size()>4||items.size()+stacks.size()>64)
             return Optional.empty();
+        return prepareSingleStockSpills(block,col,stacks,random,false);
+    }
+    /** Ordinary native dragon's breath crafting remainder only. The exact
+     * existing held item owner, level stream and constructor source create
+     * one glass bottle, without replacing its native spilled motion. */
+    Optional<BlockDrops> prepareOrdinaryBrewRemainder(BlockPos block,List<Stack> stacks,StockLevelRandom random)throws IOException{
+        check();var col=new ChunkPos(block.x()>>4,block.z()>>4);
+        if(!nativeSavedRootSource()||!world.available(col)||stacks.size()!=1)return Optional.empty();
+        var stack=stacks.getFirst();
+        if(stack.count()!=1||!stack.patch().isEmpty()||!StockItemData.name(stack.item()).equals("minecraft:glass_bottle"))return Optional.empty();
+        activate(col);
+        return prepareSingleStockSpills(block,col,stacks,random,true);
+    }
+    private Optional<BlockDrops> prepareSingleStockSpills(BlockPos block,ChunkPos col,List<Stack> stacks,StockLevelRandom random,boolean ordinary)throws IOException{
         var staged=new ArrayList<Item>();var reserved=new HashSet<UUID>();
         final double spread=.11485000171139836;
         for(var stack:stacks){
@@ -1893,6 +1911,7 @@ public final class LiveItemEntities {
             initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));initial.put("Invulnerable",new ByteTag((byte)0));
             initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
             var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(saved,5,0,0,null,null),position,motion,new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+            if(ordinary)item.savedEscapeSeed=itemBodySeeds==null;
             staged.add(item);
         }
         return Optional.of(new BlockDrops(col,staged));
@@ -4376,6 +4395,13 @@ public final class LiveItemEntities {
         return !orb.onGround()&&simpleCarryResidents(orb.box(),new Vec3(0,0,0))&&items.isEmpty()
                 &&mobs.views().isEmpty()&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()
                 &&snowballs.views().isEmpty()&&arrows.count()==0;
+    }
+    boolean isolatedSnowballDryReads(Aabb body,Vec3 wanted){
+        check();
+        return world.headlessFrameAudienceFree()&&projectilePlayers.empty()&&snowballs.count()==1&&items.isEmpty()
+                &&mobs.views().isEmpty()&&mobs.fireballViews().isEmpty()&&orbs.views().isEmpty()
+                &&fireworks.views().isEmpty()&&arrows.count()==0
+                &&(simpleCarryResidents(body,wanted)||missingReadResidents(body,wanted));
     }
     private boolean isolatedRocketRay(Vec3 feet,Vec3 wanted){
         if(!items.isEmpty()||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||

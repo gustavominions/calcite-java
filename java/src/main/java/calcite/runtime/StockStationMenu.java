@@ -87,6 +87,14 @@ public final class StockStationMenu {
     private int selected, burn, burnTotal, progress, total=200, brewFuel, totalBrew=400, totalFuel=20;
     private float speed=1;
     private String brewingItem;
+    private StockStationRecipes.Brew brewingHint;
+    record BrewTurn(boolean changed,boolean completed){}
+    private static final BrewTurn NO_BREW=new BrewTurn(false,false),ACTIVE_BREW=new BrewTurn(true,false),COMPLETE_BREW=new BrewTurn(true,true);
+    private BrewTurn brewTurn=NO_BREW;
+    record BrewRuntime(String ingredient,StockStationRecipes.Brew hint,BrewTurn turn){}
+    BrewRuntime brewingRuntime(){return new BrewRuntime(brewingItem,brewingHint,brewTurn);}
+    void restoreBrewingRuntime(BrewRuntime kept){brewingItem=kept.ingredient();brewingHint=kept.hint();brewTurn=kept.turn();}
+    BrewTurn brewingTurn(){return brewTurn;}
     private String resultRecipe;
     private boolean verifiedStockTrim;
     void enableVerifiedStockTrim(){
@@ -302,15 +310,7 @@ public final class StockStationMenu {
     private static StockItemWorldData.Fuel fuel(Stack s,Component type) {
         return s!=null&&ScalarItemStacks.builtin().effective(s,type) instanceof StockItemWorldData.Fuel f?f:null;
     }
-    private static Stack remainder(Stack s) {
-        if(s==null)return null;
-        return switch(StockItemData.name(s.item())) {
-            case "minecraft:lava_bucket","minecraft:water_bucket","minecraft:milk_bucket" ->
-                    new Stack(StockItemData.id("minecraft:bucket"),1,List.of());
-            case "minecraft:honey_bottle" -> new Stack(StockItemData.id("minecraft:glass_bottle"),1,List.of());
-            default -> null;
-        };
-    }
+    private static Stack remainder(Stack s){return StockPlayerRecipes.ordinaryRemainder(s);}
     /** A successful result transfer can claim accumulated furnace recipes and their experience. */
     public Cooked claimCooked(RandomGenerator random) {
         var awarded=new LinkedHashMap<String,Integer>();
@@ -385,33 +385,43 @@ public final class StockStationMenu {
         if(old==null)return true;
         return sameSavedComponents(old,out)&&old.count()+out.count()<=Math.min(99,maximum(2,out));
     }
+    private StockStationRecipes.Brew cachedBrew(Stack bottle,Stack reagent){
+        if(bottle==null||reagent==null||bottle.count()<=0||reagent.count()<=0)return null;
+        var match=brewingHint!=null&&brewingHint.matches(bottle,reagent)?brewingHint:recipes.brewing(bottle,reagent);
+        if(match!=null)brewingHint=match;return match;
+    }
+    private boolean brewable(){
+        if(!recipes.acceptsReagent(slots[3]))return false;
+        for(int i=0;i<3;i++)if(cachedBrew(slots[i],slots[3])!=null)return true;
+        return false;
+    }
     private void brewTick(FuelResolver resolver,List<Stack> drops) {
+        boolean changed=false,completed=false;
         if(brewFuel<=0) {
             var f=fuel(slots[4],Component.BREWING_FUEL);
             if(f!=null) {
                 var resolved=resolver.resolve(f);
-                brewFuel=totalFuel=Math.max(0,resolved.amount());speed=resolved.speed()>0?resolved.speed():1;
-                consume(4,drops);
+                // Native keeps the resolved raw speed. Only duration
+                // calculation uses 1 when the value is not positive.
+                brewFuel=totalFuel=resolved.amount();speed=resolved.speed();
+                consume(4,drops);changed=true;
             }
         }
-        // Native isBrewable only needs the first match; completion needs each match once.
-        // The reagent and bottles are unmodified between the check and assembly.
-        var r0=recipes.brewing(slots[0],slots[3]);
-        var r1=(progress==1 || r0==null)?recipes.brewing(slots[1],slots[3]):null;
-        var r2=(progress==1 || r0==null&&r1==null)?recipes.brewing(slots[2],slots[3]):null;
-        boolean can=r0!=null||r1!=null||r2!=null;
+        boolean can=brewable();
         if(progress>0) {
-            --progress;
+            --progress;changed=true;
+            // Native completion tests brewability before reagent identity.
+            // A different valid reagent on the last turn still completes.
             if(progress==0&&can) {
-                if(r0!=null)slots[0]=r0.result();
-                if(r1!=null)slots[1]=r1.result();
-                if(r2!=null)slots[2]=r2.result();
-                consume(3,drops);
+                for(int i=0;i<3;i++){var recipe=cachedBrew(slots[i],slots[3]);if(recipe!=null)slots[i]=recipe.result();}
+                consume(3,drops);completed=true;
             } else if(!can||!Objects.equals(brewingItem,slots[3]==null?null:StockItemData.name(slots[3].item())))progress=0;
         } else if(can&&brewFuel>0) {
-            brewFuel--;progress=Math.max(1,(int)Math.ceil(400/speed));totalBrew=progress;
-            brewingItem=StockItemData.name(slots[3].item());
+            brewFuel--;float effective=speed>0?speed:1;
+            progress=(int)Math.ceil((double)(400f/effective));totalBrew=progress;
+            brewingItem=StockItemData.name(slots[3].item());changed=true;
         }
+        brewTurn=completed?COMPLETE_BREW:changed?ACTIVE_BREW:NO_BREW;
     }
     /** Vanilla data-slot order for a block-backed menu. */
     public int[] data() {
@@ -420,14 +430,15 @@ public final class StockStationMenu {
         return new int[0];
     }
     /** Restore saved data slots with the block's saved inventory before attaching viewers. */
-    public void restoreData(int[] data,float speed,Map<String,Integer> recipesUsed) {
+    public void restoreData(int[] data,float speed,Map<String,Integer> recipesUsed) {restoreData(data,speed,recipesUsed,true);}
+    void restoreData(int[] data,float speed,Map<String,Integer> recipesUsed,boolean first) {
         if(kind.furnace()&&data.length==4) {
             burn=data[0];burnTotal=data[1];progress=data[2];total=data[3];
         } else if(kind==Kind.BREWING_STAND&&data.length==2) {
             progress=data[0];brewFuel=data[1];
-            brewingItem=slots[3]==null?null:StockItemData.name(slots[3].item());
+            if(first){brewingItem=progress>0&&slots[3]!=null?StockItemData.name(slots[3].item()):null;brewingHint=null;brewTurn=NO_BREW;}
         } else if(data.length!=0)throw new IllegalArgumentException("invalid station data");
-        this.speed=kind.furnace()?speed:speed>0?speed:1;
+        this.speed=speed;
         used.clear();used.putAll(recipesUsed);
     }
     public float speed() { return speed; }

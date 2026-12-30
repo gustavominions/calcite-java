@@ -97,6 +97,15 @@ public final class StockPlayerRecipes {
     public static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog) {
         return stacks(enabled,catalog,ignored->null,ignored->null);
     }
+    /** Native stock crafting_remainder, also used by heat/brewing consumption. */
+    static Stack ordinaryRemainder(Stack input){
+        if(input==null)return null;
+        return switch(StockItemData.name(input.item())){
+            case "minecraft:water_bucket","minecraft:lava_bucket","minecraft:milk_bucket" -> stack("bucket",1);
+            case "minecraft:honey_bottle","minecraft:dragon_breath" -> stack("glass_bottle",1);
+            default -> null;
+        };
+    }
     static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
             Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
             Function<String,Consumer<List<Stack>>> specialReceipts) {
@@ -124,13 +133,7 @@ public final class StockPlayerRecipes {
             }
             @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
             @Override public Consumer<List<Stack>> specialReceipt(String recipe) { return specialReceipts.apply(recipe); }
-            @Override public Stack remainder(Stack stack) {
-                return switch (StockItemData.name(stack.item())) {
-                    case "minecraft:water_bucket", "minecraft:lava_bucket", "minecraft:milk_bucket" -> stack("bucket", 1);
-                    case "minecraft:honey_bottle", "minecraft:dragon_breath" -> stack("glass_bottle", 1);
-                    default -> null;
-                };
-            }
+            @Override public Stack remainder(Stack stack) { return ordinaryRemainder(stack); }
             @Override public boolean enabled(Recipe<Stack> recipe) { return enabled.test(recipe); }
             @Override public boolean usable(Recipe<Stack> recipe) {
                 return usable.test(catalog==null?null:catalog.recipeId(recipe));

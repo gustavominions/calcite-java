@@ -3526,6 +3526,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 return ordinaryRegionRead(scope,()->readNeighbors(center,x0,x1,z0,z1,structureReceipt,activeGap,exactOrdinaryFull));
             }
             private java.util.List<ChunkNbtDocument> readNeighbors(ChunkPos center,int x0,int x1,int z0,int z1,boolean structureReceipt,boolean activeGap,boolean exactOrdinaryFull)throws IOException {
+                return readNeighbors(center,x0,x1,z0,z1,structureReceipt,activeGap,exactOrdinaryFull,null);
+            }
+            private java.util.List<ChunkNbtDocument> readNeighbors(ChunkPos center,int x0,int x1,int z0,int z1,boolean structureReceipt,boolean activeGap,boolean exactOrdinaryFull,boolean[] fresh)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
@@ -3564,14 +3567,19 @@ public final class SavedWorldStart implements AutoCloseable {
                                 boolean old=fields.containsKey("blending_data")
                                         ||integer(fields.get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1;
                                 if(discovered!=null&&old)discovered.add(at);
-                                if(wanted&&(terrain.contains(at)||old))
+                                if(wanted&&(terrain.contains(at)||old)){
+                                    if(fresh!=null&&(old||at.equals(center)||!terrain.contains(at)
+                                            ||!LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,realm.bounds())
+                                            ||!LegacyProtoCompletion.emptyStructures(fields.get("structures"))))fresh[0]=false;
                                     found.put(at,generationInput(raw.orElseThrow(),at));
+                                }
                             }
                             if(discovered!=null)oldAreas.put(regionKey,java.util.Set.copyOf(discovered));
                         }catch(java.nio.file.NoSuchFileException absent){
                             oldAreas.put(regionKey,java.util.Set.of());
                         }
                     }
+                    if(fresh!=null&&found.size()!=terrain.size()-1)fresh[0]=false;
                     return java.util.List.copyOf(found.values());
                 }
             }
@@ -3681,6 +3689,74 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(seen.size()!=realm.bounds().sections())return false;
                 }
                 return true;
+            }
+            private boolean freshParkOwner(ChunkPos at,TicketedStockChunks.Generate generator){
+                int limit=30_000_000>>4;
+                return at.x()>=-limit+16&&at.x()<limit-16&&at.z()>=-limit+16&&at.z()<limit-16
+                        &&unkeyed&&rescue==null&&!savedStructures&&managedRuntime==null&&managedPlayerSource==null
+                        &&managedProviderQueue==null&&!declaredRegistryPresent&&declaredBlockStorage==null
+                        &&guardedRetrogenOwner()&&ticks.isStockOwner()&&dataPacks.enabled().equals(List.of("vanilla"))
+                        &&generator instanceof StockWorldGeneration stock&&dimension.equals(stock.dimension())
+                        &&expectedSettings.equals(stock.settings())&&emptySpawn.test(at);
+            }
+            @Override public TicketedStockChunks.Storage.FreshBorderInputs freshBorderInputs(ChunkPos at,
+                    TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+                if(!freshParkOwner(at,generator))return new TicketedStockChunks.Storage.FreshBorderInputs(neighbors(at),false);
+                int x0=at.x()-16,x1=at.x()+16,z0=at.z()-16,z1=at.z()+16;
+                var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
+                return ordinaryRegionRead(scope,()->{
+                    // Read the same entire generation cut once. Proof is
+                    // recorded against the raw physical version before any fix.
+                    boolean[] exact={permitted.get()};
+                    var docs=readNeighbors(at,x0,x1,z0,z1,false,false,false,exact);
+                    return new TicketedStockChunks.Storage.FreshBorderInputs(docs,exact[0]);
+                });
+            }
+            @Override public boolean parkFreshBorder(ChunkPos at,FreshStockDecoration.Column body,List<ChunkNbtDocument> inputs,
+                    TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted,long gameTime,TicketedStockChunks.FreshBorderPark proof)throws IOException{
+                if(proof==null||!proof.claim(generator,at,body,inputs,permitted)||!freshParkOwner(at,generator)||!at.equals(body.terrain().position())||!body.entities().isEmpty()
+                        ||!body.blockEntities().isEmpty()||!body.pois().isEmpty()||!LegacyProtoCompletion.emptyStructures(body.structures()))return false;
+                awaitPoiRegion(dimension,at);
+                int x0=at.x()-16,x1=at.x()+16,z0=at.z()-16,z1=at.z()+16;
+                var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
+                return ordinaryRegionRead(scope,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        if(!permitted.get()||!freshParkOwner(at,generator)
+                                ||stagedStockRegions.keySet().stream().anyMatch(r->r.dimension().equals(dimension))
+                                ||currentPendingPoi(pendingPois,at)!=null
+                                ||VoidChunkFrontier.read(region,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent()
+                                ||VoidChunkFrontier.read(entities,at).isPresent()
+                                ||!Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)
+                                ||!Files.notExists(poi.resolve(at.externalFilename()),NOFOLLOW_LINKS)
+                                ||!Files.notExists(entities.resolve(at.externalFilename()),NOFOLLOW_LINKS))return false;
+                        // The old-area index is a generator hint, never an
+                        // absence authority for a durable fresh partial save.
+                        for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++)
+                            oldAreas.remove(new ChunkPos(rx,rz));
+                        boolean[] exact={true};
+                        var now=readNeighbors(at,x0,x1,z0,z1,false,false,false,exact);
+                        if(!exact[0]||now.size()!=inputs.size())return false;
+                        for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),inputs.get(i).bytes()))return false;
+                        var parked=FreshStockLighting.parkOrdinaryInitializeLight(body,gameTime);
+                        if(!LegacyProtoCompletion.readyToPromote(parked,true,false,realm.bounds()))return false;
+                        var encoded=AnvilCompression.DEFLATE.compress(parked.bytes());
+                        boolean writing=false;
+                        try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                            if(!file.diagnostics().isEmpty())throw new IOException("unsafe fresh parked region");
+                            if(file.hasChunk(at)||!permitted.get())return false;
+                            file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
+                            if(!permitted.get())return false;
+                            writing=true;file.writePreflightCompressed(at,encoded,AnvilCompression.DEFLATE,(int)Clock.systemUTC().instant().getEpochSecond());
+                        }catch(IOException|RuntimeException failure){
+                            logChunkSaveFailure(at,failure);
+                            if(writing){var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);uncertainSave=uncertain;throw uncertain;}
+                            throw failure;
+                        }
+                        regionWriteEpoch++;
+                        return true;
+                    }
+                });
             }
             @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
                     TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{

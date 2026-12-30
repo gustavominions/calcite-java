@@ -166,6 +166,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default java.util.List<ChunkNbtDocument> neighbors(ChunkPos position)throws IOException {
             return java.util.List.of();
         }
+        /** Exact already-read ordinary saved cut for a genuinely absent
+         * fresh level-34 holder. No new generation or write authority. */
+        record FreshBorderInputs(List<ChunkNbtDocument> documents,boolean parkable){
+            public FreshBorderInputs{documents=List.copyOf(documents);}
+        }
+        default FreshBorderInputs freshBorderInputs(ChunkPos at,Generate generator,AtomicBoolean permitted)throws IOException{
+            return new FreshBorderInputs(neighbors(at),false);
+        }
+        default boolean parkFreshBorder(ChunkPos at,FreshStockDecoration.Column body,List<ChunkNbtDocument> inputs,
+                Generate generator,AtomicBoolean permitted,long gameTime,FreshBorderPark proof)throws IOException{return false;}
+
         /** Same ordinary terrain cut; a stock physical storage owner may
          * prove current finalized FULL input before normalizing it. */
         default List<ChunkNbtDocument> neighborsForPlainRetrogenBorder(ChunkPos position)throws IOException{
@@ -290,8 +301,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private sealed interface BorderBody permits Decorated,SavedBorder {}
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
                              List<ChunkNbtDocument> inputs,List<StockWorldGeneration.LateDecoration> late,
-                             List<LegacyTerrainBlender.PackedReceipt> blending) implements BorderBody {}
+                             List<LegacyTerrainBlender.PackedReceipt> blending,boolean parkable) implements BorderBody {}
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
+    /** Single-use capability minted by the actual retiring holder, not by
+     * a direct storage caller or a detached synthetic column. */
+    public static final class FreshBorderPark {
+        private final Generate generator;private final ChunkPos at;private final FreshStockDecoration.Column body;
+        private final List<ChunkNbtDocument> inputs;private final AtomicBoolean permit;private boolean claimed;
+        private FreshBorderPark(Generate generator,ChunkPos at,FreshStockDecoration.Column body,List<ChunkNbtDocument> inputs,AtomicBoolean permit){
+            this.generator=generator;this.at=at;this.body=body;this.inputs=inputs;this.permit=permit;
+        }
+        public synchronized boolean claim(Generate generator,ChunkPos at,FreshStockDecoration.Column body,List<ChunkNbtDocument> inputs,AtomicBoolean permit){
+            if(claimed||this.generator!=generator||!this.at.equals(at)||this.body!=body||this.inputs!=inputs||this.permit!=permit||!permit.get())return false;
+            claimed=true;return true;
+        }
+    }
 
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
     private sealed interface PendingPublication permits GeneratedPending,SavedPending{}
@@ -990,10 +1014,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!at.equals(saved.document().position()))throw new IOException("saved border chunk position differs from its slot");
                 return CompletableFuture.completedFuture(saved);
             }
+            var fresh=input instanceof TerrainInput?null:stockReadyTape==null&&generate instanceof StockWorldGeneration
+                    ?storage.freshBorderInputs(at,generate,permit):new Storage.FreshBorderInputs(storage.neighbors(at),false);
             var neighbors=input instanceof TerrainInput t&&t.positiveStructureBorder()
                     ?storage.neighborsForPositiveStructureBorder(at)
                     :input instanceof TerrainInput t&&t.zeroStructureBorder()?storage.neighborsForZeroStructureBorder(at)
-                    :input instanceof TerrainInput?storage.neighborsForPlainRetrogenBorder(at):storage.neighbors(at);
+                    :input instanceof TerrainInput?storage.neighborsForPlainRetrogenBorder(at):fresh.documents();
             if(!permit.get())return CompletableFuture.completedFuture(null);
             if(input instanceof TerrainInput terrain){
                 var center=neighbors.stream().filter(doc->at.equals(doc.position())).findFirst();
@@ -1024,7 +1050,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var cohort=generate.begin(at,neighbors);
             return decorations.advance(cohort,permit)
-                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations(),cohort.blended()));
+                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations(),cohort.blended(),fresh.parkable()));
         }));
         borders.put(at,new Border(demand,permit,job));
         return true;
@@ -1038,9 +1064,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         try {
             // Never park an unaudited completion or race a FULL publication of the same body.
             if(border.permit.get()&&borders.get(at)==border&&!work.containsKey(at)
-                    &&observedDone(border.job)&&!border.job.isCompletedExceptionally()
-                    &&border.job.getNow(null) instanceof ResumedTerrain held
-                    &&storage.parkResumedBorder(at,held,generate,border.permit))recordWrite(at);
+                    &&observedDone(border.job)&&!border.job.isCompletedExceptionally()){
+                var ready=border.job.getNow(null);
+                if(ready instanceof ResumedTerrain held&&storage.parkResumedBorder(at,held,generate,border.permit))recordWrite(at);
+                else if(stockReadyTape==null&&ready instanceof Decorated fresh&&fresh.parkable()&&fresh.late().isEmpty()
+                        &&fresh.blending().isEmpty()&&fresh.columns().get(at)!=null
+                        &&storage.parkFreshBorder(at,fresh.columns().get(at),fresh.inputs(),generate,border.permit,gameTime.getAsLong(),
+                                new FreshBorderPark(generate,at,fresh.columns().get(at),fresh.inputs(),border.permit)))
+                    recordWrite(at);
+            }
         }catch(IOException failure){throw new UncheckedIOException(failure);}
         finally {
             border.permit.set(false);

@@ -1688,10 +1688,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         items.universalAnger(()->timeline.rules!=null&&timeline.rules.flag("universal_anger"));
         items.spawnRules(()->border.spawning(timeline.rules==null||timeline.rules.flag("spawn_mobs")),
                 ()->timeline.rules==null||timeline.rules.flag("spawn_monsters"));
-        if(hooks instanceof LiveSimulationHooks live)live.stations().drops((pos,stacks)->{
-            var reserved=items.prepareBlockDrops(pos,stacks,java.util.concurrent.ThreadLocalRandom.current());
-            return reserved.isEmpty()?null:reserved.orElseThrow()::commit;
-        });
+        if(hooks instanceof LiveSimulationHooks live){
+            live.stations().drops((pos,stacks)->{
+                var reserved=items.prepareBlockDrops(pos,stacks,java.util.concurrent.ThreadLocalRandom.current());
+                return reserved.isEmpty()?null:reserved.orElseThrow()::commit;
+            });
+            live.stations().bindNativeBrewingSpills(items);
+        }
         level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;
     }
