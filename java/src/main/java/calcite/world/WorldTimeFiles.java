@@ -582,6 +582,16 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer,beforeMove);
     }
 
+    /** Exactly the three preexisting typed ordinary saved-data files.
+     * No arbitrary saved-data destination or provider is admitted here. */
+    enum RetrySavedKind {
+        RANDOM_SEQUENCES("data/minecraft/random_sequences.dat"),
+        SCHEDULE("data/minecraft/scheduled_events.dat"),
+        STOPWATCHES("data/minecraft/stopwatches.dat");
+        private final String key;
+        RetrySavedKind(String key){this.key=key;}
+        String key(){return key;}
+    }
     @FunctionalInterface interface RandomSequenceJournal {void durable(Staged stage,byte[] raw)throws IOException;}
     @FunctionalInterface interface RandomSequenceLease {void verify()throws IOException;}
     @FunctionalInterface interface RandomSequenceReissueWitness {
@@ -590,17 +600,19 @@ final class WorldTimeFiles {
     }
     private static final class RandomSequenceMove { boolean moved, syncing; }
     static final class PendingRandomSequence {
+        private final RetrySavedKind kind;
         private final Image before;
         private final ExactRandomSequenceFile identity;
         private final RandomSequenceParents parents;
         private final byte[] intended;
         private final CompoundTag state;
         private final IOException refusal;
-        private PendingRandomSequence(Image before,ExactRandomSequenceFile identity,RandomSequenceParents parents,
+        private PendingRandomSequence(RetrySavedKind kind,Image before,ExactRandomSequenceFile identity,RandomSequenceParents parents,
                 byte[] intended,CompoundTag state,IOException refusal){
-            this.before=before;this.identity=identity;this.parents=parents;this.intended=intended;this.state=state;this.refusal=refusal;
+            this.kind=kind;this.before=before;this.identity=identity;this.parents=parents;this.intended=intended;this.state=state;this.refusal=refusal;
         }
         byte[] intended(){return intended.clone();}
+        boolean captured(CompoundTag value){return state.equals(value);}
         IOException refusal(){return refusal;}
     }
     record RandomSequenceSaveResult(Image saved,PendingRandomSequence pending){
@@ -617,9 +629,15 @@ final class WorldTimeFiles {
     }
     static RandomSequenceSaveResult writeStockRandomSequenceData(Path world,Image source,CompoundTag data,StagedWitness ordinary,
             RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness,boolean defer)throws IOException{
-        Path target=world.resolve("data/minecraft/random_sequences.dat");
+        return writeStockRetriableSavedData(RetrySavedKind.RANDOM_SEQUENCES,world,source,data,ordinary,journal,lease,witness,defer);
+    }
+    static RandomSequenceSaveResult writeStockRetriableSavedData(RetrySavedKind kind,Path world,Image source,CompoundTag data,
+            StagedWitness ordinary,RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness,boolean defer)throws IOException{
+        Path target=world.resolve(kind.key());
+        if(kind!=RetrySavedKind.RANDOM_SEQUENCES&&!source.path().equals(target))
+            throw new IOException("ordinary saved-data retry target differs");
         byte[] encoded=AnvilCompression.GZIP.compress(savedDataBytes(source,data));
-        if(!source.path().equals(target)||source.bytes()==null||!canonicalRandomSequence(source.bytes())||!canonicalRandomSequence(encoded))
+        if(!source.path().equals(target)||source.bytes()==null||!canonicalRetrySavedData(kind,source.bytes())||!canonicalRetrySavedData(kind,encoded))
             return RandomSequenceSaveResult.saved(writeSingleSavedData(source,data,()->{},ordinary));
         source.verifyWritable();
         if(Arrays.equals(source.bytes(),encoded))return RandomSequenceSaveResult.saved(source);
@@ -661,7 +679,7 @@ final class WorldTimeFiles {
                         if(!defer)throw again;
                         // Both actual owned temporary resources must close
                         // cleanly before a pending file is admitted.
-                        return RandomSequenceSaveResult.deferred(pendingRandomSequence(retryOwner,beforeRetry,beforeIdentity,parent,encoded,data,lease,again));
+                        return RandomSequenceSaveResult.deferred(pendingRandomSequence(kind,retryOwner,beforeRetry,beforeIdentity,parent,encoded,data,lease,again));
                     }
                 }catch(IOException again){again.addSuppressed(refused);throw again;}
             }
@@ -676,7 +694,7 @@ final class WorldTimeFiles {
             RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException{
         lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());pending.before.verifyWritable();
         var intended=latest.equals(pending.state)?pending.intended:AnvilCompression.GZIP.compress(savedDataBytes(pending.before,latest));
-        if(!canonicalRandomSequence(intended))throw new IOException("newer pending RNG state is not canonical");
+        if(!canonicalRetrySavedData(pending.kind,intended))throw new IOException("newer pending saved state is not canonical");
         // A partially created new temporary has no exact moved/staged
         // proof. Preserve the existing owner fence for that failure.
         try(var staged=OwnedRandomSequenceStage.create(pending.before.path(),intended,pending.parents)){
@@ -684,12 +702,35 @@ final class WorldTimeFiles {
             lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());
             if(!Arrays.equals(intended,pending.intended))journal.durable(new Staged(pending.before.path(),staged.stage().temporary()),intended);
             try{publishRandomSequence(staged.stage(),staged.identity(),pending.identity,pending.before,intended,pending.parents,lease,witness,staged.move(),1);}
-            catch(IOException refused){return RandomSequenceSaveResult.deferred(pendingRandomSequence(staged,pending.before,pending.identity,pending.parents,intended,latest,lease,refused));}
+            catch(IOException refused){return RandomSequenceSaveResult.deferred(pendingRandomSequence(pending.kind,staged,pending.before,pending.identity,pending.parents,intended,latest,lease,refused));}
             return RandomSequenceSaveResult.saved(new Image(pending.before.path(),intended,SavedWorldWritePlan.digest(intended)));
         }
     }
 
-    private static PendingRandomSequence pendingRandomSequence(OwnedRandomSequenceStage failed,Image before,
+    /** A new actual save of a fixed file that is still in backoff must
+     * reach the journal now, even while its physical move waits. Never
+     * modify the exact pending target or reset its physical retry clock. */
+    static PendingRandomSequence refreshPendingSavedData(PendingRandomSequence pending,CompoundTag latest,
+            RandomSequenceJournal journal,RandomSequenceLease lease)throws IOException{
+        if(pending.kind==RetrySavedKind.RANDOM_SEQUENCES)throw new IOException("ordinary ancillary refresh does not change RNG owner");
+        lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());pending.before.verifyWritable();
+        if(pending.captured(latest))return pending;
+        var raw=AnvilCompression.GZIP.compress(savedDataBytes(pending.before,latest));
+        if(!canonicalRetrySavedData(pending.kind,raw))throw new IOException("newer pending saved state is not canonical");
+        if(!Arrays.equals(raw,pending.intended)){
+            try(var staged=OwnedRandomSequenceStage.create(pending.before.path(),raw,pending.parents)){
+                if(staged.identity()==null)throw new IOException("pending saved-data journal refresh lacks temporary identity");
+                lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());
+                staged.identity().verify(staged.stage().temporary(),raw);
+                journal.durable(new Staged(pending.before.path(),staged.stage().temporary()),raw);
+                lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());
+                pending.before.verifyWritable();staged.identity().verify(staged.stage().temporary(),raw);
+            }
+        }
+        return new PendingRandomSequence(pending.kind,pending.before,pending.identity,pending.parents,raw,latest,pending.refusal);
+    }
+
+    private static PendingRandomSequence pendingRandomSequence(RetrySavedKind kind,OwnedRandomSequenceStage failed,Image before,
             ExactRandomSequenceFile beforeIdentity,RandomSequenceParents parents,byte[] raw,CompoundTag state,
             RandomSequenceLease lease,IOException refusal)throws IOException{
         var move=failed.move();
@@ -698,7 +739,7 @@ final class WorldTimeFiles {
         var currentIdentity=move.moved?failed.identity():beforeIdentity;
         try{verifyRandomSequenceRetry(failed.stage(),failed.identity(),currentIdentity,current,raw,parents,lease,move.moved);}
         catch(IOException changed){refusal.addSuppressed(changed);throw refusal;}
-        return new PendingRandomSequence(current,currentIdentity,parents,raw,state,refusal);
+        return new PendingRandomSequence(kind,current,currentIdentity,parents,raw,state,refusal);
     }
 
     /** The exact retry's temporary must never remove an unrelated file
@@ -722,8 +763,8 @@ final class WorldTimeFiles {
         }
     }
 
-    private static boolean canonicalRandomSequence(byte[] bytes){
-        try{RescueJournalPlan.validateTimedFile("data/minecraft/random_sequences.dat",bytes);return true;}
+    private static boolean canonicalRetrySavedData(RetrySavedKind kind,byte[] bytes){
+        try{RescueJournalPlan.validateTimedFile(kind.key(),bytes);return true;}
         catch(IOException|RuntimeException invalid){return false;}
     }
 

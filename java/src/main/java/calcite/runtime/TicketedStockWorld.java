@@ -1660,6 +1660,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(constructors!=null&&hooks instanceof LiveSimulationHooks live){
             items.bindNativeSavedConstructorReservations(constructors);
             live.bindStockTrialDisplay(items);
+            live.bindStockTrialTrackedResidents(items);
             // Existing ordinary exclusive vanilla nonrecording factory gate.
             items.bindEmptySelectorFull(level);
             if(level.rankedFullWaves())items.bindRankedFullRetirement(level,this::flushItems);
@@ -1695,6 +1696,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 return reserved.isEmpty()?null:reserved.orElseThrow()::commit;
             });
             live.stations().bindNativeBrewingSpills(items);
+            live.stations().bindNativeCampfireSpills(items);
         }
         level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;

@@ -253,16 +253,40 @@ public final class LivePlayWorld {
         check();flush();
         if(slot<0||LiveStockStations.ordinaryCompletedSlot(expected)!=slot||!LiveStockStations.litStockCampfire(state)||
                 level.block(pos).orElse(-1)!=state||!uniqueBlockEntity(pos,expected))return false;
+        var fields=new LinkedHashMap<>(expected.children());
+        int[] times=((IntArrayTag)fields.get("CookingTimes")).value();times[slot]++;
+        fields.put("Items",new ListTag(0,List.of()));fields.put("CookingTimes",new IntArrayTag(times));
+        return writeCampfireTurn(pos,expected,new CompoundTag(fields),candidate);
+    }
+    /** The complete canonical four-slot ordinary cooking turn. No other block
+     * entity, admission, or spill source may use this checked receipt. */
+    boolean completeNativeCampfire(BlockPos pos,int state,CompoundTag expected,CompoundTag updated,
+                                   LiveSavedVibrations.Candidate candidate)throws IOException{
+        check();flush();
+        if(!LiveStockStations.litStockCampfire(state)||!LiveStockStations.ordinaryNativeCampfireRow(expected)||
+                !LiveStockStations.ordinaryNativeCampfireRow(updated)||level.block(pos).orElse(-1)!=state||
+                !uniqueBlockEntity(pos,expected))return false;
+        if(!expected.children().keySet().equals(updated.children().keySet())||!expected.children().entrySet().stream().allMatch(e->e.getKey().equals("Items")||e.getKey().equals("CookingTimes")||
+                e.getValue().equals(updated.children().get(e.getKey()))))return false;
+        var oldItems=((ListTag)expected.children().get("Items")).elements();var nextItems=new ArrayList<Tag>();
+        int[] times=((IntArrayTag)expected.children().get("CookingTimes")).value();
+        int[] totals=((IntArrayTag)expected.children().get("CookingTotalTimes")).value();
+        for(var raw:oldItems){
+            var item=(CompoundTag)raw;int slot=((ByteTag)item.children().get("Slot")).value();
+            if(++times[slot]<totals[slot])nextItems.add(item);
+        }
+        if(nextItems.size()==oldItems.size()||!updated.children().get("Items").equals(new ListTag(nextItems.isEmpty()?0:10,nextItems))||
+                !updated.children().get("CookingTimes").equals(new IntArrayTag(times)))return false;
+        return writeCampfireTurn(pos,expected,updated,candidate);
+    }
+    private boolean writeCampfireTurn(BlockPos pos,CompoundTag expected,CompoundTag updated,
+                                      LiveSavedVibrations.Candidate candidate)throws IOException{
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
         if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
                 !uniqueBlockEntity(candidate.target(),candidate.expected())))return false;
         var full=level.full(at).orElseThrow();var doc=full.document();var root=new LinkedHashMap<>(doc.tag().children());
         var list=(ListTag)root.get("block_entities");var entries=new ArrayList<Tag>(list.elements());
-        int index=entries.indexOf(expected);
-        var fields=new LinkedHashMap<>(expected.children());
-        int[] times=((IntArrayTag)fields.get("CookingTimes")).value();times[slot]++;
-        fields.put("Items",new ListTag(0,List.of()));fields.put("CookingTimes",new IntArrayTag(times));
-        var updated=new CompoundTag(fields);entries.set(index,updated);
+        int index=entries.indexOf(expected);entries.set(index,updated);
         var packet=full.packet();var projected=new ArrayList<>(packet.blockEntities());
         projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
         FreshStockLighting.project(at,updated).ifPresent(projected::add);

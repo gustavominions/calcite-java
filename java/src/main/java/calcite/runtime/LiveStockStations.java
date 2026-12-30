@@ -34,16 +34,27 @@ public final class LiveStockStations {
     private final LiveBlockUpdates blocks;
     private final StockStationRecipes recipes;
     private final Map<BlockPos,Entry> active=new HashMap<>();
+    private final Map<BlockPos,StockStationRecipes.Cook> campfireHints=new HashMap<>();
     private Drops drops=(pos,stacks)->null;
     private Drops brewingDrops=(pos,stacks)->drops.reserve(pos,stacks);
+    private Drops nativeCampfireDrops;
 
     LiveStockStations(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,StockStationRecipes recipes) {
         this.world=world;this.level=level;this.blocks=blocks;this.recipes=recipes;
-        if(blocks!=null)blocks.stationLifecycle(this,active::remove,chunk->active.keySet().removeIf(pos->pos.chunk().equals(chunk)));
+        if(blocks!=null)blocks.stationLifecycle(this,pos->{active.remove(pos);campfireHints.remove(pos);},chunk->{
+            active.keySet().removeIf(pos->pos.chunk().equals(chunk));
+            campfireHints.keySet().removeIf(pos->pos.chunk().equals(chunk));
+        });
     }
     void bindNativeBrewingSpills(LiveItemEntities items){
         if(blocks!=null&&blocks.stationLevelRandom() instanceof StockLevelRandom random){
             brewingDrops=(pos,stacks)->items.prepareOrdinaryBrewRemainder(pos,stacks,random).map(drop->(Runnable)drop::commit).orElse(null);
+        }
+    }
+    void bindNativeCampfireSpills(LiveItemEntities items){
+        if(blocks!=null&&blocks.stationLevelRandom() instanceof StockLevelRandom random&&items.nativeCampfireSpillSource()){
+            nativeCampfireDrops=(pos,stacks)->items.prepareOrdinaryCampfireSpills(pos,stacks,random)
+                    .map(drop->(Runnable)drop::commit).orElse(null);
         }
     }
     void drops(Drops sink) { drops=java.util.Objects.requireNonNull(sink); }
@@ -66,8 +77,8 @@ public final class LiveStockStations {
     }
     private static CompoundTag slotted(Stack stack,int slot)throws IOException {
         var item=StockItemData.toSavedPlay(stack);
-        var fields=new LinkedHashMap<>(item.children());
-        fields.put("Slot",new ByteTag((byte)slot));
+        var fields=new HashMap<String,Tag>(16);
+        fields.put("Slot",new ByteTag((byte)slot));fields.putAll(item.children());
         return new CompoundTag(fields);
     }
     private static Stack[] campfireItems(CompoundTag entity) {
@@ -196,7 +207,7 @@ public final class LiveStockStations {
             }
         }
         var fields=new LinkedHashMap<>(entity.children());
-        if(changed){fields.put("Items",campfireItems(items));fields.put("CookingTimes",new IntArrayTag(times));}
+        if(changed){if(!output.isEmpty())fields.put("Items",campfireItems(items));fields.put("CookingTimes",new IntArrayTag(times));}
         return new CampfirePlan(entity,new CompoundTag(fields),state,List.copyOf(output));
     }
     private void commitCampfirePlan(BlockPos pos,CampfirePlan plan,Runnable commit)throws IOException{
@@ -223,10 +234,75 @@ public final class LiveStockStations {
         commitCampfirePlan(pos,plan,commit);
         if(!world.blockEntity(pos).filter(plan.after()::equals).isPresent())throw new IOException("managed campfire actual plan not published");
     }
+    /** Native ticker reads only these saved fields; legacy keepPacked and
+     * unrelated opaque saved values remain byte-preserved in the actual row. */
+    static boolean ordinaryNativeCampfireRow(CompoundTag row){
+        var fields=row.children();
+        if(fields.size()==7)return calcite.world.ManagedCampfireRow.canonical(row);
+        var source=new LinkedHashMap<String,Tag>();
+        for(String key:List.of("id","x","y","z","Items","CookingTimes","CookingTotalTimes")){
+            var value=fields.get(key);if(value==null)return false;source.put(key,value);
+        }
+        return calcite.world.ManagedCampfireRow.canonical(new CompoundTag(source));
+    }
+    // Native CampfireBlockEntity's separate recipeCache is owned by the
+    // held row, not a view or a durable component. Cold/unload retires it.
+    String campfireHint(BlockPos pos){var hint=campfireHints.get(pos);return hint==null?null:hint.id();}
+    private boolean tickNativeCampfire(BlockPos pos,int state,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException{
+        if(nativeCampfireDrops==null||cookedCampfireUpdate==null||
+                !ordinaryNativeCampfireRow(entity)||!world.uniqueBlockEntity(pos,entity))return false;
+        boolean lit=litStockCampfire(state);
+        if(!lit&&!"false".equals(blocks.prop(state,"lit")))return false;
+        var items=campfireItems(entity);if(items==null)return false;
+        var times=four(entity,"CookingTimes");var totals=four(entity,"CookingTotalTimes");
+        var outputs=new ArrayList<Stack>(4);var hint=campfireHints.get(pos);
+        boolean changed=false;
+        for(int i=0;i<4;i++){
+            if(lit&&items[i]!=null){
+                times[i]++;changed=true;
+                if(times[i]<totals[i])continue;
+                var first=recipes.cooking(Heat.CAMPFIRE,items[i]);
+                var recipe=hint!=null&&hint!=first&&hint.input().matches(items[i])?hint:first;
+                var result=items[i];
+                if(recipe!=null){hint=recipe;result=recipe.result();}
+                // Stock bundle's ordinary campfire results are one plain item.
+                // Do not extend this exact physical spill path to other templates.
+                if(result==null||result.count()!=1||!result.patch().isEmpty())return false;
+                outputs.add(result);items[i]=null;
+            }else if(!lit&&times[i]>0){times[i]=Math.min(Math.max(0,times[i]-2),Math.max(0,totals[i]));changed=true;}
+        }
+        if(!changed)return true;
+        var fields=new LinkedHashMap<>(entity.children());fields.put("CookingTimes",new IntArrayTag(times));
+        if(!outputs.isEmpty())fields.put("Items",campfireItems(items));
+        var next=new CompoundTag(fields);
+        if(outputs.isEmpty()){
+            if(!world.blockEntityField(pos,"CookingTimes",fields.get("CookingTimes")))
+                throw new IOException("stock campfire lost its held timer");
+        }else{
+            // Reserve all original ordered native spills before the source
+            // mutation. Same block/state/position posts in this turn can
+            // select at most the same earliest same-column receiver.
+            var commit=nativeCampfireDrops.reserve(pos,outputs);if(commit==null)return true;
+            var candidate=vibrations==null?null:vibrations.nativeCampfireCookedCandidate(pos,state,entity);
+            if(!world.completeNativeCampfire(pos,state,entity,next,candidate))
+                throw new IOException("stock campfire lost its checked native turn");
+            if(hint!=null)campfireHints.put(pos,hint);
+            commit.run();
+            // Native sendBlockUpdated records each completion, but its
+            // ChunkHolder broadcasts only this coordinate's final update tag.
+            var at=new calcite.world.BlockPos(pos.x(),pos.y(),pos.z());
+            var data=calcite.world.FreshStockLighting.project(at.chunk(),next).orElseThrow();
+            cookedCampfireUpdate.publish(pos,state,new calcite.wire.PlayBlockEntityDataPacket(at,data.kind(),(CompoundTag)data.data()));
+        }
+        // Native setChanged and comparator notification even on clock-only turns.
+        blocks.analogChanged(pos);
+        return true;
+    }
     private void campfireTick(BlockPos pos,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException {
         if(!campfireState(pos))return;
         var state=world.state(pos);if(state.isEmpty())return;
         boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()).contains("lit=true");
+        if(tickNativeCampfire(pos,state.getAsInt(),entity,vibrations))return;
         if(lit&&completeOrdinaryCampfire(pos,state.getAsInt(),entity,vibrations))return;
         var plan=campfirePlan(pos,state.getAsInt(),entity);if(plan==null||plan.before().equals(plan.after()))return;
         Runnable commit=plan.outputs().isEmpty()?()->{}:drops.reserve(pos,plan.outputs());

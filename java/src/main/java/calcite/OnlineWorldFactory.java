@@ -310,6 +310,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 boot.finish();world.finishBootProjection();
             }
             deferredSequences=boot==null?ordinaryRetry:metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
+            if(deferredSequences)save.enableOrdinaryAncillaryRetry(scheduleSave,stopwatchSave);
         }catch(IOException|RuntimeException|Error failure){
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
             throw failure;
@@ -797,7 +798,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public boolean completedTick(int nextAutosaveInterval,PreparedCohortService.StockAutosaveCut beforeAutosave)throws IOException {
                 pollStockCheckpoint();
                 long nowNanos=deferredSequences?System.nanoTime():0;
-                if(deferredSequences)sequenceSave.retryDue(nowNanos);
+                if(deferredSequences){scheduleSave.retryDue(nowNanos);sequenceSave.retryDue(nowNanos);stopwatchSave.retryDue(nowNanos);}
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
@@ -807,7 +808,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             @Override public void checkpointLocalWorld()throws IOException{
                 if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");
-                if(deferredSequences)sequenceSave.checkpoint();
+                if(deferredSequences){scheduleSave.forcePending();sequenceSave.checkpoint();stopwatchSave.forcePending();}
                 checkpointStock(deferredSequences?System.nanoTime():0,false);
                 drainStockCheckpoint();
             }
@@ -816,10 +817,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()
                             &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
                     if(!savedDataHanded){
-                        scheduleSave.checkpoint();
-                        if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
-                        else sequenceSave.checkpoint();
-                        stopwatchSave.checkpoint();
+                        if(deferredSequences){
+                            scheduleSave.checkpointPeriodic(nowNanos);sequenceSave.checkpointPeriodic(nowNanos);stopwatchSave.checkpointPeriodic(nowNanos);
+                        }else{
+                            scheduleSave.checkpoint();sequenceSave.checkpoint();stopwatchSave.checkpoint();
+                        }
                     }
                     boolean terrainHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryTerrainCheckpoint(metadataLane);
                     if(!terrainHanded)world.checkpointChunks(deferredEntities);

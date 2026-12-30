@@ -1222,6 +1222,13 @@ public final class LiveItemEntities {
         int id=nextConstructorId();
         return takeSelectedConstructor(id);
     }
+    /** Same currently listed stock resident owner; never load or summon
+     * a missing UUID to reconcile a trial spawner. */
+    LiveResidentMobs.TrialResident trackedTrialZombie(UUID uuid,java.util.function.Predicate<ChunkPos> listed){
+        check();var resident=mobs.trackedTrialZombie(uuid);if(resident==null)return null;
+        var at=columnOf(resident.position());
+        return columns.containsKey(at)&&listed.test(at)?resident:null;
+    }
     boolean generationFarmEnabled(){check();return constructorReservations!=null&&constructorReservations.precise()&&spawnMobs.getAsBoolean();}
     List<CompoundTag> generateFarmRows(List<StockGenerationFarm.Animal> plan)throws IOException{
         check();if(!generationFarmEnabled())return List.of();
@@ -1902,6 +1909,16 @@ public final class LiveItemEntities {
         if(!nativeSavedRootSource()||!world.available(col)||stacks.size()!=1)return Optional.empty();
         var stack=stacks.getFirst();
         if(stack.count()!=1||!stack.patch().isEmpty()||!StockItemData.name(stack.item()).equals("minecraft:glass_bottle"))return Optional.empty();
+        activate(col);
+        return prepareSingleStockSpills(block,col,stacks,random,true);
+    }
+    boolean nativeCampfireSpillSource(){check();return nativeSavedRootSource();}
+    /** The actual ordinary held campfire's ordered one-item recipe/fallback
+     * results, with the original level RNG and reserved body source. */
+    Optional<BlockDrops> prepareOrdinaryCampfireSpills(BlockPos block,List<Stack> stacks,StockLevelRandom random)throws IOException{
+        check();var col=new ChunkPos(block.x()>>4,block.z()>>4);
+        if(!nativeSavedRootSource()||!world.available(col)||stacks.isEmpty()||stacks.size()>4)return Optional.empty();
+        for(var stack:stacks)if(stack.count()!=1||!stack.patch().isEmpty())return Optional.empty();
         activate(col);
         return prepareSingleStockSpills(block,col,stacks,random,true);
     }

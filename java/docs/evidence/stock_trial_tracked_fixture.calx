@@ -1,0 +1,83 @@
+/// Actual native Mob saved bodies and the no-spawn branches of
+/// trial_spawner_tick: current_mobs pruning is before trial_step.
+module stock_trial_tracked_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.builtin.{builtin_entries}
+import server.log.{Entry}
+import world.trial_spawner.{TrialConfig,TrialData}
+import world.uuids.{uuid_tag}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import world.living.{LivingFacts}
+import world.variants.{MobFacts}
+import world.mob.{Mob,ZOMBIE,COW}
+import std.env.{args}
+import std.bytes.{hex}
+const NORMAL:str="minecraft:trial_chamber/melee/zombie/normal"
+const OMEN:str="minecraft:trial_chamber/melee/zombie/ominous"
+fn encode(t:Tag)->String{var raw=List<u8>();t.write_any(mut raw)!;return hex(raw)}
+fn row(id:i32,spawn:JavaHashMap<String,Tag>,u:(i64,i64),total:i32)->JavaHashMap<String,Tag>{
+    var m=JavaHashMap<String,Tag>()
+    if id!=10{m.insert(String("registered_players"),Tag.List([uuid_tag((0i64,1i64))]))}
+    m.insert(String("current_mobs"),Tag.List(if id==9{[uuid_tag(u),uuid_tag((0i64,3i64))]}else{[uuid_tag(u)]}))
+    m.insert(String("cooldown_ends_at"),Tag.Long(123))
+    m.insert(String("next_mob_spawns_at"),Tag.Long(1))
+    m.insert(String("total_mobs_spawned"),Tag.Int(total))
+    m.insert(String("spawn_data"),Tag.Compound(spawn.copy()))
+    m.insert(String("id"),Tag.Str(String("minecraft:trial_spawner")))
+    m.insert(String("x"),Tag.Int(2+(id%4)*3));m.insert(String("y"),Tag.Int(5));m.insert(String("z"),Tag.Int(2+(id/4)*3))
+    m.insert(String("keepPacked"),Tag.Byte(0i8))
+    m.insert(String("normal_config"),Tag.Str(String(NORMAL)))
+    m.insert(String("ominous_config"),Tag.Str(String(OMEN)))
+    return m
+}
+fn lead(old:JavaHashMap<String,Tag>,d:TrialData)->Tag{
+    var out=JavaHashMap<String,Tag>();var names=List<String>()
+    for (key,value) in d.saved(){names.push(String(key));if let v=value{out.insert(String(key),v.copy())}}
+    for (key,value) in old{if not names.contains(key.copy()){out.insert(key.copy(),value.copy())}}
+    return Tag.Compound(out)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>();let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("trial_spawner"))!].copy()
+    let config=TrialConfig.of(some(reg.server_tag(usize.wrap(reg.id_named(String(NORMAL))!))!))
+    let spawn=config.potential_at(0)
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(facts);let variants=MobFacts.vanilla(4,[1],[2]);let kinds=builtin_entries(7)
+    for id in 0..16{
+        let enabled=id<11
+        let guard=id>=5 and id<=10
+        let x=2+(id%4)*3;let y=5;let z=2+(id/4)*3
+        let dead=id==3 or id==4 or id==12 or id==15
+        let sx=f64(x)+ (if id==0{47.9}else if id==1 or id==13{48.0}else if id==2{47.1}else{1.5})
+        let sy=f64(y)+(if id==2{1.0}else{0.0})
+        let sz=f64(z)+0.1
+        let species=if id==7{COW}else{ZOMBIE}
+        let name=if id==7{"cow"}else{"zombie"}
+        var kind=0u32;for n in 0..kinds.len(){if kinds[n]==name{kind=u32.wrap(n)}}
+        var mob=Mob.made(lf,variants,species,kind,id+1,12345+i64(id)*3461,sx,sy,sz)
+        mob.persistence_required=id!=8
+        if dead{mob.living.set_health(lf,0.0f32);mob.living.death_time=1}
+        let old=row(id,spawn,mob.living.body.uuid,if id==3 or id==5{3}else{6})
+        let phase=if id>=14{"waiting_for_players"}else{"active"}
+        var next=String(phase);var d=TrialData.of(old)
+        if not guard{
+            let b=mob.living.body.copy()
+            let (dx,dy,dz)=(b.x.floor()-f64(x),b.y.floor()-f64(y),b.z.floor()-f64(z))
+            let gone=not mob.living.alive() or dx*dx+dy*dy+dz*dz>2209.0
+            if gone{d.mobs.clear();d.next_mob_spawns_at=1000+i64(config.ticks_between_spawn)}
+            if not enabled{d.reset_statistics();next=String("waiting_for_players")}
+            else if d.total_mobs_spawned>=config.target_total(d.additional_players()) and d.mobs.is_empty(){
+                d.cooldown_ends_at=1000+i64(d.cooldown_length)
+                d.total_mobs_spawned=0;d.next_mob_spawns_at=0
+                next=String("waiting_for_reward_ejection")
+            }
+        }
+        let expected=if guard{Tag.Compound(old.copy())}else{lead(old,d)}
+        println("P\t{id}\t{enabled}\t{guard}\t{phase}\t{next}\t{encode(mob.saved())}\t{encode(Tag.Compound(old.copy()))}\t{encode(expected)}")
+    }
+}

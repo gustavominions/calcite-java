@@ -140,7 +140,10 @@ final class StockWorldRescue implements AutoCloseable {
     /** Exact ordinary random-sequence file already encoded/forced by its
      * sole stock owner. Force a fresh record, not a checksum-only dedup. */
     synchronized void randomSequenceFile(WorldTimeFiles.Staged stage,byte[] intended)throws IOException{
-        final String key="data/minecraft/random_sequences.dat";
+        ordinaryRetriableSavedData(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,stage,intended);
+    }
+    synchronized void ordinaryRetriableSavedData(WorldTimeFiles.RetrySavedKind kind,WorldTimeFiles.Staged stage,byte[] intended)throws IOException{
+        final String key=kind.key();
         if(!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())
                 ||!stage.target().getParent().equals(stage.temporary().getParent()))
             throw new IOException("random sequences journal target/staged directory differs");
@@ -156,6 +159,9 @@ final class StockWorldRescue implements AutoCloseable {
 
     synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
         return rotation.verifyPendingRandomSequence(exact);
+    }
+    synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
+        return rotation.verifyPendingSavedData(kind,exact);
     }
 
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */

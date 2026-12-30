@@ -39,6 +39,17 @@ public final class StockTrialSpawnerProfile {
     public boolean authenticOminousDispensing(){
         return ominous.ominousItems().equals("minecraft:spawners/trial_chamber/items_to_drop_when_ominous");
     }
+    /** A tracked zombie from the same authored stock config. This is
+     * only a current-resident lookup predicate, not a spawn registration. */
+    public boolean tracksZombie(boolean omen){
+        return (omen?ominous:normal).spawns().stream().anyMatch(s->
+                s.data().children().get("entity") instanceof CompoundTag entity&&
+                new StringTag("minecraft:zombie").equals(entity.children().get("id")));
+    }
+    public int ticksBetweenSpawn(boolean omen){return (omen?ominous:normal).ticksBetweenSpawn();}
+    public int targetSimultaneous(boolean omen,int additional){
+        var c=omen?ominous:normal;return (int)Math.floor(c.simultaneousMobs()+c.simultaneousAdded()*(float)additional);
+    }
     public int targetTotal(boolean omen,int additional){
         var c=omen?ominous:normal;
         return (int)Math.floor(c.totalMobs()+c.totalAdded()*(float)additional);

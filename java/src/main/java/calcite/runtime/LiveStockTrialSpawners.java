@@ -32,6 +32,11 @@ final class LiveStockTrialSpawners {
     private java.util.function.LongSupplier dimensionSeed;
     private final Map<BlockPos,List<StockTrialDispensing.Weighted>> dispensing=new HashMap<>();
     private final Set<BlockPos> displays=new HashSet<>();
+    private java.util.function.Function<UUID,LiveResidentMobs.TrialResident> tracked;
+    void tracked(java.util.function.Function<UUID,LiveResidentMobs.TrialResident> lookup){
+        if(tracked!=null)throw new IllegalStateException("trial tracked residents already bound");
+        tracked=Objects.requireNonNull(lookup);
+    }
     private BooleanSupplier displayReady;
     private java.util.function.Supplier<java.util.OptionalLong> reserveDisplay;
     void display(BooleanSupplier ready,java.util.function.Supplier<java.util.OptionalLong> reserve){
@@ -94,7 +99,7 @@ final class LiveStockTrialSpawners {
     // whose identity/current owner has not been verified.
     private static boolean valid(BlockPos pos,CompoundTag row,StockTrialSpawnerProfile profile){
         var f=row.children();
-        if(!validPos(pos,row)||profile==null||!FIELDS.containsAll(f.keySet())||!canonicalEmpty(f.get("current_mobs"))||
+        if(!validPos(pos,row)||profile==null||!FIELDS.containsAll(f.keySet())||(!canonicalEmpty(f.get("current_mobs"))&&onlyTracked(f.get("current_mobs"))==null)||
                 f.containsKey("keepPacked")&&!new ByteTag((byte)0).equals(f.get("keepPacked"))||
                 f.containsKey("components")&&!new CompoundTag(Map.of()).equals(f.get("components"))||
                 f.containsKey("total_mobs_spawned")&&(!(f.get("total_mobs_spawned") instanceof IntTag)||total(f)<0)||
@@ -103,6 +108,15 @@ final class LiveStockTrialSpawners {
         for(String key:List.of("cooldown_ends_at","next_mob_spawns_at"))
             if(f.containsKey(key)&&!(f.get(key) instanceof LongTag))return false;
         return players(f.get("registered_players"))>=0;
+    }
+    private static UUID onlyTracked(Tag value){
+        if(!(value instanceof ListTag list)||list.elementType()!=11||list.elements().size()!=1)return null;
+        return calcite.game.EntityUuids.read(list.elements().getFirst());
+    }
+    private static boolean gone(BlockPos spawner,LiveResidentMobs.TrialResident resident){
+        var p=resident.position();
+        double dx=Math.floor(p.x())-spawner.x(),dy=Math.floor(p.y())-spawner.y(),dz=Math.floor(p.z())-spawner.z();
+        return !resident.alive()||dx*dx+dy*dy+dz*dz>2209D;
     }
     private static int players(Tag value){
         if(value==null)return 0;
@@ -166,7 +180,22 @@ final class LiveStockTrialSpawners {
         if(!trialState(state)||!valid(pos,row,profile))return null;
         var before=blocks.prop(state,STATE);boolean omen="true".equals(blocks.prop(state,"ominous"));
         int next=state,intermediate=-1;String sound=null;boolean dispense=false,makeDisplay=false;SpawnDraw spawn=null;
-        var data=new LinkedHashMap<>(row.children());data.remove("current_mobs");
+        var data=new LinkedHashMap<>(row.children());
+        if(canonicalEmpty(data.get("current_mobs")))data.remove("current_mobs");
+        else{
+            // TrialSpawner.tickServer first checks its current entity UUIDs,
+            // before any of the state-specific rule, player or timer work.
+            // We can establish dead/distant for the *actual held resident*.
+            // Missing/unlisted/unknown entities are not invented as gone.
+            if(tracked==null||!profile.tracksZombie(omen))return null;
+            var resident=tracked.apply(onlyTracked(data.get("current_mobs")));if(resident==null)return null;
+            if(gone(pos,resident)){
+                data.remove("current_mobs");
+                long soon=now+(long)profile.ticksBetweenSpawn(omen);
+                if(soon==0)data.remove("next_mob_spawns_at");else data.put("next_mob_spawns_at",new LongTag(soon));
+            }
+        }
+        int current=data.containsKey("current_mobs")?1:0;
         if(canonicalEmpty(data.get("registered_players")))data.remove("registered_players");
         long end=time(data,"cooldown_ends_at");
         for(String key:List.of("cooldown_ends_at","next_mob_spawns_at"))
@@ -211,7 +240,8 @@ final class LiveStockTrialSpawners {
                         int target=profile.targetTotal(omen,Math.max(0,registered-1));
                         // The normal mob spawn owner is still unavailable.
                         // Never spend any trial RNG on the unsupported turn.
-                        if(total(data)<target&&now>=time(data,"next_mob_spawns_at"))return null;
+                        if(total(data)<target&&current<profile.targetSimultaneous(omen,Math.max(0,registered-1))&&
+                                now>=time(data,"next_mob_spawns_at"))return null;
                         if(omen){
                             // Native item placement checks its cooldown after
                             // the weighted draw. Once due, absence of the
@@ -220,7 +250,7 @@ final class LiveStockTrialSpawners {
                                     (now>=end&&level.hasRegisteredPlayers()))return null;
                             dispense=true;
                         }
-                        if(total(data)>=target){
+                        if(total(data)>=target&&current==0){
                             long until=now+LENGTH;
                             if(until==0)data.remove("cooldown_ends_at");
                             else data.put("cooldown_ends_at",new LongTag(until));
@@ -253,7 +283,7 @@ final class LiveStockTrialSpawners {
                         // state write, before TrialData.reset and setState.
                         intermediate=blocks.with(next,"ominous","false");next=intermediate;
                     }
-                    next=blocks.with(next,STATE,WAIT);resetStatistics(data);data.remove("spawn_data");
+                    next=blocks.with(next,STATE,WAIT);resetStatistics(data);data.remove("spawn_data");data.remove("current_mobs");
                 }
             }
             default -> {return null;}

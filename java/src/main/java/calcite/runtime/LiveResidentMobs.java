@@ -717,6 +717,17 @@ final class LiveResidentMobs {
                 "base",new DoubleTag(0),"modifiers",new ListTag(10,List.of(bonus))));
         fields.put("attributes",new ListTag(10,List.of(follow,reinforcements,resistance)));
     }
+    /** The exact already-admitted persistent stock zombie body named by
+     * a held trial row. Absence, another species and withdrawn ownership
+     * are not treated as native death/removal. */
+    record TrialResident(Vec3 position,boolean alive){}
+    TrialResident trackedTrialZombie(UUID uuid){
+        var mob=mobs.get(uuid);
+        if(mob==null||!mob.name.equals("minecraft:zombie")||
+                !new ByteTag((byte)1).equals(mob.original.children().get("PersistenceRequired"))||
+                !world.available(mob.column()))return null;
+        return new TrialResident(mob.pos,mob.health>0);
+    }
     List<Vec3> playerPositions(){return naturalPlayers.values().stream().map(NaturalPlayer::position).toList();}
     // Native Entities.counted/count_batched excludes removed bodies and
     // persistence, not isAlive. A resident death animation still occupies

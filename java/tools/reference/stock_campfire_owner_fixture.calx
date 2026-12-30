@@ -1,0 +1,228 @@
+// Actual native complete campfire placement, cookTick, cooldown, drops and coalescing over Level.
+module stock_campfire_owner_fixture
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import registry.streams.{Streams}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import resources.identifier.{Identifier}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS,Dropped}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatChunk,FlatWorld}
+import world.level_writer.{UPDATE_ALL}
+import world.loot.{Loot}
+import world.recipes.{Recipes}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import world.furnace.{campfire_tick,campfire_place}
+import random.taped.{TapedRandom}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.bytes.{hex}
+import std.env.{args}
+fn check(got: bool, what: str) {
+    if not got {
+        panic(what)
+    }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The built-in registries, and plains as the one biome, in a world from y -64 to 320.
+fn context() -> ChunkContext {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(Identifier { namespace: "minecraft", path: "worldgen/biome" }, true)
+    biomes.add(Identifier { namespace: "minecraft", path: "plains" }, some(0))
+    let made = ChunkFormat.new(Registries { synced: [biomes], builtin: builtin })!
+    return ChunkContext { format: made, table: BlockStates.new([1], [1], 1), min_section: -4, sections: 24, sky_light: true }
+}
+
+// The flat world: bedrock, two dirt and grass, by vanilla's IDs, air from y -60.
+fn flat_chunk() -> FlatChunk {
+    var world = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, BlockStates.new([1], [1], 1))
+    let made = world.take_chunk() else panic("the flat world has no chunk")
+    return made
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+// The block facts, from the built-in block and fluid registries (4 and 2).
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+// A flat level, its spawn's chunks full and given the facts, with a player at its middle, so
+// its chunks tick.
+fn flat_level(f: Facts) -> Level {
+    var level = Level.new(10, 10)
+    level.ground(flat_chunk())
+    level.open(none, context(), none)
+    let spawn = ChunkPos { x: 0, z: 0 }
+    level.load_spawn(spawn)
+    let reach = SPAWN_RADIUS + 1
+    for x in -reach..reach + 1 {
+        for z in -reach..reach + 1 {
+            check(level.read_chunk(ChunkPos { x: x, z: z }, [], Loaded.Generate, []), "a spawn chunk wasn't asked for")
+        }
+    }
+    check(level.full_around(spawn, SPAWN_RADIUS), "the spawn isn't full")
+    level.add_player(spawn, 1)
+    level.pump()
+    level.set_env(Env { facts: f.copy(), ctx: GenContext { min_y: -64, depth: 384, sea: -63 }, sky_light: true, gen_depth: 384 })
+    event_tagged(mut level)
+    return level
+}
+
+fn named(f: Facts, name: str) -> u32 {
+    return match f.named_block(String(name)) {
+        ok(b) => f.default_state(b),
+        err(_) => panic("no block {name}"),
+    }
+}
+
+fn event_tagged(level: mut Level) {
+    let vibrating: List<str> = ["block_attach", "block_change", "block_close", "block_destroy", "block_detach", "block_open", "block_place", "block_activate", "block_deactivate", "bounce", "container_close", "container_open", "drink", "eat", "elytra_glide", "entity_damage", "entity_die", "entity_dismount", "entity_interact", "entity_mount", "entity_place", "entity_action", "equip", "explode", "fluid_pickup", "fluid_place", "hit_ground", "instrument_play", "item_interact_finish", "lightning_strike", "note_block_play", "prime_fuse", "projectile_land", "projectile_shoot", "shear", "splash", "step", "swim", "teleport", "unequip", "resonate_1", "resonate_2", "resonate_3", "resonate_4", "resonate_5", "resonate_6", "resonate_7", "resonate_8", "resonate_9", "resonate_10", "resonate_11", "resonate_12", "resonate_13", "resonate_14", "resonate_15", "flap"]
+    let sneaking: List<str> = ["hit_ground", "projectile_shoot", "step", "swim", "item_interact_start", "item_interact_finish"]
+    let shrieker: List<str> = ["sculk_sensor_tendrils_clicking"]
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        if names[i] == "game_event" {
+            for (tag, values) in [("vibrations", vibrating.copy()), ("shrieker_can_listen", shrieker.copy()), ("ignore_vibrations_sneaking", sneaking.copy())] {
+                var ids = List<i32>()
+                for v in values {
+                    ids.push(r.id(full(String(v))) ?? panic("no game event {v}"))
+                }
+                r.tags.push(RegistryTag { name: full(String(tag)), values: ids })
+            }
+        }
+        builtin.push(r)
+    }
+    level.shared_items = some(Shared(ItemCodecs.new(Shared(Registries { synced: [], builtin: builtin }))))
+}
+
+fn item(slot:i32,name:str,count:i32)->Tag{
+    var parts=JavaHashMap<String,Tag>();parts.insert("Slot",Tag.Byte(i8.wrap(slot)))
+    parts.insert("id",Tag.Str("minecraft:{name}"));parts.insert("count",Tag.Int(count));return Tag.Compound(parts)
+}
+fn encoded(tag:Tag)->String{var raw=List<u8>();tag.write_any(mut raw)!;return hex(raw)}
+fn field(tag:Tag,key:str)->Tag{let Tag.Compound(m)=tag else panic("expected row");return m[String(key)].copy()}
+fn row(level:Level,x:i32,y:i32,z:i32)->Tag{return level.block_entity_tag(x,y,z)!}
+
+struct Fire { label:str;x:i32;y:i32;z:i32;kind:str;lit:bool }
+fn unslot(s:Tag)->Tag{let Tag.Compound(m)=s else panic("stack");var parts=m.copy();_=parts.remove("Slot");return Tag.Compound(parts)}
+fn place(level:mut Level,f:Facts,h:Fire,name:str)->i32{
+    let state=level.spawn_state(h.x,h.y,h.z);return campfire_place(f,mut level,state,h.x,h.y,h.z,some(unslot(item(0,name,3))))!
+}
+fn setup(level:mut Level,f:Facts,h:Fire,foods:List<str>,times:List<i32>){
+    let state=f.with_bool(named(f,h.kind),"lit",h.lit)!
+    assert(level.set_block(h.x,h.y,h.z,state,UPDATE_ALL))
+    for food in foods{assert(place(mut level,f,h,food) == 1)}
+    assert(place(mut level,f,h,"cod") == 0)
+    assert(place(mut level,f,h,"dirt") == -1)
+    level.change_block_entity(h.x,h.y,h.z,"CookingTimes",Tag.IntArray(times.copy()))
+}
+fn bound(f:Facts,recipes:Shared<Recipes>,loot:Shared<Loot>)->Level{
+    var level=flat_level(f);level.recipes=some(recipes.copy());level.items=some(loot.value.items.copy());level.shared_items=some(Shared(loot.value.items.copy()));level.replace_loot(some(loot.copy()));return level
+}
+fn restore(level:mut Level,h:Fire,state:u32,t:Tag){
+    assert(level.set_block(h.x,h.y,h.z,state,UPDATE_ALL))
+    for key in ["Items","CookingTimes","CookingTotalTimes"]{level.change_block_entity(h.x,h.y,h.z,key,field(t,key))}
+}
+fn show(level:mut Level,h:Fire,phase:String,sent:u64){
+    let state=level.spawn_state(h.x,h.y,h.z);let t=row(level,h.x,h.y,h.z);let hint=level.recipe_hint(h.x,h.y,h.z)??String("-")
+    var spill=String("-");let drops=level.drop_stack_heard();assert(drops.len()<=4)
+    if not drops.is_empty(){
+        spill=String("")
+        for i in 0..drops.len(){
+            let (drop,before)=drops[i].copy();let Dropped.Spilled(x,y,z,stack,vx,vy,vz)=drop else panic("not spilled")
+            if i>0{spill="{spill};"}
+            spill="{spill}{before},{x.to_bits()},{y.to_bits()},{z.to_bits()},{vx.to_bits()},{vy.to_bits()},{vz.to_bits()},{encoded(stack)}"
+        }
+    }
+    let events=level.take_events();assert(events.is_empty())
+    assert(level.sent.total()-sent==u64(drops.len()))
+    var changed=String("-");let changes=level.take_changes()
+    if not changes.is_empty(){
+        assert(changes.len()==1);let section=changes[0].copy();assert(section.places.len()==1 and section.states.len()==1 and section.block_entities.len()==1)
+        assert(section.states[0]==state);let data=section.block_entities[0].copy();assert(data.pos.x==h.x and data.pos.y==h.y and data.pos.z==h.z)
+        changed=encoded(data.tag)
+    }
+    println("{phase}	{h.label}	{state}	{hint}	{encoded(field(t,"CookingTimes"))}	{encoded(field(t,"CookingTotalTimes"))}	{encoded(field(t,"Items"))}	{changed}	{spill}")
+}
+fn sensor(level:Level){
+    let data=field(row(level,6,4,4),"listener");let selector=field(data,"selector")
+    let event=field(selector,"event")
+    println("sensor	{field(selector,"tick").number_int()??-1}	{encoded(field(event,"distance"))}	{encoded(field(event,"pos"))}	{encoded(field(event,"game_event"))}")
+}
+pub fn main(){
+    let argv=args();var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    let recipes=Shared(Recipes.of(regs,Streams.new(),mut logs));let loot=Shared(Loot.new(Shared(regs)))
+    let f=facts();var level=bound(f,recipes,loot);let a=Fire{label:"mixed",x:4,y:4,z:4,kind:"campfire",lit:true};let b=Fire{label:"four",x:10,y:4,z:10,kind:"soul_campfire",lit:false}
+    setup(mut level,f,a,["cod","salmon","beef","potato"],[599,598,599,597])
+    setup(mut level,f,b,["chicken","mutton","porkchop","rabbit"],[599,599,599,599])
+    assert(level.set_block(6,4,4,named(f,"sculk_sensor"),UPDATE_ALL))
+    _=level.take_events();_=level.take_changes();level.set_random(TapedRandom.new(7721))
+    let start=level.sent.total();show(mut level,a,String("0"),start);show(mut level,b,String("0"),start)
+    var lit_b=false
+    for tick in 1..5{
+        if tick==2{
+            assert(level.set_block(6,4,4,named(f,"air"),UPDATE_ALL))
+            let state=f.with_bool(level.spawn_state(b.x,b.y,b.z),"lit",true)!;assert(level.set_block(b.x,b.y,b.z,state,2));lit_b=true
+            let before=field(row(level,a.x,a.y,a.z),"Items");let Tag.List(items)=before else panic("items")
+            assert(items.len()==2)
+            level.change_block_entity(a.x,a.y,a.z,"Items",Tag.List([items[0].copy(),item(3,"dirt",1)]))
+            level.change_block_entity(a.x,a.y,a.z,"CookingTimes",Tag.IntArray([600,599,600,599]))
+            _=level.take_changes();_=level.take_events()
+        }
+        if tick==3{
+            var cold=bound(f,recipes,loot);cold.game_time=level.game_time
+            restore(mut cold,a,level.spawn_state(a.x,a.y,a.z),row(level,a.x,a.y,a.z))
+            restore(mut cold,b,level.spawn_state(b.x,b.y,b.z),row(level,b.x,b.y,b.z))
+            let kept=level.lend_random();cold.give_back_random(kept);level=cold
+            _=level.take_changes();_=level.take_events()
+            let cold_start=level.sent.total();show(mut level,a,String("cold"),cold_start);show(mut level,b,String("cold"),cold_start)
+            assert(place(mut level,f,a,"beef") == 1)
+            level.change_block_entity(a.x,a.y,a.z,"CookingTimes",Tag.IntArray([599,600,600,600]))
+            _=level.take_changes();_=level.take_events()
+        }
+        level.game_time+=1
+        let sa=level.sent.total();let state_a=level.spawn_state(a.x,a.y,a.z);campfire_tick(f,mut level,state_a,a.x,a.y,a.z,true)!;show(mut level,a,"{tick}",sa)
+        let sb=level.sent.total();let state_b=level.spawn_state(b.x,b.y,b.z);campfire_tick(f,mut level,state_b,b.x,b.y,b.z,lit_b)!;show(mut level,b,"{tick}",sb)
+        if tick==1{sensor(level)}
+    }
+    var random=level.lend_random();println("rng	{random.next_long()}");level.give_back_random(random)
+}

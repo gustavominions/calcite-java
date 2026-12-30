@@ -216,6 +216,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(trialSpawners!=null)throw new IllegalStateException("trial spawners already bound");
         trialSpawners=new LiveStockTrialSpawners(world,level,blocks,fluids,enabled,out,dimension);
     }
+    void bindStockTrialTrackedResidents(LiveItemEntities items){
+        if(trialSpawners!=null)trialSpawners.tracked(uuid->items.trackedTrialZombie(uuid,level::entitiesListed));
+    }
     void bindStockTrialDisplay(LiveItemEntities items){
         if(trialSpawners!=null)trialSpawners.display(items::stockTrialDisplayReady,items::reserveStockTrialDisplay);
     }

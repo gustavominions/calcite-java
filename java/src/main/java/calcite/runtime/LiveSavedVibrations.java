@@ -331,6 +331,19 @@ final class LiveSavedVibrations {
                 LiveStockStations.ordinaryCompletedSlot(expected)<0||!world.uniqueBlockEntity(from,expected))return null;
         return prepareSourceLess(from,"minecraft:block_change");
     }
+    /** Same native source-less event from a canonical held four-slot
+     * campfire. The source has at least one slot actually finishing now. */
+    Candidate nativeCampfireCookedCandidate(BlockPos from,int state,CompoundTag expected){
+        if(particle==null||!LiveStockStations.litStockCampfire(state)||world.state(from).orElse(-1)!=state||
+                !LiveStockStations.ordinaryNativeCampfireRow(expected)||!world.uniqueBlockEntity(from,expected))return null;
+        int[] times=((IntArrayTag)expected.children().get("CookingTimes")).value();
+        int[] totals=((IntArrayTag)expected.children().get("CookingTotalTimes")).value();
+        for(var raw:((ListTag)expected.children().get("Items")).elements()){
+            int slot=((ByteTag)((CompoundTag)raw).children().get("Slot")).value();
+            if(times[slot]+1>=totals[slot])return prepareSourceLess(from,"minecraft:block_change");
+        }
+        return null;
+    }
     /** Only a committed ordinary scheduled water/lava drip fill, native new-state context. */
     void drippedCauldronFilled(BlockPos from,int before,int after){
         if(particle==null||!LiveBlockUpdates.validDrippedCauldron(before,after)||world.state(from).orElse(-1)!=after)return;

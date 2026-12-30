@@ -268,8 +268,11 @@ final class RescueJournalRotation implements AutoCloseable {
      * durable bytes in the owned journal. A held metadata base defers this
      * read until its normal exact union publication. */
     synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
+        return verifyPendingSavedData(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,exact);
+    }
+    synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
         requireActive();if(writingBase!=null)return false;
-        final String key="data/minecraft/random_sequences.dat";var meta=metadata.get(key);
+        final String key=kind.key();var meta=metadata.get(key);
         if(!prefix.equals("journal")||meta==null||activeFileKey==null)
             throw new IOException("pending random sequences durable record/physical identity missing");
         checkCheckpointFile();

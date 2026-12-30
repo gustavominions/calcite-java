@@ -166,6 +166,8 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockCommandStorage stockCommandStorage;
     private StockScoreboardSave stockScoreboardSave;
     private StockRandomSequenceSave ordinaryRandomSequenceOwner;
+    private StockFunctionSchedule ordinaryScheduleOwner;
+    private StockStopwatchSave ordinaryStopwatchOwner;
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
     private record RescueSetup(Path directory,String level,long maxBytes,ManagedRealmPartialChunks.JournalBinding managed) {
@@ -712,7 +714,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized boolean checkpointDrainedRescue()throws IOException {
         active();requireKnownSave();
         if(rescue==null)return false;
-        if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)return false;
+        if(ordinarySavedDataPending()!=null)return false;
         if((stockClockSave!=null&&stockClockSave.inFlight!=null)||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
@@ -5391,11 +5393,139 @@ public final class SavedWorldStart implements AutoCloseable {
     private void requireNoStockSavedDataCheckpoint()throws IOException{
         if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint still awaits owner acceptance");
     }
+    private IOException ordinarySavedDataPending(){
+        if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)return ordinaryRandomSequenceOwner.pending.refusal();
+        if(ordinaryScheduleOwner!=null&&ordinaryScheduleOwner.retry!=null&&ordinaryScheduleOwner.retry.pending!=null)return ordinaryScheduleOwner.retry.pending.refusal();
+        if(ordinaryStopwatchOwner!=null&&ordinaryStopwatchOwner.retry!=null&&ordinaryStopwatchOwner.retry.pending!=null)return ordinaryStopwatchOwner.retry.pending.refusal();
+        return null;
+    }
+
+    /** Extend the same existing ordinary online saved-data owner, not a
+     * general file/journal retry or a plugin/recording authority. */
+    public synchronized void enableOrdinaryAncillaryRetry(StockFunctionSchedule schedule,StockStopwatchSave watches)throws IOException{
+        active();requireKnownSave();
+        if(ordinaryRandomSequenceOwner==null||rescue==null||lock.isShared()||dataPacks.hasWorldChanges()||
+                !dataPacks.enabled().equals(List.of("vanilla"))||schedule.scope!=this||watches.scope!=this||
+                watches.owner!=Thread.currentThread()||ordinaryScheduleOwner!=null||ordinaryStopwatchOwner!=null)
+            throw new IOException("ordinary ancillary retry owner changed");
+        ordinaryScheduleOwner=schedule;ordinaryStopwatchOwner=watches;
+        schedule.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.SCHEDULE,SaveWriteUncertain.Part.WORLD_TIME);
+        watches.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.STOPWATCHES,SaveWriteUncertain.Part.STOPWATCHES);
+    }
+
+    /** A fixed typed existing file, its exact already durable journal
+     * image and latest snapshot handed by that same tick owner. Nothing
+     * is retried on the strength of a filename or a checksum alone. */
+    private final class OrdinarySavedDataRetry {
+        private final Thread owner=Thread.currentThread();
+        private final WorldTimeFiles.RetrySavedKind kind;
+        private final SaveWriteUncertain.Part part;
+        private WorldTimeFiles.PendingRandomSequence pending;
+        private CompoundTag latest;
+        private long retryAt;
+        private int delay;
+        private WorldTimeFiles.RandomSequenceReissueWitness witness;
+        private static final long[] RETRY_SECONDS={1,2,4,8,16,30};
+        OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind kind,SaveWriteUncertain.Part part){this.kind=kind;this.part=part;}
+        private void checkOwner()throws IOException{
+            active();requireKnownSave();requireNoStockSavedDataCheckpoint();
+            if(Thread.currentThread()!=owner||lock.isShared()||rescue==null||ordinaryRandomSequenceOwner==null||
+                    (kind==WorldTimeFiles.RetrySavedKind.SCHEDULE?(ordinaryScheduleOwner==null||ordinaryScheduleOwner.retry!=this)
+                            :(ordinaryStopwatchOwner==null||ordinaryStopwatchOwner.retry!=this)))
+                throw new IOException("ordinary saved-data retry owner lost: "+kind.key());
+        }
+        private WorldTimeFiles.RandomSequenceLease lease(StockWorldRescue journal){
+            return ()->{checkOwner();if(rescue!=journal)throw new IOException("ordinary saved-data rescue lease changed");};
+        }
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now){
+            if(pending==null){
+                delay=0;
+                System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write "+kind.key()+"; keeping exact durable save for retry: "+next.refusal());
+            }else delay=Math.min(delay+1,RETRY_SECONDS.length-1);
+            pending=next;latest=captured;retryAt=now+RETRY_SECONDS[delay]*1_000_000_000L;
+        }
+        private SaveWriteUncertain fence(Throwable failure){
+            var uncertain=new SaveWriteUncertain(part,failure);uncertainSave=uncertain;return uncertain;
+        }
+        private WorldTimeFiles.Image retry(WorldTimeFiles.Image image,long now,
+                java.util.function.Supplier<CompoundTag> live,Runnable accepted)throws IOException{
+            checkOwner();
+            try{
+                var journal=rescue;var lease=lease(journal);lease.verify();
+                if(!journal.verifyPendingSavedData(kind,pending.intended()))return image;
+                var captured=latest;
+                var result=WorldTimeFiles.retryPendingRandomSequence(pending,captured,
+                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);},lease,witness);
+                if(result.pending()!=null){
+                    if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("pending saved-data receipt cannot cross held base");
+                    setPending(result.pending(),captured,now);return image;
+                }
+                pending=null;latest=null;delay=0;
+                if(captured.equals(live.get()))accepted.run();
+                System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary saved-data save resumed: "+kind.key());
+                return result.saved();
+            }catch(IOException|RuntimeException failure){throw fence(failure);}
+        }
+        WorldTimeFiles.Image retryDue(WorldTimeFiles.Image image,long now,
+                java.util.function.Supplier<CompoundTag> live,Runnable accepted)throws IOException{
+            checkOwner();return pending!=null&&now-retryAt>=0?retry(image,now,live,accepted):image;
+        }
+        private void refreshPending()throws IOException{
+            if(pending.captured(latest))return;
+            try{
+                var journal=rescue;var lease=lease(journal);lease.verify();
+                if(!journal.verifyPendingSavedData(kind,pending.intended()))return;
+                var refreshed=WorldTimeFiles.refreshPendingSavedData(pending,latest,
+                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);},lease);
+                if(!journal.verifyPendingSavedData(kind,refreshed.intended()))
+                    throw new IOException("newer exact pending saved-data journal receipt missing");
+                pending=refreshed;
+            }catch(IOException|RuntimeException failure){throw fence(failure);}
+        }
+        WorldTimeFiles.Image checkpoint(WorldTimeFiles.Image image,boolean dirty,boolean defer,long now,
+                java.util.function.Supplier<CompoundTag> live,Runnable accepted)throws IOException{
+            checkOwner();
+            if(pending!=null){
+                // Only a new actual checkpoint, not a mere backoff tick,
+                // supersedes the immutable file snapshot. Journal the newer
+                // file now even where its physical move is not due yet.
+                latest=live.get();
+                if(!defer||now-retryAt>=0)image=retry(image,now,live,accepted);
+                else refreshPending();
+                if(!defer&&pending!=null)throw new IOException("ordinary saved-data file still pending: "+kind.key(),pending.refusal());
+                return image;
+            }
+            if(!dirty)return image;
+            var captured=live.get();var publication=new SavePublication();
+            try{
+                var journal=rescue;var lease=lease(journal);
+                var result=WorldTimeFiles.writeStockRetriableSavedData(kind,root,image,captured,
+                        stages->{rescueStages(stages);publication.part=part;},
+                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);publication.part=part;},
+                        lease,witness,defer);
+                if(result.pending()!=null){
+                    if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("initial pending saved-data receipt cannot cross held base");
+                    setPending(result.pending(),captured,now);return image;
+                }
+                if(captured.equals(live.get()))accepted.run();
+                return result.saved();
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;throw fence(failure);
+            }
+        }
+        WorldTimeFiles.Image forcePending(WorldTimeFiles.Image image,java.util.function.Supplier<CompoundTag> live,Runnable accepted)throws IOException{
+            return pending==null?image:checkpoint(image,true,false,System.nanoTime(),live,accepted);
+        }
+        void observe(WorldTimeFiles.RandomSequenceReissueWitness observer)throws IOException{
+            checkOwner();if(witness!=null)throw new IOException("ordinary saved-data retry witness already bound");witness=Objects.requireNonNull(observer);
+        }
+    }
 
     /** Own the scheduled-function file for the lifetime of the live world. */
     public synchronized StockFunctionSchedule prepareStockFunctionSchedule()throws IOException {
         active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();
+        if(ordinaryScheduleOwner!=null)throw new IOException("ordinary schedule retry already bound");
         var read=startupScheduleRead==null?captureStartupSchedule():startupScheduleRead;
         if(startupScheduleRead!=null)read.image().verify();startupScheduleRead=null;
         if(constructing)bootConstruction.remember(read.image());
@@ -5419,13 +5549,27 @@ public final class SavedWorldStart implements AutoCloseable {
         private final SavedWorldStart scope=SavedWorldStart.this;
         private WorldTimeFiles.Image image;
         private final SavedScheduledFunctions events;
+        private OrdinarySavedDataRetry retry;
         private StockFunctionSchedule(WorldTimeFiles.Image image,SavedScheduledFunctions events) {
             this.image=image;this.events=events;
         }
         public SavedScheduledFunctions events(){return events;}
+        void observeReissue(WorldTimeFiles.RandomSequenceReissueWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){if(retry==null)throw new IOException("ordinary schedule retry not bound");retry.observe(witness);}
+        }
+        public void retryDue(long now)throws IOException{
+            synchronized(SavedWorldStart.this){if(retry==null)throw new IOException("ordinary schedule retry not bound");image=retry.retryDue(image,now,events::packed,events::checkpointed);}
+        }
+        public void checkpointPeriodic(long now)throws IOException{
+            synchronized(SavedWorldStart.this){if(retry==null)throw new IOException("ordinary schedule retry not bound");image=retry.checkpoint(image,events.dirty(),true,now,events::packed,events::checkpointed);}
+        }
+        public void forcePending()throws IOException{
+            synchronized(SavedWorldStart.this){if(retry!=null)image=retry.forcePending(image,events::packed,events::checkpointed);}
+        }
         public void checkpoint()throws IOException {
             synchronized(SavedWorldStart.this) {
                 active();requireKnownSave();requireNoStockSavedDataCheckpoint();
+                if(retry!=null){image=retry.checkpoint(image,events.dirty(),false,System.nanoTime(),events::packed,events::checkpointed);return;}
                 if(!events.dirty())return;
                 var publication=new SavePublication();
                 try {
@@ -5587,6 +5731,7 @@ public final class SavedWorldStart implements AutoCloseable {
         active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(lock.isShared())throw new IOException("stopwatches require an exclusive saved world");
+        if(ordinaryStopwatchOwner!=null)throw new IOException("ordinary stopwatch retry already bound");
         var read=startupStopwatchRead==null?captureStartupStopwatches():startupStopwatchRead;
         if(startupStopwatchRead!=null)read.image().verify();startupStopwatchRead=null;
         if(constructing)bootConstruction.remember(read.image());
@@ -5608,6 +5753,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
         private WorldTimeFiles.Image image;
         private final SavedStopwatches watches;
+        private OrdinarySavedDataRetry retry;
         private StockStopwatchSave(WorldTimeFiles.Image image,SavedStopwatches watches){
             this.image=image;this.watches=watches;
         }
@@ -5633,9 +5779,22 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean create(String id)throws IOException{commandClock();return watches.create(id);}
         public boolean restart(String id)throws IOException{commandClock();return watches.restart(id);}
         public boolean remove(String id)throws IOException{commandClock();return watches.remove(id);}
+        void observeReissue(WorldTimeFiles.RandomSequenceReissueWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){if(retry==null)throw new IOException("ordinary stopwatch retry not bound");retry.observe(witness);}
+        }
+        public void retryDue(long now)throws IOException{
+            synchronized(SavedWorldStart.this){check();if(retry==null)throw new IOException("ordinary stopwatch retry not bound");image=retry.retryDue(image,now,watches::packed,watches::checkpointed);}
+        }
+        public void checkpointPeriodic(long now)throws IOException{
+            synchronized(SavedWorldStart.this){check();if(retry==null)throw new IOException("ordinary stopwatch retry not bound");image=retry.checkpoint(image,watches.needsSave(),true,now,watches::packed,watches::checkpointed);}
+        }
+        public void forcePending()throws IOException{
+            synchronized(SavedWorldStart.this){check();if(retry!=null)image=retry.forcePending(image,watches::packed,watches::checkpointed);}
+        }
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 check();requireNoStockSavedDataCheckpoint();
+                if(retry!=null){image=retry.checkpoint(image,watches.needsSave(),false,System.nanoTime(),watches::packed,watches::checkpointed);return;}
                 if(!watches.needsSave())return;
                 var publication=new SavePublication();
                 try{
@@ -7712,7 +7871,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     ||family.owner.editing||family.owner.orbSection!=null
                     ||family.departure!=null&&(family.departure.terrain!=null||family.departure.entities!=null)
                     ||stockClockSave!=null&&stockClockSave.inFlight!=null
-                    ||ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)throw fenced;
+                    ||ordinarySavedDataPending()!=null)throw fenced;
             synchronized(playerSessions){
                 UUID id=family.owner.verified.profile().id();
                 var queued=pendingPlayerSaves.get(id);
@@ -7802,8 +7961,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
-                if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)
-                    throw new IOException("rescue journal retained with pending ordinary random sequences",ordinaryRandomSequenceOwner.pending.refusal());
+                var pendingSaved=ordinarySavedDataPending();
+                if(pendingSaved!=null)throw new IOException(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null?
+                        "rescue journal retained with pending ordinary random sequences":"rescue journal retained with pending ordinary saved data",pendingSaved);
                 var journalFailed=rescueFailure();
                 if(journalFailed!=null)
                     throw new IOException("rescue journal retained after a failed journal write",journalFailed);
