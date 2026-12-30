@@ -84,7 +84,7 @@ final class FixedFramePresentation {
         Stack stack=null;boolean framedMap=false;
         if(m.containsKey("Item")){
             if(!(m.get("Item") instanceof CompoundTag item))return Optional.empty();
-            var result=StockItemData.fromSavedPlay(item);
+            var result=StockItemData.fromOwnedStockPlay(item);
             if(result.status()!=StockItemData.Read.DecodedStatus.OK||result.partial()||result.stack()==null)return Optional.empty();
             var savedStack=result.stack();
             boolean filled=ScalarItemStacks.stockFilledMap(StockItemData.name(savedStack.item()));

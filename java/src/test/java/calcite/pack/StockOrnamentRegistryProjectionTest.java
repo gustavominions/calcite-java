@@ -32,11 +32,18 @@ public final class StockOrnamentRegistryProjectionTest {
         var pattern=StockItemOrnaments.Named.parse(StockItemOrnaments.Registry.PATTERN,"minecraft:coast");
         var trim=new StockItemOrnaments.Trim(material,pattern);
         var original=new ScalarItemStacks.Stack(item,1,List.of(new ScalarItemStacks.Change(ScalarItemStacks.Component.TRIM,trim)));
-        // The already implemented stock-model projection can represent this named ornament;
-        // the restricted live stock-map projection must remain unchanged.
-        try{items.stockMapCodec().write(new PacketWriter(),original);throw new AssertionError("live trim slot authority broadened");}
+        // The live clientbound stock projection can carry the two named holders
+        // on real stock armor. The old basic/detached guest ingress remains refused.
+        try{items.slotCodec().write(new PacketWriter(),original);throw new AssertionError("basic trim slot authority broadened");}
         catch(ProtocolException expected){}
+        try{items.writeCreative((short)36,original);throw new AssertionError("creative trim authority broadened");}
+        catch(ProtocolException expected){}
+        var saved=calcite.world.StockItemData.toSavedPlay(original);
+        check(calcite.world.StockItemData.fromSavedPlay(saved).status()==calcite.world.StockItemData.Read.DecodedStatus.UNSUPPORTED,
+                "supplied NBT trim authority broadened");
+        var live=new PacketWriter();items.stockMapCodec().write(live,original);
         var codec=items.stockModelCodec();var w=new PacketWriter();codec.write(w,original);byte[] body=w.toByteArray();
+        check(Arrays.equals(body,live.toByteArray()),"selected named clientbound trim differs from existing stock-model encoding");
         var reader=new PacketReader(body);var actual=codec.read(reader);reader.finish();
         check(trim.equals(items.effective(actual,ScalarItemStacks.Component.TRIM)),"stock trim holder lost its exact named identity");
         return body;

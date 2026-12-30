@@ -37,6 +37,15 @@ public final class CalciteV1InventoryWriteTest {
             // A valid general stack that this stock owner cannot safely save must never be accepted.
             var tooMany=NbtCodec.writeNetwork(new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(65))));
             check(tx.invoke(70,List.of(h,arg(0),data(tooMany))).status()==CalciteV1.UNSUPPORTED);
+            // A valid server-owned named stock trim is still not admitted by
+            // this guest NBT write, directly or inside a bundle.
+            var trim=new CompoundTag(Map.of("id",new StringTag("minecraft:iron_chestplate"),"count",new IntTag(1),
+                    "components",new CompoundTag(Map.of("minecraft:trim",new CompoundTag(Map.of(
+                            "material",new StringTag("minecraft:diamond"),"pattern",new StringTag("minecraft:coast")))))));
+            var nested=new CompoundTag(Map.of("id",new StringTag("minecraft:bundle"),"count",new IntTag(1),
+                    "components",new CompoundTag(Map.of("minecraft:bundle_contents",new ListTag(10,List.of(trim))))));
+            for(var foreign:List.of(trim,nested))
+                check(tx.invoke(70,List.of(h,arg(0),data(NbtCodec.writeNetwork(foreign)))).status()==CalciteV1.UNSUPPORTED);
             var args=List.of(h,arg(0),data(padded((1<<20)-256+extra)));
             for(int i=0;i<8-extra;i++)check(tx.invoke(70,args).status()==0);
             check(tx.invoke(70,args).status()==-15);tx.finish(false);

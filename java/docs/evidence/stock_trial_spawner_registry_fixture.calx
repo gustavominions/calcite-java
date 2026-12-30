@@ -1,0 +1,104 @@
+/// Native registry.providers trial_spawner rows and actual block save holder lookup.
+module stock_trial_spawner_registry_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import protocol.wire.{Writer}
+import world.trial_spawner.{TrialConfig,builtin_config_id}
+import worldgen.block_entities.{loaded_reporting_with}
+import nbt.tag.{Tag,Accounter}
+import storage.world.{read_gzipped}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.zlib.{crc32}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("trial_spawner"))!].copy()
+    var w=Writer.new()
+    w.raw_string(reg.name.namespace)
+    w.raw_string(reg.name.path)
+    w.bool(reg.synced)
+    w.count(reg.entries.len())
+    for i in 0..reg.entries.len(){
+        w.raw_string(reg.entries[i].namespace)
+        w.raw_string(reg.entries[i].path)
+        w.varint(if let p=reg.packs[i] {i32.wrap(p)} else {-1})
+    }
+    w.count(reg.tags.len())
+    assert(reg.tags.is_empty())
+    w.count(reg.contents.len())
+    for i in 0..reg.contents.len(){
+        w.byte_array(reg.contents[i])
+        let name=reg.entries[i].to_string()
+        assert(builtin_config_id(name.copy()))
+        println("R\t{name}\t{reg.contents[i].len()}\t{hex(sha256(reg.contents[i]))}")
+        let config=TrialConfig.of(some(reg.server_tag(i)!))
+        var body=List<u8>()
+        config.encoded().write_any(mut body)!
+        println("T\t{name}\t{config.target_total(3)}\t{config.target_simultaneous(3)}\t{config.potentials_weight()}\t{config.loot_weight()}\t{hex(sha256(body))}")
+    }
+    w.count(reg.full.len())
+    assert(reg.full.is_empty())
+    let bytes=w.into_bytes()
+    println("S\t{reg.entries.len()}\t{bytes.len()}\t{hex(sha256(bytes))}\t{crc32(bytes)}")
+    var save=Writer.new()
+    for entry in reg.entries{
+        let name=entry.to_string()
+        for holder in [name.copy(),name[10..name.len()]]{
+            var input=JavaHashMap<String,Tag>()
+            input.insert(String("normal_config"),Tag.Str(holder.copy()))
+            var problems=List<String>()
+            let result=loaded_reporting_with(String("minecraft:trial_spawner"),input,none,none,|id|reg.id_named(id)!=none,mut problems)!
+            assert(problems.is_empty())
+            var raw=List<u8>()
+            Tag.Compound(result).write_any(mut raw)!
+            save.byte_array(raw)
+        }
+    }
+    for holder in ["minecraft:trial_chamber/breeze/missing","rig:trial_chamber/breeze/normal"]{
+        var input=JavaHashMap<String,Tag>()
+        input.insert(String("normal_config"),Tag.Str(String(holder)))
+        var problems=List<String>()
+        let result=loaded_reporting_with(String("minecraft:trial_spawner"),input,none,none,|id|reg.id_named(id)!=none,mut problems)!
+        assert(problems.len()==1)
+        var raw=List<u8>()
+        Tag.Compound(result).write_any(mut raw)!
+        save.byte_array(raw)
+        println("N\t{holder}\t{problems[0]}")
+    }
+    let template_jar=vanilla_jar(args()[0].copy())!
+    for entry in reg.entries{
+        let name=entry.to_string()
+        if not name.ends_with("/normal"){continue}
+        let base=name[24..name.len()-7]
+        let path=if base=="breeze" {String("data/minecraft/structure/trial_chambers/spawner/breeze/breeze.nbt")} else {"data/minecraft/structure/trial_chambers/spawner/{base}.nbt"}
+        let raw=template_jar.read(template_jar.find(path)!)!
+        var quota=Accounter.with_quota(1048576)
+        let root=read_gzipped(raw,mut quota)!
+        let Tag.List(blocks)=root["blocks"] else panic("blocks")
+        var found=0
+        for block in blocks{
+            let Tag.Compound(fields)=block else continue
+            if not fields.contains("nbt"){continue}
+            let Tag.Compound(data)=fields["nbt"] else continue
+            if not data.contains("id"){continue}
+            let Tag.Str(kind)=data["id"] else continue
+            if kind!="minecraft:trial_spawner"{continue}
+            var problems=List<String>()
+            let result=loaded_reporting_with(kind.copy(),data.copy(),none,none,|id|reg.id_named(id)!=none,mut problems)!
+            assert(problems.is_empty())
+            var out=List<u8>()
+            Tag.Compound(result).write_any(mut out)!
+            println("P\t{name}\t{found}\t{out.len()}\t{hex(sha256(out))}")
+            found+=1
+        }
+        assert(found>0)
+    }
+    let saves=save.into_bytes()
+    println("V\t58\t{saves.len()}\t{hex(sha256(saves))}")
+}

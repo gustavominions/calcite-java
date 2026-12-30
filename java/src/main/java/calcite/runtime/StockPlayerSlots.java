@@ -15,7 +15,7 @@ public final class StockPlayerSlots {
     private StockPlayerSlots() {}
     private static final PlayerSlotPersistence.Codec<Stack> CODEC=new PlayerSlotPersistence.Codec<>(){
         @Override public Stack read(CompoundTag saved,String unsupported)throws ProtocolException {
-            var decoded=StockItemData.fromSavedPlay(saved);
+            var decoded=StockItemData.fromOwnedStockPlay(saved);
             if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)
                 throw new ProtocolException(unsupported);
             ordinary(decoded.stack());return decoded.stack();

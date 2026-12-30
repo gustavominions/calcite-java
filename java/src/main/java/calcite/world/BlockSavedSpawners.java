@@ -22,12 +22,6 @@ final class BlockSavedSpawners {
     private static final CompoundTag EMPTY=new CompoundTag(Map.of());
     private static final Set<String> EQUIPMENT=Set.of("mainhand","offhand","feet","legs","chest","head","body","saddle");
 
-    // Built-in original Calcite full-config names, world/trial_spawner.calx:builtin_config_id.
-    private static final Set<String> TRIAL_BASES=Set.of(
-            "breeze","melee/husk","melee/spider","melee/zombie","ranged/poison_skeleton","ranged/skeleton",
-            "ranged/stray","slow_ranged/poison_skeleton","slow_ranged/skeleton","slow_ranged/stray",
-            "small_melee/baby_zombie","small_melee/cave_spider","small_melee/silverfish","small_melee/slime");
-
     private BlockSavedSpawners() {}
 
     static void mob(Map<String,Tag> out,Reader data) {
@@ -72,7 +66,7 @@ final class BlockSavedSpawners {
             } else if(raw instanceof StringTag) {
                 var name=id(raw);
                 if(name.value() instanceof StringTag text) {
-                    if(trialName(text.value())) out.put(key,text);
+                    if(StockTrialSpawnerData.stock().rows().containsKey(text.value())) out.put(key,text);
                     else errors.add("Failed to get element "+text.value()+" from registry minecraft:trial_spawner");
                 } else errors.add(notMap(raw));
             } else if(raw!=null) errors.add(notMap(raw));
@@ -82,14 +76,6 @@ final class BlockSavedSpawners {
         if(!errors.isEmpty()) data.problems.add("Failed to decode from map: "+join(errors));
         keepInt(out,f,"target_cooldown_length",36000,0,Integer.MAX_VALUE);
         keepInt(out,f,"required_player_range",14,1,128);
-    }
-
-    private static boolean trialName(String name) {
-        String prefix=M+"trial_chamber/";
-        int end=name.lastIndexOf('/');
-        return name.startsWith(prefix) && end>=prefix.length()
-                && (name.endsWith("/normal") || name.endsWith("/ominous"))
-                && TRIAL_BASES.contains(name.substring(prefix.length(),end));
     }
 
     private static CompoundTag trialConfig(CompoundTag raw,List<String> errors) {

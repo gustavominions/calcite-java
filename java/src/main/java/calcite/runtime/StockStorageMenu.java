@@ -122,7 +122,7 @@ final class StockStorageMenu extends StockMenuContents {
                 int n=Byte.toUnsignedInt(slot.value());
                 if(n>=width||seen[n])throw new ProtocolException("duplicate or invalid storage slot");
                 seen[n]=true;
-                var decoded=StockItemData.fromSavedPlay(item);
+                var decoded=StockItemData.fromOwnedStockPlay(item);
                 if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null)
                     throw new ProtocolException("unsupported storage stack");
                 if(target!=null)target[p*width+n]=decoded.stack();

@@ -1,0 +1,36 @@
+/// Real pinned item codec wire, saved NBT and HashOps for the named stock trim result.
+module stock_trim_owner_fixture
+import chat.language.{Language}
+import json.tree.{Json,Member,write}
+import rig.items.{ItemProbeCache,run_items_cached}
+import rig.frame.{Outcome}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    var cache=ItemProbeCache.new(regs,Language.empty())!
+    for material in ["amethyst","copper","diamond","emerald","gold","iron","lapis","netherite","quartz","redstone","resin"]{
+        for pattern in ["bolt","coast","dune","eye","flow","host","raiser","rib","sentry","shaper","silence","snout","spire","tide","vex","ward","wayfinder","wild"]{
+            let value="\{id:\"minecraft:iron_chestplate\",count:1,components:\{\"minecraft:trim\":\{material:\"minecraft:{material}\",pattern:\"minecraft:{pattern}\"\}\}\}"
+            var out=List<String>()
+            for mode in ["wire","nbt","hash"]{
+                let input:List<Member>=[Member{key:String("from"),value:Json.Str(String("snbt"))},Member{key:String("to"),value:Json.Str(String(mode))},Member{key:String("value"),value:Json.Str(value.copy())}]
+                let Outcome.Done{output,blobs}=run_items_cached(input,[],regs,mut cache) else panic("native item codec")
+                if mode=="hash"{
+                    var text=List<u8>()
+                    write(mut text,Json.Object(output))
+                    out.push(hex(text))
+                }else{
+                    assert(blobs.len()==1,"native named trim {mode}")
+                    out.push(hex(blobs[0]))
+                }
+            }
+            println("{material}\t{pattern}\t{out[0]}\t{out[1]}\t{out[2]}")
+        }
+    }
+}

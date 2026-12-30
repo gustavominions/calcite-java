@@ -129,8 +129,8 @@ final class FeatureRegion {
         boolean hasRealBlockEntities(){return blockEntities.values().stream().anyMatch(BlockEntity::real);}
         final TickQueue blocksScheduled=new TickQueue(),fluidsScheduled=new TickQueue();
         final List<Tag> entities=new ArrayList<>();
-        // Only the dedicated official non-mob template insertion records
-        // these rows; no arbitrary saved body is assigned a new identity.
+        // Only the dedicated official non-mob anchors and End City ship
+        // marker record these rows; no arbitrary saved body gets a new identity.
         java.util.BitSet parkedTemplateRows;
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
         Chunk(NoiseTerrain.Chunk base) {
@@ -787,8 +787,9 @@ final class FeatureRegion {
                 throw new IllegalArgumentException("invalid generated entity destination "+pos);
             int index=result.size();
             if(chunk.parkedTemplateRows!=null&&chunk.parkedTemplateRows.get(index)){
-                if(chunk.savedInput||chunk.imposter||entity.children().containsKey("UUID")
-                        ||!StockTemplateEntities.parkedStockAnchor(((StringTag)entity.children().get("id")).value()))
+                boolean anchor=!entity.children().containsKey("UUID")
+                        &&StockTemplateEntities.parkedStockAnchor(((StringTag)entity.children().get("id")).value());
+                if(chunk.savedInput||chunk.imposter||(!anchor&&!isFreshEndCityElytraFrame(entity)))
                     throw new IllegalStateException("invalid parked stock template entity "+pos);
                 var fields=new HashMap<String,Tag>(entity.children());
                 fields.put("UUID",ParkedEntityUuids.at(pos,index));
@@ -833,6 +834,34 @@ final class FeatureRegion {
                 ||nbt.children().containsKey("UUID"))throw new IllegalArgumentException("not a stock parked template row");
         addEntity(p,nbt,true);
     }
+    /** The stock End City ship's Elytra DATA marker makes a fresh item frame
+     * with a zero UUID. Like the native chunk parking path, retain that raw
+     * row until the chunk/ordinal placeholder is assigned at handoff. */
+    void addParkedEndCityElytraFrame(Pos p,CompoundTag nbt){
+        if(!isFreshEndCityElytraFrame(nbt)
+                ||!new NbtCodec.IntArrayTag(new int[]{p.x(),p.y(),p.z()}).equals(nbt.children().get("block_pos")))
+            throw new IllegalArgumentException("not a stock End City elytra marker");
+        addEntity(p,nbt,true);
+    }
+
+    private static boolean isFreshEndCityElytraFrame(CompoundTag entity){
+        var fields=entity.children();
+        if(!new StringTag("minecraft:item_frame").equals(fields.get("id"))
+                ||!new NbtCodec.IntArrayTag(new int[4]).equals(fields.get("UUID"))
+                ||!(fields.get("block_pos") instanceof NbtCodec.IntArrayTag anchor)||anchor.value().length!=3
+                ||!(fields.get("Item") instanceof CompoundTag item)
+                ||!item.children().equals(Map.of("id",new StringTag("minecraft:elytra"),"count",new IntTag(1)))
+                ||!(fields.get("Facing") instanceof ByteTag facing)||facing.value()<2||facing.value()>5
+                ||!new ByteTag((byte)0).equals(fields.get("ItemRotation"))
+                ||!new NbtCodec.FloatTag(1).equals(fields.get("ItemDropChance"))
+                ||!new ByteTag((byte)0).equals(fields.get("Invisible"))
+                ||!new ByteTag((byte)0).equals(fields.get("Fixed")))return false;
+        // Fresh marker only: never authorize additional or saved frame data.
+        return fields.keySet().equals(Set.of("id","Pos","Motion","Rotation","fall_distance","Fire","Air",
+                "OnGround","Invulnerable","PortalCooldown","UUID","block_pos","Item","ItemRotation",
+                "ItemDropChance","Facing","Invisible","Fixed"));
+    }
+
     private void addEntity(Pos p,Tag nbt,boolean parkedStockTemplate) {
         var chunk=resolve(p.x,p.z);
         if(chunk!=null)refuseImposterWrite(chunk);

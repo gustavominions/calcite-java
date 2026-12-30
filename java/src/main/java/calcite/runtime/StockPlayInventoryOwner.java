@@ -66,6 +66,12 @@ public final class StockPlayInventoryOwner {
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
+    private boolean verifiedStockTrim;
+    void enableVerifiedStockTrim(){
+        check();
+        if(catalog==null||tableOpen())throw new IllegalStateException("stock trim owner unavailable");
+        verifiedStockTrim=true;
+    }
     private java.util.function.Predicate<String> craftUsability=ignored->true;
 
     /** Only the admitted book and live world rule decide if a matched recipe is usable. */
@@ -1370,6 +1376,7 @@ public final class StockPlayInventoryOwner {
         if(kind==StockStationMenu.Kind.CARTOGRAPHY&&mapScaling==null)return false;
         var contents=kind.virtual()?stations.virtual(kind,mapScaling):stations.menu(pos).orElse(null);
         if(contents==null||contents.kind()!=kind)return false;
+        if(kind==StockStationMenu.Kind.SMITHING&&verifiedStockTrim)contents.enableVerifiedStockTrim();
         nextContainer=nextContainer%100+1;
         station=new Station(nextContainer,stations,pos,contents,valid);
         send.accept(kind.open(nextContainer));

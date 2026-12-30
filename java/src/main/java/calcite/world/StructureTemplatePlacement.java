@@ -153,7 +153,8 @@ final class StructureTemplatePlacement {
         for(int i=0;i<TURNS.length;i++) if(TURNS[i].equals(rotation)) turn=i;
         if(turn<0) throw new IllegalArgumentException("unknown End city rotation "+rotation);
         boolean overwrite=data.get("OW") instanceof ByteTag flag&&flag.value()!=0;
-        var template=templates.template("minecraft:end_city/"+string(data.get("Template")));
+        String templateName=string(data.get("Template"));
+        var template=templates.template("minecraft:end_city/"+templateName);
         if(template.palettes().isEmpty()) return;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
@@ -186,6 +187,7 @@ final class StructureTemplatePlacement {
                     region.lootChest(chest,"minecraft:chests/end_city_treasure",random.nextLong());
             } else if(name.startsWith("Sentry"))StockStructureMobs.spawnEndCitySentry(region,at);
             else if(name.startsWith("Elytra")) {
+                if(!templateName.equals("ship"))throw new UnsupportedOperationException("non-ship elytra marker");
                 int[] directions={3,4,2,5},dx={0,-1,0,1},dz={1,0,-1,0};
                 int facing=directions[turn];
                 var tags=StockStructureMobs.freshEntity("minecraft:item_frame",at.x()+.5-.46875*dx[turn],
@@ -199,7 +201,7 @@ final class StructureTemplatePlacement {
                 tags.put("ItemDropChance",new calcite.wire.NbtCodec.FloatTag(1));
                 tags.put("Facing",new ByteTag((byte)facing));
                 tags.put("Invisible",new ByteTag((byte)0));tags.put("Fixed",new ByteTag((byte)0));
-                region.addEntity(at,new CompoundTag(tags));
+                region.addParkedEndCityElytraFrame(at,new CompoundTag(tags));
             }
         }
         for(var jig:jigs)if(jig.data!=null&&jig.data.children().get("final_state") instanceof StringTag text) {

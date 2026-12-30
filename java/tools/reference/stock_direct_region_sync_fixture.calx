@@ -1,0 +1,92 @@
+// Native D2665: actual ordinary single existing region, journal intent
+// before body and exactly one explicit sync of its retained descriptor.
+module test.stock_direct_region_sync_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import java.uuid.{Uuid}
+import std.env.{args}
+import std.fs.{make_dir_all,remove_dir_all,temp_dir,write,read}
+import std.path.{join}
+import storage.region.{Compression}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.rescue.{Journal,JournalSetup,journal_files,read_journal,spatial_key}
+import world.pos.{ChunkPos}
+
+const FOLDER: str="dimensions/minecraft/overworld/region"
+fn image(phase: str,pos: ChunkPos) -> Tag {
+    if args().is_empty(){
+        let age=if phase=="before" {10} else {11}
+        return parse("\{DataVersion:5141,xPos:{pos.x},zPos:{pos.z},LastUpdate:7L,InhabitedTime:{age}L,status:\"minecraft:full\"\}")!
+    }
+    var lines=List<Entry>()
+    var file=RegionStorage.new(join(args()[0].copy(),phase),false)
+    let tag=file.read(pos,mut lines)! ?? panic("missing exact Java terrain witness")
+    file.close()!
+    assert(lines.is_empty(),"Java physical source diagnostics")
+    return tag
+}
+fn physical(folder: String,pos: ChunkPos,wanted: Tag){
+    var lines=List<Entry>()
+    var file=RegionStorage.new(folder,false)
+    let got=file.read(pos,mut lines)! ?? panic("missing physical row")
+    file.close()!
+    assert(lines.is_empty() and got==wanted,"exact physical direct source differs")
+}
+pub fn main(){
+    let dir=join(temp_dir()!,"native_direct_region_sync_{Uuid.random().to_string()}")
+    let world=join(dir.copy(),"world")
+    let regions=join(world.copy(),FOLDER)
+    let logs=join(dir.copy(),"logs")
+    make_dir_all(regions.copy())!
+    make_dir_all(logs.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    var positions=List<ChunkPos>()
+    if args().is_empty(){positions.push(ChunkPos{x:0,z:0})}
+    else {for x in -1..2 {for z in -1..2{positions.push(ChunkPos{x:x,z:z})}}}
+    var lines=List<Entry>()
+    var initial=RegionStorage.new(regions.copy(),true)
+    for at in positions {initial.write([(at,some(encode_tag(image("before",at),Compression.Deflate)))],1,mut lines)!}
+    initial.close()!
+    var journal=Journal.open(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("direct"),started_ms:1,prefix:String("journal")},world.copy(),mut lines)
+    var store=RegionStorage.new(regions.copy(),false)
+    var syncs=Receiver<i64>()
+    store.watch_syncs(syncs.sender())
+    var count: usize=0
+    for at in positions {
+        let before=image("before",at)
+        let after=image("after",at)
+        let packed=encode_tag(after.copy(),Compression.Deflate)
+        let key=spatial_key(String(FOLDER),at)
+        let Tag.Compound(fields)=after.copy() else panic("terrain root")
+        let Tag.Long(saved)=fields["LastUpdate"] else panic("terrain time")
+        journal.add(27,[(key.copy(),u64.wrap(saved),packed.copy())],mut lines)
+        count+=1
+        let files=journal_files(logs.copy(),String("journal"))
+        assert(files.len()==1,"exact durable native journal")
+        let source=read(files[0].1.copy())!
+        let parsed=read_journal(source.copy())
+        assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==count,"complete native journal")
+        let batch=parsed.batches[count-1].copy()
+        assert(batch.tick==27 and batch.records.len()==1 and batch.records[0].key==key
+             and batch.records[0].tick==u64.wrap(saved) and batch.records[0].payload==packed,"exact native prepared body receipt")
+        physical(regions.copy(),at,before)
+        println("journaled\t{at.x}\t{at.z}\t0\t1")
+        store.write([(at,some(packed))],2,mut lines)!
+        let late=store.late()
+        assert(late.len()==1 and syncs.next()==none and store.why_lost()==none,"single retained late file")
+        physical(regions.copy(),at,after.copy())
+        println("written\t{at.x}\t{at.z}\t1\t1")
+        store.sync_late(late[0])!
+        assert(store.late().is_empty() and syncs.next()==some(late[0]) and syncs.next()==none,"exact explicit native sync")
+        assert(read(files[0].1.copy())! == source,"native journal retained through sync")
+        println("synced\t{at.x}\t{at.z}\t0\t1")
+    }
+    store.close()!
+    journal.close()
+    for at in positions {physical(regions.copy(),at,image("after",at))}
+    assert(lines.is_empty(),"unexpected native diagnostics")
+    remove_dir_all(dir)!
+}

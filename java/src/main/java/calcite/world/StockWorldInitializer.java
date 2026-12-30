@@ -60,7 +60,10 @@ public final class StockWorldInitializer {
     public static void createFromProperties(Path destination,Path assets,calcite.config.OrderedProperties properties,
             boolean bonusChest,VerifiedVanillaBundle bundle)throws IOException{
         var spec=StockCreationProperties.decode(properties,bonusChest,assets,bundle);
-        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings(),spec.metadataOnly());
+        // A real server startup commits settings and level metadata before
+        // binding; spawn preparation belongs to the subsequent exclusive live
+        // owner, for normal and flat just as for the remaining stock presets.
+        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings(),true);
     }
 
     private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
@@ -90,7 +93,7 @@ public final class StockWorldInitializer {
         StockWorldGeneration.open(settings, NETHER, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, END, surfaces, carvers, facts, structures);
         if(metadataOnly&&interrupted==null){
-            // The five additional native stock presets retain their exact
+            // All seven native stock presets retain their exact
             // dimensions as a durable first metadata pair before any terrain
             // or listener. The ordinary stock startup subsequently initializes
             // their actual selected generator; never approximate debug or

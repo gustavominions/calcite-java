@@ -68,7 +68,7 @@ public final class LiveStockStations {
             if(!(tag instanceof CompoundTag item))continue;
             int slot=number(item.children().get("Slot"),-1)&255;
             if(slot>=4)continue;
-            var read=StockItemData.fromSavedPlay(item);
+            var read=StockItemData.fromOwnedStockPlay(item);
             if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)return null;
             out[slot]=read.stack();
         }
@@ -137,7 +137,7 @@ public final class LiveStockStations {
                 !(entity.children().get("CookingTimes") instanceof IntArrayTag times)||times.value().length!=4||
                 !(entity.children().get("CookingTotalTimes") instanceof IntArrayTag totals)||totals.value().length!=4)return -1;
         int slot=index.value();if(slot<0||slot>=4||totals.value()[slot]<=0||times.value()[slot]!=totals.value()[slot]-1)return -1;
-        var decoded=StockItemData.fromSavedPlay(item);
+        var decoded=StockItemData.fromOwnedStockPlay(item);
         if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null||decoded.stack().count()!=1)return -1;
         return slot;
     }
@@ -266,7 +266,7 @@ public final class LiveStockStations {
             if(!(value instanceof CompoundTag item))return false;
             int slot=number(item.children().get("Slot"),-1)&255;
             if(slot>=stacks.length||stacks[slot]!=null)continue;
-            var read=StockItemData.fromSavedPlay(item);
+            var read=StockItemData.fromOwnedStockPlay(item);
             if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)return false;
             stacks[slot]=read.stack();
         }

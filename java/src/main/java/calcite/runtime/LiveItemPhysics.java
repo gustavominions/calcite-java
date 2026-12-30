@@ -2511,6 +2511,74 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(damage<health)plan.peek(readBlock(moved.position(),0)); // tick_after's dry fluid observation
         return admission||level.acceptResidentReads(plan)?new LiveItemEntities.NativeItemCactus(moved,damage):null;
     }
+    private static final int ORDINARY_FIRE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:fire"),
+            SOUL_FIRE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:soul_fire");
+    /** Existing plain loose-item dry fire turn. Its entire swept body is
+     * noncolliding and dry; ordinary neutral support outside the sweep is
+     * allowed, but mixed hazards, unknown terrain, peers, and receivers
+     * retain the existing fallback. No fire placement, spread or ticket. */
+    @Override public LiveItemEntities.NativeItemFire nativeItemFire(Aabb body,Vec3 feet,Vec3 wanted,int fire,int health,
+            boolean noGravity,boolean admission){
+        if(fire<0||fire>160||health<=0||health>5||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
+                ||!LiveItemEntities.boundedDryCarry(wanted))return null;
+        var swept=body.sweep(wanted.x(),wanted.y(),wanted.z());boolean possible=fire>0;
+        findFire: for(int y=floor(swept.minY());y<=floor(swept.maxY())&&!possible;y++)
+            for(int z=floor(swept.minZ());z<=floor(swept.maxZ());z++)
+                for(int x=floor(swept.minX());x<=floor(swept.maxX());x++){
+                    int state=level.block(new BlockPos(x,y,z)).orElse(-1);
+                    if(state>=0&&(registry.blockType(state)==ORDINARY_FIRE||registry.blockType(state)==SOUL_FIRE)){
+                        possible=true;break findFire;
+                    }
+                }
+        if(!possible)return null;
+        var cover=simpleDryCover(feet,.25,.25,wanted);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
+        // Require a single fire material in the whole shell; this makes
+        // collector damage count/order exact without conflating mixed fire.
+        int fireType=-1;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0)return null;
+                if(climbExitAir(state))continue;
+                int type=registry.blockType(state);
+                if(type==ORDINARY_FIRE||type==SOUL_FIRE){
+                    if(!shapes.byState(state).boxes().isEmpty()||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                            ||fireType!=-1&&fireType!=type)return null;
+                    fireType=type;continue;
+                }
+                String key=registry.commandText(state);
+                if((ordinaryFrameCube(state)||key.equals("minecraft:soul_soil")||key.equals("minecraft:netherrack"))
+                        &&!new Aabb(x,y,z,x+1.0,y+1.0,z+1.0).intersects(swept))continue;
+                return null;
+            }
+        }
+        var moved=moveItem(feet,wanted,noGravity);
+        if(moved.onGround()||!column.equals(ChunkPos.containing(moved.position().x(),moved.position().z()))
+                ||!moved.position().equals(new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z()))
+                ||!moved.velocity().equals(wanted)||itemSurface(feet,moved).speed()!=1F
+                ||!noSlimeReceivers(feet)||!noSlimeReceivers(moved.position()))return null;
+        int before=fire>0&&fire%20==0?1:0;
+        int next=Math.max(0,fire-1),damage=0,posts=0;
+        if(before<health&&fireType!=-1){
+            var actual=new Vec3(moved.position().x()-feet.x(),moved.position().y()-feet.y(),moved.position().z()-feet.z());
+            int contacts=ResidentFallContact.fullCellContacts(residentFluids,feet,.25F,.25F,wanted,actual,fireType).size();
+            int amount=fireType==SOUL_FIRE?2:1;
+            if(contacts>0)next=160;
+            for(int n=0;n<contacts&&before+damage<health;n++){damage+=amount;posts++;}
+        }
+        if(fire==0&&damage==0)return null;
+        // Base burn event is made at the prior position; the inside damage
+        // events are made at the moved feet. The radius is physically empty,
+        // but its ordered native no-load cache reads still occur.
+        var plan=residentReadPlan();plan.load(readBlock(feet,0));
+        if(before>0)eventNowReads(plan,feet);
+        plan.load(readBlock(moved.position(),0));
+        for(int n=0;n<posts;n++)eventNowReads(plan,moved.position());
+        if(before+damage<health)plan.peek(readBlock(moved.position(),0));
+        return admission||level.acceptResidentReads(plan)?new LiveItemEntities.NativeItemFire(moved,next,before,damage):null;
+    }
     /** Ordinary side-only honey contact. The physical stock collision engine
      * must accept the movement first; then the native full-cell inside walk
      * can slide down an inset honey side without synthesizing a landing. */

@@ -88,6 +88,11 @@ public final class StockStationMenu {
     private float speed=1;
     private String brewingItem;
     private String resultRecipe;
+    private boolean verifiedStockTrim;
+    void enableVerifiedStockTrim(){
+        if(kind!=Kind.SMITHING)throw new IllegalStateException("stock trim requires smithing");
+        verifiedStockTrim=true;
+    }
 
     public StockStationMenu(Kind kind,StockStationRecipes recipes){this(kind,recipes,null);}
     StockStationMenu(Kind kind,StockStationRecipes recipes,StockMapScaling maps) {
@@ -247,7 +252,14 @@ public final class StockStationMenu {
             resultRecipe=selected<0?null:cuts.get(selected).id();
         } else if(kind==Kind.SMITHING) {
             var r=recipes.smithing(slots[0],slots[1],slots[2]);
-            slots[3]=r==null?null:r.assemble(slots[0],slots[1],slots[2]);
+            slots[3]=r==null||r.pattern()!=null&&!verifiedStockTrim?null:r.assemble(slots[0],slots[1],slots[2]);
+            if(slots[3]!=null&&r.pattern()!=null){
+                // Validate the exact produced stack before a result may be published.
+                // The existing stock/guest/creative input codecs remain unchanged.
+                var trim=ScalarItemStacks.builtin().effective(slots[3],Component.TRIM);
+                if(!ScalarItemStacks.liveStockTrim(StockItemData.name(slots[3].item()),slots[3].count(),trim))
+                    slots[3]=null;
+            }
             resultRecipe=slots[3]==null?null:r.id();
         }
     }

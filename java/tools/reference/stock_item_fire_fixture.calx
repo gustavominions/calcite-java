@@ -1,0 +1,119 @@
+module test.stock_item_fire_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.item_entity.{ItemEntity}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub fire:u32; pub support:u32; pub pair:bool; pub lit:bool }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    let at=z==8 and (x==8 or (self.pair and x==9))
+    return some(if at and self.lit and y==64 {self.fire} else if at and y==63 {self.support} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+struct Sizes {}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+ let stack=snbt("\{id:\"minecraft:dirt\",count:1\}")
+ for soul in [false,true] {for mode in 0..=3 {for silent in [false,true] {
+   let fire=f.default_state(f.block_named(String(if soul {"minecraft:soul_fire"} else {"minecraft:fire"}))!)
+   let support=f.default_state(f.block_named(String(if soul {"minecraft:soul_soil"} else {"minecraft:netherrack"}))!)
+   let x=if mode==1 {9.08} else if mode==2 {8.99} else {8.5}
+   let dx=if mode==1 {0.10} else {0.0}
+   let y=if mode==0 or mode==2 {64.87} else {64.5}
+   let nog=mode==1 or mode==3
+   var data=compound(snbt("\{Pos:[{x}d,{y}d,8.5d],Motion:[{dx}d,0.0d,0.0d],Rotation:[0.0f,0.0f],Health:5s,Age:20s,PickupDelay:10s,Fire:0s,Air:300s,fall_distance:0d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+   data.insert(String("UUID"),uuid_tag((3053i64,1i64)))
+   if nog {data.insert(String("NoGravity"),Tag.Byte(1i8))}
+   if silent {data.insert(String("Silent"),Tag.Byte(1i8))}
+   var lines=List<Entry>()
+   var o=ItemEntity.loaded(1,2811729812990449635i64,data,some(stack.copy()),mut lines) ?? panic("item load failed")
+   var sounds=List<EntitySound>()
+   for tick in 1..=90 {
+      let lit=mode!=3 or tick==1
+      let shaft=Shaft{fire:fire,support:support,pair:mode==2,lit:lit}
+      o.tick_moving(f,m,t,types,Sizes{},shaft,-64,false,mut sounds)
+      let damage=o.take_damage_events().len()
+      if not o.body.removed {o.tick_after(f,t,shaft,false,mut sounds)}
+      println("{soul} {mode} {silent} {tick} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.fall.to_bits()} {o.health} {o.body.fire} {o.age} {o.pickup_delay} {o.body.random.raw_seed()} {sounds.len()} {o.body.removed} {damage}")
+      if o.body.removed {break}
+   }
+ }}}
+}

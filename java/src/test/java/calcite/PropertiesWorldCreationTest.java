@@ -50,6 +50,28 @@ public final class PropertiesWorldCreationTest {
                 +"\ngenerator-settings={\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1},{\"block\":\"minecraft:"+material
                 +"\",\"height\":2}],\"biome\":\"minecraft:desert\"}\n");
     }
+    // Like CAL-3119's explicit forceload, request the saved generator's first
+    // actual terrain row after a successful start, through its real FULL owner.
+    private static void firstColumn(Path world,Path assets)throws Exception {
+        String dimension="minecraft:overworld";
+        var at=new calcite.world.ChunkPos(0,0);
+        var ticks=calcite.world.SavedChunkTicks.stockOwner();
+        var surfaces=calcite.world.SurfaceAssets.open(assets.resolve("surface.json.gz"));
+        var carvers=calcite.world.CarverAssets.open(assets.resolve("carvers.json.gz"));
+        try(var owner=SavedWorldStart.openForStockStartup(world,null,null,0)){
+            check(owner.metadata().initialized()&&owner.commandSeed()==1234L,"wrong initialized cold seed");
+            var generator=owner.stockGeneration(dimension,surfaces,carvers,assets.resolve("features.gz"),null);
+            var disk=owner.openStockChunkStorage(dimension,generator.settings(),ticks,calcite.world.FreshStockLighting::project);
+            var permit=new java.util.concurrent.atomic.AtomicBoolean(true);
+            if(disk.load(at,permit,generator).isEmpty()){
+                var cohort=generator.begin(at,disk.neighbors(at));
+                while(cohort.advance()){}
+                var rows=cohort.take().orElseThrow();
+                var full=calcite.world.FreshStockLighting.finish(at,rows,generator.sky(),ticks,owner.metadata().time());
+                check(disk.publishForTicket(at,full,permit,unused->{},cohort.lateDecorations()).isPresent(),"FULL publication");
+            }
+        }
+    }
     private static void blocks(Path w,String middle)throws Exception {
         var at=new calcite.world.ChunkPos(0,0);
         try(var region=calcite.world.AnvilRegionFile.openReadOnly(w.resolve("dimensions/minecraft/overworld/region"),0,0)){
@@ -85,12 +107,15 @@ public final class PropertiesWorldCreationTest {
                 check(new StringTag("minecraft:villages").equals(flat.get("structure_overrides"))
                         &&new StringTag("minecraft:desert").equals(flat.get("biome")),"noncanonical flat registry holders");
             }
-            try(var saved=SavedWorldStart.open(world)){check(saved.commandSeed()==1234L,"wrong cold seed");}
-            blocks(world,"gold_block");
+            try(var saved=SavedWorldStart.openForStockStartup(world,null,null,0)){
+                check(saved.commandSeed()==1234L&&!saved.metadata().initialized(),"wrong first metadata");
+            }
+            check(!Files.exists(world.resolve("dimensions/minecraft/overworld/region")),"terrain written before listener bind");
             properties(root,"99","stone",false);
             var retry=start(root,world,assets,0,"second");
             check(retry.status()==0&&retry.log().contains("Stopped after 5 ticks"),retry.log());
             check(Arrays.equals(original,Files.readAllBytes(settings)),"existing world settings changed");
+            firstColumn(world,assets);
             blocks(world,"gold_block");
             // The settings-only cut is the sole prior file a new creator can replace.
             var target=root.resolve("partial");var marker=target.resolve("data/minecraft/world_gen_settings.dat");
@@ -105,6 +130,23 @@ public final class PropertiesWorldCreationTest {
             properties(root,"99","no_such_block",false);
             var bad=root.resolve("bad");var refused=start(root,bad,assets,port,"refusal");
             check(refused.status()!=0&&refused.log().contains("invalid flat generator-settings")&&!Files.exists(bad),refused.log());
+            // A normal stock generator must also publish only metadata before
+            // the unavailable port, not generate a speculative spawn cohort.
+            Path normal=root.resolve("normal");
+            Files.writeString(props,"level-seed=7618249\nlevel-type=minecraft\\:normal\ngenerate-structures=false\n");
+            var normalFailed=start(root,normal,assets,port,"normal-bind");
+            check(normalFailed.status()!=0&&normalFailed.log().contains("BindException"),normalFailed.log());
+            try(var saved=SavedWorldStart.openForStockStartup(normal,null,null,0)){
+                check(saved.commandSeed()==7618249L&&!saved.metadata().initialized(),"normal first metadata");
+            }
+            check(!Files.exists(normal.resolve("dimensions/minecraft/overworld/region")),"normal terrain before bind");
+            Path blocked=root.resolve("blocked");
+            var occupiedSettings=blocked.resolve("data/minecraft/world_gen_settings.dat/kept");
+            Files.createDirectories(occupiedSettings);
+            properties(root,"13","stone",false);
+            var blockedResult=start(root,blocked,assets,port,"blocked-settings");
+            check(blockedResult.status()!=0&&blockedResult.log().contains("Could not save data to world_gen_settings.dat")
+                    &&!Files.exists(blocked.resolve("level.dat"))&&Files.isDirectory(occupiedSettings),blockedResult.log());
             // A native stock debug preset no longer silently routes through a
             // normal/flat-only creator. The true stored dimensions/seed survive
             // a failed socket bind, then ordinary startup initializes its spawn

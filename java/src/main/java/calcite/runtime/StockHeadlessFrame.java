@@ -58,7 +58,7 @@ final class StockHeadlessFrame {
         CompoundTag contained=null;
         if(f.containsKey("Item")){
             if(!(f.get("Item") instanceof CompoundTag item))return null;
-            var result=StockItemData.fromSavedPlay(item);
+            var result=StockItemData.fromOwnedStockPlay(item);
             if(result.status()!=StockItemData.Read.DecodedStatus.OK||result.partial()||result.stack()==null)return null;
             var stack=result.stack();String name=StockItemData.name(stack.item());
             // Canonical one plain stock item only. A map-like stack or

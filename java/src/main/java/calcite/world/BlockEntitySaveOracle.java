@@ -217,8 +217,10 @@ public final class BlockEntitySaveOracle {
             }
             return saved;
         }
+        // Trial config holders are written into the fresh native save map,
+        // not the template map with its previous hash-table capacity.
         if(FURNACES.contains(type)||type.equals("skull")||type.equals("ender_chest")||type.equals("bell")
-                ||type.equals("banner")||type.equals("barrel")
+                ||type.equals("banner")||type.equals("barrel")||type.equals("trial_spawner")
                 ||type.equals("sculk_sensor")||type.equals("calibrated_sculk_sensor")||type.equals("sculk_shrieker"))
             return saved;
         fields.clear();

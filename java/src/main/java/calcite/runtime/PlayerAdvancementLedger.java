@@ -29,6 +29,7 @@ final class PlayerAdvancementLedger {
     private final List<LocRow> ownLocationOrder;
     private java.util.BitSet activeLocations;
     private boolean tickChecked;
+    private List<String> exclusiveCraftOrder;
     private boolean changed;
     PlayerAdvancementLedger(StockAdvancementCatalog catalog,HistoricalPlayerProgress.Loaded loaded)throws IOException {
         this.catalog=catalog;
@@ -396,6 +397,14 @@ final class PlayerAdvancementLedger {
         for(var row:matched)award(row.definition(),row.criterion().name(),now,rewards);
         return rewards;
     }
+    /** This is only called from owner-issued successful craft/result slot receipts,
+     * not a client recipe-book action. Selected stock declarations only. */
+    List<Reward> crafted(StockPlayInventoryOwner.CraftReceipt receipt,long now){
+        return event("recipe_crafted",now,c->{
+            var plan=catalog.craftedPlan(c);
+            return plan!=null&&plan.holds(catalog,receipt.recipe(),receipt.grid());
+        });
+    }
     List<Reward> placed(String state,long now){
         return placed(state,null,null,0,now);
     }
@@ -485,10 +494,21 @@ final class PlayerAdvancementLedger {
         var fields=new LinkedHashMap<String,Object>();
         if(old instanceof Map<?,?> m)m.forEach((k,v)->fields.put((String)k,v));
         var criteria=new LinkedHashMap<String,Object>();
-        if(fields.get("criteria") instanceof Map<?,?> m)m.forEach((k,v)->criteria.put((String)k,v));
+        if(fields.get("criteria") instanceof Map<?,?> m)for(var e:m.entrySet())criteria.put((String)e.getKey(),e.getValue());
         if(criteria.containsKey(criterion))return;
         boolean wasDone=d.done(criteria.keySet());
+        boolean exclusive=catalog.verifiedCraftExclusive(d);
+        if(exclusive&&exclusiveCraftOrder==null)
+            exclusiveCraftOrder=StockCraftedAdvancements.exclusiveOrder(criteria.keySet());
         criteria.put(criterion,SavedAdvancementProgress.formatObtained(now,ZoneId.systemDefault()));
+        if(exclusive&&!exclusiveCraftOrder.isEmpty()){
+            // Native Progress.to_json re-inserts the obtained names in the
+            // stored progress table's order. All eight fit its sixteen bins.
+            var ordered=new LinkedHashMap<String,Object>();
+            for(var name:exclusiveCraftOrder)if(criteria.containsKey(name))ordered.put(name,criteria.get(name));
+            criteria.forEach(ordered::putIfAbsent);
+            criteria=ordered;
+        }
         boolean done=d.done(criteria.keySet());
         fields.put("criteria",criteria);fields.put("done",done);document.put(key,fields);changed=true;
         if(done)completed.add(d.id());

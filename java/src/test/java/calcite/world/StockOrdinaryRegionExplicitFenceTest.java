@@ -81,7 +81,7 @@ public final class StockOrdinaryRegionExplicitFenceTest {
                     check(owner.coalesceJournaledOrdinaryRegionSync(),"journaled actual owner didn't enable final sync");
                     var disk=storage(owner,direct.world);var row=edit(disk,A,39);owner.rescueTick(27);
                     disk.save(row.position(),row.expected(),row.updated(),row.permit());
-                }wanted.put(direct.path,3);
+                }wanted.put(direct.path,1);
                 recording.stop();recording.dump(capture);
             }
             var got=new HashMap<Path,Integer>();for(var event:RecordingFile.readAllEvents(capture)){
@@ -96,7 +96,7 @@ public final class StockOrdinaryRegionExplicitFenceTest {
             for(String cut:List.of("journaled","written","synced","receipt","resurfaced"))killed(fixture(root.resolve(cut)),cut);
             failed(fixture(root.resolve("failed")));
             refused(fixture(root.resolve("refused")));
-            System.out.println("StockOrdinaryRegionExplicitFenceTest: actual default 3 forces, journaled coalesced 1, direct 3; same held descriptor and exact ordered journal/bytes, five killed JVMs, actual descriptor failure and clean admission fences");
+            System.out.println("StockOrdinaryRegionExplicitFenceTest: actual default 3 forces, journaled coalesced 1, eligible direct 1; same held descriptor and exact ordered journal/bytes, five killed JVMs, actual descriptor failure and clean admission fences");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     private static void save(Fixture f,boolean coalesced,List<SavedWorldStart.OrdinaryRegionFencePhase> phases)throws IOException{

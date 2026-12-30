@@ -1072,7 +1072,7 @@ final class OnlineServer {
                                 &&opts.rescueJournal!=null&&opts.recordReplay==null&&holder==null
                                 &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
                                 &&save.coalesceJournaledOrdinaryRegionSync())
-                            System.out.println("sync-chunk-writes=false: journaled inline ordinary terrain and stationary stock item region passes use one final sync; other writes remain synchronous");
+                            System.out.println("sync-chunk-writes=false: journaled inline ordinary terrain (single or grouped) and stationary stock item region passes use one final sync; other writes remain synchronous");
                         scoreboard.set(StockScoreboardCommands.open(save));
                         factory.prepareStartupReads(save);
                         // Merely binding the existing command-storage writer waits for level.dat.

@@ -72,6 +72,7 @@ final class EnvironmentAssets {
         boolean sourceLanguage=language&&cachedLanguage==null;
         var functions=new HashMap<String,Object>();
         var routers=new HashMap<String,Object>();
+        var trial=new HashMap<String,Map<?,?>>();
         try (var zip = bundle.serverEntries()) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName();
@@ -92,6 +93,7 @@ final class EnvironmentAssets {
                 else if (name.startsWith("jukebox_song/")) result.read(result.songs,name,"jukebox_song/",zip);
                 else if (name.startsWith("painting_variant/")) result.read(result.paintings,name,"painting_variant/",zip);
                 else if (name.startsWith("dimension_type/")) result.read(result.dimensions,name,"dimension_type/",zip);
+                else if (name.startsWith(StockTrialSpawnerData.PREFIX)) result.read(trial,name,StockTrialSpawnerData.PREFIX,zip);
             }
         }
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
@@ -107,6 +109,12 @@ final class EnvironmentAssets {
         }
         result.timeMarkers=StockTimeMarker.read(result.timelines);
         result.clockTimelines=StockClockTimeline.read(result.timelines);
+        // Freeze the complete current stock trial registry before exposing its
+        // same existing holder names; no new command or live spawner path.
+        var trialData=StockTrialSpawnerData.load(trial);
+        if(!trialData.rows().keySet().equals(result.commandNames.get(StockTrialSpawnerData.REGISTRY)))
+            throw new IOException("incomplete verified stock trial spawner identities");
+        result.commandNames.put(StockTrialSpawnerData.REGISTRY,trialData.rows().keySet());
         result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
     }

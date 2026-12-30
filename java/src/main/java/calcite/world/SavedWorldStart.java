@@ -671,7 +671,8 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Bounded native sync-chunk-writes=false prerequisite: only exact
      * existing inline journaled ordinary passes use one late held-file
-     * fence before the definitive owner receipt. Direct paths remain synced. */
+     * fence before the definitive owner receipt. Unsupported direct paths
+     * retain their existing per-write syncs. */
     public synchronized boolean coalesceJournaledOrdinaryRegionSync()throws IOException {
         active();
         if(lock.isShared()||rescue==null&&(firstLevel==null||firstLevel.recovered==null)
@@ -3929,6 +3930,26 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
 
+            private record DirectRegion(AnvilRegionFile file,boolean finalFence){}
+            /** The already-enabled journal policy also covers the ordinary
+             * single-slot owner that cannot form a grouped region pass.
+             * Inspect the actual held existing descriptor, never a guessed
+             * inline slot or a new MCA. Unsupported bodies keep the prior
+             * synchronous writer; a changed selected source fails closed. */
+            private DirectRegion openDirectRegion(ChunkPos at,boolean candidate)throws IOException{
+                if(candidate){
+                    var file=AnvilRegionFile.openExistingInlineDeferred(region,at.regionX(),at.regionZ());
+                    boolean selected=false;
+                    try{
+                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
+                        selected=file.hasChunk(at)&&!file.isExternal(at)
+                                &&Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS);
+                        if(selected)return new DirectRegion(file,true);
+                    }finally{if(!selected)file.close();}
+                }
+                return new DirectRegion(AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true),false);
+            }
+
             public void save(ChunkPos at,ChunkNbtDocument expected,ChunkNbtDocument updated,
                              java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
                 synchronized(SavedWorldStart.this){
@@ -3958,9 +3979,17 @@ public final class SavedWorldStart implements AutoCloseable {
                             throw new IOException("stock save region is not a regular file");
                         var poiUpdate=StockPoiUpdates.prepare(poi,normalizedForPoi.getOrDefault(expected,expected),updated,realm.bounds().minY()>>4,
                                 realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),pendingPois.get(at));
-                        try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                        boolean candidate=coalesceOrdinaryRegionSync&&rescue!=null&&transfer==null&&poiUpdate.isEmpty()
+                                &&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
+                                &&(compressed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES<256
+                                &&plainOrdinary(new TicketedStockChunks.Storage.SaveRequest(at,expected,updated,permitted));
+                        var opened=openDirectRegion(at,candidate);
+                        boolean finalFence=opened.finalFence();
+                        try(var file=opened.file()){
                             if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock save region");
                             file.checkReplacePreflight(at);
+                            if(finalFence&&(file.isExternal(at)||!Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)))
+                                throw new IOException("ordinary direct inline region source changed");
                             var current=file.read(at).orElseThrow(()->new IOException("stock save chunk disappeared"));
                             // Requiring an exact round trip also protects duplicate keys or other
                             // noncanonical input that the document representation cannot preserve.
@@ -3978,7 +4007,18 @@ public final class SavedWorldStart implements AutoCloseable {
                                         });
                             }else if(rescue!=null)rescue.terrain(folder+"/region",at,updated.tag(),bytes);
                             writing=true;
+                            if(finalFence)witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.JOURNALED,file);
                             file.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
+                            if(finalFence){
+                                // The same ordinary native journal already
+                                // holds the exact packed body. Force this
+                                // still-open physical file before returning
+                                // to the actual ticket/body publication.
+                                witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.WRITTEN,file);
+                                file.force();
+                                witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.SYNCED,file);
+                                if(!permitted.get())throw new IOException("ordinary direct save permit withdrawn during publication");
+                            }
                             if(poiUpdate.isPresent()){
                                 writingPoi=true;
                                 poiUpdate.orElseThrow().write((int)timestamp,()->{});

@@ -654,6 +654,9 @@ public final class ScalarItemStacks {
         var changes = new LinkedHashMap<Component, Value>();
         for (Change c : stack.patch()) {
             if (!allowed(c.component(), view)) throw new ProtocolException("component outside the selected item projection");
+            if(view==View.STOCK_MAP&&c.component()==Component.TRIM&&
+                    (!liveStockTrim(defaults.key(),stack.count(),c.value())||changes.containsKey(Component.TRIM)))
+                throw new ProtocolException("live trim must have two named stock holders on one stock armor item");
             if (view == View.STOCK_MAP && c.component() == Component.POT_DECORATIONS) {
                 if (!defaults.key().equals("minecraft:decorated_pot") || !(c.value() instanceof StockItemContents.Pot pot))
                     throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
@@ -777,6 +780,8 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.TRIM&&(!liveStockTrim(defaults.key(),count,value)||changes.containsKey(type)))
+                throw new ProtocolException("invalid live stock armor trim");
             if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN&&(!liveDirectCooldown(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("invalid live direct cooldown patch");
             if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS&&(!liveExplorerTarget(defaults.key(),value)||changes.containsKey(type)))
@@ -797,6 +802,8 @@ public final class ScalarItemStacks {
         for (int n = 0; n < removing; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            if(view==View.STOCK_MAP&&type==Component.TRIM)
+                throw new ProtocolException("cannot remove live stock trim component");
             if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN)
                 throw new ProtocolException("cannot remove live direct cooldown component");
             if(view==View.STOCK_MAP&&(type==Component.BLOCK_STATE||type==Component.BEES||type==Component.NOTE_BLOCK_SOUND))
@@ -1660,7 +1667,24 @@ public final class ScalarItemStacks {
             default -> false;
         };
     }
+    // Exact verified 26.4.1 #trimmable_armor closure, never a suffix or
+    // arbitrary equip descriptor. Component creation is the stock smithing owner;
+    // this clientbound/storage projection only carries the two named stock holders.
+    private static final Set<String> STOCK_TRIMMABLE_ARMOR=Set.of(
+            "minecraft:leather_boots","minecraft:copper_boots","minecraft:chainmail_boots","minecraft:golden_boots",
+            "minecraft:iron_boots","minecraft:diamond_boots","minecraft:netherite_boots","minecraft:leather_leggings",
+            "minecraft:copper_leggings","minecraft:chainmail_leggings","minecraft:golden_leggings","minecraft:iron_leggings",
+            "minecraft:diamond_leggings","minecraft:netherite_leggings","minecraft:leather_chestplate","minecraft:copper_chestplate",
+            "minecraft:chainmail_chestplate","minecraft:golden_chestplate","minecraft:iron_chestplate","minecraft:diamond_chestplate",
+            "minecraft:netherite_chestplate","minecraft:leather_helmet","minecraft:copper_helmet","minecraft:chainmail_helmet",
+            "minecraft:golden_helmet","minecraft:iron_helmet","minecraft:diamond_helmet","minecraft:netherite_helmet",
+            "minecraft:turtle_helmet");
+    public static boolean liveStockTrim(String item,int count,Value value){
+        return count==1&&STOCK_TRIMMABLE_ARMOR.contains(item)&&value instanceof StockItemOrnaments.Trim t&&
+                t.material() instanceof StockItemOrnaments.Named&&t.pattern() instanceof StockItemOrnaments.Named;
+    }
     private static boolean allowed(Component c, View view) {
+        if(c==Component.TRIM)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
         if(c==Component.USE_COOLDOWN)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
         if (c == Component.MAP_DECORATIONS) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT || c == Component.NOTE_BLOCK_SOUND) return view == View.STOCK_MAP || view == View.STOCK_MODELS;

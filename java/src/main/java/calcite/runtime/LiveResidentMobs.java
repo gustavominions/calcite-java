@@ -363,7 +363,7 @@ final class LiveResidentMobs {
             var out=new ArrayList<calcite.wire.PlayEquipmentPackets.Slot>();
             for(var slot:calcite.game.PlayerInventory.Equipment.values())
                 if(gear.children().get(slot.saveKey()) instanceof CompoundTag item){
-                    var read=calcite.world.StockItemData.fromSavedPlay(item);
+                    var read=calcite.world.StockItemData.fromOwnedStockPlay(item);
                     if(read.stack()!=null&&!read.partial())out.add(new calcite.wire.PlayEquipmentPackets.Slot(slot,read.stack()));
                 }
             return List.copyOf(out);

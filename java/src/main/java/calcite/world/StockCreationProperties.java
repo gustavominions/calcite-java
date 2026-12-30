@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.*;
 
 /** Stock new-world properties only. Saved generators are never rebuilt from properties. */
-record StockCreationProperties(long seed,boolean flat,boolean metadataOnly,CompoundTag settings) {
+record StockCreationProperties(long seed,boolean flat,CompoundTag settings) {
     static StockCreationProperties decode(OrderedProperties p,boolean bonus,Path assets,VerifiedVanillaBundle bundle)throws IOException {
         String seedText=Objects.toString(p.get("level-seed"),"").trim();
         long seed;
@@ -58,7 +58,7 @@ record StockCreationProperties(long seed,boolean flat,boolean metadataOnly,Compo
             fields.put("features",new ByteTag((byte)(spec.features()?1:0)));fields.put("biome",new StringTag(spec.biome()));
             custom=new CompoundTag(fields);
         }
-        return new StockCreationProperties(seed,flat,!preset.equals("minecraft:normal")&&!preset.equals("minecraft:flat"),
+        return new StockCreationProperties(seed,flat,
                 StockWorldInitializer.presetSettings(seed,preset,bonus,structures,custom));
     }
     // FlatSettings.decoded_in: one invalid member discards the entire lenient

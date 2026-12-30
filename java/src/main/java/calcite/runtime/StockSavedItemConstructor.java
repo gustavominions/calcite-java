@@ -48,7 +48,11 @@ final class StockSavedItemConstructor {
      * image and horizontal signed zero only through the actual cactus lane.
      * No containers, bundles, damage resistance or custom component patches. */
     static boolean cactus(CompoundTag row,Stack stack)throws IOException{
-        if(!canonical(row,stack,true,true))return false;
+        return canonical(row,stack,true,true)&&plainDamage(stack);
+    }
+    /** Existing registered no-component ordinary stack damage owner:
+     * no fire/damage resistance or onDestroyed container contents. */
+    static boolean plainDamage(Stack stack){
         var model=calcite.wire.ScalarItemStacks.builtin();
         if(model.effective(stack,calcite.wire.ScalarItemStacks.Component.DAMAGE_RESISTANT)!=null||
                 model.effective(stack,calcite.wire.ScalarItemStacks.Component.CONTAINER)!=null||

@@ -1,0 +1,106 @@
+/// Selected real stock RECIPE_CRAFTED listener, actual native item_holds and ProgressFiles owner.
+module stock_crafted_advancement_fixture
+import world.advancements.{Advancements,PlayerAdvancements,Listener,TimeOffsets}
+import world.loot.{Loot,item_holds}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import storage.progress.{Kind,ProgressFiles}
+import server.log.{Entry}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import json.tree.{Json}
+import std.env.{args}
+import std.bytes.{hex}
+fn field(t:Tag,key:str)->Tag{
+    let Tag.Compound(m)=t else return Tag.End
+    if let v=m.find(String(key)){return v.copy()}
+    return Tag.End
+}
+fn stack(name:String,count:i32)->Tag?{
+    if name=="-"{return none}
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("id",Tag.Str("minecraft:{name}"))
+    fields.insert("count",Tag.Int(count))
+    return some(Tag.Compound(fields))
+}
+fn evaluate(a:Advancements,loot:Loot,p:mut PlayerAdvancements,label:String,id:String,grid:List<(String,i32)>,now:i64){
+    var input=List<Tag?>()
+    var described=List<String>()
+    for (name,n) in grid{
+        input.push(stack(name.copy(),n))
+        described.push("{name}={n}")
+    }
+    var matched=List<Listener>()
+    for (row,conditions) in p.listening(String("minecraft:recipe_crafted")){
+        // Each of the 27 actual stock declarations uses a single direct holder ID
+        // (the native network.held_in_set direct Identifier branch).
+        let Tag.Str(recipe)=field(conditions,"recipes") else panic("stock recipe holder changed")
+        let identifier=Identifier.read_codec(recipe)!
+        if not identifier.is_named(id.copy()){continue}
+        assert(field(conditions,"player")==Tag.End)
+        var left=input.copy()
+        var fits=true
+        if let Tag.List(wanted)=field(conditions,"ingredients"){
+            for predicate in wanted{
+                var found:usize?=none
+                for k in 0..left.len(){
+                    var missing=List<String>()
+                    let yes=item_holds(loot,predicate,left[k].copy(),mut missing)
+                    assert(missing.is_empty(),"stock recipe item predicate unknown")
+                    if yes{found=some(k);break}
+                }
+                let k=found else{fits=false;break}
+                _=left.remove(k)
+            }
+        }
+        if fits{matched.push(row.copy())}
+    }
+    var grants=0
+    var finished=0
+    var experience=0
+    for row in matched{
+        let result=p.award(a,row.at,row.criterion,now)
+        if result.granted{grants+=1}
+        if result.finished{finished+=1;experience+=a.all[row.at].rewards.experience}
+    }
+    let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
+    let saved=if grants>0{hex(files.text(p.to_json(a,TimeOffsets.Fixed(0))).to_bytes())}else{String("-")}
+    let grid_text=if described.is_empty(){String("-")}else{described.join(",")}
+    println("{label}\t{id}\t{grid_text}\t{now}\t{grants}\t{finished}\t{experience}\t{saved}")
+}
+fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    let a=Advancements.of_unchecked(regs.copy())
+    let loot=Loot.new(Shared(regs))
+    let fixed=1760000000000i64
+    let pairs:List<(String,List<(String,i32)>)>=[
+        ("all-sherds",[("-",0),("archer_pottery_sherd",2),("-",0),("angler_pottery_sherd",1),("-",0),("skull_pottery_sherd",1),("-",0),("miner_pottery_sherd",1),("-",0)]),
+        ("same-sherds",[("-",0),("archer_pottery_sherd",1),("-",0),("archer_pottery_sherd",1),("-",0),("archer_pottery_sherd",1),("-",0),("archer_pottery_sherd",1),("-",0)]),
+        ("one-brick",[("-",0),("archer_pottery_sherd",2),("-",0),("brick",1),("-",0),("skull_pottery_sherd",1),("-",0),("miner_pottery_sherd",1),("-",0)]),
+        ("three-slots",[("archer_pottery_sherd",64),("skull_pottery_sherd",64),("miner_pottery_sherd",64)]),
+        ("stack-only",[("archer_pottery_sherd",64)]),("empty",[])
+    ]
+    for (label,grid) in pairs{
+        var p=PlayerAdvancements.fresh(a)
+        evaluate(a,loot,mut p,label,String("minecraft:decorated_pot"),grid,fixed)
+    }
+    var p=PlayerAdvancements.fresh(a)
+    evaluate(a,loot,mut p,String("wrong-recipe"),String("minecraft:decorated_pot_simple"),pairs[0].1.copy(),fixed)
+    for pattern in ["bolt","coast","dune","eye","flow","host","raiser","rib","sentry","shaper","silence","snout","spire","tide","vex","ward","wayfinder","wild"]{
+        var fresh=PlayerAdvancements.fresh(a)
+        evaluate(a,loot,mut fresh,"fresh-{pattern}","minecraft:{pattern}_armor_trim_smithing_template_smithing_trim",[("{pattern}_armor_trim_smithing_template",1),("iron_chestplate",1),("diamond",1)],fixed)
+    }
+    var chain=PlayerAdvancements.fresh(a)
+    var turn=0
+    for pattern in ["wayfinder","snout","silence","rib","vex","ward","spire","tide","wayfinder"]{
+        let now=fixed+i64(turn+1)*1000
+        let grid:List<(String,i32)>=[("{pattern}_armor_trim_smithing_template",1),("iron_chestplate",1),("diamond",1)]
+        evaluate(a,loot,mut chain,"chain-{turn}","minecraft:{pattern}_armor_trim_smithing_template_smithing_trim",grid,now)
+        if turn==2{
+            chain=PlayerAdvancements.loaded(a,some(Json.Object(chain.to_json(a,TimeOffsets.Fixed(0)))),String("stock-craft-fixture"),mut logs)
+        }
+        turn+=1
+    }
+}

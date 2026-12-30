@@ -153,6 +153,7 @@ public final class LiveItemEntities {
     public record NativeItemWater(Vec3 requested,Vec3 after){}
     public record NativeItemHoney(Move move,Vec3 velocity,double fall){}
     public record NativeItemCactus(Move move,int damage){}
+    public record NativeItemFire(Move move,int fire,int beforeDamage,int insideDamage){}
     public record NativeLivingHoney(Move move,Vec3 velocity,double fall,boolean slid){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
@@ -254,6 +255,7 @@ public final class LiveItemEntities {
         default boolean acceptNativeLocalFreeze(Vec3 feet){return false;}
         default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}
         default boolean acceptStillCactusLocal(Vec3 feet){return false;}
+        default NativeItemFire nativeItemFire(Aabb body,Vec3 feet,Vec3 wanted,int fire,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){return null;}
         default DryInside nativeItemWeb(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean consumed,boolean admission){return null;}
@@ -472,6 +474,8 @@ public final class LiveItemEntities {
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed, nativeWaterCandidate,nativeWebCandidate,nativeHoneyCandidate,nativeCactusCandidate,webStuck;
         boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
+        boolean nativeFireCandidate,fireWritten;
+        int fire;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         double pendingLidDy;
@@ -494,6 +498,7 @@ public final class LiveItemEntities {
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
             };
             portalCooldown=EntityNumbers.intOr(original.children().get("PortalCooldown"),0);
+            fire=EntityNumbers.shortOr(original.children().get("Fire"),0);
             unhurt=Math.max(0,EntityNumbers.intOr(original.children().get("invulnerable_time"),0));
         }
         ChunkPos column() { return columnOf(position); }
@@ -507,6 +512,7 @@ public final class LiveItemEntities {
             fields.put("fall_distance",new DoubleTag(fallDistance));
             fields.put("OnGround", new ByteTag((byte)(ground ? 1 : 0)));
             fields.put("PortalCooldown",new IntTag(portalCooldown));
+            if(fireWritten)fields.put("Fire",new ShortTag((short)fire));
             if(unhurt>0)fields.put("invulnerable_time",new IntTag(unhurt));
             else fields.remove("invulnerable_time");
             fields.remove("NoGravity");
@@ -1669,7 +1675,7 @@ public final class LiveItemEntities {
         var item=new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,pickupDelay,owner,thrower),
                 position,motion,new ResidentRotation(yaw,0),false,false,birth==null?null:birth.random());
         if(thrower!=null&&owner==null){
-            var stack=StockItemData.fromSavedPlay(saved).stack();
+            var stack=StockItemData.fromOwnedStockPlay(saved).stack();
             item.thrownGroundCandidate=stack!=null&&stack.count()==1&&stack.patch().isEmpty();
         }
         return item;
@@ -2990,7 +2996,7 @@ public final class LiveItemEntities {
     }
     private static Stack decodeResidentStack(CompoundTag tag) {
         if(tag.children().isEmpty())return null;
-        var decoded=StockItemData.fromSavedPlay(tag);
+        var decoded=StockItemData.fromOwnedStockPlay(tag);
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null)
             throw new IllegalStateException("invalid resident item stack");
         return decoded.stack();
@@ -3803,6 +3809,21 @@ public final class LiveItemEntities {
                     honeyTurn=world.nativeItemHoney(box(old),old,v,i.fallDistance,i.noGravity,false);
                 if(honeyTurn==null){i.nativeHoneyCandidate=false;i.retireSavedEscape();}
             }
+            NativeItemFire fireTurn=null;
+            if(i.nativeFireCandidate){
+                if(!i.ground&&!hadLid&&nativePortal==0&&fluid==Fluid.NONE&&i.bodyRandom!=null&&i.unhurt==0
+                        &&i.pistonTime==Long.MIN_VALUE&&i.data.stack().equals(i.original.children().get("Item"))
+                        &&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v)&&isolatedBodyEventObservers(old,v))
+                    fireTurn=world.nativeItemFire(box(old),old,v,i.fire,i.data.health(),i.noGravity,false);
+                if(fireTurn==null){i.nativeFireCandidate=false;i.retireSavedEscape();}
+                else {
+                    // baseTick's out-of-lava burn happens before the move and
+                    // the inside collector. It can retire the item even when
+                    // the current movement would have left the fire.
+                    i.fireWritten=true;
+                    i.data.hurtOrdinary(fireTurn.beforeDamage());
+                }
+            }
             NativeItemCactus cactusTurn=null;
             if(i.nativeCactusCandidate){
                 if(!i.ground&&!hadLid&&nativePortal==0&&fluid==Fluid.NONE&&i.bodyRandom!=null&&i.unhurt==0
@@ -3813,7 +3834,7 @@ public final class LiveItemEntities {
             // Entity.noCollision/closest_space is before the ordinary four-tick rest decision.
             // Only the seed-backed resident has the native body stream needed for this draw.
             Vec3 escape=null;
-            if(i.bodyRandom!=null&&waterTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null){
+            if(i.bodyRandom!=null&&waterTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null&&fireTurn==null){
                 if(i.savedEscapeSeed){
                     // This limited production receipt follows only a
                     // continuous, ungrounded local dry escape. No later
@@ -3827,7 +3848,7 @@ public final class LiveItemEntities {
             var destination=from;
             Move nativeMove=null;
             boolean nativeRest=i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0;
-            boolean nativeAccepted=waterTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null&&escape==null&&fluid==Fluid.NONE;
+            boolean nativeAccepted=waterTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null&&fireTurn==null&&escape==null&&fluid==Fluid.NONE;
             if(nativeRest){
                 i.velocity=v;
                 // Native ItemEntity.blocks_act_last keeps Body.last_moves
@@ -3849,12 +3870,19 @@ public final class LiveItemEntities {
                 }
             }else{
                 i.lastDryFall=null; // Body.finish_moves replaces the previous recording.
-                Move moved=cactusTurn!=null?cactusTurn.move():honeyTurn!=null?honeyTurn.move():webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
+                Move moved=fireTurn!=null?fireTurn.move():cactusTurn!=null?cactusTurn.move():honeyTurn!=null?honeyTurn.move():webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) {
-                    if(waterTurn!=null||webTurn!=null||honeyTurn!=null||cactusTurn!=null)throw new IllegalStateException("checked item inside owner unavailable");
+                    if(waterTurn!=null||webTurn!=null||honeyTurn!=null||cactusTurn!=null||fireTurn!=null)throw new IllegalStateException("checked item inside owner unavailable");
                     moved=new Move(old,new Vec3(0,0,0),i.ground);destination=from;nativeAccepted=false;
+                }
+                else if(fireTurn!=null){
+                    // Ordinary stock fire effects: ignition and source-less
+                    // damage, followed by landing only for a surviving body.
+                    i.fire=fireTurn.fire();
+                    i.data.hurtOrdinary(fireTurn.insideDamage());
+                    if(!i.data.removed())settleItemFall(i,old,v,moved.position(),false,true);
                 }
                 else if(cactusTurn!=null){
                     // Native ItemEntity.hurt consumes one whole health per
@@ -4179,7 +4207,7 @@ public final class LiveItemEntities {
             var result=item.data.mergeWith(other.data,new DroppedItem.Stacks() {
                 public int maximum(CompoundTag stack) { return LiveItemEntities.maximum(stack); }
                 public boolean sameItemAndComponents(CompoundTag a,CompoundTag b) {
-                    var x=StockItemData.fromSavedPlay(a); var y=StockItemData.fromSavedPlay(b);
+                    var x=StockItemData.fromOwnedStockPlay(a); var y=StockItemData.fromOwnedStockPlay(b);
                     return x.stack()!=null && y.stack()!=null && sameStackKind(x.stack(),y.stack());
                 }
             });
@@ -4515,14 +4543,14 @@ public final class LiveItemEntities {
             itemBodySeeds.applyAsLong(rejected);return Optional.empty();
         }
         if (!(f.get("Item") instanceof CompoundTag stack))return Optional.empty();
-        var decoded=StockItemData.fromSavedPlay(stack);
+        var decoded=StockItemData.fromOwnedStockPlay(stack);
         var pos=savedPosition(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
         UUID uuid=uuid(f.get("UUID"));
         if (decoded.status()!=StockItemData.Read.DecodedStatus.OK || decoded.stack()==null || pos==null || vel==null
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
         // A native load calls made, not new; saved UUID and finite rotation then override the body.
-        boolean savedEscape=false,waterCandidate=false,webCandidate=false,honeyCandidate=false,cactusCandidate=false;
+        boolean savedEscape=false,waterCandidate=false,webCandidate=false,honeyCandidate=false,cactusCandidate=false,fireCandidate=false;
         boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         ItemBodyRandom birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
         boolean canonical=StockSavedItemConstructor.canonical(root,decoded.stack());
@@ -4537,15 +4565,19 @@ public final class LiveItemEntities {
             boolean cactus=!wet&&!web&&!honey&&f.get("Health") instanceof ShortTag health&&health.value()>0&&health.value()<=5
                     &&world.nativeItemCactus(box(pos),pos,wanted,health.value(),gravity,true)!=null
                     &&StockSavedItemConstructor.cactus(root,decoded.stack());
-            if(wet||web||honey||cactus||canonical&&world.savedItemEscapeCandidate(pos)){
+            // Initial eligibility is still an already admitted canonical
+            // ordinary root, not a generic burning/damaged cold constructor.
+            boolean fire=canonical&&!wet&&!web&&!honey&&!cactus&&
+                    world.nativeItemFire(box(pos),pos,wanted,0,5,gravity,true)!=null&&StockSavedItemConstructor.plainDamage(decoded.stack());
+            if(wet||web||honey||cactus||fire||canonical&&world.savedItemEscapeCandidate(pos)){
                 var seed=takeSelectedConstructor(id);
-                if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;waterCandidate=wet;webCandidate=web;honeyCandidate=honey;cactusCandidate=cactus;}
+                if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;waterCandidate=wet;webCandidate=web;honeyCandidate=honey;cactusCandidate=cactus;fireCandidate=fire;}
             }
         }
         var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
-        loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;loaded.nativeWebCandidate=webCandidate;loaded.nativeHoneyCandidate=honeyCandidate;loaded.nativeCactusCandidate=cactusCandidate;
+        loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;loaded.nativeWebCandidate=webCandidate;loaded.nativeHoneyCandidate=honeyCandidate;loaded.nativeCactusCandidate=cactusCandidate;loaded.nativeFireCandidate=fireCandidate;
         loaded.nativeLidCandidate=canonical;
         loaded.thrownGroundCandidate=loaded.data.thrower()!=null&&StockSavedItemConstructor.thrownGround(root,decoded.stack());
         loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;
@@ -4554,7 +4586,7 @@ public final class LiveItemEntities {
         return Optional.of(loaded);
     }
     private static int maximum(CompoundTag tag) {
-        var decoded=StockItemData.fromSavedPlay(tag);
+        var decoded=StockItemData.fromOwnedStockPlay(tag);
         return decoded.stack()==null ? 1 : maximum(decoded.stack());
     }
     private static int maximum(Stack stack) {

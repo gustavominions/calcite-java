@@ -1050,6 +1050,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             prepared.savedAdvancements(source,joined).orElse(null));
                     if(vitals!=null)vitals.completedFall((start,end)->
                             applyAdvancementRewards(advancementLedger.fell(start,end,advancementTime)));
+                    if(stockInventory!=null&&ticketWorld.crafting().isPresent()&&
+                            world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
+                        stockInventory.enableVerifiedStockTrim();
+                        stockInventory.bindCraftReceipts(receipt->
+                                applyAdvancementRewards(advancementLedger.crafted(receipt,advancementTime)));
+                    }
                 }
                 preparedStatistics=readStatistics(source,joined);
                 session.withPreparedStatistics(acknowledged.finish(),joined,preparedStatistics);

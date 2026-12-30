@@ -36,6 +36,7 @@ public final class StockAdvancementCatalog {
     final PlayerAdvancementLedger.LocationPlan locationPlan;
     private final Map<String,List<Listener>> recipes;
     private final Map<Map<?,?>,StockPlacedAdvancements.Plan> placedPlans;
+    private final Map<Map<?,?>,StockCraftedAdvancements.Plan> craftedPlans;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
@@ -77,6 +78,12 @@ public final class StockAdvancementCatalog {
             if(plan!=null)placement.put(row.criterion().conditions(),plan);
         }
         placedPlans=java.util.Collections.unmodifiableMap(placement);
+        var crafts=new java.util.IdentityHashMap<Map<?,?>,StockCraftedAdvancements.Plan>();
+        if(verifiedBundle)for(var row:triggeredBy("minecraft:recipe_crafted")){
+            var plan=StockCraftedAdvancements.exact(row);
+            if(plan!=null)crafts.put(row.criterion().conditions(),plan);
+        }
+        craftedPlans=java.util.Collections.unmodifiableMap(crafts);
     }
     private static List<Listener> bucketOrder(List<Listener> source){
         var ordered=new ArrayList<>(source);
@@ -186,6 +193,9 @@ public final class StockAdvancementCatalog {
                     if(cond.get("items") instanceof List<?> items)for(var p:items)addPlan(owned,p);
                 }
                 case "minecraft:consume_item" -> addPlan(owned,cond.get("item"));
+                case "minecraft:recipe_crafted" -> {
+                    if(cond.get("ingredients") instanceof List<?> items)for(var p:items)addPlan(owned,p);
+                }
                 case "minecraft:location" -> {
                     Object player=cond.get("player");
                     if(player instanceof List<?> list&&list.size()==1)player=list.getFirst();
@@ -263,6 +273,11 @@ public final class StockAdvancementCatalog {
     Definition definition(String id){return definitions.get(id);}
     List<String> registryOrder(){return registryOrder;}
     StockPlacedAdvancements.Plan placedPlan(Map<?,?> conditions){return placedPlans.get(conditions);}
+    StockCraftedAdvancements.Plan craftedPlan(Map<?,?> conditions){return craftedPlans.get(conditions);}
+    boolean verifiedCraftExclusive(Definition d){
+        if(!verifiedBundle||!StockCraftedAdvancements.ALL.equals(d.id()))return false;
+        return d.criteria().size()==8&&d.criteria().stream().allMatch(c->craftedPlans.containsKey(c.conditions()));
+    }
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){
