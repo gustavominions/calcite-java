@@ -52,7 +52,9 @@ final class FeatureRegion {
             rows.add(new Tick(tick.kind(),pos,tick.priority()));keys.add(new TickKey(tick.kind(),pos));
         }
     }
-    private record BlockEntity(Tag data,boolean real) {}
+    private record BlockEntity(Tag data,boolean real,boolean authoredStaticOrder) {
+        BlockEntity(Tag data,boolean real){this(data,real,false);}
+    }
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     static final int AIR=SurfaceAssets.state("minecraft:air"),VOID=SurfaceAssets.state("minecraft:void_air");
     private static final int UPDATE_KNOWN_SHAPE=16;
@@ -650,6 +652,10 @@ final class FeatureRegion {
     }
 
     private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields) {
+        setBlockEntity(p,kind,fields,false);
+    }
+
+    private void setBlockEntity(Pos p,String kind,HashMap<String,Tag> fields,boolean authoredStaticOrder) {
         if(!writableY(p.y))return;
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
@@ -658,7 +664,7 @@ final class FeatureRegion {
         fields.putIfAbsent("components",new CompoundTag(Map.of()));
         fields.put("id",new StringTag(kind));
         fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
-        c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
+        c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true,authoredStaticOrder));
         c.putReal(p);c.removePending(p);
     }
 
@@ -730,7 +736,8 @@ final class FeatureRegion {
             default -> false;
         };
         if(randomizable)fields.put("LootTableSeed",new LongTag(random.nextLong()));
-        setBlockEntity(p,kind,BlockEntitySaveOracle.loadTemplateFields(kind,fields));
+        boolean authoredStatic=BlockEntitySaveOracle.authoredStaticStock(kind.substring(10),fields);
+        setBlockEntity(p,kind,BlockEntitySaveOracle.loadTemplateFields(kind,fields),authoredStatic);
     }
 
     void lootBrushable(Pos p,String table,long seed) {
@@ -790,7 +797,13 @@ final class FeatureRegion {
             try {kind=StockTemplateBlockEntities.kind(chunk.state(at),data);}
             catch(UnsupportedOperationException noBlockEntity){continue;}
             if(!kind.equals(id.value()))continue;
-            var saved=new LinkedHashMap<>(data.children());
+            // The new authenticated authored lane keeps the native fresh
+            // map's keepPacked insertion; existing raw owners are unchanged.
+            Map<String,Tag> saved;
+            if(entity.authoredStaticOrder){
+                saved=new HashMap<>();
+                data.children().forEach(saved::put); // fresh native default table, including small rows
+            }else saved=new LinkedHashMap<>(data.children());
             saved.put("keepPacked",new ByteTag((byte)0));kept.put(at,new CompoundTag(saved));
         }
         if(reals!=chunk.realOrder.size()||(chunk.pending==null?0:chunk.pending.size())!=markers.size())

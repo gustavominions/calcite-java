@@ -419,6 +419,9 @@ public final class LiveBlockUseIngress {
             if(StockSoilTool.handles(world.state(hit.pos()).orElse(-1))&&StockSoilTool.candidate(actual)){
                 stripOffhand=true;return;
             }
+            if(blocks.stockCopperToolsActive()&&StockCopperTools.handles(world.state(hit.pos()).orElse(-1))&&StockCopperTools.candidate(actual)){
+                stripOffhand=true;return;
+            }
             stripOffhand=StockAxeStrip.plan(world.state(hit.pos()).orElse(-1),actual,Hand.OFF,
                     actual,player().shift(),player().mode())>=0;
         }
@@ -551,6 +554,9 @@ public final class LiveBlockUseIngress {
             if(StockAxeStrip.target(click.state())>=0&&blocks.stripAxe(click.hit().pos(),click.state(),click.held(),
                     click.hit().hand(),inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),
                     playerEntity,playerId,inventory))return true;
+            if(blocks.stockCopperToolsActive()&&StockCopperTools.handles(click.state())&&StockCopperTools.candidate(click.held()))
+                return motion.get().profile().body().alive()&&blocks.transformStockCopper(click.hit().pos(),click.state(),click.held(),click.hit().hand(),
+                        inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),playerEntity,playerId,inventory);
             if(click.hit().hand()==Hand.MAIN&&LiveCopperTrapdoorTransforms.handles(click.state())&&blocks.copperTrapdoorItem(click.hit().pos(),click.held(),
                     player().mode(),playerEntity,inventory))return true;
             if (click.hit().hand()==Hand.MAIN && click.held()!=null

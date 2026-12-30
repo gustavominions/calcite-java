@@ -162,10 +162,95 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /**
+     * Exact ordinary authored, inert source shapes from the official
+     * templates. Other template data retains its existing raw path.
+     * This is not a live sign/spawner/heart or gameplay ticker admission.
+     */
+    static boolean authoredStaticStock(String type,Map<String,Tag> fields) {
+        if(!switch(type){
+            case "lectern","copper_golem_statue","creaking_heart","comparator","campfire","sign","mob_spawner" -> true;
+            default -> false;
+        })return false;
+        if(!new StringTag("minecraft:"+type).equals(fields.get("id")))return false;
+        var keys=new java.util.HashSet<>(fields.keySet());
+        keys.remove("id");
+        if(keys.remove("components")&&!new CompoundTag(Map.of()).equals(fields.get("components")))return false;
+        return switch(type){
+            case "lectern","copper_golem_statue","creaking_heart" -> keys.isEmpty();
+            case "comparator" -> keys.equals(Set.of("OutputSignal"))
+                    &&(new IntTag(0).equals(fields.get("OutputSignal"))||new IntTag(7).equals(fields.get("OutputSignal")));
+            case "campfire" -> keys.equals(Set.of("Items","CookingTimes","CookingTotalTimes"))
+                    &&new ListTag(0,List.of()).equals(fields.get("Items"))
+                    &&new IntArrayTag(new int[4]).equals(fields.get("CookingTimes"))
+                    &&new IntArrayTag(new int[4]).equals(fields.get("CookingTotalTimes"));
+            case "sign" -> keys.equals(Set.of("allow_op_features","front_text","back_text"))
+                    &&flag(true).equals(fields.get("allow_op_features"))
+                    &&authoredStockSignSide(fields.get("front_text"))&&authoredStockSignSide(fields.get("back_text"));
+            case "mob_spawner" -> authoredStockSpawner(keys,fields);
+            default -> false;
+        };
+    }
+
+    // The five actual rows have only empty literal text and igloo arrows.
+    // Do not apply this new path to arbitrary rich/interactive components.
+    private static boolean authoredStockSignSide(Tag raw) {
+        if(!(raw instanceof CompoundTag side))return false;
+        var fields=side.children();var keys=new java.util.HashSet<>(fields.keySet());
+        if(keys.remove("filtered_messages")&&!fields.get("filtered_messages").equals(fields.get("messages")))return false;
+        if(!keys.equals(Set.of("messages","color","has_glowing_text"))
+                ||!new StringTag("black").equals(fields.get("color"))
+                ||!flag(false).equals(fields.get("has_glowing_text"))
+                ||!(fields.get("messages") instanceof ListTag messages)||messages.elements().size()!=4)return false;
+        for(Tag line:messages.elements())if(!(line instanceof CompoundTag literal)
+                ||literal.children().size()!=1||!(literal.children().get("text") instanceof StringTag text)
+                ||!Set.of("","<----","---->").contains(text.value()))return false;
+        return true;
+    }
+
+    // These two authenticated template spawners contain only a singleton
+    // stock entity type, the matching potential and native ordinary delays.
+    private static boolean authoredStockSpawner(Set<String> keys,Map<String,Tag> fields){
+        if(!keys.equals(Set.of("Delay","MinSpawnDelay","MaxSpawnDelay","SpawnCount","MaxNearbyEntities",
+                "RequiredPlayerRange","SpawnRange","SpawnData","SpawnPotentials")))return false;
+        var delays=Map.of("Delay",0,"MinSpawnDelay",200,"MaxSpawnDelay",800,"SpawnCount",4,
+                "MaxNearbyEntities",6,"RequiredPlayerRange",16,"SpawnRange",4);
+        for(var value:delays.entrySet()){
+            var n=number(fields.get(value.getKey()));
+            if(n==null||n.doubleValue()!=value.getValue())return false;
+        }
+        if(!(fields.get("SpawnData") instanceof CompoundTag spawn)||spawn.children().size()!=1
+                ||!(spawn.children().get("entity") instanceof CompoundTag entity)||entity.children().size()!=1
+                ||!(entity.children().get("id") instanceof StringTag id)
+                ||!Set.of("minecraft:spider","minecraft:magma_cube").contains(id.value()))return false;
+        return new ListTag(10,List.of(new CompoundTag(Map.of("data",spawn,"weight",new IntTag(1)))))
+                .equals(fields.get("SpawnPotentials"));
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();
         var data=new Reader(fields);
+        if(authoredStaticStock(type,fields)){
+            switch(type){
+                case "sign" -> sign(saved,data);
+                case "mob_spawner" -> {
+                    BlockSavedSpawners.mob(saved,data);
+                    // The authenticated singleton potential's native codec
+                    // order is data then weight, not the Map.of iteration order.
+                    var potential=(CompoundTag)((ListTag)saved.get("SpawnPotentials")).elements().getFirst();
+                    var ordered=new java.util.LinkedHashMap<String,Tag>();
+                    ordered.put("data",potential.children().get("data"));
+                    ordered.put("weight",potential.children().get("weight"));
+                    saved.put("SpawnPotentials",new ListTag(10,List.of(new CompoundTag(ordered))));
+                }
+                case "campfire" -> containers(type,saved,data,data.names);
+                case "comparator" -> saved.put("OutputSignal",new IntTag(data.integer("OutputSignal",0)));
+                case "lectern","copper_golem_statue","creaking_heart" -> { }
+                default -> throw new AssertionError("known authored stock type");
+            }
+            return saved;
+        }
         if(FURNACES.contains(type)) {
             for(String key:List.of("cooking_time_spent","cooking_total_time","lit_time_remaining","lit_total_time"))
                 saved.put(key,new IntTag(0));

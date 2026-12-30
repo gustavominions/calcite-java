@@ -995,6 +995,86 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
 
+    private AxeStripEvent copperToolEvents=(p,b,a,source)->{};
+    void copperToolEvents(AxeStripEvent output){copperToolEvents=Objects.requireNonNull(output);}
+    boolean stockCopperToolsActive(){return stockCakeCandles;}
+    /** Native axe updateFromNeighbourShapes, for the actual held dry
+     * stock geometry. No unsupported target removal or water schedule. */
+    private int copperToolShape(BlockPos pos,int next){
+        for(var d:SHAPE_ORDER)if(world.state(d.move(pos)).isEmpty())return -1;
+        if(LiveStairShape.handles(next)){
+            String shape=LiveStairShape.updated(next,d->world.state(d.move(pos)).orElse(-1));
+            if(shape==null)return -1;
+            return with(next,"shape",shape);
+        }
+        if(StockCopperTools.bar(next)){
+            for(var d:SHAPE_ORDER){
+                if(d==Direction.DOWN||d==Direction.UP)continue;
+                int neighbor=world.state(d.move(pos)).orElseThrow();
+                boolean linked=LiveFencePaneSupport.pane(neighbor)||fluids.wallJoin(neighbor)==1;
+                int join=LiveFencePaneSupport.join(linked,fluids.connectionException(neighbor),
+                        ()->fluids.growingPlantSupport(d.move(pos),neighbor,d.opposite()));
+                if(join<0)return -1;
+                next=with(next,side(d),Boolean.toString(join==1));
+            }
+        }
+        if(StockCopperTools.lantern(next)){
+            var d=flag(next,"hanging")?Direction.UP:Direction.DOWN;
+            var support=d.move(pos);int state=world.state(support).orElse(-1);
+            if(LiveLanternSupport.support(state,d.opposite(),()->fluids.plantCenterSupport(support,state,d.opposite()))!=1)return -1;
+        }
+        return next;
+    }
+    /** Actual stock honeycomb/axe uses the existing permission and held
+     * player owner. Native honeycomb is not the generic transformer path. */
+    boolean transformStockCopper(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            PlayerBlockUse.Hand hand,calcite.wire.ScalarItemStacks.Stack offhand,boolean shift,
+            calcite.game.AuthoritativeMovement.Mode mode,int player,java.util.UUID source,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||player<0||source==null||world.state(pos).orElse(-1)!=expected)return false;
+        int slot=hand==PlayerBlockUse.Hand.MAIN?36+inventory.selected():45;
+        if(!Objects.equals(held,inventory.inventory().menuSlot(slot))||!Objects.equals(offhand,inventory.inventory().menuSlot(45)))return false;
+        var plan=StockCopperTools.plan(expected,held,hand,offhand,shift,mode);
+        if(plan==null)return false;
+        int next=plan.shape()?copperToolShape(pos,plan.state()):plan.state();
+        if(next<0)return false;
+        // Native bulb onPlace calls checkAndFlip. An already coherent edge
+        // produces no extra event; inconsistent power needs its own receipt.
+        if(StockCopperTools.bulb(next)&&signals.hasNeighbor(pos,true)!=flag(next,"powered"))return false;
+        final int target=next;
+        Runnable before=()->{
+            if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)return;
+            if(plan.wax()){
+                if(!Objects.equals(held,inventory.inventory().menuSlot(slot)))throw new IllegalStateException("stock wax hand changed");
+                inventory.inventory().setMenuSlot(slot,held.count()==1?null:new calcite.wire.ScalarItemStacks.Stack(held.item(),held.count()-1,held.patch()));
+            }else if(!inventory.wearInHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,1))
+                throw new IllegalStateException("stock copper axe changed during committed use");
+        };
+        Runnable after=()->{
+            if(plan.wax()){
+                copperToolEvents.post(pos,expected,target,source);
+                fluids.eventFrom(pos,3003,0,player);
+                fluids.stockSound(pos,plan.sound(),1F,1F,player);
+            }else{
+                fluids.stockSound(pos,plan.sound(),1F,1F,player);
+                fluids.eventFrom(pos,plan.event(),0,player);
+                copperToolEvents.post(pos,expected,target,source);
+            }
+            inventory.countUsed(held.item());
+        };
+        try{
+            if(!StockCopperTools.door(expected))return world.replaceStockCopperTool(pos,expected,target,before,after);
+            // Native door transform explicitly skips target shape; its
+            // SHAPE_DOOR notification makes the other half follow the new
+            // door type. Require the actual intact, neutral supported pair.
+            boolean lower="lower".equals(prop(expected,"half"));String opposite=lower?"upper":"lower";
+            var other=pos.offset(0,lower?1:-1,0);int oldOther=world.state(other).orElse(-1);
+            var support=pos.offset(0,lower?-1:-2,0);int below=world.state(support).orElse(-1);
+            if(oldOther!=with(expected,"half",opposite)||below<0||!fluids.fullFace(below,Direction.UP)||
+                    flag(expected,"powered")||signals.hasNeighbor(pos,true)||signals.hasNeighbor(other,true))return false;
+            return world.replaceStockCopperDoorPair(pos,expected,target,other,oldOther,with(target,"half",opposite),before,after);
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;

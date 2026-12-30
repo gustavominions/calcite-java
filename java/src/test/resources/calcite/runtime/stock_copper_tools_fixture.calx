@@ -1,0 +1,155 @@
+/// Native authentic copper family wax, scrape, dewax and ordinary dry shape notifications.
+module stock_copper_tools_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.songs.{JukeboxSong}
+import resources.identifier.{Identifier}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts}
+import worldgen.predicates.{PredAccess,Readers}
+import worldgen.survive.{Env}
+import worldgen.providers.{GenContext}
+import worldgen.interval.{Thrown}
+import world.chunk.{BlockStates}
+import world.transformers.{Transformers,transform_at}
+import world.copper.{waxed_state}
+import worldgen.shapes.{update_from_neighbours,update_shape}
+import random.source.{RandomSource}
+import world.blocks.{STATE_COUNT}
+import world.pos.{BlockPos}
+import world.vibrations.{Carried,Vibration}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import protocol.play.{ClientboundSound,SoundHolder,ClientboundLevelEvent}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.env.{args}
+import std.bytes.{hex}
+
+struct Held{state_id:u32,rows:List<(i32,i32,i32,u32)>}
+impl BlockAccess for Held{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts;if x==0 and y==0 and z==0{return self.state_id};for (rx,ry,rz,s) in self.rows{if (x,y,z)==(rx,ry,rz){return s}};return 0u32
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=block;_=x+y+z+delay+priority;panic("unexpected tick")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)! Thrown{_=facts;_=state;_=x+y+z;panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=fluid;_=x+y+z;panic("fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=block;_=x+y+z;panic("block tick")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=facts;_=x+y+z;panic("block entity")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=x+y+z;panic("block entity tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=sky_light;_=x+y+z;panic("light")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=record;panic("jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=x+y+z+dir;panic("frame signal")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("detector output")}
+}
+impl PredAccess for Held{
+    fn pred_biome(self,x:i32,y:i32,z:i32)->i32 ! Thrown{_=x+y+z;panic("biome")}
+    fn pred_outside(self,y:i32)->bool{_=y;panic("height")}
+}
+fn sound_seed(n:i32)->i64{
+    var z=u64.wrap(n)*0x9e3779b97f4a7c15u64
+    z=(z^(z>>30))*0xbf58476d1ce4e5b9u64
+    z=(z^(z>>27))*0x94d049bb133111ebu64
+    return i64.wrap(z^(z>>31))
+}
+fn packet(id:i32,x:i32,y:i32,z:i32,n:i32)->String{
+    var w=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:id+1},source:4,x:x*8+4,y:y*8+4,z:z*8+4,volume:1.0f32,pitch:1.0f32,seed:sound_seed(n)},State.Play,mut w)
+    assert(w.problem()==none)
+    return hex(w.into_bytes())
+}
+impl RandomSource for Held{
+    fn set_seed(mut self,seed:i64){_=seed;panic("unexpected seed")}
+    fn next_int(mut self)->i32{panic("unexpected int")}
+    fn next_int_below(mut self,bound:i32)->i32{_=bound;panic("unexpected bounded int")}
+    fn next_long(mut self)->i64{panic("unexpected long")}
+    fn next_boolean(mut self)->bool{panic("unexpected bool")}
+    fn next_float(mut self)->f32{panic("unexpected float")}
+    fn next_double(mut self)->f64{panic("unexpected double")}
+    fn next_gaussian(mut self)->f64{panic("unexpected gaussian")}
+}
+fn event(kind:i32,x:i32,y:i32,z:i32)->String{
+    var w=Writer.new();write_packet(ClientboundLevelEvent{kind:kind,pos:BlockPos{x:x,y:y,z:z},data:0,global:false},State.Play,mut w)
+    assert(w.problem()==none);return hex(w.into_bytes())
+}
+fn family_name(family:str,stage:i32,wax:bool)->String{
+    let prefix=["","exposed_","weathered_","oxidized_"][usize.wrap(stage)]
+    let base=if stage>0 and family=="copper_block"{"copper"}else{family}
+    return "minecraft:{if wax{"waxed_"}else{""}}{prefix}{base}"
+}
+fn main(){
+    let argv=args();var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(argv[0].copy())!)
+    let regs=load_registries(resources.copy(),none,mut logs)??panic("Registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy();let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy();let sounds=regs.builtin[regs.find_builtin(String("sound_event"))!].copy()
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};var tr=Transformers.new()
+    let axe=tr.read(resources.data([(String("block_transformer"),String(".json"))]),f,rd,String("minecraft:axe"))!
+    let families=["copper_block","cut_copper","chiseled_copper","cut_copper_slab","cut_copper_stairs","copper_trapdoor","copper_bars","copper_grate","copper_bulb","copper_lantern","lightning_rod","copper_chain","copper_door"]
+    var types=List<u32>();for family in families{for stage in 0..4{for wax in [false,true]{types.push(f.block_named(family_name(family,stage,wax))!)}}}
+    var rng=LegacyRandom.new(42);let initial=rng.raw_seed();var selected=0
+    for state in 0u32..STATE_COUNT{
+        if not types.contains(f.block(state)){continue}
+        let wax=waxed_state(f,state);var scrape:i32=-1
+        for face in 0..6{
+            let found=transform_at(env,tr,Held{state_id:state,rows:[]},mut rng,axe,face,0,0,0)!
+            let next=if let (i,s)=found{assert(i==1 or i==3 or i==4 or i==6);i32.wrap(s)}else{-1}
+            if face==0{scrape=next}else{assert(scrape==next)}
+        }
+        let waxed=if let s=wax{i32.wrap(s)}else{-1}
+        println("D\t{state}\t{scrape}\t{waxed}\t{f.state_waterlogged(state)}")
+        selected+=1
+    }
+    let stone=f.default_state(f.block_named("minecraft:stone")!);var carried=Carried{};var n=0
+    for action in 0..3{for i in 0..families.len(){
+        let family=families[i];let x=2+i32.wrap(i%4)*3;let z=2+i32.wrap(i/4)*3;let y=72+action*8
+        let oldBlock=f.block_named(family_name(family,action+1,action==1))!;var old=f.default_state(oldBlock)
+        var rows=List<(i32,i32,i32,u32)>()
+        if family=="cut_copper_slab"{old=f.with_name(old,"type",if action==1{"double"}else{"top"})!}
+        if family=="cut_copper_stairs"{
+            old=f.with_name(old,"facing","north")!;old=f.with_name(old,"shape",if action==2{"outer_left"}else{"inner_right"})!
+            let other=f.with_name(f.default_state(f.block_named("minecraft:oak_stairs")!),"facing","west")!
+            rows.push((0,0,-1,other))
+        }
+        if family=="copper_bars"{
+            old=f.with_bool(old,"east",action==2)!;old=f.with_bool(old,"west",action==2)!
+            rows.push((1,0,0,stone));rows.push((-1,0,0,stone))
+        }
+        if family=="copper_trapdoor"{old=f.with_bool(old,"open",action==1)!;old=f.with_name(old,"half","top")!}
+        if family=="copper_lantern"{old=f.with_bool(old,"hanging",action==1)!;rows.push((0,if action==1{1}else{-1},0,stone))}
+        if family=="copper_bulb"{old=f.with_bool(old,"lit",action!=1)!}
+        if family=="lightning_rod"{old=f.with_name(old,"facing","east")!}
+        if family=="copper_chain"{old=f.with_name(old,"axis","z")!}
+        var other:i32=-1;var otherFinal:i32=-1;var otherY=0
+        if family=="copper_door"{
+            let lower=action!=1;old=f.with_name(old,"half",if lower{"lower"}else{"upper"})!
+            old=f.with_bool(old,"open",action==1)!;old=f.with_name(old,"hinge","right")!
+            let pair=f.with_name(old,"half",if lower{"upper"}else{"lower"})!
+            other=i32.wrap(pair);otherY=if lower{1}else{-1};rows.push((0,otherY,0,pair));rows.push((0,if lower{-1}else{-2},0,stone))
+        }
+        var level=Held{state_id:old,rows:rows.copy()};var final:u32=0;var eventId=0;var soundName=String()
+        if action==2{
+            final=waxed_state(f,old)!;eventId=3003;soundName=String("minecraft:item.honeycomb.wax_on")
+        }else{
+            let (which,next)=transform_at(env,tr,level.copy(),mut rng,axe,1,0,0,0)!!
+            let transform=tr.list[axe][which].copy();eventId=transform.event;soundName=transform.sound!
+            final=if transform.update_shape{update_from_neighbours(env,mut level,next,0,0,0)!}else{next}
+        }
+        if family=="copper_door"{
+            let pair=u32.wrap(other);let direction=if otherY>0{0}else{1};var notify=Held{state_id:pair,rows:[]}
+            otherFinal=i32.wrap(update_shape(env,mut notify,pair,0,otherY,0,direction,final)!)
+        }
+        assert(final!=old and final!=0)
+        n+=1;let sound=sounds.id(Identifier.parse(soundName)!)!
+        let ds=(f64(14-x),f64(80-y),f64(14-z));let distance=f32.nearest((ds.0*ds.0+ds.1*ds.1+ds.2*ds.2).sqrt())
+        if distance<=8.0f32{carried.selector.add(Vibration{event:String("minecraft:block_change"),distance:distance,x:f64(x)+0.5,y:f64(y)+0.5,z:f64(z)+0.5,source:some((63i64,889i64))},0)}
+        println("P\t{action}\t{i}\t{x}\t{y}\t{z}\t{old}\t{final}\t{otherY}\t{other}\t{otherFinal}\t{packet(sound,x,y,z,n)}\t{event(eventId,x,y,z)}")
+        for (dx,dy,dz,st) in rows{println("B\t{action}\t{i}\t{dx}\t{dy}\t{dz}\t{st}")}
+    }}
+    assert(rng.raw_seed()==initial);var raw=List<u8>();carried.to_tag().write_any(mut raw)!
+    println("S\t{selected}\t{n}\t{hex(raw)}")
+}

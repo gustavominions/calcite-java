@@ -989,6 +989,44 @@ public final class LivePlayWorld {
         return new LiveChunkEditor.Edit(edit.block(),changes,edit.lights());
     }
 
+    /** Exact ordinary dry copper tool transition with expected held
+     * state, native wear before publication and feedback after it. */
+    boolean replaceStockCopperTool(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();
+        if(!StockCopperTools.valid(expected,state)||StockCopperTools.door(expected)||level.block(pos).orElse(-1)!=expected)return false;
+        var col=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,11,new PowerFeedback(before,after));flush();return true;
+    }
+    /** An intact neutral door's clicked half and shape-following half share
+     * a durable physical step; the clicked flags11 and counterpart flags2
+     * are distinct outward native receipts in that order. */
+    boolean replaceStockCopperDoorPair(BlockPos pos,int expected,int state,BlockPos other,int oldOther,int nextOther,
+                                       Runnable before,Runnable after)throws IOException{
+        check();flush();
+        var r=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(!StockCopperTools.door(expected)||!StockCopperTools.door(state)||!StockCopperTools.valid(expected,state)||
+                !StockCopperTools.valid(oldOther,nextOther)||r.blockType(expected)!=r.blockType(oldOther)||r.blockType(state)!=r.blockType(nextOther)||
+                pos.x()!=other.x()||pos.z()!=other.z()||Math.abs(pos.y()-other.y())!=1||
+                level.block(pos).orElse(-1)!=expected||level.block(other).orElse(-1)!=oldOther)return false;
+        String a=r.commandText(expected),b=r.commandText(state);
+        String opposite=a.contains("half=lower")?"upper":"lower";String half=opposite.equals("upper")?"lower":"upper";
+        if(!r.commandText(oldOther).equals(a.replace("half="+half,"half="+opposite))||
+                !r.commandText(nextOther).equals(b.replace("half="+half,"half="+opposite))||
+                other.y()!=pos.y()+(half.equals("lower")?1:-1))return false;
+        var col=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state)||!LiveChunkEditor.canReplace(loaded.get(),position(other),nextOther))return false;
+        var lighting=level.lighting();
+        if(lighting.editBlock(position(pos),state)!=expected||lighting.editBlock(position(other),nextOther)!=oldOther)
+            throw new IllegalStateException("stock copper door lost its checked pair");
+        var step=lighting.finishStep();
+        var first=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),state),step.changes(),step.lights());
+        queueReplacement(first,expected,11,new PowerFeedback(before,null));
+        queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(other.pack(),nextOther),List.of(),List.of()),oldOther,2,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
     /** The complete powered stock pair is a single same-column durable receipt;
      * outward publications remain the notified half then its shape-following half. */
     boolean replacePoweredDoorPair(BlockPos pos,int expected,int state,BlockPos other,int oldOther,int nextOther,

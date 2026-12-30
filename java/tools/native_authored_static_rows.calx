@@ -1,0 +1,153 @@
+/// Complete seven official stock authored static block entity families, actual Region template load and save.
+module native_authored_static_rows
+
+import nbt.tag.{Tag,Accounter}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import storage.world.{read_gzipped}
+import world.chunk.{BlockStates}
+import registry.components.{ItemCodecs}
+import worldgen.facts.{Facts}
+import worldgen.template.{Templates}
+import worldgen.block_entities.{front_across,randomizable}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.biome_manager.{Zoom}
+import worldgen.terrain.{Filled}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn emit(out: mut List<u8>,rows: List<Tag>) {
+    var bytes=List<u8>()
+    Tag.List(rows.copy()).write_any(mut bytes)!
+    word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+}
+fn target(kind: String) -> bool {
+    return kind=="minecraft:sign" or kind=="minecraft:lectern" or kind=="minecraft:comparator" or
+        kind=="minecraft:mob_spawner" or kind=="minecraft:campfire" or kind=="minecraft:copper_golem_statue" or
+        kind=="minecraft:creaking_heart"
+}
+fn has_target(root: JavaHashMap<String,Tag>) -> bool {
+    let Tag.List(blocks)=root["blocks"] else return false
+    for row in blocks {
+        let Tag.Compound(block)=row else continue
+        let Tag.Compound(data)=block.find("nbt") else continue
+        let Tag.Str(id)=data.find("id") else continue
+        if target(id) {return true}
+    }
+    return false
+}
+fn blank(f: Facts,biome: i32,cx: i32,cz: i32,stone: u32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..4 {marked.push(List<u16>())}
+        let fill=Filled {min_y:0,height:64,states:[u16.wrap(stone);16384],ocean_floor:[64;256],world_surface:[64;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill));biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:1,chunks:biomes}
+    let rng=AnyRandom.Xoroshiro(XoroshiroRandom.new(1))
+    return Region.around(cx,cz,chunks,zoom,1i64,63,rng)
+}
+struct SourceRow {
+    template: String
+    palette: u32
+    x: i32
+    y: i32
+    z: i32
+    state: u32
+    block: String
+    kind: String
+    data: JavaHashMap<String,Tag>
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let facts=Facts.new(blocks,fluids,table.copy())!
+    let zip=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let prefix="data/minecraft/structure/"
+    var count=0u32
+    var excluded=0u32
+    var rows=List<SourceRow>()
+    for i in 0..zip.len() {
+        let path=zip.name(i)
+        if not path.starts_with(prefix) or not path.ends_with(".nbt") {continue}
+        count+=1
+        // Native NBT scan of every official template; retain only those
+        // carrying the seven selected actual source kinds.
+        var acc=Accounter.unlimited()
+        let root=read_gzipped(zip.read(i)!,mut acc)!
+        if not has_target(root) {continue}
+        let short=path[prefix.len()..path.len()-4]
+        let name="minecraft:{short}"
+        var templates=Templates.new()
+        let idx=templates.get_or_create(zip,facts,name.copy())!
+        let t=templates.list[idx].value.copy()
+        for p in 0..t.palettes.len() {
+            for b in t.palettes[p] {
+                if b.data==0 {continue}
+                let data=t.datas[usize(b.data)-1].copy()
+                let Tag.Str(id)=data.find("id") else continue
+                if not target(id) {continue}
+                let kind=facts.state_entity_kind(b.state) ?? String()
+                if kind!=id {excluded+=1;continue}
+                let block=blocks.name_of(usize(facts.block(b.state)))!
+                rows.push(SourceRow {template:name.copy(),palette:u32.wrap(p),x:b.x,y:b.y,z:b.z,state:b.state,block:block,kind:kind,data:data.copy()})
+            }
+        }
+    }
+    var manifest=List<Tag>()
+    let cx=-19;let cz=-11
+    let stone=facts.default_state(facts.named_block(String("stone"))!)
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    var region=blank(facts,biome,cx,cz,stone)
+    var random=WorldgenRandom.new(XoroshiroRandom.new(27))
+    let barrier=facts.default_state(facts.named_block(String("barrier"))!)
+    var problems=0u32
+    // Each actual source row occupies an independent held test site. Use
+    // the precise barrier, set-block and load order of place_in_world.
+    for i in 0..rows.len() {
+        let row=rows[i].copy()
+        var s=JavaHashMap<String,Tag>()
+        s.insert("template",Tag.Str(row.template.copy()));s.insert("palette",Tag.Int(i32.wrap(row.palette)))
+        s.insert("pos",Tag.IntArray([row.x,row.y,row.z]))
+        s.insert("state",Tag.Int(i32.wrap(row.state)));s.insert("block",Tag.Str(row.block.copy()))
+        s.insert("type",Tag.Str(row.kind.copy()));s.insert("authored",Tag.Compound(row.data.copy()))
+        manifest.push(Tag.Compound(s))
+        let j=i32.wrap(i)
+        let x=(cx<<4)+(j%8)*2+1
+        let z=(cz<<4)+((j/8)%8)*2+1
+        let y=8+(j/64)*4
+        _=region.set_block(facts,x,y,z,barrier,820)
+        if not region.set_block(facts,x,y,z,row.state,18) {panic("native stock source write")}
+        if region.block_entity(facts,x,y,z)! != some(row.kind.copy()) {panic("native template materialization")}
+        var data=row.data.copy()
+        if randomizable(row.kind) {data.insert("LootTableSeed",Tag.Long(random.next_long()))}
+        let report=region.load_block_entity(x,y,z,data,some(items.copy()),front_across(facts.codec,row.state))!
+        problems+=u32.wrap(report.len())
+    }
+    var out=List<u8>();word(mut out,count);word(mut out,excluded);word(mut out,problems)
+    word(mut out,u32.wrap(random.next_int()))
+    emit(mut out,manifest)
+    let center=region.chunks[4].copy()
+    emit(mut out,center.part_way_block_entities())
+    emit(mut out,center.saved_block_entities(facts,mut logs))
+    for state in center.filled.states {word(mut out,u32(state))}
+    write(out);flush()
+}
