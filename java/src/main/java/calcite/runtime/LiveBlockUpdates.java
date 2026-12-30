@@ -1075,6 +1075,57 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
 
+    private AxeStripEvent shearsBlockEvents=(p,b,a,source)->{};
+    void shearsBlockEvents(AxeStripEvent output){shearsBlockEvents=Objects.requireNonNull(output);}
+    boolean stockShearsBlockActive(){return stockCakeCandles;}
+    private boolean currentShears(int expected,BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
+            PlayerBlockUse.Hand hand,calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        int slot=hand==PlayerBlockUse.Hand.MAIN?36+inventory.selected():45;
+        return stockCakeCandles&&world.state(pos).orElse(-1)==expected&&StockShearsBlock.validTool(held,mode)&&Objects.equals(held,inventory.inventory().menuSlot(slot));
+    }
+    /** Native GrowingPlantHeadBlock max age, preserving its exact berries
+     * and held actual plant support without a new general growth owner. */
+    boolean cropStockHead(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,PlayerBlockUse.Hand hand,
+            calcite.game.AuthoritativeMovement.Mode mode,int player,java.util.UUID source,StockPlayInventoryOwner inventory){
+        int next=StockShearsBlock.grown(expected);
+        if(next<0||player<0||source==null||!currentShears(expected,pos,held,hand,mode,inventory))return false;
+        var cell=calcite.world.VanillaPlantHeadTick.cell(expected);var toward=cell.family().growsUp()?Direction.UP:Direction.DOWN;
+        int front=world.state(toward.move(pos)).orElse(-1);if(front<0||LiveGrowingPlants.survives(expected,pos,world,fluids)!=1)return false;
+        var there=calcite.world.VanillaPlantHeadTick.cell(front);if(there!=null&&there.family()==cell.family())return false;
+        Runnable before=()->fluids.stockSound(pos,"minecraft:block.growing_plant.crop",1F,1F,player);
+        Runnable after=()->{
+            shearsBlockEvents.post(pos,expected,next,source);
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&
+                    !inventory.wearInHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,1))throw new IllegalStateException("stock crop shears changed");
+            inventory.countUsed(held.item());
+        };
+        try{return world.replaceStockShears(pos,expected,next,before,after);}catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Native pumpkin useItemOn. The existing held body owner makes only
+     * its official fixed seed stack; unsupported golem pattern refuses.
+     * Native carve_pumpkin does not consult blockDrops. */
+    PlayerBlockUse.BlockResult carveStockPumpkin(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,PlayerBlockUse.Hand hand,
+            PlayerBlockUse.Face face,float yaw,calcite.game.AuthoritativeMovement.Mode mode,int player,java.util.UUID source,
+            StockPlayInventoryOwner inventory,LiveItemEntities items,StockBlockLoot loot,java.util.Set<java.util.UUID> online){
+        if(!StockShearsBlock.pumpkin(expected)||!StockShearsBlock.candidate(held))return PlayerBlockUse.BlockResult.EMPTY;
+        if(player<0||source==null||!currentShears(expected,pos,held,hand,mode,inventory)||items==null||loot==null||
+                !loot.stockPumpkinCarveReady()||online==null||!online.contains(source)||!(fluids.random() instanceof StockLevelRandom))return PlayerBlockUse.BlockResult.REFUSED;
+        var toward=StockShearsBlock.toward(face,yaw);int next=StockShearsBlock.carved(toward);
+        if(!items.canStageStockPumpkin(toward.neighbor(pos)))return PlayerBlockUse.BlockResult.REFUSED;
+        Runnable before=()->{
+            var seeds=loot.stockPumpkinCarve();var toss=StockShearsBlock.spill(pos,toward,fluids.random());
+            try{items.stockPumpkinDrop(toss,seeds,online);}catch(IOException failure){throw new UncheckedIOException(failure);}
+            fluids.stockSound(pos,"minecraft:block.pumpkin.carve",1F,1F);
+        };
+        Runnable after=()->{
+            shearsBlockEvents.post(pos,expected,next,source);inventory.countUsed(held.item());
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&
+                    !inventory.wearInHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,1))throw new IllegalStateException("stock pumpkin shears changed");
+        };
+        try{return world.replaceStockShears(pos,expected,next,before,after)?PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;

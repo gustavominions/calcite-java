@@ -1,0 +1,107 @@
+/// Actual native crop age projection, pumpkin loot/body/sound and rotated
+/// native golem source guard. GuardLevel records only hypothetical builds;
+/// it never starts a native Network or adds a real golem entity.
+module stock_shears_block_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import worldgen.facts.{Facts,opposite,direction_name,step_x,step_z}
+import world.chunk.{BlockStates}
+import world.placing.{from_y_rot}
+import world.end_portal.{turned}
+import world.golem_building.{try_spawn_golem_with_notice}
+import world.pos.{BlockPos}
+import world.vibrations.{Carried,Vibration}
+import world.loot.{Loot,LootParams,LootEntity,roll_table}
+import world.random_sequences.{sequence_of}
+import world.item_entity.{ItemEntity}
+import server.counters.{Seeds}
+import stock_shears_guard_level.{GuardLevel}
+import stock_loot_empty_level.{EmptyLevel}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import protocol.play.{ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.env.{args}
+import std.bytes.{hex}
+fn sound_seed(n:i32)->i64{
+    var z=u64.wrap(n)*0x9e3779b97f4a7c15u64
+    z=(z^(z>>30))*0xbf58476d1ce4e5b9u64
+    z=(z^(z>>27))*0x94d049bb133111ebu64
+    return i64.wrap(z^(z>>31))
+}
+fn packet(id:i32,x:i32,y:i32,z:i32,n:i32)->String{
+    var w=Writer.new();write_packet(ClientboundSound{sound:SoundHolder{id:id+1},source:4,x:x*8+4,y:y*8+4,z:z*8+4,volume:1.0f32,pitch:1.0f32,seed:sound_seed(n)},State.Play,mut w)
+    assert(w.problem()==none);return hex(w.into_bytes())
+}
+fn enc(t:Tag)->String{var raw=List<u8>();t.write_any(mut raw)!;return hex(raw)}
+fn state(f:Facts,name:str)->u32{return f.default_state(f.block_named("minecraft:{name}")!)}
+fn noop(level:GuardLevel){_=level}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!;let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let sounds=regs.builtin[regs.find_builtin(String("sound_event"))!].copy()
+    let cropSound=sounds.id(Identifier.parse(String("minecraft:block.growing_plant.crop"))!)!
+    let carveSound=sounds.id(Identifier.parse(String("minecraft:block.pumpkin.carve"))!)!
+    let heads=["kelp","twisting_vines","weeping_vines","cave_vines","cave_vines"]
+    let bodies=["kelp_plant","twisting_vines_plant","weeping_vines_plant","cave_vines_plant","cave_vines_plant"]
+    var cropListener=Carried{};var pumpkinListener=Carried{};var n=0
+    for i in 0..heads.len(){
+        let head=state(f,heads[i]);let body=state(f,bodies[i]);let berry=i==4
+        let root=if i>=3{f.with_bool(head,"berries",berry)!}else{head}
+        let stem=if i>=3{f.with_bool(body,"berries",berry)!}else{body}
+        assert(f.is_a(f.block(root),"GrowingPlantHeadBlock") and not f.is_a(f.block(stem),"GrowingPlantHeadBlock"))
+        println("D\t{stem}\t-1")
+        for age in 0..26{
+            let old=f.with_int(root,"age",age)!;let grown=f.with_int(old,"age",25)!
+            println("D\t{old}\t{if age==25{-1}else{i32.wrap(grown)}}")
+        }
+        for (j,age) in [0,12,24].enumerate(){
+            let old=f.with_int(root,"age",age)!;let grown=f.with_int(old,"age",25)!
+            let case=i*3+j;let x=2+i32.wrap(case%4)*3;let y=56;let z=2+i32.wrap(case/4)*3;n+=1
+            let support=if i<2{-1}else{1};let water=if i==0{state(f,"water")}else{0u32}
+            let ds=(f64(14-x),f64(56-y),f64(14-z));let distance=f32.nearest((ds.0*ds.0+ds.1*ds.1+ds.2*ds.2).sqrt())
+            if distance<=8.0f32{cropListener.selector.add(Vibration{event:String("minecraft:block_change"),distance:distance,x:f64(x)+0.5,y:f64(y)+0.5,z:f64(z)+0.5,source:some((63i64,889i64))},0)}
+            println("C\t{case}\t{x}\t{y}\t{z}\t{old}\t{grown}\t{support}\t{water}\t{packet(cropSound,x,y,z,n)}")
+        }
+    }
+    let pumpkin=state(f,"pumpkin");let carved=state(f,"carved_pumpkin");let snow=state(f,"snow_block");let iron=state(f,"iron_block");let copper=state(f,"copper_block")
+    let loot=Loot.new(Shared(regs.copy()));var seq=sequence_of(42i64,some(String("minecraft:carve/pumpkin")));var rng=LegacyRandom.new(7241);var seeds=Seeds()
+    for case in 0..12{
+        let x=66+(case%4)*3;let y=80;let z=2+(case/4)*3
+        let face=if case<4{case+2}else{case%2};let yaw=[-180.0f32,-90.0f32,0.0f32,90.0f32,-135.0f32,-45.0f32,45.0f32,135.0f32][usize.wrap(if case>=4{case-4}else{case})]
+        let toward=if face==0 or face==1{opposite(from_y_rot(f64(yaw)))}else{face};let next=f.with_name(carved,"facing",direction_name(toward))!
+        var missing=List<String>();var tool=JavaHashMap<String,Tag>();tool.insert(String("id"),Tag.Str(String("minecraft:shears")));tool.insert(String("count"),Tag.Int(1))
+        let rows=roll_table(loot,f,EmptyLevel{},mut seq,LootParams{origin:some((f64(x)+0.5,f64(y)+0.5,f64(z)+0.5)),state:some(pumpkin),interacting:some(LootEntity{kind:String("minecraft:player")}),has_tool:true,tool:some(Tag.Compound(tool))},String("minecraft:carve/pumpkin"),mut missing)
+        assert(missing.is_empty() and rows.len()==1,"{missing}")
+        let sx=f64(step_x(toward));let sz=f64(step_z(toward));let vx=0.05*sx+rng.next_double()*0.02;let vz=0.05*sz+rng.next_double()*0.02
+        let id=case+1;var item=ItemEntity.new(id,seeds.take(id,12345u64),f64(x)+0.5+sx*0.65,f64(y)+0.1,f64(z)+0.5+sz*0.65,rows[0].copy()!)
+        item.body.vx=vx;item.body.vy=0.05;item.body.vz=vz;n+=1
+        let ds=(f64(78-x),f64(80-y),f64(14-z));let distance=f32.nearest((ds.0*ds.0+ds.1*ds.1+ds.2*ds.2).sqrt())
+        if distance<=8.0f32{pumpkinListener.selector.add(Vibration{event:String("minecraft:shear"),distance:distance,x:f64(x)+0.5,y:f64(y)+0.5,z:f64(z)+0.5,source:some((63i64,889i64))},0)}
+        println("P\t{case}\t{x}\t{y}\t{z}\t{pumpkin}\t{next}\t{face}\t{yaw}\t{toward}\t{rng.raw_seed()}\t{item.body.random.raw_seed()}\t{packet(carveSound,x,y,z,n)}\t{enc(item.saved())}")
+    }
+    let (a,b)=seq.seeds();println("S\t{a}\t{b}\t{n}\t{enc(cropListener.to_tag())}\t{enc(pumpkinListener.to_tag())}")
+    // The source native try_spawn_golem uses all 24 orientations and its
+    // nearby positively offset search. Compare valid and one-cell-broken
+    // scenes, including patterns whose pre-existing head isn't at the click.
+    var case=0
+    for kind in 0..3{for forwards in 0..6{for up in 0..6{
+        if up==forwards or up==opposite(forwards){continue}
+        for damaged in [false,true]{
+            var level=GuardLevel{};let width=if kind==1{3}else{1};let height=if kind==2{2}else{3};let origin=if case%4==0{1}else{0}
+            for right in 0..width{for down in 0..height{
+                let st=if kind==1{if down==0 and right==1{carved}else if down==1 or right==1{iron}else{0u32}}else if down==0{carved}else if kind==0{snow}else{copper}
+                let at=turned(origin,origin,origin,forwards,up,right,down,0)
+                let cut=damaged and down==1 and (right==0)
+                if not cut and st!=0{level.cells.insert(at.pack(),st);println("G\t{case}\t{at.x}\t{at.y}\t{at.z}\t{st}")}
+            }}
+            level.cells.insert(BlockPos{x:0,y:0,z:0}.pack(),carved)
+            try_spawn_golem_with_notice(f,mut level,0,0,0,noop)!
+            println("M\t{case}\t{level.built==0}");case+=1
+        }
+    }}}
+}

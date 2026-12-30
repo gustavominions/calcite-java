@@ -1914,17 +1914,18 @@ public final class LiveItemEntities {
     }
     /** Current already-listed receiving column only; no generic spawn or
      * caller-supplied item acceptance for the authentic rooted-dirt drop. */
-    boolean canStageStockRoots(calcite.game.BlockPos adjacent){
+    private boolean canStageStockInteractionDrop(calcite.game.BlockPos adjacent){
         check();var col=new ChunkPos(adjacent.x()>>4,adjacent.z()>>4);
         return nativeSavedRootSource()&&world.residentSearchAccessible(col)&&columns.containsKey(col);
     }
+    boolean canStageStockRoots(calcite.game.BlockPos adjacent){return canStageStockInteractionDrop(adjacent);}
     void stockRootsDrop(StockSoilTool.Drop toss,Stack item,Set<UUID> online)throws IOException{
         check();var col=columnOf(toss.position());
         if(!StockSoilTool.roots().equals(item)||!finite(toss.position())||!finite(toss.velocity())||
                 !nativeSavedRootSource()||!world.residentSearchAccessible(col)||!columns.containsKey(col))
             throw new IOException("stock roots lost exact receiving column");
         // Native Dropped.Popped constructs ItemEntity.moving: UUID/bob/yaw
-        // from its own constructor, never the three normal new() motion draws.
+        // from its own constructor, never the two normal new() motion draws.
         int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock roots item ID");
         var birth=ItemBodyRandom.made(savedRootSeed(id),false);
         if(online.contains(birth.uuid())||!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate stock roots UUID");
@@ -1935,6 +1936,27 @@ public final class LiveItemEntities {
                 new ResidentRotation(birth.yaw(),0),false,false,birth.random());
         made.savedEscapeSeed=itemBodySeeds==null;
         admit(made);dirty.add(col);pendingTransfers=true;
+    }
+
+    /** Authentic fixed pumpkin-seed spill; unlike pop_from_face it
+     * constructs ItemEntity.new (its two own motion draws), then overrides
+     * velocity, with no pickup delay. Always made by native carve_pumpkin,
+     * regardless of block_drops. No arbitrary stack/position producer. */
+    boolean canStageStockPumpkin(calcite.game.BlockPos adjacent){return canStageStockInteractionDrop(adjacent);}
+    void stockPumpkinDrop(StockShearsBlock.Drop toss,Stack item,Set<UUID> online)throws IOException{
+        check();var col=columnOf(toss.position());
+        if(!StockShearsBlock.seeds().equals(item)||!finite(toss.position())||!finite(toss.velocity())||
+                !nativeSavedRootSource()||!world.residentSearchAccessible(col)||!columns.containsKey(col))
+            throw new IOException("stock carving lost exact receiving column");
+        int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock pumpkin item ID");
+        var birth=ItemBodyRandom.made(savedRootSeed(id),true);
+        if(online.contains(birth.uuid())||!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate pumpkin seed UUID");
+        var saved=StockItemData.toSavedPlay(item);var initial=new LinkedHashMap<String,Tag>();
+        initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));initial.put("Invulnerable",new ByteTag((byte)0));
+        initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+        var made=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(saved,5,0,0,null,null),toss.position(),toss.velocity(),
+                new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+        made.savedEscapeSeed=itemBodySeeds==null;admit(made);dirty.add(col);pendingTransfers=true;
     }
 
     /** Ordinary native dragon's breath crafting remainder only. The exact

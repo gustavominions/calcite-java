@@ -75,10 +75,11 @@ public final class RescueBoundedRewriteTest {
                 check(rotation.append(10+i,List.of(entry(p,10+i,rec))),"append refused");
                 expected.put(p,rec);
             }
-            // Replace one early key: output must keep first insertion order and latest bytes.
+            // CAL-3206: replace one early key; latest physical source order,
+            // rather than first key insertion order, is the rewrite order.
             var first=at(0);var update=frame(first,47,42);
             check(rotation.append(47,List.of(entry(first,47,update))),"update refused");
-            expected.put(first,update);
+            expected.remove(first);expected.put(first,update);
             before=Files.readAllBytes(rescue.resolve(FIRST));
             rotation.base();
             check(Files.notExists(rescue.resolve(FIRST)),"old journal not retired after complete rewrite");

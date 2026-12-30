@@ -1327,6 +1327,19 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Actual held native shears crop or guarded plain pumpkin. Native
+     * pre-state sound/drop, outward flags, then source event and tool wear
+     * remain in the one definitive terrain receipt. */
+    boolean replaceStockShears(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();boolean carve=StockShearsBlock.carveValid(expected,state);
+        if(!carve&&!StockShearsBlock.cropValid(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var col=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        if(carve&&!StockShearsBlock.noGolem(pos,p->level.block(p).orElse(-1)))return false;
+        var edit=level.lighting().replace(position(pos),state);if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,carve?11:3,new PowerFeedback(before,after));flush();return true;
+    }
+
     /** Ordinary berry harvest: stock drops and sound before outward flags 2
      * only after a durable expected-state replacement. */
     boolean harvestBerries(BlockPos pos,int expected,int state,Runnable harvest)throws IOException{

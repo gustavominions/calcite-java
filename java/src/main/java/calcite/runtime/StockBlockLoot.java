@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath, trialDispensing, soilRoots;
+    private final boolean sheepShearing, slimeDeath, trialDispensing, soilRoots, pumpkinCarve;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -89,6 +89,7 @@ public final class StockBlockLoot {
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         trialDispensing=StockTrialDispensing.verified(this.documents);
         soilRoots=StockSoilTool.verifiedLoot(this.documents);
+        pumpkinCarve=StockShearsBlock.verifiedLoot(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
         farmDeath=StockFarmDeathLoot.verified(this.documents);
         this.itemFunctions=itemFunctions;
@@ -152,7 +153,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;soilRoots=base.soilRoots;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -588,6 +589,11 @@ public final class StockBlockLoot {
         // The fixed one-positive-leaf table draws nothing but borrows/creates
         // its authentic root sequence exactly once, even with blockDrops false.
         return sequences.get().withSequence(StockSoilTool.TABLE,r->StockSoilTool.roots());
+    }
+    boolean stockPumpkinCarveReady(){return pumpkinCarve&&sequences!=null&&selectedLenses==null&&selectedModifiers==null;}
+    Stack stockPumpkinCarve(){
+        if(!stockPumpkinCarveReady())throw bad("authenticated pumpkin carving interaction table required");
+        return sequences.get().withSequence(StockShearsBlock.TABLE,r->StockShearsBlock.seeds());
     }
     boolean stockSlimeDeathReady(){return slimeDeath&&sequences!=null;}
     int stockSlimeDeathCount(int size){

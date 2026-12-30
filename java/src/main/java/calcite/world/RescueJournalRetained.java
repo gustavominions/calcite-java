@@ -42,13 +42,15 @@ final class RescueJournalRetained implements AutoCloseable {
     private final long size;
     private final Object fileKey;
     private final FileChannel input;
-    private final byte[] copyBuffer=new byte[BUFFER];
+    private final java.nio.file.attribute.FileTime rewriteSourceTime;
+    private final byte[] copyBuffer;
     private List<Piece> pieces=List.of();
     private Map<String,Slice> indexed=Map.of();
     private long tick, rewrittenBytes;
 
-    private RescueJournalRetained(Path path,long size,Object fileKey,FileChannel input){
-        this.path=path;this.size=size;this.fileKey=fileKey;this.input=input;
+    private RescueJournalRetained(Path path,long size,Object fileKey,FileChannel input,int bufferBytes,
+            java.nio.file.attribute.FileTime rewriteSourceTime){
+        this.path=path;this.size=size;this.fileKey=fileKey;this.input=input;copyBuffer=new byte[bufferBytes];this.rewriteSourceTime=rewriteSourceTime;
     }
 
     /** Scan only the exact owner extent and header; fail before replacement creation on invalid data. */
@@ -68,14 +70,24 @@ final class RescueJournalRetained implements AutoCloseable {
         return open(path,size,ownerKey,header,expected,exactSourceHash,recordLimit);
     }
 
+    static RescueJournalRetained openRewrite(Path path,long size,Object ownerKey,byte[] header,
+            Map<String,Expected> expected,byte[] exactSourceHash,int piece)throws IOException{
+        return open(path,size,ownerKey,header,expected,exactSourceHash,0,Math.max(BUFFER,Math.min(piece,1<<20)),true);
+    }
+
     private static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
                                       Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit)throws IOException {
+        return open(path,size,ownerKey,header,expected,exactSourceHash,recordLimit,BUFFER,false);
+    }
+
+    private static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
+                                      Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit,int bufferBytes,boolean rewrite)throws IOException {
         if(path==null||header==null)throw new IOException("missing active journal");
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.size()!=size||ownerKey!=null&&!ownerKey.equals(attrs.fileKey()))
             throw new IOException("active journal changed before compaction");
         var input=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS);
-        var retained=new RescueJournalRetained(path,size,attrs.fileKey(),input);
+        var retained=new RescueJournalRetained(path,size,attrs.fileKey(),input,bufferBytes,rewrite?attrs.lastModifiedTime():null);
         try{
             retained.verifySource();
             retained.index(header,expected,exactSourceHash,recordLimit);
@@ -94,12 +106,12 @@ final class RescueJournalRetained implements AutoCloseable {
     void verifySource()throws IOException{
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.size()!=size||input.size()!=size||
-                fileKey!=null&&!fileKey.equals(attrs.fileKey()))
+                fileKey!=null&&!fileKey.equals(attrs.fileKey())||rewriteSourceTime!=null&&!rewriteSourceTime.equals(attrs.lastModifiedTime()))
             throw new IOException("active journal changed during compaction");
     }
 
     private void index(byte[] header,Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit)throws IOException{
-        var scan=new Cursor(input,size,exactSourceHash!=null?RescueJournalFile.sha256():null);
+        var scan=new Cursor(input,size,exactSourceHash!=null?RescueJournalFile.sha256():null,copyBuffer.length);
         var actualHeader=new byte[header.length];
         scan.take(actualHeader,actualHeader.length,null,null,null);
         // The owner created these exact bytes, including the format-2 header CRC.
@@ -222,12 +234,32 @@ final class RescueJournalRetained implements AutoCloseable {
     /** A staged base may have interleaved latest keys in two checked files.
      * Reframe exactly the requested source run, without retaining its payloads. */
     List<Piece> piecesFor(Iterable<String> keys)throws IOException{
-        var out=new ArrayList<Piece>();var rows=new ArrayList<Slice>();
-        long bytes=FRAME+BATCH;
+        var selected=new ArrayList<Slice>();
         for(var key:keys){
             var found=indexed.get(key);
             if(found==null)throw new IOException("unindexed retained journal key");
-            if(!rows.isEmpty()&&bytes+found.bytes()>RescueJournalWriter.REWRITE_PIECE){
+            selected.add(found);
+        }
+        return makePieces(selected,RescueJournalWriter.REWRITE_PIECE);
+    }
+
+    /** CAL-3206 copy_last: the latest physical records, not the key's
+     * first insertion order. Historical frame tick is not a retained tick. */
+    List<Piece> piecesInSourceOrder(int piece)throws IOException{
+        var selected=new ArrayList<>(indexed.values());
+        selected.sort(java.util.Comparator.comparingLong(Slice::offset));
+        return makePieces(selected,piece);
+    }
+    long latestRecordTick(){
+        long most=0;
+        for(var row:indexed.values())if(Long.compareUnsigned(row.tick(),most)>0)most=row.tick();
+        return most;
+    }
+    private static List<Piece> makePieces(Iterable<Slice> selected,int piece)throws IOException{
+        var out=new ArrayList<Piece>();var rows=new ArrayList<Slice>();
+        long bytes=FRAME+BATCH;
+        for(var found:selected){
+            if(!rows.isEmpty()&&bytes+found.bytes()>piece){
                 out.add(new Piece(rows,Math.toIntExact(bytes)));
                 rows.clear();bytes=FRAME+BATCH;
             }
@@ -237,6 +269,30 @@ final class RescueJournalRetained implements AutoCloseable {
         }
         if(!rows.isEmpty())out.add(new Piece(rows,Math.toIntExact(bytes)));
         return List.copyOf(out);
+    }
+
+    /** After the retained rows have been copied, the original complete
+     * committed extent still has to be the same source. No obsolete-history
+     * corruption exception or time/size shortcut is introduced. */
+    void verifyCommittedSource(byte[] expected)throws IOException{
+        if(expected==null)throw new IOException("ordinary retained committed chain unavailable");
+        verifySource();
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        var hash=RescueJournalFile.sha256();var buffer=ByteBuffer.wrap(copyBuffer);
+        for(long at=0;at<size;){
+            int n=(int)Math.min(copyBuffer.length,size-at);buffer.clear().limit(n);
+            long place=at;
+            while(buffer.hasRemaining()){
+                int read=input.read(buffer,place);
+                if(read<=0)throw new IOException("retained committed chain read stalled");
+                place+=read;
+            }
+            hash.update(copyBuffer,0,n);at+=n;
+        }
+        verifySource();
+        if(!Arrays.equals(expected,hash.digest())||!attrs.lastModifiedTime().equals(
+                Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).lastModifiedTime()))
+            throw new IOException("retained ordinary committed source changed during rewrite");
     }
 
     private static long add(long a,long b)throws IOException{
@@ -274,12 +330,14 @@ final class RescueJournalRetained implements AutoCloseable {
     private static final class Cursor {
         private final FileChannel input;
         private final long end;
-        private final byte[] bytes=new byte[BUFFER];
-        private final ByteBuffer buffer=ByteBuffer.wrap(bytes);
+        private final byte[] bytes;
+        private final ByteBuffer buffer;
         private int next,limit;
         private long at;
         private final MessageDigest exactHash;
-        Cursor(FileChannel input,long end,MessageDigest exactHash){this.input=input;this.end=end;this.exactHash=exactHash;}
+        Cursor(FileChannel input,long end,MessageDigest exactHash,int bufferBytes){
+            this.input=input;this.end=end;this.exactHash=exactHash;bytes=new byte[bufferBytes];buffer=ByteBuffer.wrap(bytes);
+        }
         long at(){return at;}
         void take(byte[] into,int count,CRC32C a,CRC32C b,CRC32C c)throws IOException {
             take(into,count,a,b,c,null);

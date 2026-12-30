@@ -32,6 +32,7 @@ final class RescueJournalRotation implements AutoCloseable {
     private final String prefix;
     private final long maxBytes;
     private final HeaderSource headers;
+    private final int rewritePiece;
     private Map<String, Meta> metadata = new LinkedHashMap<>();
     private RescueJournalFile file;
     private Path path;
@@ -60,21 +61,29 @@ final class RescueJournalRotation implements AutoCloseable {
     }
     private Source activeSource(){return new Source(path,size,activeFileKey,activeHeader);}
 
-    private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers) {
+    private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers,int rewritePiece) {
         this.directory = directory;
         this.prefix = prefix;
         this.maxBytes = maxBytes;
         this.headers = headers;
+        this.rewritePiece=rewritePiece;
         this.compactAt = maxBytes;
     }
 
     /** Starts a fresh file, leaving previous writers' files for the first successful base. */
     static RescueJournalRotation open(Path directory, String prefix, long maxBytes, HeaderSource headers)
             throws IOException {
-        if (!prefix.matches("[a-z0-9_.:-]+") || maxBytes <= 0) throw new IllegalArgumentException();
+        return open(directory,prefix,maxBytes,headers,RescueJournalWriter.REWRITE_PIECE);
+    }
+
+    /** Keep the native piece constraint bounded; fixture can exercise smaller
+     * exact framed cuts without changing the production default. */
+    static RescueJournalRotation open(Path directory,String prefix,long maxBytes,HeaderSource headers,int rewritePiece)throws IOException{
+        if (!prefix.matches("[a-z0-9_.:-]+") || maxBytes <= 0||rewritePiece<=0||rewritePiece>RescueJournalWriter.REWRITE_PIECE)
+            throw new IllegalArgumentException();
         Files.createDirectories(directory);
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw new IOException("not a journal directory");
-        var journal = new RescueJournalRotation(directory, prefix, maxBytes, headers);
+        var journal = new RescueJournalRotation(directory, prefix, maxBytes, headers,rewritePiece);
         journal.rotate(false, false, 0);
         return journal;
     }
@@ -564,14 +573,14 @@ final class RescueJournalRotation implements AutoCloseable {
             }
             byte[] exactSourceHash=null;
             if(!kept.isEmpty()){
-                if(optionalCompaction&&!spatialOnly&&prefix.equals("journal")&&writingBase==null)
+                if(prefix.equals("journal")&&writingBase==null)
                     exactSourceHash=file.committedSourceHash(size,activeFileKey);
                 var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
                 for(var row:kept.entrySet()){
                     var m=row.getValue();
                     expected.put(row.getKey(),new RescueJournalRetained.Expected(m.tick,m.length,m.checksum));
                 }
-                retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected,exactSourceHash);
+                retained=RescueJournalRetained.openRewrite(path,size,activeFileKey,activeHeader,expected,exactSourceHash,rewritePiece);
             }
             long number = old.isEmpty() ? 1 : old.getLast().number + 1;
             if (number == 0) throw new IOException("journal ordinal exhausted");
@@ -593,35 +602,87 @@ final class RescueJournalRotation implements AutoCloseable {
                 return;
             }
             byte[] nextHeader=RescueJournalWriter.start(header);
-            long nextSize=addSize(nextHeader.length,retained==null?0:retained.rewrittenBytes());
+            var pieces=retained==null?List.<RescueJournalRetained.Piece>of():retained.piecesInSourceOrder(rewritePiece);
+            long nextSize=nextHeader.length;
+            for(var piece:pieces)nextSize=addSize(nextSize,piece.bytes());
+            boolean exactRewrite=retained!=null&&exactSourceHash!=null;
+            Object exactDirectory=null;
+            if(exactRewrite){
+                var dir=Files.readAttributes(directory,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!dir.isDirectory()||old.isEmpty()||!old.getLast().path.equals(path))
+                    throw new IOException("ordinary rewrite lacks exclusive current directory/source name");
+                exactDirectory=dir.fileKey();
+            }
+            // No directory identity means retain the former strict direct
+            // writer rather than invent a new-name staging authority.
+            boolean staged=exactRewrite&&exactDirectory!=null;
             if(retained!=null)retained.verifySource();
             try{
-                replacement=exactSourceHash!=null?RescueJournalFile.createForOrdinaryCompaction(next,header):
+                replacement=staged?RescueJournalFile.createRewriteStage(next,header,rewritePiece):
+                        exactRewrite?RescueJournalFile.createForOrdinaryCompaction(next,header):
                         optionalCompaction?RescueJournalFile.createForCompaction(next,header):RescueJournalFile.create(next,header);
             }catch(RescueJournalFile.OpenRefused refused){
                 // CAL-2891 / D2576: the batch that prompted optional compaction is
                 // already durable. No replacement was opened or written; if the old
                 // journal is demonstrably still the newest, continue in it. A partial
                 // or ambiguous newer file, or a failed required base/prune, still fences.
-                if(!canDeferCompaction(old,next))throw refused;
+                if(!optionalCompaction||!canDeferCompaction(old,next))throw refused;
                 if(retained!=null){retained.close();retained=null;}
                 deferCompaction(refused.getCause());
                 return;
             }
             if(retained!=null){
-                for(var piece:retained.pieces())replacement.appendRetained(retained.tick(),retained,piece);
+                long most=retained.latestRecordTick();
+                for(var piece:pieces){
+                    if(staged)replacement.appendRewritePiece(most,retained,piece);
+                    else replacement.appendRetained(most,retained,piece);
+                }
                 retained.verifySource();
-                // Do not hold an old read handle over the publication/sweep on Windows.
-                retained.close();retained=null;
+                if(staged){
+                    replacement.finishRewrite(nextSize);
+                    if(ordinaryRewriteStageWitness!=null)ordinaryRewriteStageWitness.forced(replacement.rewriteStagePath(),next);
+                    retained.verifyCommittedSource(exactSourceHash);
+                    requireRewriteDirectory(exactDirectory);
+                    if(!old.equals(listed())||!Files.notExists(next,NOFOLLOW_LINKS))
+                        throw new IOException("ordinary rewrite successor name changed before publication");
+                    // Stage is already forced and verified. Publish a new
+                    // sibling name, then use the exact reopened descriptor.
+                    try{replacement=replacement.publishRewrite(next,nextSize,ordinaryRewriteLinkWitness);}
+                    catch(RescueJournalFile.RewriteLinkUnsupported unsupported){
+                        // No final name exists and the exact original source
+                        // still owns its complete chain. The previous direct
+                        // bounded writer remains the strict portable fallback.
+                        replacement.close();replacement=null;
+                        requireRewriteDirectory(exactDirectory);
+                        retained.verifyCommittedSource(exactSourceHash);
+                        if(!old.equals(listed())||!Files.notExists(next,NOFOLLOW_LINKS))throw unsupported;
+                        try{replacement=RescueJournalFile.createForOrdinaryCompaction(next,header);}
+                        catch(RescueJournalFile.OpenRefused denied){
+                            if(!optionalCompaction||!canDeferCompaction(old,next))throw denied;
+                            retained.close();retained=null;deferCompaction(denied.getCause());return;
+                        }
+                        for(var piece:pieces)replacement.appendRetained(most,retained,piece);
+                        retained.verifySource();
+                    }
+                }
             }
             var identity=Files.readAttributes(next,BasicFileAttributes.class,NOFOLLOW_LINKS);
             if(!identity.isRegularFile()||identity.size()!=nextSize)throw new IOException("compacted journal changed before publication");
             // The replacement's directory entry must survive a crash before any old file is removed.
             syncDirectory();
-            if(exactSourceHash!=null){
+            if(exactRewrite){
+                if(staged)requireRewriteDirectory(exactDirectory);
                 if(ordinaryCompactionWitness!=null)ordinaryCompactionWitness.forced(next);
                 replacement.activateCompactedOrdinary(nextSize,identity.fileKey());
+                retained.verifySource();
+                if(staged){
+                    requireRewriteDirectory(exactDirectory);
+                    var names=listed();
+                    if(names.size()!=old.size()+1||!names.subList(0,old.size()).equals(old)||!names.getLast().path.equals(next))
+                        throw new IOException("ordinary rewrite source set changed before retirement");
+                }
             }
+            if(retained!=null){retained.close();retained=null;}
             // Publish only after the complete replacement has been synced.
             if (file != null) file.close();
             file = replacement;
@@ -674,6 +735,25 @@ final class RescueJournalRotation implements AutoCloseable {
                 ||!Files.notExists(next,NOFOLLOW_LINKS)||!prior.equals(listed()))return false;
         var found=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         return found.isRegularFile()&&found.size()==size&&activeFileKey.equals(found.fileKey());
+    }
+
+    private void requireRewriteDirectory(Object key)throws IOException{
+        var attrs=Files.readAttributes(directory,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!attrs.isDirectory()||!java.util.Objects.equals(key,attrs.fileKey()))
+            throw new IOException("ordinary rewrite directory identity changed");
+    }
+
+    @FunctionalInterface interface OrdinaryRewriteStageWitness { void forced(Path staged,Path successor)throws IOException; }
+    private OrdinaryRewriteStageWitness ordinaryRewriteStageWitness;
+    synchronized void observeOrdinaryRewriteStage(OrdinaryRewriteStageWitness witness)throws IOException{
+        requireActive();if(ordinaryRewriteStageWitness!=null)throw new IOException("ordinary rewrite stage witness already installed");
+        ordinaryRewriteStageWitness=java.util.Objects.requireNonNull(witness);
+    }
+
+    private RescueJournalFile.RewriteLinkWitness ordinaryRewriteLinkWitness;
+    synchronized void observeOrdinaryRewriteLink(RescueJournalFile.RewriteLinkWitness witness)throws IOException{
+        requireActive();if(ordinaryRewriteLinkWitness!=null)throw new IOException("ordinary rewrite link witness already installed");
+        ordinaryRewriteLinkWitness=java.util.Objects.requireNonNull(witness);
     }
 
     @FunctionalInterface interface OrdinaryCompactionWitness { void forced(Path successor)throws IOException; }

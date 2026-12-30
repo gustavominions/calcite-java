@@ -272,6 +272,18 @@ final class LiveSavedVibrations {
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
 
+    /** Actual crop's new-state BLOCK_CHANGE or source-bearing pumpkin
+     * SHEAR, with the existing isolated verified saved receiver. */
+    void postStockShearsBlock(BlockPos from,int before,int after,UUID source){
+        boolean carved=StockShearsBlock.carveValid(before,after);
+        if(particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source)||
+                !carved&&!StockShearsBlock.cropValid(before,after)||world.state(from).orElse(-1)!=after)return;
+        var candidate=prepareEvent(from,new Vec3(from.x()+.5,from.y()+.5,from.z()+.5),carved?"minecraft:shear":"minecraft:block_change",source,false);
+        if(candidate==null)return;
+        try{if(!commitArrowLand(candidate))throw new IOException("stock shears lost checked receiver");}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

@@ -31,9 +31,17 @@ public final class RescueStreamingRewriteTest {
 
     public static void main(String[] args)throws Exception{
         if(args.length==2&&args[0].equals("heap")){heap(Path.of(args[1]));return;}
+        if(args.length==2&&(args[0].equals("stage-crash")||args[0].equals("link-crash"))){
+            crashStage(Path.of(args[1]),args[0].equals("link-crash"));return;
+        }
         Path root=Files.createTempDirectory("rescue-streaming-");
         try {
             exact(root.resolve("exact"));
+            for(int piece:new int[]{1,90,700,5000})pieceOrder(root.resolve("piece-"+piece),piece);
+            stageRefusal(root.resolve("stage-refusal"),false);
+            stageRefusal(root.resolve("stage-changed-source"),true);
+            foreignNext(root.resolve("foreign-next"));
+            crashCold(root.resolve("stage-crash"),false);crashCold(root.resolve("link-crash"),true);
             invalid(root.resolve("changed-retained"),"changed-retained");
             invalid(root.resolve("invalid-count"),"invalid-count");
             invalid(root.resolve("dropped-corruption"),"dropped-corruption");
@@ -79,13 +87,13 @@ public final class RescueStreamingRewriteTest {
             check(owner.append(-1,List.of(entry(small,3))),"unsigned tick");
             generation.incrementAndGet();
             owner.base();
-            var wanted=List.of(replaced,b,big,empty,small);
+            var wanted=List.of(b,big,replaced,empty,small);
             byte[] image=Files.readAllBytes(root.resolve(SECOND));
             check(Arrays.equals(reference(header(1),-1,wanted),image),"streamed whole file bytes differ");
             check(Arrays.equals(image,owner.checkpointImage(128L<<20).get(SECOND)),"streamed extent differs");
             generation.incrementAndGet();
             owner.prune(2);
-            var remaining=List.of(replaced,big,small);
+            var remaining=List.of(big,replaced,small);
             byte[] next=Files.readAllBytes(root.resolve(THIRD));
             check(Arrays.equals(reference(header(2),-1,remaining),next),"prune changed exact framing/order");
             check(Files.notExists(root.resolve(FIRST))&&Files.notExists(root.resolve(SECOND)),"old logs remain after complete publish");
@@ -103,6 +111,130 @@ public final class RescueStreamingRewriteTest {
         long seq=1;
         for(var batch:RescueJournalWriter.rewriteBatches(rows))result.write(RescueJournalWriter.frame(seq++,tick,batch));
         return result.toByteArray();
+    }
+
+    /** Native CAL-3206 copy_last: last physical record order, framed piece
+     * bound (or one oversized record), and max retained record tick. */
+    private static void pieceOrder(Path root,int piece)throws Exception{
+        Files.createDirectories(root);var h=header(0);
+        var a=row(key(0),3,18,1);var b=row(key(1),4,70,2);
+        var a2=row(key(0),6,200,3);var c=row(key(2),5,0,4);
+        var b2=row(key(1),8,1000,5);var dropped=row("data/minecraft/fixture.dat",999,12,6);
+        var wanted=List.of(a2,c,b2);var bytes=new ByteArrayOutputStream();bytes.write(RescueJournalWriter.start(h));
+        var batch=new java.util.ArrayList<RescueJournalFrames.Record>();long seq=1;int used=28;
+        for(var row:wanted){
+            int add=RescueJournalWriter.frameBytes(List.of(row))-28;
+            if(!batch.isEmpty()&&used+add>piece){bytes.write(RescueJournalWriter.frame(seq++,8,batch));batch.clear();used=28;}
+            used+=add;batch.add(row);
+        }
+        if(!batch.isEmpty())bytes.write(RescueJournalWriter.frame(seq,8,batch));
+        byte[] exact=bytes.toByteArray();
+        try(var owner=RescueJournalRotation.open(root,"journal",32L<<20,()->h,piece)){
+            owner.append(100,List.of(entry(a,0),entry(b,0)));
+            owner.append(101,List.of(entry(a2,0),entry(c,0)));
+            owner.append(102,List.of(entry(b2,0),entry(dropped,0)));
+            byte[] original=Files.readAllBytes(root.resolve(FIRST));var staged=new java.util.concurrent.atomic.AtomicBoolean();
+            owner.observeOrdinaryRewriteStage((stage,next)->{
+                check(stage.getFileName().toString().equals(SECOND+".tmp")&&next.equals(root.resolve(SECOND))&&
+                        Files.notExists(next)&&Arrays.equals(original,Files.readAllBytes(root.resolve(FIRST)))&&
+                        Arrays.equals(exact,Files.readAllBytes(stage)),"actual staged native piece bytes or source changed");
+                staged.set(true);
+            });
+            owner.base();
+            check(staged.get()&&Arrays.equals(exact,Files.readAllBytes(root.resolve(SECOND)))&&Files.notExists(root.resolve(FIRST))&&
+                    Files.notExists(root.resolve(SECOND+".tmp")),"native physical order/final publication differs at piece "+piece);
+        }
+    }
+
+    private static void stageRefusal(Path root,boolean corruptSource)throws Exception{
+        Files.createDirectories(root);var h=header(0);Path first=root.resolve(FIRST),next=root.resolve(SECOND);
+        try(var owner=RescueJournalRotation.open(root,"journal",32L<<20,()->h)){
+            owner.append(1,List.of(entry(row(key(0),1,140_000,1),0)));
+            owner.append(2,List.of(entry(row(key(0),2,140_000,2),0)));
+            byte[] original=Files.readAllBytes(first);
+            var observed=new java.util.concurrent.atomic.AtomicBoolean();
+            owner.observeOrdinaryRewriteStage((stage,target)->{
+                check(target.equals(next)&&Files.notExists(next)&&Files.exists(first)&&
+                        RescueJournalFrames.read(Files.readAllBytes(stage)).problem()==null,"incomplete stage exposed");
+                observed.set(true);
+                if(!corruptSource)throw new IOException("injected staged write publication refusal");
+                // A CRC-valid same-length historical mutation after source
+                // indexing must stop publication before the old name is lost.
+                var altered=original.clone();int at=RescueJournalWriter.start(h).length;
+                int len=ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN).getInt(at);
+                altered[at+8+len-1]^=1;
+                var crc=new CRC32C();crc.update(altered,at+8,len);
+                ByteBuffer.wrap(altered).order(ByteOrder.LITTLE_ENDIAN).putInt(at+4,(int)crc.getValue());
+                Files.write(first,altered);
+            });
+            refuses(owner::base);
+            check(observed.get()&&Files.exists(first)&&Files.notExists(next)&&Files.notExists(root.resolve(SECOND+".tmp")),
+                    "refused staged rewrite exposed a final file or removed source");
+            if(!corruptSource)check(Arrays.equals(original,Files.readAllBytes(first)),"refused stage changed original");
+            refuses(()->owner.append(3,List.of(entry(row(key(0),3,8,3),0))));
+        }
+    }
+
+    private static void foreignNext(Path root)throws Exception{
+        Files.createDirectories(root);var h=header(0);var first=root.resolve(FIRST);var next=root.resolve(SECOND);
+        byte[] foreign={13,21,33};
+        try(var owner=RescueJournalRotation.open(root,"journal",32L<<20,()->h)){
+            owner.append(1,List.of(entry(row(key(0),1,140_000,1),0)));
+            byte[] original=Files.readAllBytes(first);
+            owner.observeOrdinaryRewriteStage((stage,target)->Files.write(target,foreign,StandardOpenOption.CREATE_NEW));
+            refuses(owner::base);
+            check(Arrays.equals(foreign,Files.readAllBytes(next))&&Arrays.equals(original,Files.readAllBytes(first))&&
+                    Files.notExists(root.resolve(SECOND+".tmp")),"ordinary atomic publication replaced foreign final name");
+        }
+    }
+
+    private static final String COMMAND="data/fixture/command_storage.dat";
+    private static void crashStage(Path root,boolean linked)throws Exception{
+        var world=root.resolve("world");var logs=root.resolve("journal");Path one=logs.resolve(FIRST);
+        var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",1200);
+        var field=SavedWorldStart.class.getDeclaredField("rescue");field.setAccessible(true);
+        var rotation=StockWorldRescue.class.getDeclaredField("rotation");rotation.setAccessible(true);
+        var actual=(RescueJournalRotation)rotation.get(field.get(owner));
+        if(linked)actual.observeOrdinaryRewriteLink((stage,next)->{
+            check(Files.exists(one)&&Files.exists(stage)&&Files.exists(next)&&Files.isSameFile(stage,next),
+                    "actual atomic linked crash cut");
+            var read=RescueJournalFrames.read(Files.readAllBytes(next));
+            check(read.problem()==null&&read.torn()==0,"actual linked file incomplete");
+            Runtime.getRuntime().halt(74);
+        });
+        else actual.observeOrdinaryRewriteStage((stage,next)->{
+            check(Files.exists(one)&&Files.exists(stage)&&Files.notExists(next),"actual crash staging cut");
+            var read=RescueJournalFrames.read(Files.readAllBytes(stage));
+            check(read.problem()==null&&read.torn()==0,"actual crash stage incomplete");
+            Runtime.getRuntime().halt(73);
+        });
+        var commands=owner.stockCommandStorage(world);
+        for(int i=0;i<32;i++){
+            owner.rescueTick(i+1);
+            commands.write("fixture","counter",new CompoundTag(Map.of("value",new IntTag(i))));
+        }
+        throw new AssertionError("physical stage crash cut not reached");
+    }
+
+    private static void crashCold(Path root,boolean linked)throws Exception{
+        var world=Files.createDirectories(root.resolve("world"));var logs=Files.createDirectories(root.resolve("journal"));
+        SavedWorldStartTest.setUp(world);
+        String java=Path.of(System.getProperty("java.home"),"bin","java").toString();
+        var child=new ProcessBuilder(java,"-Xmx64m","-ea","-cp",System.getProperty("java.class.path"),
+                RescueStreamingRewriteTest.class.getName(),linked?"link-crash":"stage-crash",root.toString()).inheritIO().start();
+        if(!child.waitFor(60,TimeUnit.SECONDS)){child.destroyForcibly();throw new AssertionError("stage crash child hung");}
+        check(child.exitValue()==(linked?74:73)&&Files.exists(logs.resolve(FIRST))&&Files.exists(logs.resolve(SECOND+".tmp"))&&
+                (linked?Files.isSameFile(logs.resolve(SECOND),logs.resolve(SECOND+".tmp")):Files.notExists(logs.resolve(SECOND))),
+                "actual crash publication cut retained no exact source");
+        var parsed=RescueJournalFrames.read(Files.readAllBytes(logs.resolve(FIRST)));
+        byte[] expected=null;
+        for(var batch:parsed.batches())for(var row:batch.records())if(row.key().equals(COMMAND))expected=row.payload();
+        check(expected!=null,"actual prior journal lacks command receipt");
+        try(var cold=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){
+            check(Arrays.equals(expected,Files.readAllBytes(world.resolve(COMMAND))),"cold staged crash did not recover actual newest old journal command bytes");
+        }
+        System.out.println("actual JVM halted "+(linked?"after atomic link before stage unlink and directory fence":"after staged force before final name")+
+                "; exact old journal cold command recovery");
     }
 
     private static void invalid(Path root,String fault)throws Exception{

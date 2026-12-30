@@ -422,6 +422,10 @@ public final class LiveBlockUseIngress {
             if(blocks.stockCopperToolsActive()&&StockCopperTools.handles(world.state(hit.pos()).orElse(-1))&&StockCopperTools.candidate(actual)){
                 stripOffhand=true;return;
             }
+            int clicked=world.state(hit.pos()).orElse(-1);
+            if(blocks.stockShearsBlockActive()&&StockShearsBlock.candidate(actual)&&(StockShearsBlock.pumpkin(clicked)||StockShearsBlock.grown(clicked)>=0)){
+                stripOffhand=true;return;
+            }
             stripOffhand=StockAxeStrip.plan(world.state(hit.pos()).orElse(-1),actual,Hand.OFF,
                     actual,player().shift(),player().mode())>=0;
         }
@@ -436,6 +440,12 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(StockShearsBlock.pumpkin(click.state())&&StockShearsBlock.candidate(click.held())){
+                if(!motion.get().profile().body().alive())return BlockResult.REFUSED;
+                return blocks.carveStockPumpkin(click.hit().pos(),click.state(),click.held(),click.hit().hand(),click.hit().face(),
+                        motion.get().facing().yaw(),player().mode(),playerEntity,playerId,inventory,items,cakeLoot,
+                        stockRocketOwners==null?java.util.Set.of(playerId):stockRocketOwners.get());
+            }
             if(cauldronHands&&StockCauldronUse.handles(click.state()))
                 return blocks.useStockCauldron(click.hit().pos(),click.state(),click.held(),click.hit().hand(),
                         player().mode(),inventory,effects);
@@ -547,6 +557,9 @@ public final class LiveBlockUseIngress {
                     &&blocks.flintLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:fire_charge")
                     &&blocks.chargeLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
+            if(StockShearsBlock.grown(click.state())>=0&&StockShearsBlock.candidate(click.held()))
+                return motion.get().profile().body().alive()&&blocks.cropStockHead(click.hit().pos(),click.state(),click.held(),click.hit().hand(),
+                        player().mode(),playerEntity,playerId,inventory);
             if(StockSoilTool.handles(click.state())&&StockSoilTool.candidate(click.held())&&
                     blocks.transformStockSoil(click.hit().pos(),click.state(),click.held(),click.hit().hand(),click.hit().face(),
                             inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),playerEntity,playerId,

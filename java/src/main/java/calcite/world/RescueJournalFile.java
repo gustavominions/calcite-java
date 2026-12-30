@@ -33,6 +33,10 @@ final class RescueJournalFile implements AutoCloseable {
     private byte[] pendingHeader;
     private long sequence = 1;
     private boolean failed;
+    private byte[] rewriteBuffer;
+    private boolean rewriteStage,rewriteForced;
+    private java.nio.file.attribute.FileTime rewriteForcedTime;
+    private boolean rewriteProof;
 
     enum AppendPhase { PREFIX, BEFORE_FORCE }
     @FunctionalInterface interface AppendWitness {
@@ -110,6 +114,154 @@ final class RescueJournalFile implements AutoCloseable {
         } catch (IOException | RuntimeException failure) {
             try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
             throw failure;
+        }
+    }
+
+    /** CAL-3206 ordinary rewrite beside its final name. A refused create
+     * never removes a preexisting stage. Only one final data force is needed. */
+    static RescueJournalFile createRewriteStage(Path target,RescueJournalFrames.Header header,int piece)throws IOException{
+        Path stage=target.resolveSibling(target.getFileName()+".tmp");
+        if(!Files.notExists(target,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("ordinary rewrite target is not absent");
+        FileChannel channel;
+        try{channel=FileChannel.open(stage,StandardOpenOption.CREATE_NEW,StandardOpenOption.READ,
+                StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);}
+        catch(IOException refused){throw new OpenRefused(refused);}
+        RescueJournalFile writer=null;
+        try{
+            writer=new RescueJournalFile(stage,channel,false,true);
+            writer.rewriteStage=true;
+            if(writer.fileKey==null)throw new IOException("ordinary rewrite stage identity unavailable");
+            writer.rewriteBuffer=new byte[Math.max(28,Math.min(piece,1<<20))];
+            byte[] start=RescueJournalWriter.start(header);
+            writer.pendingHeader=start;writer.failed=true;
+            writer.writeBytes(start,start.length);writer.failed=false;
+            return writer;
+        }catch(IOException|RuntimeException failure){
+            try{if(writer==null)channel.close();else writer.close();}
+            catch(IOException close){failure.addSuppressed(close);}
+            throw failure;
+        }
+    }
+
+    synchronized Path rewriteStagePath()throws IOException{
+        if(!rewriteStage)throw new IOException("not an ordinary rewrite stage");
+        return path;
+    }
+
+    /** Each frame is bounded by the ordinary piece except a single larger
+     * record. Coalesce small records and checksum from the actual streamed
+     * bytes. An unverified frame is only ever in the private stage. */
+    synchronized void appendRewritePiece(long tick,RescueJournalRetained source,RescueJournalRetained.Piece piece)throws IOException{
+        if(!rewriteStage||rewriteBuffer==null||failed||!channel.isOpen()||pendingProof==null||sequence==0)
+            throw new IOException("ordinary rewrite stage is not writable");
+        long start=channel.position();
+        byte[] head=ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putInt(0)
+                .putLong(sequence).putLong(tick).putInt(piece.records()).array();
+        var crc=new CRC32C();crc.update(head,8,20);var body=sha256();
+        failed=true;System.arraycopy(head,0,rewriteBuffer,0,head.length);
+        int[] used={head.length};
+        source.copy(piece,crc,(bytes,count)->{
+            body.update(bytes,0,count);
+            for(int at=0;at<count;){
+                int n=Math.min(count-at,rewriteBuffer.length-used[0]);
+                System.arraycopy(bytes,at,rewriteBuffer,used[0],n);at+=n;used[0]+=n;
+                if(used[0]==rewriteBuffer.length){writeBytes(rewriteBuffer,used[0]);used[0]=0;}
+            }
+        });
+        if(channel.position()+used[0]-start!=piece.bytes())throw new IOException("rewrite piece extent differs");
+        var fields=ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+        fields.putInt(0,piece.bytes()-8).putInt(4,(int)crc.getValue());
+        if(channel.position()==start){
+            System.arraycopy(head,0,rewriteBuffer,0,head.length);
+            writeBytes(rewriteBuffer,used[0]);
+        }else{
+            if(used[0]>0)writeBytes(rewriteBuffer,used[0]);
+            // Length/checksum patch only after the complete retained payload
+            // has passed its CRC and exact selected row proof.
+            var patch=ByteBuffer.wrap(head,0,8);long at=start;
+            while(patch.hasRemaining()){
+                int n=channel.write(patch,at);if(n<=0)throw new IOException("rewrite frame patch stalled");at+=n;
+            }
+        }
+        pendingProof.add(new RetainedProof(start,head,piece.bytes()-head.length,body.digest()));
+        sequence++;failed=false;
+    }
+
+    /** Actual complete-extent force before the stage can acquire a new
+     * journal name. The exact framed write proof follows the same inode
+     * to its final descriptor and is verified once before any old removal. */
+    synchronized void finishRewrite(long extent)throws IOException{
+        if(!rewriteStage||failed||pendingProof==null||channel.position()!=extent)
+            throw new IOException("ordinary rewrite stage extent differs");
+        var before=owned();if(before.size()!=extent||channel.size()!=extent)throw new IOException("ordinary rewrite stage extent changed");
+        channel.force(true);
+        var after=owned();
+        if(after.size()!=extent||!before.lastModifiedTime().equals(after.lastModifiedTime()))throw new IOException("ordinary rewrite stage changed during force");
+        rewriteForced=true;rewriteForcedTime=after.lastModifiedTime();rewriteBuffer=null;
+    }
+
+    /** Publish only a new sibling name, never replace an existing journal.
+     * Reopen the exact staged inode using the final name (important for the
+     * subsequent same-descriptor ordinary append and Windows delete sharing). */
+    @FunctionalInterface interface RewriteLinkWitness{void linked(Path staged,Path target)throws IOException;}
+    static final class RewriteLinkUnsupported extends IOException{
+        private static final long serialVersionUID=1L;
+        RewriteLinkUnsupported(Throwable cause){super("ordinary atomic new-name link unsupported",cause);}
+    }
+    synchronized RescueJournalFile publishRewrite(Path target,long extent,RewriteLinkWitness witness)throws IOException{
+        target=target.toAbsolutePath().normalize();
+        if(!rewriteStage||!rewriteForced||failed||pendingProof==null||!path.equals(
+                target.resolveSibling(target.getFileName()+".tmp"))||channel.position()!=extent||
+                !Files.notExists(target,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("ordinary rewrite publication receipt changed");
+        var before=owned();
+        if(before.size()!=extent||!before.lastModifiedTime().equals(rewriteForcedTime))
+            throw new IOException("ordinary rewrite changed before publication");
+        var proof=pendingProof;var header=pendingHeader;
+        long nextSequence=sequence;
+        channel.close();
+        // Atomically create the new name without replacement. Java's
+        // ATOMIC_MOVE may overwrite an intervening foreign destination.
+        // On an owned same-directory regular file link+unlink has the
+        // native new-name effect; durability of both names is fenced by
+        // the caller before any prior journal is retired.
+        try{Files.createLink(target,path);}
+        catch(IOException|UnsupportedOperationException refused){
+            String why=refused instanceof FileSystemException fs?fs.getReason():refused.getMessage();
+            boolean unsupported=refused instanceof UnsupportedOperationException||why!=null&&(
+                    why.equalsIgnoreCase("Operation not supported")||why.equalsIgnoreCase("The request is not supported")||
+                    why.equalsIgnoreCase("Function not implemented"));
+            // Only a definite unsupported operation with the still-absent
+            // new name and exact stage may use the former strict writer.
+            var held=owned();
+            if(unsupported&&Files.notExists(target,LinkOption.NOFOLLOW_LINKS)&&held.size()==extent&&
+                    held.lastModifiedTime().equals(rewriteForcedTime))throw new RewriteLinkUnsupported(refused);
+            throw refused;
+        }
+        var after=Files.readAttributes(target,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        var staged=owned();
+        if(!after.isRegularFile()||!fileKey.equals(after.fileKey())||after.size()!=extent||
+                !after.lastModifiedTime().equals(rewriteForcedTime)||staged.size()!=extent||
+                !staged.lastModifiedTime().equals(rewriteForcedTime))
+            throw new IOException("ordinary rewrite published inode differs");
+        if(witness!=null){
+            witness.linked(path,target);
+            var a=Files.readAttributes(target,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);var b=owned();
+            if(!a.isRegularFile()||!fileKey.equals(a.fileKey())||a.size()!=extent||b.size()!=extent||
+                    !a.lastModifiedTime().equals(rewriteForcedTime)||!b.lastModifiedTime().equals(rewriteForcedTime))
+                throw new IOException("ordinary rewrite linked names changed");
+        }
+        Files.delete(path);rewriteStage=false;
+        if(!Files.notExists(path,LinkOption.NOFOLLOW_LINKS))throw new IOException("ordinary rewrite stage name remains");
+        var reopened=FileChannel.open(target,StandardOpenOption.READ,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+        try{
+            var writer=new RescueJournalFile(target,reopened,false,false);
+            if(!fileKey.equals(writer.fileKey))throw new IOException("ordinary rewrite reopened a different inode");
+            writer.pendingProof=proof;writer.pendingHeader=header;writer.sequence=nextSequence;writer.rewriteProof=true;
+            reopened.position(extent);return writer;
+        }catch(IOException|RuntimeException failure){
+            try{reopened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;
         }
     }
 
@@ -225,7 +377,7 @@ final class RescueJournalFile implements AutoCloseable {
                 sequence!=pendingProof.size()+1L)throw new IOException("ordinary compacted successor lacks held proof");
         var before=owned();
         if(before.size()!=extent||channel.size()!=extent)throw new IOException("ordinary compacted extent changed");
-        var next=sha256();var buffer=ByteBuffer.allocate(64<<10);
+        var next=sha256();var buffer=ByteBuffer.allocate(rewriteProof?1<<20:64<<10);
         long at=checkExact(next,pendingHeader,buffer,0);
         for(var frame:pendingProof){
             if(frame.offset()!=at)throw new IOException("ordinary compacted frame offset changed");
@@ -325,5 +477,11 @@ final class RescueJournalFile implements AutoCloseable {
 
     @Override public synchronized void close() throws IOException {
         channel.close();
+        // Only our exact still-owned unpublished sibling may be removed.
+        // Unknown/replaced stage names and any final journal are untouched.
+        if(rewriteStage&&fileKey!=null&&Files.exists(path,LinkOption.NOFOLLOW_LINKS)){
+            var found=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            if(found.isRegularFile()&&fileKey.equals(found.fileKey()))Files.delete(path);
+        }
     }
 }
