@@ -1,0 +1,148 @@
+/// Native actual inside_blocks, ENTER_BLOCK state_holds and stock RecipeBook/advancement owners.
+module stock_enter_water_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.codecs.{field}
+import registry.streams.{Streams}
+import protocol.play.{BookRecipes,ClientboundRecipeBookAdd}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+import world.advancements.{Advancements,PlayerAdvancements,Listener,TimeOffsets}
+import world.recipes.{Recipes,RecipeBook}
+import world.loot.{state_holds}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{inside_blocks,Movement}
+import worldgen.facts.{Facts}
+import json.tree.{Json}
+import storage.progress.{Kind,ProgressFiles}
+
+struct Scene{
+    cells:List<(i32,i32,i32,u32)>
+}
+impl CollisionBlocks for Scene{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        for (cx,cy,cz,s) in self.cells{if cx==x and cy==y and cz==z{return some(s)}}
+        return some(0)
+    }
+}
+
+fn geometry(f:Facts,label:str,pose:str,high:f32,points:List<(f64,f64,f64)>,cells:List<(i32,i32,i32,u32)>,selected:bool,water:u32){
+    var moves=List<Movement>()
+    if points.len()==1{moves.push(Movement{from:points[0],to:points[0]})}
+    else{for i in 1..points.len(){moves.push(Movement{from:points[i-1],to:points[i]})}}
+    let entered=inside_blocks(f,Scene{cells:cells.copy()},moves,0.6f32,high,0.0)
+    var hits=List<String>()
+    var fluids=0
+    for i in entered{
+        if i.block and state_holds(f,Tag.Str(String("minecraft:water")),Tag.End,i.state){
+            hits.push("{i.x},{i.y},{i.z}")
+            assert(f.block(i.state)==f.block(water))
+        }
+        if i.fluid{fluids+=1}
+    }
+    var positions=List<String>()
+    for (x,y,z) in points{positions.push("{x},{y},{z}")}
+    var blocks=List<String>()
+    for (x,y,z,state) in cells{blocks.push("{x},{y},{z},{state}")}
+    let described=if blocks.is_empty(){String("-")}else{blocks.join(";")}
+    let given=if hits.is_empty(){String("-")}else{hits.join(";")}
+    println("geometry\t{label}\t{pose}\t{positions.join(";")}\t{described}\t{selected}\t{given}\t{fluids}")
+}
+
+fn one_award(a:Advancements,book:mut RecipeBook,r:Recipes,p:mut PlayerAdvancements,f:Facts,label:str,state:u32,now:i64){
+    var matched=List<Listener>()
+    for (key,conditions) in p.listening("minecraft:enter_block"){
+        if not state_holds(f,field(conditions,"blocks"),field(conditions,"state"),state){continue}
+        assert(field(conditions,"player")==Tag.End)
+        matched.push(key.copy())
+    }
+    var ids=List<String>()
+    var packets=List<String>()
+    for key in matched{
+        let result=p.award(a,key.at,key.criterion,now)
+        assert(result.finished)
+        let rewards=a.all[key.at].rewards.copy()
+        assert(rewards.experience==0 and rewards.recipes.len()==1 and rewards.function==none and rewards.loot==none)
+        let id=rewards.recipes[0].copy()
+        ids.push(id.copy())
+        let at=r.find(id.copy())!
+        if not book.learn(r,at){continue}
+        // Native recipe_unlocked is reached after learn. The same advancement's
+        // OR sibling is already muted, and no other stock row names that key.
+        for (_,cond) in p.listening("minecraft:recipe_unlocked"){
+            assert(field(cond,"recipes")!=Tag.Str(id.copy()))
+        }
+        var w=Writer.new()
+        r.write_entries(at,true,true,mut w)
+        let entries=BookRecipes{count:r.displays(at),bytes:w.into_bytes(),problem:none}
+        var out=Writer.new()
+        write_packet(ClientboundRecipeBookAdd{recipes:entries,replace:false},State.Play,mut out)
+        assert(out.problem()==none)
+        packets.push(hex(out.into_bytes()))
+    }
+    let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
+    let progress=files.text(p.to_json(a,TimeOffsets.Fixed(0)))
+    var packed=List<u8>()
+    book.pack(r).write_any(mut packed)!
+    let rewards=if ids.is_empty(){String("-")}else{ids.join(",")}
+    let output=if packets.is_empty(){String("-")}else{packets.join(";")}
+    println("awards\t{label}\t{rewards}\t{output}\t{hex(progress.to_bytes())}\t{hex(packed)}")
+}
+fn main(){
+    let argv=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let a=Advancements.of_unchecked(regs.copy())
+    let r=Recipes.of(regs,Streams.new(),mut logs)
+    let water=f.default_state(f.block_named(String("minecraft:water"))!)
+    let thin=f.with_int(water,String("level"),7)!
+    let falling=f.with_int(water,String("level"),15)!
+    let bubble=f.default_state(f.block_named(String("minecraft:bubble_column"))!)
+    let slab=f.with_bool(f.default_state(f.block_named(String("minecraft:oak_slab"))!),String("waterlogged"),true)!
+    let lava=f.default_state(f.block_named(String("minecraft:lava"))!)
+    let water_cell:List<(i32,i32,i32,u32)>=[(4,80,4,water)]
+    geometry(f,"still","standing",1.8f32,[(4.5,80.0,4.5)],water_cell,true,water)
+    geometry(f,"dry","standing",1.8f32,[(3.5,80.0,3.5)],water_cell,true,water)
+    geometry(f,"entry","standing",1.8f32,[(4.5,80.0,3.5),(4.5,80.0,4.5)],water_cell,true,water)
+    geometry(f,"pass-through","standing",1.8f32,[(4.5,80.0,3.2),(4.5,80.0,5.8)],water_cell,true,water)
+    geometry(f,"reverse-pass","standing",1.8f32,[(4.5,80.0,5.8),(4.5,80.0,3.2)],water_cell,true,water)
+    geometry(f,"thin-above-fluid","standing",1.8f32,[(4.5,80.9,4.5)],[(4,80,4,thin)],true,water)
+    geometry(f,"above-block","standing",1.8f32,[(4.5,81.0,4.5)],water_cell,true,water)
+    geometry(f,"edge-overlap","standing",1.8f32,[(5.29,80.0,4.5)],water_cell,true,water)
+    geometry(f,"edge-outside","standing",1.8f32,[(5.3001,80.0,4.5)],water_cell,true,water)
+    geometry(f,"falling-water","standing",1.8f32,[(4.5,80.0,4.5)],[(4,80,4,falling)],true,water)
+    geometry(f,"batch-turn","standing",1.8f32,[(3.5,80.0,3.5),(3.5,80.0,4.5),(5.8,80.0,4.5),(5.8,80.0,3.5)],water_cell,true,water)
+    geometry(f,"multi-water","standing",1.8f32,[(4.5,80.0,3.2),(4.5,80.0,6.8)],[(4,80,4,water),(4,80,5,thin)],true,water)
+    geometry(f,"seam","standing",1.8f32,[(-1.5,80.0,2.5),(1.5,80.0,2.5)],[(-1,80,2,water),(0,80,2,thin)],true,water)
+    geometry(f,"crouching","crouching",1.5f32,[(4.5,78.75,4.5)],water_cell,true,water)
+    geometry(f,"swimming","swimming",0.6f32,[(4.5,79.55,4.5)],water_cell,true,water)
+    geometry(f,"bubble","standing",1.8f32,[(4.5,80.0,4.5)],[(4,80,4,bubble)],false,water)
+    geometry(f,"waterlogged","standing",1.8f32,[(4.5,80.75,4.5)],[(4,80,4,slab)],false,water)
+    geometry(f,"mixed-hazard","standing",1.8f32,[(4.5,80.0,3.2),(4.5,80.0,6.8)],[(4,80,4,water),(4,80,5,lava)],false,water)
+
+    let fixed=1760000000000i64
+    var p=PlayerAdvancements.fresh(a)
+    var book=RecipeBook()
+    one_award(a,mut book,r,mut p,f,"fresh",water,fixed)
+    one_award(a,mut book,r,mut p,f,"repeat",water,fixed+1000)
+    var cold=PlayerAdvancements.fresh(a)
+    var known=RecipeBook()
+    for id in ["minecraft:acacia_boat","minecraft:oak_boat","minecraft:spruce_boat"]{
+        assert(known.learn(r,r.find(String(id))!))
+        for (key,cond) in cold.listening("minecraft:recipe_unlocked"){
+            if field(cond,"recipes")==Tag.Str(String(id)){assert(cold.award(a,key.at,key.criterion,fixed-1000).finished)}
+        }
+    }
+    cold=PlayerAdvancements.loaded(a,some(Json.Object(cold.to_json(a,TimeOffsets.Fixed(0)))),"stock-water",mut logs)
+    known=RecipeBook.loaded(r,known.pack(r),mut logs)
+    one_award(a,mut known,r,mut cold,f,"cold-partial",water,fixed)
+    cold=PlayerAdvancements.loaded(a,some(Json.Object(cold.to_json(a,TimeOffsets.Fixed(0)))),"stock-water",mut logs)
+    known=RecipeBook.loaded(r,known.pack(r),mut logs)
+    one_award(a,mut known,r,mut cold,f,"cold-repeat",water,fixed+2000)
+}

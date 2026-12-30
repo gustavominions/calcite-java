@@ -14,6 +14,9 @@ final class StockLootItemFacts {
     private static final StockEnchantmentRegistry ENCHANTMENTS=StockEnchantmentRegistry.builtin();
     private final int[] maximumLevels;
     private final BitSet[] supported;
+    private final Definition[] selection;
+    private record Definition(int weight,int minBase,int minPer,int maxBase,int maxPer,BitSet primary,BitSet exclusive){}
+    record Pick(int id,int level){}
     private final Map<String,List<Integer>> enchantmentTags;
     private final Stack[] smelting;
     private record Rule(BitSet members,Stack output){}
@@ -29,6 +32,7 @@ final class StockLootItemFacts {
         this.enchantmentTags=Map.copyOf(enchantmentTags);
         maximumLevels=new int[ENCHANTMENTS.size()];
         supported=new BitSet[maximumLevels.length];
+        selection=new Definition[maximumLevels.length];
         for(int i=0;i<maximumLevels.length;i++){
             var raw=enchantments.get(ENCHANTMENTS.name(i));
             if(!(raw instanceof Map<?,?> fields))throw new IllegalArgumentException("missing enchantment loot facts");
@@ -38,6 +42,21 @@ final class StockLootItemFacts {
             var membership=new BitSet(ScalarItemStacks.builtin().itemCount());
             collectItems(fields.get("supported_items"),itemTags,membership);
             supported[i]=membership;
+            var primary=(BitSet)membership.clone();
+            if(fields.containsKey("primary_items")){
+                var declared=new BitSet();
+                collectItems(fields.get("primary_items"),itemTags,declared);
+                primary.and(declared);
+            }
+            BitSet exclusive=new BitSet(maximumLevels.length);
+            if(fields.containsKey("exclusive_set"))
+                for(int id:options(fields.get("exclusive_set")))exclusive.set(id);
+            int weight=StockCraftingRecipes.integer(fields.get("weight"));
+            var min=(Map<?,?>)fields.get("min_cost");var max=(Map<?,?>)fields.get("max_cost");
+            if(weight<=0||min==null||max==null)throw new IllegalArgumentException("invalid stock enchantment definition");
+            selection[i]=new Definition(weight,StockCraftingRecipes.integer(min.get("base")),
+                    StockCraftingRecipes.integer(min.get("per_level_above_first")),StockCraftingRecipes.integer(max.get("base")),
+                    StockCraftingRecipes.integer(max.get("per_level_above_first")),primary,exclusive);
         }
         if(enchantments.size()!=maximumLevels.length)throw new IllegalArgumentException("stock loot enchantment count");
 
@@ -167,6 +186,51 @@ final class StockLootItemFacts {
         }
     }
     private static String whole(String name){return name.indexOf(':')<0?"minecraft:"+name:name;}
+    /** Native Enchanting.select, with the exact holder-set order and f32 spread.
+     * Retain order when compacting candidates, including asymmetric exclusions. */
+    List<Pick> select(Stack stack,int cost,int[] source,java.util.random.RandomGenerator rng){
+        var value=ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.ENCHANTABLE);
+        if(!(value instanceof calcite.wire.StockItemUseData.Enchantable enchantable))return List.of();
+        int item=stack.item();
+        boolean book=item==StockItemData.id("minecraft:book");
+        int bound=enchantable.value()/4+1;
+        int adjusted=cost+1+rng.nextInt(bound)+rng.nextInt(bound);
+        float span=(rng.nextFloat()+rng.nextFloat()-1.0f)*0.15f;
+        float spread=(float)adjusted+(float)adjusted*span;
+        adjusted=Math.max(1,(int)Math.floor((double)spread+0.5));
+        Pick[] open=new Pick[source.length];int n=0;
+        for(int id:source){
+            var rule=selection[id];
+            if(!book&&!rule.primary().get(item))continue;
+            for(int level=maximumLevels[id];level>=1;level--){
+                int step=level-1;
+                if(adjusted>=rule.minBase()+rule.minPer()*step&&adjusted<=rule.maxBase()+rule.maxPer()*step){
+                    open[n++]=new Pick(id,level);break;
+                }
+            }
+        }
+        if(n==0)return List.of();
+        var result=new ArrayList<Pick>();
+        result.add(weighted(open,n,rng));
+        while(rng.nextInt(50)<=adjusted){
+            int last=result.getLast().id(),keep=0;
+            for(int i=0;i<n;i++){
+                int id=open[i].id();
+                if(id!=last&&!selection[last].exclusive().get(id)&&!selection[id].exclusive().get(last))
+                    open[keep++]=open[i];
+            }
+            if((n=keep)==0)break;
+            result.add(weighted(open,n,rng));
+            adjusted/=2;
+        }
+        return result;
+    }
+    private Pick weighted(Pick[] entries,int n,java.util.random.RandomGenerator rng){
+        int total=0;for(int i=0;i<n;i++)total+=selection[entries[i].id()].weight();
+        int pick=rng.nextInt(total);
+        for(int i=0;i<n;i++)if((pick-=selection[entries[i].id()].weight())<0)return entries[i];
+        throw new IllegalStateException("invalid stock enchantment weights");
+    }
     int maxLevel(int id){return maximumLevels[id];}
     boolean supports(int id,int item){return supported[id].get(item);}
     Stack smelting(int item){return smelting[item];}

@@ -59,3 +59,37 @@ player, peaceful and changed physical sidecar. The previous saved
 owner fails the first physical Health/DeathTime turn by retaining
 Health=1, DeathTime=0. Native source is the reference, not a newly
 executed native binary.
+
+## A restored heart cannot cancel ordinary death
+
+With the same canonical saved NoAI body and the same existing loaded
+home/terrain/sidecar checks, a matching heart preserves a *living*
+creaking but cannot revive one whose health is zero. Native
+`Mob.tick_start` does not set health back when `heart_protects`
+becomes true. A non-tearing dying body still completes the ordinary
+death timer at 20. It does not run the living ambient draw on the way.
+
+Native `Entities.tick_next` also checks `Mob.check_despawn` before a
+listed monster's own turn. Peaceful removes an already-listed creaking
+even when it isn't ticking; a non-listed body remains untouched. The
+same physical source and isolated geometry preflight applies. Discard
+has no death event, sound, loot or later active turn. This does not add
+an admission or a public observer.
+
+The recorded `stock_creaking_lifecycle_fixture.calx` at native
+`0a957126` exercises the actual native `Mob.loaded`,
+`Entities.set_heart_protects`, and `Entities.tick_next`. Its 156
+records occupy 15,942 bytes, SHA-256
+`6a54b596a33f873318871de56599e3493bdf8258a5267a6aee732addc0bda633`.
+The Java test uses all 14 native trajectories (seven cases with and
+without Silent). It changes only the saved UUID in the already-held
+terrain heart's row through the real FULL writer and reads the MCA back,
+then applies actual ticking/listed turns, checks the full entity sidecar
+and private RNG, performs six cold constructor readmissions and checks
+all 14 terminal sidecars after reopening. Ordinary death, initial
+stored DeathTime 7, restored/mismatched hearts, listed/non-ticking and
+unlisted peaceful phases are separated. The four peaceful refusal
+controls cover an unheld home, mixed rows, active AI and stale sidecar.
+The old implementation stops the first physical death timer at 4 after
+the heart is restored. No TNT/player attribution, active creaking AI or
+live visual/tear-down chain is implemented here; #1741 remains open.

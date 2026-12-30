@@ -581,6 +581,25 @@ public final class StockBlockLoot {
         return OptionalInt.of(sequences.get().withSequence(StockSheepShearingLoot.SEQUENCE,random->1+random.nextInt(3)));
     }
 
+    // Passive reference for the seven complete authenticated stock table bodies
+    // whose only previously missing operation is EnchantWithLevels. Do not lend
+    // the selected-world sequence, arbitrary table IDs or any command context.
+    enum AuthoredEnchantedTable {
+        END_CITY("chests/end_city_treasure"),JUNGLE_TEMPLE("chests/jungle_temple"),
+        STRONGHOLD_CORRIDOR("chests/stronghold_corridor"),STRONGHOLD_CROSSING("chests/stronghold_crossing"),
+        STRONGHOLD_LIBRARY("chests/stronghold_library"),TRIAL_RARE("chests/trial_chambers/reward_rare"),
+        FISHING_TREASURE("gameplay/fishing/treasure");
+        final String key;
+        AuthoredEnchantedTable(String key){this.key=key;}
+    }
+    /** Compile only the fixed verified resource. Not a live chest unlock or a command table. */
+    java.util.function.Function<RandomGenerator,List<Stack>> authoredRoll(AuthoredEnchantedTable id){
+        if(stockPredicateSource==null||itemFunctions==null||selectedLenses!=null||sequences!=null)
+            throw bad("authenticated detached stock roll required");
+        var compiled=compileTable(id.key,map(documents.get(id.key)),new HashSet<>(),false,true);
+        return rng->stacks(compiled.generate(new Context(-1,null,rng,DETACHED)));
+    }
+
     /** Roll a named stock table using the context supplied by a loot command. */
     public List<Stack> namedDrops(String name,Stack tool,RandomGenerator random) {
         String key=local(name);
@@ -894,6 +913,9 @@ public final class StockBlockLoot {
         return compileTable(key,doc,visiting,false);
     }
     private Table compileTable(String key,Map<String,Object> doc,Set<String> visiting,boolean berryHarvest){
+        return compileTable(key,doc,visiting,berryHarvest,false);
+    }
+    private Table compileTable(String key,Map<String,Object> doc,Set<String> visiting,boolean berryHarvest,boolean authored){
         checkKeys(doc,Set.of("type","pools","functions","modifier","random_sequence"));
         String type=optionalString(doc.get("type"),"minecraft:block");
         if(berryHarvest&&!type.equals("minecraft:block_interact"))throw bad("stock berry loot context "+type);
@@ -914,11 +936,11 @@ public final class StockBlockLoot {
             var p=map(raw);checkKeys(p,Set.of("rolls","bonus_rolls","conditions","condition","entries","functions","modifier"));
             if(p.containsKey("bonus_rolls")&&number(p.get("bonus_rolls"))!=0)throw bad("nonzero bonus rolls");
             var entries=new ArrayList<Entry>();
-            for(var e:list(p.get("entries")))entries.add(entry(e,visiting,List.of()));
+            for(var e:list(p.get("entries")))entries.add(entry(e,visiting,List.of(),authored));
             pools.add(new Pool(value(p.getOrDefault("rolls",new JsonReader.NumberToken("1"))),
-                    combinedConditions(p,visiting),List.copyOf(entries),modifiers(p)));
+                    combinedConditions(p,visiting),List.copyOf(entries),modifiers(p,authored)));
         }
-        var functions=modifiers(doc);
+        var functions=modifiers(doc,authored);
         return c->{
             var out=new ArrayList<Loot>();
             var choices=new Pick();
@@ -954,12 +976,12 @@ public final class StockBlockLoot {
     private static Entry leaf(Candidate candidate){
         return (c,out)->{out.add(candidate);return true;};
     }
-    private Entry entry(Object raw,Set<String> visiting,List<Function> outer){
+    private Entry entry(Object raw,Set<String> visiting,List<Function> outer,boolean authored){
         var f=map(raw);
         checkKeys(f,Set.of("type","name","value","children","conditions","condition","functions","modifier","function","weight","quality","expand"));
         String type=string(f.get("type"));
         Condition condition=combinedConditions(f,visiting);
-        var functions=chained(modifiers(f),outer);
+        var functions=chained(modifiers(f,authored),outer);
         if(f.containsKey("function"))throw bad("singular entry function");
         int weight=integer(f.getOrDefault("weight",new JsonReader.NumberToken("1")));
         if(weight<0||integer(f.getOrDefault("quality",new JsonReader.NumberToken("0")))!=0)throw bad("entry weight or quality");
@@ -999,7 +1021,7 @@ public final class StockBlockLoot {
             case "minecraft:alternatives","minecraft:sequence","minecraft:group" -> {
                 var rawChildren=list(f.get("children"));
                 var children=new Entry[rawChildren.size()];
-                for(int i=0;i<children.length;i++)children[i]=entry(rawChildren.get(i),visiting,functions);
+                for(int i=0;i<children.length;i++)children[i]=entry(rawChildren.get(i),visiting,functions,authored);
                 body=switch(type){
                     case "minecraft:alternatives" -> (c,out)->{
                         // Native alternatives stop at the first successful child, but
@@ -1140,6 +1162,7 @@ public final class StockBlockLoot {
         try{return condition(predicates.get(key),visiting);}
         finally{visiting.remove("predicate:"+key);}
     }
+    StockLootItemFacts stockItemFacts(){return itemFunctions;}
     StockLootPredicatePlans stockPredicateSource(){return stockPredicateSource;}
     boolean stockPredicate(String id,int state,Stack tool){
         var plan=stockPredicatePlans.get(local(id));
@@ -1177,12 +1200,14 @@ public final class StockBlockLoot {
         return c->c.tool!=null&&(allowed==null||allowed.contains(c.tool.item()))&&checks.stream().allMatch(t->t.test(c));
     }
 
-    private List<Function> modifiers(Map<String,Object> fields) {
+    private List<Function> modifiers(Map<String,Object> fields,boolean authored) {
         if(fields.containsKey("functions")&&fields.containsKey("modifier"))throw bad("ambiguous loot modifiers");
-        return functions(fields.containsKey("modifier")?fields.get("modifier"):fields.get("functions"));
+        return functions(fields.containsKey("modifier")?fields.get("modifier"):fields.get("functions"),null,authored);
     }
-    private List<Function> functions(Object raw){return functions(raw,null);}
     private List<Function> functions(Object raw,StockLootItemFacts.Smelting selectedSmelt){
+        return functions(raw,selectedSmelt,false);
+    }
+    private List<Function> functions(Object raw,StockLootItemFacts.Smelting selectedSmelt,boolean authored){
         if(raw==null)return List.of();
         var out=new ArrayList<Function>();
         for(var one:raw instanceof List<?> entries?entries:List.of(raw)){
@@ -1193,6 +1218,12 @@ public final class StockBlockLoot {
                 case "minecraft:set_count" -> {
                     var n=value(f.get("count"));boolean add=bool(f.getOrDefault("add",Boolean.FALSE));
                     yield (in,c)->in.stream().map(s->s.withCount(add?s.count()+n.get(c):n.get(c))).toList();
+                }
+                case "minecraft:enchant_with_levels" -> {
+                    if(!authored||itemFunctions==null)throw bad("loot function "+type);
+                    checkKeys(f,Set.of("type","function","conditions","condition","levels","options"));
+                    var cost=value(f.get("levels"));int[] source=itemFunctions.options(f.get("options"));
+                    yield (in,c)->in.stream().map(s->enchantWithLevels(s,c,cost.get(c),source)).toList();
                 }
                 case "minecraft:enchant_randomly" -> {
                     checkKeys(f,Set.of("type","function","conditions","condition","options","only_compatible","include_additional_cost_component"));
@@ -1298,6 +1329,13 @@ public final class StockBlockLoot {
         }
         return List.copyOf(out);
     }
+    private Loot enchantWithLevels(Loot s,Context c,int cost,int[] source){
+        boolean book=s.item()==BOOK;
+        var picked=itemFunctions.select(s.sample(),cost,source,c.random);
+        if(book)s=new Loot(ENCHANTED_BOOK,1);
+        for(var pick:picked)s=upgradeEnchantment(s,pick.id(),pick.level());
+        return s;
+    }
     private Loot enchantRandomly(Loot s,Context c,int[] options,boolean compatible){
         var book=s.item()==BOOK;
         // Holder-set order is significant. Two passes allocate nothing per stack and use exactly
@@ -1314,6 +1352,9 @@ public final class StockBlockLoot {
         }
         int most=itemFunctions.maxLevel(id),level=most<=1?1:1+c.random.nextInt(most);
         if(book)s=new Loot(ENCHANTED_BOOK,1);
+        return upgradeEnchantment(s,id,level);
+    }
+    private static Loot upgradeEnchantment(Loot s,int id,int level){
         var component=s.item()==ENCHANTED_BOOK?Component.STORED_ENCHANTMENTS:Component.ENCHANTMENTS;
         var had=ScalarItemStacks.builtin().effective(s.sample(),component);
         var levels=new java.util.LinkedHashMap<Integer,Integer>();

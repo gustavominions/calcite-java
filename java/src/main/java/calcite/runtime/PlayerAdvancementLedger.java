@@ -29,6 +29,7 @@ final class PlayerAdvancementLedger {
     private final List<LocRow> ownLocationOrder;
     private java.util.BitSet activeLocations;
     private boolean tickChecked;
+    private boolean noWaterEntries;
     private List<String> exclusiveCraftOrder;
     private boolean changed;
     PlayerAdvancementLedger(StockAdvancementCatalog catalog,HistoricalPlayerProgress.Loaded loaded)throws IOException {
@@ -404,6 +405,24 @@ final class PlayerAdvancementLedger {
             var plan=catalog.craftedPlan(c);
             return plan!=null&&plan.holds(catalog,receipt.recipe(),receipt.grid());
         });
+    }
+    boolean hasWaterEntryListeners(){
+        if(noWaterEntries)return false;
+        for(var row:listeners("enter_block"))if(catalog.waterEntryPlan(row.criterion().conditions()))return true;
+        noWaterEntries=true;return false;
+    }
+    /** Native SimpleCriterionTrigger collects its matches at the contact,
+     * then awards each and settles its own recipe reward before the next. */
+    void enteredWater(long now,java.util.function.Consumer<Reward> sink){
+        if(!hasWaterEntryListeners())return;
+        var rows=listeners("enter_block");
+        var matched=rows.stream().filter(r->catalog.waterEntryPlan(r.criterion().conditions())).toList();
+        for(var row:matched){
+            var rewards=new ArrayList<Reward>(1);
+            award(row.definition(),row.criterion().name(),now,rewards);
+            for(var reward:rewards)sink.accept(reward);
+        }
+        listening.put("enter_block",eligible(rows));
     }
     List<Reward> placed(String state,long now){
         return placed(state,null,null,0,now);

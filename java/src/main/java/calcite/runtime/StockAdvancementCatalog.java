@@ -37,6 +37,7 @@ public final class StockAdvancementCatalog {
     private final Map<String,List<Listener>> recipes;
     private final Map<Map<?,?>,StockPlacedAdvancements.Plan> placedPlans;
     private final Map<Map<?,?>,StockCraftedAdvancements.Plan> craftedPlans;
+    private final Set<Map<?,?>> waterEntryPlans;
     private final Map<Integer,List<Listener>> inventoryPlans=new java.util.concurrent.ConcurrentHashMap<>();
     StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags) {this(defs,tags,false);}
     private StockAdvancementCatalog(Map<String,Definition> defs,Map<String,Set<String>> tags,boolean verifiedBundle) {
@@ -84,6 +85,10 @@ public final class StockAdvancementCatalog {
             if(plan!=null)crafts.put(row.criterion().conditions(),plan);
         }
         craftedPlans=java.util.Collections.unmodifiableMap(crafts);
+        var water=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Map<?,?>,Boolean>());
+        if(verifiedBundle)for(var row:triggeredBy("minecraft:enter_block"))
+            if(StockEnteredWater.exact(row))water.add(row.criterion().conditions());
+        waterEntryPlans=java.util.Collections.unmodifiableSet(water);
     }
     private static List<Listener> bucketOrder(List<Listener> source){
         var ordered=new ArrayList<>(source);
@@ -278,6 +283,7 @@ public final class StockAdvancementCatalog {
         if(!verifiedBundle||!StockCraftedAdvancements.ALL.equals(d.id()))return false;
         return d.criteria().size()==8&&d.criteria().stream().allMatch(c->craftedPlans.containsKey(c.conditions()));
     }
+    boolean waterEntryPlan(Map<?,?> conditions){return waterEntryPlans.contains(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
     private static int integer(Object value,int fallback){

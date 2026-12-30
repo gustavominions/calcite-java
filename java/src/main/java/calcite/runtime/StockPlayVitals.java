@@ -172,6 +172,9 @@ public final class StockPlayVitals {
     void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
         check();environment.completedFall(observer);
     }
+    void bindEnteredWater(java.util.function.BooleanSupplier active,Runnable entered){
+        check();environment.bindEnteredWater(active,entered);
+    }
     void environmentTeleport(){check();environment.forgetMovement();}
     java.util.List<byte[]> environmentMove(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
             calcite.game.Vec3 previous,TicketedStockLevel level,calcite.game.FluidCurrents.Blocks cells,

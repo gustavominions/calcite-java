@@ -689,12 +689,13 @@ final class StockStructureMobs {
         return tags;
     }
 
-    private static void assignUuid(FeatureRegion region,FeatureRegion.Pos at,int type,HashMap<String,Tag> tags) {
+    private static WorldgenRandom assignUuid(FeatureRegion region,FeatureRegion.Pos at,int type,HashMap<String,Tag> tags) {
         long packed=((long)at.x()&0x3ffffffL)<<38|((long)at.z()&0x3ffffffL)<<12|((long)at.y()&0xfffL);
         int ordinal=region.nextStructureMobOrdinal(packed,type);
         var rng=WorldgenRandom.legacy(mix(mix(region.seed()^packed)+((long)ordinal<<32|Integer.toUnsignedLong(type))));
         long high=(rng.nextLong()&~0xf000L)|0x4000L,low=(rng.nextLong()&0x3fffffffffffffffL)|Long.MIN_VALUE;
         tags.put("UUID",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
+        return rng;
     }
 
     private static void addLiving(HashMap<String,Tag> tags,float health,ListTag attributes,boolean persistent,boolean left) {
@@ -717,16 +718,52 @@ final class StockStructureMobs {
         tags.put("LeftHanded",flag(left));
     }
 
-    static void spawn(FeatureRegion region,FeatureRegion.Pos at,String id,boolean persistent) {
-        double x=at.x()+.5,y=at.y(),z=at.z()+.5;
-        var tags=new LinkedHashMap<String,Tag>();
-        tags.put("id",new StringTag(id));
-        tags.put("Pos",new ListTag(6,List.of(new DoubleTag(x),new DoubleTag(y),new DoubleTag(z))));
-        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
-        tags.put("PersistenceRequired",flag(persistent));
-        UUID uuid=finish(id,tags,region,x,y,z);
-        long hi=uuid.getMostSignificantBits(),lo=uuid.getLeastSignificantBits();
-        tags.put("UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}));
+    /** Fresh marker from an official detached ocean ruin in the normal
+     * generation cohort. Finalization uses the region's zero-special
+     * difficulty stream; the placed body's attributes use its own seed. */
+    static void spawnRuinDrownedMarker(FeatureRegion region,FeatureRegion.Pos at) {
+        var random=region.regionRandom();
+        var attrs=new ArrayList<Tag>();
+        attrs.add(savedAttribute("minecraft:follow_range",35,
+                List.of(savedModifier(BONUS,random.triangle(0,0.11485000000000001),"add_multiplied_base"))));
+        boolean left=random.nextFloat()<.05f;
+        random.nextFloat(); // no loot pickup at zero special difficulty
+        boolean baby=random.nextFloat()<.05f;
+        // setBaby acquires a movement-speed instance, but its baby bonus is
+        // transient and absent from the native saved attribute row.
+        if(baby) {
+            attrs.add(savedAttribute("minecraft:movement_speed",(double).23f,List.of()));
+            // The detached maker's nearby-chicken lookup is empty. On its
+            // alternative positive draw the native body would ride a new
+            // chicken, outside this ordinary unmounted parking owner.
+            if(random.nextFloat()>=.05f && random.nextFloat()<.05f)
+                throw new UnsupportedOperationException("stock drowned marker requires native mount owner");
+        }
+        random.nextFloat(); // door breaking
+        String main=null;
+        if(random.nextFloat()>.9f)main=random.nextInt(16)<10?"trident":"fishing_rod";
+        if(main!=null)random.nextFloat(); // equipment enchantment
+        boolean shell=random.nextFloat()<.03f;
+        if("trident".equals(main)&&random.nextFloat()<.5f&&!baby
+                &&!region.facts().resolve("worldgen/biome","#minecraft:more_frequent_drowned_spawns").contains(region.biome(at)))
+            throw new UnsupportedOperationException("stock drowned marker requires native mount owner");
+
+        var tags=freshEntity("minecraft:drowned",at.x()+.5,at.y(),at.z()+.5,0);
+        var own=assignUuid(region,at,39,tags);
+        attrs.add(savedAttribute("minecraft:spawn_reinforcements",own.nextDouble()*(double).1f,List.of()));
+        attrs.add(savedAttribute("minecraft:knockback_resistance",0,
+                List.of(savedModifier(BONUS,own.nextDouble()*(double).05f,"add_value"))));
+        own.nextDouble(); // no extra follow bonus at zero special difficulty
+        own.nextFloat(); // no leader bonus
+        var equipment=new HashMap<String,Tag>();
+        if(main!=null)equipment.put("mainhand",stockEquipment(main));
+        if(shell) {
+            equipment.put("offhand",stockEquipment("nautilus_shell"));
+            tags.put("drop_chances",new CompoundTag(Map.of("offhand",new FloatTag(2))));
+        }
+        addLiving(tags,20,new ListTag(10,attrs),true,left,Map.of(),equipment);
+        tags.put("IsBaby",flag(baby));tags.put("CanBreakDoors",flag(false));
+        tags.put("FreezingTime",new IntTag(-1));tags.put("FrostbiteConversionTime",new IntTag(-1));
         region.addEntity(at,new CompoundTag(tags));
     }
 

@@ -2564,13 +2564,19 @@ public final class SavedWorldStart implements AutoCloseable {
         if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid POI write timestamp");
         try{
             for(var entry:pendingStockPois.entrySet()){
-                var plans=entry.getValue();var it=plans.values().iterator();
-                while(it.hasNext()){
+                var plans=entry.getValue();
+                boolean ordinary=rescue==null&&managedProviderQueue==null&&!editableContinuity
+                        &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()
+                        &&(OVERWORLD.equals(entry.getKey())||NETHER.equals(entry.getKey())||END.equals(entry.getKey()));
+                while(!plans.isEmpty()){
                     poiWait=new PoiWait(entry.getKey(),plans.size());
                     var publication=new SavePublication();
                     try{
-                        it.next().write((int)timestamp,()->publication.part=SaveWriteUncertain.Part.POI);
-                        it.remove();
+                        Runnable begin=()->publication.part=SaveWriteUncertain.Part.POI;
+                        int accepted=ordinary?StockPoiUpdates.checkpointPrefix(plans.values().iterator(),(int)timestamp,begin):0;
+                        var it=plans.values().iterator();
+                        if(accepted==0){it.next().write((int)timestamp,begin);it.remove();}
+                        else for(int i=0;i<accepted;i++){it.next();it.remove();}
                     }catch(IOException|RuntimeException failure){
                         if(publication.part==null)throw failure;
                         var uncertain=new SaveWriteUncertain(publication.part,failure);

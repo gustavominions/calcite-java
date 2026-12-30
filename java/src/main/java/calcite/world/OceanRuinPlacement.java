@@ -113,7 +113,7 @@ final class OceanRuinPlacement {
                     if(region.blockEntity(p,"minecraft:chest"))
                         region.lootChest(p,ruinChestTable(data),random.nextLong());
                 } else if(marker.name().equals("drowned")) {
-                    StockStructureMobs.spawn(region,p,"minecraft:drowned",true);
+                    StockStructureMobs.spawnRuinDrownedMarker(region,p);
                     int replacement=p.y()>region.seaLevel()?SurfaceAssets.state("minecraft:air"):
                             SurfaceAssets.state("minecraft:water");
                     region.set(p,replacement,2);

@@ -1,0 +1,248 @@
+module test.stock_creaking_lifecycle_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight,CREAKING}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub stone:u32; pub ticking:bool; pub listing:bool}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=x+z
+        return some(if y<64{self.stone}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return 0
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> {
+        _ = set
+        return List<i32>()
+    }
+
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>()
+    }
+}
+
+
+
+
+
+fn snbt(text:String)->Tag{
+    return match parse(text){ok(v)=>v,err(e)=>panic("{e}")}
+}
+fn row(mode:i32,silent:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=snbt(String(#"{id:"minecraft:creaking",Pos:[8.5d,75.0d,8.5d],Motion:[0.002d,-0.003d,0.006d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:0b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:1.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,attributes:[],FallFlying:0b,Brain:{memories:{}},CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,NoAI:1b,home_pos:[I;9,64,8]}"#)) else panic("tag")
+    var r=data.copy()
+    r.insert(String("UUID"),uuid_tag((1741i64,1i64)))
+    if silent {r.insert(String("Silent"),Tag.Byte(1i8))}
+    if mode==2{
+        r.insert(String("Health"),Tag.Float(0.0f32));r.insert(String("DeathTime"),Tag.Short(7i16))
+    }
+    return r
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="creaking"{kind=u32.wrap(i);break}}
+    for mode in 0..=6{for silent in [false,true]{
+        var es=Entities.new();var seeds=Seeds{base:some(5953i64)}
+        var lines=List<Entry>()
+        var id=1
+        es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(mode,silent),mut lines)!)
+        es.tick_again(id,0u64)
+        for turn in 1..=40{
+            if (mode==0 and turn==8) or (mode==1 and turn==18) or (mode==2 and turn==4){
+                let Tag.Compound(saved)=es.saved(id) else panic("cold")
+                es=Entities.new();id+=1
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),saved,mut lines)!)
+                es.tick_again(id,0u64)
+            }
+            let protected=match mode{0=>turn>=5,1=>turn<=10 or turn>=15,2=>true,3=>true,4=>false,5=>true,_=>false}
+            let peaceful=mode==3 or (mode==4 and turn>=3) or mode==5 or (mode==6 and turn>=7)
+            let listed=mode!=5 or turn>=4
+            let ticking=listed and mode!=4
+            let air=Air{stone:stone,ticking:ticking,listing:listed}
+            es.peaceful=peaceful;es.set_heart_protects(id,protected)
+            if listed and not ticking{es.tick_again(id,0u64)}
+            var sounds=List<EntitySound>();var deaths=0
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){
+                for shown in es.take_shown(){if shown==Shown.Event(60i8){deaths+=1}}
+            }
+            es.end_tick()
+            let exists=es.is_species(id,CREAKING)
+            print("{mode} {silent} {turn} {id} {protected} {peaceful} {listed} {ticking} {exists} {deaths} {sounds.len()}")
+            if exists{
+                let a=es.mob(id)
+                println(" {a.living.health().to_bits()} {a.living.death_time} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.random.raw_seed()}")
+            }else{println("");break}
+        }
+    }}
+}

@@ -20,7 +20,8 @@ final class StockPoiUpdates {
     }
     private record Change(Pos pos,int before,int after) {}
     private record RecordKey(int x,int y,int z,String type) {}
-    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after) {
+    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint) {
+        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after){this(directory,pos,before,after,false);}
         void write(int timestamp,Runnable beginWrite)throws IOException {
             if(java.nio.file.Files.notExists(directory.resolve(pos.regionFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 beginWrite.run();
@@ -31,6 +32,52 @@ final class StockPoiUpdates {
                 beginWrite.run();
                 file.write(pos,after,AnvilCompression.DEFLATE,timestamp);
             }
+        }
+    }
+
+    /** Only same-region, bounded, existing inline repairs. The stock POI worker
+     * always uses durable writes; this is a single body/header/close pass, not
+     * the terrain journal's deferred-explicit-force policy. Stop at every
+     * boundary so an ordinary direct error still preserves its exact prefix. */
+    static int checkpointPrefix(java.util.Iterator<Plan> pending,int timestamp,Runnable beginWrite)throws IOException{
+        Plan first=pending.next();
+        if(!first.ordinaryCheckpoint()||!pending.hasNext())return 0;
+        var rows=new ArrayList<Plan>(16);
+        rows.add(first);
+        long bytes=first.before().length+(long)first.after().length;
+        while(pending.hasNext()&&rows.size()<32){
+            var p=pending.next();
+            if(!p.ordinaryCheckpoint()||!p.directory().equals(first.directory())
+                    ||p.pos().regionX()!=first.pos().regionX()||p.pos().regionZ()!=first.pos().regionZ())break;
+            bytes+=p.before().length+(long)p.after().length;
+            if(bytes>(4L<<20))break;
+            rows.add(p);
+        }
+        if(rows.size()<2)return 0;
+        Path directory=first.directory();
+        if(!java.nio.file.Files.isRegularFile(directory.resolve(first.pos().regionFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            return 0;
+        try(var file=AnvilRegionFile.openExistingDurable(directory,first.pos().regionX(),first.pos().regionZ())){
+            if(!file.diagnostics().isEmpty())return 0;
+            var packed=new ArrayList<AnvilRegionFile.EncodedChunk>(rows.size());
+            for(var p:rows){
+                var at=p.pos();
+                // Stale or unreadable rows must fail through their original
+                // scalar write, only after the preceding accepted rows retire.
+                try{
+                    if(!file.hasChunk(at)||file.isExternal(at)
+                            ||!java.nio.file.Files.notExists(directory.resolve(at.externalFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                            ||!Arrays.equals(file.read(at).orElse(null),p.before()))break;
+                }
+                catch(IOException unreadable){break;}
+                var body=AnvilCompression.DEFLATE.compress(p.after());
+                if((body.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)break;
+                packed.add(new AnvilRegionFile.EncodedChunk(at,body));
+            }
+            if(packed.size()<2)return 0;
+            beginWrite.run();
+            file.writePreflightBatch(packed,AnvilCompression.DEFLATE,timestamp);
+            return packed.size(); // try-with-resources closes/fences before caller retires anything
         }
     }
 
@@ -106,7 +153,21 @@ final class StockPoiUpdates {
             if(previous!=null||may)sections.put(y,refreshed);
         }
         if(!dirty)return Optional.empty();
-        return Optional.of(new Plan(directory,pos,original,encode(root,minSection,sectionCount,sections)));
+        var target=encode(root,minSection,sectionCount,sections);
+        // Missing/external, migrated, malformed and extension-bearing rows keep
+        // the previous single-slot path. Match the exact native current codec;
+        // its ordering, not just the incoming size or tag names, is the proof.
+        boolean ordinary=raw!=null&&original.length<=256*1024&&target.length<=256*1024
+                &&PoiChunkData.storedVersion(raw)==calcite.wire.MinecraftProtocol.DATA_VERSION
+                &&decoded.diagnostics().isEmpty()
+                &&canonicalCheckpoint(original,minSection,sectionCount,decoded);
+        return Optional.of(new Plan(directory,pos,original,target,ordinary));
+    }
+
+    private static boolean canonicalCheckpoint(byte[] raw,int min,int count,PoiChunkData.Loaded held)throws IOException{
+        var rows=new HashMap<Integer,PoiChunkData.Section>();
+        held.sections().forEach((y,s)->rows.put(y,new PoiChunkData.Section(s.valid(),s.slots().writeOrder())));
+        return Arrays.equals(raw,ChunkSidecarNbt.write(PoiChunkData.writeCurrent(new PoiChunkData.Chunk(min,count,rows))));
     }
 
     static Optional<Plan> prepare(Path directory,ChunkNbtDocument before,ChunkNbtDocument after,

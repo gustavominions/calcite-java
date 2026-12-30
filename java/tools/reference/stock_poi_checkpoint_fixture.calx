@@ -1,0 +1,101 @@
+// Native Calx 0a957126: the real stock POI dirty queue and synchronous
+// Anvil EntityIoState. Optional first argument is Java's before/after MCA witness.
+module test.stock_poi_checkpoint_fixture
+import java.uuid.{Uuid}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.registry.{Registry}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.entity_io.{Ask,open_entity_io_state,step_entity_io}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{make_dir_all,remove_dir_all,temp_dir}
+import std.net.{Net}
+import std.path.{join}
+import storage.poi.{PoiChunk,PoiFormat,PoiRecord,PoiSection}
+import storage.region.{Compression}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.store.{RecordKind,RecordStore,StoreId}
+import world.poi.{HOME,LODESTONE,Pois,Scanned}
+import world.pos.{BlockPos,ChunkPos}
+fn format()->PoiFormat{
+    var builtin=List<Registry>()
+    let names=builtin_names()
+    for i in 0..names.len(){
+        var r=Registry.new(Identifier{namespace:"minecraft",path:names[i].copy()},false)
+        for e in builtin_entries(i){
+            if let c=e.find(":"){r.add(Identifier{namespace:e[..c],path:e[c+1..]},none)}
+            else {r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+        }
+        builtin.push(r)
+    }
+    return PoiFormat.new(Registries{synced:[],builtin:builtin})!
+}
+fn positions()->List<ChunkPos>{
+    var out=List<ChunkPos>()
+    for i in 0..7{out.push(ChunkPos{x:-33-i,z:-63})}
+    for i in 0..5{out.push(ChunkPos{x:32+i,z:17})}
+    for i in 0..4{out.push(ChunkPos{x:-65-i,z:32})}
+    return out
+}
+fn bytes(t:Tag)->List<u8>{var b=List<u8>();t.write_unnamed(mut b);return b}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+fn initial(fmt:PoiFormat,at:ChunkPos)->Tag{
+    var lines=List<Entry>()
+    var s=PoiSection.new(false)
+    _=s.add(PoiRecord{pos:BlockPos{x:at.x*16+7,y:66,z:at.z*16+4},kind:u32.wrap(HOME),free_tickets:1},mut lines)
+    var c=PoiChunk.empty(-4,24);c.sections[8]=some(s)
+    return c.write(fmt)
+}
+fn read_at(dir:String,at:ChunkPos)->Tag{
+    var lines=List<Entry>()
+    var st=RegionStorage.new(dir,false)
+    let t=st.read(at,mut lines)! ?? panic("missing POI")
+    st.close()!
+    assert(lines.is_empty(),"unsafe POI physical source")
+    return t
+}
+pub fn main(){
+    let dir=join(temp_dir()!,"stock_poi_checkpoint_{Uuid.random().to_string()}")
+    make_dir_all(dir.copy())!
+    let fmt=format()
+    let poses=positions()
+    var lines=List<Entry>()
+    var src=RegionStorage.new(dir.copy(),true)
+    var pois=Pois.new(-4,24)
+    for at in poses{
+        let t=initial(fmt,at)
+        if not args().is_empty(){assert(bytes(read_at(join(args()[0].copy(),"before"),at))==bytes(t),"Java before body differs")}
+        src.write([(at,some(encode_tag(t.copy(),Compression.Deflate)))],42,mut lines)!
+        let Tag.Compound(fields)=t else panic("POI root")
+        pois.load(at,some(PoiChunk.read(fmt,-4,24,fields,mut lines)))
+        pois.check(at,[Scanned{y:4,may:true,points:[PoiRecord{pos:BlockPos{x:at.x*16+2,y:67,z:at.z*16+4},kind:u32.wrap(LODESTONE),free_tickets:0}]}],mut lines)
+    }
+    src.close()!
+    let net=Net.new()!
+    let storage=RecordStore.anvil(StoreId.of_folder(dir.copy()),RecordKind.Poi,dir.copy(),true)
+    var (state,asks,to,_)=open_entity_io_state(storage,Compression.Deflate,net.waker()!,true,false)
+    state.clock_override=some(1000u64)
+    let dirty=pois.take_dirty()
+    assert(dirty==poses and not pois.has_dirty(),"dirty order")
+    for at in dirty{to.send(Ask.Write(at,some(pois.chunk(at).write(fmt)),0u64))}
+    var receipt=Receiver<bool>()
+    to.send(Ask.Sync(receipt.sender()))
+    while step_entity_io(mut state,mut asks,false){}
+    assert(receipt.next()==some(true),"missing definitive POI receipt")
+    to.send(Ask.Close)
+    while step_entity_io(mut state,mut asks,false){}
+    for at in poses{
+        let saved=bytes(read_at(dir.copy(),at))
+        assert(saved==bytes(pois.chunk(at).write(fmt)),"native raw cold POI differs")
+        if not args().is_empty(){assert(saved==bytes(read_at(join(args()[0].copy(),"after"),at)),"Java cold POI differs")}
+        println("{at.x}\t{at.z}\t{hex(bytes(initial(fmt,at)))}\t{hex(saved)}")
+    }
+    assert(lines.is_empty(),"native POI diagnostics")
+    remove_dir_all(dir)!
+}

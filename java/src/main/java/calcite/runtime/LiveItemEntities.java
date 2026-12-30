@@ -3067,16 +3067,18 @@ public final class LiveItemEntities {
             boolean frameOrder=!headlessFrameColumns.isEmpty()&&headlessFrameOrderKnown(cut);
             boolean paintingOrder=!headlessPaintingColumns.isEmpty()&&headlessPaintingOrderKnown(cut);
             boolean mixedOrder=!mixedHangingColumns.isEmpty()&&mixedHangingOrderKnown(cut);
-            // Native ordinary monster peaceful disposal precedes this
-            // tick_start lane; leave it and unsupported difficulty out.
-            ChunkPos orphanOwner=difficulty>0?isolatedCreakingResidueOwner(cut):null;
+            // Native checkDespawn precedes an ordinary mob's own turn:
+            // peaceful may retire a listed but non-ticking body as well.
+            boolean peaceful=difficulty==0;
+            ChunkPos orphanOwner=difficulty>=0?isolatedCreakingResidueOwner(cut,peaceful):null;
             tickResidents(cut,gameTime,difficulty,includeNatural);
             tickBelowWorldCushions(cut);
             tickHeadlessCushions(cut,cushionOrder);
             tickMixedHangings(cut,mixedOrder);
             tickHeadlessFrames(cut,frameOrder);
             tickHeadlessPaintings(cut,paintingOrder);
-            if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingResidueOwner(cut)))tickCreakingResidues(orphanOwner);
+            if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingResidueOwner(cut,peaceful)))
+                tickCreakingResidues(orphanOwner,peaceful);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
@@ -3102,11 +3104,14 @@ public final class LiveItemEntities {
         out.sort(java.util.Comparator.comparingInt(SavedCreakingHome::entity));
         return List.copyOf(out);
     }
-    private ChunkPos isolatedCreakingResidueOwner(PreparedResidents cut){
+    private ChunkPos isolatedCreakingResidueOwner(PreparedResidents cut,boolean peaceful){
         if(savedCreakingColumns.isEmpty()||!items.isEmpty()||!mobs.views().isEmpty()||!orbs.views().isEmpty()
                 ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return null;
         ChunkPos selected=null;
-        for(var pos:cut.active){
+        // No new column admission: a non-ticking peaceful source must
+        // already be in the held saved-root owner and current listing.
+        var selectedColumns=peaceful&&cut.listing!=null?cut.listed:cut.active;
+        for(var pos:selectedColumns){
             var col=columns.get(pos);if(col==null)continue;
             if(col.untouched.size()!=col.creakingRoots.size())return null;
             if(col.creakingRoots.isEmpty())continue;
@@ -3132,9 +3137,10 @@ public final class LiveItemEntities {
         return selected;
     }
     /** Native canonical NoAI empty-Brain residual tick: exact loaded
-     * matching heart and living ambient, or unprotected Health zero and
-     * non-tearing death clock. Not a generic live creaking/Brain owner. */
-    private void tickCreakingResidues(ChunkPos pos)throws IOException{
+     * matching heart and living ambient, or ordinary non-tearing death
+     * even after a matching heart returns. Peaceful despawn precedes either.
+     * Not a generic live creaking/Brain owner. */
+    private void tickCreakingResidues(ChunkPos pos,boolean peaceful)throws IOException{
         var col=columns.get(pos);
         if(col==null||!world.residentSearchAccessible(pos)||!storage.read(pos).digest().equals(col.saved.digest()))return;
         // All roots must be supported in this isolated cut before any
@@ -3148,16 +3154,24 @@ public final class LiveItemEntities {
                     ||!world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(root.current),StockSavedCreakingHome.grounded(root.current)))return;
             var matching=world.savedCreakingHeartMatch(root.body.home(),id);
             if(matching==null)return;
-            if(matching){
-                // The restored-heart dying state is a separate lifecycle.
-                // A canonical living NoAI bound body still rolls ambient
-                // in Mob.base_tick_end even though travel is disabled.
-                if(death!=0||creakingSoundSeed==null)return;
+            if(!peaceful&&matching&&death==0){
+                // Only an actually living body rolls ambient. Restoring
+                // its heart cannot heal zero Health or reset DeathTime.
+                if(creakingSoundSeed==null)return;
                 protectedRoots.add(root.entity);
             }
         }
         for(var it=col.creakingRoots.iterator();it.hasNext();){
             var root=it.next();
+            if(peaceful){
+                // Native monster checkDespawn: no own base tick, health
+                // update, private RNG, death event, or tear-down effect
+                // when discarded here. This row was already admitted.
+                int offset=col.untouched.indexOf(root.current);
+                if(offset<0)throw new IllegalStateException("lost canonical creaking owner");
+                destroyedStockBody(root.body.uuid());col.untouched.remove(offset);it.remove();
+                dirty.add(pos);pendingTransfers=true;continue;
+            }
             if(protectedRoots.contains(root.entity)){
                 var sound=root.idle.tick(StockSavedCreakingHome.position(root.current),StockSavedCreakingHome.silent(root.current));
                 // No level player in this proven headless cut. Preserve

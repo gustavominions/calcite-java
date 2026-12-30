@@ -27,13 +27,43 @@ public final class StockStructureTemplates {
 
     record Block(int x,int y,int z,int state,CompoundTag data) {}
     record EntityAnchor(int x,int y,int z,double px,double py,double pz,CompoundTag data) {}
-    record Template(int sizeX,int sizeY,int sizeZ,List<List<Block>> palettes,List<EntityAnchor> entityAnchors) {
+    static final class Template {
+        private final int sizeX,sizeY,sizeZ;
+        private final List<List<Block>> palettes;
+        private final List<EntityAnchor> entityAnchors;
+        // Native load_palette retains its final order, not a per-piece copy.
+        // Each decoded worker-local template owns at most one immutable view per
+        // stock palette; no positional, seed or generated chunk key is retained.
+        private final java.util.concurrent.atomic.AtomicReferenceArray<List<Block>> ranked;
+        Template(int sizeX,int sizeY,int sizeZ,List<List<Block>> palettes,List<EntityAnchor> entityAnchors){
+            this.sizeX=sizeX;this.sizeY=sizeY;this.sizeZ=sizeZ;
+            this.palettes=palettes;this.entityAnchors=entityAnchors;
+            this.ranked=new java.util.concurrent.atomic.AtomicReferenceArray<>(palettes.size());
+        }
+        int sizeX(){return sizeX;}int sizeY(){return sizeY;}int sizeZ(){return sizeZ;}
+        List<List<Block>> palettes(){return palettes;}List<EntityAnchor> entityAnchors(){return entityAnchors;}
+        private static int rank(Block b,FeatureFacts facts){
+            return b.data()!=null?2:facts.collisionFull(b.state())&&
+                    !DYNAMIC_SHAPE.contains(FeatureFacts.blockId(b.state()))?0:1;
+        }
         List<Block> placementPalette(int palette,FeatureFacts facts) {
-            // Preserve the loader's y/x/z ordering within each original block category.
-            var ordered=new ArrayList<>(palettes.get(palette));
-            ordered.sort(Comparator.comparingInt(b->b.data()!=null?2:
-                    facts.collisionFull(b.state())&&!DYNAMIC_SHAPE.contains(FeatureFacts.blockId(b.state()))?0:1));
-            return ordered;
+            var cached=ranked.get(palette);
+            if(cached!=null)return cached;
+            // FeatureFacts can only be constructed from the pinned 26.4.1
+            // export. Partition stable y/x/z input, preserving ties and NBT.
+            var src=palettes.get(palette);int full=0,other=0,previous=0;boolean inOrder=true;
+            for(var b:src){int r=rank(b,facts);if(r<previous)inOrder=false;previous=r;
+                if(r==0)full++;else if(r==1)other++;}
+            List<Block> result=src;
+            if(!inOrder){
+                var dst=new Block[src.size()];int a=0,b=full,c=full+other;
+                for(var row:src)switch(rank(row,facts)){
+                    case 0->dst[a++]=row;case 1->dst[b++]=row;default->dst[c++]=row;
+                }
+                result=java.util.Collections.unmodifiableList(java.util.Arrays.asList(dst));
+            }
+            if(ranked.compareAndSet(palette,null,result))return result;
+            return ranked.get(palette);
         }
         /** Native Template.bounding_box for the stock non-mirrored pieces. */
         StructureStarts.Box bounds(int x,int y,int z,int rotation,int pivotX,int pivotZ) {

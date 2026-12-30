@@ -16,14 +16,15 @@ public final class StockMansionMarkerOwnerTest {
     private static final NoiseTerrain.Level LEVEL=new NoiseTerrain.Level(0,96);
     private static final String[] TURNS={"NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90"};
     private static final String[] MIRRORS={"NONE","LEFT_RIGHT","FRONT_BACK"};
-    private static FeatureRegion region(FeatureFacts facts,int cx,int cz,long seed){
-        var chunks=new ArrayList<FeatureRegion.Chunk>();int stone=SurfaceAssets.state("minecraft:stone");
+    private static FeatureRegion region(FeatureFacts facts,int cx,int cz,long seed){return region(facts,cx,cz,seed,0);}
+    static FeatureRegion region(FeatureFacts facts,int cx,int cz,long seed,int sea){
+        var chunks=new ArrayList<FeatureRegion.Chunk>();int stone=SurfaceAssets.state("minecraft:stone"),water=SurfaceAssets.state("minecraft:water");
         for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
             int[] states=new int[LEVEL.height()*256],floor=new int[256],height=new int[256];
             for(int z=0;z<16;z++)for(int x=0;x<16;x++){
                 int h=40+((((cx+dx)*16+x)*7+((cz+dz)*16+z)*3)&7);
-                int i=z*16+x;floor[i]=height[i]=h;
-                for(int y=0;y<h;y++)states[y*256+i]=stone;
+                int i=z*16+x;floor[i]=h;height[i]=Math.max(h,sea);
+                for(int y=0;y<height[i];y++)states[y*256+i]=y<h?stone:water;
             }
             chunks.add(new FeatureRegion.Chunk(new NoiseTerrain.Chunk(LEVEL,states,floor,height,
                     Collections.nCopies(6,List.<Integer>of()))));
@@ -33,14 +34,14 @@ public final class StockMansionMarkerOwnerTest {
     private static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
     private static void word(ByteArrayOutputStream out,int n){out.write(n);out.write(n>>>8);out.write(n>>>16);out.write(n>>>24);}
     private static String digest(byte[] data)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));}
-    private static Tag canonical(Tag tag){
+    static Tag canonical(Tag tag){
         if(tag instanceof CompoundTag compound){
             var sorted=new TreeMap<String,Tag>();compound.children().forEach((k,v)->sorted.put(k,canonical(v)));return new CompoundTag(sorted);
         }
         if(tag instanceof ListTag list)return new ListTag(list.elementType(),list.elements().stream().map(StockMansionMarkerOwnerTest::canonical).toList());
         return tag;
     }
-    private static StructureStarts.Piece piece(StockStructureTemplates.Template t,String name,int cx,int cz,int turn,int mirror){
+    static StructureStarts.Piece piece(StockStructureTemplates.Template t,String name,int cx,int cz,int turn,int mirror){
         int loX=Integer.MAX_VALUE,hiX=Integer.MIN_VALUE,loZ=Integer.MAX_VALUE,hiZ=Integer.MIN_VALUE;
         for(int tx:new int[]{0,t.sizeX()-1})for(int tz:new int[]{0,t.sizeZ()-1}){
             int[] p=StructureStarts.transform(mirror==2?-tx:tx,mirror==1?-tz:tz,turn,0,0);

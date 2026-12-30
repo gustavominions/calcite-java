@@ -41,7 +41,7 @@ final class IglooPlacement {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var markers=new ArrayList<FeatureRegion.Pos>();
             var joins=new StockTemplateJoins(region,2);
-            for(var block:template.palettes().get(palette)) {
+            for(var block:template.placementPalette(palette,facts)) {
                 int[] at=StructureStarts.transform(block.x(),block.z(),turn,px,pz);
                 var p=new FeatureRegion.Pos(x+at[0],y+block.y(),z+at[1]);
                 if(!inside(p)) continue;

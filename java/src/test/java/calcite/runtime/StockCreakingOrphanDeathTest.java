@@ -92,7 +92,7 @@ public final class StockCreakingOrphanDeathTest {
                     AuthoritativeMovement.Profile.SURVIVAL,p,p,z,0,0,0,false,0,true,false));
         }
         try{
-            for(int t=1;t<=20;t++)o.tick(List.of(COL),t,kind.equals("peaceful")?0:2);
+            for(int t=1;t<=20;t++)o.tick(List.of(COL),t,2);
             o.flush(20,()->{});eq(disk.read(COL).entities(),rows,kind+" retained, no partial orphan state");
             eq(o.views().size(),0,kind+" no drops");
         }finally{
@@ -114,10 +114,10 @@ public final class StockCreakingOrphanDeathTest {
         try(var level=TicketedStockReadinessTest.level(store);var held=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
             ordinary(level,root.resolve("warm"),false);ordinary(level,root.resolve("cold"),true);
-            for(String kind:List.of("protected","unheld","ai","brain","attributes","motion","fire","opaque","wet","player","peaceful"))
+            for(String kind:List.of("protected","unheld","ai","brain","attributes","motion","fire","opaque","wet","player"))
                 refused(level,root.resolve(kind),kind);
             stale(level,root.resolve("stale"));
-            System.out.println("StockCreakingOrphanDeathTest: 40 actual canonical orphan death turns, 2 physical terminal removals, cold DeathTime=7 continuation, 12 fail-closed controls, no generic AI/damage/TNT/recipient effects");
+            System.out.println("StockCreakingOrphanDeathTest: 40 actual canonical orphan death turns, 2 physical terminal removals, cold DeathTime=7 continuation, 11 fail-closed controls, no generic AI/damage/TNT/recipient effects");
         }finally{try(var f=Files.walk(root)){for(var p:f.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }

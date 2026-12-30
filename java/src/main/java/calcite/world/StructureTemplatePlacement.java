@@ -66,7 +66,7 @@ final class StructureTemplatePlacement {
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         var blocks=new ArrayList<BlockAt>();
         var markers=new ArrayList<Map.Entry<FeatureRegion.Pos,String>>();
-        for(var block:template.palettes().get(palette)) {
+        for(var block:template.placementPalette(palette,facts)) {
             int mx=mirror==2?-block.x():block.x(),mz=mirror==1?-block.z():block.z();
             int[] at=StructureStarts.transform(mx,mz,turn,0,0);
             int bx=x+at[0],by=y+block.y(),bz=z+at[1];
@@ -120,7 +120,7 @@ final class StructureTemplatePlacement {
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var blocks=new ArrayList<BlockAt>();
-            for(var b:template.palettes().get(palette)) {
+            for(var b:template.placementPalette(palette,facts)) {
                 String kind=FeatureFacts.block(b.state());
                 if(kind.equals("minecraft:air")||kind.equals("minecraft:structure_block"))continue;
                 int[] at=StructureStarts.transform(b.x(),b.z(),turn,0,0);
@@ -160,7 +160,7 @@ final class StructureTemplatePlacement {
         var blocks=new ArrayList<BlockAt>();
         var markers=new ArrayList<Map.Entry<FeatureRegion.Pos,String>>();
         var jigs=new ArrayList<BlockAt>();
-        for(var block:template.palettes().get(palette)) {
+        for(var block:template.placementPalette(palette,facts)) {
             int[] xz=StructureStarts.transform(block.x(),block.z(),turn,0,0);
             int bx=x+xz[0],by=y+block.y(),bz=z+xz[1],state=block.state();
             if(!inside(bx,by,bz)) continue;

@@ -43,6 +43,11 @@ final class LivePlayerEnvironment {
     private calcite.game.Vec3 previousPosition,fallStart;
     private TicketedStockLevel previousLevel;
     private boolean touchedWater,inLava;
+    private StockEnteredWater enteredWater;
+    void bindEnteredWater(java.util.function.BooleanSupplier active,Runnable entered){
+        if(enteredWater!=null)throw new IllegalStateException("water entry observer already bound");
+        enteredWater=new StockEnteredWater(active,entered);
+    }
     private java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> completedFall=(from,to)->{};
     void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
         completedFall=java.util.Objects.requireNonNull(observer);
@@ -155,7 +160,8 @@ final class LivePlayerEnvironment {
     void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
-    void forgetMovement(){resetFall();previousPosition=null;previousLevel=null;touchedWater=false;}
+    void forgetMovement(){resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
+        if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
         resetFall();
@@ -201,6 +207,7 @@ final class LivePlayerEnvironment {
         // A lethal vitals effect can run before the movement profile's death settles.
         // Native player_inside uses current player_alive, not an earlier body snapshot.
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0))return List.of();
+        if(enteredWater!=null)enteredWater.accepted(motion,previous,level);
         var hit=move(motion,level,previous,inWater,inLava,cells,rules,vitals,inventory);
         if(hit==null||!hit.accepted())return List.of();
         var packets=new ArrayList<byte[]>();
@@ -230,6 +237,7 @@ final class LivePlayerEnvironment {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0)){
             forgetMovement();return List.of();
         }
+        if(enteredWater!=null)enteredWater.tick(motion,level);
         var box=motion.box().deflate((double)1e-5F);
         boolean water=false,lava=false,flame=false,soul=false;
         List<Contact> contacts=null;
