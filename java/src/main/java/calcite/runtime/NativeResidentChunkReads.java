@@ -5,12 +5,13 @@ import java.util.*;
 import java.util.function.LongUnaryOperator;
 
 /** Native FULL/BIOMES/STRUCTURES/STARTS shared four-slot cache for accepted stock level reads.
- * Worker/witness reads are not requests. Every queued key carries its current
- * already-published FULL generation, never a request to admit missing land. */
+ * Worker/witness reads are not requests. Actual accepted ordinary local block reads
+ * may ask for absent FULL; all other receipts retain their published generation. */
 final class NativeResidentChunkReads {
     static final int MAX_PENDING=8192;
     private static final int MAX_PLAN=8192;
     private static final int SLOTS=4;
+    private static final long LOADING=-1; // native HELD_LOADING, distinct from remembered NONE
     private static long pack(int x,int z){return (x&0xffffffffL)|((long)z<<32);}
     private final long[] keys=new long[SLOTS],stamps=new long[SLOTS];
     static final byte FULL=0, BIOMES=1, STRUCTURES=2, STARTS=3;
@@ -19,9 +20,10 @@ final class NativeResidentChunkReads {
     private record Ticket(long key,int level){}
     private final LinkedHashMap<Ticket,Long> pending=new LinkedHashMap<>();
 
-    private sealed interface Step permits Read,Air,Inside {}
+    private sealed interface Step permits Read,Air,Inside,DryFluid {}
     private record Read(long key,boolean load,boolean biome) implements Step {}
     private record Air(int x0,int y0,int z0,int x1,int y1,int z1) implements Step {}
+    private record DryFluid(int x0,int z0,int x1,int z1) implements Step {}
     private record Inside(long x0,long z0,long x1,long z1,Plan fallback) implements Step {}
     /** Detached private geometry trace. Adjacent repeated reads have exactly
      * the same source cache effect as one; raw per-block work is not retained. */
@@ -30,13 +32,18 @@ final class NativeResidentChunkReads {
         private final HashMap<Long,Long> expected=new HashMap<>();
         private final LongUnaryOperator issue;
         private boolean refused;
-        Plan(LongUnaryOperator issue){this.issue=Objects.requireNonNull(issue);}
+        private final boolean missingBlocks;
+        Plan(LongUnaryOperator issue){this(issue,false);}
+        /** Actual already-admitted ordinary moving item, not a synthetic holder receipt. */
+        Plan(LongUnaryOperator issue,boolean missingBlocks){
+            this.issue=Objects.requireNonNull(issue);this.missingBlocks=missingBlocks;
+        }
         private boolean qualify(long key){
             if(refused)return false;
             if(expected.containsKey(key))return true;
             if(expected.size()==MAX_PLAN){refused=true;return false;}
             long stamp=issue.applyAsLong(key);
-            if(stamp==0){refused=true;return false;}
+            if(stamp==0&&!missingBlocks){refused=true;return false;}
             expected.put(key,stamp);return true;
         }
         private void add(Step step){
@@ -58,6 +65,13 @@ final class NativeResidentChunkReads {
             for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
                 if(!qualify(pack(x,z)))return;
             add(new Air(x0,y0,z0,x1,y1,z1));
+        }
+        /** Native dry fluids stop at the first not-loaded peek. The cache
+         * may remember NONE even when the same holder has since become full. */
+        void dryFluid(int x0,int z0,int x1,int z1){
+            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
+                if(!qualify(pack(x,z)))return;
+            add(new DryFluid(x0,z0,x1,z1));
         }
         void insideAir(int x0,int z0,int x1,int z1,Plan fallback){
             if(fallback.refused){refused=true;return;}
@@ -82,7 +96,7 @@ final class NativeResidentChunkReads {
         }
         private Map<Long,Long> qualify(LongUnaryOperator current){
             if(refused)return null;
-            for(var row:expected.entrySet())if(current.applyAsLong(row.getKey())!=row.getValue())return null;
+            for(var row:expected.entrySet())if(!missingBlocks&&row.getValue()==0||current.applyAsLong(row.getKey())!=row.getValue())return null;
             return expected;
         }
 
@@ -98,7 +112,7 @@ final class NativeResidentChunkReads {
         System.arraycopy(stamps,0,projected.stamps,0,size);
         System.arraycopy(statuses,0,projected.statuses,0,size);
         if(!projected.accept(prefix,current))return false;
-        for(long key:wanted)if(!projected.heldFull(key))return false;
+        for(long key:wanted)if(current.applyAsLong(key)==0||!projected.heldFull(key))return false;
         return true;
     }
     /** Native peek_chunk FULL(false), including a remembered absent result.
@@ -113,7 +127,7 @@ final class NativeResidentChunkReads {
     boolean chunkNow(long key,LongUnaryOperator current){
         clean(current);
         int slot=slot(key);
-        if(slot>=0)return stamps[slot]!=0;
+        if(slot>=0)return stamps[slot]==LOADING?current.applyAsLong(key)!=0:stamps[slot]!=0;
         long stamp=current.applyAsLong(key);
         if(stamp==0)return false;
         read(key,stamp,false);
@@ -132,13 +146,14 @@ final class NativeResidentChunkReads {
     boolean acceptSingleFullPeek(long key,LongUnaryOperator current){
         long stamp=current.applyAsLong(key);
         if(stamp==0)return false;
-        clean(current);read(key,stamp,false);return true;
+        clean(current);read(key,stamp,false);return heldFull(key);
     }
     boolean acceptFlatSlime(Plan about,Plan replay,LongUnaryOperator current){
         var near=about.qualify(current);
         if(near==null)return false;
         clean(current);
-        if(near.size()==1||near.keySet().stream().allMatch(this::heldFull)){
+        if(near.size()==1&&near.keySet().stream().allMatch(k->slot(k)<0||heldFull(k))
+                ||near.keySet().stream().allMatch(this::heldFull)){
             apply(about,near);
         }else {
             // The native top/rise guard constrains only the new cold
@@ -160,18 +175,26 @@ final class NativeResidentChunkReads {
     }
     private void clean(LongUnaryOperator current){
         // No slot from a retired holder generation survives a next receipt.
-        for(int i=size-1;i>=0;i--)if(stamps[i]!=0&&current.applyAsLong(keys[i])!=stamps[i])erase(i);
+        for(int i=size-1;i>=0;i--)if(stamps[i]>0&&current.applyAsLong(keys[i])!=stamps[i])erase(i);
     }
     private void apply(Plan plan,Map<Long,Long> byKey){
         for(var s:plan.steps){
             if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load(),r.biome());
             else if(s instanceof Air a)air(a,byKey);
+            else if(s instanceof DryFluid fluid)dryFluid(fluid,byKey);
             else {
                 var in=(Inside)s;boolean all=true;
                 for(long z=in.z0;z<=in.z1;z++)for(long x=in.x0;x<=in.x1;x++)all&=heldFull(pack((int)x,(int)z));
                 if(in.x0==in.x1&&in.z0==in.z1){long k=pack((int)in.x0,(int)in.z0);read(k,byKey.get(k),true);}
                 else if(!all)apply(in.fallback,byKey);
             }
+        }
+    }
+    private void dryFluid(DryFluid fluid,Map<Long,Long> byKey){
+        for(int z=fluid.z0;z<=fluid.z1;z++)for(int x=fluid.x0;x<=fluid.x1;x++){
+            long key=pack(x,z),stamp=byKey.get(key);
+            read(key,stamp,false);
+            if(stamp==0||!heldFull(key))return;
         }
     }
     private void erase(int i){
@@ -206,20 +229,20 @@ final class NativeResidentChunkReads {
         return true;
     }
     private boolean read(long key,long stamp,boolean load,byte status){
-        int at=slot(key,status);
-        if(at>=0&&(stamps[at]==stamp||stamps[at]==0&&!load))return false;
+        // Native hit scans all four entries. NONE is a no-load hit only;
+        // LOADING suppresses another request even before its holder is FULL.
+        for(int i=0;i<size;i++)if(keys[i]==key&&statuses[i]==status&&(stamps[i]!=0||!load))return false;
         // A remembered-none FULL(false) is still a native load=true miss.
         // storeInCache inserts a newer slot, without removing the older none.
-        if(at>=0&&stamps[at]!=0)erase(at);
         if(load){
             var ticket=new Ticket(key,status==STARTS?44:status==STRUCTURES?36:33);
             Long previous=pending.get(ticket);
-            if(previous!=null&&previous!=stamp)pending.remove(ticket);
+            if(previous!=null&&previous!=0&&previous!=stamp)pending.remove(ticket);
             if(pending.size()<MAX_PENDING)pending.putIfAbsent(ticket,stamp);
         }
         int n=Math.min(size,SLOTS-1);
         System.arraycopy(keys,0,keys,1,n);System.arraycopy(stamps,0,stamps,1,n);System.arraycopy(statuses,0,statuses,1,n);
-        keys[0]=key;stamps[0]=stamp;statuses[0]=status;size=Math.min(size+1,SLOTS);return true;
+        keys[0]=key;stamps[0]=load&&stamp==0?LOADING:stamp;statuses[0]=status;size=Math.min(size+1,SLOTS);return true;
     }
     private void air(Air a,Map<Long,Long> byKey){
         int cx0=a.x0>>4,cx1=a.x1>>4,cz0=a.z0>>4,cz1=a.z1>>4;
@@ -245,12 +268,20 @@ final class NativeResidentChunkReads {
     }
     @FunctionalInterface interface TicketSink {void accept(long key,int level);}
     void drainLevels(LongUnaryOperator current,TicketSink accept){
-        try{pending.forEach((ticket,stamp)->{if(current.applyAsLong(ticket.key)==stamp)accept.accept(ticket.key,ticket.level);});}
+        try{pending.forEach((ticket,stamp)->{if(stamp==0||current.applyAsLong(ticket.key)==stamp)accept.accept(ticket.key,ticket.level);});}
         finally{pending.clear();}
     }
     List<Long> readSlots(){var out=new ArrayList<Long>(size);for(int i=0;i<size;i++)out.add(keys[i]);return List.copyOf(out);}
     record Slot(long key,byte status){boolean biome(){return status==BIOMES;}}
     List<Slot> statusSlots(){var out=new ArrayList<Slot>(size);for(int i=0;i<size;i++)out.add(new Slot(keys[i],statuses[i]));return List.copyOf(out);}
+    record HeldSlot(long key,byte status,int held){}
+    List<HeldSlot> heldSlots(){
+        var out=new ArrayList<HeldSlot>(size);
+        for(int i=0;i<size;i++)out.add(new HeldSlot(keys[i],statuses[i],stamps[i]==LOADING?2:stamps[i]==0?0:1));
+        return List.copyOf(out);
+    }
+    record PendingRead(long key,int level){}
+    List<PendingRead> pendingRows(){return pending.keySet().stream().map(t->new PendingRead(t.key,t.level)).toList();}
     void clearSlots(){size=0;}
     void discard(){clearSlots();pending.clear();}
 }

@@ -282,6 +282,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var packets=pairStockSnowballPackets(source,shot);
         if(!packets.isEmpty())play.emitPreparedPeer(packets);
     }
+    private java.util.function.BiConsumer<PeerState,LiveFireworks.View> peerStockRocket;
+    void withCohortStockRocket(java.util.function.BiConsumer<PeerState,LiveFireworks.View> audience){
+        if(peerUsed.get()||peerStockRocket!=null)throw new IllegalStateException("stock ground rocket audience already bound");
+        peerStockRocket=Objects.requireNonNull(audience);
+    }
+    private List<byte[]> pairStockRocketPackets(PeerState source,LiveFireworks.View shot){
+        bindOwner();var viewer=peerState().orElse(null);
+        if(viewer==null||ticketLevel==null||fireworkTracker==null||!viewer.dimension().equals(source.dimension())||
+                !shot.nativeLaunch()||!Objects.equals(source.tab().id(),shot.owner()))return List.of();
+        try{
+            var items=ticketWorld.liveItems(viewer.dimension()).orElse(null);if(items==null)return List.of();
+            var events=items.fireworkEvents();long latest=events.isEmpty()?0:events.getLast().serial();
+            return fireworkTracker.pairStockLaunch(shot,viewer.motion().position(),play.preparedViewRadius(),play::preparedViewContains,
+                    ticketLevel::entitiesListed,source.entity(),latest);
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+    void pairStockRocket(PeerState source,LiveFireworks.View shot){
+        var packets=pairStockRocketPackets(source,shot);if(!packets.isEmpty())play.emitPreparedPeer(packets);
+    }
     private java.util.function.BiConsumer<PeerState,calcite.wire.PlayParticlePackets.Update> peerMeleeParticles;
     void withCohortMeleeParticles(java.util.function.BiConsumer<PeerState,calcite.wire.PlayParticlePackets.Update> audience){
         if(peerUsed.get()||peerMeleeParticles!=null)throw new IllegalStateException("stock melee audience already bound");
@@ -1637,7 +1656,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(fireworkTracker!=null){
-                        var packets=fireworkTracker.refresh(items.fireworkViews(),items.fireworkEvents(),motion.position(),play::preparedViewContains);
+                        var packets=fireworkTracker.refresh(items.fireworkViews(),items.fireworkEvents(),motion.position(),play.preparedViewRadius(),
+                                play::preparedViewContains,ticketLevel::entitiesListed,uuid->uuid.equals(peerId())?entry.join().entityId():arrowOwners.getOrDefault(uuid,0));
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(snowballTracker!=null){
@@ -2401,6 +2421,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         peerStockSnowball.accept(state,shot);
                     }),
                     hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
+        if(mapSoundSeeds!=null&&punch!=null&&peerStockRocket!=null&&
+                world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+            use.withStockGroundRocket(()->{
+                        var online=new java.util.HashSet<>(arrowOwners.keySet());online.add(peerId());return java.util.Set.copyOf(online);
+                    },(shot,send)->peerState().ifPresent(state->{
+                        pairStockRocketPackets(state,shot).forEach(send);peerStockRocket.accept(state,shot);
+                    }),hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
         if(mapSoundSeeds!=null&&punch!=null&&consumePublications!=null&&
                 world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
             var bucketRandom=ticketWorld.commandLootRandom(dimension).orElse(null);

@@ -130,7 +130,7 @@ public final class LiveItemEntities {
         public Move(Vec3 position,Vec3 velocity,boolean onGround,BlockPos support,boolean supportKnown){this(position,velocity,onGround,support,supportKnown,false);}
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
-    enum NativeItemReads { NONE,FAST,NORMAL }
+    enum NativeItemReads { NONE,FAST,NORMAL,NORMAL_EDGE }
     public record ItemSurface(float speed,float friction) {}
     /** Stock dry movement proof: support friction at entry, speed at the resolved position. */
     public record DryFloor(Move move,float friction,float speed,boolean honey) {
@@ -1167,7 +1167,7 @@ public final class LiveItemEntities {
         this.rawIds=Objects.requireNonNull(ids);this.ids=this::nextConstructorId;this.uuids=Objects.requireNonNull(uuids);
         this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
         this.orbs.bindPushAdmission(this::nextPushAdmission);
-        this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty);
+        this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty,projectilePlayers);
         this.fireworks.bindOrdinaryRayGate(this::isolatedRocketRay);
         this.fireworks.bindPushAdmission(this::nextPushAdmission);
         this.mobs=new LiveResidentMobs(world,this.ids,uuids,dirty);
@@ -3065,6 +3065,21 @@ public final class LiveItemEntities {
         if(view==null)return Optional.empty();
         pendingTransfers=true;return Optional.of(view);
     }
+    void bindStockGroundRocketSounds(java.util.function.LongSupplier seeds){check();fireworks.stockLaunchSoundSeeds(seeds);}
+    Optional<LiveFireworks.View> launchStockGroundRocket(UUID owner,Stack held,Vec3 position,
+                calcite.game.AuthoritativeMovement.Snapshot player,Set<UUID> online)throws IOException{
+        check();var column=columnOf(position);
+        if(owner==null||!online.contains(owner)||StockGroundRocket.flight(held)<0||constructorReservations==null||
+                !constructorReservations.precise()||!finite(position)||!world.available(column)||!player.loaded()||player.awaitingTeleport()||
+                !player.profile().body().alive()||player.profile().body().gliding()||
+                player.profile().mode()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR)return Optional.empty();
+        activate(column);
+        if(!constructorReservations.precise()||!columns.containsKey(column))return Optional.empty();
+        var view=fireworks.launchStock(owner,held,position,this::takeSelectedConstructor,
+                uuid->!online.contains(uuid)&&slimeBirthIdentity(uuid,column));
+        if(view==null)return Optional.empty();
+        pendingTransfers=true;return Optional.of(view);
+    }
     boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random)throws IOException {
         return launchFirework(stack,position,random,null);
     }
@@ -4138,7 +4153,8 @@ public final class LiveItemEntities {
             if(!nativeAccepted||nativePortal!=0){i.nativeLidCandidate=false;i.thrownGroundCandidate=false;}
             if(i.nativeReadCandidate){
                 if(!nativeAccepted||i.noGravity||nativePortal!=0)i.nativeReadCandidate=false;
-                else if(!hadLid&&isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),v))
+                else if(!hadLid&&isolatedSavedItemEscape(i)&&
+                        (simpleCarryResidents(box(old),v)||!nativeGround&&from.equals(destination)&&missingReadResidents(box(old),v)))
                     nativeReads=world.acceptNativeItemReads(old,nativeMotion,nativeGround,nativeFall,i.nativeReadSupport,
                             i.nativeReadFrom,i.nativeReadTo,i.position,i.velocity,nativeMove,nativeRest,i.ticks==1);
                 if(nativeMove!=null){
@@ -4275,6 +4291,22 @@ public final class LiveItemEntities {
             if(!world.available(pos)||!simpleVerticalResidents(pos))return false;
         }
         return true;
+    }
+    /** The item already moved under the held-center collision owner.
+     * Missing neighbors have no active resident body; do not treat a stale
+     * or opaque parked entity column as proof of an empty one. */
+    private boolean missingReadResidents(Aabb body,Vec3 wanted){
+        if(!boundedDryCarry(wanted))return false;
+        var shell=dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
+        var low=ChunkPos.containing(shell.minX(),shell.minZ());
+        var high=ChunkPos.containing(shell.maxX(),shell.maxZ());
+        boolean missing=false;
+        for(int z=low.z();z<=high.z();z++)for(int x=low.x();x<=high.x();x++){
+            var pos=new ChunkPos(x,z);
+            if(world.available(pos)){if(!simpleVerticalResidents(pos))return false;}
+            else {if(columns.containsKey(pos))return false;missing=true;}
+        }
+        return missing;
     }
     private List<KeptStockSpawnCount> keptLocalCounts(Set<ChunkPos> fullCut){
         check();

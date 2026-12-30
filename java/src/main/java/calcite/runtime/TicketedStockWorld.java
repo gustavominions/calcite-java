@@ -1670,6 +1670,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.stockLevelSoundSeeds()!=null){
                 items.bindHeadlessCushionSupport(()->timeline.rules==null||timeline.rules.flag("entity_drops"),live.stockLevelSoundSeeds());
                 items.bindResidentIdleAmbient(live::residentIdleAmbient);
+                items.bindStockGroundRocketSounds(live.stockLevelSoundSeeds());
                 items.bindMooshroomSoundSeeds(live.stockLevelSoundSeeds());
             }
         }

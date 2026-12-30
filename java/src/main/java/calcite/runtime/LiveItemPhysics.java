@@ -1387,6 +1387,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             return false;
         }
     }
+    /** The existing item collider accepts missing neighboring rows only
+     * while its entire center remains in one held column. Prove every
+     * physically present row, while leaving absent rows genuinely absent. */
+    private boolean heldOrMissingAirRows(ColliderBounds b){
+        try{
+            for(int z=b.z0>>4;z<=b.z1>>4;z++)for(int x=b.x0>>4;x<=b.x1>>4;x++){
+                var pos=new ChunkPos(x,z);var held=level.editable(pos);
+                if(held.isPresent()){
+                    if(!held.orElseThrow().world().stockAirRows(b.y0,b.y1))return false;
+                }else if(level.fullResident(pos))return false;
+            }
+            return true;
+        }catch(IOException invalid){return false;}
+    }
     private boolean heldAirSweep(ColliderBounds bounds,HeldCollisionReads reads){
         return heldAirRows(bounds)&&(reads==null||reads.rememberAirSweep(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1));
     }
@@ -1854,6 +1868,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double vx=motion.x(),vy=motion.y()-.04,vz=motion.z();
         var ask=new Vec3(vx,vy,vz);
         int bx=floor(before.x()),by=floor(before.y()),bz=floor(before.z());
+        boolean missingEdge=false;
         if(ground){
             if(fall!=0||motion.y()>0||motion.y()<-.2||before.y()!=by||support==null
                     ||!support.equals(new BlockPos(bx,by-1,bz))||!stillItemCell(priorFrom,priorTo,bx,by,bz)
@@ -1885,13 +1900,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // Stronger than native reached_into: all held rows of the
             // projecting shell are exact stock air, not a local guess.
             var shell=simpleDryCover(before,.25,.25,ask);
-            if(shell==null||!heldAirRows(shell))return LiveItemEntities.NativeItemReads.NONE;
+            if(shell==null)return LiveItemEntities.NativeItemReads.NONE;
+            if(!heldAirRows(shell)){
+                var source=ChunkPos.containing(before.x(),before.z());
+                if(!source.equals(ChunkPos.containing(at.x(),at.z()))||!level.fullResident(source)
+                        ||nativeRainActive.getAsBoolean()||!headlessFrameAudienceFree()||!heldOrMissingAirRows(shell))
+                    return LiveItemEntities.NativeItemReads.NONE;
+                missingEdge=true;
+            }
         }
         double reach=.125+1e-5,nx=before.x()+vx,nz=before.z()+vz;
         int x0=floor(Math.min(before.x(),nx)-reach)-1,x1=floor(Math.max(before.x(),nx)+reach)+1;
         int z0=floor(Math.min(before.z(),nz)-reach)-1,z1=floor(Math.max(before.z(),nz)+reach)+1;
         boolean fast=false;
-        if(!first){
+        if(!first&&!missingEdge){
             int cx0=x0>>4,cx1=x1>>4,cz0=z0>>4,cz1=z1>>4;
             // Common one-column native look_about can do its positive FULL
             // peek directly. No detached plan/map/list or second qualification;
@@ -1909,17 +1931,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // noCollision, sweep, speed and inside reads precede rain.
             // Longer fall-reset rays and grounded fall events stay fenced.
             if(ground||fall!=0&&vx*vx+vy*vy+vz*vz>=1)return LiveItemEntities.NativeItemReads.NONE;
-            var normal=residentReadPlan();
-            if(!baseBodyReads(normal,before,.25F,.25F,0,false))return LiveItemEntities.NativeItemReads.NONE;
+            var normal=residentReadPlan(missingEdge);
+            if(missingEdge)dryItemFluidReads(normal,before);
+            else if(!baseBodyReads(normal,before,.25F,.25F,0,false))return LiveItemEntities.NativeItemReads.NONE;
             var from=box(before);var to=box(at);
             slimeAskBox(normal,from.deflate(1e-7));
             if(vx*vx+vy*vy+vz*vz!=0)slimeAskBox(normal,from.sweep(vx,vy,vz));
             normal.load(readBlock(at,.2F)); // Body.collide_move effect
             normal.load(readBlock(at,0));normal.load(readBlock(at,.999999F)); // speed_factor_at
-            var fallback=residentReadPlan();
+            var fallback=residentReadPlan(missingEdge);
             ResidentFallContact.acceptedInsideReads(before,.25F,.25F,ask,
                     new Vec3(at.x()-before.x(),at.y()-before.y(),at.z()-before.z()),minY,maxY,fallback);
-            normal.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
+            if(missingEdge)normal.append(fallback);
+            else normal.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
                     floor(Math.max(from.maxX(),to.maxX())),floor(Math.max(from.maxZ(),to.maxZ())),fallback);
             if(!level.acceptResidentReads(normal))return LiveItemEntities.NativeItemReads.NONE;
         }
@@ -1928,7 +1952,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(ground&&!rest&&nativeRainActive.getAsBoolean()){
             var friction=residentReadPlan();friction.load(support);level.acceptResidentReads(friction);
         }
-        return fast?LiveItemEntities.NativeItemReads.FAST:LiveItemEntities.NativeItemReads.NORMAL;
+        return missingEdge?LiveItemEntities.NativeItemReads.NORMAL_EDGE:fast?LiveItemEntities.NativeItemReads.FAST:LiveItemEntities.NativeItemReads.NORMAL;
     }
     private static boolean stillItemCell(Vec3 from,Vec3 to,int bx,int by,int bz){
         if(from==null||to==null||to.y()-from.y()<0)return false;
@@ -1938,10 +1962,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return true;
     }
     @Override public void finishNativeItemReads(Vec3 at,LiveItemEntities.NativeItemReads reads){
-        if(reads!=LiveItemEntities.NativeItemReads.NORMAL&&!nativeRainActive.getAsBoolean()
+        if(reads!=LiveItemEntities.NativeItemReads.NORMAL&&reads!=LiveItemEntities.NativeItemReads.NORMAL_EDGE&&!nativeRainActive.getAsBoolean()
                 ||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
-        var fluid=residentReadPlan();
-        if(baseBodyReads(fluid,at,.25F,.25F,0,false))level.acceptResidentReads(fluid);
+        var fluid=residentReadPlan(reads==LiveItemEntities.NativeItemReads.NORMAL_EDGE);
+        if(reads==LiveItemEntities.NativeItemReads.NORMAL_EDGE){
+            dryItemFluidReads(fluid,at);level.acceptResidentReads(fluid);
+        }else if(baseBodyReads(fluid,at,.25F,.25F,0,false))level.acceptResidentReads(fluid);
+    }
+    private static void dryItemFluidReads(NativeResidentChunkReads.Plan plan,Vec3 feet){
+        var inner=box(feet).deflate(.001);
+        int x0=floor(inner.minX()),z0=floor(inner.minZ());
+        int x1=(int)Math.ceil(inner.maxX())-1,z1=(int)Math.ceil(inner.maxZ())-1;
+        plan.dryFluid((x0-1)>>4,(z0-1)>>4,(x1+1)>>4,(z1+1)>>4);
     }
     private java.util.function.BooleanSupplier nativeRainActive=()->false;
     private StockSpawnSettings nativeRainClimate;
@@ -1981,8 +2013,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var biome=level.biome(at);
         return biome.isPresent()&&nativeRainClimate.rains(biome.get(),at.x(),at.y(),at.z(),nativeRainSea);
     }
-    private NativeResidentChunkReads.Plan residentReadPlan(){
-        return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)));
+    private NativeResidentChunkReads.Plan residentReadPlan(){return residentReadPlan(false);}
+    private NativeResidentChunkReads.Plan residentReadPlan(boolean missingBlocks){
+        return new NativeResidentChunkReads.Plan(key->level.fullResidencyOrder(ChunkPos.unpack(key)),missingBlocks);
     }
     /** Native CAL-3225 short slime tick: the real flat generator, matching held
      * 3x3 template and the accepted body witness are jointly required. Never

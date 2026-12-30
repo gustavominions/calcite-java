@@ -24,7 +24,10 @@ final class FlatStockDecorator {
     }
     FlatStockDecorator(FlatWorldSettings settings,FeatureFacts facts,NoiseTerrain.Level level,StockStructureTemplates templates) {
         this.facts=facts; this.templates=templates;
-        bounds=new CarverProviders.Bounds(0,384,-63);
+        // Native FlatLevelSource GenContext.new: the generator's bottom
+        // and depth are restricted independently by the physical level,
+        // while its sea level and the actual region write bounds stay distinct.
+        bounds=new CarverProviders.Bounds(Math.max(0,level.minY()),Math.min(384,level.height()),-63);
         fills=settings.fillLayers();
         var steps=new ArrayList<List<String>>();
         for(int i=0;i<=10;i++) steps.add(new ArrayList<>());

@@ -32,9 +32,15 @@ final class LiveFireworks {
     private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
     void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
 
-    record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch, Integer attached) {}
-    record Event(long serial, int entity, Vec3 position, boolean burst, int explosions,boolean honey) {
-        Event(long serial,int entity,Vec3 position,boolean burst,int explosions){this(serial,entity,position,burst,explosions,false);}
+    record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch, Integer attached,
+                UUID owner,boolean nativeLaunch) {
+        View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,Integer attached){
+            this(entity,uuid,position,velocity,stack,yaw,pitch,attached,null,false);
+        }
+    }
+    record Event(long serial, int entity, Vec3 position, boolean burst, int explosions,boolean honey,Long stockSoundSeed,boolean nativeRocket) {
+        Event(long serial,int entity,Vec3 position,boolean burst,int explosions){this(serial,entity,position,burst,explosions,false,null,false);}
+        Event(long serial,int entity,Vec3 position,boolean burst,int explosions,boolean honey){this(serial,entity,position,burst,explosions,honey,null,false);}
     }
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
     private record GoneSource(ResponsibleSource source,long at) {}
@@ -50,7 +56,8 @@ final class LiveFireworks {
         int life, lifetime,portalCooldown,unhurt;
         double fallDistance,pendingLidDy;
         boolean nativePushCandidate,pendingLidMove,ground,pushObserved,shot,horizontalCollision,nativeRayCandidate,nativeRayObserved;
-        boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;float wetMovementDistance;
+        boolean nativeFluidCandidate,privateSplashSeed,inWater,firstFluidTick=true;
+        boolean nativeLaunch,nativeLaunchRngKnown,leftOwner;float wetMovementDistance;
         long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
         Integer attached;
@@ -63,6 +70,7 @@ final class LiveFireworks {
             portalCooldown=ResidentBodyTimers.portal(original);unhurt=ResidentBodyTimers.unhurt(original);
             selectorTags=StockSelectorTags.read(original);ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
             shot=EntityNumbers.byteOr(original.children().get("HasBeenShot"),0)!=0;
+            leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -70,6 +78,21 @@ final class LiveFireworks {
         }
         ChunkPos column(){return ChunkPos.containing(position.x(),position.z());}
         CompoundTag save() throws IOException {
+            if(nativeLaunch){
+                // Exact ordinary ThrownItem.saved root, including the whole
+                // initial carried stack, native flags and hash-map ordering.
+                var f=new java.util.HashMap<String,Tag>();
+                f.put("id",new StringTag("minecraft:firework_rocket"));f.put("Pos",vector(position));f.put("Motion",vector(velocity));
+                f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+                f.put("fall_distance",new DoubleTag(fallDistance));f.put("Fire",new ShortTag((short)0));f.put("Air",new ShortTag((short)300));
+                f.put("OnGround",new ByteTag((byte)(ground?1:0)));f.put("Invulnerable",new ByteTag((byte)0));f.put("PortalCooldown",new IntTag(portalCooldown));
+                if(unhurt>0)f.put("invulnerable_time",new IntTag(unhurt));
+                f.put("UUID",LiveItemEntities.uuidTag(uuid));f.put("Owner",LiveItemEntities.uuidTag(owner));
+                if(leftOwner)f.put("LeftOwner",new ByteTag((byte)1));
+                f.put("HasBeenShot",new ByteTag((byte)(shot?1:0)));f.put("Life",new IntTag(life));f.put("LifeTime",new IntTag(lifetime));
+                f.put("FireworksItem",StockItemData.toSavedPlay(stack));f.put("ShotAtAngle",new ByteTag((byte)0));
+                return new CompoundTag(f);
+            }
             var fields=new LinkedHashMap<String,Tag>(original.children());
             fields.put("id",new StringTag("minecraft:firework_rocket"));
             fields.put("UUID",LiveItemEntities.uuidTag(uuid));
@@ -84,9 +107,12 @@ final class LiveFireworks {
             ResidentBodyTimers.save(fields,portalCooldown,unhurt);
             return new CompoundTag(fields);
         }
-        View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch,attached);}
+        View view(){return new View(id,uuid,position,velocity,stack,yaw,pitch,attached,owner,nativeLaunch);}
     }
     private final LiveItemEntities.World world;
+    private final ResidentProjectilePlayers projectilePlayers;
+    private java.util.function.LongSupplier stockLaunchSoundSeeds;
+    void stockLaunchSoundSeeds(java.util.function.LongSupplier source){if(stockLaunchSoundSeeds!=null)throw new IllegalStateException("rocket sound owner already bound");stockLaunchSoundSeeds=java.util.Objects.requireNonNull(source);}
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private java.util.function.IntToLongFunction bodySeeds;
@@ -127,8 +153,8 @@ final class LiveFireworks {
                 &&EntityNumbers.intOr(f.get("Invulnerable"),0)==0&&EntityNumbers.intOr(f.get("PortalCooldown"),0)==0
                 &&LiveItemEntities.boundedDryCarry(r.velocity);
     }
-    LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty){
-        this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;
+    LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty,ResidentProjectilePlayers projectilePlayers){
+        this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.projectilePlayers=projectilePlayers;
     }
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||!rockets.isEmpty())throw new IllegalStateException("rocket body seed source already in use");
@@ -139,7 +165,7 @@ final class LiveFireworks {
         savedSplashSeeds=java.util.Objects.requireNonNull(seeds);
     }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var rocket=rockets.get(uuid);return rocket==null||rocket.bodyRandom==null||rocket.privateSplashSeed&&!rocket.nativeFluidCandidate?Optional.empty():Optional.of(rocket.bodyRandom.snapshot());
+        var rocket=rockets.get(uuid);return rocket==null||rocket.bodyRandom==null||rocket.privateSplashSeed&&!rocket.nativeFluidCandidate||rocket.nativeLaunch&&!rocket.nativeLaunchRngKnown?Optional.empty():Optional.of(rocket.bodyRandom.snapshot());
     }
     private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
     boolean load(CompoundTag tag,ChunkPos column)throws IOException {
@@ -175,6 +201,23 @@ final class LiveFireworks {
         rocket.nativeFluidCandidate=splash&&body!=null&&rocket.nativePushCandidate;rocket.privateSplashSeed=selected;
         admit(rocket);
         return true;
+    }
+    /** The current owner checked the actual ordinary held source and
+     * reserved this exact constructor. Native RocketItem passes its whole stack. */
+    View launchStock(UUID owner,Stack stack,Vec3 pos,java.util.function.IntFunction<java.util.OptionalLong> seed,
+                     java.util.function.Predicate<UUID> identity)throws IOException{
+        int flight=StockGroundRocket.flight(stack);var column=ChunkPos.containing(pos.x(),pos.z());
+        if(flight<0||stockLaunchSoundSeeds==null||!world.available(column)||StockItemData.toSavedPlay(stack)==null)return null;
+        int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock rocket ID");
+        var reserved=seed.apply(id);if(reserved.isEmpty())throw new IOException("precise stock rocket constructor lost");
+        var random=new Legacy(reserved.getAsLong());var uuid=ResidentBodyRandom.uuid(random);
+        if(rockets.containsKey(uuid)||!identity.test(uuid))throw new IOException("duplicate stock rocket UUID");
+        double x=0.0+.002297*(random.nextDouble()-random.nextDouble());
+        double z=0.0+.002297*(random.nextDouble()-random.nextDouble());
+        int a=random.nextInt(6),b=random.nextInt(7);
+        var original=new CompoundTag(Map.of("Owner",LiveItemEntities.uuidTag(owner),"ShotAtAngle",new ByteTag((byte)0)));
+        var r=new Rocket(id,uuid,original,stack,pos,new Vec3(x,.05,z),0,10*(1+flight)+a+b,random);
+        r.nativeLaunch=true;r.nativeLaunchRngKnown=true;admit(r);dirty.add(column);return r.view();
     }
     boolean launch(Stack stack,Vec3 pos,RandomGenerator random)throws IOException {
         return launch(stack,pos,random,null);
@@ -285,6 +328,13 @@ final class LiveFireworks {
                 // before its own acceleration, move and flight sound.
                 if(r.attached==null)world.askNativeProjectileShoot(r.owner,r.position,.25F,.25F);
             }
+            if(r.nativeLaunch&&!r.leftOwner){
+                var shooter=projectilePlayers.get(r.owner);
+                if(shooter==null)r.leftOwner=true;
+                else if(!shooter.riding()&&shooter.pickable())r.leftOwner=!box(r).sweep(r.velocity.x(),r.velocity.y(),r.velocity.z())
+                        .inflate(1,1,1).intersects(shooter.box());
+                else r.nativeLaunchRngKnown=false;
+            }
             if(r.attached!=null){
                 if(r.life==0)event(r,false);
                 var player=followers.get(r.attached);
@@ -321,10 +371,29 @@ final class LiveFireworks {
             // Bound collision scans for unusually long flight durations or edited saves.
             double speed=Math.hypot(Math.hypot(next.x(),next.z()),next.y());
             if(speed>16){double scale=16/speed;next=new Vec3(next.x()*scale,next.y()*scale,next.z()*scale);}
+            if(r.nativeLaunchRngKnown){
+                if(!isolatedRound||r.pendingLidMove||r.pushObserved||!ordinaryRayGate.test(r.position,next))
+                    r.nativeLaunchRngKnown=false;
+                else{
+                    var end=new Vec3(r.position.x()+next.x(),r.position.y()+next.y(),r.position.z()+next.z());
+                    var ray=new ResidentProjectileRay(r.position,end,r.life+1);
+                    projectilePlayers.trace(ray,r.leftOwner?null:r.owner);
+                    if(ray.hit()!=null||!world.noSlimeReceivers(r.position)||!world.noSlimeReceivers(end))
+                        r.nativeLaunchRngKnown=false;
+                    else{
+                        var proof=world.simpleDryAir(r.position,.25,.25,next);
+                        if(proof==null)proof=world.simpleDryFloor(r.position,.25,.25,next,r.ground);
+                        if(proof==null||proof.onGround()||!proof.velocity().equals(next))r.nativeLaunchRngKnown=false;
+                    }
+                }
+            }
             var move=world.move(r.position,next);
+            if(r.nativeLaunchRngKnown&&(speed>16||move.onGround()||!move.velocity().equals(next)||
+                    !move.position().equals(new Vec3(r.position.x()+next.x(),r.position.y()+next.y(),r.position.z()+next.z()))))
+                r.nativeLaunchRngKnown=false;
             var to=ChunkPos.containing(move.position().x(),move.position().z());
             boolean accepted=world.available(to);
-            if(!accepted){move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
+            if(!accepted){r.nativeLaunchRngKnown=false;move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
             if(!from.equals(to))activate.at(to);
             // Legacy unsupported lanes keep their original behavior.
             boolean hit=Math.abs(move.position().y()-r.position.y()-next.y())>1e-7
@@ -415,7 +484,8 @@ final class LiveFireworks {
     }
     private void event(Rocket r,boolean burst){event(r,r.position,burst,false);}
     private void event(Rocket r,Vec3 at,boolean burst,boolean honey){
-        events.addLast(new Event(++serial,r.id,at,burst,honey?0:explosions(r),honey));
+        Long stockSeed=r.nativeLaunch&&!burst&&!honey?stockLaunchSoundSeeds.getAsLong():null;
+        events.addLast(new Event(++serial,r.id,at,burst,honey?0:explosions(r),honey,stockSeed,r.nativeLaunch));
         while(events.size()>4096)events.removeFirst();
     }
     private static LiveItemEntities.EntityState pluginState(Rocket r){

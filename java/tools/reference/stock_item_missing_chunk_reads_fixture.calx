@@ -1,0 +1,179 @@
+/// CAL-3242: the native ItemEntity and ChunkReads on the scalar CollisionBlocks
+/// route. The test adapter supplies the actual FULL/no-load/load semantics of
+/// Level.peek_block_chunk_k, read_block_chunk_k and peek_loaded. No synthetic
+/// full holder is created; each row is either the held flat air or absent.
+module test.stock_item_missing_chunk_reads_fixture
+
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.chunk_reads.{ChunkReads,READ_FULL,HELD_NONE,NOT_HELD}
+import world.inside.{GatewayExit,Gateways,Rain}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.damage.{DamageTypes}
+import world.item_entity.{ItemEntity}
+import world.movement.{MovementStates}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+
+struct Plain {}
+impl Wearing for Plain {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? { _ = stack
+        _ = name
+        return none }
+    fn worn_types(self, set: Tag) -> List<i32> { _ = set
+        return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> { _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>() }
+}
+
+fn item() -> Tag {
+    var m = JavaHashMap<String, Tag>()
+    m.insert(String("id"), Tag.Str(String("minecraft:stone")))
+    m.insert(String("count"), Tag.Int(1))
+    return Tag.Compound(m)
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c+1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+fn registry(index: usize, name: str) -> Registry {
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+struct Cut { cache: ChunkReads; cx:i32; cz:i32 }
+// Each move's known flat row (above the floor); its adjacent chunks are not
+// FULL. The only entity admitted is this already-held ordinary item.
+impl Cut {
+    fn full(self,k:i64)->bool{return k==ChunkPos{x:self.cx,z:self.cz}.pack()}
+    fn state(self,k:i64,y:i32)->u32?{
+        if self.full(k) and y>=-64 and y<320{return some(if y< -60 {10u32}else{0u32})}
+        return none
+    }
+    fn peek(self,k:i64)->bool{
+        let h=self.cache.peek_full(k)
+        if h==NOT_HELD{
+            self.cache.miss(k,READ_FULL,self.full(k),false)
+            return true
+        }
+        return h!=HELD_NONE
+    }
+}
+impl CollisionBlocks for Cut {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if y>=-64 and y<320{_=self.cache.get(k,READ_FULL,self.full(k),true)}
+        return self.state(k,y)
+    }
+    fn swept_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if not self.peek(k){return none}
+        return self.state(k,y)
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{
+        let k=ChunkPos{x:cx,z:cz}.pack()
+        return self.peek(k) and self.state(k,y)!=none
+    }
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{
+        _=(cx,cz,y0,y1)
+        return false
+    }
+    fn look_about(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        if x0>>4==x1>>4 and z0>>4==z1>>4{
+            let k=ChunkPos{x:x0>>4,z:z0>>4}.pack()
+            let held=self.cache.peek_full(k)
+            if held!=NOT_HELD{return held!=HELD_NONE}
+            if not self.full(k){return false}
+            self.cache.miss(k,READ_FULL,true,false)
+            return true
+        }
+        for cz in (z0>>4)..=(z1>>4){
+            for cx in (x0>>4)..=(x1>>4){
+                if not self.cache.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}
+            }
+        }
+        return true
+    }
+}
+impl Rain for Cut {
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+}
+impl Gateways for Cut {
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=(x,y,z)
+        return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return true}
+    fn end_leads_within(self)->bool{return false}
+    fn end_exit_within(self)->(f64,f64,f64,f32,f32)?{return none}
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+}
+fn snapshot(cache: ChunkReads)->String{
+    let s=cache.slots()
+    var out=String("[")
+    for i in 0usize..12{
+        if i>0{out.push_str(", ")}
+        out.push_str("{s[i]}")
+    }
+    out.push_str("]\tslots=[")
+    for i in 0usize..4{
+        if i>0{out.push_str(",")}
+        if let (k,st)=cache.slot(i){out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}:{st}")}
+        else{out.push_str("none")}
+    }
+    out.push_str("] pending=[")
+    for i in 0..cache.pending(){
+        if i>0{out.push_str(",")}
+        let (k,lv)=cache.pending_at(i)
+        out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}@{lv}")
+    }
+    out.push_str("]")
+    return out
+}
+pub fn main() {
+    let f=Facts.new(registry(5,"block"),registry(2,"fluid"),BlockStates.new([1],[1],1))!
+    let move = MovementStates.new(f)
+    let body = BodyFacts.new(f)
+    let types = DamageTypes.vanilla()
+    // The body's center never leaves the already held column.
+    for (i, (x,z,vx,vz,n)) in [
+        (79.89,8.5,0.015,0.0,4),
+        (8.5,79.89,0.0,0.015,4),
+        (79.89,79.89,0.018,0.018,4),
+        (-63.89,-63.89,-0.018,-0.018,4),
+        (79.4,8.5,0.51,0.0,1),
+        (79.4,79.4,0.51,0.51,1),
+        (79.2,8.5,0.02,0.0,4),
+        (79.89,-63.89,0.018,-0.018,4),
+        (-63.89,79.89,-0.018,0.018,4),
+        (79.64,8.5,0.27,0.0,1),
+        (79.64,79.64,0.27,0.27,1)
+    ].enumerate() {
+        let cx=i32.saturate(x.floor()) >> 4
+        let cz=i32.saturate(z.floor()) >> 4
+        let level=Cut{cache:ChunkReads.new(),cx:cx,cz:cz}
+        var e=ItemEntity.moving(1,3242i64,x,80.0,z,item(),vx,0.0,vz)
+        e.body.owned=true
+        e.age=10
+        e.pickup_delay=8
+        for t in 1..=n {
+            var sounds=List<EntitySound>()
+            e.tick_moving(f,move,body,types,Plain {},level,-64,false,mut sounds)
+            e.tick_after(f,body,level,false,mut sounds)
+            let m=snapshot(level.cache)
+            println("{i}\t{t}\t{e.body.x.to_bits()}\t{e.body.y.to_bits()}\t{e.body.z.to_bits()}\t{e.body.vx.to_bits()}\t{e.body.vy.to_bits()}\t{e.body.vz.to_bits()}\t{e.body.fall.to_bits()}\t{e.age}\t{e.pickup_delay}\t{m}")
+        }
+    }
+}

@@ -1,0 +1,140 @@
+/// Native registered flat biome decoration in the real rank-closed Region owner,
+/// whose generation context is the clamped FlatLevelSource context.
+module native_flat_feature_context
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.blocks.{default_offsets,first_states}
+import world.chunk.{BlockStates,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES,OCEAN_FLOOR,WORLD_SURFACE}
+import world.biome_palette.{BiomeContainer}
+import worldgen.flat_gen.{FlatGen,flat_terrain}
+import worldgen.biome_manager.{Zoom,obfuscate_seed}
+import worldgen.density.{Functions}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,decorate}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32){for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn state(blocks: Registry,n: str) -> u32 {
+    let id=usize.wrap(blocks.id_named(String(n))!)
+    return first_states()[id]+default_offsets()[id]
+}
+// The native scheduler's nine-color order: overlapping regions must finish lower
+// ranks first. Equal ranks are independent (three apart), so ordering them is immaterial.
+fn rank(x: i32,z: i32) -> i32 {
+    let ranks=[0,7,8,1,6,5,2,3,4]
+    return ranks[usize.wrap((x%3+3)%3+3*((z%3+3)%3))]
+}
+fn key(x: i32,z: i32) -> i64 {
+    return i64.wrap(u64(u32.wrap(x))|(u64(u32.wrap(z))<<32u64))
+}
+fn flat_center(zip: Data,blocks: Registry,fluids: Registry,biomes: Registry,states: BlockStates,
+               flat: FlatGen,biome_id: i32,low: i32,height: i32,seed: i64,cx: i32,cz: i32) -> RegionChunk {
+    let facts=Facts.new(blocks.copy(),fluids.copy(),states.copy())!
+    let rd=Readers {blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy()}
+    var catalog=Catalog.new()
+    let decoration=Decoration.of_flat(mut catalog,zip,facts,rd,[biome_id],flat.lakes,flat.decorates(false),flat.fill_layers(states))!
+    let g=Gen.new(Env {facts:facts.copy(),ctx:GenContext.new(0,384,-63,low,height),sky_light:true,gen_depth:384},
+        catalog,decoration,Temperatures.read(zip,biomes,[biome_id])!)
+    let adjusted=flat.adjusted(states)
+    var world=Map<i64,RegionChunk>()
+    var seen=Set<i64>()
+    var passes=List<(i32,i32)>()
+    for z in cz-1..cz+2 {for x in cx-1..cx+2 {seen.insert(key(x,z));passes.push((x,z))}}
+    var i: usize=0
+    while i<passes.len() {
+        let (x,z)=passes[i]
+        for nz in z-2..z+3 {for nx in x-2..x+3 {
+            if rank(nx,nz)<rank(x,z) and not seen.contains(key(nx,nz)) {
+                seen.insert(key(nx,nz));passes.push((nx,nz))
+            }
+        }}
+        i+=1
+    }
+    let quart: List<i32>=[biome_id;usize.wrap(height*4)]
+    var hash=Functions.new(false,seed).positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let positional=hash.fork_positional()
+    for pass_rank in 0..9 {for (px,pz) in passes {
+        if rank(px,pz)!=pass_rank {continue}
+        var chunks=List<RegionChunk>()
+        var zooms=List<Shared<List<i32>>>()
+        for z in pz-1..pz+2 {for x in px-1..px+2 {
+            let k=key(x,z)
+            if let c=world.remove(k) {chunks.push(c)} else {
+                var c=RegionChunk.of(facts,flat_terrain(adjusted,states,low,height))
+                for _ in 0..height/16 {c.upscaled_biomes.push(BiomeContainer.new(u32.wrap(biome_id),states.biome_count()))}
+                chunks.push(c)
+            }
+            zooms.push(Shared(quart.copy()))
+        }}
+        let zoom=Zoom {chunk_x:px,chunk_z:pz,min_y:low,height:height,seed:obfuscate_seed(seed),chunks:zooms}
+        var r=Region.around(px,pz,chunks,zoom,seed,-63,positional.at(px*16,0,pz*16))
+        decorate(g,mut r,seed)!
+        let Region {chunks:back,..}=r
+        var rest=back
+        for z in pz-1..pz+2 {for x in px-1..px+2 {world.insert(key(x,z),rest.remove(0))}}
+    }}
+    return world.remove(key(cx,cz))!
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let cases: List<(str,str,str,i32,i32,i32,i64,i32,i32,bool,bool)> = [
+        ("plains","stone","stone",64,128,112,42,0,0,true,false),
+        ("plains","stone","stone",-32,128,112,-873421,-3,5,true,false),
+        ("desert","stone","sand",96,64,50,548373029,2,-2,true,false),
+        ("nether_wastes","netherrack","netherrack",48,96,84,42,1,-4,true,false),
+        ("plains","stone","stone",64,128,112,548373029,17,-9,false,true),
+        ("desert","stone","sand",-64,384,60,548373029,0,0,true,false),
+    ]
+    var out=List<u8>()
+    word(mut out,u32.wrap(cases.len()))
+    for (biome,solid,top,low,height,thickness,seed,cx,cz,features,lakes) in cases {
+        var layers=List<u32>()
+        layers.push(state(blocks,"bedrock"))
+        for _ in 0..thickness {layers.push(state(blocks,solid))}
+        layers.push(state(blocks,top))
+        let id=biomes.id_named("minecraft:{biome}")!
+        let flat=FlatGen {layers:layers,features:features,lakes:lakes}
+        let facts=Facts.new(blocks.copy(),fluids.copy(),states.copy())!
+        var c=flat_center(zip,blocks,fluids,biomes,states,flat,id,low,height,seed,cx,cz)
+        word(mut out,u32.wrap(low));word(mut out,u32.wrap(height));word(mut out,u32.wrap(cx));word(mut out,u32.wrap(cz))
+        for y in low..low+height {
+            for z in 0..16 {for x in 0..16 {word(mut out,c.state_at(facts,x,y,z))}}
+        }
+        for kind in [WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES] {
+            for h in c.final_heights(facts,kind) {word(mut out,u32.wrap(h))}
+        }
+        for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()] {
+            word(mut out,u32.wrap(ticks.len()))
+            for t in ticks {
+                word(mut out,t.kind)
+                for v in [t.x,t.y,t.z,0,t.priority] {word(mut out,u32.wrap(v))}
+            }
+        }
+        word(mut out,u32.wrap(c.filled.marked.len()))
+        for marks in c.filled.marked {
+            let list=marks.copy()
+            word(mut out,u32.wrap(list.len()))
+            for m in list {word(mut out,u32(m))}
+        }
+        word(mut out,u32.wrap(c.block_entities.len()));word(mut out,u32.wrap(c.entities.len()))
+    }
+    write(out)
+    flush()
+}

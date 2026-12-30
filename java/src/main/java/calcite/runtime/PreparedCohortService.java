@@ -1286,6 +1286,12 @@ public final class PreparedCohortService {
                                     }
                                 });
                                 if(publications!=null)owner.withConsumablePublications(publications);
+                                owner.withCohortStockRocket((source,shot)->{
+                                    for(var slotView:gates.snapshot()){
+                                        var viewer=slotView.owner;
+                                        if(viewer!=null&&viewer!=owner&&!slotView.closed&&!slotView.finished)viewer.pairStockRocket(source,shot);
+                                    }
+                                });
                                 owner.withCohortStockSnowball((source,shot)->{
                                     // Only the existing admitted dimension peers
                                     // may pair the actual new ordinary projectile.

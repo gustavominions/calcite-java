@@ -90,6 +90,27 @@ public final class LiveBlockUseIngress {
         stockSnowballSwing.accept(hand);
         return true;
     }
+    private Supplier<java.util.Set<java.util.UUID>> stockRocketOwners;
+    private java.util.function.BiConsumer<LiveFireworks.View,Consumer<byte[]>> stockRocketPair;
+    private Consumer<Hand> stockRocketSwing;
+    void withStockGroundRocket(Supplier<java.util.Set<java.util.UUID>> owners,
+            java.util.function.BiConsumer<LiveFireworks.View,Consumer<byte[]>> pair,Consumer<Hand> swing){
+        check();if(stockRocketOwners!=null)throw new IllegalStateException("stock ground rocket already bound");
+        stockRocketOwners=Objects.requireNonNull(owners);stockRocketPair=Objects.requireNonNull(pair);stockRocketSwing=Objects.requireNonNull(swing);
+    }
+    private boolean exactGroundRocket(Stack held,calcite.game.Vec3 at,Snapshot current)throws IOException{
+        if(stockRocketOwners==null||playerEntity<0)return false;
+        var shot=items.launchStockGroundRocket(playerId,held,at,current,stockRocketOwners.get());
+        if(shot.isEmpty())return false;
+        stockRocketPair.accept(shot.orElseThrow(),output);
+        // Native rocket_on consumes one only after immediate pairing,
+        // then awards ITEM_USED. The entity still carries the whole stack.
+        if(current.profile().mode()!=calcite.game.AuthoritativeMovement.Mode.CREATIVE){
+            if(!inventory.consumeHeld(held))throw new IllegalStateException("stock rocket held owner changed");
+            inventory.ingress().repair(output);
+        }
+        inventory.countUsed(held.item());stockRocketSwing.accept(Hand.MAIN);return true;
+    }
     private Consumer<Hand> stockBucketSwing;
     void withStockBucket(java.util.random.RandomGenerator random,LiveBlockPublications publications,String dimension,
                          LiveBucketUse.FluidReceipt receipt,Consumer<Hand> swing){
@@ -527,12 +548,14 @@ public final class LiveBlockUseIngress {
                     player().mode(),playerEntity,inventory))return true;
             if (click.hit().hand()==Hand.MAIN && click.held()!=null
                     && StockItemData.name(click.held().item()).equals("minecraft:firework_rocket")) {
-                if(items==null||!Objects.equals(click.held(),inventory.held()))return false;
+                var current=motion.get();
+                if(items==null||!Objects.equals(click.held(),inventory.held())||current.profile().body().gliding())return false;
                 var hit=click.hit();var point=hit.location();var p=hit.pos();var neighbor=hit.face().neighbor(p);
                 var at=new calcite.game.Vec3(point.x()+(neighbor.x()-p.x())*.15,
                         point.y()+(neighbor.y()-p.y())*.15,point.z()+(neighbor.z()-p.z())*.15);
                 if(at.y()<minY||at.y()>=maxY||!border.test(neighbor)||protectedAt.test(neighbor)||!visible(neighbor))return false;
                 try {
+                    if(exactGroundRocket(click.held(),at,current)){effects.quiet();return true;}
                     if(!items.launchOwnedFirework(playerId,click.held(),at,java.util.concurrent.ThreadLocalRandom.current()))return false;
                 } catch(IOException failure){throw new UncheckedIOException(failure);}
                 if(player().mode()!=calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))

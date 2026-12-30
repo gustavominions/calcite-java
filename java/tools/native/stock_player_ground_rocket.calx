@@ -1,0 +1,127 @@
+module stock_player_ground_rocket
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import registry.streams.{Streams}
+import server.log.{Entry}
+import world.item.{ItemStack}
+import world.thrown.{ThrownItem}
+import world.item_tracker.{Tracker}
+import world.body.{BodyFacts,EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit,Gateways,Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import protocol.play.{ClientboundSound,ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import random.xoroshiro.{mix_stafford13}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+fn packet<T:Wire+Packet>(w:mut Writer,p:T){
+    var body=Writer.new();write_packet(p,State.Play,mut body)
+    let bytes=body.into_bytes();w.i32(i32.wrap(bytes.len()));w.raw(bytes)
+}
+
+fn item(count:i32,flight:i32)->Tag{
+    var m=JavaHashMap<String,Tag>();m.insert(String("id"),Tag.Str(String("minecraft:firework_rocket")))
+    m.insert(String("count"),Tag.Int(count))
+    if flight!=1{
+        var fw=JavaHashMap<String,Tag>();fw.insert(String("flight_duration"),Tag.Byte(i8.wrap(flight)))
+        var patch=JavaHashMap<String,Tag>();patch.insert(String("minecraft:fireworks"),Tag.Compound(fw))
+        m.insert(String("components"),Tag.Compound(patch))
+    }
+    return Tag.Compound(m)
+}
+struct Shaft {pub stone:u32}
+impl CollisionBlocks for Shaft{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        if x< -32 or x>=48 or z< -32 or z>=48{return none}
+        return some(if y==80{self.stone}else{0u32})
+    }
+}
+impl Rain for Shaft{
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+}
+impl Gateways for Shaft{
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=x+y+z;return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=x+y+z;return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return true}
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()));let streams=Streams.new()
+    let entity_type=items.builtin_id("entity_type",String("minecraft:firework_rocket"))!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let movement=MovementStates.new(f);let facts=BodyFacts.new(f)
+    let shaft=Shaft{stone:f.default_state(f.block_named(String("minecraft:stone"))!)}
+    var all=Writer.new();var case=0
+    for face in 0..6{
+        for flight in 1..=3{
+            for creative in [false,true]{
+                let count=[1,7,64][usize.wrap(case%3)];let held=item(count,flight)
+                let x=8.0+(if face==4{0.0}else if face==5{1.0}else{0.375})
+                let y=80.0+(if face==0{0.0}else if face==1{1.0}else{0.5})
+                let z=8.0+(if face==2{0.0}else if face==3{1.0}else{0.625})
+                let id=case+2
+                let rocket=ThrownItem.rocket_made(id,mix_stafford13(155i64^i64(id)),
+                    x+(if face==4{-1.0}else if face==5{1.0}else{0.0})*0.15,
+                    y+(if face==0{-1.0}else if face==1{1.0}else{0.0})*0.15,
+                    z+(if face==2{-1.0}else if face==3{1.0}else{0.0})*0.15,
+                    some((63i64,889i64)),held,flight,0)
+                var values=Writer.new()
+                if let base=rocket.data.pack_non_default(){for k in 0..base.len()-1{values.u8(base[k])}}
+                values.u8(8);values.varint(7)
+                ItemStack.from_saved(rocket.item.copy()).sent(streams,regs).write(mut values);values.u8(255)
+                let data=values.into_bytes();let tracker=Tracker.of_thrown(rocket.body,some(data.copy()))
+                var row=Writer.new()
+                packet(mut row,ClientboundBundleDelimiter{})
+                packet(mut row,ClientboundAddEntity{entity_id:id,body:tracker.add_entity_with(rocket.body,entity_type,1)})
+                packet(mut row,ClientboundSetEntityData{entity_id:id,items:data})
+                packet(mut row,ClientboundBundleDelimiter{})
+                let saved=rocket.saved();var bytes=List<u8>();saved.write_any(mut bytes)!
+                row.i32(i32.wrap(bytes.len()));row.raw(bytes)
+                row.i64(rocket.body.random.raw_seed());row.i32(if creative{count}else{count-1})
+                let raw=row.into_bytes();all.raw(raw)
+                println("row	{case}	{raw.len()}	{hex(sha256(raw))}")
+                if case==0{println("first	{hex(raw)}")}
+                case+=1
+            }
+        }
+    }
+    let raw=all.into_bytes();println("birth	{case}	{raw.len()}	{hex(sha256(raw))}")
+    // Actual native dry isolated stock flight, same physical holder (flat
+    // stone layer, no colliders/listeners except original player far away).
+    let id=1
+    var rocket=ThrownItem.rocket_made(id,mix_stafford13(155i64^i64(id)),8.375,81.0+0.15,8.625,
+        some((63i64,889i64)),item(7,1),1,0)
+    var sounds=List<EntitySound>()
+    var sound_seed=0i64;let sound=items.builtin_id("sound_event",String("minecraft:entity.firework_rocket.launch"))!
+    for turn in 1..=rocket.lifetime+1{
+        _=rocket.rocket_start(f,movement,facts,shaft,-64,false,none,(-3.0e7,-3.0e7,3.0e7,3.0e7),none,mut sounds)
+        assert(rocket.way.missed,"isolated flight hit")
+        rocket.rocket_move(f,movement,facts,shaft,mut sounds)
+        let burst=rocket.rocket_end(mut sounds)
+        let b=rocket.body.copy()
+        let saved=rocket.saved();var bytes=List<u8>();saved.write_any(mut bytes)!
+        println("tick	{turn}	{burst}	{b.random.raw_seed()}	{bytes.len()}	{hex(sha256(bytes))}")
+        if turn==1{
+            assert(sounds.len()==1,"first rocket sound")
+            let heard=sounds[0].copy();sound_seed+=-7046029254386353131;var w=Writer.new()
+            packet(mut w,ClientboundSound{sound:SoundHolder{id:sound+1},source:heard.source,
+                x:i32.saturate(heard.x*8.0),y:i32.saturate(heard.y*8.0),z:i32.saturate(heard.z*8.0),
+                volume:heard.volume,pitch:heard.pitch,seed:mix_stafford13(sound_seed)})
+            let body=w.into_bytes();println("sound	{hex(body)}")
+        }
+    }
+    assert(sounds.len()==1,"unexpected later ordinary rocket sound")
+}
