@@ -22,6 +22,7 @@ final class PlayItemUseIngress {
     PlayItemUseIngress(PlayerItemUse.World<?> world, PlayMotionBinding motion, PlayDigIngress digging) {
         this.world = Objects.requireNonNull(world);
         this.use = new PlayerItemUse<>(world);
+        if(world instanceof LiveStockItemUseWorld live)live.bindTimedDriver(use);
         this.motion = Objects.requireNonNull(motion);
         this.digging = digging;
     }

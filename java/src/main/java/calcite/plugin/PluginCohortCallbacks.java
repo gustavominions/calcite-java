@@ -202,6 +202,21 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return next.blockPlacement(new PreparedCohortService.BlockPlacement(event.player(), event.pos(),
                 event.against(), value, result.cancelled()));
     }
+    @Override public boolean listensForStockBlockPlaced(){return plugins.listens("block_placed")||next.listensForStockBlockPlaced();}
+    @Override public void stockBlockPlaced(PreparedCohortService.StockBlockPlaced event)throws IOException{
+        var player=event.player();var connection=player.connection();
+        if(noticeWorld!=null&&connection!=null&&connection.peer()!=null&&connection.state()!=null&&connection.state().live()
+                &&connection.protocolState()==CalciteV1AdmissionView.PLAY&&player.selectorJoined()>0&&plugins.listens("block_placed")){
+            // Trusted SPI identifies the admitted world by its resource key,
+            // not an invented guest handle; the tick is the actual host owner turn.
+            plugins.dispatch(new PluginEvent("block_placed",PluginEvent.Scope.REGION,false,Map.of(
+                    "player",uuid(player.id()),"world",player.dimension().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "pos",position(event.pos()),"against",position(event.against()),"state",integer(event.state()),
+                    "hand",integer(event.hand().ordinal()),"item",event.item().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "tick",ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(plugins.tick()).array()),Set.of()));
+        }
+        next.stockBlockPlaced(event);
+    }
     @Override public boolean listensForStockMenuDrop(){return next.listensForStockMenuDrop();}
     @Override public PreparedCohortService.StockMenuDropDecision stockMenuDrop(PreparedCohortService.StockMenuDrop event)throws IOException{return next.stockMenuDrop(event);}
     @Override public boolean listensForStockCrafted(){return plugins.listens("player_crafted")||next.listensForStockCrafted();}

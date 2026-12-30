@@ -1,0 +1,8 @@
+veto	-
+replacement	25,64,0	25,63,0	6	0	minecraft:granite
+fallback	25,64,1	25,63,1	2	0	minecraft:granite
+normal	24,64,2	24,63,2	2	0	minecraft:granite
+wire-live	23,64,0	23,63,0	6429	0	minecraft:redstone
+removed	-
+different-type	-
+unavailable	-

@@ -64,6 +64,36 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         if(stack!=null&&timedActive.getAsBoolean()&&ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.USE_EFFECTS)
                 instanceof calcite.wire.StockItemTuning.UseEffects use&&use.vibrations())timedEvent.accept(false);
     }
+    private PlayerItemUse<?> activeUse;
+    void bindTimedDriver(PlayerItemUse<?> use){
+        if(activeUse!=null)throw new IllegalStateException("held use driver already bound");
+        activeUse=java.util.Objects.requireNonNull(use);
+    }
+    Hand activeUseHand(){return activeUse==null?null:activeUse.hand();}
+    record ShieldHeld(Hand hand,Stack stack,int elapsed){}
+    ShieldHeld raisedShield(){
+        if(activeUse==null||activeUse.timedKind()!=PlayerItemUse.TimedKind.SHIELD||activeUse.hand()==null||
+                timedActive==null||!timedActive.getAsBoolean())return null;
+        var hand=activeUse.hand();var stack=held(hand);
+        if(!StockTimedUse.shield(stack))return null;
+        return new ShieldHeld(hand,stack,activeUse.duration()-activeUse.remaining());
+    }
+    void shieldUsedUp(ShieldHeld before){
+        if(activeUse.hand()!=before.hand()||held(before.hand())!=null)throw new IllegalStateException("shield break lost its held hand");
+        activeUse.usedUpShield();
+    }
+    void shieldDisabled(ShieldHeld before,int ticks){
+        var now=raisedShield();
+        if(now==null||now.hand()!=before.hand())throw new IllegalStateException("shield disable lost its held hand");
+        cooldowns().add("minecraft:shield",ticks);cooldownStarted("minecraft:shield",ticks);
+        activeUse.stop();
+    }
+    void shieldSound(String name,float volume,float pitch){
+        sound(new ConsumeEffects.Sound(name,null,false),volume,pitch,false,-1);
+    }
+    void shieldHurtSound(){
+        sound(new ConsumeEffects.Sound("minecraft:entity.player.hurt",null,false),1F,1F,false,entity);
+    }
     private final Consumer<byte[]> output;
     private final java.util.function.Predicate<Stack> allowConsumption;
     private final Runnable inventoryRepair;

@@ -261,6 +261,13 @@ public final class StockPlayVitals {
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return deathProtection(hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true)));
     }
+    /** A fully warded ordinary hit still runs the native zero hit cooldown
+     * and HurtTime, but deals no armor wear, health loss or knockback. */
+    PlayerHurt.Result stockShieldCooldown(){
+        check();
+        if(invulnerable())return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        return hurt.apply(0F,false,Float.MAX_VALUE,0F,value->0F);
+    }
     PlayerHurt.Offer mobMeleeOffer(float amount){
         return mobDamageOffer(amount,LiveCombatEnchantments.Source.MOB_MELEE);
     }

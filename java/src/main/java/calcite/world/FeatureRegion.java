@@ -157,10 +157,10 @@ final class FeatureRegion {
             restoreSaved(document,readOnly,false);
         }
 
-        /** The old village cut is filled only by separately verified,
+        /** The structured old active cut receives separately verified,
          * complete physical FULL imposters; native FULL owns the block
          * biome palette, not the transient generation noise palette. */
-        void restoreVillageFullImposter(ChunkNbtDocument document){
+        void restoreStructuredFullImposter(ChunkNbtDocument document){
             restoreSaved(document,true,true);
         }
         private void restoreSaved(ChunkNbtDocument document,boolean readOnly,boolean fullBlockBiomes){

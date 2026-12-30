@@ -285,6 +285,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PlayerAdvancementLedger advancementLedger;
     private long advancementTime=System.currentTimeMillis();
     private LiveStockItemUseWorld itemUseWorld;
+    private StockShieldDefense stockShieldDefense;
     private LiveItemTracker itemTracker;
     private FixedFrameTracker fixedFrameTracker;
     private LiveOrbTracker orbTracker;
@@ -1074,6 +1075,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                                     var event=PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(joined.entityId(),(byte)35));
                                     itemOutput.accept(event);publishTracked(event);
                                 }));
+                    stockShieldDefense=new StockShieldDefense(stockInventory,vitals,itemUseWorld,joined.entityId(),
+                            ()->ticketWorld.commandLootRandom(currentDimension(joined.dimension())).orElseThrow(
+                                    ()->new IllegalStateException("stock shield level random unavailable")),itemOutput,this::publishTracked);
                     session.withItemUse(itemUseWorld);
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
                             currentDimension(joined.dimension())).orElse(null),joined.entityId()).withWake(this::wakeFromSleep)
@@ -1843,6 +1847,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         peerCommand=Objects.requireNonNull(command);
     }
 
+    private java.util.function.BooleanSupplier listensCommittedPlacement;
+    private LiveBlockUseIngress.PlacementObserver committedPlacement;
+    void withCohortCommittedPlacement(java.util.function.BooleanSupplier listens,LiveBlockUseIngress.PlacementObserver observer){
+        if(peerUsed.get()||committedPlacement!=null)throw new IllegalStateException("placement observer already bound");
+        listensCommittedPlacement=Objects.requireNonNull(listens);committedPlacement=Objects.requireNonNull(observer);
+    }
     @FunctionalInterface interface BlockPlacementHandler {
         PreparedCohortService.PlacementDecision decide(calcite.game.BlockPos pos,calcite.game.BlockPos against,int state)throws IOException;
     }
@@ -2323,6 +2333,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             else applyAdvancementRewards(advancementLedger.placed(state,advancementTime));
         });
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
+        if(committedPlacement!=null&&finalized.get()!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))
+                &&!world.dataPacks().hasWorldChanges()&&realm.type().equals(dimension)
+                &&realm.ceiling()==dimension.equals("minecraft:the_nether")
+                &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+            use.withCommittedPlacement(listensCommittedPlacement,committedPlacement);
         if(vitals!=null)use.withCakeVitals(()->vitals);
         ticketWorld.blockLoot().ifPresent(loot->use.withCakeLoot(loot,()->ticketWorld.stockGameRules().flag("block_drops")));
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));
@@ -3013,7 +3028,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         peerHurtAnimation=null;
         boolean wasAlive=vitals.health()>0;
         try {
-            var result=victim.hurt(damage);
+            var result=victim.hurt(source,damage);
             if(!result.accepted())return Optional.empty();
             victim.damaged(source,new calcite.game.PlayerAttack.Swing(damage,1,false,false,false),result,true);
             if(wasAlive&&vitals.health()<=0&&attacker.advancementLedger!=null)
@@ -3053,6 +3068,25 @@ public final class PreparedWorldPlay implements AutoCloseable {
             return new LivePlayerCombat.Attributes(speed,damage,LiveCombatEnchantments.meleeBonus(held,"minecraft:player"),smash,
                     StockEquipmentSlots.attackRange(equipment,stockInventory.held(),m.profile().mode()==AuthoritativeMovement.Mode.CREATIVE),conditions,
                     m.profile().body().pose().eyeHeight(m.profile().body().scale()));
+        }
+        public calcite.game.PlayerHurt.Result hurt(LivePlayerCombat.Fighter source,float damage)throws ProtocolException {
+            if(source instanceof PreparedWorldPlay.Fighter direct&&stockShieldDefense!=null&&canHandleDeath()){
+                var owner=direct.ownerWorld();
+                var main=owner.stockInventory.held();
+                // The native mace-smash source has separate damage type and
+                // armor-effectiveness settlement; keep it out of this cut.
+                if(main!=null&&calcite.world.StockItemData.name(main.item()).equals("minecraft:mace"))return hurt(damage);
+                var held=owner.itemUseWorld!=null&&owner.itemUseWorld.activeUseHand()==Hand.OFF?null:main;
+                int kind=ticketRegistries.networkId("minecraft:damage_type","minecraft:player_attack").orElseThrow();
+                var ward=stockShieldDefense.block(motion(),source.motion().position(),damage,StockShieldDefense.axeDisable(held),source.entity(),kind);
+                if(ward.blocked()){
+                    // Native a completely blocked attack returns false even
+                    // where its zero-damage cooldown settled. The shield
+                    // owner already published its sound or broken damage event.
+                    return new calcite.game.PlayerHurt.Result(calcite.game.CombatRules.Hit.IGNORE,0,0,false);
+                }
+            }
+            return hurt(damage);
         }
         public calcite.game.PlayerHurt.Result hurt(float damage)throws ProtocolException {
             var result=vitals.hit(damage,stockInventory,canHandleDeath());

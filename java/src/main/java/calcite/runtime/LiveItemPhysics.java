@@ -2844,6 +2844,50 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // position clipped by less than its f32 threshold.
         return !moved.onGround()&&(tangent||!moved.position().equals(requestedEnd)||!moved.velocity().equals(wanted))?moved:null;
     }
+    @Override public LiveItemEntities.NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,
+            Vec3 wanted,boolean entryGround,boolean lifted){
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null)return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,
+                feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        // Entire existing held dry motion shell, not just the path's
+        // waypoint. Every solid is a neutral, static, full collision cube.
+        // No partial shapes, hazards, fluids, alternate jump factor,
+        // initial overlap or unsupported loaded-body authority.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(state<0||state>=shapes.stateCount())return null;
+                if(climbExitAir(state))continue;
+                if(!inertEscapeCube(state)||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                        ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                        ||!shapes.byState(state).boxes().equals(java.util.List.of(NEUTRAL_FULL)))return null;
+                var cube=new Aabb(x,y,z,x+1.0,y+1.0,z+1.0);
+                if(body.deflate(ShapeCollision.EPSILON).intersects(cube))return null;
+            }
+        }
+        // A native jump reads the feet and retained supporting block
+        // before ordinary friction/air travel in this same held column.
+        if(lifted&&captureResidentReads){
+            baseResidentReads.load(readBlock(feet,0));
+            baseResidentReads.load(readBlock(feet,.500001F));
+        }
+        calcite.game.BodyKinematics.Move moved;
+        var plan=captureResidentReads?residentReadPlan():null;
+        try(var reads=new HeldCollisionReads(level,plan)){
+            moved=calcite.game.BodyKinematics.resolve(area->blocks(area,true,reads),List.of(),body,feet,wanted,
+                    .6F,entryGround,true,false,false,false,false,null);
+        }
+        var d=moved.displacement();
+        var at=moved.updatePosition()?new Vec3(feet.x()+d.x(),feet.y()+d.y(),feet.z()+d.z()):feet;
+        double vx=moved.hitX()?-wanted.x()*0.0:wanted.x(),
+                vz=moved.hitZ()?-wanted.z()*0.0:wanted.z(),vy=wanted.y();
+        if(moved.verticalCollision()&&(wanted.y()!=0||moved.hitX()||moved.hitZ()))
+            vy=(0.0-wanted.y())*1.0*0.0;
+        var move=tracedMove(new LiveItemEntities.Move(at,new Vec3(vx,vy,vz),moved.onGround(),moved.support(),true,
+                moved.hitX()||moved.hitZ()),plan);
+        return new LiveItemEntities.NativeGroundCarry(move,d);
+    }
     private static final Aabb NEUTRAL_FULL=new Aabb(0,0,0,1,1,1),
             NEUTRAL_BOTTOM_SLAB=new Aabb(0,0,0,1,.5,1),NEUTRAL_TOP_SLAB=new Aabb(0,.5,0,1,1,1);
     private static boolean halfGrid(double v){return v==0||v==.5||v==1;}

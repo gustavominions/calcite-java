@@ -410,3 +410,48 @@ ordinary marker-free lost cut uses the previous ordinary fallback.
 No positive saved/fresh structure placement, live imposter commits,
 custom providers, new tickets or background region scans are
 claimed.
+
+### Exact native ordinary FULL in zero-structure active terrain
+
+The original empty stock start proof is unchanged. An active old
+preterrain or TERRAIN source may now read current complete lit ordinary
+FULL imposters without the transient `noise_biomes` palette. The same
+native finalized FULL reader as the positive village gap verifies the
+actual block/biome palettes, final heightmaps, light and empty sidecars.
+In the zero owner the physical structures compound must independently
+be empty. Existing two-palette legacy imposters and the already
+decorated terminal light owner retain their earlier paths. Provider
+biome metadata and old/corrupt ordinary FULL are not substituted for
+the actual source.
+
+The 17×17 starts proof does not expand. The rank-ordered terrain cut may
+also contain 15 required read-only FULL slots outside that proof; the
+physical raw version of a finalized ordinary source there must be current
+before the datafixer can normalize it. This exact check applies to the
+same active cut during demanded reading, held level-34 acquisition,
+withdrawal and definitive publication. The old two-palette legacy route
+retains its previous version gates. No new ticket, generation, placement
+or start/ref authority is acquired outside the native cut.
+
+`InterruptedBelowZeroRetrogenTest zero_native_full <native-rows>`
+uses the existing actual Calx 0a957126
+`native_retained_full_imposters.calx` source (raw SHA-256
+`10195e6b2352f57cc0a1ee0c6cf194ceab32fb7692eb7f598685fd86d86bdae1`).
+The source is a genuine native lit FULL with mixed final block biomes
+and empty structures, assigned to each non-center physical slot.
+Rank-6 (4,10) has the already native-proved 225 terrain slots, including
+15 exterior to 17×17. The active stock fixed-the_void generator
+independently proves its empty preserved structures and density.
+The structure-disabled control uses identical blocks/biomes and derives
+its ordinary transient quart fixture only for the comparison.
+
+Two demanded native-source FULL/packet pairs are exact to this
+independent owner: preterrain 44,424 / 41,097 bytes, parked TERRAIN
+44,427 / 41,098. Both cold reopens are exact. Real stale exterior
+level-34 park refuses without center publication; actual valid park
+reopens cold without a repeated feature pass, and held promotion
+equals the direct FULL/packet result. Three physical sweeps retain
+909 unchanged raw neighbor records. Obsolete raw outer version,
+provider biome metadata, nonempty exterior references and a missing
+required outer slot refuse without writing the center. No positive
+structure placement, provider or ordinary unknown input admission.

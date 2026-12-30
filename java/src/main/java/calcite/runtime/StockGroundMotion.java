@@ -6,7 +6,7 @@ import calcite.game.Vec3;
 import calcite.world.WorldgenRandom;
 
 /** The native ordinary MoveControl/air-travel math, on the already
- * witnessed neutral flat body. Only the actual collision owner resolves
+ * witnessed neutral full-cube body. Only the actual collision owner resolves
  * the requested displacement. */
 final class StockGroundMotion {
     record Voice(WorldgenRandom.Legacy.State random,int quiet){
@@ -22,19 +22,31 @@ final class StockGroundMotion {
         }else quiet++;
         return new Ambient(new Voice(random.snapshot(),quiet),sound);
     }
-    record Move(float yaw,Vec3 wanted){}
-    static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed){
-        // Living.ai_start_as, then ordinary MoveControl.MOVE_TO/WAIT.
-        // MOVE_JUMPING is explicitly outside this flat owner.
+    record Jump(boolean moving,int delay){static final Jump REST=new Jump(false,0);}
+    record Move(float yaw,Vec3 wanted,Jump jump,boolean lifted){}
+    static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous){
+        // Navigation updates the destination and speed, but cannot
+        // replace a retained MOVE_JUMPING before ground contact.
         float forward=0F;
-        if(nav!=null){
+        boolean jumping=false,moving=previous.moving();
+        int delay=Math.max(0,previous.delay()-1);
+        if(moving){
+            forward=speed;
+            if(ground)moving=false;
+        }else if(nav!=null){
             double x=nav.x()-feet.x(),y=nav.y()-feet.y(),z=nav.z()-feet.z();
-            if(y!=0)return null; // no step/jump/fall-to-another-layer witness
             if(x*x+y*y+z*z>=(double)2.5000003e-7F){
                 float want=(float)(TableAtan2.angle(z,x)*57.2957763671875)-90F;
                 yaw=turn(yaw,want);forward=speed;
+                jumping=y>(double).6F&&x*x+z*z<1.0;
+                // The held full-cube sweep rejects initial deep overlap,
+                // so no jump from standing inside a block is inferred.
+                moving=jumping;
             }
         }
+        boolean lifted=jumping&&ground&&delay==0;
+        if(lifted)delay=10;
+        if(!jumping)delay=0;
         float friction=1F-(1F-.6F)*1F;
         float walk=ground?(double)friction>.6?speed*(.21600002F/(friction*friction*friction)):speed:.02F;
         // Native relative input does not normalize this single stock
@@ -48,14 +60,16 @@ final class StockGroundMotion {
             ax=0.0-push*(double)AuthoritativeMovement.tableSin(rot);
             az=push*(double)AuthoritativeMovement.tableCos(rot)+0.0;
         }
-        return new Move(yaw,new Vec3(snap(velocity.x())+ax,snap(velocity.y())+0.0,snap(velocity.z())+az));
+        double vy=snap(velocity.y());
+        if(lifted)vy=Math.max(vy,(double).42F);
+        return new Move(yaw,new Vec3(snap(velocity.x())+ax,vy+0.0,snap(velocity.z())+az),new Jump(moving,delay),lifted);
     }
-    static Vec3 velocity(Vec3 asked,boolean entryGround,boolean landed,boolean noGravity){
+    static Vec3 velocity(Vec3 carried,boolean entryGround,boolean noGravity){
         // Body.restitute on the complete neutral plane, Body.slow_by_block
         // has unit factor; Living applies gravity then f32 drag.
         float friction=entryGround?1F-(1F-.6F)*1F:1F;
         float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
-        return new Vec3(asked.x()*(double)across,((landed?0:asked.y())-(noGravity?0:.08))*(double)up,asked.z()*(double)across);
+        return new Vec3(carried.x()*(double)across,(carried.y()-(noGravity?0:.08))*(double)up,carried.z()*(double)across);
     }
     private static double snap(double v){return Math.abs(v)<.003?0:v;}
     private static float turn(float yaw,float want){

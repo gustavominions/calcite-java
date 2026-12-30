@@ -52,6 +52,8 @@ public final class PluginHost implements AutoCloseable {
     private static final String LOCAL_MAIL_EVENT="calcite:local_plugin_message";
 
     private final Path dataRoot;
+    private final PluginDataStore.DirectoryOwner dataOwner;
+    private static final int DATA_WRITERS=8; // native Saving.WRITERS
     private final Set<String> trusted;
     private final Consumer<String> log;
     private final long callbackBudget;
@@ -126,6 +128,7 @@ public final class PluginHost implements AutoCloseable {
         this.faultLimit = faultLimit;
         Files.createDirectories(this.dataRoot);
         if (Files.isSymbolicLink(this.dataRoot)) throw new IOException("Plugin data root is a symbolic link");
+        dataOwner=PluginDataStore.DirectoryOwner.capture(this.dataRoot);
     }
 
     public record PluginInfo(String id, String version, Set<String> capabilities, boolean enabled) {}
@@ -244,9 +247,9 @@ public final class PluginHost implements AutoCloseable {
         if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
         if (!d.requires.stream().allMatch(this::isEnabled))
             throw new IOException("Missing or disabled hard dependency for " + d.id);
+        if(dataOwner!=null)dataOwner.requireCurrent();
         Path dir = dataRoot.resolve(d.id);
-        PluginDataStore data = Files.exists(dir, LinkOption.NOFOLLOW_LINKS)
-                ? new PluginDataStore(dir, true) : new PluginDataStore(dir);
+        PluginDataStore data=new PluginDataStore(dir,Files.exists(dir,LinkOption.NOFOLLOW_LINKS),dataOwner);
         var loader = new URLClassLoader(new URL[]{d.jar.toUri().toURL()}, new ApiParent());
         var plugin = new Loaded(d, loader, data, originalOrder==null?nextPlugin++:originalOrder);
         boolean accepted = false;
@@ -655,12 +658,68 @@ public final class PluginHost implements AutoCloseable {
 
     public synchronized void flush() throws IOException {
         requireOpen();
-        IOException first = null;
-        for (Loaded p : plugins.values()) {
-            try { p.data.flush(); }
-            catch (IOException e) { first = add(first, e); }
+        var dirty=new ArrayList<PluginDataStore>();
+        boolean privateOwners=dataOwner!=null;
+        for(Loaded p:plugins.values())if(p.data.dirty()){
+            dirty.add(p.data);
+            if(!trusted.contains(p.descriptor.id))privateOwners=false;
         }
-        if (first != null) throw first;
+        if(privateOwners&&dirty.size()>1){
+            var distinct=new java.util.HashSet<Object>();
+            var distinctFiles=new java.util.HashSet<Object>();
+            for(var store:dirty){
+                var key=store.parallelKey();
+                if(key==null||!distinct.add(key)){privateOwners=false;break;}
+                try{
+                    var physical=store.parallelFileKey();
+                    if(physical==null||!distinctFiles.add(physical)){privateOwners=false;break;}
+                }catch(IOException changed){privateOwners=false;break;}
+            }
+        }
+        // Fewer than two fixed physical files, or any unverified identity:
+        // keep the existing ordered, serial writer. No guest or provider
+        // callback runs on these lanes. The host monitor holds the snapshots
+        // and loaded incarnations until every accepted write is definitive.
+        if(dirty.size()<2||!privateOwners){
+            IOException first=null;
+            for(var store:dirty)try{store.flush();}catch(IOException failure){first=add(first,failure);}
+            if(first!=null)throw first;
+            return;
+        }
+        int lanes=Math.min(DATA_WRITERS,dirty.size());
+        var failures=new Throwable[dirty.size()];
+        var started=new ArrayList<Thread>(lanes);
+        boolean interrupted=false;
+        try{
+            for(int lane=0;lane<lanes;lane++){
+                final int at=lane;
+                Runnable action=()->{
+                    for(int i=at;i<dirty.size();i+=lanes)
+                        try{dirty.get(i).flush();}
+                        catch(IOException|RuntimeException|Error failure){failures[i]=failure;}
+                };
+                try{started.add(Thread.ofPlatform().name("plugin-data-writer-"+lane).start(action));}
+                catch(OutOfMemoryError|SecurityException unavailable){
+                    // Already started lanes still owe terminal receipts; if
+                    // this one cannot start, write its share on the owner.
+                    action.run();
+                }
+            }
+        }finally{
+            for(var worker:started)for(;;){
+                try{worker.join();break;}catch(InterruptedException waiting){interrupted=true;}
+            }
+            if(interrupted)Thread.currentThread().interrupt();
+        }
+        // Preserve insertion-order failures, not completion order. The
+        // synchronous public receipt never precedes any physical lane.
+        Throwable first=null;
+        for(var failure:failures)if(failure!=null){
+            if(first==null)first=failure;else first.addSuppressed(failure);
+        }
+        if(first instanceof IOException io)throw io;
+        if(first instanceof RuntimeException runtime)throw runtime;
+        if(first instanceof Error error)throw error;
     }
 
     public record LocalReload(boolean changed,Optional<PluginInfo> replacement,Optional<String> failure){}

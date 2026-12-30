@@ -137,6 +137,7 @@ public final class LiveItemEntities {
         public DryFloor(Move move,float friction){this(move,friction,1F,false);}
         public DryFloor(Move move,float friction,float speed){this(move,friction,speed,false);}
     }
+    record NativeGroundCarry(Move move,Vec3 displacement){}
     /** Actual dry living restitution, later stepOn damping, and accepted native posts. */
     enum PowderSnowContact { AIR, SIDE, FEET }
     public record NativeLivingRebound(Move move,Vec3 velocity,double fall,float distance,boolean stepped) {}
@@ -288,6 +289,9 @@ public final class LiveItemEntities {
                     simpleDryFloor(feet,width,height,wanted,entryGround);
             return move==null?null:new DryFloor(move,.6F);
         }
+
+        /** Actual native neutral full-cube path body sweep with resolved travel for emissions. */
+        default NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean lifted){return null;}
 
         /** Static ordinary stock slab geometry, with the actual living step and restitution. */
         default DryFloor simpleDryNeutralShapeCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){return null;}

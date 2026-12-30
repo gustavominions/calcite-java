@@ -1,0 +1,92 @@
+// Native place_block_item post-observation branch: actual stock block Facts,
+// with wire placement's real connectivity and direct signal evaluation.
+module stock_block_placed_fixture
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.access.{BlockAccess}
+import worldgen.interval.{Thrown}
+import registry.songs.{JukeboxSong}
+import worldgen.signals.{wire_connections,best_neighbour_signal}
+import nbt.tag.{Tag}
+
+fn key(name:String)->Identifier{return Identifier{namespace:"minecraft",path:name.copy()}}
+fn registry(index:usize,name:str)->Registry{
+    var r=Registry.new(key(String(name)),false)
+    for e in builtin_entries(index){r.add(key(e),none)}
+    return r
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+struct Floor{
+    stone:u32
+    power:u32
+    air:u32
+}
+impl BlockAccess for Floor{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        return if y==63{self.stone}else if x==22 and y==64 and z==0{self.power}else{self.air}
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return false}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{return 15}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{return 0}
+}
+// The actual native final-state guard and fields in place_block_item. The
+// native world identity is a handle; this fixture renders its logical realm.
+fn observe(f:Facts,label:String,state:u32,at:(i32,i32,i32),against:(i32,i32,i32),live_state:u32?,item:String,hand:i32){
+    if let live=live_state {
+        if f.is(live,f.block(state)) and not f.is_air(live) {
+            var fields=JavaHashMap<String,Tag>()
+            fields.insert(String("world"),Tag.Long(1))
+            fields.insert(String("pos"),Tag.IntArray([at.0,at.1,at.2]))
+            fields.insert(String("against"),Tag.IntArray([against.0,against.1,against.2]))
+            fields.insert(String("state"),Tag.Int(i32.wrap(live)))
+            fields.insert(String("hand"),Tag.Int(hand))
+            fields.insert(String("item"),Tag.Str(item.copy()))
+            fields.insert(String("tick"),Tag.Long(17))
+            let Tag.IntArray(pos)=fields["pos"] else panic("pos")
+            let Tag.IntArray(base)=fields["against"] else panic("against")
+            let Tag.Int(s)=fields["state"] else panic("state")
+            let Tag.Int(h)=fields["hand"] else panic("hand")
+            let Tag.Str(it)=fields["item"] else panic("item")
+            println("{label}\t{pos[0]},{pos[1]},{pos[2]}\t{base[0]},{base[1]},{base[2]}\t{s}\t{h}\t{it}")
+            return
+        }
+    }
+    println("{label}\t-")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let granite=named(f,"minecraft:granite")
+    let andesite=named(f,"minecraft:andesite")
+    let air=named(f,"minecraft:air")
+    let stone=named(f,"minecraft:stone")
+    let item=String("minecraft:granite")
+    observe(f,String("veto"),granite,(25,64,-1),(25,63,-1),some(air),item,0)
+    observe(f,String("replacement"),andesite,(25,64,0),(25,63,0),some(andesite),item,0)
+    observe(f,String("fallback"),granite,(25,64,1),(25,63,1),some(granite),item,0)
+    observe(f,String("normal"),granite,(24,64,2),(24,63,2),some(granite),item,0)
+    let floor=Floor{stone:stone,power:named(f,"minecraft:redstone_block"),air:air}
+    var cross=named(f,"minecraft:redstone_wire")
+    for side in ["north","south","east","west"]{cross=f.with_name(cross,String(side),String("side"))!}
+    let wire=wire_connections(f,floor,cross,23,64,0)!
+    let signal=best_neighbour_signal(f,floor,23,64,0,false)!
+    assert(signal==15 and f.wire_power(wire)==0)
+    let powered=f.wire_with_power(wire,signal)
+    assert(powered!=wire)
+    observe(f,String("wire-live"),wire,(23,64,0),(23,63,0),some(powered),String("minecraft:redstone"),0)
+    observe(f,String("removed"),granite,(25,64,0),(25,63,0),some(air),item,0)
+    observe(f,String("different-type"),granite,(25,64,0),(25,63,0),some(stone),item,0)
+    observe(f,String("unavailable"),granite,(25,64,0),(25,63,0),none,item,0)
+}

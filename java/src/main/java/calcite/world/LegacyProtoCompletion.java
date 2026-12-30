@@ -133,12 +133,18 @@ final class LegacyProtoCompletion {
                 &&stockVillageGapReferences(((CompoundTag)structures.children().get("References")).children().keySet());
     }
 
+    /** Native finalized FULL shape, not an admission proof. */
+    static boolean finalizedFullWithoutNoise(ChunkNbtDocument doc){
+        return doc!=null&&SavedTerrainColumns.full(doc)
+                &&doc.sections().stream().noneMatch(sec->sec.tag().children().containsKey("noise_biomes"));
+    }
+
     /** Exactly current ordinary native FULL read-only imposters can fill
      * the active terrain cut. The rank-expanded cut is not extra start
      * authority. No legacy or provider-owned biome source is substituted
      * for the actual native block biome palette. */
-    static boolean ordinaryVillageGapFullDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        return doc!=null&&SavedTerrainColumns.full(doc)
+    static boolean ordinaryStructuredFullDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return finalizedFullWithoutNoise(doc)
                 &&List.of("retrogen","blending_data","UpgradeData","calcite:provider_biomes")
                     .stream().noneMatch(doc.tag().children()::containsKey)
                 &&structuredTerminalLightingDependency(doc,dim);
@@ -217,6 +223,15 @@ final class LegacyProtoCompletion {
         return guardedPreTerrainInput(doc,minY,sections)||strictLegacyBorderInput(doc,minY,sections)
                 ||parkedRetrogen(doc,minY,sections)||reachedLegacyTerrain(doc,minY,sections)
                 ||reachedLegacyDecoration(doc,minY,sections)||ordinaryDecoratedDependency(doc,minY,sections);
+    }
+
+    /** Only sources that still own terrain or an actual feature pass. An
+     * already-decorated zero-structure source keeps its independent light
+     * owner and does not acquire this active cut. */
+    static boolean activeZeroStructureTerrainSource(ChunkNbtDocument doc,int minY,int sections){
+        return guardedPreTerrainInput(doc,minY,sections)||strictLegacyBorderInput(doc,minY,sections)
+                ||reachedLegacyTerrain(doc,minY,sections)
+                ||path(doc.tag().children().get("status")).equals("terrain")&&parkedRetrogen(doc,minY,sections);
     }
 
     static boolean earlyRetrogenInput(ChunkNbtDocument doc,int minY,int sections){

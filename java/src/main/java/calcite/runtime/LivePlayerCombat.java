@@ -26,6 +26,7 @@ public final class LivePlayerCombat {
         boolean mayHarm(Fighter target) throws java.io.IOException;
         Attributes attackAttributes();
         PlayerHurt.Result hurt(float damage) throws ProtocolException;
+        default PlayerHurt.Result hurt(Fighter source,float damage)throws ProtocolException{return hurt(damage);}
         /** Apply knockback, publish hurt animation and handle death using the target's owner. */
         void damaged(Fighter source, PlayerAttack.Swing swing, PlayerHurt.Result result) throws ProtocolException;
         default void swung(Fighter target, PlayerAttack.Swing swing) throws java.io.IOException {}
@@ -74,7 +75,7 @@ public final class LivePlayerCombat {
         var swing = attack.swing(a.speed(), a.damage(), a.enchantedDelta(), a.smashBonus(), a.conditions());
         if (swing.isEmpty()) return false;
         var hit = swing.orElseThrow();
-        var result = target.hurt(hit.damage());
+        var result = target.hurt(player,hit.damage());
         if (result.accepted()) {
             target.damaged(player, hit, result);
             player.swung(target, hit);

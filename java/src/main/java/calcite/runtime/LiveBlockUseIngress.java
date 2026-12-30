@@ -140,6 +140,16 @@ public final class LiveBlockUseIngress {
     private boolean cauldronHands;
     private Consumer<byte[]> output;
     private java.util.function.BiConsumer<BlockPos,String> placedState=(at,state)->{};
+    @FunctionalInterface interface PlacementObserver {
+        void placed(BlockPos pos,BlockPos against,int live,Hand hand,String item);
+    }
+    private BooleanSupplier listensForPlacement;
+    private PlacementObserver placementObserver;
+    void withCommittedPlacement(BooleanSupplier listens,PlacementObserver observer){
+        check();
+        if(placementObserver!=null)throw new IllegalStateException("placement observer already bound");
+        listensForPlacement=Objects.requireNonNull(listens);placementObserver=Objects.requireNonNull(observer);
+    }
     void onPlaced(Consumer<String> listener){Objects.requireNonNull(listener);onPlaced((at,state)->listener.accept(state));}
     void onPlaced(java.util.function.BiConsumer<BlockPos,String> listener){placedState=Objects.requireNonNull(listener);}
     private Predicate<calcite.world.ChunkPos> sent;
@@ -560,6 +570,14 @@ public final class LiveBlockUseIngress {
                 throw new IllegalStateException("held stock changed during placement");
             inventory.countUsed(click.held().item());
             placedState.accept(at,VanillaWorldRegistries.v26_4_1().commandText(placed));
+            if(placementObserver!=null&&listensForPlacement.getAsBoolean()){
+                // Native block_placed runs after the accepted edit and the
+                // held stack has been consumed. Neighbour/placement callbacks
+                // may change properties, remove the block or replace its type.
+                var live=world.state(at);var registry=VanillaWorldRegistries.v26_4_1();
+                if(live.isPresent()&&!air(live.getAsInt())&&registry.blockType(live.getAsInt())==registry.blockType(placed))
+                    placementObserver.placed(at,p,live.getAsInt(),hit.hand(),item);
+            }
             return true;
         }
         @Override public boolean hidden(int dimension, BlockPos pos) { return !visible(pos); }

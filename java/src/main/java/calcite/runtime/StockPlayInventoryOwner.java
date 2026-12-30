@@ -1050,6 +1050,15 @@ public final class StockPlayInventoryOwner {
             }
         };
     }
+    boolean wearStockShield(calcite.game.PlayerBlockUse.Hand hand,Stack observed,int amount){
+        if(!StockTimedUse.shield(observed))return false;
+        return wearInHand(hand==calcite.game.PlayerBlockUse.Hand.OFF?1:0,observed,amount,true);
+    }
+    void countShieldDamage(float amount){
+        check();
+        if(amount>0&&amount<3.4028235e37F&&statistics!=null)
+            statistics.awardCustom("damage_blocked_by_shield",Math.round(amount*10F));
+    }
     /** Wear the observed tool after a successful ordinary break. */
     void wearHeld(Stack observed,int amount) {
         wearInHand(0,observed,amount);

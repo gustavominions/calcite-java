@@ -1091,6 +1091,144 @@ public final class InterruptedBelowZeroRetrogenTest {
         return addedStage(doc,stage,target);
     }
 
+    /** One exact rank-6 zero owner: all required terrain slots are the
+     * genuine native ordinary FULL fixture, and the 17x17 start cut is
+     * independently empty. The previous native village witness fixes this
+     * rank dependency geometry; nothing outside it may be generated. */
+    private static void zeroNativeFullHalo(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts,Path nativeRows)throws Exception{
+        byte[] witness=Files.readAllBytes(nativeRows);
+        assert HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(witness))
+                .equals("10195e6b2352f57cc0a1ee0c6cf194ceab32fb7692eb7f598685fd86d86bdae1");
+        var nativeBuffer=ByteBuffer.wrap(witness).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var bytes=new byte[nativeBuffer.getInt()];nativeBuffer.get(bytes);
+        var nativeFull=ChunkNbtDocument.read(bytes);
+        assert LegacyProtoCompletion.ordinaryStructuredFullDependency(nativeFull,BOUNDS)
+                &&LegacyProtoCompletion.emptyStructures(nativeFull.tag().children().get("structures"));
+        var archive=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_VANILLA_BUNDLE")));
+        var assets=new StockWorldGeneration.Structures(
+                StructureAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_STRUCTURE_ASSETS"))),archive),
+                JigsawPools.openStock(archive),StockStructureTemplates.open(archive));
+        var at=new ChunkPos(4,10);
+        long seed=0;while(!LegacyProtoCompletion.initialStockSpawnEmpty(seed,at))seed++;
+        var zeroBiome=new CompoundTag(Map.of("type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:the_void")));
+        var world=FreshWorldTerrain.withStructures(DIM,seed,LEVEL,
+                ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:the_void")),
+                surfaces,carvers,assets.assets(),assets.pools());
+        var proof=world.structureProof(at);
+        assert LegacyProtoCompletion.emptyStructures(proof.structures())&&!proof.adapted();
+        var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1));
+        var all=new LinkedHashSet<>(FeatureDependencyPlan.window(at,8));all.addAll(terrain);all.remove(at);
+        var outside=terrain.stream().filter(p->Math.abs(p.x()-at.x())>8||Math.abs(p.z()-at.z())>8)
+                .sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();
+        assert terrain.size()==225&&outside.size()==15&&all.size()==303;
+        var edge=outside.getFirst();
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var halo=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+        var projectedQuarts=SavedTerrainColumns.quarts(nativeFull,LEVEL);
+        var sections=new ArrayList<Tag>();
+        for(var sec:nativeFull.sections()){
+            int i=sec.y()-(LEVEL.minY()>>4);
+            sections.add(i<0||i>=projectedQuarts.size()?sec.tag():sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,
+                    REG.biomes(),projectedQuarts.get(i)).tag());
+        }
+        var oldControl=with(nativeFull,"sections",new ListTag(10,sections));
+        for(var p:all){
+            halo.put(p,with(with(nativeFull,"xPos",new IntTag(p.x())),"zPos",new IntTag(p.z())));
+            write(folder,with(with(oldControl,"xPos",new IntTag(p.x())),"zPos",new IntTag(p.z())));
+        }
+        var sources=List.of(retrogenAt(at,"noise_biomes","light"),input(at,true));
+        var expected=new ArrayList<FreshStockLighting.Full>();
+        structuredSettings(root,seed,false,zeroBiome);
+        // The old independent disabled owner receives its original
+        // transient quart input, derived from the exact same FULL rows.
+        for(var source:sources){
+            assert LegacyProtoCompletion.activeZeroStructureTerrainSource(source,-64,24);
+            write(folder,source);
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                while(read.cohort().advance()){}
+                expected.add(read.finish().save(read.cohort().take().orElseThrow()).orElseThrow());
+            }
+        }
+        for(var row:halo.values())write(folder,row);
+        structuredSettings(root,seed,true,zeroBiome);
+        for(int i=0;i<sources.size();i++){
+            var source=sources.get(i);var wanted=expected.get(i);write(folder,source);
+            if(i==0){
+                var good=halo.get(edge);
+                var savedReference=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),
+                        "References",new CompoundTag(Map.of("minecraft:shipwreck",new LongArrayTag(new long[]{edge.pack()})))));
+                for(var denied:List.of(with(good,"DataVersion",new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1-1)),
+                        with(good,"calcite:provider_biomes",new ListTag(0,List.of())),
+                        with(good,"structures",savedReference))){
+                    write(folder,denied);
+                    try(var owner=SavedWorldStart.open(root)){
+                        var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                        var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("invalid outer zero current FULL admitted");}
+                        catch(UnsupportedOperationException|IOException refused){assert refused.getMessage().contains("physical FULL dependency")
+                                ||refused.getMessage().contains("current physical slot"):refused;}
+                    }
+                    assert Arrays.equals(source.bytes(),read(folder,at))&&Arrays.equals(denied.bytes(),read(folder,edge));
+                    write(folder,good);
+                }
+                try(var file=AnvilRegionFile.open(folder,edge.regionX(),edge.regionZ(),true)){file.clear(edge,71);}
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                    var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                    try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("missing outer zero FULL admitted");}
+                    catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency"):refused;}
+                }
+                write(folder,good);assert Arrays.equals(source.bytes(),read(folder,at));
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                assert disk.neighborsForZeroStructureBorder(at).size()==304;
+                var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                int features=0;
+                for(;;){
+                    var next=read.cohort().nextDecoration();if(next!=null){assert next.equals(at);features++;}
+                    if(!read.cohort().advance())break;
+                }
+                assert features==1&&read.cohort().lateDecorations().isEmpty();
+                var found=read.finish().save(read.cohort().take().orElseThrow()).orElseThrow();
+                assert Arrays.equals(wanted.document().bytes(),found.document().bytes())
+                        &&Arrays.equals(wanted.packet().encode(),found.packet().encode());
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                var cold=disk.load(at).orElseThrow();
+                assert Arrays.equals(wanted.document().bytes(),cold.document().bytes())
+                        &&Arrays.equals(wanted.packet().encode(),cold.packet().encode());
+            }
+            for(var row:halo.entrySet())assert Arrays.equals(row.getValue().bytes(),read(folder,row.getKey()));
+            System.out.printf("rank6 zero native FULL %s: %d/%d NBT/packet; 303 unchanged physical slots%n",
+                    source.status().orElseThrow(),wanted.document().bytes().length,wanted.packet().encode().length);
+            if(i==0){
+                assert Arrays.equals(source.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,source,edge,2,assets));
+                var parked=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,source,edge,0,assets));
+                assert LegacyProtoCompletion.parkedRetrogen(parked,-64,24)
+                        &&parked.status().orElseThrow().equals("minecraft:initialize_light");
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                    var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                    var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                    for(;;){assert read.cohort().nextDecoration()==null;if(!read.cohort().advance())break;}
+                    var found=read.finish().save(read.cohort().take().orElseThrow()).orElseThrow();
+                    assert Arrays.equals(wanted.document().bytes(),found.document().bytes())
+                            &&Arrays.equals(wanted.packet().encode(),found.packet().encode());
+                }
+                directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,source,wanted,false,assets);
+                for(var row:halo.entrySet())assert Arrays.equals(row.getValue().bytes(),read(folder,row.getKey()));
+                System.out.println("rank6 zero actual outer stale park refused, cold park and held FULL exact");
+            }
+        }
+    }
+
     private static void zeroStructureRetrogenFamily(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
         var archive=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_VANILLA_BUNDLE")));
         var assets=new StockWorldGeneration.Structures(
@@ -1683,6 +1821,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("terrain_target")){terrainTargetFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("lost_terrain")){lostTerrainFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("legacy_border")){legacyPastSpawnBorder(root,surfaces,carvers,facts);return;}
+            if(args.length==2&&args[0].equals("zero_native_full")){zeroNativeFullHalo(root,surfaces,carvers,facts,Path.of(args[1]));return;}
             if(args.length==1&&args[0].equals("zero_structures")){zeroStructureRetrogenFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("zero_terminal_lighting")){zeroStructureTerminalLighting(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terminal_lighting")){terminalLightingFamily(root,surfaces,carvers,facts);return;}

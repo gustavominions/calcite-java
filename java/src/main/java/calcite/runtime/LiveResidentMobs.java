@@ -289,6 +289,7 @@ final class LiveResidentMobs {
         StockGroundFollow groundFollow;
         StockGroundFollow.Fence groundFollowFence;
         StockGroundMotion.Voice groundMotion;
+        StockGroundMotion.Jump groundJump=StockGroundMotion.Jump.REST;
         float groundMotionEntryYaw;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
@@ -1082,7 +1083,7 @@ final class LiveResidentMobs {
     private boolean canonicalGroundMotion(Mob m){
         // The motion receipt starts from a real ordinary persistent adult
         // on a neutral floor. Subsequent actual body sweeps prove the
-        // held floor; no jumping, other goal or damage RNG is inferred.
+        // held terrain; no other goal or damage RNG is inferred.
         if(!m.name.equals("minecraft:cow")&&!m.name.equals("minecraft:mooshroom"))return false;
         var fields=m.original.children();
         if(m.appearance!=null){
@@ -2066,12 +2067,17 @@ final class LiveResidentMobs {
     boolean nativeGroundMotion(UUID id){var m=mobs.get(id);return m!=null&&m.groundMotion!=null;}
     private boolean tickNativeGroundMotion(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
         if(owner==null||ambientSounds==null||m.look==null||!groundFollowBody(m)||m.movementEmissionLost
-                ||m.noGravity||Double.doubleToRawLongBits(m.fallDistance)!=0||m.velocity.y()>0||inRain(m)||m.tempt.player()==null
+                ||m.noGravity||!Double.isFinite(m.fallDistance)||m.fallDistance<0||m.fallDistance>3
+                ||inRain(m)||m.tempt.player()==null
                 ||m.hurtTime!=0||m.damageCooldown!=0||m.growth.locked()
                 ||m.growth.forcedAgeTimer()!=0||m.growth.lockParticleTicks()!=0)return false;
         var control=StockGroundMotion.control(m.pos,m.velocity,m.groundMotionEntryYaw,m.ground,
-                m.groundFollow.wanted(),m.groundFollow.moveSpeed());
+                m.groundFollow.wanted(),m.groundFollow.moveSpeed(),m.groundJump);
         if(control==null)return false;
+        // The new elevated movement receipt owns physical headless
+        // motion, not MoveControl's additional jump synchronization to
+        // a connected peer. The previous flat lane remains unchanged.
+        if((!m.ground||control.lifted()||m.groundJump.moving())&&!world.headlessFrameAudienceFree())return false;
         var wanted=control.wanted();
         if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
@@ -2080,16 +2086,32 @@ final class LiveResidentMobs {
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
-            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
-            var moved=floor.move();var at=moved.position();
-            if(at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            LiveItemEntities.Move moved;
+            Vec3 resolved;
+            if(floor!=null){
+                if(floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+                moved=floor.move();resolved=wanted;
+            }else{
+                if(!world.headlessFrameAudienceFree())return false;
+                var carry=world.nativeGroundAnimalCarry(m.pos,m.width(),m.height(),wanted,m.ground,control.lifted());
+                if(carry==null)return false;
+                moved=carry.move();resolved=carry.displacement();
+            }
+            var at=moved.position();
+            if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
-            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            double fall=m.fallDistance;
+            if(actual.y()<0)fall-=actual.y();
+            // Do not admit fall damage as an implicit neutral movement
+            // effect. The actual ordinary safe-fall threshold is three.
+            if(fall>3)return false;
+            boolean landed=moved.onGround()&&fall>0;
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(resolved.x()*resolved.x()+resolved.z()*resolved.z())*(double).6F);
             boolean step=moved.onGround()&&distance>m.nextEmissionStep;
             ResidentIdleAmbient.Sound sound=step?neutralAdultStep(m,at):null;
-            if(step){
-                if(sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
-                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
+            if(step||landed){
+                if(step&&sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
+                        (float)m.width(),(float)m.height(),wanted,step,landed))return false;
             }else if(!world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
             // All physical movement and the existing step/read authority
             // are established before modifying the actual resident body.
@@ -2098,7 +2120,10 @@ final class LiveResidentMobs {
             m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
             m.yaw=control.yaw();m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
             m.look.body(m.pos,at,m.yaw);
-            m.velocity=StockGroundMotion.velocity(wanted,m.ground,moved.onGround(),m.noGravity);
+            var carried=moved.velocity();
+            if(floor!=null&&moved.onGround())carried=new Vec3(carried.x(),0,carried.z());
+            m.velocity=StockGroundMotion.velocity(carried,m.ground,m.noGravity);
+            m.fallDistance=moved.onGround()?0:fall;m.groundJump=control.jump();
             relocate(m,at);m.ground=moved.onGround();m.groundMotion=ambient.next();
             if(m.nativeBodyRandom)m.aiRandom.restore(m.groundMotion.random());
             return true;

@@ -23,7 +23,7 @@ public final class PlayerItemUse<S> {
     }
 
     /** A closed pair of native, non-consuming stock held actions. */
-    public enum TimedKind { HORN, SPYGLASS }
+    public enum TimedKind { HORN, SPYGLASS, SHIELD }
     public record Timed(TimedKind kind,int ticks,String group,String sound,float volume) {
         public Timed {
             Objects.requireNonNull(kind);Objects.requireNonNull(group);Objects.requireNonNull(sound);
@@ -102,6 +102,13 @@ public final class PlayerItemUse<S> {
     public PlayerItemUse(World<S> world) { this.world = Objects.requireNonNull(world); }
     public boolean active() { return hand != null; }
     public boolean timedActive(){return timed!=null;}
+    public TimedKind timedKind(){return timed==null?null:timed.kind();}
+    /** Native wear_worn updates the used hand itself to air; the use flag
+     * remains until release, not a fake new stack or a completion event. */
+    public void usedUpShield(){
+        if(timedKind()!=TimedKind.SHIELD||hand==null)throw new IllegalStateException("no raised shield");
+        used=null;
+    }
     public int remaining() { return remaining; }
     public int duration() { return duration; }
     public Hand hand() { return hand; }
@@ -169,6 +176,7 @@ public final class PlayerItemUse<S> {
     public Result tick() {
         if (!active()) return Result.STOPPED;
         S held = world.held(hand);
+        if(timedKind()==TimedKind.SHIELD&&used==null&&held==null){remaining--;return Result.TICKING;}
         if (held == null || !world.sameItem(held, used)) { stop(); return Result.STOPPED; }
         used = held;
         world.usingTick(hand, held);

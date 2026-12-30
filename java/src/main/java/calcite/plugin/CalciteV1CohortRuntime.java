@@ -657,6 +657,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return next.allowInteraction(interaction);
     }
 
+    @Override public boolean listensForStockBlockPlaced(){return next.listensForStockBlockPlaced();}
+    @Override public void stockBlockPlaced(PreparedCohortService.StockBlockPlaced event)throws IOException{next.stockBlockPlaced(event);}
     @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)
             throws IOException {
         if(host==null||!ownsSession(event.player()))return next.blockPlacement(event);

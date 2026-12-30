@@ -109,7 +109,7 @@ public final class RetainedVillageGapsTest {
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
             maps.put(kind.name(),new LongArrayTag(body.heightWords(kind)));
         doc=with(doc,"Heightmaps",new CompoundTag(maps));
-        check(LegacyProtoCompletion.ordinaryVillageGapFullDependency(doc,BOUNDS),"actual canonical outer FULL fixture");
+        check(LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,BOUNDS),"actual canonical outer FULL fixture");
         return doc;
     }
     /** Independent legacy control supplies its normal required transient
@@ -263,9 +263,9 @@ public final class RetainedVillageGapsTest {
     private static ChunkNbtDocument nativeFull(ByteBuffer ref,Case spec)throws Exception{
         byte[] raw=new byte[ref.getInt()];ref.get(raw);
         var doc=ChunkNbtDocument.read(raw);
-        check(LegacyProtoCompletion.ordinaryVillageGapFullDependency(doc,BOUNDS),"native ordinary FULL source");
+        check(LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,BOUNDS),"native ordinary FULL source");
         var body=new FeatureRegion.Chunk(SavedTerrainColumns.terrain(doc,LEVEL));
-        body.restoreVillageFullImposter(doc);
+        body.restoreStructuredFullImposter(doc);
         check(body.imposter&&body.savedBiomes.size()==24,"native read-only imposter");
         for(int block:body.blocks)check(block==ref.getInt(),"native imposter state");
         var reg=VanillaWorldRegistries.v26_4_1().biomes();

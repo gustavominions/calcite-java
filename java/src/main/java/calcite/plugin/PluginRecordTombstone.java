@@ -17,6 +17,9 @@ final class PluginRecordTombstone {
     private static final String LIVE="records-v1.bin";
     private final Path dir,live,intent,gone;
     private final long limit;
+    private PluginDataStore.DirectoryOwner directoryOwner;
+    void bindDirectoryOwner(PluginDataStore.DirectoryOwner owner){directoryOwner=owner;}
+    private void requireDirectoryOwner()throws IOException{if(directoryOwner!=null)directoryOwner.requireCurrent();}
     private boolean retiring; // last intent-name fence may need a retry in this owner
     PluginRecordTombstone(Path directory,long limit){
         dir=directory;this.limit=limit;live=dir.resolve(LIVE);
@@ -38,6 +41,7 @@ final class PluginRecordTombstone {
 
     String image()throws IOException{return digest(live);}
     String digest(Path file)throws IOException{
+        requireDirectoryOwner();
         if(Files.notExists(file,NOFOLLOW_LINKS))return null;
         var prior=Files.readAttributes(file,java.nio.file.attribute.BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!prior.isRegularFile()||prior.size()>limit)throw new IOException("invalid plugin-owned record image");
@@ -51,6 +55,7 @@ final class PluginRecordTombstone {
             if(!after.isRegularFile()||after.size()!=prior.size()||total!=prior.size()
                     ||!Objects.equals(prior.fileKey(),after.fileKey())||!prior.lastModifiedTime().equals(after.lastModifiedTime()))
                 throw new IOException("plugin record image changed during fingerprint");
+            requireDirectoryOwner();
             return HexFormat.of().formatHex(sha.digest());
         }catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
@@ -66,9 +71,10 @@ final class PluginRecordTombstone {
             forceFile(staged);
             if(!Files.notExists(intent,NOFOLLOW_LINKS)||!expected.equals(image()))
                 throw new IOException("plugin record deletion before-image changed");
+            requireDirectoryOwner();
             Files.move(staged,intent,StandardCopyOption.ATOMIC_MOVE);
             forceDirectory(dir); // intent precedes first destructive change
-        }finally{Files.deleteIfExists(staged);}
+        }finally{requireDirectoryOwner();Files.deleteIfExists(staged);}
         recover();
     }
 
@@ -78,6 +84,7 @@ final class PluginRecordTombstone {
     }
 
     void recover()throws IOException{
+        requireDirectoryOwner();
         if(!Files.isDirectory(dir,NOFOLLOW_LINKS))throw new IOException("invalid plugin state directory");
         if(Files.notExists(intent,NOFOLLOW_LINKS)){
             if(!Files.notExists(gone,NOFOLLOW_LINKS))throw new IOException("unowned plugin deletion aside");
@@ -100,6 +107,7 @@ final class PluginRecordTombstone {
             if(aside!=null||!current.equals(expected))throw new IOException("plugin deletion conflicts with current data");
             // Never replace an existing independent aside.
             var identity=Files.readAttributes(live,java.nio.file.attribute.BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey();
+            requireDirectoryOwner();
             Files.move(live,gone,StandardCopyOption.ATOMIC_MOVE);
             var moved=Files.readAttributes(gone,java.nio.file.attribute.BasicFileAttributes.class,NOFOLLOW_LINKS);
             if(!moved.isRegularFile()||!Objects.equals(identity,moved.fileKey()))
@@ -110,6 +118,7 @@ final class PluginRecordTombstone {
         if(aside!=null){
             if(!aside.equals(expected)||!Files.notExists(live,NOFOLLOW_LINKS))
                 throw new IOException("plugin deletion aside differs from intent");
+            requireDirectoryOwner();
             Files.delete(gone);
         }
         forceDirectory(dir);
@@ -119,6 +128,7 @@ final class PluginRecordTombstone {
         try(var in=Files.newInputStream(intent,NOFOLLOW_LINKS)){latest=in.readNBytes(size+1);}
         if(!java.util.Arrays.equals(mark,latest))throw new IOException("plugin deletion intent changed");
         retiring=true;
+        requireDirectoryOwner();
         Files.delete(intent);
         forceDirectory(dir);retiring=false;
     }

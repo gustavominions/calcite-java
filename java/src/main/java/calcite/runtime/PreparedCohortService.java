@@ -174,6 +174,9 @@ public final class PreparedCohortService {
     public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                  int state,boolean cancelled) {}
     public record PlacementDecision(int state,boolean cancelled) {}
+    /** Actual accepted ordinary placement after synchronous neighbour callbacks. */
+    public record StockBlockPlaced(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
+                                   int state,calcite.game.PlayerBlockUse.Hand hand,String item){}
     /** Trusted Java SPI only; this is not a guest ABI event registration. */
     public record DirectItemUse(Player player,calcite.game.PlayerBlockUse.Hand hand,
                                 calcite.wire.ScalarItemStacks.Stack item,boolean sneaking) {}
@@ -459,6 +462,8 @@ public final class PreparedCohortService {
         default PlacementDecision blockPlacement(BlockPlacement event)throws IOException {
             return new PlacementDecision(event.state(),event.cancelled());
         }
+        default boolean listensForStockBlockPlaced(){return false;}
+        default void stockBlockPlaced(StockBlockPlaced event)throws IOException{}
         /** Local ticketed host only. The returned one-use menu names this exact peer entry. */
         default boolean offersLocalStockMenus(){return false;}
         default Optional<LocalStockMenu> localStockMenu(long tick,Player player){return Optional.empty();}
@@ -1177,6 +1182,14 @@ public final class PreparedCohortService {
                                     try { afterTick.resourcePackStatus(player(peer), reply); }
                                     catch (IOException failure) { throw new java.io.UncheckedIOException(failure); }
                                 });
+                                if(worldFactory!=null&&tape==null)
+                                    owner.withCohortCommittedPlacement(afterTick::listensForStockBlockPlaced,(pos,against,state,hand,item)->{
+                                        if(slot.closed||slot.finished||slot.owner!=owner)return;
+                                        var source=owner.peerState().orElse(null);
+                                        if(source==null||!afterTick.listensForStockBlockPlaced())return;
+                                        try{afterTick.stockBlockPlaced(new StockBlockPlaced(selectorPlayer(source,owner),pos,against,state,hand,item));}
+                                        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                                    });
                                 owner.withCohortBlockPlacement((pos,against,state)->{
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return new PlacementDecision(state,true);
