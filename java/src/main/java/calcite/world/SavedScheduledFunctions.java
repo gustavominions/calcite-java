@@ -232,6 +232,9 @@ public final class SavedScheduledFunctions {
         put(at,event);
     }
 
+    void checkpointed(){dirty=false;}
+    void checkpointRefused(){dirty=true;}
+
     public CompoundTag pack() {
         dirty = false;
         return packed();

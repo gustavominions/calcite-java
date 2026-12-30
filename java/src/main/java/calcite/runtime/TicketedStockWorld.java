@@ -2904,6 +2904,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.portalSave.checkpoint(world.level.portalTicketTimers());
         }
 
+        /** The existing entity lane has priority over small SavedData files. */
+        public boolean hasOrdinaryEntityCheckpointWork(){
+            check();for(var world:dimensions.values())if(world.items!=null&&world.items.hasEntityCheckpointWork())return true;
+            return false;
+        }
+
         private TicketedStockWorld queuedEntityWorld;
         /** Actual periodic stock checkpoint handoff. Only a single existing
          * ordinary dimension, no peer, managed owner or PREGEN, may lend its

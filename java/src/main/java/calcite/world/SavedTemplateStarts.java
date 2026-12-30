@@ -77,6 +77,75 @@ final class SavedTemplateStarts {
         return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
     }
 
+    /** Native canonical hand-built stronghold load in the retained old
+     * shape lane. This receipt is read-only; no historical structure is
+     * placed or re-generated. Its complete stock piece graph must have
+     * the exact ordinary generator geometry and native saved fields. */
+    static java.util.Optional<StructureStarts.Start> exactStockStrongholdStart(String name,ChunkPos at,
+                                                     CompoundTag saved,SavedTemplateGeometry geometry){
+        if(!geometry.stockStrongholdStructure(name)
+                ||!(saved.children().get("references") instanceof IntTag references)||references.value()<0
+                ||!(saved.children().get("Children") instanceof ListTag children)||children.elementType()!=10
+                ||children.elements().isEmpty()||children.elements().size()>4096)return java.util.Optional.empty();
+        var pieces=new ArrayList<StructureStarts.Piece>();
+        int portals=0;
+        for(var raw:children.elements()){
+            if(!(raw instanceof CompoundTag piece))return java.util.Optional.empty();
+            var fields=piece.children();
+            if(!(fields.get("id") instanceof StringTag type)||!StrongholdPlacement.supports(type.value())
+                    ||!(fields.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                    ||!(fields.get("O") instanceof IntTag direction)||direction.value()<0||direction.value()>3
+                    ||!(fields.get("GD") instanceof IntTag depth)||depth.value()<0||depth.value()>51)
+                return java.util.Optional.empty();
+            int[] b=bb.value();
+            if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                    ||b[1]<-2048||b[4]>2047||b[0]>b[3]||b[1]>b[4]||b[2]>b[5])return java.util.Optional.empty();
+            int x=b[3]-b[0]+1,z=b[5]-b[2]+1,dy=b[4]-b[1]+1;
+            int w=(direction.value()&1)==0?x:z,d=(direction.value()&1)==0?z:x;
+            if(!strongholdShape(type.value(),fields,w,dy,d))return java.util.Optional.empty();
+            // A stock start's first stair is anchored to its containing
+            // start chunk; children are produced within its bounded range.
+            if(pieces.isEmpty()){
+                if(!type.value().equals("minecraft:shstart")||depth.value()!=0
+                        ||b[0]!=(at.x()<<4)+2||b[2]!=(at.z()<<4)+2
+                        ||!new ByteTag((byte)1).equals(fields.get("Source")))return java.util.Optional.empty();
+            }else{
+                if(type.value().equals("minecraft:shstart")||depth.value()==0
+                        ||Math.abs((long)b[0]-((at.x()<<4)+2))>128
+                        ||Math.abs((long)b[3]-((at.x()<<4)+2))>128
+                        ||Math.abs((long)b[2]-((at.z()<<4)+2))>128
+                        ||Math.abs((long)b[5]-((at.z()<<4)+2))>128)return java.util.Optional.empty();
+            }
+            if(type.value().equals("minecraft:shpr"))portals++;
+            var extra=new LinkedHashMap<>(fields);
+            for(var key:List.of("id","BB","O","GD"))extra.remove(key);
+            pieces.add(new StructureStarts.Piece(type.value(),box(b),direction.value(),depth.value(),Map.copyOf(extra)));
+        }
+        if(portals!=1||!saved.equals(start(name,at,saved,geometry,OptionalLong.empty())))return java.util.Optional.empty();
+        var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),List.copyOf(pieces));
+        return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
+    private static boolean strongholdShape(String id,Map<String,Tag> fields,int w,int h,int d){
+        return switch(id){
+            case "minecraft:shs","minecraft:shcc" -> w==5&&h==5&&d==7;
+            case "minecraft:shph" -> w==9&&h==5&&d==11;
+            case "minecraft:shlt","minecraft:shrt" -> w==5&&h==5&&d==5;
+            case "minecraft:shrc" -> w==11&&h==7&&d==11&&fields.get("Type") instanceof IntTag type
+                    &&type.value()>=0&&type.value()<5;
+            case "minecraft:shssd" -> w==5&&h==11&&d==8;
+            case "minecraft:shsd" -> w==5&&h==11&&d==5&&new ByteTag((byte)0).equals(fields.get("Source"));
+            case "minecraft:shstart" -> w==5&&h==11&&d==5;
+            case "minecraft:sh5c" -> w==10&&h==9&&d==11;
+            case "minecraft:shli" -> w==14&&d==15&&(h==11&&new ByteTag((byte)1).equals(fields.get("Tall"))
+                    ||h==6&&new ByteTag((byte)0).equals(fields.get("Tall")));
+            case "minecraft:shpr" -> w==11&&h==8&&d==16&&new StringTag("OPENING").equals(fields.get("EntryDoor"));
+            case "minecraft:shfc" -> w==5&&h==5&&d>=2&&d<=3&&new IntTag(d).equals(fields.get("Steps"))
+                    &&new StringTag("OPENING").equals(fields.get("EntryDoor"));
+            default -> false;
+        };
+    }
+
     private static CompoundTag start(String name,ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry,OptionalLong seed) {
         var fields=saved.children();
         if(!(fields.get("Children") instanceof ListTag pieces)||pieces.elements().isEmpty())return null;

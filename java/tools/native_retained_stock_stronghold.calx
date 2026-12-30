@@ -1,0 +1,99 @@
+/// Actual first-ring stock strongholds, their native retained start loader and beardifier.
+module native_retained_stock_stronghold
+
+import json.tree.{Json,Member,parse}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.legacy.{LegacyRandom}
+import random.worldgen.{WorldgenRandom}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.pieces.{Start,KeptBoxes,load_start,reloaded_start}
+import worldgen.references.{StartMap,chunk_key,create_references,beardifier_for}
+import worldgen.beardifier.{beard_kernel}
+import worldgen.structures.{Structures}
+import worldgen.stronghold.{stronghold}
+import worldgen.template.{Templates}
+import worldgen.terrain.{read_shape}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.biome_source.{ClimateSampler,read_source}
+import worldgen.density.{Functions}
+import worldgen.facts.{Facts}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.temperature.{Temperatures}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn member_of(json: Json) -> List<Member> {
+    match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let templates=Templates.new()
+    let codec=StateCodec.new(blocks.copy())
+    var functions=Functions.new(false,20261110i64)
+    let shape_json=String(#"{"noise":{"min_y":-64,"height":384},"default_fluid":{"id":"minecraft:water"},"sea_level":63,"noise_router":{"final_density":{"type":"minecraft:constant","value":0.0}}}"#)
+    let shape=read_shape(mut functions,Data.new([],[]),member_of(parse(shape_json)!),codec,BlockStates.new([1],[1],1))!
+    let source=read_source(Data.new([],[]),biomes.copy(),parse(String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#))!)!
+    let climate=ClimateSampler {temperature:0,humidity:0,continentalness:0,erosion:0,depth:0,weirdness:0}
+    var out=List<u8>()
+
+
+    let structures=Structures.read(data,biomes.copy())!
+    let allowed: List<i32>=[biomes.id(Identifier {namespace:"minecraft",path:"plains"})!]
+    let seed=20261110i64
+    for (cx,cz,count) in [(-96,-36,1),(87,-72,7),(9,109,2)] {
+        var sw=StructureWorld {functions:Shared(functions.copy()),shape:shape.copy(),facts:f.copy(),biomes:SourceBiomes.new(source.copy(),climate,seed),templates:templates.copy(),temps:Temperatures.of([],[],[]),level_min:-64,level_height:384,seed:seed}
+        var random=WorldgenRandom.new(LegacyRandom.new(0))
+        let pieces=stronghold(mut sw,cx,cz,allowed.copy(),mut random)!
+        check_not_empty(pieces.len())
+        let start=Start {id:String("minecraft:stronghold"),chunk_x:cx,chunk_z:cz,references:count,pieces:pieces}
+        var boxes=KeptBoxes {}
+        let canon=reloaded_start(start.id.copy(),start.tag(false),ChunkPos {x:cx,z:cz},mut boxes,mut logs)!
+        let loaded=load_start(canon.copy(),start.id.copy(),mut boxes,mut logs)!
+        var bytes=List<u8>()
+        canon.write_any(mut bytes)!
+        word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        var map=StartMap.new_indexed()
+        map.put(structures,chunk_key(cx,cz),Shared([loaded]))
+        let refs=create_references(structures,map,cx,cz)
+        word(mut out,u32.wrap(refs.len()))
+        for r in refs {
+            let names=structures.structures[r.structure].id.copy()
+            var n=List<u8>();Tag.Str(names).write_any(mut n)!
+            word(mut out,u32.wrap(n.len()));out.extend(n)
+            let keys=r.chunks.values()
+            word(mut out,u32.wrap(keys.len()))
+            for k in keys {w(mut out,i32.wrap(k));w(mut out,i32.wrap(k>>32))}
+        }
+        let beard=beardifier_for(structures,map,refs,cx,cz,beard_kernel())!
+        word(mut out,u32.wrap(beard.rigids.len()))
+        for r in beard.rigids {
+            let b=r.bb
+            for n in [b.min_x,b.min_y,b.min_z,b.max_x,b.max_y,b.max_z,r.adjustment,r.ground_delta] {w(mut out,n)}
+        }
+        word(mut out,u32.wrap(beard.junctions.len()))
+        for y in -64..320 {for z in 0..16 {for x in 0..16 {word(mut out,beard.sample((cx<<4)+x,y,(cz<<4)+z).to_bits())}}}
+    }
+    write(out)
+    flush()
+}
+
+fn check_not_empty(n: usize) {if n==0usize {panic("missing stronghold")}}

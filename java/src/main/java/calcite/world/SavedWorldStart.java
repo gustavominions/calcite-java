@@ -2470,6 +2470,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     private StockEntityCheckpoint stockEntityCheckpoint;
+    private StockSavedDataCheckpoint stockSavedDataCheckpoint;
     // Package-local physical test witness after the complete writable-file
     // compare and immediately before the actual sidecar payload publication.
     private Runnable stockEntityCheckpointWriteWitness;
@@ -2490,6 +2491,140 @@ public final class SavedWorldStart implements AutoCloseable {
                     &&failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty();
         }
     }
+    /** Actual native Save.Data family: only a bound ordinary stock periodic
+     * owner, under the existing no-peer/no-rescue lane admission. Each value
+     * is captured by its live owner and remains private until the definitive
+     * serial file receipt returns; the worker never touches mutable state. */
+    public synchronized boolean beginStockSavedDataCheckpoint(StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave stopwatches,
+            java.util.concurrent.ExecutorService lane)throws IOException{
+        active();requireKnownSave();
+        if(lane==null||stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null||!canQueueStockEntityCheckpoint()
+                ||ordinaryRandomSequenceOwner!=null||schedule.scope!=this||sequences.scope!=this||stopwatches.scope!=this)
+            return false;
+        stopwatches.check();
+        var cuts=new ArrayList<SavedDataCut>(3);
+        if(schedule.events.dirty())cuts.add(new SavedDataCut(SavedDataKind.SCHEDULE,schedule.image,schedule.events.packed()));
+        if(sequences.accessed&&sequences.values.dirty())cuts.add(new SavedDataCut(SavedDataKind.RANDOM,sequences.image,sequences.values.packed()));
+        if(stopwatches.watches.needsSave())cuts.add(new SavedDataCut(SavedDataKind.STOPWATCH,stopwatches.image,stopwatches.watches.packed()));
+        if(cuts.isEmpty())return false;
+        // Each source is from its original level-owned current saved file.
+        var dir=directory("data/minecraft",true);
+        for(var cut:cuts)if(!cut.image.path().equals(dir.resolve(cut.kind.file)))
+            throw new IOException("stock saved data checkpoint source changed");
+        var receipt=new StockSavedDataCheckpoint(schedule,sequences,stopwatches,List.copyOf(cuts));
+        stockSavedDataCheckpoint=receipt;
+        try{lane.execute(receipt.task);}
+        catch(java.util.concurrent.RejectedExecutionException refused){
+            stockSavedDataCheckpoint=null;throw new IOException("stock saved data checkpoint lane refused",refused);
+        }
+        // A successful submission takes exactly this dirty generation. A
+        // later live mutation independently sets dirty again; a clean
+        // refusal below restores the unaccepted generation.
+        for(var cut:cuts)switch(cut.kind){
+            case SCHEDULE->schedule.events.checkpointed();
+            case RANDOM->sequences.values.checkpointed();
+            case STOPWATCH->stopwatches.watches.checkpointed();
+        }
+        return true;
+    }
+
+    private enum SavedDataKind {
+        SCHEDULE("scheduled_events.dat",SaveWriteUncertain.Part.WORLD_TIME),
+        RANDOM("random_sequences.dat",SaveWriteUncertain.Part.WORLD_TIME),
+        STOPWATCH("stopwatches.dat",SaveWriteUncertain.Part.STOPWATCHES);
+        final String file;final SaveWriteUncertain.Part part;
+        SavedDataKind(String file,SaveWriteUncertain.Part part){this.file=file;this.part=part;}
+    }
+    private record SavedDataCut(SavedDataKind kind,WorldTimeFiles.Image image,CompoundTag data){}
+    private final class StockSavedDataCheckpoint {
+        private final Thread owner=Thread.currentThread();
+        private final StockFunctionSchedule schedule;
+        private final StockRandomSequenceSave sequences;
+        private final StockStopwatchSave stopwatches;
+        private final List<SavedDataCut> cuts;
+        private final EnumMap<SavedDataKind,WorldTimeFiles.Image> written=new EnumMap<>(SavedDataKind.class);
+        private final java.util.concurrent.FutureTask<Void> task;
+        private boolean accepted;
+        private StockSavedDataCheckpoint(StockFunctionSchedule schedule,StockRandomSequenceSave sequences,
+                StockStopwatchSave stopwatches,List<SavedDataCut> cuts){
+            this.schedule=schedule;this.sequences=sequences;this.stopwatches=stopwatches;this.cuts=cuts;
+            task=new java.util.concurrent.FutureTask<>(()->{write();return null;});
+        }
+        private void checkReceipt()throws IOException{
+            active();
+            if(stockSavedDataCheckpoint!=this||rescue!=null||lock.isShared())
+                throw new IOException("stock saved data checkpoint lease changed");
+        }
+        private void write()throws IOException{
+            for(var cut:cuts){
+                synchronized(SavedWorldStart.this){checkReceipt();requireKnownSave();}
+                boolean[] publishing={false};
+                try{
+                    var saved=WorldTimeFiles.writeSavedData(cut.image,cut.data,staged->publishing[0]=true);
+                    written.put(cut.kind,saved);
+                }catch(IOException|RuntimeException failure){
+                    if(publishing[0])throw fence(cut.kind.part,failure);
+                    throw failure;
+                }catch(Error fatal){
+                    if(publishing[0])fence(cut.kind.part,fatal);
+                    throw fatal;
+                }
+            }
+            synchronized(SavedWorldStart.this){checkReceipt();requireKnownSave();}
+        }
+        private SaveWriteUncertain fence(SaveWriteUncertain.Part part,Throwable failure){
+            synchronized(SavedWorldStart.this){
+                var uncertain=new SaveWriteUncertain(part,failure);
+                if(uncertainSave==null)uncertainSave=uncertain;
+                return uncertain;
+            }
+        }
+        private void acceptResult(){
+            // All three immutable source images remain in this receipt.
+            // Accept only completed writes, even if a later file refused.
+            // The newer live dirty flags are not cleared here.
+            for(var cut:cuts){
+                var saved=written.get(cut.kind);
+                switch(cut.kind){
+                    case SCHEDULE->{if(saved!=null)schedule.image=saved;else schedule.events.checkpointRefused();}
+                    case RANDOM->{if(saved!=null)sequences.image=saved;else sequences.values.checkpointRefused();}
+                    case STOPWATCH->{if(saved!=null)stopwatches.image=saved;else stopwatches.watches.checkpointRefused();}
+                }
+            }
+        }
+    }
+
+    /** Only the live owner accepts a finished file family; completion alone
+     * does not make dependent level.dat publication legal. Interruption
+     * drains rather than releasing the exclusive world lease. */
+    public boolean collectStockSavedDataCheckpoint(boolean wait)throws IOException{
+        StockSavedDataCheckpoint receipt;
+        synchronized(this){
+            receipt=stockSavedDataCheckpoint;
+            if(receipt==null)return true;
+            receipt.checkReceipt();
+            if(Thread.currentThread()!=receipt.owner)throw new IOException("foreign stock saved data checkpoint collector");
+            if(!wait&&!receipt.task.isDone())return false;
+        }
+        if(Thread.holdsLock(this))throw new IOException("stock saved data collector holds world monitor");
+        boolean interrupted=false,successful=false;
+        try{
+            for(;;)try{receipt.task.get();successful=true;return true;}
+            catch(InterruptedException waiting){interrupted=true;}
+            catch(java.util.concurrent.ExecutionException failure){
+                var cause=failure.getCause();
+                if(cause instanceof IOException e)throw e;
+                if(cause instanceof RuntimeException e)throw e;
+                if(cause instanceof Error e)throw e;
+                throw new IOException("stock saved data checkpoint worker failed",cause);
+            }
+        }finally{
+            try{synchronized(this){receipt.checkReceipt();receipt.acceptResult();receipt.accepted=successful;stockSavedDataCheckpoint=null;}}
+            finally{if(interrupted)Thread.currentThread().interrupt();}
+        }
+    }
+
     /** The existing exclusive item owner lends one immutable periodic
      * sidecar snapshot. The physical writer, lease and exact source CAS are
      * unchanged; no guest/player/managed or recorded owner is admitted. */
@@ -2497,7 +2632,7 @@ public final class SavedWorldStart implements AutoCloseable {
             calcite.runtime.LiveItemEntities.EntityCheckpointImages images,int timestamp,
             java.util.concurrent.ExecutorService lane)throws IOException {
         active();requireKnownSave();
-        if(lane==null||stockEntityCheckpoint!=null||!canQueueStockEntityCheckpoint()
+        if(lane==null||stockEntityCheckpoint!=null||stockSavedDataCheckpoint!=null||!canQueueStockEntityCheckpoint()
                 ||!(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
                 ||stockEntityStores.get(dimension)!=store||!images.claim(store))return Optional.empty();
         var old=images.before();var next=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
@@ -4434,7 +4569,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     plan.seal(ignored->{
                         if(rescue!=null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint);
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint);
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -4454,18 +4589,20 @@ public final class SavedWorldStart implements AutoCloseable {
             private final boolean journaled;
             private final RescueJournalRotation.MetadataBase base;
             private final StockEntityCheckpoint entities;
+            private final StockSavedDataCheckpoint savedData;
             private boolean retired;
             private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
-                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities){
+                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData){
                 this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
-                this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;
+                this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;this.savedData=savedData;
             }
 
             public void publish()throws IOException{
                 synchronized(SavedWorldStart.this){
                     if(retired||inFlight!=this)throw new IOException("stock clock checkpoint is stale or used");
                     if(entities!=null&&!entities.accepted)throw new IOException("stock clock checkpoint awaits accepted entity image");
+                    if(savedData!=null&&!savedData.accepted)throw new IOException("stock clock checkpoint awaits accepted saved data");
                     var publication=new SavePublication();
                     try(plan){
                         active();requireKnownSave();
@@ -4522,9 +4659,13 @@ public final class SavedWorldStart implements AutoCloseable {
         return new StockGameRules(rules,false);
     }
 
+    private void requireNoStockSavedDataCheckpoint()throws IOException{
+        if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint still awaits owner acceptance");
+    }
+
     /** Own the scheduled-function file for the lifetime of the live world. */
     public synchronized StockFunctionSchedule prepareStockFunctionSchedule()throws IOException {
-        active();boolean constructing=constructingStockBoot();
+        active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();
         var read=startupScheduleRead==null?captureStartupSchedule():startupScheduleRead;
         if(startupScheduleRead!=null)read.image().verify();startupScheduleRead=null;
@@ -4546,6 +4687,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class StockFunctionSchedule {
+        private final SavedWorldStart scope=SavedWorldStart.this;
         private WorldTimeFiles.Image image;
         private final SavedScheduledFunctions events;
         private StockFunctionSchedule(WorldTimeFiles.Image image,SavedScheduledFunctions events) {
@@ -4554,7 +4696,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public SavedScheduledFunctions events(){return events;}
         public void checkpoint()throws IOException {
             synchronized(SavedWorldStart.this) {
-                active();requireKnownSave();
+                active();requireKnownSave();requireNoStockSavedDataCheckpoint();
                 if(!events.dirty())return;
                 var publication=new SavePublication();
                 try {
@@ -4574,7 +4716,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Own the stock unkeyed random-sequence data alongside the other saved world data. */
     public synchronized StockRandomSequenceSave prepareStockRandomSequences()throws IOException {
-        active();boolean constructing=constructingStockBoot();
+        active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(ordinaryRandomSequenceOwner!=null)throw new IOException("ordinary random sequence saver already owns this world");
         var read=startupSequenceRead==null?captureStartupSequence(false):startupSequenceRead;
@@ -4597,6 +4739,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class StockRandomSequenceSave {
+        private final SavedWorldStart scope=SavedWorldStart.this;
         private WorldTimeFiles.Image image;
         private final SavedRandomSequences values;
         private boolean accessed;
@@ -4644,7 +4787,7 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         public void checkpoint()throws IOException {
             synchronized(SavedWorldStart.this) {
-                active();requireKnownSave();
+                active();requireKnownSave();requireNoStockSavedDataCheckpoint();
                 if(pending!=null){
                     tryPending(System.nanoTime());
                     if(pending!=null)throw new IOException("ordinary random sequences save still pending",pending.refusal());
@@ -4712,7 +4855,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Native CAL-170's ordinary level saved-data owner. */
     public synchronized StockStopwatchSave prepareStockStopwatches()throws IOException{
-        active();boolean constructing=constructingStockBoot();
+        active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();
         if(lock.isShared())throw new IOException("stopwatches require an exclusive saved world");
         var read=startupStopwatchRead==null?captureStartupStopwatches():startupStopwatchRead;
@@ -4732,6 +4875,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class StockStopwatchSave {
+        private final SavedWorldStart scope=SavedWorldStart.this;
         private final Thread owner=Thread.currentThread();
         private WorldTimeFiles.Image image;
         private final SavedStopwatches watches;
@@ -4762,7 +4906,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean remove(String id)throws IOException{commandClock();return watches.remove(id);}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
-                check();
+                check();requireNoStockSavedDataCheckpoint();
                 if(!watches.needsSave())return;
                 var publication=new SavePublication();
                 try{
@@ -6891,6 +7035,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(managedRuntime!=null||managedPlayerSource!=null)throw new IOException("private managed runtime and local pose must drain and close before saved world lease");
         if(bootConstruction!=null)throw new IOException("stock startup construction must retire before closing saved world lease");
         if(stockEntityCheckpoint!=null)throw new IOException("stock entity checkpoint must drain before closing saved world lease");
+        if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint must drain before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
             if(managedProviderQueue!=null)managedProviderQueue.close();

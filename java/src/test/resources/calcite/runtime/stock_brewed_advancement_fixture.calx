@@ -39,21 +39,23 @@ fn describe(t:Tag?)->String{
 }
 fn test(a:Advancements,items:ItemCodecs,r:Shared<Recipes>,p:mut PlayerAdvancements,label:String,
         bottle:Tag?,slot:i32,button:i32,action:i32,carried:Tag?,source:Tag?,filled:bool=false,
-        creative:bool=false,now:i64=1760000000000i64){
+        creative:bool=false,offhand:bool=false,now:i64=1760000000000i64){
     var inv=Inventory()
     if filled{for i in 9usize..45{inv.set_menu_slot(i,stack(String("stone"),String("-"),64))}}
-    inv.set_menu_slot(36,source.copy())
-    if filled{inv.set_menu_slot(36,stack(String("stone"),String("-"),64))}
+    if source!=none or not filled{inv.set_menu_slot(if offhand{45}else{36},source.copy())}
     var s=Slots{inv:inv,kind:BREWING_MENU,container:[bottle.copy(),none,none,stack(String("nether_wart"),String("-"),2),none],recipes:some(r.copy())}
     var menu=Menu.of(41)
     menu.carried=carried.copy()
     var fx=List<Effect>()
     assert(menu.click(mut s,items,Clicker{creative:creative,infinite:creative},slot,button,action,mut fx))
     var receipts=List<String>()
+    var thrown=List<String>()
+    var order=List<String>()
     var grants=0
     for e in fx{
+        if let Effect.Thrown(t)=e{thrown.push(describe(some(t.copy())));order.push(String("thrown"))}
         if let Effect.Brewed(t)=e{
-            receipts.push(describe(t.copy()))
+            order.push(String("brewed"));receipts.push(describe(t.copy()))
             let value=t else continue
             let _contents=items.component(value,String("minecraft:potion_contents")) else continue
             var matched=List<Listener>()
@@ -71,7 +73,9 @@ fn test(a:Advancements,items:ItemCodecs,r:Shared<Recipes>,p:mut PlayerAdvancemen
     let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
     let saved=if grants>0{hex(files.text(p.to_json(a,TimeOffsets.Fixed(0))).to_bytes())}else{String("-")}
     let receipt=if receipts.is_empty(){String("-")}else{receipts.join(";")}
-    println("{label}\t{receipt}\t{grants}\t{describe(s.container[0].copy())}\t{describe(s.container[3].copy())}\t{describe(menu.carried.copy())}\t{describe(s.inv.menu_slot(36))}\t{describe(s.inv.menu_slot(44))}\t{describe(s.inv.menu_slot(45))}\t{saved}")
+    let drop=if thrown.is_empty(){String("-")}else{thrown.join(";")}
+    let effect_order=if order.is_empty(){String("-")}else{order.join(";")}
+    println("{label}\t{receipt}\t{grants}\t{describe(s.container[0].copy())}\t{describe(s.container[3].copy())}\t{describe(menu.carried.copy())}\t{describe(s.inv.menu_slot(36))}\t{describe(s.inv.menu_slot(44))}\t{describe(s.inv.menu_slot(45))}\t{saved}\t{describe(s.inv.menu_slot(37))}\t{drop}\t{effect_order}")
 }
 fn main(){
     var logs=List<Entry>()
@@ -114,4 +118,13 @@ fn main(){
     test(a,items,r,mut p,String("throw"),water.copy(),0,0,THROW,none,none)
     p=PlayerAdvancements.fresh(a)
     test(a,items,r,mut p,String("clone"),water.copy(),0,2,CLONE,none,none,creative:true)
+    let glasses=stack(String("glass_bottle"),String("-"),3)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("overflow-hotbar"),water.copy(),0,0,SWAP,none,glasses.copy())
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("overflow-offhand"),splash.copy(),0,40,SWAP,none,glasses.copy(),offhand:true)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("overflow-glass"),glass.copy(),0,0,SWAP,none,glasses.copy())
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("overflow-thrown"),linger.copy(),0,0,SWAP,none,glasses.copy(),filled:true)
 }

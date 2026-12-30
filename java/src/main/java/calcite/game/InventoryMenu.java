@@ -65,6 +65,10 @@ public final class InventoryMenu<S> {
         /** Raw inventory write without the clicked slot's set-by-player equipment callback. */
         default void putSwapSource(int n, S stack) { setSlot(n, stack); }
         /** Swap into a limited slot and return the displaced stack to inventory or the world. */
+        /** Native checks the displaced stack's entity-save depth before any
+         * occupied overflow. This is a shape check, distinct from having a
+         * current physical throw destination. */
+        default boolean fitsSwapDisplaced(S displaced){return fitsItemEntity(displaced);}
         default ActionOutcome swapOverflow(int target, int from, S source, S displaced, int capacity) {
             return ActionOutcome.UNSUPPORTED;
         }

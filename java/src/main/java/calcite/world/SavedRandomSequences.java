@@ -193,6 +193,7 @@ public final class SavedRandomSequences {
     /** Read-only names from the currently admitted level-owned RNG store; no draw or ensure. */
     public List<String> completionNames(){return List.copyOf(values.keySet());}
     public boolean dirty(){return dirty;}
+    void checkpointRefused(){dirty=true;}
     public void checkpointed(){dirty=false;}
     public CompoundTag packed(){
         var root=new HashMap<String,Tag>();

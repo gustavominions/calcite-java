@@ -40,6 +40,13 @@ final class SavedTemplateGeometry {
         return name.equals("minecraft:monument")&&packs.includesStock("minecraft",path)&&packs.resource("minecraft",path).isEmpty();
     }
 
+    boolean stockStrongholdStructure(String name){
+        String resource="worldgen/structure/stronghold.json";
+        return name.equals("minecraft:stronghold")&&assets.registryOrder().contains(name)
+                &&"minecraft:stronghold".equals(assets.definition(name).get("type"))
+                &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty();
+    }
+
     /** Strict stock-only saved jigsaw source: a current world override or
      * unrecognized template/processor is not authority to reconstruct an
      * older physical start. No placement/template decoding is done. */

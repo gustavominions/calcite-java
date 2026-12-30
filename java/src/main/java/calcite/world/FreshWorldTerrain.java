@@ -160,9 +160,13 @@ public final class FreshWorldTerrain {
     record RetainedSavedJigsawView(FreshWorldTerrain world,StructureProof proof){}
     RetainedSavedJigsawView retainedSavedJigsawView(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
                                         SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        return retainedSavedJigsawView(center,physicalStarts,geometry,templates,facts,false);
+    }
+    RetainedSavedJigsawView retainedSavedJigsawView(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
+                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts,boolean allowStronghold){
         requireBounds(center);
         if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
-        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts));
+        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts,allowStronghold));
         return new RetainedSavedJigsawView(retained,retained.structureProof(center));
     }
 

@@ -26,7 +26,7 @@ public final class StockBrewedAdvancementOwnerTest {
             SPLASH=potion("splash_potion","swiftness"),LINGER=potion("lingering_potion","strength"),
             GLASS=item("glass_bottle",1),EMPTY=item("potion",1),WART=item("nether_wart",2);
     private record Row(String label,Stack taken,int grants,Stack bottle,Stack reagent,Stack cursor,Stack hotbar,
-                       Stack lastHotbar,Stack offhand,byte[] snapshot){}
+                       Stack lastHotbar,Stack offhand,byte[] snapshot,Stack secondHotbar,Stack thrown,List<String> effects){}
     private record Case(String label,Stack bottle,int slot,int button,PlayContainerPackets.Input click,Stack cursor,
                         Stack hotbar,boolean full,boolean physical,long now){}
     private static final PlayContainerPackets.Input PICK=PlayContainerPackets.Input.PICKUP,QUICK=PlayContainerPackets.Input.QUICK_MOVE,
@@ -46,7 +46,11 @@ public final class StockBrewedAdvancementOwnerTest {
             new Case("reagent-take",WATER,3,0,PICK,null,null,false,true,NOW),
             new Case("empty-potion",EMPTY,0,0,PICK,null,null,false,true,NOW),
             new Case("throw",WATER,0,0,THROW,null,null,false,true,NOW),
-            new Case("clone",WATER,0,2,CLONE,null,null,false,false,NOW));
+            new Case("clone",WATER,0,2,CLONE,null,null,false,false,NOW),
+            new Case("overflow-hotbar",WATER,0,0,SWAP,null,item("glass_bottle",3),false,true,NOW),
+            new Case("overflow-offhand",SPLASH,0,40,SWAP,null,item("glass_bottle",3),false,true,NOW),
+            new Case("overflow-glass",GLASS,0,0,SWAP,null,item("glass_bottle",3),false,true,NOW),
+            new Case("overflow-thrown",LINGER,0,0,SWAP,null,item("glass_bottle",3),true,true,NOW));
     private static Stack item(String name,int count){return new Stack(StockItemData.id("minecraft:"+name),count,List.of());}
     private static Stack potion(String name,String potion){return new Stack(StockItemData.id("minecraft:"+name),1,
             List.of(new Change(Component.POTION_CONTENTS,new PotionValue("minecraft:"+potion,List.of()))));}
@@ -64,9 +68,10 @@ public final class StockBrewedAdvancementOwnerTest {
         var out=new ArrayList<Row>();
         try(var in=Objects.requireNonNull(StockBrewedAdvancementOwnerTest.class.getResourceAsStream("stock-brewed-advancement-native.tsv"))){
             for(var line:new String(in.readAllBytes(),StandardCharsets.UTF_8).split("\n")){
-                var f=line.split("\t",-1);eq(10,f.length);
+                var f=line.split("\t",-1);eq(13,f.length);
                 out.add(new Row(f[0],parse(f[1]),Integer.parseInt(f[2]),parse(f[3]),parse(f[4]),parse(f[5]),parse(f[6]),
-                        parse(f[7]),parse(f[8]),f[9].equals("-")?null:HexFormat.of().parseHex(f[9])));
+                        parse(f[7]),parse(f[8]),f[9].equals("-")?null:HexFormat.of().parseHex(f[9]),
+                        parse(f[10]),parse(f[11]),f[12].equals("-")?List.of():List.of(f[12].split(";"))));
             }
         }
         eq(CASES.size(),out.size());return List.copyOf(out);
@@ -200,16 +205,18 @@ public final class StockBrewedAdvancementOwnerTest {
                             var pos=stand(i);UUID id=i<3?chainId:new UUID(63,i+1);
                             var ledger=i<3?chain:new PlayerAdvancementLedger(catalog,null);
                             var owner=new StockPlayInventoryOwner(null,0,()->true,crafting);owner.ingress().attach();
+                            var stats=new PlayerStatistics(false);owner.bindStatistics(stats);
                             var view=new View(owner);var actual=new ArrayList<Stack>();var awards=new ArrayList<PlayerAdvancementLedger.Reward>();
                             owner.bindBrewedReceipts(taken->{
                                 // Real saved station owner has already accepted its new bottle fields,
                                 // even though client correction packets have not been sent.
                                 var contents=live.world().blockEntity(pos).orElseThrow().children().get("Items");
                                 if(!(contents instanceof ListTag))throw new AssertionError("no committed station inventory");
+                                if(c.label.equals("overflow-thrown"))eq(0,stats.value("minecraft:custom","minecraft:drop"));
                                 actual.add(taken);awards.addAll(ledger.brewed(taken,c.now));
                             });
                             if(c.full)for(int n=9;n<=44;n++)owner.inventory().setMenuSlot(n,item("stone",64));
-                            if(c.hotbar!=null)owner.inventory().setMenuSlot(36,c.hotbar);
+                            if(c.hotbar!=null)owner.inventory().setMenuSlot(c.button==40?45:36,c.hotbar);
                             if(c.click==THROW){
                                 var toss=new LiveItemTransfers(world.liveItems(DIM).orElseThrow(),id,()->new LiveItemTransfers.Toss(
                                         new Vec3(pos.x()+.5,pos.y()+1,pos.z()+.5),new Vec3(0,0,0)));
@@ -235,12 +242,30 @@ public final class StockBrewedAdvancementOwnerTest {
                                 });
                                 view.click(c.slot,c.button,c.click);eq(c.bottle,menu.slot(0));eq(List.of(),actual);
                             }
+                            // An actual occupied overflow must refuse unchanged
+                            // if its physical throw owner is absent, even when
+                            // the native slot accepts this bottle type.
+                            if(c.label.equals("overflow-thrown")){
+                                var priorSource=owner.inventory().menuSlot(36);
+                                view.click(c.slot,c.button,c.click);
+                                eq(c.bottle,menu.slot(0));eq(priorSource,owner.inventory().menuSlot(36));
+                                eq(List.of(),actual);eq(0,stats.value("minecraft:custom","minecraft:drop"));
+                                var toss=new LiveItemTransfers(world.liveItems(DIM).orElseThrow(),id,()->new LiveItemTransfers.Toss(
+                                        new Vec3(pos.x()+.5,pos.y()+1,pos.z()+.5),new Vec3(0,0,0)));
+                                owner.withItemTransfers(()->toss);
+                                eq(List.of("brewed","thrown"),row.effects);
+                            }
                             byte[] prior=ledger.snapshot();
                             view.click(c.slot,c.button,c.click);
                             try{verify(row,view,menu);}catch(AssertionError e){throw new AssertionError(row.label,e);}
                             eq(potionContents(row.taken)?List.of(row.taken):List.of(),actual);
                             eq(row.grants,awards.size());bytes(row.grants>0?row.snapshot:prior,ledger.snapshot(),row.label);
-                            if(c.click==THROW)world.flushItemTransfers(DIM);
+                            eq(row.secondHotbar,owner.inventory().menuSlot(37));
+                            if(row.thrown!=null){
+                                eq(1,stats.value("minecraft:dropped",StockItemData.name(row.thrown.item())));
+                                eq(1,stats.value("minecraft:custom","minecraft:drop"));
+                                world.flushItemTransfers(DIM);
+                            }else eq(0,stats.value("minecraft:custom","minecraft:drop"));
                             view.close();did++;
                             var data=StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION))),
                                     owner.inventory(),owner.selected());
@@ -276,6 +301,12 @@ public final class StockBrewedAdvancementOwnerTest {
             var drops=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities")).read(COLUMN).entities();
             eq(true,drops.stream().anyMatch(t->t.children().get("Item") instanceof CompoundTag item&&
                     WATER.equals(StockItemData.fromOwnedStockPlay(item).stack())));
+            // The occupied hotbar overflow's exact displaced lingering potion
+            // remains a distinct physical item with the actual player's thrower.
+            var tossed=drops.stream().filter(t->t.children().get("Item") instanceof CompoundTag item&&
+                    LINGER.equals(StockItemData.fromOwnedStockPlay(item).stack())).findFirst().orElseThrow();
+            eq(new IntArrayTag(new int[]{0,63,0,CASES.size()}),tossed.children().get("Thrower"));
+            eq(new ShortTag((short)40),tossed.children().get("PickupDelay"));
             System.out.println(did+" actual selected station clicks; "+claims+" durable native criterion writes; "+saves+
                     " cold player inventories and "+did+" cold station rows; actual thrown potion in entity region");
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}

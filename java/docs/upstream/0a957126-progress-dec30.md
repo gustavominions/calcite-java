@@ -32,3 +32,21 @@ This is an incremental evidence index for revisions still partial or audited gap
 ## #1644 — independent native CPU consumer
 
 - Native Calx consumes Java's actual packed fill receipt via translate/could_be_given/fill_given/same_fill: 14 fills, 140,664 words, 1,890 cells, 950,272 subsequent density-zero carving checks and 3,628 schedules, exact learned bank and stdout SHA. CPU only; no device activation. Safe-span optimization rejected on actual full-fill A/B. See [fill cross-consumer](../JAVA-STOCK-FILL-CROSS-CONSUMER.md).
+
+## #1811 — ordinary periodic saved-data receipt
+
+- Three actual saved-data owners (scheduled events, random sequences, stopwatches) now freeze their exact typed images at the existing tick-owner boundary and serialize through the ordinary owned serial disk lane. Two subsequent real ticks and younger changes proceed while the physical earlier write is held; metadata/old-backup wait for accepted receipt. Native Save.Data physical six full envelopes (841 bytes) exact. Middle-file stale CAS retains accepted prefix and untouched suffix, exact retry. Existing entity priority and rescue path unchanged. See [saved-data checkpoint](../JAVA-STOCK-SAVED-DATA-CHECKPOINT.md).
+
+## #1769 — retained already-decorated stock starts
+
+- Three native first-ring old-seed strongholds, 355 ordered pieces across all 13 kinds, 294,912 raw f32 density values. Twelve actual terminal FULL save/reopen and packet pairs with 864 unchanged neighboring physical slots; current seed differs from saved old start. No active preterrain/TERRAIN admission, no custom geometry or providers. See [retained stock stronghold](../JAVA-RETAINED-STOCK-STRONGHOLD.md).
+
+## #1829 — native material run partition
+
+- Actual stock material surfaces now execute native-style unresolved vertical spans instead of restarting the entire graph per voxel. 22 material frames and five fused-carver frames, 54 complete columns, 4,952,064 block states and 1,066,340 exact wire bytes against Calx. Ore/3D/frozen/water/ceiling/clipped cases and scalar carved-top recalculation retained. See [surface spans](../JAVA-STOCK-SURFACE-SPANS.md).
+
+Scoped Java A/B measured independently on CPU6, three fresh JVM forks and 21 matched pairs per workload with identical full-state/height/mark digests: surface nine chunks pooled elapsed 426.485→320.851 ms (18/21 candidate wins), CPU 418.900→310.938 ms; fused actual carvers six chunks elapsed 472.289→319.461 ms (20/21), CPU 469.380→313.563 ms. Paired median speedups 1.219× surface / 1.326× fused carvers. This is a scoped Java-vs-Java comparison, not a server TPS or current perf-hot-paths-vs-Calx claim.
+
+## Additional ordinary stock menu parity (CAL-748)
+
+- Native occupied brewing bottle hotbar/offhand swap consumes one glass bottle and reinserts the displaced potion, including a real physical thrown remainder if full. Nineteen native actual menu receipts, 18 real selected station operations and cold inventory/station rows, ten exact durable grants, single statistic/throw callback. All 20 existing HotbarSwapTest cases now pass, including former depth-veto discrepancy. No guest/creative admission extension.

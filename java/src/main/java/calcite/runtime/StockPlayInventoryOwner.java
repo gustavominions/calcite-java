@@ -1573,6 +1573,45 @@ public final class StockPlayInventoryOwner {
         }
         @Override public boolean ordinaryPickup(int n){return mayPickup(n);}
         @Override public boolean ordinarySwapSlot(int n){return mayPickup(n);}
+        @Override public InventoryMenu.ActionOutcome swapOverflow(int target,int from,Stack source,Stack displaced,int capacity){
+            if(brewedReceipts==null||creativeMode()||spectatorMode()||contents.kind()!=StockStationMenu.Kind.BREWING_STAND||
+                    target<0||target>=3||from<start()+27||from>start()+36||capacity!=1||
+                    source.item()!=StockItemData.id("minecraft:glass_bottle")||!source.patch().isEmpty()||
+                    source.count()<2||source.count()>64||displaced.count()!=1)return InventoryMenu.ActionOutcome.UNSUPPORTED;
+            // Only already admitted ordinary stock bottles, without custom
+            // potion patches or wider slot/entity authority.
+            boolean plain=calcite.world.ManagedBrewStation.plainPotion(displaced);
+            if(displaced.patch().isEmpty()){
+                String name=StockItemData.name(displaced.item());
+                plain=name.equals("minecraft:glass_bottle")||name.equals("minecraft:potion")||
+                        name.equals("minecraft:splash_potion")||name.equals("minecraft:lingering_potion");
+            }
+            if(!plain)return InventoryMenu.ActionOutcome.UNSUPPORTED;
+            try{
+                var before=inventory.snapshot(selected);
+                var copy=PlayerInventory.restore(before.items(),before.equipment());
+                int fromMenu=from==start()+36?45:9+from-start();
+                copy.setMenuSlot(fromMenu,withCount(source,source.count()-1));
+                var plan=StockCursorReturn.planMenuClosePartial(copy,selected,displaced);
+                if(plan.isEmpty()||!plan.orElseThrow().apply(copy,selected,displaced))
+                    return InventoryMenu.ActionOutcome.UNSUPPORTED;
+                var remainder=plan.orElseThrow().remainder();
+                // Actual player thrower, held entity column and accepted
+                // physical transfer. Never erase the displaced stack when
+                // that owner is unavailable.
+                if(remainder!=null){
+                    var transfer=transfers==null?null:transfers.get();
+                    if(transfer==null)return InventoryMenu.ActionOutcome.DONE;
+                    var drop=transfer.preparePlayerMenuDrop(remainder,StockPlayInventoryOwner.this);
+                    if(drop.isEmpty()||!drop.orElseThrow().commit())return InventoryMenu.ActionOutcome.DONE;
+                }
+                commitReturnedInventory(copy);
+                setByPlayer(target,withCount(source,1));
+                taken(target,displaced);
+                if(remainder!=null)countDrop(remainder);
+                return InventoryMenu.ActionOutcome.DONE;
+            }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+        }
         @Override public boolean mayQuickCraft(int n,Stack s){return n<menuSize()&&mayPlace(n,s);}
         @Override public int itemMaximum(Stack s){return items.effective(s,Component.MAX_STACK_SIZE) instanceof NumberValue n?n.value():1;}
         @Override public int slotMaximum(int n,Stack s){return n>=0&&n<start()?contents.maximum(n,s):itemMaximum(s);}
@@ -1584,6 +1623,10 @@ public final class StockPlayInventoryOwner {
                 return StockItemData.hashVisiblePlay(s);
             }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         }
+        // Native fits_stack_save short-circuits on the already admitted stock
+        // registry. Whether a remainder can really be thrown is decided by
+        // the later owner-specific reservation, never by this shape check.
+        @Override public boolean fitsSwapDisplaced(Stack displaced){return true;}
         @Override public boolean fitsItemEntity(Stack s){return canThrow();}
         @Override public boolean commitCursorThrow(Stack s){return throwCursor(s);}
         @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){return throwSlot(this,n,before,taken,rest);}
@@ -2327,6 +2370,10 @@ public final class StockPlayInventoryOwner {
         @Override public PlayContainerPackets.HashedStack hashVisible(Stack s){
             try{return StockItemData.hashVisiblePlay(s);}catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         }
+        // Native fits_stack_save short-circuits on the already admitted stock
+        // registry. Whether a remainder can really be thrown is decided by
+        // the later owner-specific reservation, never by this shape check.
+        @Override public boolean fitsSwapDisplaced(Stack displaced){return true;}
         @Override public boolean fitsItemEntity(Stack s){return canThrow();}
         @Override public boolean commitCursorThrow(Stack s){return draft!=null?stageDrop(s,-1):throwCursor(s);}
         @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){
@@ -2450,6 +2497,10 @@ public final class StockPlayInventoryOwner {
             return StockPlayInventoryOwner.this.swapOverflow(this,target,target<10?-1:target-1,
                     from==46?45:from-1,source,displaced,capacity);
         }
+        // Native fits_stack_save short-circuits on the already admitted stock
+        // registry. Whether a remainder can really be thrown is decided by
+        // the later owner-specific reservation, never by this shape check.
+        @Override public boolean fitsSwapDisplaced(Stack displaced){return true;}
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
         @Override public boolean commitCraftingThrow(Stack stack) { return throwCursor(stack); }
@@ -2589,6 +2640,10 @@ public final class StockPlayInventoryOwner {
         @Override public int slotMaximum(int n, Stack stack) { return StockEquipmentSlots.armorSlot(n) != null ? 1 : itemMaximum(stack); }
         @Override public boolean quickMoveStackable(Stack stack) { return menuStackable(stack); }
         @Override public PlayerInventory.Equipment quickMoveEquipment(Stack stack) { return StockEquipmentSlots.preferred(stack); }
+        // Native fits_stack_save short-circuits on the already admitted stock
+        // registry. Whether a remainder can really be thrown is decided by
+        // the later owner-specific reservation, never by this shape check.
+        @Override public boolean fitsSwapDisplaced(Stack displaced){return true;}
         @Override public boolean fitsItemEntity(Stack stack) { return canThrow(); }
         @Override public boolean commitCursorThrow(Stack stack) { return throwCursor(stack); }
         @Override public boolean commitCraftingThrow(Stack stack) { return throwCursor(stack); }

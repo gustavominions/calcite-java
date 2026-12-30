@@ -39,6 +39,7 @@ public final class HotbarSwap {
         int count = world.count(source);
         if (count > cap) {
             if (target != null) {
+                if(!world.fitsSwapDisplaced(target))return ActionOutcome.DONE;
                 return world.swapOverflow(targetSlot, from, source, target, cap);
             }
             world.putSwapSource(from, sized(world, source, count - cap));

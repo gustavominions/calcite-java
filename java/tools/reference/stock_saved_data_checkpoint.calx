@@ -1,0 +1,55 @@
+// Pinned native ordinary Save.Data file owner. Use the real Java periodic
+// before/cut/next witness directory; compare each physical uncompressed image.
+module test.stock_saved_data_checkpoint
+import server.saving.{Saving,Save}
+import storage.players.{PlayerFiles}
+import storage.world.{read_compressed}
+import resources.identifier.{Identifier}
+import nbt.tag.{Accounter}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import java.uuid.{Uuid}
+import std.hash.{sha256}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java checkpoint witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_saved_data_checkpoint_{Uuid.random().to_string()}")
+    let data=join(root.copy(),"data/minecraft")
+    make_dir_all(data.copy())!
+    let players=join(root.copy(),"players/data")
+    make_dir_all(players.copy())!
+    let names=[String("scheduled_events"),String("random_sequences"),String("stopwatches")]
+    for name in names{
+        write(join(data.copy(),"{name}.dat"),read(join(input.copy(),"before/{name}.dat"))!)!
+    }
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles {folder: players},root.copy(),net.waker()!)
+    for phase in [String("cut"),String("next")]{
+        saving.hold()
+        for name in names{
+            let wanted=join(input.copy(),"{phase}/{name}.dat")
+            var quota=Accounter.with_quota(1048576)
+            let decoded=read_compressed(wanted,mut quota)!
+            saving.save(Save.Data(Identifier{namespace:"minecraft",path:name.copy()},decoded["data"].copy()))
+        }
+        saving.release();saving.wait()
+        let done=saving.take_done()
+        assert(done.len()==3,"missing native save receipts")
+        for lines in done{assert(lines.is_empty(),"native save diagnostics")}
+        for name in names{
+            let actual=decompress(read(join(data.copy(),"{name}.dat"))!,Format.Gzip,1048576)!
+            let expected=decompress(read(join(input.copy(),"{phase}/{name}.dat"))!,Format.Gzip,1048576)!
+            assert(actual==expected,"physical encoded saved-data differs: {phase} {name}")
+            println("{phase}\t{name}\t{actual.len()}\t{hex(sha256(actual))}")
+        }
+    }
+    remove_dir_all(root)!
+}

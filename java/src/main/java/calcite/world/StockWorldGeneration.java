@@ -382,12 +382,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             return new ProvenStructuredRetrogen(actual,proof);
         }catch(UnsupportedOperationException freshMismatch){
             if(!savedLoaderAllowed)throw freshMismatch;
-            // Native saved start ownership is authoritative. Only the
-            // exact stock immutable jigsaw loader can explain geometry
-            // not present in current fresh generation. The preterrain
+            // Native saved start ownership is authoritative. The exact
+            // stock immutable jigsaw loader, and for already-decorated or
+            // lit bodies the canonical stock stronghold loader, can explain
+            // geometry not present in current fresh generation. The preterrain
             // empty-own-start filter above already refused any fresh
             // below-zero addition; a saved TERRAIN uses in_fresh_order.
-            var retained=actual.retainedSavedJigsawView(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts));
+            var retained=actual.retainedSavedJigsawView(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts),stage!=2);
             var proof=retained.proof();
             if(!proof.adapted()||!proof.structures().equals(centerStructures))
                 throw new UnsupportedOperationException(prefix+" center influence differs from retained saved jigsaw proof");

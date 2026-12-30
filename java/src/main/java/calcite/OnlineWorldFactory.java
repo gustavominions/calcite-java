@@ -776,13 +776,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             private void pollStockCheckpoint()throws IOException{
-                try{if(world.collectOrdinaryEntityCheckpoint(false))metadataCheckpoint.entitiesAccepted(metadataLane);}
-                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.entitiesRefused(failure);throw failure;}
+                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false))metadataCheckpoint.ownersAccepted(metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
                 metadataCheckpoint.poll();
             }
             private void drainStockCheckpoint()throws IOException{
-                try{world.collectOrdinaryEntityCheckpoint(true);metadataCheckpoint.entitiesAccepted(metadataLane);}
-                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.entitiesRefused(failure);throw failure;}
+                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);metadataCheckpoint.ownersAccepted(metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
                 metadataCheckpoint.drain();
             }
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
@@ -801,19 +801,23 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             private void checkpointStock(long nowNanos,boolean deferredEntities)throws IOException {
                     drainStockCheckpoint(); // no overlapping metadata bases
-                    scheduleSave.checkpoint();
-                    if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
-                    else sequenceSave.checkpoint();
-                    stopwatchSave.checkpoint();
+                    boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()
+                            &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
+                    if(!savedDataHanded){
+                        scheduleSave.checkpoint();
+                        if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
+                        else sequenceSave.checkpoint();
+                        stopwatchSave.checkpoint();
+                    }
                     world.checkpointChunks();
-                    boolean entityHanded=deferredEntities&&world.beginOrdinaryEntityCheckpoint(metadataLane);
+                    boolean entityHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryEntityCheckpoint(metadataLane);
                     if(!entityHanded)world.checkpointEntities();
                     save.checkpointStockMapFrames();
                     world.checkpointTickets();
                     save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
-                    if(entityHanded)metadataCheckpoint.waitForEntities(checkpoint);
+                    if(entityHanded||savedDataHanded)metadataCheckpoint.waitForOwners(checkpoint);
                     else metadataCheckpoint.publish(checkpoint,metadataLane);
             }
             public void close() throws IOException {

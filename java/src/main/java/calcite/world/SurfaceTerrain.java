@@ -2,6 +2,7 @@ package calcite.world;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,8 +27,89 @@ public final class SurfaceTerrain {
     private static final int BOTTOM_CEILING=-32512;
     // ClimateRouter's chunk_surface_level field.
     private static final int PRELIMINARY_SURFACE=7;
-    @FunctionalInterface private interface Rule { int choose(Cursor cursor); }
-    @FunctionalInterface private interface Condition { boolean matches(Cursor cursor); }
+    @FunctionalInterface private interface Rule {
+        int choose(Cursor cursor);
+        /** Native apply_spans: only yet-unanswered solid positions enter a rule. */
+        default void paint(Cursor c,SolidRun run,BitSet remaining,Spans scratch,int depth){
+            for(int i=remaining.previousSetBit(run.top-run.base);i>=0;i=remaining.previousSetBit(i-1)){
+                run.at(c,i);int state=choose(c);
+                if(state!=NONE){scratch.made[i]=state;remaining.clear(i);}
+            }
+        }
+    }
+    @FunctionalInterface private interface Condition {
+        boolean matches(Cursor c);
+        default void select(Cursor c,SolidRun run,BitSet remaining,BitSet pass){
+            for(int i=remaining.previousSetBit(run.top-run.base);i>=0;i=remaining.previousSetBit(i-1)){
+                run.at(c,i);if(matches(c))pass.set(i);
+            }
+        }
+    }
+    @FunctionalInterface private interface ColumnCondition extends Condition {
+        @Override default void select(Cursor c,SolidRun run,BitSet remaining,BitSet pass){
+            run.at(c,run.top-run.base);if(matches(c))pass.or(remaining);
+        }
+    }
+    @FunctionalInterface private interface Partition { void split(Cursor c,SolidRun run,BitSet remaining,BitSet pass); }
+    private static Condition partition(Condition scalar,Partition partition){
+        return new Condition(){
+            public boolean matches(Cursor c){return scalar.matches(c);}
+            public void select(Cursor c,SolidRun run,BitSet remaining,BitSet pass){partition.split(c,run,remaining,pass);}
+        };
+    }
+    private record SolidRun(int base,int top,int bottom,int aboveTop,int ceiling,int water){
+        void at(Cursor c,int i){c.y=base+i;c.above=top-c.y+aboveTop;c.below=c.y-ceiling+1;c.water=water;}
+        void atLeast(BitSet remaining,BitSet pass,long height){
+            pass.or(remaining);int cut=(int)Math.clamp(height-base,0L,(long)top-base+1);pass.clear(0,cut);
+        }
+        void atMost(BitSet remaining,BitSet pass,long height){
+            pass.or(remaining);int cut=(int)Math.clamp(height-base+1,0L,(long)top-base+1);
+            if(cut<pass.length())pass.clear(cut,pass.length());
+        }
+    }
+    /** Scratch is per column request, not shared by saved or live worlds. */
+    private static final class Spans{
+        final int[] made;
+        final BitSet remaining=new BitSet();
+        final BitSet[] masks=new BitSet[98];
+        Spans(int height){made=new int[height];}
+        BitSet mask(int depth){
+            if(masks[depth]==null)masks[depth]=new BitSet(made.length);
+            var bits=masks[depth];bits.clear();return bits;
+        }
+    }
+    private static Rule blockRule(int state){
+        return new Rule(){
+            public int choose(Cursor c){return state;}
+            public void paint(Cursor c,SolidRun run,BitSet remaining,Spans scratch,int depth){
+                for(int i=remaining.nextSetBit(0);i>=0;){
+                    int end=remaining.nextClearBit(i);Arrays.fill(scratch.made,i,end,state);i=remaining.nextSetBit(end);
+                }
+                remaining.clear();
+            }
+        };
+    }
+    private static Rule sequenceRule(List<Rule> children){
+        return new Rule(){
+            public int choose(Cursor c){
+                for(var branch:children){int value=branch.choose(c);if(value!=NONE)return value;}
+                return NONE;
+            }
+            public void paint(Cursor c,SolidRun run,BitSet remaining,Spans scratch,int depth){
+                for(var branch:children){if(remaining.isEmpty())return;branch.paint(c,run,remaining,scratch,depth+1);}
+            }
+        };
+    }
+    private static Rule conditionRule(Condition pred,Rule then){
+        return new Rule(){
+            public int choose(Cursor c){return pred.matches(c)?then.choose(c):NONE;}
+            public void paint(Cursor c,SolidRun run,BitSet remaining,Spans scratch,int depth){
+                var pass=scratch.mask(depth);pred.select(c,run,remaining,pass);
+                if(pass.isEmpty())return;
+                remaining.andNot(pass);then.paint(c,run,pass,scratch,depth+1);remaining.or(pass);
+            }
+        };
+    }
     @FunctionalInterface private interface Positional { WorldgenRandomBits at(int x,int y,int z); }
 
     private final SurfaceAssets assets;
@@ -150,8 +232,9 @@ public final class SurfaceTerrain {
         if(oreRule)for(int x=0;x<16;x++)for(int z=0;z<16;z++)
             oreTop=Math.max(oreTop,Math.min(hi,from.worldSurface(x,z)));
         var c=new Cursor(context,biomes,biomeLevel.minY()>>2,(biomeLevel.topExclusive()-1)>>2,
-                quartLookup,preliminaryVolume,lo,Math.max(lo+1,oreTop));
+                quartLookup,preliminaryVolume,lo,Math.max(lo+1,oreTop),hi);
         int[] ceiling=new int[hi-lo];
+        var spans=new Spans(hi-lo);
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
             int at=(z<<4)|x, bx=(cx<<4)+x, bz=(cz<<4)+z;
             c.reset(bx,bz,
@@ -168,6 +251,10 @@ public final class SurfaceTerrain {
                 if(BLOCKS.air(id)||BLOCKS.fluid(id)) bottom=y+1;
                 ceiling[y-lo]=bottom;
             }
+            // The native material owner paints original solid runs before
+            // flushing carves; neither newly made air nor ore feeds a later
+            // rule's stone depth. Keep the original water/ceiling of each run.
+            paintRuns(c,blocks,at,lo,top,level,ceiling,spans);
             int above=0, water=Integer.MIN_VALUE;
             boolean carvedTop=false;
             for(int y=top-1;y>=lo;y--) {
@@ -181,7 +268,7 @@ public final class SurfaceTerrain {
                     if(!carved) carvedTop=false;
                 } else {
                     c.y=y; c.above=++above; c.below=y-ceiling[y-lo]+1; c.water=water;
-                    int next=root.choose(c);
+                    int next=spans.made[y-lo];
                     if(carved&&(next==NONE||!plan.protectedStates.contains(next))) {
                         int removed=carvedFluids.at(bx,y,bz);
                         if(removed!=STONE) {
@@ -227,6 +314,25 @@ public final class SurfaceTerrain {
             }
         }
         return new NoiseTerrain.Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+    }
+
+    private void paintRuns(Cursor cursor,int[] blocks,int column,int low,int high,NoiseTerrain.Level level,
+                           int[] ceiling,Spans scratch){
+        Arrays.fill(scratch.made,NONE);
+        int above=0,water=Integer.MIN_VALUE;
+        for(int y=high-1;y>=low;){
+            int old=blocks[((y-level.minY())<<8)|column];
+            if(BLOCKS.air(old)){above=0;water=Integer.MIN_VALUE;y--;continue;}
+            if(BLOCKS.fluid(old)){if(water==Integer.MIN_VALUE)water=y+1;y--;continue;}
+            int top=y;
+            do{y--;if(y<low)break;old=blocks[((y-level.minY())<<8)|column];}
+            while(!BLOCKS.air(old)&&!BLOCKS.fluid(old));
+            int bottom=y+1;
+            var run=new SolidRun(low,top,bottom,above+1,ceiling[top-low],water);
+            var remaining=scratch.remaining;remaining.clear();remaining.set(bottom-low,top-low+1);
+            root.paint(cursor,run,remaining,scratch,0);
+            above+=top-bottom+1;
+        }
     }
 
     private int badlands(int[] blocks,int column,int x,int z,int height,int lo,int hi,NoiseTerrain.Level level) {
@@ -296,6 +402,8 @@ public final class SurfaceTerrain {
         final QuartLookup quartLookup;
         final TerrainNoise.Volume preliminaryVolume;
         final int oreBottom,oreTop;
+        final String[] blockBiomes;
+        final int[] biomeEpoch;
         private java.util.IdentityHashMap<Object,OreFields> preparedOres;
         final double[] noise2=new double[columnNoiseSlots.size()];
         final int[] noiseEpoch=new int[columnNoiseSlots.size()];
@@ -303,9 +411,10 @@ public final class SurfaceTerrain {
         int x,y,z,above,below,water,surfaceDepth,minSurface;
         boolean steep;
         Cursor(ClimateRouter.Context densityScratch,Map<BiomeZoom.Quart,String> biomes,int lowQuart,int highQuart,
-               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,int oreBottom,int oreTop) {
+               QuartLookup quartLookup,TerrainNoise.Volume preliminaryVolume,int oreBottom,int oreTop,int high) {
             this.preliminaryVolume=preliminaryVolume;
             this.oreBottom=oreBottom;this.oreTop=oreTop;
+            blockBiomes=new String[high-oreBottom+1];biomeEpoch=new int[blockBiomes.length];
             this.densityScratch=densityScratch; this.biomeCache=biomes; this.lowQuart=lowQuart; this.highQuart=highQuart;
             this.quartLookup=quartLookup;
         }
@@ -337,10 +446,16 @@ public final class SurfaceTerrain {
             return noise2[slot];
         }
         String biome() {
+            int i=y-oreBottom,at=i>=0&&i<blockBiomes.length?i:-1;
+            // Native Runs.block_biome retains one block-biome result per Y
+            // as successive conditions partition the same column.
+            if(at>=0&&biomeEpoch[at]==epoch)return blockBiomes[at];
             BiomeZoom.Quart corner=zoom.corner(x,y,z);
             // Persisted noise biome palettes clamp Y to the neighbor chunk's vertical range.
             var key=new BiomeZoom.Quart(corner.x(),Math.clamp(corner.y(),lowQuart,highQuart),corner.z());
-            return biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+            String biome=biomeCache.computeIfAbsent(key,k->quartLookup.at(k.x(),k.y(),k.z()));
+            if(at>=0){blockBiomes[at]=biome;biomeEpoch[at]=epoch;}
+            return biome;
         }
         int preliminary() {
             if(minSurface==Integer.MIN_VALUE) {
@@ -360,17 +475,11 @@ public final class SurfaceTerrain {
         return switch(SurfaceRuleCodec.type(fields)) {
             case "minecraft:block","block" -> {
                 int id=state(fields.get("result_state"));
-                yield cursor->id;
+                yield blockRule(id);
             }
             case "minecraft:sequence","sequence" -> {
                 var children=ClimateRouter.list(fields.get("sequence")).stream().map(v->compileRule(v,recursion+1)).toList();
-                yield cursor->{
-                    for (var branch:children) {
-                        int output=branch.choose(cursor);
-                        if(output!=NONE) return output;
-                    }
-                    return NONE;
-                };
+                yield sequenceRule(children);
             }
             case "minecraft:bandlands","bandlands" -> {
                 var noise=noise("minecraft:clay_bands_offset");
@@ -418,7 +527,7 @@ public final class SurfaceTerrain {
             case "minecraft:condition","condition" -> {
                 var predicate=compileCondition(fields.get("if_true"),recursion+1);
                 var next=compileRule(fields.get("then_run"),recursion+1);
-                yield cursor->predicate.matches(cursor)?next.choose(cursor):NONE;
+                yield conditionRule(predicate,next);
             }
             default -> throw new IllegalArgumentException("unsupported material rule: "+fields.get("type"));
         };
@@ -443,34 +552,50 @@ public final class SurfaceTerrain {
                 }
                 var noise=noise(key);
                 int slot=threeD?-1:columnSlot(noise);
-                yield cursor->{ double v=cursor.noise(noise,slot,threeD); return v>=lo&&v<=hi; };
+                Condition predicate=cursor->{double v=cursor.noise(noise,slot,threeD);return v>=lo&&v<=hi;};
+                yield threeD?predicate:(ColumnCondition)predicate::matches;
             }
             case "minecraft:vertical_gradient","vertical_gradient" -> {
                 String id=ClimateRouter.qualified(text(f.get("random_name")));
                 Positional random=factory(id);
                 int trueAt=anchor(f.get("true_at_and_below")),falseAt=anchor(f.get("false_at_and_above"));
-                yield cursor->cursor.y<=trueAt || (cursor.y<falseAt
+                Condition scalar=cursor->cursor.y<=trueAt || (cursor.y<falseAt
                         && random.at(cursor.x,cursor.y,cursor.z).nextFloat() < 1.0-((double)cursor.y-trueAt)/(falseAt-(double)trueAt));
+                yield partition(scalar,(c,r,in,out)->{
+                    r.atMost(in,out,trueAt);
+                    int hi=Math.min(r.top,falseAt-1)-r.base,lo=Math.max(r.bottom,trueAt+1)-r.base;
+                    if(hi>=lo)for(int i=in.previousSetBit(hi);i>=lo;i=in.previousSetBit(i-1)){
+                        r.at(c,i);if(scalar.matches(c))out.set(i);
+                    }
+                });
             }
             case "minecraft:y_above","y_above" -> {
                 int at=anchor(f.get("anchor")),m=multiplier(f.get("surface_depth_multiplier"));
                 boolean add=bool(f.get("add_stone_depth"));
-                yield cursor->cursor.y+(add?cursor.above:0)>=at+m*cursor.surfaceDepth;
+                yield partition(cursor->cursor.y+(add?cursor.above:0)>=at+m*cursor.surfaceDepth,(c,r,in,out)->{
+                    int cutoff=at+m*c.surfaceDepth;
+                    if(add){if(r.top+r.aboveTop>=cutoff)out.or(in);}else r.atLeast(in,out,cutoff);
+                });
             }
             case "minecraft:water","water" -> {
                 int at=integer(f.get("offset")),m=multiplier(f.get("surface_depth_multiplier"));
                 boolean add=bool(f.get("add_stone_depth"));
-                yield cursor->cursor.water==Integer.MIN_VALUE
-                        || cursor.y+(add?cursor.above:0)>=cursor.water+at+m*cursor.surfaceDepth;
+                yield partition(cursor->cursor.water==Integer.MIN_VALUE
+                        || cursor.y+(add?cursor.above:0)>=cursor.water+at+m*cursor.surfaceDepth,(c,r,in,out)->{
+                    if(r.water==Integer.MIN_VALUE){out.or(in);return;}
+                    int cutoff=r.water+at+m*c.surfaceDepth;
+                    if(add){if(r.top+r.aboveTop>=cutoff)out.or(in);}else r.atLeast(in,out,cutoff);
+                });
             }
             case "minecraft:temperature","temperature" -> cursor->
                     !(SurfaceTemperatures.at(assets,cursor.biome(),cursor.x,cursor.y,cursor.z,settings.sea())>=0.15f);
-            case "minecraft:steep","steep" -> cursor->cursor.steep;
-            case "minecraft:hole","hole" -> cursor->cursor.surfaceDepth<=0;
-            case "minecraft:above_preliminary_surface","above_preliminary_surface" -> cursor->cursor.y>=cursor.preliminary();
+            case "minecraft:steep","steep" -> (ColumnCondition)cursor->cursor.steep;
+            case "minecraft:hole","hole" -> (ColumnCondition)cursor->cursor.surfaceDepth<=0;
+            case "minecraft:above_preliminary_surface","above_preliminary_surface" -> partition(cursor->cursor.y>=cursor.preliminary(),
+                    (c,r,in,out)->r.atLeast(in,out,c.preliminary()));
             case "minecraft:not","not" -> {
                 var inner=compileCondition(f.get("invert"),recursion+1);
-                yield cursor->!inner.matches(cursor);
+                yield partition(cursor->!inner.matches(cursor),(c,r,in,out)->{inner.select(c,r,in,out);out.xor(in);});
             }
             case "minecraft:stone_depth","stone_depth" -> {
                 int offset=integer(f.get("offset")),range=integer(f.get("secondary_depth_range"));
@@ -480,9 +605,13 @@ public final class SurfaceTerrain {
                 if(!ceiling&&!kind.equals("floor")) throw new IllegalArgumentException("stone_depth surface_type");
                 TerrainNoise secondary=range==0?null:noise("minecraft:surface_secondary");
                 int slot=range==0?-1:columnSlot(secondary);
-                yield cursor->(ceiling?cursor.below:cursor.above)
+                yield partition(cursor->(ceiling?cursor.below:cursor.above)
                         <=1+offset+(add?cursor.surfaceDepth:0)
-                        +(range==0?0:(int)((cursor.noise(secondary,slot,false)+1.0)/2.0*range));
+                        +(range==0?0:(int)((cursor.noise(secondary,slot,false)+1.0)/2.0*range)),(c,r,in,out)->{
+                    int most=1+offset+(add?c.surfaceDepth:0)+(range==0?0:(int)((c.noise(secondary,slot,false)+1.0)/2.0*range));
+                    if(ceiling)r.atMost(in,out,(long)r.ceiling+most-1);
+                    else r.atLeast(in,out,(long)r.top+r.aboveTop-most);
+                });
             }
             default -> throw new IllegalArgumentException("unsupported material condition: "+f.get("type"));
         };

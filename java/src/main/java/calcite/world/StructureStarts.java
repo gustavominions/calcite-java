@@ -168,6 +168,13 @@ final class StructureStarts {
      * prediction; no absent fresh start is inserted. */
     StructureStarts retainedSavedJigsawWindow(ChunkPos center,Map<ChunkPos,CompoundTag> physical,
                                              SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        return retainedSavedJigsawWindow(center,physical,geometry,templates,facts,false);
+    }
+
+    /** Strongholds are admitted only after decoration; leave the existing
+     * saved jigsaw preterrain/TERRAIN no-placement owner unchanged. */
+    StructureStarts retainedSavedJigsawWindow(ChunkPos center,Map<ChunkPos,CompoundTag> physical,
+             SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts,boolean allowStronghold){
         var view=placementView();
         for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++){
             var pos=new ChunkPos(x,z);var saved=physical.get(pos);
@@ -176,18 +183,24 @@ final class StructureStarts {
             var remaining=new HashMap<>(saved.children());var retained=new ArrayList<Start>();
             for(var fresh:startsAt(x,z)){
                 var tag=remaining.remove(fresh.id());
-                if(tag!=null)retained.add(provedSavedStart(pos,fresh.id(),tag,geometry,templates,facts));
+                if(tag!=null)retained.add(provedSavedStart(pos,fresh.id(),tag,geometry,templates,facts,allowStronghold));
             }
             for(var entry:remaining.entrySet())
-                retained.add(provedSavedStart(pos,entry.getKey(),entry.getValue(),geometry,templates,facts));
+                retained.add(provedSavedStart(pos,entry.getKey(),entry.getValue(),geometry,templates,facts,allowStronghold));
             view.putStarts(pos,List.copyOf(retained));
         }
         return view;
     }
 
     private static Start provedSavedStart(ChunkPos pos,String name,Tag tag,
-                                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+                                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts,
+                                          boolean allowStronghold){
         if(tag instanceof CompoundTag raw){
+            if(allowStronghold&&name.equals("minecraft:stronghold")){
+                var loaded=SavedTemplateStarts.exactStockStrongholdStart(name,pos,raw,geometry);
+                if(loaded.isPresent())return loaded.orElseThrow();
+                throw new UnsupportedOperationException("saved start has no exact stock stronghold loader proof at "+pos+" for "+name);
+            }
             // In the old-geometry route every positive physical start needs
             // the actual saved loader proof, even if a fresh prediction
             // happens to match it. No unknown neighboring piece is ignored.

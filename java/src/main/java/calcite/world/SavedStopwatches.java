@@ -100,6 +100,7 @@ final class SavedStopwatches {
         dirty=true;return true;
     }
     boolean needsSave(){return dirty||!saved.isEmpty();}
+    void checkpointRefused(){dirty=true;}
     void checkpointed(){dirty=false;}
     CompoundTag packed(){
         var rows=new HashMap<String,Tag>();
