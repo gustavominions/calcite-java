@@ -1,0 +1,26 @@
+module local_directory_page_fixture
+
+import plugin.directory_listing.{description_of, translations_from_bytes}
+import plugin.directory_canonical.{canonical}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+
+pub fn main() {
+    let values = args()
+    assert(values.len() % 2 == 0)
+    for i in 0..values.len() / 2 {
+        let value = read(values[i * 2 + 1].copy())!
+        if values[i * 2] == "d" {
+            match description_of(value) {
+                ok(text) => println("ok\t{hex(text.to_bytes())}"),
+                err(why) => println("error\t{hex(why.to_bytes())}"),
+            }
+        } else {
+            match translations_from_bytes(value) {
+                ok(found) => println("ok\t{hex(canonical(found)!.to_bytes())}"),
+                err(why) => println("error\t{hex(why.to_bytes())}"),
+            }
+        }
+    }
+}

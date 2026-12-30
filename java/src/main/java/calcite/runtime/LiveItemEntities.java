@@ -366,6 +366,9 @@ public final class LiveItemEntities {
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
+        /** Current held neutral adult kin's ground-navigation target. */
+        default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}
+
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
@@ -2645,6 +2648,8 @@ public final class LiveItemEntities {
 
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
+    StockFollowParent nativeFollowParent(UUID victim){check();return mobs.nativeFollowParent(victim);}
+
 
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}

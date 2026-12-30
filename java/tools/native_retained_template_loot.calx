@@ -1,0 +1,151 @@
+/// All official template-authored ordinary randomizable loot stubs,
+/// through the actual native template and loaded packed chunk owners.
+module native_retained_template_loot
+
+import nbt.tag.{Tag,Accounter}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import storage.chunk.{ChunkFormat,ChunkData,ChunkRest}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import storage.world.{read_gzipped}
+import server.chunk_jobs.{ChunkContext,Loaded,prepare,pending_read,lit_as_saved}
+import world.chunk.{BlockStates,Chunk}
+import world.pos.{ChunkPos}
+import world.light.{LightStates}
+import registry.components.{ItemCodecs}
+import worldgen.facts.{Facts}
+import worldgen.template.{Templates}
+import worldgen.block_entities.{loaded_reporting,randomizable}
+import worldgen.region.{RegionChunk}
+import random.legacy.{LegacyRandom}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn emit(out: mut List<u8>,rows: List<Tag>) {
+    var bytes=List<u8>()
+    Tag.List(rows.copy()).write_any(mut bytes)!
+    word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+}
+fn has_loot(root: JavaHashMap<String,Tag>) -> bool {
+    let Tag.List(blocks)=root["blocks"] else return false
+    for row in blocks {
+        let Tag.Compound(block)=row else continue
+        let Tag.Compound(data)=block.find("nbt") else continue
+        if data.contains("LootTable") {return true}
+    }
+    return false
+}
+struct SourceRow {
+    template: String
+    palette: u32
+    x: i32
+    y: i32
+    z: i32
+    state: u32
+    block: String
+    kind: String
+    data: JavaHashMap<String,Tag>
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let format=ChunkFormat.new(reg)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let facts=Facts.new(blocks,fluids,table.copy())!
+    let zip=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let prefix="data/minecraft/structure/"
+    var count=0u32
+    var excluded=0u32
+    var rows=List<SourceRow>()
+    for i in 0..zip.len() {
+        let path=zip.name(i)
+        if not path.starts_with(prefix) or not path.ends_with(".nbt") {continue}
+        count+=1
+        // Native NBT scan of every official template; retain only those
+        // with a loot field for the real stock template loader.
+        var acc=Accounter.unlimited()
+        let root=read_gzipped(zip.read(i)!,mut acc)!
+        if not has_loot(root) {continue}
+        let short=path[prefix.len()..path.len()-4]
+        let name="minecraft:{short}"
+        var templates=Templates.new()
+        let idx=templates.get_or_create(zip,facts,name.copy())!
+        let t=templates.list[idx].value.copy()
+        for p in 0..t.palettes.len() {
+            for b in t.palettes[p] {
+                if b.data==0 {continue}
+                let data=t.datas[usize(b.data)-1].copy()
+                let Tag.Str(_)=data.find("LootTable") else continue
+                let kind=facts.state_entity_kind(b.state) ?? String()
+                // The existing stock retained container and decorated-pot
+                // codecs, not archaeology/spawner or arbitrary block data.
+                if kind!="minecraft:chest" and kind!="minecraft:trapped_chest" and kind!="minecraft:barrel" and kind!="minecraft:dispenser" and kind!="minecraft:dropper" and kind!="minecraft:decorated_pot" {excluded+=1;continue}
+                if not randomizable(kind) {panic("not native randomizable container")}
+                let block=blocks.name_of(usize(facts.block(b.state)))!
+                rows.push(SourceRow {template:name.copy(),palette:u32.wrap(p),x:b.x,y:b.y,z:b.z,state:b.state,block:block,kind:kind,data:data})
+            }
+        }
+    }
+    var manifest=List<Tag>()
+    var saved=List<Tag>()
+    let pos=ChunkPos {x:-19,z:-11}
+    var body=Chunk.new(table,-64,24,format.plains)
+    var random=LegacyRandom.new(4124)
+    // As template placement, load the actual template's native typed data
+    // and assign the randomizable seed. The fixture's in-column coordinates
+    // are synthetic; its exact state, named table and native own fields
+    // are from the real authenticated template rows.
+    for i in 0..rows.len() {
+        let row=rows[i].copy()
+        var s=JavaHashMap<String,Tag>()
+        s.insert("template",Tag.Str(row.template.copy()));s.insert("palette",Tag.Int(i32.wrap(row.palette)))
+        s.insert("pos",Tag.IntArray([row.x,row.y,row.z]))
+        s.insert("state",Tag.Int(i32.wrap(row.state)));s.insert("block",Tag.Str(row.block.copy()))
+        s.insert("type",Tag.Str(row.kind.copy()));s.insert("authored",Tag.Compound(row.data.copy()))
+        manifest.push(Tag.Compound(s))
+        var data=row.data.copy()
+        data.insert("LootTableSeed",Tag.Long(random.next_long()))
+        var problems=List<String>()
+        var loaded=loaded_reporting(row.kind.copy(),data,some(items.copy()),none,mut problems)!
+        if not problems.is_empty() {panic("native authored loot source codec disagreement")}
+        loaded.insert("components",Tag.Compound(JavaHashMap<String,Tag>()))
+        let local=i32.wrap(i)
+        let x=(local*11+3)&15
+        let z=(local*7+5)&15
+        let y=48+local/16
+        _=body.set_block(table,x,y,z,row.state)
+        loaded.insert("id",Tag.Str(row.kind.copy()));loaded.insert("keepPacked",Tag.Byte(1))
+        loaded.insert("x",Tag.Int((pos.x<<4)+x));loaded.insert("y",Tag.Int(y));loaded.insert("z",Tag.Int((pos.z<<4)+z))
+        saved.push(Tag.Compound(loaded))
+    }
+    var rest=ChunkRest.empty(24)
+    for i in 0..saved.len() {rest.block_entities.push(saved[saved.len()-1-i].copy())}
+    var out=List<u8>();word(mut out,count);word(mut out,excluded)
+    emit(mut out,manifest);emit(mut out,rest.block_entities)
+    let ctx=ChunkContext {format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    var lit=ChunkData.generated(format,pos,body,rest.copy())
+    lit.status=format.unspawned_status();lit.light_correct=true
+    var bytes=List<u8>();lit.write_bytes(format,mut bytes)!
+    let stored=pending_read(encode(bytes,Compression.Stored))
+    let prepared=prepare(pos,ChunkRead.Stored(stored),ctx,LightStates.new(),mut logs)
+    let Loaded.Saved(promoted)=lit_as_saved(prepared,false,false) else panic("native saved loot LIGHT not promoted")
+    emit(mut out,promoted.rest!.block_entities())
+    var data=ChunkData.generated(format,pos,body,rest)
+    data.status=format.init_light_status()
+    let region=RegionChunk.saved(facts,data,-64,384)
+    emit(mut out,region.saved_block_entities(facts,mut logs))
+    write(out);flush()
+}

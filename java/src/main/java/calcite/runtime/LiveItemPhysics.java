@@ -3483,6 +3483,21 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             return true;
         }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
     }
+    @Override public BlockPos nativeParentTarget(Vec3 feet,float height){
+        if(!captureResidentReads||feet.y()!=Math.floor(feet.y())||!headlessFrameAudienceFree()
+                ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z())))return null;
+        var at=readBlock(feet,0);
+        // Native createPath normalizes this actual adult's block. The
+        // bounded ordinary flat target is already air over full neutral
+        // support; no speculative normalization or holder request.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=at.y();y<at.y()+(int)Math.ceil(height);y++)
+                if(!climbExitAir(reads.state(new BlockPos(at.x(),y,at.z())).orElse(-1)))return null;
+            if(!inertEscapeCube(reads.state(at.offset(0,-1,0)).orElse(-1)))return null;
+        }
+        baseResidentReads.peek(at);baseResidentReads.load(at);
+        return at;
+    }
     @Override public Double nativeGroundFollowY(Vec3 wanted,float height){
         int x=floor(wanted.x()),y=floor(wanted.y()),z=floor(wanted.z());
         if(!stockGroundNavigation()||!residentSearchAccessible(new ChunkPos(x>>4,z>>4)))return null;

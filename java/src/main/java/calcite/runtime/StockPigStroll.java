@@ -6,7 +6,7 @@ import calcite.world.WorldgenRandom;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Native ordinary pig's Stroll/LookAround selector. The actual held
+/** Native ordinary farm Stroll/LookAround selector. The actual held
  * land-choice and Navigation owners supply the candidate route. */
 final class StockPigStroll {
     record State(StockGroundMotion.Voice voice,StockFloatGoal.Look look,boolean running,BlockPos target,
@@ -19,7 +19,11 @@ final class StockPigStroll {
                 StockGroundFollow nav,StockGroundFollow.Fence fence,boolean started,ResidentIdleAmbient.Sound ambient){}
     static Turn step(State before,int id,int tick,int noAction,ResidentIdleAmbient.Kind voice,Vec3 at,boolean silent,
                      StockDryStroll.Search search){
-        var ambient=StockGroundMotion.ambient(before.voice(),voice,at,silent);
+        return step(before,id,tick,noAction,voice,at,silent,1F,search);
+    }
+    static Turn step(State before,int id,int tick,int noAction,ResidentIdleAmbient.Kind voice,Vec3 at,boolean silent,
+                     float pitchBase,StockDryStroll.Search search){
+        var ambient=StockGroundMotion.ambient(before.voice(),voice,at,silent,pitchBase);
         var random=WorldgenRandom.Legacy.fromState(ambient.next().random());
         var look=before.look();var target=before.target();var nav=before.nav().copy();var fence=before.fence();
         boolean running=before.running(),started=false;

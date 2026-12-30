@@ -70,6 +70,33 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
+    @Override public boolean listensForStockItemWear(){return plugins.listens("player_item_wear")||next.listensForStockItemWear();}
+    @Override public void stockItemWear(PreparedCohortService.StockItemWear event)throws IOException{
+        var player=event.player();var connection=player.connection();
+        if(noticeWorld!=null&&connection!=null&&connection.peer()!=null&&connection.state()!=null&&connection.state().live()
+                &&connection.protocolState()==CalciteV1AdmissionView.PLAY&&player.selectorJoined()>0&&plugins.listens("player_item_wear")){
+            // The saved stock codec and bounded SPI frame stay authoritative;
+            // the read-only receipt cannot veto an already committed wear.
+            try{
+                var changes=new java.util.ArrayList<calcite.wire.NbtCodec.Tag>();
+                for(var row:event.changes()){
+                    var item=calcite.world.StockItemData.toSavedPlay(row.item());
+                    if(item==null)break;
+                    var fields=new java.util.HashMap<String,calcite.wire.NbtCodec.Tag>();
+                    fields.put("slot",new calcite.wire.NbtCodec.IntTag(row.slot()));fields.put("item",item);
+                    fields.put("max",new calcite.wire.NbtCodec.IntTag(row.max()));fields.put("left",new calcite.wire.NbtCodec.IntTag(row.left()));
+                    changes.add(new calcite.wire.NbtCodec.CompoundTag(fields));
+                }
+                if(!changes.isEmpty()&&changes.size()==event.changes().size()){
+                    byte[] encoded=calcite.wire.NbtCodec.writeNetwork(new calcite.wire.NbtCodec.ListTag(10,changes));
+                    if(encoded.length+16L<=PluginEvent.MAX_EVENT_BYTES)
+                        plugins.dispatch(new PluginEvent("player_item_wear",PluginEvent.Scope.REGION,false,
+                                Map.of("player",uuid(player.id()),"changes",encoded),Set.of()));
+                }
+            }catch(IOException unsupported){/* no widened stock codec or frame */}
+        }
+        next.stockItemWear(event);
+    }
     @Override public boolean listensForStockEquipment(){return equipmentNotices.retaining()||plugins.listens("player_equipment_changed")||next.listensForStockEquipment();}
     @Override public void stockEquipmentCut(PreparedCohortService.StockEquipmentCut cut)throws IOException{
         pendingEquipment=cut;

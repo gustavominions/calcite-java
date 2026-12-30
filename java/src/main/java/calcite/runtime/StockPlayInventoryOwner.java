@@ -766,6 +766,23 @@ public final class StockPlayInventoryOwner {
             output.accept(packet);
         }
     }
+    private BooleanSupplier listensWear;
+    private StockWearLedger wearLedger;
+    void bindWearObserver(BooleanSupplier listens){
+        check();
+        if(listensWear!=null)throw new IllegalStateException("wear observer already bound");
+        listensWear=Objects.requireNonNull(listens);
+    }
+    private void recordWear(int menuSlot,Stack before,Stack after,int max,int damage,int delta){
+        if(listensWear==null||!listensWear.getAsBoolean())return;
+        if(wearLedger==null)wearLedger=new StockWearLedger();
+        wearLedger.record(menuSlot,before,after,max,damage,delta);
+    }
+    List<PreparedCohortService.StockWear> flushWear(){
+        check();
+        if(wearLedger==null)return List.of();
+        return wearLedger.take(listensWear.getAsBoolean());
+    }
     record ExperienceRepair(int remaining,boolean changed) {}
     private static final PlayerInventory.Equipment[] MENDING_ORDER=PlayerInventory.Equipment.values();
 
@@ -809,6 +826,11 @@ public final class StockPlayInventoryOwner {
             var next=new Stack(s.item(),s.count(),List.copyOf(patch.values()));
             if(slot==PlayerInventory.Equipment.MAINHAND)inventory.changeMenuSlot(36+selected,next);
             else inventory.setWorn(slot,next);
+            if(slot.ordinal()<=5){
+                int menuSlot=slot==PlayerInventory.Equipment.MAINHAND?36+selected:
+                        slot==PlayerInventory.Equipment.OFFHAND?45:10-slot.ordinal();
+                recordWear(menuSlot,s,next,max,kept,damage-kept);
+            }
             changed=true;
             // Native wrapping i32 multiplication and truncating division.
             // Canonical stock orb values are positive saved shorts and never overflow.
@@ -878,13 +900,17 @@ public final class StockPlayInventoryOwner {
                     || !e.damageOnHurt()||stockFireResistance(stack,source)) continue;
             int actualWear=commit?durabilityWear(stack,wear):wear;
             if(actualWear==0)continue;
-            int next=Math.clamp(oldDamage.value()+actualWear,0,max.value());
+            int damageAfter=oldDamage.value()+actualWear;
+            int next=Math.clamp(damageAfter,0,max.value());
             Stack changed=null;
             if(next<max.value()){
                 changed=withWearDamage(stack,next);
                 worn.put(slot,changed);
             }else worn.remove(slot);
-            if(commit)inventory.setWorn(slot,changed);
+            if(commit){
+                inventory.setWorn(slot,changed);
+                recordWear(10-slot.ordinal(),stack,changed,max.value(),damageAfter,oldDamage.value()-damageAfter);
+            }
         }
         float armor = (float)Math.floor(Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor", 0), 0, 30));
         float toughness = (float)Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor_toughness", 0), 0, 20);
@@ -939,7 +965,9 @@ public final class StockPlayInventoryOwner {
         // nextDamageWillBreak was excluded by the same held candidate.
         if(wear!=1)throw new IllegalStateException("invalid stock elytra wear");
         int next=Math.clamp(old.value()+wear,0,max.value());
-        inventory.setWorn(PlayerInventory.Equipment.CHEST,withWearDamage(observed,next));
+        var after=withWearDamage(observed,next);
+        inventory.setWorn(PlayerInventory.Equipment.CHEST,after);
+        recordWear(6,observed,after,max.value(),next,old.value()-next);
         return true;
     }
     /** Consume exactly the stack observed by an accepted ordinary placement. */
@@ -1078,13 +1106,17 @@ public final class StockPlayInventoryOwner {
                 ||!(items.effective(observed,Component.DAMAGE) instanceof NumberValue old))return false;
         amount=durabilityWear(observed,amount);
         if(amount==0)return false;
-        int next=Math.clamp(old.value()+amount,0,max.value());
+        int damageAfter=old.value()+amount;
+        int next=Math.clamp(damageAfter,0,max.value());
         var worn=withWearDamage(observed,next);
         if(next>=max.value()){
             inventory.setMenuSlot(slot,observed.count()==1?null:
                     new Stack(worn.item(),worn.count()-1,worn.patch()));
             if(countBreak&&statistics!=null)statistics.award("minecraft:broken",StockItemData.name(observed.item()),1);
         }else inventory.changeMenuSlot(slot,worn);
+        // Native apply_wear uses no after image on break, even if the
+        // remaining count of an unusual stack is still present.
+        recordWear(slot,observed,next>=max.value()?null:worn,max.value(),damageAfter,old.value()-damageAfter);
         return true;
     }
     /** Detached death plan. Crafting results are derived and never counted as stock. */

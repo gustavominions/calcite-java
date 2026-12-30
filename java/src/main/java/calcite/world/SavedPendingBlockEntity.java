@@ -114,7 +114,14 @@ public final class SavedPendingBlockEntity {
                         fields.put("status",new StringTag("minecraft:full"));
                         fullCodecView=doc.withTag(new CompoundTag(fields));
                     }
-                    tag=typedPackedRow(fullCodecView,candidate);
+                    // Native authored pot loot is retained-only metadata:
+                    // never admit it through the existing live pending lane.
+                    if(id.value().equals("minecraft:decorated_pot")&&c.children().containsKey("LootTable")){
+                        var pos=position(c);
+                        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))
+                                ||pos==null||!pos.chunk().equals(doc.position()))return Optional.empty();
+                        tag=c;
+                    }else tag=typedPackedRow(fullCodecView,candidate);
                     if(tag==null)return Optional.empty();
                 }
                 var f=tag.children();var pos=position(tag);
@@ -137,7 +144,8 @@ public final class SavedPendingBlockEntity {
                         // do not silently normalize items, names or loot fields.
                         var own=retainedOwnFields(f);
                         if(!own.equals(saved)||own.get("LootTable") instanceof StringTag table
-                                &&!RETAINED_STRUCTURE_LOOT.contains(table.value()))return Optional.empty();
+                                &&!RETAINED_STRUCTURE_LOOT.contains(table.value())
+                                &&!StockTemplateLootStubs.matches(state,table.value()))return Optional.empty();
                     }
                 }
                 pending.put(at);
@@ -165,6 +173,11 @@ public final class SavedPendingBlockEntity {
         var fields=row.children();
         String id=((StringTag)fields.get("id")).value();
         if(!id.equals(loadedPendingType(state)))return false;
+        // The only authored randomizable decorated-pot stub is an existing
+        // saved type. Preserve its canonical own data without entering the
+        // loaded pending/live resolver (which still refuses loot pots).
+        if(id.equals("minecraft:decorated_pot")&&fields.containsKey("LootTable"))
+            return retainedTemplateLootPot(row,state);
         var loaded=resolveAtState(full,row,state);
         if(loaded.isEmpty()||!retainedOwnFields(fields).equals(retainedOwnFields(loaded.orElseThrow().children())))return false;
         if(id.equals("minecraft:comparator")){
@@ -182,6 +195,16 @@ public final class SavedPendingBlockEntity {
             for(int i=0;i<held.length;i++)if(!text.contains("slot_"+i+"_occupied="+held[i]))return false;
         }
         return true;
+    }
+
+    private static boolean retainedTemplateLootPot(CompoundTag row,int state){
+        var fields=row.children();
+        if(!(fields.get("LootTable") instanceof StringTag table)||!StockTemplateLootStubs.matches(state,table.value())
+                ||fields.containsKey("components")&&!(fields.get("components") instanceof CompoundTag c&&c.children().isEmpty())
+                ||!allPlainSherds(fields.get("sherds"),true))return false;
+        var own=retainedOwnFields(fields);
+        if(!Set.of("LootTable","LootTableSeed","sherds").containsAll(own.keySet()))return false;
+        return own.equals(BlockEntitySaveOracle.readPendingContainer("minecraft:decorated_pot",fields));
     }
 
     static void writePacked(Map<String,Tag> fields,ChunkNbtDocument source){

@@ -1,0 +1,151 @@
+// Native record_wear / flush_wear with authentic stock ItemCodecs, actual
+// native durability_change / with_damage and repair_with_xp loot evaluation.
+module stock_wear_notice_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,item_filtered_value}
+import world.digging.{durability_change,with_damage,java_int}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.bytes.{hex}
+import protocol.wire.{Writer}
+
+struct Wear {slot:usize,stack:Tag,damage:i32,left:i32,delta:i32}
+struct PendingWear {slot:usize,stack:Tag,after:Tag?,max:i32,left:i32,delta:i32}
+
+// Source record_wear, with only the caller's existing listener/dry guard
+// removed from this independent observer fixture.
+fn record_wear(pending:mut List<PendingWear>,wear:Wear,after:own Tag?){
+    let most = wear.damage + wear.left
+    if most <= 0 { return }
+    let before_left = (most - (wear.damage + wear.delta)).max(0).min(most)
+    let left = wear.left.max(0).min(most)
+    let step_delta = if after == none and left == before_left { wear.delta } else { left - before_left }
+    if step_delta == 0 { return }
+    for i in 0..pending.len() {
+        if pending[i].slot == wear.slot {
+            let same = match pending[i].after {
+                some(expected) => expected.java_equals(wear.stack),
+                none => false,
+            }
+            if same {
+                pending[i].after = after
+                pending[i].max = most
+                pending[i].left = left
+                pending[i].delta += step_delta
+            } else if step_delta < 0 or pending[i].delta >= 0 {
+                pending[i] = PendingWear { slot: wear.slot, stack: wear.stack.copy(), after: after, max: most, left: left, delta: step_delta }
+            }
+            return
+        }
+    }
+    pending.push(PendingWear { slot: wear.slot, stack: wear.stack.copy(), after: after, max: most, left: left, delta: step_delta })
+}
+fn flush(label:String,pending:mut List<PendingWear>,listening:bool=true){
+    if not listening{pending.clear();println("{label}\t-");return}
+    var changes=List<Tag>()
+    for w in pending{
+        if w.delta>=0{continue}
+        var entry=JavaHashMap<String,Tag>()
+        entry.insert(String("slot"),Tag.Int(i32.wrap(w.slot)))
+        entry.insert(String("item"),w.stack.copy())
+        entry.insert(String("max"),Tag.Int(w.max))
+        entry.insert(String("left"),Tag.Int(w.left))
+        changes.push(Tag.Compound(entry))
+    }
+    pending.clear()
+    if changes.is_empty(){println("{label}\t-");return}
+    var w=Writer.new();w.nbt(Tag.List(changes));assert(w.problem()==none)
+    println("{label}\t{hex(w.into_bytes())}")
+}
+fn made(name:str,damage:i32,mend:i32=0,unbreaking:i32=0)->Tag{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str("minecraft:{name}"))
+    m.insert(String("count"),Tag.Int(1))
+    var parts=JavaHashMap<String,Tag>()
+    if damage>0{parts.insert(String("minecraft:damage"),Tag.Int(damage))}
+    var levels=JavaHashMap<String,Tag>()
+    if mend>0{levels.insert(String("minecraft:mending"),Tag.Int(mend))}
+    if unbreaking>0{levels.insert(String("minecraft:unbreaking"),Tag.Int(unbreaking))}
+    if not levels.is_empty(){parts.insert(String("minecraft:enchantments"),Tag.Compound(levels))}
+    if not parts.is_empty(){m.insert(String("components"),Tag.Compound(parts))}
+    return Tag.Compound(m)
+}
+fn max_of(items:ItemCodecs,stack:Tag)->i32{return items.component(stack.copy(),String("minecraft:max_damage"))!.number_int()!}
+fn damage_of(items:ItemCodecs,stack:Tag)->i32{return items.component(stack.copy(),String("minecraft:damage"))!.number_int()!}
+fn apply_wear(pending:mut List<PendingWear>,items:ItemCodecs,slot:usize,stack:Tag,amount:i32,rng:mut LegacyRandom,breaks:bool=true)->Tag?{
+    let change=durability_change(stack.copy(),amount,items,false,mut rng)
+    if change==0{return some(stack.copy())}
+    let old=damage_of(items,stack)
+    let max=max_of(items,stack)
+    var next=old+change
+    if not breaks and next>max-1{next=max-1}
+    let after:Tag?=if next>=max{none}else{some(with_damage(stack.copy(),next,items))}
+    record_wear(mut pending,Wear{slot:slot,stack:stack.copy(),damage:next,left:max-next,delta:old-next},after.copy())
+    return after
+}
+fn repair(pending:mut List<PendingWear>,loot:Loot,facts:Facts,slot:usize,stack:Tag,xp:i32,rng:mut LegacyRandom)->Tag{
+    var missing=List<String>()
+    let amount=java_int(item_filtered_value(loot,facts,EmptyLevel{},mut rng,stack.copy(),"minecraft:repair_with_xp",stack.copy(),f32.nearest(xp),mut missing)).max(0)
+    assert(missing.is_empty())
+    let old=damage_of(loot.items,stack);let max=max_of(loot.items,stack)
+    let repaired=old.min(amount)
+    let next=old-repaired
+    let after=with_damage(stack.copy(),next,loot.items)
+    if repaired>0{record_wear(mut pending,Wear{slot:slot,stack:stack.copy(),damage:next,left:max-next,delta:repaired},some(after.copy()))}
+    return after
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()));let items=loot.items.copy()
+    var rng=LegacyRandom.new(0)
+    var p=List<PendingWear>()
+    let first=apply_wear(mut p,items,36,made("diamond_pickaxe",5),1,mut rng)!
+    _=apply_wear(mut p,items,36,first,3,mut rng)
+    flush(String("same-slot"),mut p)
+    for (label,amount,xp) in [("full-repair",1,2),("even-repair",2,1),("partial-repair",4,1)]{
+        let worn=apply_wear(mut p,items,36,made("diamond_pickaxe",10,1),amount,mut rng)!
+        _=repair(mut p,loot,facts,36,worn,xp,mut rng)
+        flush(label,mut p)
+    }
+    _=repair(mut p,loot,facts,36,made("diamond_pickaxe",10,1),1,mut rng)
+    flush(String("repair-only"),mut p)
+    for (slot,name,dmg) in [(8usize,"diamond_boots",4),(7usize,"diamond_leggings",3),(6usize,"diamond_chestplate",2),(5usize,"diamond_helmet",1)]{
+        _=apply_wear(mut p,items,slot,made(name,dmg),2,mut rng)
+    }
+    flush(String("armor"),mut p)
+    let leather=made("leather_boots",max_of(items,made("leather_boots",0))-1)
+    assert(apply_wear(mut p,items,8,leather,1,mut rng)==none)
+    _=apply_wear(mut p,items,8,made("diamond_boots",2),2,mut rng)
+    flush(String("replacement"),mut p)
+    let pick=made("diamond_pickaxe",max_of(items,made("diamond_pickaxe",0))-1)
+    assert(apply_wear(mut p,items,36,pick,2,mut rng)==none)
+    flush(String("break"),mut p)
+    _=apply_wear(mut p,items,45,made("diamond_axe",3),1,mut rng)
+    flush(String("offhand"),mut p)
+    _=apply_wear(mut p,items,6,made("elytra",5),1,mut rng,false)
+    flush(String("glider"),mut p)
+    _=apply_wear(mut p,items,36,made("iron_axe",2),1,mut rng)
+    _=repair(mut p,loot,facts,36,made("diamond_hoe",10,1),1,mut rng)
+    flush(String("unrelated-repair"),mut p)
+    var zero=LegacyRandom.new(0)
+    _=apply_wear(mut p,items,36,made("diamond_pickaxe",1,0,3),1,mut zero)
+    flush(String("unbreaking-seed"),mut p)
+    _=apply_wear(mut p,items,36,made("diamond_pickaxe",1),1,mut rng)
+    flush(String("listener-off"),mut p,false)
+    _=apply_wear(mut p,items,36,made("iron_axe",5),1,mut rng)
+    flush(String("tcp-a"),mut p)
+    let axe=made("stone_axe",max_of(items,made("stone_axe",0))-1)
+    assert(apply_wear(mut p,items,36,axe,1,mut rng)==none)
+    flush(String("tcp-b"),mut p)
+}

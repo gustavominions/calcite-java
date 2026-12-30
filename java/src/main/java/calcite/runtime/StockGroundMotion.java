@@ -14,10 +14,13 @@ final class StockGroundMotion {
     }
     record Ambient(Voice next,ResidentIdleAmbient.Sound sound){}
     static Ambient ambient(Voice before,ResidentIdleAmbient.Kind kind,Vec3 at,boolean silent){
+        return ambient(before,kind,at,silent,1F);
+    }
+    static Ambient ambient(Voice before,ResidentIdleAmbient.Kind kind,Vec3 at,boolean silent,float pitchBase){
         var random=WorldgenRandom.Legacy.fromState(before.random());
         int quiet=before.quiet();ResidentIdleAmbient.Sound sound=null;
         if(random.nextInt(1000)<quiet){
-            quiet=-kind.interval();float pitch=(random.nextFloat()-random.nextFloat())*.2F+1F;
+            quiet=-kind.interval();float pitch=(random.nextFloat()-random.nextFloat())*.2F+pitchBase;
             if(!silent)sound=new ResidentIdleAmbient.Sound(kind,at,pitch);
         }else quiet++;
         return new Ambient(new Voice(random.snapshot(),quiet),sound);

@@ -174,6 +174,11 @@ public final class PreparedCohortService {
     public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                  int state,boolean cancelled) {}
     public record PlacementDecision(int state,boolean cancelled) {}
+    /** Actual accumulated net durability loss in physical menu-slot order. */
+    public record StockWear(int slot,calcite.wire.ScalarItemStacks.Stack item,int max,int left){}
+    public record StockItemWear(Player player,List<StockWear> changes){
+        public StockItemWear{changes=List.copyOf(changes);}
+    }
     /** At the settled ordinary player barrier, not a guest item lease. */
     public record StockEquipmentView(Player player,long body,java.util.Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> worn){
         public StockEquipmentView{worn=java.util.Map.copyOf(worn);}
@@ -413,6 +418,8 @@ public final class PreparedCohortService {
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
         default void beforeTick(long tick)throws IOException {}
+        default boolean listensForStockItemWear(){return false;}
+        default void stockItemWear(StockItemWear event)throws IOException{}
         default boolean listensForStockEquipment(){return false;}
         default void stockEquipmentCut(StockEquipmentCut cut)throws IOException{}
         /** Trusted ordinary stock observer, not a guest event registration. */
@@ -1168,6 +1175,14 @@ public final class PreparedCohortService {
                                 owner.withCohortDirectItemUse(afterTick::listensForDirectItemUse,
                                         (peer,hand,item,sneaking)->afterTick.directItemUse(
                                                 new DirectItemUse(player(peer),hand,item,sneaking),DirectUseDecision.ALLOW));
+                                if(worldFactory!=null&&tape==null)
+                                    owner.withCohortWear(afterTick::listensForStockItemWear,changes->{
+                                        if(slot.closed||slot.finished||slot.owner!=owner||!afterTick.listensForStockItemWear())return;
+                                        var source=owner.peerState().orElse(null);
+                                        if(source==null)return;
+                                        try{afterTick.stockItemWear(new StockItemWear(selectorPlayer(source,owner),changes));}
+                                        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                                    });
                                 owner.withCohortHeal(afterTick::listensForPlayerHeal,
                                         (peer,amount,reason)->afterTick.playerHeal(player(peer),amount,reason));
                                 if(worldFactory!=null&&tape==null)

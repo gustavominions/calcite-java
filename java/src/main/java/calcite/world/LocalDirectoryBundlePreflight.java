@@ -27,8 +27,12 @@ public final class LocalDirectoryBundlePreflight {
     public record BuildInspection(Inspection archive,List<LocalNativeBuildInspection.Report> nativeBuilds,boolean wasmPresent){
         public BuildInspection{nativeBuilds=List.copyOf(nativeBuilds);}
     }
-    public record MetadataInspection(Inspection archive,LocalAssetManifest.Metadata manifest,List<String> metadataProblems){
-        public MetadataInspection{metadataProblems=List.copyOf(metadataProblems);}
+    public record MetadataInspection(Inspection archive,LocalAssetManifest.Metadata manifest,List<String> metadataProblems,
+                                     Optional<LocalDirectoryPageContent> pageContent){
+        public MetadataInspection{metadataProblems=List.copyOf(metadataProblems);Objects.requireNonNull(pageContent);}
+        public MetadataInspection(Inspection archive,LocalAssetManifest.Metadata manifest,List<String> metadataProblems){
+            this(archive,manifest,metadataProblems,Optional.empty());
+        }
     }
     private record Checked(BuildInspection builds,MetadataInspection metadata){}
     private record Entry(String name,LocalPluginBundleBuilder.Row row,long data) {}
@@ -131,13 +135,14 @@ public final class LocalDirectoryBundlePreflight {
      * Stream compressed bytes into the same overall checked SHA-256 in
      * physical file order. No payload is extracted or executed. */
     private static String contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems,
-            LocalNativeBuildInspection.Reader build)throws IOException{
+            LocalNativeBuildInspection.Reader build,int retainPage,Map<String,byte[]> pages)throws IOException{
         var row=e.row;
         var local=at(file,row.offset(),30+row.name().length);
         equal(local,LocalPluginBundleBuilder.local(row),"local header read: "+e.name);
         archive.update(local);
         boolean metadata=e.name.equals("plugin.toml")||e.name.equals("pack.mcmeta");
-        var kept=metadata&&row.size()<=METADATA_MAX?new ByteArrayOutputStream((int)row.size()):null;
+        int retain=metadata?METADATA_MAX:retainPage;
+        var kept=retain>0&&row.size()<=retain?new ByteArrayOutputStream((int)row.size()):null;
         var crc=new CRC32();long consumed=0,inflated=0;
         if(row.method()==0){
             while(consumed<row.packed()){
@@ -168,6 +173,7 @@ public final class LocalDirectoryBundlePreflight {
             finally{zip.end();}
         }
         if(inflated!=row.size()||crc.getValue()!=row.crc())throw new IOException("entry size or CRC differs: "+e.name);
+        if(retainPage>0&&kept!=null)pages.put(e.name,kept.toByteArray());
         if(e.name.equals("plugin.toml"))return utf8(kept.toByteArray()); // bounded same-byte manifest witness
         if(e.name.equals("pack.mcmeta")){
             // Native reports 16 KiB oversize as a problem after the local
@@ -213,7 +219,25 @@ public final class LocalDirectoryBundlePreflight {
             lease.admitDeclared(declared);
             byte[] input=new byte[PIECE],plain=new byte[PIECE];long raw=0;
             var builds=new ArrayList<LocalNativeBuildInspection.Report>();boolean wasm=false,anyBuild=false;
-            String manifest=null;
+            // The native inspector obtains the manifest before reading other
+            // contents. A selected page may physically precede plugin.toml.
+            // Pre-read only that bounded CRC-checked entry on this same held
+            // file, then prove it unchanged in the complete archive stream.
+            String manifest=null;LocalAssetManifest.Metadata parsed=null;IOException metadataRefusal=null;
+            var pageBounds=new HashMap<String,Integer>();var pages=new HashMap<String,byte[]>();
+            if(checkMetadata){
+                var manifestEntry=entries.stream().filter(e->e.name.equals("plugin.toml")).findFirst().orElseThrow();
+                try{
+                    manifest=contents(file,manifestEntry,sha(),input,plain,new Problems(),null,0,pages);
+                    parsed=LocalAssetManifest.inspect(manifest);
+                    parsed.directory().descriptionFile().ifPresent(name->pageBounds.put(name,LocalDirectoryPageContent.DESCRIPTION_BYTES));
+                    parsed.directory().translationsFile().ifPresent(name->pageBounds.put(name,LocalDirectoryPageContent.TRANSLATIONS_BYTES));
+                }catch(IOException refused){
+                    // Preserve the actual full structural/CRC pass even
+                    // when the bounded metadata itself cannot be inspected.
+                    metadataRefusal=refused;
+                }
+            }
             for(var entry:entries){
                 LocalNativeBuildInspection.Reader reader=null;
                 if(checkBuilds){
@@ -224,8 +248,9 @@ public final class LocalDirectoryBundlePreflight {
                         else reader=new LocalNativeBuildInspection.Reader(key.orElseThrow(),entry.name);
                     }
                 }
-                String text=contents(file,entry,digest,input,plain,problems,reader);raw+=entry.row.size();
-                if(checkMetadata&&text!=null)manifest=text;
+                String text=contents(file,entry,digest,input,plain,problems,reader,pageBounds.getOrDefault(entry.name,0),pages);
+                raw+=entry.row.size();
+                if(checkMetadata&&text!=null&&manifest!=null&&!text.equals(manifest))throw new IOException("checked manifest changed during page inspection");
                 if(reader!=null){
                     var report=reader.finish();builds.add(report);
                     for(var problem:report.problems())problems.add(problem);
@@ -241,8 +266,9 @@ public final class LocalDirectoryBundlePreflight {
             var archiveReport=new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted);
             MetadataInspection metadata=null;
             if(checkMetadata){
-                if(manifest==null)throw new IOException("missing checked manifest");
-                var parsed=LocalAssetManifest.inspect(manifest);var issues=new Problems(PROBLEMS_MAX-problems.found.size());
+                if(metadataRefusal!=null)throw metadataRefusal;
+                if(manifest==null||parsed==null)throw new IOException("missing checked manifest");
+                var issues=new Problems(PROBLEMS_MAX-problems.found.size());
                 if(Set.of("admin","creators","opengraph-image","plugins","ports","studio").contains(parsed.id()))
                     issues.add("plugin.toml: reserved directory plugin ID");
                 if(parsed.directoryReleaseVersion().isEmpty())issues.add("plugin.toml: version is not a directory semver release");
@@ -256,15 +282,49 @@ public final class LocalDirectoryBundlePreflight {
                         issues.add(at+".protocol differs from manifest pins");
                     if(!seen.add(List.of(row.mcVersion(),row.protocol(),row.calciteVersion())))issues.add(at+" duplicate row");
                 }
-                var byName=new HashMap<String,Entry>();
-                for(var entry:entries)byName.put(entry.name,entry);
-                for(String page:parsed.directory().pageFiles().stream().sorted().toList()){
-                    var found=byName.get(page);
-                    if(found==null)issues.add("plugin.toml: directory page file isn't in the bundle: "+page);
-                    else if(found.row.size()>(page.endsWith(".md")?80000:450000))issues.add("plugin.toml: directory page file exceeds byte bound: "+page);
+                String descriptionName=parsed.directory().descriptionFile().orElse(null),translationName=parsed.directory().translationsFile().orElse(null);
+                Optional<String> description=Optional.empty();
+                Optional<Map<String,Map<String,String>>> translations=Optional.empty();
+                boolean described=false,translated=false,pageOkay=true;
+                // All entries, including an oversized selected page, were
+                // already fully inflated and CRC-checked in physical order.
+                for(var entry:entries){
+                    if(entry.name.equals(translationName)){
+                        translated=true;
+                        try{
+                            if(entry.row.size()>LocalDirectoryPageContent.TRANSLATIONS_BYTES)
+                                throw new IOException("exceeds "+LocalDirectoryPageContent.TRANSLATIONS_BYTES+" bytes");
+                            var body=pages.get(entry.name);if(body==null)throw new IOException("can't be read");
+                            translations=Optional.of(LocalDirectoryPageContent.translations(body));
+                        }catch(IOException why){
+                            issues.add("plugin.toml: directory.translations_file: "+LocalDirectoryPageContent.escaped(why.getMessage()));
+                            pageOkay=false;
+                        }
+                    }
+                    if(entry.name.equals(descriptionName)){
+                        described=true;
+                        try{
+                            if(entry.row.size()>LocalDirectoryPageContent.DESCRIPTION_BYTES)
+                                throw new IOException("it's over "+LocalDirectoryPageContent.DESCRIPTION_MAX+" characters");
+                            var body=pages.get(entry.name);if(body==null)throw new IOException("can't be read");
+                            description=Optional.of(LocalDirectoryPageContent.description(body));
+                        }catch(IOException why){
+                            issues.add("plugin.toml: directory.description_file: `"+LocalDirectoryPageContent.escaped(entry.name)+"`: "+why.getMessage());
+                            pageOkay=false;
+                        }
+                    }
+                }
+                if(descriptionName!=null&&!described){
+                    issues.add("plugin.toml: directory.description_file: `"+LocalDirectoryPageContent.escaped(descriptionName)+"` isn't in the bundle");
+                    pageOkay=false;
+                }
+                if(translationName!=null&&!translated){
+                    issues.add("plugin.toml: directory.translations_file: `"+LocalDirectoryPageContent.escaped(translationName)+"` isn't in the bundle");
+                    pageOkay=false;
                 }
                 if(issues.omitted>0)issues.found.add("and "+issues.omitted+" more metadata problems");
-                metadata=new MetadataInspection(archiveReport,parsed,issues.found);
+                metadata=new MetadataInspection(archiveReport,parsed,issues.found,
+                        pageOkay?Optional.of(new LocalDirectoryPageContent(description,translations)):Optional.empty());
             }
             return new Checked(new BuildInspection(archiveReport,builds,wasm),metadata);
         }

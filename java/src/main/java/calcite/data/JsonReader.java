@@ -11,7 +11,7 @@ public final class JsonReader {
     public record NumberToken(String text) {}
 
     private final String text;
-    private enum Profile { FRAME, COMPONENT, DOCUMENT, TREE, TREE_FIRST_ROOT }
+    private enum Profile { FRAME, COMPONENT, DOCUMENT, TREE, TREE_FIRST_ROOT, DIRECTORY }
     private final Profile profile;
     private int cursor;
 
@@ -66,6 +66,34 @@ public final class JsonReader {
         return new JsonReader(text, Profile.TREE_FIRST_ROOT).parse();
     }
 
+    /** Native directory_canonical.parse_strict: complete JSON, decoded
+     * unique names and at most 32 nested containers. No signature or
+     * canonical document authority is implied by reading it. */
+    public static Object parseDirectoryTree(String text){
+        try{return new JsonReader(text,Profile.DIRECTORY).parse();}
+        catch(DirectoryFault strict){throw strict;}
+        catch(IllegalArgumentException invalid){throw new IllegalArgumentException("it isn't JSON: "+invalid.getMessage(),invalid);}
+    }
+    private static final class DirectoryFault extends IllegalArgumentException{
+        DirectoryFault(String message){super(message);}
+    }
+    private static String directoryQuote(String name){
+        var out=new StringBuilder("\"");
+        for(int i=0;i<name.length();i++){
+            char c=name.charAt(i);
+            switch(c){
+                case '"','\\' -> out.append('\\').append(c);
+                case '\b' -> out.append("\\b");
+                case '\t' -> out.append("\\t");
+                case '\n' -> out.append("\\n");
+                case '\f' -> out.append("\\f");
+                case '\r' -> out.append("\\r");
+                default -> {if(c<0x20)out.append(String.format(java.util.Locale.ROOT,"\\u%04x",(int)c));else out.append(c);}
+            }
+        }
+        return out.append('"').toString();
+    }
+
     private Object parse() {
         boolean document = profile == Profile.DOCUMENT;
         if (document && !text.isEmpty() && text.charAt(0) == '\ufeff') cursor++;
@@ -84,6 +112,7 @@ public final class JsonReader {
         if (cursor == text.length()) throw error("missing value");
         return switch (text.charAt(cursor)) {
             case '{' -> {
+                if(profile==Profile.DIRECTORY&&depth==32)throw new DirectoryFault("it nests more than 32 deep");
                 if ((profile == Profile.DOCUMENT && depth == 255) || ((profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new LinkedHashMap<String,Object>();
@@ -94,6 +123,8 @@ public final class JsonReader {
                         String key = string();
                         white();
                         expect(':');
+                        if(profile==Profile.DIRECTORY&&out.containsKey(key))
+                            throw new DirectoryFault("an object names a member twice: "+directoryQuote(key));
                         if ((profile == Profile.FRAME || profile == Profile.COMPONENT) && out.containsKey(key))
                             throw error("duplicate object key");
                         Object member = value(depth + 1);
@@ -105,6 +136,7 @@ public final class JsonReader {
                 yield out;
             }
             case '[' -> {
+                if(profile==Profile.DIRECTORY&&depth==32)throw new DirectoryFault("it nests more than 32 deep");
                 if ((profile == Profile.DOCUMENT && depth == 255) || ((profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT) && depth == 64)) throw error("too deeply nested");
                 cursor++;
                 var out = new ArrayList<>();
@@ -174,7 +206,7 @@ public final class JsonReader {
         while (cursor < text.length()) {
             char c = text.charAt(cursor++);
             if (c == '"') {
-                if (profile == Profile.DOCUMENT) verifySurrogates(s);
+                if (profile == Profile.DOCUMENT || profile == Profile.DIRECTORY) verifySurrogates(s);
                 if (profile == Profile.COMPONENT || profile == Profile.TREE || profile == Profile.TREE_FIRST_ROOT)
                     repairUnpairedSurrogates(s, 0);
                 return s.toString();

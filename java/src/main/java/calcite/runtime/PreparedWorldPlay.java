@@ -102,6 +102,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         configurationChannels=Objects.requireNonNull(listener);
     }
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
+    private java.util.function.BooleanSupplier listensWear;
+    private Consumer<List<PreparedCohortService.StockWear>> wearObserver;
+    void withCohortWear(java.util.function.BooleanSupplier listens,Consumer<List<PreparedCohortService.StockWear>> observer){
+        if(peerUsed.get()||wearObserver!=null)throw new IllegalStateException("wear observer already bound");
+        listensWear=Objects.requireNonNull(listens);wearObserver=Objects.requireNonNull(observer);
+    }
     private java.util.function.BooleanSupplier listensCrafts;
     private StockPlayInventoryOwner.CraftObserver craftObserver;
     void withCohortCommittedCrafts(java.util.function.BooleanSupplier listens,StockPlayInventoryOwner.CraftObserver observer){
@@ -1050,6 +1056,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
                     mobDamage.bindPlayer(peerId());
                     session.withTicketedStock(stockInventory);
+                    if(wearObserver!=null&&finalized.get()!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))
+                            &&!world.dataPacks().hasWorldChanges())stockInventory.bindWearObserver(listensWear);
                     if(craftObserver!=null&&finalized.get()!=null&&ticketWorld.crafting().isPresent()
                             &&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
                         stockInventory.bindCommittedCrafts(listensCrafts,craftObserver);
@@ -1453,6 +1461,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         advancementTime=System.currentTimeMillis();
         if (localPresence != null) localPresence.rejectReentry();
         if (stopped) throw new IllegalStateException("headless owner stopped");
+        // Native tick_play flushes the prior accumulated wear before this
+        // player's next ordinary play turn (including orb Mending since wear).
+        if(wearObserver!=null&&stockInventory!=null&&play.hasActivePreparedPlay()){
+            var worn=stockInventory.flushWear();
+            if(!worn.isEmpty())wearObserver.accept(worn);
+        }
         if(sleepingBed!=null){
             try{
                 sleepTicks=Math.min(100,sleepTicks+1);

@@ -382,6 +382,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
 
     /** The trusted stock-only receipt is forwarded; guest event 70 is not
      * added to the ABI 1.1 event map or dispatch table. */
+    @Override public boolean listensForStockItemWear(){return next.listensForStockItemWear();}
+    @Override public void stockItemWear(PreparedCohortService.StockItemWear event)throws IOException{next.stockItemWear(event);}
     @Override public boolean listensForStockEquipment(){return next.listensForStockEquipment();}
     @Override public void stockEquipmentCut(PreparedCohortService.StockEquipmentCut cut)throws IOException{next.stockEquipmentCut(cut);}
     @Override public boolean listensForStockEffectRemovals(){return next.listensForStockEffectRemovals();}
