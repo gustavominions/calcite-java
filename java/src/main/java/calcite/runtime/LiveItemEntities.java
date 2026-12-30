@@ -1907,6 +1907,31 @@ public final class LiveItemEntities {
             return Optional.empty();
         return prepareSingleStockSpills(block,col,stacks,random,false);
     }
+    /** Current already-listed receiving column only; no generic spawn or
+     * caller-supplied item acceptance for the authentic rooted-dirt drop. */
+    boolean canStageStockRoots(calcite.game.BlockPos adjacent){
+        check();var col=new ChunkPos(adjacent.x()>>4,adjacent.z()>>4);
+        return nativeSavedRootSource()&&world.residentSearchAccessible(col)&&columns.containsKey(col);
+    }
+    void stockRootsDrop(StockSoilTool.Drop toss,Stack item,Set<UUID> online)throws IOException{
+        check();var col=columnOf(toss.position());
+        if(!StockSoilTool.roots().equals(item)||!finite(toss.position())||!finite(toss.velocity())||
+                !nativeSavedRootSource()||!world.residentSearchAccessible(col)||!columns.containsKey(col))
+            throw new IOException("stock roots lost exact receiving column");
+        // Native Dropped.Popped constructs ItemEntity.moving: UUID/bob/yaw
+        // from its own constructor, never the three normal new() motion draws.
+        int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock roots item ID");
+        var birth=ItemBodyRandom.made(savedRootSeed(id),false);
+        if(online.contains(birth.uuid())||!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate stock roots UUID");
+        var saved=StockItemData.toSavedPlay(item);
+        var initial=new LinkedHashMap<String,Tag>();initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+        initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+        var made=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(saved,5,0,10,null,null),toss.position(),toss.velocity(),
+                new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+        made.savedEscapeSeed=itemBodySeeds==null;
+        admit(made);dirty.add(col);pendingTransfers=true;
+    }
+
     /** Ordinary native dragon's breath crafting remainder only. The exact
      * existing held item owner, level stream and constructor source create
      * one glass bottle, without replacing its native spilled motion. */

@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath, trialDispensing;
+    private final boolean sheepShearing, slimeDeath, trialDispensing, soilRoots;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -88,6 +88,7 @@ public final class StockBlockLoot {
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         trialDispensing=StockTrialDispensing.verified(this.documents);
+        soilRoots=StockSoilTool.verifiedLoot(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
         farmDeath=StockFarmDeathLoot.verified(this.documents);
         this.itemFunctions=itemFunctions;
@@ -151,7 +152,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;soilRoots=base.soilRoots;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -580,6 +581,13 @@ public final class StockBlockLoot {
         // sequence entirely; exactly zero borrows the server's sequence.
         if(seed!=0)return StockTrialDispensing.roll(new calcite.world.WorldgenRandom.Legacy(seed));
         return sequences.get().withSequence(StockTrialDispensing.TABLE,StockTrialDispensing::roll);
+    }
+    boolean stockSoilRootsReady(){return soilRoots&&sequences!=null&&selectedLenses==null&&selectedModifiers==null;}
+    Stack stockSoilRoots(){
+        if(!stockSoilRootsReady())throw bad("authenticated rooted dirt interaction table required");
+        // The fixed one-positive-leaf table draws nothing but borrows/creates
+        // its authentic root sequence exactly once, even with blockDrops false.
+        return sequences.get().withSequence(StockSoilTool.TABLE,r->StockSoilTool.roots());
     }
     boolean stockSlimeDeathReady(){return slimeDeath&&sequences!=null;}
     int stockSlimeDeathCount(int size){

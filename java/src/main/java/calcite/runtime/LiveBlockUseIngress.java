@@ -416,6 +416,9 @@ public final class LiveBlockUseIngress {
             cauldronHands=playerEntity>=0&&StockCauldronUse.handles(world.state(hit.pos()).orElse(-1));
             if(cauldronHands||hit.hand()!=Hand.OFF||playerEntity<0)return;
             var actual=inventory.inventory().menuSlot(45);
+            if(StockSoilTool.handles(world.state(hit.pos()).orElse(-1))&&StockSoilTool.candidate(actual)){
+                stripOffhand=true;return;
+            }
             stripOffhand=StockAxeStrip.plan(world.state(hit.pos()).orElse(-1),actual,Hand.OFF,
                     actual,player().shift(),player().mode())>=0;
         }
@@ -541,6 +544,10 @@ public final class LiveBlockUseIngress {
                     &&blocks.flintLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:fire_charge")
                     &&blocks.chargeLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
+            if(StockSoilTool.handles(click.state())&&StockSoilTool.candidate(click.held())&&
+                    blocks.transformStockSoil(click.hit().pos(),click.state(),click.held(),click.hit().hand(),click.hit().face(),
+                            inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),playerEntity,playerId,
+                            inventory,items,cakeLoot,cakeDrops,stockRocketOwners==null?java.util.Set.of(playerId):stockRocketOwners.get()))return true;
             if(StockAxeStrip.target(click.state())>=0&&blocks.stripAxe(click.hit().pos(),click.state(),click.held(),
                     click.hit().hand(),inventory.inventory().menuSlot(45),click.player().shift(),player().mode(),
                     playerEntity,playerId,inventory))return true;

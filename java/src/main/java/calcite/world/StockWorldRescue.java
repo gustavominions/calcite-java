@@ -163,6 +163,22 @@ final class StockWorldRescue implements AutoCloseable {
     synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
         return rotation.verifyPendingSavedData(kind,exact);
     }
+    synchronized boolean verifyPendingLevel(byte[] exact)throws IOException{
+        return rotation.verifyPendingLevel(exact);
+    }
+    /** The previous exact pending primary is still in the named active
+     * journal. Append its newest complete typed replacement without
+     * opening an unnamed metadata base that needs an already durable level. */
+    synchronized void pendingLevelImage(byte[] previous,byte[] intended,long capturedTick)throws IOException{
+        if(!rotation.verifyPendingLevel(previous))throw new IOException("pending level cannot cross held journal base");
+        RescueJournalPlan.validateTimedFile("level.dat",intended);
+        if(!java.util.Arrays.equals(previous,intended)){
+            var record=new RescueJournalFrames.Record(1,capturedTick,"level.dat",intended);
+            if(!rotation.append(capturedTick,List.of(new RescueJournalRotation.Entry(record,generation,true))))
+                throw new IOException("newest pending level journal receipt missing");
+        }
+        if(!rotation.verifyPendingLevel(intended))throw new IOException("newest pending level source cannot cross held journal base");
+    }
 
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
     synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{

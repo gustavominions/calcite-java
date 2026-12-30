@@ -5250,6 +5250,85 @@ public final class SavedWorldStart implements AutoCloseable {
         private Checkpoint inFlight;
         private StockGameRules liveRules;
         private StockGameRules.Snapshot publishedRules;
+        private boolean levelRetryEnabled;
+        private WorldTimeFiles.PendingLevel pendingLevel;
+        private LevelSnapshot pendingLevelSnapshot;
+        private long levelRetryAt;
+        private int levelRetryDelay;
+        private static final long[] LEVEL_RETRY_SECONDS={1,2,4,8,16,30};
+        private WorldTimeFiles.Witness levelRetryWitness;
+        private record LevelSnapshot(WorldClockBanks clocks,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty){}
+        private boolean ordinaryLevelRetryScope(){
+            return ordinaryRandomSequenceOwner!=null&&rescue!=null&&!lock.isShared()&&
+                    managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null&&declaredBlockStorage==null&&
+                    !dataPacks.hasWorldChanges()&&dataPacks.enabled().equals(List.of("vanilla"));
+        }
+        public boolean enableOrdinaryLevelRetry()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(stockClockSave!=this||levelRetryEnabled)throw new IOException("ordinary level retry owner unavailable");
+                if(!ordinaryLevelRetryScope())return false;
+                levelRetryEnabled=true;return true;
+            }
+        }
+        void observeLevelRetry(WorldTimeFiles.Witness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(!levelRetryEnabled||levelRetryWitness!=null||inFlight!=null)throw new IOException("ordinary level retry witness unavailable");
+                levelRetryWitness=Objects.requireNonNull(witness);
+            }
+        }
+        public boolean levelRetryDue(long now){
+            synchronized(SavedWorldStart.this){return pendingLevel!=null&&inFlight==null&&now-levelRetryAt>=0;}
+        }
+        private SaveWriteUncertain fenceLevelRetry(Throwable failure){
+            var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failure);
+            if(uncertainSave==null)uncertainSave=uncertain;return uncertain;
+        }
+        private void acceptLevelSnapshot(LevelSnapshot snapshot){
+            publishedClocks=snapshot.clocks;
+            if(snapshot.rules!=null)publishedRules=snapshot.rules;
+            if(snapshot.weather!=null)publishedWeather=snapshot.weather;
+            if(snapshot.borders!=null)publishedBorders=snapshot.borders;
+            if(snapshot.difficulty!=null)persistedDifficulty=snapshot.difficulty;
+            if(pendingLevel!=null)System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary level.dat save resumed");
+            pendingLevel=null;pendingLevelSnapshot=null;levelRetryDelay=0;
+        }
+        private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted)throws IOException{
+            if(rescue==null||!rescue.verifyPendingLevel(receipt.intended()))throw new IOException("pending level has no exact named durable journal");
+            if(attempted){
+                if(pendingLevel==null){
+                    levelRetryDelay=0;
+                    System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not publish ordinary level.dat; keeping its exact named durable journal: "+receipt.refusal());
+                }else levelRetryDelay=Math.min(levelRetryDelay+1,LEVEL_RETRY_SECONDS.length-1);
+                levelRetryAt=now+LEVEL_RETRY_SECONDS[levelRetryDelay]*1_000_000_000L;
+            }
+            sources=receipt.sources(sources);pendingLevel=receipt;pendingLevelSnapshot=snapshot;
+        }
+        /** The existing serial metadata lane, not a new world/player owner. */
+        public void retryPendingLevel(long now,boolean force)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(pendingLevel==null)return;
+                if(!levelRetryEnabled||inFlight!=null||!ordinaryLevelRetryScope())
+                    throw fenceLevelRetry(new IOException("pending ordinary level retry owner changed"));
+                if(!force&&now-levelRetryAt<0)return;
+                try{
+                    pendingLevel.verify();
+                    if(!rescue.verifyPendingLevel(pendingLevel.intended()))throw new IOException("pending level named journal changed");
+                    var result=WorldTimeFiles.retryPendingLevel(pendingLevel,sources,levelRetryWitness==null?ignored->{}:levelRetryWitness);
+                    if(result.pending()!=null)deferLevel(result.pending(),pendingLevelSnapshot,now,true);
+                    else{
+                        sources=result.saved();acceptLevelSnapshot(pendingLevelSnapshot);
+                    }
+                }catch(IOException|RuntimeException failure){throw fenceLevelRetry(failure);}
+                if(force&&pendingLevel!=null)throw new IOException("ordinary level.dat save still pending",pendingLevel.refusal());
+            }
+        }
+        public boolean hasPendingLevel(){
+            synchronized(SavedWorldStart.this){return pendingLevel!=null;}
+        }
         public void bindRules(StockGameRules rules) {
             if(liveRules!=null)throw new IllegalStateException("game rules already bound");
             liveRules=java.util.Objects.requireNonNull(rules);
@@ -5294,6 +5373,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(managedRuntime!=null)throw new IOException("root level metadata cannot change during separate managed runtime journal");
                 if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
+                if(pendingLevel!=null){
+                    if(drained)throw new IOException("pending ordinary level must retry on the metadata lane before final drain");
+                    try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevel.intended()))throw new IOException("pending level named source changed");}
+                    catch(IOException failure){throw fenceLevelRetry(failure);}
+                }
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
                 if(!ownedClocks.equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
@@ -5311,17 +5395,27 @@ public final class SavedWorldStart implements AutoCloseable {
                 var capturedBorders=borders==null?null:Map.copyOf(borders);
                 long savedTick=capturedRescueTick();
                 var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather));
+                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope());
+                final var predecessor=pendingLevel;boolean[] newestJournalAttempt={false};
                 try{
+                    if(predecessor!=null){
+                        if(!plan.levelRetryEligible())throw new IOException("pending ordinary level requires an exact level-only metadata cut");
+                        if(!plan.matchesPending(predecessor))throw fenceLevelRetry(new IOException("pending level pair source changed before newest capture"));
+                    }
                     RescueJournalRotation.MetadataBase[] base={null};
                     plan.seal(ignored->{
-                        if(rescue!=null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
+                        if(rescue!=null){
+                            if(predecessor==null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick);
+                            else{newestJournalAttempt[0]=true;rescue.pendingLevelImage(predecessor.intended(),plan.levelImage(),savedTick);}
+                        }
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint);
+                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
+                            levelRetryEnabled&&!drained&&rescue!=null&&base[0]==null&&plan.levelRetryEligible());
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
                     try{plan.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                    if(newestJournalAttempt[0])throw fenceLevelRetry(failure);
                     throw failure;
                 }
             }
@@ -5340,12 +5434,16 @@ public final class SavedWorldStart implements AutoCloseable {
             private final StockSavedDataCheckpoint savedData;
             private final StockPoiCheckpoint pois;
             private final StockTerrainCheckpoint terrain;
+            private final WorldTimeFiles.PendingLevel predecessor;
+            private final boolean mayDeferLevel;
             private boolean retired;
             private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
-                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData,StockPoiCheckpoint pois,StockTerrainCheckpoint terrain){
+                    RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData,StockPoiCheckpoint pois,StockTerrainCheckpoint terrain,
+                    WorldTimeFiles.PendingLevel predecessor,boolean mayDeferLevel){
                 this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
                 this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;this.savedData=savedData;this.pois=pois;this.terrain=terrain;
+                this.predecessor=predecessor;this.mayDeferLevel=mayDeferLevel;
             }
 
             public void publish()throws IOException{
@@ -5355,16 +5453,30 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(savedData!=null&&!savedData.accepted)throw new IOException("stock clock checkpoint awaits accepted saved data");
                     if(pois!=null&&!pois.accepted)throw new IOException("stock clock checkpoint awaits accepted POI");
                     if(terrain!=null&&!terrain.accepted)throw new IOException("stock clock checkpoint awaits accepted terrain");
-                    var publication=new SavePublication();
-                    try(plan){
-                        active();requireKnownSave();
-                        sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
-                        if(base!=null)rescue.endMetadataBase(base);
-                        publishedClocks=clocks;
-                        if(rules!=null)publishedRules=rules;
-                        if(weather!=null)publishedWeather=weather;
-                        if(borders!=null)publishedBorders=borders;
-                        if(difficulty!=null)persistedDifficulty=difficulty;
+                    var publication=new SavePublication();var snapshot=new LevelSnapshot(clocks,weather,borders,rules,difficulty);
+                    try{
+                        WorldTimeFiles.PendingLevel deferred=null;boolean attempted=false;var now=System.nanoTime();
+                        try(plan){
+                            active();requireKnownSave();
+                            if(predecessor!=null&&(pendingLevel!=predecessor||rescue==null||!rescue.verifyPendingLevel(plan.levelImage())))
+                                throw new IOException("newest pending level journal/owner changed");
+                            if(predecessor!=null&&now-levelRetryAt<0)deferred=predecessor.newer(plan.levelImage());
+                            else{
+                                attempted=true;
+                                try{
+                                    sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,
+                                            mayDeferLevel&&levelRetryWitness!=null?levelRetryWitness:ignored->{});
+                                    if(base!=null)rescue.endMetadataBase(base);
+                                }catch(IOException refusal){
+                                    if(!mayDeferLevel)throw refusal;
+                                    deferred=plan.pendingAfterRefusal(refusal);
+                                }
+                            }
+                        }
+                        // A retained proof is visible only after both exact
+                        // owned stage resources have definitively retired.
+                        if(deferred!=null)deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted);
+                        else acceptLevelSnapshot(snapshot);
                     }catch(IOException|RuntimeException failure){
                         if(!journaled&&publication.part==null)throw failure;
                         throw fence(failure);
@@ -5415,6 +5527,7 @@ public final class SavedWorldStart implements AutoCloseable {
         if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint still awaits owner acceptance");
     }
     private IOException ordinarySavedDataPending(){
+        if(stockClockSave!=null&&stockClockSave.pendingLevel!=null)return stockClockSave.pendingLevel.refusal();
         if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)return ordinaryRandomSequenceOwner.pending.refusal();
         if(ordinaryScheduleOwner!=null&&ordinaryScheduleOwner.retry!=null&&ordinaryScheduleOwner.retry.pending!=null)return ordinaryScheduleOwner.retry.pending.refusal();
         if(ordinaryStopwatchOwner!=null&&ordinaryStopwatchOwner.retry!=null&&ordinaryStopwatchOwner.retry.pending!=null)return ordinaryStopwatchOwner.retry.pending.refusal();

@@ -961,6 +961,40 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         inventory.countUsed(held.item());
         return true;
     }
+    private AxeStripEvent soilToolEvents=(p,b,a,source)->{};
+    void soilToolEvents(AxeStripEvent output){soilToolEvents=Objects.requireNonNull(output);}
+    /** Stock hoe/shovel authored soil transforms. No supplied component,
+     * alternate loot table, arbitrary face-drop or new permission accepted. */
+    boolean transformStockSoil(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            PlayerBlockUse.Hand hand,PlayerBlockUse.Face face,calcite.wire.ScalarItemStacks.Stack offhand,boolean shift,
+            calcite.game.AuthoritativeMovement.Mode mode,int player,java.util.UUID source,StockPlayInventoryOwner inventory,
+            LiveItemEntities items,StockBlockLoot loot,java.util.function.BooleanSupplier dropsOn,java.util.Set<java.util.UUID> online){
+        if(!stockCakeCandles||player<0||source==null||world.state(pos).orElse(-1)!=expected)return false;
+        int slot=hand==PlayerBlockUse.Hand.MAIN?36+inventory.selected():45;
+        if(!Objects.equals(held,inventory.inventory().menuSlot(slot))||!Objects.equals(offhand,inventory.inventory().menuSlot(45)))return false;
+        var plan=StockSoilTool.plan(expected,world.state(pos.offset(0,1,0)).orElse(-1),face,held,hand,offhand,shift,mode);
+        if(plan==null)return false;
+        boolean drop=plan.roots()&&dropsOn!=null&&dropsOn.getAsBoolean();
+        if(plan.roots()&&(loot==null||!loot.stockSoilRootsReady()||dropsOn==null||online==null||!online.contains(source)||
+                !(fluids.random() instanceof StockLevelRandom)||drop&&(items==null||!items.canStageStockRoots(face.neighbor(pos)))))return false;
+        Runnable before=()->{
+            if(plan.roots()){
+                var roots=loot.stockSoilRoots();var toss=StockSoilTool.pop(pos,face,fluids.random());
+                if(drop)try{items.stockRootsDrop(toss,roots,online);}catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&
+                    !inventory.wearInHand(hand==PlayerBlockUse.Hand.MAIN?0:1,held,1))
+                throw new IllegalStateException("stock soil tool changed during committed use");
+        };
+        Runnable after=()->{
+            fluids.stockSound(pos,plan.sound(),1F,1F,player);
+            soilToolEvents.post(pos,expected,plan.state(),source);
+            inventory.countUsed(held.item());
+        };
+        try{return world.replaceStockSoilTool(pos,expected,plan.state(),before,after);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;

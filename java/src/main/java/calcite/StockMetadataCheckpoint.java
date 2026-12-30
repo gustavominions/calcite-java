@@ -39,6 +39,23 @@ final class StockMetadataCheckpoint {
             throw failure;
         }
     }
+    /** A known exact pending level image has no independent I/O authority:
+     * all retries occupy the same existing serial metadata lane. */
+    void retryLevelDue(SavedWorldStart.StockClockSave clock,long now,ExecutorService lane)throws IOException{
+        if(lane==null||pending!=null||waitingForOwners!=null||!clock.levelRetryDue(now))return;
+        submitLevelRetry(clock,now,false,lane);
+    }
+    void forceLevelRetry(SavedWorldStart.StockClockSave clock,ExecutorService lane)throws IOException{
+        drain();if(!clock.hasPendingLevel())return;
+        if(lane==null)throw new IOException("ordinary pending level has no metadata lane");
+        submitLevelRetry(clock,System.nanoTime(),true,lane);drain();
+    }
+    private void submitLevelRetry(SavedWorldStart.StockClockSave clock,long now,boolean force,ExecutorService lane)throws IOException{
+        if(pending!=null||waitingForOwners!=null)throw new IOException("previous metadata cut still pending");
+        var task=new FutureTask<Void>(()->{clock.retryPendingLevel(now,force);return null;});
+        try{lane.execute(task);pending=task;}
+        catch(RejectedExecutionException refused){throw new IOException("stock metadata lane refused exact pending level",refused);}
+    }
     /** Only observe completed results during ordinary ticks. */
     void poll()throws IOException {if(pending!=null&&pending.isDone())drain();}
     /** Do not abandon a sealed journal or close its world lease under the writer. */

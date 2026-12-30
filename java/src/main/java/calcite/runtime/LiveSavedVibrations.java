@@ -250,6 +250,17 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock held bucket lost its checked sensor");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Actual committed stock soil transformer, with the same existing
+     * ordinary verified player/source and isolated saved receiver owner. */
+    void postStockSoilTool(BlockPos from,int before,int after,UUID source){
+        if(particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source)||
+                !StockSoilTool.valid(before,after)||world.state(from).orElse(-1)!=after)return;
+        var candidate=prepareEvent(from,new Vec3(from.x()+.5,from.y()+.5,from.z()+.5),"minecraft:block_change",source,false);
+        if(candidate==null)return;
+        try{if(!commitArrowLand(candidate))throw new IOException("stock soil tool lost checked receiver");}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

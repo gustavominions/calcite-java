@@ -310,7 +310,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 boot.finish();world.finishBootProjection();
             }
             deferredSequences=boot==null?ordinaryRetry:metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
-            if(deferredSequences)save.enableOrdinaryAncillaryRetry(scheduleSave,stopwatchSave);
+            if(deferredSequences){save.enableOrdinaryAncillaryRetry(scheduleSave,stopwatchSave);clockSave.enableOrdinaryLevelRetry();}
         }catch(IOException|RuntimeException|Error failure){
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
             throw failure;
@@ -803,12 +803,15 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(due){
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
                     checkpointStock(nowNanos,ordinaryEntityCheckpoints&&stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null);
-                }
+                }else if(deferredSequences)metadataCheckpoint.retryLevelDue(clockSave,nowNanos,metadataLane);
                 return due;
             }
             @Override public void checkpointLocalWorld()throws IOException{
                 if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");
-                if(deferredSequences){scheduleSave.forcePending();sequenceSave.checkpoint();stopwatchSave.forcePending();}
+                if(deferredSequences){
+                    drainStockCheckpoint();metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
+                    scheduleSave.forcePending();sequenceSave.checkpoint();stopwatchSave.forcePending();
+                }
                 checkpointStock(deferredSequences?System.nanoTime():0,false);
                 drainStockCheckpoint();
             }
@@ -844,7 +847,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){drainStockCheckpoint();save.checkpointStockPois();save.checkpointStockMapFrames();}
+                try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

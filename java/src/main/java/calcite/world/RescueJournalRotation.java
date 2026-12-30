@@ -271,10 +271,16 @@ final class RescueJournalRotation implements AutoCloseable {
         return verifyPendingSavedData(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,exact);
     }
     synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
+        return verifyPendingOrdinaryRecord(kind.key(),exact);
+    }
+    synchronized boolean verifyPendingLevel(byte[] exact)throws IOException{
+        return verifyPendingOrdinaryRecord("level.dat",exact);
+    }
+    private boolean verifyPendingOrdinaryRecord(String key,byte[] exact)throws IOException{
         requireActive();if(writingBase!=null)return false;
-        final String key=kind.key();var meta=metadata.get(key);
+        var meta=metadata.get(key);
         if(!prefix.equals("journal")||meta==null||activeFileKey==null)
-            throw new IOException("pending random sequences durable record/physical identity missing");
+            throw new IOException("pending ordinary durable record/physical identity missing: "+key);
         checkCheckpointFile();
         try(var retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,Map.of(key,expectation(meta)),
                 file.committedSourceHash(size,activeFileKey))){retained.verifyExactPayload(key,exact);}

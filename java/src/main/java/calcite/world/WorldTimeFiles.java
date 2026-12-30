@@ -95,9 +95,10 @@ final class WorldTimeFiles {
     record StockSources(Sources global, Map<String,Image> borders, Image weather, Image rules) {
         StockSources { borders=Map.copyOf(borders); }
         void verify() throws IOException {
-            global.verify();
-            weather.verify();
-            rules.verify();
+            global.level.verify();global.backup.verify();verifyOther();
+        }
+        private void verifyOther()throws IOException{
+            global.clocks.verify();weather.verify();rules.verify();
             for(var image:borders.values()) image.verify();
         }
 
@@ -111,6 +112,9 @@ final class WorldTimeFiles {
             borders.forEach((name,image)->nextBorders.put(name,expected.getOrDefault(image.path(),image)));
             return new StockSources(next,nextBorders,expected.getOrDefault(weather.path(),weather),
                     expected.getOrDefault(rules.path(),rules));
+        }
+        StockSources withLevelPair(Image level,Image backup){
+            return new StockSources(new Sources(level,backup,global.clocks),borders,weather,rules);
         }
     }
 
@@ -217,7 +221,16 @@ final class WorldTimeFiles {
                            Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
                            long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather)throws IOException {
+        return prepareStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                rules,publishedRules,lastPlayed,difficulty,authorizedWeather,false);
+    }
+    static StockPlan prepareStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather,boolean levelRetry)throws IOException {
         source.verify();
+        var levelBefore=levelRetry?LevelPairBefore.capture(source):null;
         var levelDoc=document(source.global.level);
         var levelRoot=(CompoundTag)levelDoc.tag();
         var levelFields=new LinkedHashMap<>(child(levelRoot,"Data").children());
@@ -229,8 +242,22 @@ final class WorldTimeFiles {
         var level=replace(levelRoot,"Data",new CompoundTag(levelFields));
         var staged=new ArrayList<Stage>();
         try {
-            staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
-            staged.add(Stage.gzip(source.global.level.path,encode(levelDoc.name(),level)));
+            var rawLevel=encode(levelDoc.name(),level);
+            if(levelBefore!=null){
+                var next=AnvilCompression.GZIP.compress(rawLevel);
+                if(!canonicalLevel(next))levelBefore=null;
+                else{
+                    levelBefore.verify();
+                    staged.add(Stage.copyExisting(source.global.backup.path,source.global.level.bytes));
+                    levelBefore.verify();
+                    staged.add(Stage.copyExisting(source.global.level.path,next));
+                    levelBefore.verify();
+                }
+            }
+            if(levelBefore==null){
+                staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
+                staged.add(Stage.gzip(source.global.level.path,rawLevel));
+            }
             if(rules!=null&&rules!=publishedRules) {
                 String name="";
                 CompoundTag root;
@@ -336,7 +363,7 @@ final class WorldTimeFiles {
                 stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
             }
             var expected=source.withStages(staged);
-            return new StockPlan(source,expected,staged);
+            return new StockPlan(source,expected,staged,staged.size()==2?levelBefore:null);
         }catch(IOException|RuntimeException failure) {
             try{closeStages(staged);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
             throw failure;
@@ -354,9 +381,25 @@ final class WorldTimeFiles {
     static final class StockPlan implements AutoCloseable {
         private final StockSources source,expected;
         private final List<Stage> stages;
+        private final LevelStagedProof levelProof;
         private boolean sealed,used,closed;
-        private StockPlan(StockSources source,StockSources expected,List<Stage> stages){
+        private StockPlan(StockSources source,StockSources expected,List<Stage> stages,LevelPairBefore before)throws IOException{
             this.source=source;this.expected=expected;this.stages=List.copyOf(stages);
+            levelProof=before==null?null:LevelStagedProof.capture(before,this.stages.get(0),this.stages.get(1),
+                    expected.global.level.bytes());
+        }
+        boolean levelRetryEligible(){return levelProof!=null;}
+        byte[] levelImage(){return expected.global.level.bytes().clone();}
+        boolean matchesPending(PendingLevel pending)throws IOException{
+            if(levelProof==null)return false;
+            pending.before.verify();
+            return levelProof.before.same(pending.before);
+        }
+        PendingLevel pendingAfterRefusal(IOException refused)throws IOException{
+            if(levelProof==null||!RescueJournalFile.transientRefusal(refused))throw refused;
+            var pending=levelProof.pending(refused);
+            source.verifyOther();
+            return pending;
         }
 
         private Image expectedImage(Path target)throws IOException{
@@ -369,6 +412,7 @@ final class WorldTimeFiles {
                     .orElseThrow(()->new IOException("unknown staged stock time target"));
         }
         private void verifyStages()throws IOException{
+            if(levelProof!=null)levelProof.verifyStaged();
             for(var stage:stages)if(!Objects.equals(expectedImage(stage.target()).digest(),stage.image().digest()))
                 throw new IOException("staged time save changed: "+stage.target().getFileName());
         }
@@ -401,12 +445,127 @@ final class WorldTimeFiles {
                     ||!stages.get(1).target().equals(source.global.level.path()))
                 throw new IOException("stock level publication pair changed");
             publishMetadataPair(stages.get(0),stages.get(1),witness);
+            if(levelProof!=null)levelProof.verifyPublished();
             for(int i=2;i<stages.size();i++)stages.get(i).publish(witness);
             return expected;
         }
 
         @Override public void close()throws IOException{
             if(!closed){closed=true;closeStages(stages);}
+        }
+    }
+
+    private static boolean canonicalLevel(byte[] image){
+        try{RescueJournalPlan.validateTimedFile("level.dat",image);return true;}
+        catch(IOException|RuntimeException invalid){return false;}
+    }
+
+    /** Exact current physical level pair only. An unavailable file key,
+     * unknown alias, missing backup or untyped source keeps old strict path. */
+    private record LevelPairBefore(Path directory,Object key,Image primary,Image backup,
+            ExactRandomSequenceFile primaryIdentity,ExactRandomSequenceFile backupIdentity){
+        static LevelPairBefore capture(StockSources source)throws IOException{
+            var primary=source.global.level;var backup=source.global.backup;
+            if(primary.bytes()==null||backup.bytes()==null||!canonicalLevel(primary.bytes())||!canonicalLevel(backup.bytes()))return null;
+            Path dir=primary.path().getParent();
+            if(!dir.equals(backup.path().getParent()))return null;
+            var attrs=Files.readAttributes(dir,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!attrs.isDirectory()||attrs.fileKey()==null)return null;
+            try{
+                if(!Integer.valueOf(1).equals(Files.getAttribute(primary.path(),"unix:nlink",NOFOLLOW_LINKS))||
+                        !Integer.valueOf(1).equals(Files.getAttribute(backup.path(),"unix:nlink",NOFOLLOW_LINKS)))return null;
+            }catch(UnsupportedOperationException|IllegalArgumentException unavailable){return null;}
+            var first=ExactRandomSequenceFile.capture(primary.path(),primary.bytes());
+            var old=ExactRandomSequenceFile.capture(backup.path(),backup.bytes());
+            if(first==null||old==null||first.key().equals(old.key()))return null;
+            var before=new LevelPairBefore(dir,attrs.fileKey(),primary,backup,first,old);before.verify();return before;
+        }
+        void directoryExact()throws IOException{
+            var a=Files.readAttributes(directory,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!a.isDirectory()||!key.equals(a.fileKey()))throw new IOException("pending level directory identity changed");
+        }
+        void verify()throws IOException{
+            directoryExact();primaryIdentity.verify(primary.path(),primary.bytes());backupIdentity.verify(backup.path(),backup.bytes());
+            if(!Integer.valueOf(1).equals(Files.getAttribute(primary.path(),"unix:nlink",NOFOLLOW_LINKS))||
+                    !Integer.valueOf(1).equals(Files.getAttribute(backup.path(),"unix:nlink",NOFOLLOW_LINKS)))
+                throw new IOException("pending level physical link changed");
+        }
+        boolean same(LevelPairBefore other){
+            return directory.equals(other.directory)&&key.equals(other.key)&&primaryIdentity.equals(other.primaryIdentity)&&
+                    backupIdentity.equals(other.backupIdentity)&&Objects.equals(primary.digest(),other.primary.digest())&&Objects.equals(backup.digest(),other.backup.digest());
+        }
+    }
+    private record LevelStagedProof(LevelPairBefore before,Stage stagedBackup,Stage stagedPrimary,
+            ExactRandomSequenceFile backupStageIdentity,ExactRandomSequenceFile primaryStageIdentity,byte[] intended){
+        static LevelStagedProof capture(LevelPairBefore before,Stage backup,Stage primary,byte[] intended)throws IOException{
+            before.verify();
+            var old=ExactRandomSequenceFile.capture(backup.temporary(),before.primary.bytes());
+            var next=ExactRandomSequenceFile.capture(primary.temporary(),intended);
+            if(old==null||next==null||!Objects.equals(old.key(),backup.heldKey())||!Objects.equals(next.key(),primary.heldKey()))
+                throw new IOException("pending level owned stages changed before publication");
+            return new LevelStagedProof(before,backup,primary,old,next,intended);
+        }
+        void verifyStaged()throws IOException{
+            before.verify();backupStageIdentity.verify(stagedBackup.temporary(),before.primary.bytes());
+            primaryStageIdentity.verify(stagedPrimary.temporary(),intended);
+        }
+        void verifyPublished()throws IOException{
+            before.directoryExact();primaryStageIdentity.verify(before.primary.path(),intended);
+            backupStageIdentity.verify(before.backup.path(),before.primary.bytes());
+            if(!Files.notExists(stagedPrimary.temporary(),NOFOLLOW_LINKS)||!Files.notExists(stagedBackup.temporary(),NOFOLLOW_LINKS))
+                throw new IOException("pending level stage name survived publication");
+        }
+        PendingLevel pending(IOException refused)throws IOException{
+            try{
+                before.directoryExact();
+                // A primary that moved, even if its final fence failed, is
+                // never restaged/replaced through this owner (CAL-3142).
+                before.primaryIdentity.verify(before.primary.path(),before.primary.bytes());
+                primaryStageIdentity.verify(stagedPrimary.temporary(),intended);
+                LevelPairBefore current=before;
+                if(Files.notExists(stagedBackup.temporary(),NOFOLLOW_LINKS)){
+                    backupStageIdentity.verify(before.backup.path(),before.primary.bytes());
+                    var moved=new Image(before.backup.path(),before.primary.bytes(),before.primary.digest());
+                    current=new LevelPairBefore(before.directory,before.key,before.primary,moved,before.primaryIdentity,backupStageIdentity);
+                }else{
+                    before.backupIdentity.verify(before.backup.path(),before.backup.bytes());
+                    backupStageIdentity.verify(stagedBackup.temporary(),before.primary.bytes());
+                }
+                current.verify();return new PendingLevel(current,intended,refused);
+            }catch(IOException changed){refused.addSuppressed(changed);throw refused;}
+        }
+    }
+    static final class PendingLevel{
+        private final LevelPairBefore before;
+        private final byte[] intended;
+        private final IOException refusal;
+        private PendingLevel(LevelPairBefore before,byte[] intended,IOException refusal){this.before=before;this.intended=intended;this.refusal=refusal;}
+        byte[] intended(){return intended.clone();}
+        IOException refusal(){return refusal;}
+        void verify()throws IOException{before.verify();}
+        StockSources sources(StockSources current){return current.withLevelPair(before.primary,before.backup);}
+        PendingLevel newer(byte[] raw)throws IOException{
+            verify();if(!canonicalLevel(raw))throw new IOException("newest pending level image is not canonical");
+            return new PendingLevel(before,raw.clone(),refusal);
+        }
+    }
+    record LevelRetryResult(StockSources saved,PendingLevel pending){}
+    /** Full exact pair restage before a known unperformed primary move.
+     * The journal/lease prove the newest intended bytes outside this helper. */
+    static LevelRetryResult retryPendingLevel(PendingLevel pending,StockSources sources,Witness witness)throws IOException{
+        pending.verify();sources.verify();var before=pending.before;
+        try(var backup=Stage.copyExisting(before.backup.path(),before.primary.bytes());
+            var primary=Stage.copyExisting(before.primary.path(),pending.intended)){
+            var proof=LevelStagedProof.capture(before,backup,primary,pending.intended);
+            try{publishMetadataPair(backup,primary,witness);}
+            catch(IOException refused){
+                if(!RescueJournalFile.transientRefusal(refused))throw refused;
+                return new LevelRetryResult(null,proof.pending(refused));
+            }
+            proof.verifyPublished();
+            var next=new Image(before.primary.path(),pending.intended,SavedWorldWritePlan.digest(pending.intended));
+            var prior=new Image(before.backup.path(),before.primary.bytes(),before.primary.digest());
+            return new LevelRetryResult(sources.withLevelPair(next,prior),null);
         }
     }
 

@@ -1276,6 +1276,19 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Exact ordinary soil transformer: a held expected state, durable
+     * state first, loot/wear before outward flags11, then sound/event. */
+    boolean replaceStockSoilTool(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();
+        if(!StockSoilTool.valid(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var col=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,11,new PowerFeedback(before,after));
+        flush();return true;
+    }
+
     /** Ordinary berry harvest: stock drops and sound before outward flags 2
      * only after a durable expected-state replacement. */
     boolean harvestBerries(BlockPos pos,int expected,int state,Runnable harvest)throws IOException{

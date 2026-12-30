@@ -1,0 +1,131 @@
+/// Authentic stock hoe/shovel provider decisions, native fixed rooted grit loot and moving item constructor.
+module stock_soil_tool_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.songs.{JukeboxSong}
+import resources.identifier.{Identifier}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts}
+import worldgen.predicates.{PredAccess,Readers}
+import worldgen.survive.{Env}
+import worldgen.providers.{GenContext}
+import worldgen.interval.{Thrown}
+import world.chunk.{BlockStates}
+import world.transformers.{Transformers,transform_at}
+import world.vibrations.{Carried,Vibration}
+import world.loot.{Loot,LootParams,LootEntity,roll_table}
+import world.random_sequences.{sequence_of}
+import world.item_entity.{ItemEntity}
+import server.counters.{Seeds}
+import stock_loot_empty_level.{EmptyLevel}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import protocol.play.{ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import std.env.{args}
+import std.bytes.{hex}
+
+struct Held{state_id:u32,above:u32}
+impl BlockAccess for Held{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts;assert(x==0 and (y==0 or y==1) and z==0);return if y==0{self.state_id}else{self.above}
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=block;_=x+y+z+delay+priority;panic("unexpected tick")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)! Thrown{_=facts;_=state;_=x+y+z;panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=fluid;_=x+y+z;panic("fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=block;_=x+y+z;panic("block tick")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=facts;_=x+y+z;panic("block entity")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=x+y+z;panic("block entity tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=sky_light;_=x+y+z;panic("light")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=record;panic("jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=x+y+z+dir;panic("frame signal")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;panic("detector output")}
+}
+impl PredAccess for Held{
+    fn pred_biome(self,x:i32,y:i32,z:i32)->i32 ! Thrown{_=x+y+z;panic("biome")}
+    fn pred_outside(self,y:i32)->bool{_=y;panic("height")}
+}
+fn seed(n:i32)->i64{
+    var z=u64.wrap(n)*0x9e3779b97f4a7c15u64
+    z=(z^(z>>30))*0xbf58476d1ce4e5b9u64
+    z=(z^(z>>27))*0x94d049bb133111ebu64
+    return i64.wrap(z^(z>>31))
+}
+fn packet(id:i32,x:i32,y:i32,z:i32,n:i32)->String{
+    var w=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:id+1},source:4,x:x*8+4,y:y*8+4,z:z*8+4,volume:1.0f32,pitch:1.0f32,seed:seed(n)},State.Play,mut w)
+    assert(w.problem()==none)
+    return hex(w.into_bytes())
+}
+fn enc(t:Tag)->String{var raw=List<u8>();t.write_any(mut raw)!;return hex(raw)}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!;let resources=vanilla_only(jar)
+    let regs=load_registries(resources.copy(),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let sounds=regs.builtin[regs.find_builtin(String("sound_event"))!].copy()
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};var tr=Transformers.new()
+    let data=resources.data([(String("block_transformer"),String(".json"))])
+    let hoe=tr.read(data,f,rd,String("minecraft:hoe"))!
+    let shovel=tr.read(data,f,rd,String("minecraft:shovel"))!
+    assert(tr.list[hoe].len()==2 and tr.list[shovel].len()==1)
+    for i in [hoe,shovel]{for t in tr.list[i]{assert(t.damage==1 and t.event==0 and t.update_shape)}}
+    assert(tr.list[hoe][0].sound==some(String("minecraft:item.hoe.till")) and tr.list[hoe][1].loot==some(String("minecraft:till/rooted_dirt")) and tr.list[hoe][1].from_face)
+    assert(tr.list[shovel][0].sound==some(String("minecraft:item.shovel.flatten")))
+    let names=["grass_block","dirt_path","dirt","coarse_dirt","podzol","mycelium","rooted_dirt","stone","farmland"]
+    let above=["air","cave_air","void_air","stone"]
+    var rand=LegacyRandom.new(7241);let initial=rand.raw_seed()
+    for (q,which) in [hoe,shovel].enumerate(){for name in names{for upper in above{for face in 0..6{
+        let a=f.default_state(f.block_named("minecraft:{name}")!);let b=f.default_state(f.block_named("minecraft:{upper}")!)
+        let selected=transform_at(env,tr,Held{state_id:a,above:b},mut rand,which,face,0,0,0)!
+        if let (i,s)=selected{println("D\t{q}\t{a}\t{b}\t{face}\t{i32.wrap(i)}\t{s}")}
+        else{println("D\t{q}\t{a}\t{b}\t{face}\t-1\t-1")}
+    }}}}
+    assert(rand.raw_seed()==initial)
+    let loot=Loot.new(Shared(regs.copy()));var named=sequence_of(42i64,some(String("minecraft:till/rooted_dirt")))
+    var seeds=Seeds();var n=0;var id=0;var soundCount=0;var carried=Carried{}
+    // Six exact clicked faces (including down and a solid block above), plus
+    // 12 ordinary transform cells and four no-transform controls.
+    for case in 0..24{
+        let name=if case<8{"rooted_dirt"}else{names[usize.wrap((case-8)%8)]}
+        let which=if case<8 or case%2==0{hoe}else{shovel}
+        let q=if which==hoe{0}else{1};let face=if case<6{case}else if case<8{case-6}else if case==23{0}else{1+case%5}
+        let upper=if case==0 or case==3 or case==21{"stone"}else{"air"}
+        let x=2+(case%6)*2;let z=2+(case/6)*3;let y=80
+        let before=f.default_state(f.block_named("minecraft:{name}")!);let aboveState=f.default_state(f.block_named("minecraft:{upper}")!)
+        let result=transform_at(env,tr,Held{state_id:before,above:aboveState},mut rand,which,face,0,0,0)!
+        let drops=case<6
+        if let (i,next)=result{
+            soundCount+=1
+            let sound=sounds.id(Identifier.parse(tr.list[which][i].sound!)!)!
+            let dx=f64(14-x);let dz=f64(13-z);let distance=f32.nearest((dx*dx+dz*dz).sqrt())
+            if distance<=8.0f32{carried.selector.add(Vibration{event:String("minecraft:block_change"),distance:distance,
+                    x:f64(x)+0.5,y:f64(y)+0.5,z:f64(z)+0.5,source:some((63i64,889i64))},0)}
+            if which==hoe and i==1{
+                let stack=Tag.Compound(JavaHashMap<String,Tag>())
+                var missing=List<String>()
+                let rows=roll_table(loot,f,EmptyLevel{},mut named,LootParams{origin:some((f64(x)+0.5,f64(y)+0.5,f64(z)+0.5)),has_tool:true,tool:some(stack),this_entity:true,this:some(LootEntity{kind:String("minecraft:player")}),state:some(before)},String("minecraft:till/rooted_dirt"),mut missing)
+                assert(missing.is_empty() and rows.len()==1,"{missing}")
+                let (sx,sy,sz)=([0,0,0,0,-1,1][usize.wrap(face)],[-1,1,0,0,0,0][usize.wrap(face)],[0,0,-1,1,0,0][usize.wrap(face)])
+                let px=f64(x)+0.5+(if sx==0{rand.next_double()*0.5-0.25}else{f64(sx)*0.625})
+                let py=f64(y)+0.5+(if sy==0{rand.next_double()*0.5-0.25}else{f64(sy)*0.625})-0.125
+                let pz=f64(z)+0.5+(if sz==0{rand.next_double()*0.5-0.25}else{f64(sz)*0.625})
+                let vx=if sx==0{rand.next_double()*0.2-0.1}else{f64(sx)*0.1}
+                let vy=if sy==0{rand.next_double()*0.1}else{f64(sy)*0.1+0.1}
+                let vz=if sz==0{rand.next_double()*0.2-0.1}else{f64(sz)*0.1}
+                if drops{id+=1;let ownSeed=seeds.take(id,12345u64);var item=ItemEntity.moving(id,ownSeed,px,py,pz,rows[0].copy()!,vx,vy,vz);item.pickup_delay=10
+                    println("I\t{case}\t{id}\t{enc(item.saved())}\t{item.body.random.raw_seed()}")}
+                n+=1
+            }
+            println("P\t{case}\t{q}\t{x}\t{y}\t{z}\t{before}\t{aboveState}\t{face}\t{next}\t{drops}\t{rand.raw_seed()}\t{packet(sound,x,y,z,soundCount)}")
+        }else{println("P\t{case}\t{q}\t{x}\t{y}\t{z}\t{before}\t{aboveState}\t{face}\t-1\t{drops}\t{rand.raw_seed()}\t-")}
+    }
+    let (a,b)=named.seeds();println("S\t{n}\t{id}\t{a}\t{b}\t{soundCount}\t{enc(carried.to_tag())}")
+}
