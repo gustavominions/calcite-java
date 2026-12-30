@@ -189,3 +189,7 @@ variance. The perf branch is 1.36× slower than Calx in this run.
 The current gains in downstream climate/material/handoff do not resolve
 the raw density/fill bottleneck; target the actual pre-surface owner next.
 Do not interpret cross-run differences on this shared host as improvements.
+
+### Native five-grid sky top (source port, 2026-12-30)
+
+Native actual pre_sky_top and fill_noise_with_program witness gates the named stock 5-grid sky bound and same-fill XZ source reuse. 84 full frames / 7,741,440 states exact, 83 sealed terrain cases, and 891,648 independent raw density words unchanged. Same two pre-surface TerrainOracle frames on CPU8 (shared host), ABBAAB 3 fresh pairs, 100 warm + 50 measured per fork: p50 70.066 → 55.542 ms, p95 193.156 → 129.058 ms, median process CPU 77.2 → 66.6 ms. All 1,824 binary frames exact and three pairs favorable. This is java-port source-matched A/B, not a new Calx or perf-hot-paths baseline. See the corresponding native sky-top source proof.

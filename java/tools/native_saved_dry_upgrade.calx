@@ -1,0 +1,132 @@
+/// Actual native stock UpgradeData owner on a real Level with the complete
+/// 26.4.1 official registry/collision facts, no plugin or custom source.
+module native_saved_dry_upgrade
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import storage.chunk.{ChunkFormat,Upgrade}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatWorld}
+import world.pos.{ChunkPos}
+import world.level_writer.{UPDATE_KNOWN_SHAPE,UPDATE_SKIP_ON_PLACE}
+import world.upgrade_data.{upgrade_chunk}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn named(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn prop(f: Facts,s: u32,k: str,v: str) -> u32 {return f.with_name(s,String(k),String(v))!}
+fn put(level: mut Level,x: i32,y: i32,z: i32,s: u32) {
+    if not level.set_block(x,y,z,s,UPDATE_KNOWN_SHAPE|UPDATE_SKIP_ON_PLACE) {panic("fixture placement {x} {y} {z}")}
+}
+fn index(x: i32,y: i32,z: i32) -> i32 {return ((y&15)<<8)|(z<<4)|x}
+fn snapshot(level: Level,out: mut List<u8>) {
+    for cz in -1..2 {for cx in -1..2 {for y in -64..320 {for z in 0..16 {for x in 0..16 {
+        word(mut out,level.spawn_state(cx*16+x,y,cz*16+z))
+    }}}}}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let context=ChunkContext {format:ChunkFormat.new(reg)!,table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    let plains=u32.wrap(biomes.id_named(String("minecraft:plains"))!)
+    let air=f.ids.air_state
+    var ground=FlatWorld.new(FlatBlocks {bedrock:air,dirt:air,grass_block:air,biome:plains},table)
+    var level=Level.new(10,10)
+    level.ground(ground.take_chunk()!)
+    level.open(none,context,none)
+    let center=ChunkPos {x:0,z:0}
+    level.load_spawn(center)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {for z in -reach..reach+1 {
+        if not level.read_chunk(ChunkPos {x:x,z:z},[],Loaded.Generate,[]) {panic("native level did not admit stock column")}
+    }}
+    if not level.full_around(center,SPAWN_RADIUS) {panic("native stock halo not full")}
+    level.add_player(center,1)
+    level.pump()
+    level.set_env(env.copy())
+    let stone=named(f,"stone")
+    let fence=named(f,"oak_fence")
+    let glass=named(f,"glass_pane")
+    let wall=named(f,"cobblestone_wall")
+    let stair=prop(f,named(f,"oak_stairs"),"facing","north")
+    let turned=prop(f,stair,"facing","west")
+    let wheatland=named(f,"farmland")
+    let y=48
+    put(mut level,2,y,2,fence)
+    put(mut level,3,y,2,stone)
+    put(mut level,6,y,2,wall)
+    put(mut level,6,y+1,2,stone)
+    put(mut level,6,y,1,stone)
+    put(mut level,6,y,3,stone)
+    put(mut level,10,y,2,stair)
+    put(mut level,10,y,1,turned)
+    put(mut level,2,y,6,named(f,"oak_fence_gate"))
+    put(mut level,1,y,6,wall)
+    put(mut level,6,y,6,prop(f,named(f,"melon_stem"),"age","7"))
+    put(mut level,7,y,6,named(f,"melon"))
+    put(mut level,6,y-1,6,wheatland)
+    put(mut level,10,y,6,prop(f,named(f,"pumpkin_stem"),"age","7"))
+    put(mut level,10,y,5,named(f,"pumpkin"))
+    put(mut level,10,y-1,6,wheatland)
+    put(mut level,2,y,10,named(f,"grass_block"))
+    put(mut level,2,y+1,10,named(f,"snow"))
+    put(mut level,6,y,10,prop(f,named(f,"podzol"),"snowy","true"))
+    let mushroom=named(f,"brown_mushroom_block")
+    put(mut level,10,y,10,mushroom)
+    put(mut level,10,y,11,mushroom)
+    put(mut level,13,y,13,named(f,"observer"))
+    put(mut level,13,y,2,fence) // deliberately unmarked
+    put(mut level,14,y,2,stone)
+    put(mut level,2,64,2,glass)
+    put(mut level,3,64,2,stone)
+    // All eight native Direction8 side cuts, including both corner axes.
+    let sides: List<(i32,i32,i32,i32)>=[(6,0,0,-1),(15,0,1,-1),(15,6,1,0),(15,15,1,1),
+        (6,15,0,1),(0,15,-1,1),(0,6,-1,0),(0,0,-1,-1)]
+    for (x,z,dx,dz) in sides {
+        let nx=if dx==0 {x} else {x+dx}
+        let nz=if dx!=0 {z} else {z+dz}
+        put(mut level,x,80,z,fence)
+        put(mut level,nx,80,nz,stone)
+        put(mut level,x,84,z,glass)
+        put(mut level,nx,84,nz,stone)
+        put(mut level,x,88,z,wall)
+        put(mut level,nx,88,nz,stone)
+        put(mut level,x,89,z,stone)
+        put(mut level,x,92,z,named(f,"sand"))
+        if dx!=0 and dz!=0 {put(mut level,x,80,z+dz,stone)}
+    }
+    var sections=List<List<i32>?>()
+    for _ in 0..24 {sections.push(none)}
+    // Deliberately non-coordinate order, including duplicate index.
+    let first: List<i32>=[index(10,y,6),index(2,y,2),index(6,y,2),index(10,y,2),index(2,y,6),
+        index(6,y,6),index(2,y,10),index(6,y,10),index(10,y,10),index(13,y,13),index(6,y,6)]
+    let second: List<i32>=[index(2,64,2)]
+    sections[7]=some(first.copy())
+    sections[8]=some(second.copy())
+    let upgrade=Upgrade {indices:sections,sides:255u8,neighbor_block_ticks:[],neighbor_fluid_ticks:[]}
+    var out=List<u8>()
+    word(mut out,0x44525550u32);word(mut out,255u32);word(mut out,u32.wrap(first.len()));word(mut out,u32.wrap(second.len()))
+    for i in first {word(mut out,u32.wrap(i))};for i in second {word(mut out,u32.wrap(i))}
+    snapshot(level,mut out)
+    _=level.take_changes()
+    match upgrade_chunk(env,mut level,0,0,-64,384,upgrade) {ok=>{},err(thrown)=>panic(thrown.message)}
+    snapshot(level,mut out)
+    write(out)
+    flush()
+}

@@ -44,6 +44,7 @@ public final class ClimateRouter {
         private final boolean[] volumeValues, bulkValues;
         private boolean isVolume;
         private boolean fiveGridCorners;
+        private StockSkyColumns skyColumns;
         // The pure XZ elevation remains on the existing axis-broadcast owner.
         private final StockCaveDensity.Elevation caveElevation=(x,y,z)->call(243,x,y,z);
         private TerrainNoise.Volume bulk;
@@ -71,6 +72,7 @@ public final class ClimateRouter {
         /** Install the blending data for subsequent samples, or null for stock defaults. */
         public void blendAccess(BlendAccess access) {
             blendAccess=access;
+            skyColumns=null;
             // A caller may change the access between samples in the same epoch.
             begin();
         }
@@ -306,6 +308,104 @@ public final class ClimateRouter {
         });
     }
 
+    /** Native pre_sky_top for the authenticated stock five-grid expression.
+     * Prove only a contiguous suffix above the aquifer, before evaluating
+     * interpolated corners. The public raw density is never replaced. */
+    int stockSkyTop(Context c,int bx,int bz,int low,int high,int minimum){
+        if(c.router!=this||c.blendAccess!=null||!data.stockTerrain||legacy||fiveGrid==null
+                ||(bx&15)!=0||(bz&15)!=0||(low&15)!=0||(high&15)!=0||low<-64||high>320
+                ||bx< -30_000_000||bz< -30_000_000||bx>29_999_984||bz>29_999_984
+                ||high-16<minimum)return high;
+        // Exact decoded-table digest guards this source cut. Each main root
+        // is mul(.64, blend_density, bottom slide(top slide(cave range))).
+        // The shallow cave branch is min(input, entrance * 5), so only its
+        // cheap upstream input needs an upper bound. Its old blended sampler
+        // has the native seed-independent Fbm range.
+        int body,slide,offset,jagged,factor;
+        switch(fiveGrid.main()){
+            case 276 -> {body=155;slide=97;offset=94;jagged=114;factor=151;}
+            case 488 -> {body=473;slide=439;offset=436;jagged=449;factor=470;}
+            case 557 -> {body=542;slide=439;offset=527;jagged=533;factor=539;}
+            default -> {return high;}
+        }
+        var previous=c.axes;
+        int bottom=Math.max(low,(minimum+7)&~7);
+        if(bottom>=high)return high;
+        try{
+            begin(c);
+            // Native cheap_bounds retains exact XZ fields. Borrow those
+            // same 25 values in the subsequent selected corner body, for
+            // this fill's context only. No cross-chunk or Y cache.
+            c.axes=axisFields.scope(new TerrainNoise.Volume(5,2,5,bx,0,bz,4,8,4));
+            var columns=new StockSkyColumns(body,bx,bz);
+            for(int x=0;x<5;x++)for(int z=0;z<5;z++){
+                int i=x*5+z,px=bx+x*4,pz=bz+z*4;
+                columns.offset[i]=c.asVolume(offset,px,0,pz);
+                columns.jagged[i]=c.asVolume(jagged,px,0,pz);
+                columns.factor[i]=c.asVolume(factor,px,0,pz);
+            }
+            c.skyColumns=columns;
+            double old=widenUpper(blendedNoises[156].range().max());
+            if(!Double.isFinite(old))return high;
+            int top=high;
+            if(!skyPlane(c,bx,bz,top,columns,slide,old))return high;
+            for(int y=high-8;y>=bottom;y-=8){
+                if(!skyPlane(c,bx,bz,y,columns,slide,old))break;
+                top=y;
+            }
+            // Retain whole section boundaries, including the original
+            // 192-block segment split and all rare/contextual fallbacks.
+            return (top+15)&~15;
+        }finally{c.axes=previous;}
+    }
+
+    private boolean skyPlane(Context c,int bx,int bz,int y,StockSkyColumns columns,int slide,double old){
+        // In the authenticated graph the lower slide must select the
+        // upper expression exactly. No beardifier or blend is admitted.
+        if(c.asVolume(96,bx,y,bz)!=1f)return false;
+        float alpha=c.asVolume(slide,bx,y,bz);
+        if(!Float.isFinite(alpha)||alpha<0f||alpha>1f)return false;
+        if(alpha==0f)return true; // source literal -.078125 * .64
+        for(int i=0;i<25;i++){
+            float b=columns.sample(i,y);
+            if(!Float.isFinite(b))return false;
+            double hi=widenUpper((double)b+old);
+            double lo=-widenUpper(-(double)b+old);
+            if(lo< -1_000_000d||hi>=1.5625d)return false;
+            // Same top-slide expression, bounded in its increasing input.
+            // Native widen_pair at every arithmetic boundary leaves more
+            // than enough room for the f32 interpolation and squeeze.
+            double upper=alpha==1f?hi:widenUpper(-.078125d+widenUpper(alpha*widenUpper(hi+.078125d)));
+            if(!(widenUpper(upper*(double).64f)< -0.0001d))return false;
+        }
+        return true;
+    }
+
+    /** Exact three named stock source bodies at the 25 retained corners.
+     * The graph is ((gradient + offset) + jagged) * factor, quarter_negative, *4.
+     * The native zero-first multiplication semantics are preserved. */
+    private static final class StockSkyColumns{
+        private static final DensityGradient DEPTH=DensityGradient.resolved(1,0,-64,320,1.5f,-1.5f);
+        final int body,bx,bz;
+        final float[] offset=new float[25],jagged=new float[25],factor=new float[25];
+        StockSkyColumns(int body,int bx,int bz){this.body=body;this.bx=bx;this.bz=bz;}
+        int index(int x,int z){
+            int a=x-bx,b=z-bz;
+            return (a&3)==0&&(b&3)==0&&a>=0&&a<=16&&b>=0&&b<=16?(a>>2)*5+(b>>2):-1;
+        }
+        float sample(int i,int y){
+            float a=(DEPTH.sample(0,y,0)+offset[i])+jagged[i];
+            float b=a==0f?0f:a*factor[i];
+            float c=b>0f?b:b*.25f;
+            return c==0f?0f:c*4f;
+        }
+    }
+
+    /** Native sampler.calx widen_pair upper endpoint. */
+    private static double widenUpper(double hi){
+        return !Double.isFinite(hi)||Math.abs(hi)>1e30?Double.POSITIVE_INFINITY:hi+(Math.abs(hi)*1e-5+1e-6);
+    }
+
     void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out) {
         terrainBulkVolume(context,field,box,out,null);
     }
@@ -464,6 +564,14 @@ public final class ClimateRouter {
             case "s" -> spline(n);
             case "add","sub","mul","div","min","max" -> {
                 int a=integer(n.get(1)), b=integer(n.get(2));
+                if(data.stockTerrain&&!legacy&&op.equals("mul")&&(node==155||node==473||node==542))
+                    yield (c,x,y,z)->{
+                        var saved=c.skyColumns;
+                        int i=saved!=null&&saved.body==node&&c.isVolume&&c.bulk==null&&c.fiveGridCorners?saved.index(x,z):-1;
+                        if(i>=0)return saved.sample(i,y);
+                        float v=c.call(a,x,y,z);
+                        return v==0f?0f:v*c.call(b,x,y,z);
+                    };
                 yield switch(op) {
                     case "add" -> (c,x,y,z)->c.call(a,x,y,z)+c.call(b,x,y,z);
                     case "sub" -> (c,x,y,z)->c.call(a,x,y,z)-c.call(b,x,y,z);

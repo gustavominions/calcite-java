@@ -368,7 +368,7 @@ public final class LiveItemEntities {
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
-        default StockDryStroll.Selection nativeChickenStrollSelect(List<BlockPos> attempts,boolean land){return null;}
+        default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         /** Current held neutral adult kin's ground-navigation target. */
         default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}
@@ -2687,6 +2687,7 @@ public final class LiveItemEntities {
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     StockChickenTravel nativeChickenTravel(UUID victim){check();return mobs.nativeChickenTravel(victim);}
     StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
+    StockPigStroll.State nativeFarmStroll(UUID victim){check();return mobs.nativeFarmStroll(victim);}
     StockFollowParent nativeFollowParent(UUID victim){check();return mobs.nativeFollowParent(victim);}
     StockAirBreed nativeAirBreed(UUID victim){check();return mobs.nativeAirBreed(victim);}
 

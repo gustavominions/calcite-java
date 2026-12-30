@@ -39,3 +39,24 @@ The direct native source path is `src/world/maps.calx` (take_saves) and
 `tools/reference/stock_map_checkpoint.calx` companion replays the same
 pixel changes against this actual native Maps/Saving owner and compares
 complete uncompressed physical map records.
+
+The first native run exposed a preexisting physical codec difference:
+Java inserted `dimension,xCenter,zCenter` in NBT declaration order, while
+native `MapData.pack` enumerates a default JavaHashMap
+(`zCenter,dimension,xCenter` in the simple shape). The stock packer now
+uses the same insertion/table semantics for every present optional key
+and the known banner/frame row keys. Values, row order, optional payloads
+and opaque unsupported rows/marks are retained. This changes the actual
+saved map codec, not the validity of a map source.
+
+The same pinned native executable (SHA-256
+`50acdb9fa54bb69aa4f61cb5c25eaf6757abf4cb70ba15c1945808628d6d3344`)
+now independently reproduces 16 complete real periodic map images
+(two cuts over eight ordinary physical maps including scale, tracking,
+unlimited, banner and frame combinations). A separate passive codec
+fixture produces 16 more full native records, including locked maps,
+opaque marks and the full eleven-field case. Total: 530,592 uncompressed
+NBT bytes equal byte for byte. The pinned per-image lengths and digests
+are asserted by the two Java tests. The passive fixture does not allow
+editing locked/marked maps in the live Java world; their existing read-only
+source/authorization behavior is unchanged.

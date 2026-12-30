@@ -69,6 +69,10 @@ public final class TerrainDensity {
         return volumeUnchecked(context,v,field);
     }
 
+    int stockSkyTop(ClimateRouter.Context c,int bx,int bz,int low,int high,int minimum){
+        return graph.stockSkyTop(c,bx,bz,low,high,minimum);
+    }
+
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {
         // Native generation accepts some whole packed-int coordinates beyond the public sampling border.
         // The caller has already checked the bounded aquifer grid, and Volume caps the sample count.

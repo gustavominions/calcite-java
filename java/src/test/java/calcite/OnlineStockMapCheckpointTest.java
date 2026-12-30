@@ -40,9 +40,32 @@ public final class OnlineStockMapCheckpointTest {
     private static void seed(Path root)throws IOException{
         Files.createDirectories(file(root,7).getParent());
         for(int id:IDS){
-            var data=new StockMapScaling.MapData("minecraft:overworld",0,0,0,true,false,false);
-            Files.write(file(root,id),AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",
-                    new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",data.packedData()))))));
+            // All these shapes already meet the exact ordinary raster gate.
+            // Optional keys and their independent marker rows are deliberately
+            // present in different combinations, including colliding fields.
+            int scale=switch(id){case 8->1;case 11->2;case 14->4;default->0;};
+            boolean tracking=id!=9&&id!=11,unlimited=id==10||id==11||id==14;
+            Tag banners=null,frames=null;
+            if(id==12||id==14){
+                var banner=new LinkedHashMap<String,Tag>();
+                banner.put("name",new StringTag("native marker"));
+                banner.put("color",new StringTag("red"));
+                banner.put("pos",new IntArrayTag(new int[]{id,70,-id}));
+                banners=new ListTag(10,List.of(new CompoundTag(banner)));
+            }
+            if(id==13||id==14){
+                var frame=new LinkedHashMap<String,Tag>();
+                frame.put("entity_id",new IntTag(701+id));
+                frame.put("rotation",new IntTag(90));
+                frame.put("pos",new IntArrayTag(new int[]{id,71,-id}));
+                frames=new ListTag(10,List.of(new CompoundTag(frame)));
+            }
+            var contents=new StockMapScaling.SavedContents(new ByteArrayTag(new byte[16384]),banners,frames,null);
+            var data=new StockMapScaling.MapData("minecraft:overworld",0,0,scale,tracking,unlimited,false,contents);
+            check(data.dryRasterSource(),"existing varied raster source "+id);
+            var envelope=new java.util.HashMap<String,Tag>();
+            envelope.put("data",data.packedData());envelope.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+            Files.write(file(root,id),AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(envelope)))));
         }
     }
     // Both reflections invoke existing stock operations (not a separate store,
@@ -67,7 +90,23 @@ public final class OnlineStockMapCheckpointTest {
     private static void same(Path root,List<byte[]> old,String why)throws IOException{
         for(int i=0;i<IDS.size();i++)check(Arrays.equals(bytes(root,IDS.get(i)),old.get(i)),why+" "+IDS.get(i));
     }
+    private static String digest(byte[] raw){
+        try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(raw));}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
     private static void proof(Path root,Path out,String phase)throws IOException{
+        if(!phase.equals("before")){
+            try(var input=OnlineStockMapCheckpointTest.class.getResourceAsStream("/calcite/runtime/stock-map-checkpoint-native.tsv")){
+                if(input==null)throw new IOException("missing pinned native physical map receipt");
+                var rows=new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).lines().filter(row->row.startsWith(phase+"\t")).toList();
+                check(rows.size()==IDS.size(),"native map reference count "+phase);
+                for(var row:rows){
+                    var fields=row.split("\t");int id=Integer.parseInt(fields[1]);
+                    byte[] raw=AnvilCompression.GZIP.decompress(bytes(root,id));
+                    check(raw.length==Integer.parseInt(fields[2])&&digest(raw).equals(fields[3]),"native full map image "+phase+" "+id);
+                }
+            }
+        }
         if(out==null)return;var dir=Files.createDirectories(out.resolve(phase));
         for(int id:IDS)Files.copy(file(root,id),dir.resolve(id+".dat"));
     }

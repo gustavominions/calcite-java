@@ -922,7 +922,8 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(!blockBodies.containsKey(key)&&readySquare(at,1)){
                 var full=chunks.full(at).orElseThrow();
                 if(full.document()!=null&&(calcite.world.SavedPostProcessing.hasMarks(full.document())
-                        ||calcite.world.SavedPendingBlockEntity.waiting(full.document()))){
+                        ||calcite.world.SavedPendingBlockEntity.waiting(full.document())
+                        ||calcite.world.SavedDryUpgrade.pending(full.document()))){
                     try{chunks.postProcess(at);}catch(IOException failed){throw new java.io.UncheckedIOException(failed);}
                 }
                 blockBodies.put(key,graph.tickingDemand(key).orElseThrow());

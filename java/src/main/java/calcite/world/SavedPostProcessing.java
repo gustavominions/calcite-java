@@ -163,13 +163,16 @@ public final class SavedPostProcessing {
      * local and dry; independent linked terms may decide a join, but no
      * unknown dynamic support or neighboring column is guessed. */
     private static int dryConstruction(Reads reads,BlockPos at,int state){
+        return dryJoin(state,d->reads.neighbor(at,d),SHAPE_ORDER);
+    }
+    static int dryJoin(int state,java.util.function.IntUnaryOperator read,int[] order){
         boolean wall=LiveWallShape.handles(state);
         boolean fence=LiveFencePaneSupport.fence(state);
-        for(int d:SHAPE_ORDER){
+        for(int d:order){
             if(d==0||d==1&&!wall)continue;
             int join=0;
             if(d>=2){
-                int neighbor=reads.neighbor(at,d);
+                int neighbor=read.applyAsInt(d);
                 if(neighbor<0)return -1;
                 Direction direction=DIRECTIONS[d];
                 boolean gate=FeatureFacts.block(neighbor).endsWith("_fence_gate")
@@ -182,7 +185,7 @@ public final class SavedPostProcessing {
                 if(join<0)return -1;
             }
             if(wall){
-                int above=reads.neighbor(at,1);
+                int above=read.applyAsInt(1);
                 if(above<0)return -1;
                 int cover=SavedPostJoinFacts.cover(above);
                 if(cover<0)return -1;

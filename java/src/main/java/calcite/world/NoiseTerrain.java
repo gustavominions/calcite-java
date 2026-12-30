@@ -290,9 +290,14 @@ public final class NoiseTerrain {
         if (high>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
             final int segmentHeight=192; // keep the public volume bound; split only at full interpolation cells
-            int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
             var context=density.context();
             context.blendAccess(blend);
+            // Native pre_sky_top: global air above the aquifer and proven
+            // negative final density. Never change the given, beard or
+            // blended owner, or the raw public density-volume contract.
+            if(aquatic!=null&&adjustment==null&&blend==null&&given==null)
+                high=density.stockSkyTop(context,bx,bz,low,high,aquatic.skyAbove());
+            int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
             float[][] samples=new float[parts][];
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);

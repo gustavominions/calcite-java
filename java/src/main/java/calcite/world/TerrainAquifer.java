@@ -133,6 +133,8 @@ final class TerrainAquifer {
 
     boolean marksFluid() { return marked; }
 
+    int skyAbove(){return Math.max(sea,skipAbove+1);}
+
     /** Return the block at a signed density, setting the last block's post-process flag. */
     int substance(int x,int y,int z,float density) {
         marked=false;

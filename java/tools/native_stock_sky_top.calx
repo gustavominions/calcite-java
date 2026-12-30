@@ -1,0 +1,69 @@
+/// CPU-only native stock pre_sky_top and independently generated terrain.
+module native_stock_sky_top
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions,data_json}
+import worldgen.terrain.{read_shape,precompile_shape,replacement_aquifer_program,SurfaceLevels,fill_noise_with_program}
+import worldgen.sampler.{Context,volume,filled_whole_elsewhere,cells_of,pre_sky_top}
+import rig.terrain.{write_filled}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+pub fn main() {
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>()
+    for name in ["overworld","amplified","large_biomes","nether","end","caves","floating_islands"] {
+        let Json.Object(members)=data_json(data,"minecraft:{name}",String("noise_settings"))! else panic("missing stock shape")
+        let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+        for seed in [42i64,-7365753926806909212i64] {
+            var functions=Functions.new(legacy,seed)
+            var s=read_shape(mut functions,data,members.copy(),StateCodec.new(blocks.copy()),states)!
+            precompile_shape(mut functions,mut s)
+            let fd=s.density_root()!
+            for (cx,cz) in [(0,0),(-3,5),(1874998,-1874999)] {
+                for (level_min,level_height) in [(-64,384),(-32,336)] {
+                    let low=level_min.max(s.min_y)
+                    let height=(level_min+level_height).min(s.min_y+s.height)-low
+                    var ctx=Context.new(true)
+                    let aq=replacement_aquifer_program(functions.program,s,mut ctx,cx,cz,level_min,level_height,SurfaceLevels.new())!
+                    let (en,skip,_,_,_,_,_,_,_)=aq.fast_band_info()
+                    let v=volume(16,height,16,cx<<4,low,cz<<4,1,1,1)!
+                    filled_whole_elsewhere(functions.program,mut ctx,fd,v)
+                    ctx.exact_zero_sign=false
+                    let g=cells_of(functions.program)
+                    let base=low.floor_div(g)*g
+                    let layers=(low+height-base+g-1)/g
+                    var sky_from=layers
+                    for j in 0..layers {
+                        if en==0 or low.max(base+j*g)>skip {sky_from=j;break}
+                    }
+                    let j=pre_sky_top(functions.program,mut ctx,fd,cx<<4,cz<<4,base,g,low,height,sky_from,layers,0.0001)!
+                    let native_top=(low+height).min(base+(j+1)*g)
+                    var gen=Context.new(true)
+                    let (filled,_)=fill_noise_with_program(functions.program,s,states,mut gen,cx,cz,level_min,level_height,SurfaceLevels.new(),none)!
+                    var bytes=List<u8>()
+                    write_filled(filled,mut bytes)
+                    word(mut out,u32.wrap(en));word(mut out,u32.wrap(skip));word(mut out,u32.wrap(native_top))
+                    word(mut out,u32.wrap(bytes.len()))
+                    out.extend(bytes)
+                }
+            }
+        }
+    }
+    write(out)
+    flush()
+}

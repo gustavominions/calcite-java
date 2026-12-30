@@ -225,7 +225,10 @@ public final class StockMapScaling implements IntFunction<Integer> {
         public CompoundTag packedData() { return pack(contents); }
 
         private CompoundTag pack(SavedContents payload) {
-            var fields = new LinkedHashMap<String,Tag>();
+            // Native MapData.pack uses JavaHashMap's default table and
+            // insertion sequence. The emitted field order depends on
+            // which optional fields are present, not a fixed field list.
+            var fields = new java.util.HashMap<String,Tag>();
             fields.put("dimension", new StringTag(dimension));
             fields.put("xCenter", new IntTag(centerX));
             fields.put("zCenter", new IntTag(centerZ));
@@ -234,10 +237,44 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if (!tracking) fields.put("trackingPosition", new ByteTag((byte)0));
             if (unlimited) fields.put("unlimitedTracking", new ByteTag((byte)1));
             if (locked) fields.put("locked", new ByteTag((byte)1));
-            if(payload.banners()!=null&&!(payload.banners() instanceof ListTag l&&l.elements().isEmpty()))fields.put("banners",payload.banners());
-            if(payload.frames()!=null&&!(payload.frames() instanceof ListTag l&&l.elements().isEmpty()))fields.put("frames",payload.frames());
+            if(payload.banners()!=null&&!(payload.banners() instanceof ListTag l&&l.elements().isEmpty()))
+                fields.put("banners",orderedSavedRows(payload.banners(),true));
+            if(payload.frames()!=null&&!(payload.frames() instanceof ListTag l&&l.elements().isEmpty()))
+                fields.put("frames",orderedSavedRows(payload.frames(),false));
             if(payload.marks()!=null)fields.put("calcite:marks",payload.marks());
             return new CompoundTag(fields);
+        }
+
+        /** Native also builds each known marker row in a fresh default
+         * JavaHashMap. Keep row order, exact typed values and unsupported
+         * row contents; this merely orders the already-known field keys.
+         * Plugin marks remain opaque, never rewritten by this owner. */
+        private static Tag orderedSavedRows(Tag source,boolean banners){
+            if(!(source instanceof ListTag list)||list.elementType()!=10)return source;
+            var ordered=new ArrayList<Tag>(list.elements().size());
+            for(var item:list.elements()){
+                if(!(item instanceof CompoundTag row)){
+                    ordered.add(item);continue;
+                }
+                var raw=row.children();
+                if(!(raw.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3||
+                        (banners?!Set.of("pos","color","name").containsAll(raw.keySet()):
+                                !Set.of("pos","rotation","entity_id").equals(raw.keySet())||
+                                !(raw.get("rotation") instanceof IntTag)||!(raw.get("entity_id") instanceof IntTag))){
+                    ordered.add(item);continue;
+                }
+                var fields=new java.util.HashMap<String,Tag>();
+                fields.put("pos",raw.get("pos"));
+                if(banners){
+                    if(raw.containsKey("color"))fields.put("color",raw.get("color"));
+                    if(raw.containsKey("name"))fields.put("name",raw.get("name"));
+                }else{
+                    fields.put("rotation",raw.get("rotation"));
+                    fields.put("entity_id",raw.get("entity_id"));
+                }
+                ordered.add(new CompoundTag(fields));
+            }
+            return new ListTag(10,ordered);
         }
 
         MapData scaled() {

@@ -334,7 +334,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }finally{discardNativeResidentReads();}
     }
     private static final int STROLL_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
-    @Override public StockDryStroll.Selection nativeChickenStrollSelect(List<BlockPos> attempts,boolean land){
+    @Override public StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land){
         if(!captureResidentReads||!headlessFrameAudienceFree())return null;
         return searchDryStroll(attempts,land,true);
     }

@@ -131,6 +131,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document){return document.stockStructures();}
         /** Cannot assume unkeyed structure placement for custom or protected worlds. */
         default boolean stockLocateUnkeyed()throws IOException{return false;}
+        /** Revalidate the complete already-held ordinary stock upgrade read cut. No generation or source loading. */
+        default boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source)throws IOException{return false;}
         /** Native StructureCheck's saved-start scan, distinct from loading the pieces for geometry. */
         default StockLocateStarts locateStarts(ChunkPos at)throws IOException{return StockLocateStarts.unknown(at);}
         /** Read only a saved start index; never promote a proto or publish a generated column. */
@@ -1799,6 +1801,48 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         var after=calcite.world.SavedPendingBlockEntity.afterMarks(doc,world).orElse(doc);
         if(after!=full.document())save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),after));
+        applyDryUpgrade(at);
+    }
+
+    /** Native stock dry upgrade: one center writes, the exact held 3x3 is
+     * read-only. Unknown input stays pending; no drops, chest swaps, ticks,
+     * provider or replay authority. Flags 18 publish only after durability. */
+    private void applyDryUpgrade(ChunkPos at)throws IOException{
+        var full=full(at).orElseThrow();var doc=full.document();
+        if(!calcite.world.SavedDryUpgrade.pending(doc)||stockReadyTape!=null||
+                !calcite.world.SavedDryUpgrade.source(doc,dimension))return;
+        var sources=new java.util.ArrayList<ChunkNbtDocument>(9);
+        var worlds=new LinkedHashMap<ChunkPos,calcite.world.WorldChunk>();
+        var holders=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();
+        for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+            var pos=new ChunkPos(at.x()+dx,at.z()+dz);
+            var held=editable(pos);var body=full(pos);
+            if(held.isEmpty()||body.isEmpty()||body.get().document()==null||
+                    held.get().originalDocument()!=body.get().document()||pos.equals(at)&&body.get().document()!=doc||
+                    !calcite.world.SavedDryUpgrade.source(body.get().document(),dimension))return;
+            sources.add(body.get().document());worlds.put(pos,held.get().world());holders.put(pos,held.get());
+        }
+        var pass=calcite.world.SavedDryUpgrade.prepare(doc,dimension,worlds);
+        if(pass.isEmpty())return;
+        var changes=pass.get().changes();var center=holders.get(at);
+        for(var change:changes)if(!LiveChunkEditor.canReplace(center,change.position(),change.after()))return;
+        if(!storage.proveDryUpgrade(at,sources))return;
+        if(changes.isEmpty()){
+            save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),calcite.world.SavedDryUpgrade.clear(doc)));
+            return;
+        }
+        for(var change:changes)if(lighting.editBlock(change.position(),change.after())!=change.before())
+            throw new IOException("held dry upgrade state changed after its proof");
+        collectLighting();
+        // Accept the marker removal in the same physical center write as
+        // its changed terrain. No intermediate marked changed center save.
+        var updated=lightWrites.get(at);
+        if(updated==null)throw new IOException("dry upgrade lost its center light write");
+        lightWrites.put(at,new FreshStockLighting.Full(updated.packet(),updated.ticks(),
+                calcite.world.SavedDryUpgrade.clear(updated.document())));
+        flushLighting();
+        for(var change:changes)lightPublished.accept(new LiveChunkEditor.Edit(
+                new calcite.wire.PlayBlockActionPackets.Update(change.position().pack(),change.after()),List.of()));
     }
 
     /** Publish an edited document and packet after the storage comparison succeeds. */

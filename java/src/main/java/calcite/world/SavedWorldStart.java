@@ -3049,6 +3049,28 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean stockLocateUnkeyed()throws IOException{
                 synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges();}
             }
+            @Override public boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source)throws IOException{
+                var scope=new StockRegionInbox.RegionSpan(dimension,(center.x()-1)>>5,(center.x()+1)>>5,
+                        (center.z()-1)>>5,(center.z()+1)>>5);
+                return ordinaryRegionRead(scope,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        if(source.size()!=9||!unkeyed||rescue!=null||declaredRegistryPresent||declaredBlockStorage!=null||
+                                managedProviderQueue!=null||!ticks.isStockOwner()||!feed.usesVanillaRegistries()||
+                                !dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())return false;
+                        var seen=new HashSet<ChunkPos>();
+                        for(var doc:source){
+                            var at=doc.position();
+                            if(Math.abs((long)at.x()-center.x())>1||Math.abs((long)at.z()-center.z())>1||!seen.add(at)||
+                                    !SavedDryUpgrade.source(doc,realm.bounds())||sourceForPromotion.containsKey(doc)||
+                                    normalizedForPoi.containsKey(doc)||pendingEntities.containsKey(doc)||pendingPois.containsKey(at))return false;
+                            var now=VoidChunkFrontier.read(region,at);
+                            if(now.isEmpty()||!Arrays.equals(now.orElseThrow(),doc.bytes()))return false;
+                        }
+                        return true;
+                    }
+                });
+            }
             @Override public boolean supportsStartsStage()throws IOException{
                 synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges()&&rescue==null;}
             }
