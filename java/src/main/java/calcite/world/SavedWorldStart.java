@@ -3125,14 +3125,16 @@ public final class SavedWorldStart implements AutoCloseable {
                 return neighbors(position,true);
             }
             @Override public List<ChunkNbtDocument> neighborsForPositiveStructureBorder(ChunkPos position)throws IOException{
+                boolean activeGap;
                 synchronized(SavedWorldStart.this){
                     check();
                     var bytes=VoidChunkFrontier.read(region,position);
                     if(bytes.isEmpty())return List.of();
                     var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                     if(!doc.position().equals(position)||!resumablePositiveStructureBorder(doc))return List.of();
+                    activeGap=LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections());
                 }
-                return neighbors(position,true);
+                return neighbors(position,true,activeGap);
             }
             @Override public Optional<StockWorldGeneration.PositiveBorderResume> resumePositiveStructureBorder(
                     ChunkNbtDocument center,List<ChunkNbtDocument> physical,TicketedStockChunks.Generate generator,
@@ -3151,6 +3153,9 @@ public final class SavedWorldStart implements AutoCloseable {
             // The strict native reference proof uses the same physical
             // region span/lane; never generate or ticket missing slots.
             private java.util.List<ChunkNbtDocument> neighbors(ChunkPos center,boolean structureReceipt)throws IOException {
+                return neighbors(center,structureReceipt,false);
+            }
+            private java.util.List<ChunkNbtDocument> neighbors(ChunkPos center,boolean structureReceipt,boolean activeGap)throws IOException {
                 int radius=16,limit=30_000_000>>4;
                 int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
                 int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
@@ -3159,11 +3164,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 // old-area indexing and the terrain scan can open four MCA.
                 // Out-of-world inputs keep the prior direct validation.
                 if(center.x()<-limit||center.x()>=limit||center.z()<-limit||center.z()>=limit)
-                    return readNeighbors(center,x0,x1,z0,z1,structureReceipt);
+                    return readNeighbors(center,x0,x1,z0,z1,structureReceipt,activeGap);
                 var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
-                return ordinaryRegionRead(scope,()->readNeighbors(center,x0,x1,z0,z1,structureReceipt));
+                return ordinaryRegionRead(scope,()->readNeighbors(center,x0,x1,z0,z1,structureReceipt,activeGap));
             }
-            private java.util.List<ChunkNbtDocument> readNeighbors(ChunkPos center,int x0,int x1,int z0,int z1,boolean structureReceipt)throws IOException {
+            private java.util.List<ChunkNbtDocument> readNeighbors(ChunkPos center,int x0,int x1,int z0,int z1,boolean structureReceipt,boolean activeGap)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
@@ -3189,7 +3194,11 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(raw.isEmpty())continue;
                                 var doc=ChunkNbtDocument.read(raw.orElseThrow());
                                 var fields=doc.tag().children();
-                                if(structureReceipt&&Math.abs((long)x-center.x())<=8&&Math.abs((long)z-center.z())<=8
+                                // The extra rank-dependent FULL terrain imposters
+                                // of a positive gap are also exact physical
+                                // inputs, never a historically normalized copy.
+                                if(structureReceipt&&(Math.abs((long)x-center.x())<=8&&Math.abs((long)z-center.z())<=8
+                                        ||activeGap&&terrain.contains(at))
                                         &&integer(fields.get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1)
                                     throw new IOException("structure receipt requires current physical slot at "+at);
                                 // Older layout may acquire blending_data during its detached fix.
@@ -3326,7 +3335,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at),held.strictLegacyBorder());
                     if(parked.isEmpty()||savedStructures&&!zero&&!positive&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
-                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero||positive)))return false;
+                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero||positive,positive)))return false;
                     byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
                     boolean writing=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
@@ -3650,7 +3659,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             throw new IOException(kind+" requires its stock generation owner");
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
                             throw new IOException(kind+" requires a canonical physical source");
-                        var physical=neighbors(at,true);
+                        var physical=neighbors(at,true,positiveGap);
                         var prior=held instanceof TicketedStockChunks.ResumedTerrain h&&h.positiveReceipt()!=null
                                 &&!h.positiveReceipt().lit()&&h.positiveReceipt().gap()==positiveGap&&stock.acceptsPositiveBorder(h.positiveReceipt(),normalized)
                                 &&h.matches(physical)?h:null;
@@ -3664,7 +3673,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                     :LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),proof);
                             synchronized(SavedWorldStart.this){
                                 if(!permitted.get())return Optional.empty();
-                                var now=neighbors(at,true);
+                                var now=neighbors(at,true,positiveGap);
                                 if(now.size()!=physical.size())throw new IOException(kind+" physical source changed");
                                 for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),physical.get(i).bytes()))
                                     throw new IOException(kind+" physical source changed");

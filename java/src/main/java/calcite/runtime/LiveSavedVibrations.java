@@ -217,6 +217,17 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock totem use lost its checked receiver");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** The actual stock horn sound or a non-consuming timed held use ending.
+     * Only the existing complete ordinary player roster and isolated receiver. */
+    void postStockTimedUse(UUID source,Vec3 origin,boolean instrument,boolean careful){
+        if(!instrument&&careful||particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source))return;
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,instrument?"minecraft:instrument_play":"minecraft:item_interact_finish",source,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock timed use lost its checked sensor");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

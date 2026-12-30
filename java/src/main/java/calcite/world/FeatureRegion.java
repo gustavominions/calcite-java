@@ -154,6 +154,16 @@ final class FeatureRegion {
         }
         private boolean savedInput;
         void restoreSaved(ChunkNbtDocument document,boolean readOnly){
+            restoreSaved(document,readOnly,false);
+        }
+
+        /** The rank-expanded old village cut is filled only by a separately
+         * verified, complete physical FULL imposter; native FULL owns the
+         * block biome palette, not the transient generation noise palette. */
+        void restoreOuterVillageFull(ChunkNbtDocument document){
+            restoreSaved(document,true,true);
+        }
+        private void restoreSaved(ChunkNbtDocument document,boolean readOnly,boolean fullBlockBiomes){
             savedInput=true;
             imposter=readOnly;
             if(!readOnly){
@@ -169,9 +179,10 @@ final class FeatureRegion {
             var blockBiomes=new ArrayList<RuntimePalette>();
             for(int y=level.minY()>>4;y<level.topExclusive()>>4;y++){
                 var section=document.section(y).orElseThrow(()->new IllegalArgumentException("saved terrain section missing"));
-                if(section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg).isEmpty())
+                var blocks=section.palette(RuntimePalette.Kind.BIOMES,reg);
+                if(fullBlockBiomes?blocks.isEmpty():section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg).isEmpty())
                     throw new IllegalArgumentException("saved terrain biome inputs missing");
-                section.palette(RuntimePalette.Kind.BIOMES,reg).ifPresent(blockBiomes::add);
+                blocks.ifPresent(blockBiomes::add);
             }
             if(!blockBiomes.isEmpty()){
                 if(blockBiomes.size()!=level.height()/16)throw new IllegalArgumentException("partial saved block biomes");

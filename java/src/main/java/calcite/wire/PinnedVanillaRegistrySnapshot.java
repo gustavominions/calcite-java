@@ -153,6 +153,12 @@ public final class PinnedVanillaRegistrySnapshot {
         return completeCompoundRegistry("minecraft:timeline");
     }
 
+    /** Only the authenticated, unmodified stock instrument table is executable
+     * by the ordinary held instrument owner. Overlay/inline data stay passive. */
+    public Map<String,NbtCodec.CompoundTag> stockInstrumentData()throws IOException{
+        return pristineVerifiedExport()?completeCompoundRegistry("minecraft:instrument"):Map.of();
+    }
+
     /** Exact effective dimensions for the final stock holder freeze. */
     public Map<String,NbtCodec.CompoundTag> dimensionTypeData()throws IOException{
         return completeCompoundRegistry("minecraft:dimension_type");

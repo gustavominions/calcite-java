@@ -109,6 +109,10 @@ public final class ClimateRouter {
         }
     }
 
+    private static final class ClimateAxes {
+        static final StockAxisFields AXES=new StockAxisFields(BuiltIn.DATA.nodes);
+    }
+
     private static final class TerrainTables {
         static final Tables DATA = BuiltIn.load("terrain-blending-26.4.1.json.gz");
     }
@@ -134,6 +138,8 @@ public final class ClimateRouter {
     private final GridCell[] denseGridByNode;
     private final StockBulkRoot bulkFinal;
     private final StockAxisFields axisFields;
+    private record DepthColumn(DensityGradient gradient,int horizontal){}
+    private final DepthColumn depthColumn;
     private final long seed;
     private final boolean legacy;
     boolean legacyRandom() { return legacy; }
@@ -176,6 +182,7 @@ public final class ClimateRouter {
         }
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
         axisFields=bulkFinal==null?null:new StockAxisFields(data.nodes);
+        depthColumn=terrain?null:compileDepthColumn();
     }
 
     public Context context() { return new Context(this,functions.length); }
@@ -214,6 +221,31 @@ public final class ClimateRouter {
                     integer(n.get(6)),decimal(n,2),decimal(n,3),(x,z)->0f)==null)return false;
         }
         return true;
+    }
+
+    /** Native climate fill broadcasts the graph's XZ-only depth offset and
+     * Y-only gradient. Recognize the exact stock add node; do not infer a
+     * split from samples or enable this for a contextual terrain graph. */
+    private DepthColumn compileDepthColumn(){
+        var root=list(data.nodes.get(fields[4]));
+        if(!root.getFirst().equals("add"))return null;
+        var g=list(data.nodes.get(integer(root.get(1))));int offset=integer(root.get(2));
+        if(!g.getFirst().equals("g")||integer(g.get(1))!=1||integer(g.get(6))!=0
+                ||!ClimateAxes.AXES.horizontal(offset))return null;
+        return new DepthColumn(DensityGradient.resolved(1,0,integer(g.get(2)),integer(g.get(3)),
+                floating(g,4),floating(g,5)),offset);
+    }
+    boolean hasDepthColumn(){return depthColumn!=null;}
+    /** The existing original offset is already in the context after a
+     * full scalar climate sample. The same f32 value applies for all Y. */
+    float climateDepthOffset(Context context,int qx,int qy,int qz){
+        if(depthColumn==null||context.router!=this||context.blendAccess!=null||context.epoch==0||context.isVolume||context.bulk!=null)
+            throw new IllegalArgumentException("unproved stock climate depth column");
+        return context.call(depthColumn.horizontal,qx<<2,qy<<2,qz<<2);
+    }
+    float climateDepthFromOffset(float offset,int qy){
+        if(depthColumn==null)throw new IllegalStateException("unproved depth column");
+        return depthColumn.gradient.sample(0,qy<<2,0)+offset;
     }
 
     long climateDepthAtQuart(Context context,int qx,int qy,int qz) {

@@ -58,7 +58,7 @@ final class PlayItemUseIngress {
             var held=live.held(hand);
             // The existing consumable owner keeps the charged group with that
             // particular timed use. A second hand request must not overwrite it.
-            if(live.consumable(held)!=null){use.start(hand,sneaking);return;}
+            if(live.timedUse(held)!=null||live.consumable(held)!=null){use.start(hand,sneaking);return;}
             if(live.inertDirectUse(held)||blocks!=null&&blocks.supportsAirUse(hand,held)){
                 var admission=live.beforeDirectUse(hand,held,sneaking);
                 if(!admission.proceed())return;
@@ -75,7 +75,7 @@ final class PlayItemUseIngress {
         if (id != PlayBlockActionPackets.ACTION_PACKET_ID) return false;
         int action = PlayBlockActionPackets.readAction(body).action();
         if (action != 6 && action != 7) return false;
-        use.stop();
+        use.release();
         return true;
     }
 
@@ -86,12 +86,18 @@ final class PlayItemUseIngress {
     /** This route owns the player's cooldown clock for the bound session. */
     void tick() {
         check();
-        for(String group:world.cooldowns().tick())world.cooldownEnded(group);
+        // Native LivingEntity updatingUsingItem precedes Player.tick's
+        // cooldown clock. The new non-consuming stock owner can finish on
+        // the same tick its horn cooldown expires.
+        boolean timed=use.timedActive();
+        if(!timed)tickCooldowns();
         if(use.active()) {
             var profile=motion.snapshot().profile();
             if(!profile.body().alive()||world.spectator())use.stop();
             else use.tick();
         }
+        if(timed)tickCooldowns();
     }
+    private void tickCooldowns(){for(String group:world.cooldowns().tick())world.cooldownEnded(group);}
     void close() { check(); use.stop(); attached = false; }
 }

@@ -49,6 +49,8 @@ final class StockAxisFields {
     }
     private byte ref(List<?> n,int at) { return axis[integer(n.get(at))]; }
 
+    boolean horizontal(int node){return (axis[node]&Y)==0;}
+
     Scope scope(TerrainNoise.Volume volume) { return new Scope(volume); }
 
     final class Scope {

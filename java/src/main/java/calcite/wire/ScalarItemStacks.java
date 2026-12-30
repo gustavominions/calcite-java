@@ -657,6 +657,9 @@ public final class ScalarItemStacks {
             if(view==View.STOCK_MAP&&c.component()==Component.TRIM&&
                     (!liveStockTrim(defaults.key(),stack.count(),c.value())||changes.containsKey(Component.TRIM)))
                 throw new ProtocolException("live trim must have two named stock holders on one stock armor item");
+            if(view==View.STOCK_MAP&&c.component()==Component.INSTRUMENT&&
+                    (!liveStockHorn(defaults.key(),stack.count(),c.value())||changes.containsKey(Component.INSTRUMENT)))
+                throw new ProtocolException("live instrument must be a named stock holder on one goat horn");
             if (view == View.STOCK_MAP && c.component() == Component.POT_DECORATIONS) {
                 if (!defaults.key().equals("minecraft:decorated_pot") || !(c.value() instanceof StockItemContents.Pot pot))
                     throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
@@ -782,6 +785,8 @@ public final class ScalarItemStacks {
             } else value = readValue(r, type, view, budget, depth);
             if(view==View.STOCK_MAP&&type==Component.TRIM&&(!liveStockTrim(defaults.key(),count,value)||changes.containsKey(type)))
                 throw new ProtocolException("invalid live stock armor trim");
+            if(view==View.STOCK_MAP&&type==Component.INSTRUMENT&&(!liveStockHorn(defaults.key(),count,value)||changes.containsKey(type)))
+                throw new ProtocolException("invalid live stock goat horn");
             if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN&&(!liveDirectCooldown(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("invalid live direct cooldown patch");
             if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS&&(!liveExplorerTarget(defaults.key(),value)||changes.containsKey(type)))
@@ -804,6 +809,8 @@ public final class ScalarItemStacks {
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if(view==View.STOCK_MAP&&type==Component.TRIM)
                 throw new ProtocolException("cannot remove live stock trim component");
+            if(view==View.STOCK_MAP&&type==Component.INSTRUMENT)
+                throw new ProtocolException("cannot remove live stock instrument component");
             if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN)
                 throw new ProtocolException("cannot remove live direct cooldown component");
             if(view==View.STOCK_MAP&&(type==Component.BLOCK_STATE||type==Component.BEES||type==Component.NOTE_BLOCK_SOUND))
@@ -1683,8 +1690,14 @@ public final class ScalarItemStacks {
         return count==1&&STOCK_TRIMMABLE_ARMOR.contains(item)&&value instanceof StockItemOrnaments.Trim t&&
                 t.material() instanceof StockItemOrnaments.Named&&t.pattern() instanceof StockItemOrnaments.Named;
     }
+    /** Owned stock presentation only; the creative/basic component
+     * projection and guest/command NBT readers stay unchanged. */
+    public static boolean liveStockHorn(String item,int count,Value value){
+        return count==1&&item.equals("minecraft:goat_horn")&&value instanceof StockItemOrnaments.Named named
+                &&named.registry()==StockItemOrnaments.Registry.INSTRUMENT;
+    }
     private static boolean allowed(Component c, View view) {
-        if(c==Component.TRIM)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
+        if(c==Component.TRIM||c==Component.INSTRUMENT)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
         if(c==Component.USE_COOLDOWN)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
         if (c == Component.MAP_DECORATIONS) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT || c == Component.NOTE_BLOCK_SOUND) return view == View.STOCK_MAP || view == View.STOCK_MODELS;

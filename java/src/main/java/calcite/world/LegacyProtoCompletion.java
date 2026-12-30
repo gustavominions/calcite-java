@@ -110,6 +110,16 @@ final class LegacyProtoCompletion {
         return preservedPreTerrainInput(doc,minY,sections,oldSpawn,false);
     }
 
+    // Every ordinary stock village uses an immutable jigsaw piece graph,
+    // with no native Structure.afterPlace hook. Keep the existing one
+    // distinct village-key gate; mixed other structures are not admitted.
+    private static final Set<String> STOCK_GAP_VILLAGES=Set.of("minecraft:village_plains","minecraft:village_desert",
+            "minecraft:village_savanna","minecraft:village_snowy","minecraft:village_taiga");
+
+    static boolean stockVillageGapReferences(Set<String> names){
+        return names.size()==1&&STOCK_GAP_VILLAGES.containsAll(names);
+    }
+
     /** Positive reference-only village gap source; exact native start and
      * actual no-placement proof is required from the generator. */
     private static boolean structuredGapReferenceSource(ChunkNbtDocument doc){
@@ -120,7 +130,17 @@ final class LegacyProtoCompletion {
                 ||!structuredFields(f.get("structures")))return false;
         var structures=(CompoundTag)f.get("structures");
         return ((CompoundTag)structures.children().get("starts")).children().isEmpty()
-                &&((CompoundTag)structures.children().get("References")).children().keySet().equals(Set.of("minecraft:village_plains"));
+                &&stockVillageGapReferences(((CompoundTag)structures.children().get("References")).children().keySet());
+    }
+
+    /** The conservative rank-ordered terrain cut sometimes reaches one
+     * chunk beyond the center's native start-reference radius. It is not
+     * a second start proof: only a current ordinary complete lit FULL
+     * read-only imposter, with no sidecars or old metadata, can fill it. */
+    static boolean outerVillageGapDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return doc!=null&&SavedTerrainColumns.full(doc)
+                &&List.of("retrogen","blending_data","UpgradeData").stream().noneMatch(doc.tag().children()::containsKey)
+                &&structuredTerminalLightingDependency(doc,dim);
     }
 
     static boolean structuredGapPreTerrainSource(ChunkNbtDocument doc,int minY,int sections){

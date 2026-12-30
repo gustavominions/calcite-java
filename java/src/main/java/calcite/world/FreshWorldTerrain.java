@@ -234,7 +234,7 @@ public final class FreshWorldTerrain {
     }
 
     /** Native placing.calx skips every jigsaw piece outside the center's
-     * writable X/Z area. For an old plains-village gap, all pieces are
+     * writable X/Z area. For an old ordinary stock village gap, all pieces are
      * above zero and after_place has no village hook. No placement, entity
      * or mutable structure state can result from that step, even though
      * nearby rigid boxes/junctions still supply the real density adapter. */
@@ -242,8 +242,10 @@ public final class FreshWorldTerrain {
         requireBounds(pos);
         if(starts==null||!starts.startsAt(pos.x(),pos.z()).isEmpty())return false;
         var refs=new StructureReferences(assets,starts,pos.x(),pos.z());
-        String village="minecraft:village_plains";
-        if(!refs.saved().children().keySet().equals(Set.of(village)))return false;
+        var names=refs.saved().children().keySet();
+        if(!LegacyProtoCompletion.stockVillageGapReferences(names))return false;
+        String village=names.iterator().next();
+        if(!"minecraft:jigsaw".equals(assets.definition(village).get("type")))return false;
         var found=refs.startsFor(village,starts);
         if(found.isEmpty())return false;
         int x=pos.x()<<4,z=pos.z()<<4;

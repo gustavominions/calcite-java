@@ -30,11 +30,18 @@ public final class ClimateBiomeSource {
     private final List<String> names;
     private final List<Point> points;
     private final Node tree;
+    private final boolean namedClimatePreset;
 
     record Point(long[] lo,long[] hi,String biome) {}
 
     private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points,ChunkSectionNbt.Registry biomeRegistry) {
+        this(kind,shift,names,points,biomeRegistry,false);
+    }
+
+    private ClimateBiomeSource(Kind kind,int shift,List<String> names,List<Point> points,ChunkSectionNbt.Registry biomeRegistry,
+                               boolean namedClimatePreset) {
         this.biomeRegistry=biomeRegistry;
+        this.namedClimatePreset=namedClimatePreset;
         this.kind=kind; this.shift=shift; this.names=List.copyOf(names); this.points=List.copyOf(points);
         if (points.isEmpty()) tree=null;
         else {
@@ -48,14 +55,16 @@ public final class ClimateBiomeSource {
         private final ClimateRouter climate;
         private final ClimateRouter.Context context;
         private Node last;
-        private final boolean cacheHorizontal;
+        private final boolean cacheHorizontal,cacheDepth;
         private long[] climateKeys;
         private int[] climateValues;
+        private float[] climateDepthOffsets;
 
         private Resolver(ClimateRouter climate) {
             this.climate=Objects.requireNonNull(climate,"climate");
             context=climate.context();
             cacheHorizontal=kind==Kind.MULTI_NOISE&&climate.horizontalClimateRoots();
+            cacheDepth=cacheHorizontal&&climate.hasDepthColumn();
         }
 
         public String biomeAtQuart(int qx,int qy,int qz) {
@@ -67,8 +76,9 @@ public final class ClimateBiomeSource {
             };
         }
 
-        // Native direct-mapped caller-owned climate cache. Only the five horizontal
-        // quantized fields are memoized; depth and the last-leaf search remain per query.
+        // Native direct-mapped caller-owned climate cache. The proven stock
+        // depth offset is another XZ value; retain its f32 (not quantized) bits.
+        // The original Y gradient/add/quantize and last-leaf search still run.
         ClimateRouter.Target cachedClimateAtQuart(int qx,int qy,int qz) {
             if(!cacheHorizontal||qx<(Integer.MIN_VALUE>>2)||qx>(Integer.MAX_VALUE>>2)
                     ||qy<(Integer.MIN_VALUE>>2)||qy>(Integer.MAX_VALUE>>2)
@@ -80,15 +90,18 @@ public final class ClimateBiomeSource {
                 climateKeys=new long[2048];
                 java.util.Arrays.fill(climateKeys,Long.MIN_VALUE);
                 climateValues=new int[2048*5];
+                if(cacheDepth)climateDepthOffsets=new float[2048];
             }
             int slot=(qx*73856093^qz*19349663)&2047;
             int at=slot*5;
             if(climateKeys[slot]==key)
                 return new ClimateRouter.Target(climateValues[at],climateValues[at+1],climateValues[at+2],
-                        climateValues[at+3],climate.climateDepthAtQuart(context,qx,qy,qz),climateValues[at+4]);
+                        climateValues[at+3],cacheDepth?ClimateRouter.quantize(climate.climateDepthFromOffset(climateDepthOffsets[slot],qy))
+                                :climate.climateDepthAtQuart(context,qx,qy,qz),climateValues[at+4]);
             var target=climate.atQuart(context,qx,qy,qz);
             long a=target.temperature(),b=target.humidity(),c=target.continentalness(),d=target.erosion(),e=target.weirdness();
             if((int)a==a&&(int)b==b&&(int)c==c&&(int)d==d&&(int)e==e){
+                if(cacheDepth)climateDepthOffsets[slot]=climate.climateDepthOffset(context,qx,qy,qz);
                 climateKeys[slot]=key;
                 climateValues[at]=(int)a;climateValues[at+1]=(int)b;climateValues[at+2]=(int)c;
                 climateValues[at+3]=(int)d;climateValues[at+4]=(int)e;
@@ -118,9 +131,46 @@ public final class ClimateBiomeSource {
                 throw new IllegalArgumentException("a biome chunk must span complete world sections");
             var out=new ArrayList<String>(height*4);
             int qx=(chunk.x()*16)>>2,qz=(chunk.z()*16)>>2,qy=minY>>2;
-            for(int s=0;s<height/16;s++) for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++)
+            // Native chunk_fixed_in retains two exact low-depth leaf proofs
+            // per XZ. Keep the original search order and preserve last on ties.
+            // Verified named stock packed trees only; written/wide sources
+            // keep their original per-point search path.
+            if(cacheDepth&&namedClimatePreset&&tree.boxes!=null&&qx>=-536870912&&qx<=536870908&&qz>=-536870912&&qz<=536870908){
+                var columns=new LowColumns();
+                for(int s=0;s<height/16;s++)for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++)
+                    out.add(columns.choose((z<<2)|x,cachedClimateAtQuart(qx+x,qy+4*s+y,qz+z)));
+            }else for(int s=0;s<height/16;s++) for(int x=0;x<4;x++) for(int y=0;y<4;y++) for(int z=0;z<4;z++)
                 out.add(biomeAtQuart(qx+x,qy+4*s+y,qz+z));
             return List.copyOf(out);
+        }
+
+        private final class LowColumns{
+            private final Node[] same=new Node[16],low=new Node[16];
+            private final long[] sameDepth=new long[16],lowDepth=new long[16];
+            String choose(int col,ClimateRouter.Target t){
+                long qd=t.depth();
+                // Native safe_zero target bound; packed trees have an even tighter
+                // bound proof on all node coordinates. No overflow in distances.
+                if(!safeDepthTarget(t))return find(t);
+                if(same[col]!=null&&last==same[col]&&qd<=sameDepth[col])return last.biome;
+                Node kept=low[col];
+                if(kept!=null&&qd<=lowDepth[col]){
+                    if(last==kept)return kept.biome;
+                    if(last!=null&&last.distance(t)<=kept.distance(t))return last.biome;
+                    last=kept;return kept.biome;
+                }
+                Node previous=last;String b=find(t);
+                if(qd<=tree.lo[4]&&last.lo[4]==tree.lo[4]){
+                    if(same[col]==null){same[col]=last;sameDepth[col]=qd;}
+                    if(kept==null&&last!=previous){low[col]=last;lowDepth[col]=qd;}
+                }
+                return b;
+            }
+        }
+
+        private boolean safeDepthTarget(ClimateRouter.Target t){
+            for(int d=0;d<6;d++)if(t.coordinate(d)<= -500_000_000L||t.coordinate(d)>=500_000_000L)return false;
+            return true;
         }
 
         /** Packs the selected 4³ noise-biome values per section without per-block upscaling. */
@@ -181,13 +231,14 @@ public final class ClimateBiomeSource {
                     try { points=written(list(fields.get("biomes")),biomeRegistry); }
                     catch (IllegalArgumentException e) { if (!fields.containsKey("preset")) throw e; }
                 }
-                if (points==null) {
+                boolean namedPreset=points==null;
+                if (namedPreset) {
                     Object preset=fields.get("preset");
                     String name=qualified(preset instanceof String t?t:string(fields(preset).get("preset")));
                     points=Presets.LISTS.get(name);
                     if (points==null) throw new IllegalArgumentException("unknown climate preset");
                 }
-                yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points,biomeRegistry);
+                yield new ClimateBiomeSource(Kind.MULTI_NOISE,0,points.stream().map(Point::biome).toList(),points,biomeRegistry,namedPreset);
             }
             default -> throw new IllegalArgumentException("unknown biome source "+type);
         };

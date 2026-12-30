@@ -1,0 +1,118 @@
+module stock_timed_use
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import world.cooldowns.{ItemCooldowns,cooldown_ticks}
+import world.vibrations.{Carried,Vibration}
+import resources.identifier.{Identifier}
+import protocol.play.{ClientboundCooldown,ClientboundSound,ClientboundSoundEntity,ClientboundEntityEvent,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import random.xoroshiro.{mix_stafford13}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+fn packet<T:Wire+Packet>(w:mut Writer,code:i32,p:T){
+    var body=Writer.new()
+    write_packet(p,State.Play,mut body)
+    let bytes=body.into_bytes()
+    w.i32(code);w.i32(i32.wrap(bytes.len()));w.raw(bytes)
+}
+fn cooldown(w:mut Writer,ticks:i32){
+    packet(mut w,2,ClientboundCooldown{group:Identifier{namespace:"minecraft",path:"goat_horn"},duration:ticks})
+}
+fn entity_sound(w:mut Writer,id:i32,volume:f32,seed:mut i64){
+    seed+=-7046029254386353131
+    packet(mut w,1,ClientboundSoundEntity{sound:SoundHolder{id:id+1},source:2,entity:17,volume:volume,pitch:1.0f32,seed:mix_stafford13(seed)})
+}
+fn spy_sound(w:mut Writer,id:i32,seed:mut i64){
+    seed+=-7046029254386353131
+    packet(mut w,1,ClientboundSound{sound:SoundHolder{id:id+1},source:7,x:44,y:644,z:44,volume:1.0f32,pitch:1.0f32,seed:mix_stafford13(seed)})
+}
+fn completion(w:mut Writer){packet(mut w,3,ClientboundEntityEvent{entity_id:17,event:9i8})}
+fn item(name:str)->Tag{
+    var map=JavaHashMap<String,Tag>()
+    map.insert(String("id"),Tag.Str(String("minecraft:goat_horn")))
+    if name!="ponder_goat_horn"{
+        var patch=JavaHashMap<String,Tag>()
+        patch.insert(String("minecraft:instrument"),Tag.Str("minecraft:{name}"))
+        map.insert(String("components"),Tag.Compound(patch))
+    }
+    return Tag.Compound(map)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()))
+    let start=items.builtin_id("sound_event",String("minecraft:item.spyglass.use"))!
+    let stop=items.builtin_id("sound_event",String("minecraft:item.spyglass.stop_using"))!
+    for name in ["admire_goat_horn","call_goat_horn","dream_goat_horn","feel_goat_horn","ponder_goat_horn","seek_goat_horn","sing_goat_horn","yearn_goat_horn","spyglass"]{
+        let horn=name!="spyglass"
+        let sound=if horn{
+            let found=items.instrument(items.component(item(name),String("minecraft:instrument"))!)!
+            assert(found.durability_damage==0 and found.inline==none and cooldown_ticks(found.use_duration)==140 and found.range==256.0f32)
+            let id=items.builtin_id("sound_event", "minecraft:{found.sound!}")!
+            println("descriptor\t{name}\t{id}\t{cooldown_ticks(found.use_duration)}\t{found.range}")
+            id
+        }else{start}
+        let duration=if horn{140}else{1200}
+        var out=Writer.new()
+        // Full completion, release after20, hand replacement after20, repeat
+        // request while active (horn cooling rejects, spyglass still sounds),
+        // and a cross-hand held spyglass while the horn sounds.
+        for shape in 0..5{
+            var seeds=0i64
+            var cool=ItemCooldowns()
+            var remaining=duration
+            var horn_uses=0
+            var scope_uses=0
+            var posts=0
+            var finishes=0
+            let group=String("minecraft:goat_horn")
+            if shape==4 and horn{spy_sound(mut out,start,mut seeds);scope_uses+=1;remaining=1200}
+            if horn{
+                entity_sound(mut out,sound,16.0f32,mut seeds);posts+=1
+                cool.add(group.copy(),duration);cooldown(mut out,duration);horn_uses+=1
+            }else{spy_sound(mut out,start,mut seeds);scope_uses+=1}
+            for tick in 1..duration+1{
+                if tick==21 and (shape==1 or shape==2){
+                    if not horn and shape==1{spy_sound(mut out,stop,mut seeds)}
+                    remaining=0;finishes+=1
+                }
+                if tick==21 and shape==3{
+                    if horn{assert(cool.on_cooldown(group.copy()))}
+                    else{spy_sound(mut out,start,mut seeds);scope_uses+=1}
+                }
+                if remaining>0{
+                    remaining-=1
+                    if remaining==0{
+                        completion(mut out)
+                        if not horn{spy_sound(mut out,stop,mut seeds)}
+                        finishes+=1
+                    }
+                }
+                for g in cool.tick(){assert(g==group);cooldown(mut out,0)}
+                out.i32(remaining);out.f32(cool.left(group.copy()))
+            }
+            if shape==4 and horn{
+                spy_sound(mut out,stop,mut seeds);finishes+=1;remaining=0
+            }
+            out.i32(horn_uses);out.i32(scope_uses);out.i32(posts);out.i32(finishes);out.i32(remaining)
+            // These ordinary uses draw only the level sound stream, not player RNG.
+            var player=LegacyRandom.new(333i64);out.i32(player.next_int())
+        }
+        let bytes=out.into_bytes()
+        println("{name}\t5\t{bytes.len()}\t{hex(sha256(bytes))}")
+    }
+    var carried=Carried{}
+    carried.selector.add(Vibration{event:String("minecraft:instrument_play"),distance:5.0f32,
+        x:5.5,y:80.5,z:5.5,source:some((63i64,889i64))},0)
+    var bytes=List<u8>();carried.to_tag().write_any(mut bytes)!
+    println("listener\t{hex(bytes)}")
+}

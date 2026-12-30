@@ -163,14 +163,14 @@ public final class StockItemData {
     }
 
     private static final class StockTree {
-        private final boolean extended, savedCosmetics, ownedTrim;
+        private final boolean extended, savedCosmetics, ownedOrnaments;
         private int nodes;
         StockTree(boolean extended) { this(extended, false); }
         StockTree(boolean extended, boolean savedCosmetics) {this(extended,savedCosmetics,false);}
-        StockTree(boolean extended, boolean savedCosmetics,boolean ownedTrim) {
+        StockTree(boolean extended, boolean savedCosmetics,boolean ownedOrnaments) {
             this.extended = extended;
             this.savedCosmetics = savedCosmetics;
-            this.ownedTrim=ownedTrim;
+            this.ownedOrnaments=ownedOrnaments;
         }
         boolean take(int depth) {
             return depth <= ScalarItemStacks.BUNDLE_DEPTH && ++nodes <= ScalarItemStacks.STOCK_TREE_NODES;
@@ -239,13 +239,15 @@ public final class StockItemData {
             boolean liveShulkerLoot=tree.savedCosmetics&&type==Component.CONTAINER_LOOT;
             boolean liveHeadSound=tree.savedCosmetics&&type==Component.NOTE_BLOCK_SOUND;
             boolean liveCooldown=tree.savedCosmetics&&type==Component.USE_COOLDOWN;
-            boolean liveTrim=tree.ownedTrim&&type==Component.TRIM;
+            boolean liveTrim=tree.ownedOrnaments&&type==Component.TRIM;
+            boolean liveHorn=tree.ownedOrnaments&&type==Component.INSTRUMENT;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || liveExplorerTarget || liveCooldown || liveTrim || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || liveExplorerTarget || liveCooldown || liveTrim || liveHorn || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             if(liveTrim&&remove)return Read.unsupported("cannot remove live stock trim component");
+            if(liveHorn&&remove)return Read.unsupported("cannot remove live stock instrument component");
             if(liveCooldown&&remove)return Read.unsupported("cannot remove live direct cooldown component");
             if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if(liveBannerTooltip&&remove)return Read.unsupported("cannot remove live banner tooltip");
@@ -640,6 +642,8 @@ public final class StockItemData {
             }
             if(liveTrim&&!ScalarItemStacks.liveStockTrim(itemName,count,typed))
                 return Read.unsupported("live trim must have two named stock holders on one stock armor item");
+            if(liveHorn&&!ScalarItemStacks.liveStockHorn(itemName,count,typed))
+                return Read.unsupported("live instrument must be a named stock holder on one goat horn");
             if(liveCooldown&&!ScalarItemStacks.liveDirectCooldown(itemName,typed))
                 return Read.unsupported("live cooldown must belong to an admitted direct stock use");
             if(liveExplorerTarget&&!ScalarItemStacks.liveExplorerTarget(itemName,typed))

@@ -1,0 +1,201 @@
+/// Actual stock village reference-only gaps and native immutable placement with native NONE adaptation, loaded as saved.
+module native_retained_village_gaps
+
+import json.tree.{Json,Member,parse,get}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{SourceBiomes,Zoom}
+import worldgen.pieces.{Start,JigsawPiece,TemplatePiece,PieceLoads,load_start,reloaded_start}
+import worldgen.references.{StartMap,chunk_key,create_references,beardifier_for}
+import worldgen.beardifier.{beard_kernel}
+import worldgen.structures.{Structures,StructureState,create_structures}
+import worldgen.jigsaw.{Pools,read_saved_element,saved_jigsaw_box,saved_template_box}
+import worldgen.template.{Bounds,Templates}
+import worldgen.terrain.{read_shape,precompile_shape}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import worldgen.facts.{Facts}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.terrain.{Filled}
+import worldgen.features.{Gen,Catalog,Decoration}
+import worldgen.survive.{Env}
+import worldgen.providers.{GenContext}
+import worldgen.placing.{Placer,place_in_chunk}
+import worldgen.pool_pieces.{ElementCache}
+import worldgen.generator.{rank_of}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.temperature.{Temperatures}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn member_of(json: Json) -> List<Member> {
+    match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}
+}
+fn state(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let stone=u16.wrap(state(f,"stone"))
+    let air=u16.wrap(f.ids.air_state)
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..24 {marked.push(List<u16>())}
+        var states=List<u16>()
+        for y in -64..320 {for _ in 0..256 {states.push(if y<0 {stone}else{air})}}
+        let fill=Filled {min_y:-64,height:384,states:states,ocean_floor:[0;256],world_surface:[0;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([biome;1536]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:-64,height:384,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+
+// Source-derived conservative rank closure of the native DECORATE and
+// FINISH dependencies: radius one finish, lower native rank within two,
+// radius-one terrain. In the actual saved owner all but center are FULL,
+// so this cut is read-only, not a fresh native scheduler placement request.
+fn emit_cut(out: mut List<u8>,cx: i32,cz: i32) {
+    var pending=List<(i32,i32)>()
+    var passes=OpenHashSet<i64>()
+    for dz in -1..2 {for dx in -1..2 {
+        let x=cx+dx;let z=cz+dz
+        passes.insert(chunk_key(x,z));pending.push((x,z))
+    }}
+    var i=0usize
+    while i<pending.len() {
+        let (x,z)=pending[i]
+        for dz in -2..3 {for dx in -2..3 {
+            let ax=x+dx;let az=z+dz;let key=chunk_key(ax,az)
+            if rank_of(ax,az)<rank_of(x,z) and not passes.contains(key) {
+                passes.insert(key);pending.push((ax,az))
+            }
+        }}
+        i+=1
+    }
+    var terrain=OpenHashSet<i64>()
+    for (x,z) in pending {for dz in -1..2 {for dx in -1..2 {terrain.insert(chunk_key(x+dx,z+dz))}}}
+    word(mut out,u32.wrap(terrain.len()))
+    var exterior=List<(i32,i32)>()
+    var counted=0usize
+    for z in cz-9..cz+10 {for x in cx-9..cx+10 {
+        if terrain.contains(chunk_key(x,z)) {
+            counted+=1
+            if (x-cx).abs()>8 or (z-cz).abs()>8 {exterior.push((x,z))}
+        }
+    }}
+    if counted!=terrain.len() {panic("rank cut beyond radius nine")}
+    word(mut out,u32.wrap(exterior.len()))
+    for (x,z) in exterior {w(mut out,x);w(mut out,z)}
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let structures=Structures.read(data,biomes.copy())!
+    let members=member_of(data_json(data,String("minecraft:overworld"),String("noise_settings"))!)
+    let router=member_of(get(members,"noise_router")!)
+    var out=List<u8>()
+    for (sx,sz,gx,gz,seed,biome,id,count) in [
+        (9,11,6,7,42i64,"plains","minecraft:village_plains",1),
+        (9,11,6,8,42i64,"desert","minecraft:village_desert",2),
+        (9,11,9,7,42i64,"savanna","minecraft:village_savanna",3),
+        (9,11,4,10,42i64,"snowy_plains","minecraft:village_snowy",4),
+        (9,11,7,7,42i64,"taiga","minecraft:village_taiga",5)] {
+        var functions=Functions.new(false,seed)
+        let source=read_source(data,biomes.copy(),parse("\{\"type\":\"minecraft:fixed\",\"biome\":\"minecraft:{biome}\"\}")!)!
+        let climate=climate_of(mut functions,data,router.copy())!
+        var shape=read_shape(mut functions,data,members.copy(),f.codec,f.table)!
+        precompile_shape(mut functions,mut shape)
+        let possible=source.possible()
+        let temps=Temperatures.read(data,biomes.copy(),possible.copy())!
+        var sw=StructureWorld {functions:Shared(functions),shape:shape,facts:f.copy(),biomes:SourceBiomes.new(source,climate,seed),templates:Templates.new(),temps:temps,level_min:-64,level_height:384,seed:seed}
+        var pools=Pools.new()
+        var placement=StructureState.new(structures,possible,seed)
+        let starts=create_structures(mut sw,mut pools,data,structures,mut placement,sx,sz)!
+        var found: Start?=none
+        for each in starts {if each.id==id {found=some(each.copy())}}
+        var start=found!
+        start.references=count
+        var loader=VillageLoader {templates:sw.templates.copy(),facts:f.copy(),data:data.copy()}
+        let canon=reloaded_start(start.id.copy(),start.tag(false),ChunkPos {x:sx,z:sz},mut loader,mut logs)!
+        var loaded=load_start(canon.copy(),start.id.copy(),mut loader,mut logs)!
+        var bytes=List<u8>();canon.write_any(mut bytes)!
+        word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        var map=StartMap.new_indexed()
+        map.put(structures,chunk_key(sx,sz),Shared([loaded.copy()]))
+        let refs=create_references(structures,map,gx,gz)
+        word(mut out,u32.wrap(refs.len()))
+        for r in refs {
+            let names=structures.structures[r.structure].id.copy()
+            var n=List<u8>();Tag.Str(names).write_any(mut n)!
+            word(mut out,u32.wrap(n.len()));out.extend(n)
+            let keys=r.chunks.values()
+            word(mut out,u32.wrap(keys.len()))
+            for k in keys {w(mut out,i32.wrap(k));w(mut out,i32.wrap(k>>32))}
+        }
+        let beard=beardifier_for(structures,map,refs,gx,gz,beard_kernel())!
+        word(mut out,u32.wrap(beard.rigids.len()))
+        for r in beard.rigids {
+            let b=r.bb
+            for n in [b.min_x,b.min_y,b.min_z,b.max_x,b.max_y,b.max_z,r.adjustment,r.ground_delta] {w(mut out,n)}
+        }
+        word(mut out,u32.wrap(beard.junctions.len()))
+        for j in beard.junctions {w(mut out,j.x);w(mut out,j.ground_y);w(mut out,j.z)}
+        for y in -64..320 {for z in 0..16 {for x in 0..16 {
+            word(mut out,beard.sample((gx<<4)+x,y,(gz<<4)+z).to_bits())
+        }}}
+        let biome_id=biomes.id(Identifier {namespace:"minecraft",path:String(biome)})!
+        var r=blank(f,biome_id,seed,gx,gz)
+        let e=Env {facts:f.copy(),ctx:GenContext.new(-64,384,63,-64,384),sky_light:true,gen_depth:384}
+        let g=Gen.new(e,Catalog.new(),Decoration.empty(),Temperatures.of([],[],[]))
+        let p=Placer {structures:Shared(structures.copy()),pools:Pools.new(),order:[],elements:ElementCache.new(),mineshaft_blocking:[]}
+        var random=WorldgenRandom.new(XoroshiroRandom.new(17+i64(count)))
+        let before=loaded.tag(false)
+        place_in_chunk(g,sw,p,structures.structure_ids.get(id)!,mut r,mut random,mut loaded)!
+        if before!=loaded.tag(false) {panic("gap rewrote old start")}
+        let stone=state(f,"stone");let air=f.ids.air_state
+        for c in r.chunks {
+            if not c.block_entities.is_empty() or not c.entities.is_empty() or not c.block_ticks.is_empty() or not c.fluid_ticks.is_empty() {panic("gap created sidecar")}
+            for marks in c.filled.marked {if not marks.is_empty() {panic("gap wrote mark")}}
+            for i in 0..c.filled.state_len() {
+                if c.filled.state_at(i)!=(if i<16384usize {stone}else{air}) {panic("gap changed terrain")}
+            }
+        }
+        w(mut out,random.next_int())
+        emit_cut(mut out,gx,gz)
+    }
+    write(out)
+    flush()
+}
+
+struct VillageLoader {templates: Templates,facts: Facts,data: Data}
+impl PieceLoads for VillageLoader {
+    fn read_element(mut self,element: Tag,logs: mut List<Entry>) ! String {_=try read_saved_element(element,mut logs)}
+    fn jigsaw_box(mut self,j: JigsawPiece) -> Bounds? ! String {return try saved_jigsaw_box(mut self.templates,self.facts,self.data,j)}
+    fn template_box(mut self,t: TemplatePiece) -> Bounds? {return saved_template_box(mut self.templates,self.facts,self.data,t)}
+    fn loaded(mut self,start: mut Start) {_=start}
+}

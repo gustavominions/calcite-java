@@ -22,6 +22,15 @@ public final class PlayerItemUse<S> {
         }
     }
 
+    /** A closed pair of native, non-consuming stock held actions. */
+    public enum TimedKind { HORN, SPYGLASS }
+    public record Timed(TimedKind kind,int ticks,String group,String sound,float volume) {
+        public Timed {
+            Objects.requireNonNull(kind);Objects.requireNonNull(group);Objects.requireNonNull(sound);
+            if(ticks<1||ticks>72000||!Float.isFinite(volume)||volume<=0)throw new IllegalArgumentException("invalid stock timed use");
+        }
+    }
+
     /** A pre-use decision from the bound owner; a charged group belongs only to this new use. */
     public record UseAdmission(boolean proceed, String chargedGroup) {
         public static final UseAdmission ALLOW = new UseAdmission(true, null);
@@ -36,6 +45,11 @@ public final class PlayerItemUse<S> {
         S withCount(S stack, int count);
         String itemId(S stack);
         Consumable consumable(S stack);
+        default Timed timedUse(S stack) { return null; }
+        default void spyglassSound(boolean opening) {}
+        default void timedEquipment(Hand hand,S stack) {}
+        default void instrumentPlayed(Timed timed) {}
+        default void timedFinished(Hand hand,S stack) {}
         PlayerStatus status();
         PlayerEffects<S> effects();
         PlayerEffects.State effectState();
@@ -83,9 +97,11 @@ public final class PlayerItemUse<S> {
     private S used;
     private int remaining, duration;
     private String chargedUseGroup;
+    private Timed timed;
 
     public PlayerItemUse(World<S> world) { this.world = Objects.requireNonNull(world); }
     public boolean active() { return hand != null; }
+    public boolean timedActive(){return timed!=null;}
     public int remaining() { return remaining; }
     public int duration() { return duration; }
     public Hand hand() { return hand; }
@@ -100,7 +116,10 @@ public final class PlayerItemUse<S> {
         Objects.requireNonNull(hand);
         boolean listens = world.listensForDirectUse();
         S stack = world.held(hand);
-        if ((!listens && active()) || world.spectator() || stack == null || !world.enabled(stack)) return Result.REJECTED;
+        if(world.spectator()||stack==null||!world.enabled(stack))return Result.REJECTED;
+        var action=world.timedUse(stack);
+        if(action!=null)return startTimed(hand,stack,action,sneaking,listens);
+        if(!listens&&active())return Result.REJECTED;
         Consumable c = world.consumable(stack);
         if (c == null || world.cooldowns().isOnCooldown(group(stack, c))) return Result.REJECTED;
         UseAdmission admission = listens ? world.beforeDirectUse(hand, stack, sneaking) : UseAdmission.ALLOW;
@@ -119,16 +138,60 @@ public final class PlayerItemUse<S> {
         return Result.STARTED;
     }
 
+    private Result startTimed(Hand requested,S stack,Timed action,boolean sneaking,boolean listens){
+        if(world.cooldowns().isOnCooldown(action.group()))return Result.REJECTED;
+        var admission=listens?world.beforeDirectUse(requested,stack,sneaking):UseAdmission.ALLOW;
+        if(!admission.proceed()||world.spectator()||!world.sameStack(world.held(requested),stack)||
+                world.cooldowns().isOnCooldown(action.group())&&!action.group().equals(admission.chargedGroup()))
+            return Result.REJECTED;
+        // Native spyglass does sound/stat first; a horn does startUsing first.
+        if(action.kind()==TimedKind.SPYGLASS){world.spyglassSound(true);world.used(stack);}
+        boolean already=active();
+        if(!already){
+            hand=requested;used=stack;chargedUseGroup=admission.chargedGroup();timed=action;
+            remaining=duration=action.ticks();
+            world.timedEquipment(hand,stack);
+            world.started(hand,stack,duration);
+        }
+        // startUsing ignores an already-active hand, but the item's ordinary
+        // use still plays the instrument and counts/charges it.
+        if(action.kind()==TimedKind.HORN){
+            world.instrumentPlayed(action);
+            if(admission.chargedGroup()==null){
+                world.cooldowns().add(action.group(),action.ticks());
+                world.cooldownStarted(action.group(),action.ticks());
+            }
+            world.used(stack);
+        }
+        return already?Result.TICKING:Result.STARTED;
+    }
+
     public Result tick() {
         if (!active()) return Result.STOPPED;
         S held = world.held(hand);
         if (held == null || !world.sameItem(held, used)) { stop(); return Result.STOPPED; }
         used = held;
         world.usingTick(hand, held);
+        if(timed!=null){
+            if(world.timedUse(held)==null){stop();return Result.STOPPED;}
+            if(--remaining==0){
+                world.finishedAnimation();
+                if(timed.kind()==TimedKind.SPYGLASS)world.spyglassSound(false);
+                stop();return Result.STOPPED;
+            }
+            return Result.TICKING;
+        }
         Consumable c = world.consumable(held);
         if (c != null && c.emits(remaining)) world.emit(c, 5);
         if (--remaining == 0) return finish();
         return Result.TICKING;
+    }
+
+    /** Native let_go: spyglass release sound only if the used item is still held;
+     * forced slot/death/close stops are not releases. */
+    public void release(){
+        if(timed!=null&&timed.kind()==TimedKind.SPYGLASS&&world.sameItem(world.held(hand),used))world.spyglassSound(false);
+        stop();
     }
 
     public void stop() {
@@ -136,8 +199,10 @@ public final class PlayerItemUse<S> {
         Hand previous = hand;
         S stack = used;
         boolean started = duration > 0;
-        hand = null; used = null; remaining = duration = 0; chargedUseGroup = null;
+        boolean nonconsuming=timed!=null;
+        hand = null; used = null; remaining = duration = 0; chargedUseGroup = null;timed=null;
         if (started) world.stopped(previous, stack);
+        if(nonconsuming)world.timedFinished(previous,stack);
     }
 
     private Result finish() {

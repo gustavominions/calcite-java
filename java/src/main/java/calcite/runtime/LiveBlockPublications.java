@@ -262,6 +262,16 @@ public final class LiveBlockPublications {
         try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,packet.encode(),at,radius,request.except()));}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    /** Native instrument sound is an entity sound in the records category.
+     * Its stock range is the volume-scaled radius, excluding its player. */
+    void stockHornSound(String dimension,Vec3 at,int entity,calcite.game.PlayerItemUse.Timed use){
+        checkOwner();
+        if(use.kind()!=calcite.game.PlayerItemUse.TimedKind.HORN)throw new IllegalArgumentException("not a stock horn");
+        var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockSoundId(use.sound()));
+        var packet=new PlaySoundPackets.FromEntity(holder,PlaySoundPackets.Source.RECORDS,entity,use.volume(),1F,soundSeeds(dimension).getAsLong());
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,packet.encode(),at,16*Math.max(1F,use.volume()),entity));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed,int except){
         positionalSound(dimension,pos,holder,PlaySoundPackets.Source.BLOCKS,volume,pitch,seed,except);
     }

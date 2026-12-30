@@ -320,8 +320,17 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(centers,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
-        if(positiveGap&&required.stream().anyMatch(pos->Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8))
-            throw new UnsupportedOperationException("village gap exceeds the proved physical start window");
+        // The native center still owns exactly its independent 17x17
+        // start/ref proof. A rank-expanded terrain cut can additionally
+        // read already FULL imposters, never regenerate their terrain or
+        // acquire their start maps/placement/decorations.
+        if(positiveGap){
+            var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,true);
+            for(var pos:required)if(Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8){
+                if(!LegacyProtoCompletion.outerVillageGapDependency(saved.get(pos),bounds))
+                    throw new UnsupportedOperationException("village gap needs a complete outer physical FULL dependency at "+pos);
+            }
+        }
         for(var pos:required){
             var doc=saved.get(pos);
             if(doc!=null&&LegacyProtoCompletion.preTerrainStage(doc)
@@ -458,7 +467,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=new FeatureRegion.Chunk(base);
-                if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
+                if(positiveGap&&(Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8))
+                    body.restoreOuterVillageFull(document);
+                else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
                 else if(strictFullHalo&&!pos.equals(center))body.restoreSaved(document,true);
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);
                 chunks.put(pos,body);

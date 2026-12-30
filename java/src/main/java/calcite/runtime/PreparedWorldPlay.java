@@ -1033,6 +1033,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(consumePublications!=null)consumePublications.stockConsumeSound(
                                 currentDimension(joined.dimension()),motion.snapshot().position(),request);
                     });
+                    if(ticketRegistries.pristineVerifiedExport()&&consumePublications!=null&&
+                            world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
+                        itemUseWorld.bindStockTimedUse(StockTimedUse.load(ticketRegistries),
+                                ()->!stopped&&!deathSettled&&play.hasActivePreparedPlay()&&ticketRegistries.pristineVerifiedExport(),
+                                use->consumePublications.stockHornSound(currentDimension(joined.dimension()),motion.snapshot().position(),joined.entityId(),use),
+                                instrument->{try{ticketWorld.liveHooks(currentDimension(joined.dimension())).ifPresent(hooks->
+                                        hooks.postStockTimedUse(peerId(),motion.snapshot().position(),instrument,play.residentShift()));}
+                                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}});
+                    }
                     if(directItemUse!=null)itemUseWorld.bindDirectUse(listensForDirectItemUse,
                             ()->new LiveStockItemUseWorld.UsePlayer(currentDimension(joined.dimension()),motion.nextTeleportId(),
                                     motion.snapshot().profile().mode(),!stopped&&!deathSettled&&play.hasActivePreparedPlay()

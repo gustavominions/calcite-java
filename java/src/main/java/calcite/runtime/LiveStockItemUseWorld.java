@@ -35,6 +35,35 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         playerRandom=java.util.Objects.requireNonNull(random);
         soundRequest=java.util.Objects.requireNonNull(sound);
     }
+    private StockTimedUse stockTimed;
+    private java.util.function.BooleanSupplier timedActive;
+    private Consumer<PlayerItemUse.Timed> hornSound;
+    private Consumer<Boolean> timedEvent;
+    void bindStockTimedUse(StockTimedUse timed,java.util.function.BooleanSupplier active,
+                           Consumer<PlayerItemUse.Timed> hornSound,Consumer<Boolean> event){
+        if(stockTimed!=null)throw new IllegalStateException("stock timed use owner already bound");
+        stockTimed=java.util.Objects.requireNonNull(timed);timedActive=java.util.Objects.requireNonNull(active);
+        this.hornSound=java.util.Objects.requireNonNull(hornSound);timedEvent=java.util.Objects.requireNonNull(event);
+    }
+    @Override public PlayerItemUse.Timed timedUse(Stack stack){
+        return stockTimed!=null&&timedActive.getAsBoolean()?stockTimed.action(stack):null;
+    }
+    @Override public void spyglassSound(boolean opening){
+        sound(new ConsumeEffects.Sound("minecraft:item.spyglass."+(opening?"use":"stop_using"),null,false),1F,1F,false,entity);
+    }
+    @Override public void timedEquipment(Hand hand,Stack stack){
+        try{peerOutput.accept(calcite.wire.PlayEquipmentPackets.write(entity,List.of(
+                new calcite.wire.PlayEquipmentPackets.Slot(hand==Hand.MAIN?PlayerInventory.Equipment.MAINHAND:
+                        PlayerInventory.Equipment.OFFHAND,stack))));}
+        catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+    }
+    @Override public void instrumentPlayed(PlayerItemUse.Timed timed){
+        hornSound.accept(timed);timedEvent.accept(true);
+    }
+    @Override public void timedFinished(Hand hand,Stack stack){
+        if(stack!=null&&timedActive.getAsBoolean()&&ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.USE_EFFECTS)
+                instanceof calcite.wire.StockItemTuning.UseEffects use&&use.vibrations())timedEvent.accept(false);
+    }
     private final Consumer<byte[]> output;
     private final java.util.function.Predicate<Stack> allowConsumption;
     private final Runnable inventoryRepair;
