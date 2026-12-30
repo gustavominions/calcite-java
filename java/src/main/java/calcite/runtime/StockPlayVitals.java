@@ -290,6 +290,7 @@ public final class StockPlayVitals {
                 reduce(value,inventory,source,true,true)));
     }
 
+    void exhaustStockMelee(){check();if(!invulnerable())status.exhaust(.1F);}
     private boolean invulnerable(){
         var current=mode.get();
         return current==calcite.game.AuthoritativeMovement.Mode.CREATIVE||current==calcite.game.AuthoritativeMovement.Mode.SPECTATOR;

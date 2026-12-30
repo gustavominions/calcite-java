@@ -282,6 +282,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var packets=pairStockSnowballPackets(source,shot);
         if(!packets.isEmpty())play.emitPreparedPeer(packets);
     }
+    private java.util.function.BiConsumer<PeerState,calcite.wire.PlayParticlePackets.Update> peerMeleeParticles;
+    void withCohortMeleeParticles(java.util.function.BiConsumer<PeerState,calcite.wire.PlayParticlePackets.Update> audience){
+        if(peerUsed.get()||peerMeleeParticles!=null)throw new IllegalStateException("stock melee audience already bound");
+        peerMeleeParticles=Objects.requireNonNull(audience);
+    }
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
     private LiveBlockPublications consumePublications;
     void withConsumablePublications(LiveBlockPublications publications){
@@ -2861,12 +2866,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private void sweepAround(calcite.game.Aabb primary,int excluded,calcite.game.PlayerAttack.Swing swing)throws IOException {
+        sweepAround(primary,excluded,swing,false);
+    }
+    private void sweepAround(calcite.game.Aabb primary,int excluded,calcite.game.PlayerAttack.Swing swing,boolean nativeBase)throws IOException {
         var source=entry.motion().snapshot().position();
         var held=stockInventory.held();
         int edge=LiveCombatEnchantments.level(held,"sweeping_edge");
         double ratio=StockEquipmentSlots.attribute(stockInventory.equipment(),"minecraft:sweeping_damage_ratio",0)
                 +(edge>0?(double)edge/(edge+1):0);
-        float base=(float)(1+ratio*new Fighter().attackAttributes().damage());
+        float base=nativeBase?1F+(float)ratio*swing.baseDamage():(float)(1+ratio*new Fighter().attackAttributes().damage());
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElse(null);
         if(items!=null)for(var other:items.mobTargetsIn(primary.inflate(1,.25,1))) {
             var pos=other.position();
@@ -3101,6 +3109,42 @@ public final class PreparedWorldPlay implements AutoCloseable {
         public int entity(){return entry.join().entityId();}
         public AuthoritativeMovement.Snapshot motion(){return entry.motion().snapshot();}
         public boolean alive(){return vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay();}
+        @Override public float health(){return vitals==null?Float.NaN:vitals.health();}
+        private StockPlayerMeleeReceipt nativeMelee(LivePlayerCombat.Fighter target)throws IOException{
+            if(!(target instanceof PreparedWorldPlay.Fighter other)||ticketWorld==null||ticketRegistries==null||
+                    !ticketRegistries.pristineVerifiedExport()||stockViewAudit!=null||peerSound==null||trackedOutput==null||
+                    peerMeleeParticles==null||!world.dataPacks().enabled().equals(List.of("vanilla"))||world.dataPacks().hasWorldChanges()||
+                    !StockPlayerMeleeReceipt.supports(stockInventory.held()))return null;
+            // No arbitrary worn combat effects are newly claimed here.
+            for(var piece:other.ownerWorld().stockInventory.equipment().values())if(StockEquipmentSlots.enchanted(piece))return null;
+            var state=peerState().orElse(null);if(state==null)return null;
+            var hooks=ticketWorld.liveHooks(state.dimension()).orElse(null);
+            if(hooks==null||hooks.stockLevelSoundSeeds()==null)return null;
+            return new StockPlayerMeleeReceipt(stockInventory,vitals,hooks.stockLevelSoundSeeds(),entity(),motion(),
+                    new StockPlayerMeleeReceipt.Output(){
+                        public void sound(byte[] body){sendPeer(List.of(body));peerSound.accept(state,body);}
+                        public void visible(byte[] body){publishTracked(body);sendPeer(List.of(body));}
+                        public void particle(calcite.wire.PlayParticlePackets.Update body){peerMeleeParticles.accept(state,body);}
+                        public void worn(){
+                            var changes=new ArrayList<byte[]>();
+                            try{stockInventory.broadcastCommandInventory(changes::add);}
+                            catch(ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+                            if(!changes.isEmpty())play.emitPreparedPeer(changes);
+                        }
+                    });
+        }
+        @Override public void missed(LivePlayerCombat.Fighter target,calcite.game.PlayerAttack.Swing swing)throws IOException{
+            var receipt=nativeMelee(target);
+            if(receipt!=null)receipt.missed();
+        }
+        @Override public void swung(LivePlayerCombat.Fighter target,calcite.game.PlayerAttack.Swing swing,float dealt)throws IOException{
+            var receipt=nativeMelee(target);
+            if(receipt==null||!Float.isFinite(dealt)){swung(target,swing);return;}
+            var m=target.motion();var p=m.position();
+            var middle=new calcite.game.Vec3(p.x(),p.y()+(double)m.profile().body().pose().height(m.profile().body().scale())*.5,p.z());
+            receipt.complete(stockInventory.held(),swing,target.entity(),middle,dealt,()->sweepAround(m.box(),target.entity(),swing,true));
+        }
+
         public boolean mayHarm(LivePlayerCombat.Fighter target)throws IOException {
             var dimension=currentDimension(entry.join().dimension());
             if(!(target instanceof PreparedWorldPlay.Fighter other)||other.ownerWorld()==PreparedWorldPlay.this||

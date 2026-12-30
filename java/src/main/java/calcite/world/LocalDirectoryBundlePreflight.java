@@ -223,13 +223,14 @@ public final class LocalDirectoryBundlePreflight {
             // contents. A selected page may physically precede plugin.toml.
             // Pre-read only that bounded CRC-checked entry on this same held
             // file, then prove it unchanged in the complete archive stream.
-            String manifest=null;LocalAssetManifest.Metadata parsed=null;IOException metadataRefusal=null;
+            String manifest=null;LocalAssetManifest.Metadata parsed=null;List<String> listingProblems=List.of();IOException metadataRefusal=null;
             var pageBounds=new HashMap<String,Integer>();var pages=new HashMap<String,byte[]>();
             if(checkMetadata){
                 var manifestEntry=entries.stream().filter(e->e.name.equals("plugin.toml")).findFirst().orElseThrow();
                 try{
                     manifest=contents(file,manifestEntry,sha(),input,plain,new Problems(),null,0,pages);
-                    parsed=LocalAssetManifest.inspect(manifest);
+                    var listing=LocalAssetManifest.inspectDirectory(manifest);
+                    parsed=listing.metadata();listingProblems=listing.problems();
                     parsed.directory().descriptionFile().ifPresent(name->pageBounds.put(name,LocalDirectoryPageContent.DESCRIPTION_BYTES));
                     parsed.directory().translationsFile().ifPresent(name->pageBounds.put(name,LocalDirectoryPageContent.TRANSLATIONS_BYTES));
                 }catch(IOException refused){
@@ -272,16 +273,7 @@ public final class LocalDirectoryBundlePreflight {
                 if(Set.of("admin","creators","opengraph-image","plugins","ports","studio").contains(parsed.id()))
                     issues.add("plugin.toml: reserved directory plugin ID");
                 if(parsed.directoryReleaseVersion().isEmpty())issues.add("plugin.toml: version is not a directory semver release");
-                var seen=new HashSet<List<Object>>();
-                var rows=parsed.directory().compatibility();
-                for(int i=0;i<rows.size();i++){
-                    var row=rows.get(i);String at="plugin.toml: directory.compatibility["+i+"]";
-                    if(!parsed.mcVersion().isEmpty()&&!row.mcVersion().equals(parsed.mcVersion()))
-                        issues.add(at+".mc_version differs from manifest pin");
-                    if(!parsed.protocols().isEmpty()&&!parsed.protocols().contains(row.protocol()))
-                        issues.add(at+".protocol differs from manifest pins");
-                    if(!seen.add(List.of(row.mcVersion(),row.protocol(),row.calciteVersion())))issues.add(at+" duplicate row");
-                }
+                for(var problem:listingProblems)issues.add(problem);
                 String descriptionName=parsed.directory().descriptionFile().orElse(null),translationName=parsed.directory().translationsFile().orElse(null);
                 Optional<String> description=Optional.empty();
                 Optional<Map<String,Map<String,String>>> translations=Optional.empty();

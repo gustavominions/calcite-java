@@ -24,6 +24,10 @@ public final class LocalDirectoryPageContentTest {
             category = "utility"
             description_file = "assets/checked/about.md"
             translations_file = "assets/checked/texts.json"
+            [[directory.compatibility]]
+            mc_version = "26.4.1"
+            protocol = 779
+            calcite_version = "1.0.0"
             """;
     private record Example(String id,boolean description,byte[] body,String error,boolean nativeCall){}
     private static byte[] utf8(String s){return s.getBytes(StandardCharsets.UTF_8);}
@@ -174,7 +178,7 @@ public final class LocalDirectoryPageContentTest {
             catch(IOException expected){check(expected.getMessage().contains("CRC")||expected.getMessage().contains("deflate"),expected.toString());}
             // Even a malformed selected manifest is not permission to omit
             // an earlier unrelated entry from the original structural pass.
-            write(root,"plugin.toml",utf8(MANIFEST+"description_file = 'assets/checked/duplicate.md'\n"));
+            write(root,"plugin.toml",utf8(MANIFEST.replace("description_file = \"assets/checked/about.md\"","description_file = \"assets/checked/about.md\"\ndescription_file = 'assets/checked/duplicate.md'")));
             write(root,DESCRIPTION,utf8(GOOD_DESCRIPTION));write(root,TRANSLATION,utf8(GOOD_TRANSLATION));
             Path malformed=LocalPluginBundleBuilder.build(root,temp.resolve("malformed.calcite")).bundle();
             try{LocalDirectoryBundlePreflight.inspectMetadata(malformed);throw new AssertionError("duplicate manifest key accepted");}

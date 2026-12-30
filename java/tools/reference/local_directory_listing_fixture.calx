@@ -1,0 +1,16 @@
+module local_directory_listing_fixture
+
+import plugin.manifest.{Manifest}
+import plugin.directory_listing.{listing_of}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+
+pub fn main(){
+    for (i, source) in args().enumerate(){
+        let text = String.from_utf8(read(source.copy())!)!
+        let manifest = Manifest.parse(text.copy())!
+        let (listing, problems) = listing_of(text, manifest)
+        println("{i}\t{listing != none}\t{hex(problems.join("\n").to_bytes())}")
+    }
+}

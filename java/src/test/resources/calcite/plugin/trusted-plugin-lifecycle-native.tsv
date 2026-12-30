@@ -1,0 +1,36 @@
+startup	watch early +peer
+startup	watch observe +peer
+startup	watch early +trap
+startup	peer early +trap
+startup	watch observe +trap
+startup	peer observe +trap
+startup	watch early +subject
+startup	peer early +subject
+startup	trap early +subject
+startup	watch observe +subject
+startup	peer observe +subject
+startup	trap observe +subject
+reload	watch early -subject reload
+reload	peer early -subject reload
+reload	trap early -subject reload
+reload	watch observe -subject reload
+reload	peer observe -subject reload
+reload	trap observe -subject reload
+reload	watch early +subject
+reload	peer early +subject
+reload	trap early +subject
+reload	watch observe +subject
+reload	peer observe +subject
+reload	trap observe +subject
+fault	trip subject failed
+next	watch early -subject faults
+next	peer early -subject faults
+next	trip trap failed
+next	watch observe -subject faults
+next	peer observe -subject faults
+next	watch early -trap faults
+next	peer early -trap faults
+next	watch observe -trap faults
+next	peer observe -trap faults
+shutdown	watch early -peer unload
+shutdown	watch observe -peer unload

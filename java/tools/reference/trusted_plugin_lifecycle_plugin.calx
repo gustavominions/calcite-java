@@ -1,0 +1,36 @@
+import calcite.{AbiError,GlobalCtx,RegionCtx,LOG_LEVEL_INFO,STATUS_DENIED}
+import calcite.attrs.{Priority,on,plugin}
+import calcite.kit.{Event,to_bytes}
+import std.nbt.{Tag}
+@plugin(id: "life")
+pub struct Life { up: Up, down: Down, up_last: UpLast, down_last: DownLast, fault: Fault }
+fn transition(ctx: GlobalCtx,e: Event,disabled: bool,early: bool) ! AbiError {
+    let who = try ctx.plugin_id()
+    let Tag.String(id) = e.fields["plugin"] else fail AbiError { code: -1 }
+    if who == id { fail AbiError { code: -1 } }
+    let err(denied) = Event.cancel(ctx,true) else fail AbiError { code: -1 }
+    let err(edit) = ctx.event_set_field("plugin",to_bytes(Tag.String("another"))) else fail AbiError { code: -1 }
+    if denied.code != STATUS_DENIED or edit.code != STATUS_DENIED { fail AbiError { code: -1 } }
+    let stage = if early { "early" } else { "observe" }
+    if disabled {
+        let Tag.String(reason) = e.fields["reason"] else fail AbiError { code: -1 }
+        if e.fields.len() != 2 { fail AbiError { code: -1 } }
+        if who == "trap" and id == "subject" and reason == "faults" { fail AbiError { code: -1 } }
+        try ctx.log(LOG_LEVEL_INFO,"{who} {stage} -{id} {reason}")
+    } else {
+        if e.fields.len() != 1 { fail AbiError { code: -1 } }
+        try ctx.log(LOG_LEVEL_INFO,"{who} {stage} +{id}")
+    }
+}
+@on("plugin_enabled",priority: Priority.Early)
+pub fn up(ctx: GlobalCtx,e: Event) ! AbiError {try transition(ctx,e,false,true)}
+@on("plugin_disabled",priority: Priority.Early)
+pub fn down(ctx: GlobalCtx,e: Event) ! AbiError {try transition(ctx,e,true,true)}
+@on("plugin_enabled",priority: Priority.Observe)
+pub fn up_last(ctx: GlobalCtx,e: Event) ! AbiError {try transition(ctx,e,false,false)}
+@on("plugin_disabled",priority: Priority.Observe)
+pub fn down_last(ctx: GlobalCtx,e: Event) ! AbiError {try transition(ctx,e,true,false)}
+@on("player_move_block")
+pub fn fault(ctx: RegionCtx,_e: Event) ! AbiError {
+    if (try ctx.plugin_id()) == "subject" {fail AbiError {code: -1}}
+}

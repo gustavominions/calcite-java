@@ -223,7 +223,7 @@ public final class LocalTypedManifestTest {
             var mismatch=LocalPluginBundleBuilder.build(root,temp.resolve("mismatch.calcite"));
             var bad=LocalDirectoryBundlePreflight.inspectMetadata(mismatch.bundle());
             eq(bad.metadataProblems().size(),2);
-            check(bad.metadataProblems().stream().anyMatch(s->s.contains("semver"))&&bad.metadataProblems().stream().anyMatch(s->s.contains("protocol differs")),"metadata diagnostics");
+            check(bad.metadataProblems().stream().anyMatch(s->s.contains("semver"))&&bad.metadataProblems().stream().anyMatch(s->s.contains("isn't among the protocols")),"metadata diagnostics");
             eq(ServerMain.run(new String[]{"--inspect-plugin-metadata",mismatch.bundle().toString()}),1);
             System.out.println("green: actual typed ordinary TOML source, exact native Manifest/listing/snapshot fields; checked local bundle metadata and selected resource consumers; no plugin load or grants");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}

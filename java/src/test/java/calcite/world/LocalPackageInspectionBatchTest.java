@@ -15,7 +15,7 @@ import java.util.concurrent.locks.LockSupport;
 public final class LocalPackageInspectionBatchTest {
     static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
     static void eq(Object a,Object b){check(Objects.equals(a,b),a+" != "+b);}
-    static String valid(String id){return "id = \""+id+"\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n";}
+    static String valid(String id){return "id = \""+id+"\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n[directory]\nsummary = \"Local fixture\"\ncategory = \"utility\"\n[[directory.compatibility]]\nmc_version = \"26.4.1\"\nprotocol = 779\ncalcite_version = \"1.0.0\"\n";}
     static Path make(Path dir,String id,long raw,String manifest)throws Exception{
         Path root=Files.createDirectory(dir.resolve(id));
         Files.writeString(root.resolve("plugin.toml"),manifest);

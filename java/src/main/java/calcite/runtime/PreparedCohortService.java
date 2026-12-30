@@ -1282,6 +1282,17 @@ public final class PreparedCohortService {
                                         if(viewer!=null&&viewer!=owner&&!slotView.closed&&!slotView.finished)viewer.pairStockSnowball(source,shot);
                                     }
                                 });
+                                owner.withCohortMeleeParticles((source,update)->{
+                                    try{
+                                        byte[] body=update.encode();
+                                        for(var slotView:gates.snapshot()){
+                                            var viewer=slotView.owner;
+                                            if(viewer!=null&&!slotView.closed&&!slotView.finished&&
+                                                    viewer.receivesPluginParticles(source.dimension(),update.x(),update.y(),update.z()))
+                                                viewer.sendPeer(List.of(body));
+                                        }
+                                    }catch(calcite.wire.ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+                                });
                                 owner.withCohortSound((source,body)->{
                                     for(var slotView:gates.snapshot()){
                                         var viewer=slotView.owner;

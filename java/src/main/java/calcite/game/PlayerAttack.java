@@ -11,7 +11,11 @@ public final class PlayerAttack {
                 throw new IllegalArgumentException("invalid attack range");
         }
     }
-    public record Swing(float damage,float strength,boolean critical,boolean sweep,boolean sprintKnockback) {}
+    public record Swing(float damage,float strength,boolean critical,boolean sweep,boolean sprintKnockback,float baseDamage,float magicDamage) {
+        public Swing(float damage,float strength,boolean critical,boolean sweep,boolean sprintKnockback){
+            this(damage,strength,critical,sweep,sprintKnockback,damage,0);
+        }
+    }
     public record Conditions(boolean living,boolean onGround,double fallDistance,boolean climbing,boolean inWater,
                              boolean blind,boolean riding,boolean sprinting,boolean sword,double horizontalSpeedSquared,
                              double movementSpeed) {}
@@ -24,7 +28,7 @@ public final class PlayerAttack {
 
     private static float delay(double attackSpeed) {
         if(!Double.isFinite(attackSpeed)||attackSpeed<=0)throw new IllegalArgumentException("invalid attack speed");
-        return (float)(20.0/attackSpeed);
+        return (float)(1.0/attackSpeed*20.0);
     }
     public float strength(double attackSpeed) {
         return Math.clamp((ticker+0.5F)/delay(attackSpeed),0F,1F);
@@ -57,9 +61,9 @@ public final class PlayerAttack {
         boolean crit=c.living()&&full&&c.fallDistance()>0&&!c.onGround()&&!c.climbing()&&!c.inWater()
                 &&!c.blind()&&!c.riding()&&!c.sprinting();
         if(crit)damage*=1.5F;
-        double sweepSpeed=c.movementSpeed()*2.5;
+        double sweepSpeed=(double)(float)c.movementSpeed()*2.5;
         boolean sweep=full&&!crit&&!knock&&c.onGround()&&c.sword()&&c.horizontalSpeedSquared()<sweepSpeed*sweepSpeed;
-        return Optional.of(new Swing(damage+magic,strength,crit,sweep,knock));
+        return Optional.of(new Swing(damage+magic,strength,crit,sweep,knock,damage,magic));
     }
 
     public static float smashBonus(double fallDistance,float enchantmentPerBlock) {

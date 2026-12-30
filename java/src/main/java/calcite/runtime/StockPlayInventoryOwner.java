@@ -1078,6 +1078,10 @@ public final class StockPlayInventoryOwner {
             }
         };
     }
+    void countMeleeDamage(float dealt){
+        check();if(statistics!=null)statistics.awardCustom("damage_dealt",Math.round(dealt*10F));
+    }
+    boolean wearStockMelee(Stack observed,int amount){return wearInHand(0,observed,amount,true);}
     boolean wearStockShield(calcite.game.PlayerBlockUse.Hand hand,Stack observed,int amount){
         if(!StockTimedUse.shield(observed))return false;
         return wearInHand(hand==calcite.game.PlayerBlockUse.Hand.OFF?1:0,observed,amount,true);

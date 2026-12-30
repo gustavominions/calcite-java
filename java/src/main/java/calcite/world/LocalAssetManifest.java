@@ -224,6 +224,19 @@ public final class LocalAssetManifest {
         try{return inspect(new Parser(text).parse());}
         catch(IllegalArgumentException invalid){throw new IOException("local asset manifest: "+invalid.getMessage(),invalid);}
     }
+    record DirectoryCheck(Metadata metadata,List<String> problems){}
+    /** Same admitted typed family, but only the explicit directory metadata
+     * inspector asks for native listing diagnostics. Asset selection and
+     * local bundle packaging do not depend on directory eligibility. */
+    static DirectoryCheck inspectDirectory(String text)throws IOException{
+        try{
+            var parser=new Parser(text);var doc=parser.parse();var metadata=inspect(doc);
+            return new DirectoryCheck(metadata,LocalDirectoryListingRules.check(metadata,
+                    parser.tables.contains("directory"),doc.root.containsKey("directory"),
+                    doc.page.keySet(),parser.tables.contains("directory.port"),doc.port.keySet()));
+        }catch(IllegalArgumentException invalid){throw new IOException("local asset manifest: "+invalid.getMessage(),invalid);}
+    }
+
     private static String required(Map<String,Object> fields,String key)throws IOException{
         if(!(fields.get(key) instanceof String s))throw denied("required text "+key);return s;
     }

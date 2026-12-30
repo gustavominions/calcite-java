@@ -73,6 +73,37 @@ public final class PluginHost implements AutoCloseable {
     private IOException backupShutdownFailure;
     private PluginDatabaseQueries databaseQueries;
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
+    // Native queue_change: no listener runs while a callback/provider owns its
+    // incarnation. Paired reload and cascading faults keep FIFO phase order.
+    private record LifecycleChange(String subject,String reason,int before){}
+    private final ArrayDeque<LifecycleChange> lifecycleChanges=new ArrayDeque<>();
+    private void queueLifecycle(Loaded subject,String reason,int before){
+        String event=reason==null?"plugin_enabled":"plugin_disabled";
+        var registered=listeners.get(event);
+        if(registered!=null&&!registered.isEmpty())
+            lifecycleChanges.addLast(new LifecycleChange(subject.descriptor.id,reason,before));
+    }
+    private void publishLifecycle(){
+        if(callingPlugin||localMailRunning)return;
+        while(!lifecycleChanges.isEmpty()){
+            var change=lifecycleChanges.removeFirst();
+            String name=change.reason()==null?"plugin_enabled":"plugin_disabled";
+            var registrations=listeners.get(name);
+            if(registrations==null||registrations.isEmpty())continue;
+            var plugin=change.subject().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var fields=change.reason()==null?Map.of("plugin",plugin):Map.of("plugin",plugin,"reason",
+                    change.reason().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var event=new PluginEvent(name,PluginEvent.Scope.GLOBAL,false,fields,Set.of());
+            for(var sub:List.copyOf(registrations)){
+                var owner=sub.owner;
+                // No self. Already retired instances, including later members
+                // of the reverse final-stop walk, cannot be called again.
+                if(!owner.enabled||!owner.admitted||owner.order>=change.before()
+                        ||owner.descriptor.id.equals(change.subject()))continue;
+                invoke(owner,PluginContext.Phase.EVENT,PluginEvent.Scope.GLOBAL,event,sub.priority,sub.action);
+            }
+        }
+    }
     private PluginPermissions permissions = new PluginPermissions();
     private List<PluginPermissions.Registration> expectedReloadPermissions;
     private ToIntFunction<UUID> operatorLevels = player -> -1;
@@ -250,6 +281,7 @@ public final class PluginHost implements AutoCloseable {
     private PluginInfo load(Descriptor d,Integer originalOrder) throws IOException {
         if (!trusted.contains(d.id)) throw new IOException("Plugin ID is not trusted: " + d.id);
         if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
+        if(originalOrder==null)publishLifecycle();
         if (!d.requires.stream().allMatch(this::isEnabled))
             throw new IOException("Missing or disabled hard dependency for " + d.id);
         if(dataOwner!=null)dataOwner.requireCurrent();
@@ -273,7 +305,8 @@ public final class PluginHost implements AutoCloseable {
                 plugins.clear();for(var loaded:ordered)plugins.put(loaded.descriptor.id,loaded);}
             accepted = true;
             changedTrustedLifecycle();
-            return d.info(true);
+            if(originalOrder==null){queueLifecycle(plugin,null,Integer.MAX_VALUE);publishLifecycle();}
+            return d.info(plugin.enabled);
         } catch (ServiceConfigurationError | LinkageError e) {
             throw new IOException("Could not load Java SPI provider for " + d.id, e);
         } finally {
@@ -390,6 +423,7 @@ public final class PluginHost implements AutoCloseable {
                 if(p.enabled&&plugins.get(p.descriptor.id)==p)p.mailBehind=true;
             }
         }
+        publishLifecycle();
     }
 
     // Native global service order: the prior tick's deferred mail before
@@ -734,6 +768,7 @@ public final class PluginHost implements AutoCloseable {
      * Failed activation retires only that leaf; callers still refresh peers. */
     public synchronized LocalReload reloadTrustedLocal(String id) {
         requireOpen();
+        publishLifecycle();
         var old=plugins.get(id);
         if(old==null||!old.enabled||!old.admitted||!trusted.contains(id))
             return new LocalReload(false,Optional.empty(),Optional.of("an already enabled explicitly trusted Java plugin is required"));
@@ -748,17 +783,33 @@ public final class PluginHost implements AutoCloseable {
         }catch(IOException failure){return new LocalReload(false,Optional.empty(),Optional.of(failure.toString()));}
         var expected=permissions.registered();
         try{
-            unload(id,false);
+            unload(id,false,false);
             expectedReloadPermissions=expected;
-            return new LocalReload(true,Optional.of(load(next,old.order)),Optional.empty());
+            load(next,old.order);
+            // The native reload pair belongs to the new committed incarnation,
+            // with the same subject excluded from both notifications.
+            expectedReloadPermissions=null;
+            queueLifecycle(old,"reload",Integer.MAX_VALUE);
+            queueLifecycle(plugins.get(id),null,Integer.MAX_VALUE);
+            publishLifecycle();
+            return new LocalReload(true,Optional.of(plugins.get(id).descriptor.info(plugins.get(id).enabled)),Optional.empty());
         }catch(IOException|RuntimeException failure){
-            return new LocalReload(plugins.get(id)!=old,Optional.empty(),Optional.of(failure.toString()));
+            boolean retired=plugins.get(id)!=old;
+            // The existing Java local loader cannot restore an instance whose
+            // physical retirement succeeded. Report only that real unload, not
+            // a successful native reload or a fabricated enabled replacement.
+            if(retired&&plugins.get(id)==null){expectedReloadPermissions=null;
+                queueLifecycle(old,"unload",Integer.MAX_VALUE);publishLifecycle();}
+            return new LocalReload(retired,Optional.empty(),Optional.of(failure.toString()));
         }finally{expectedReloadPermissions=null;}
     }
 
     /** Unload a running plugin at a server phase boundary. Dependents are removed first when cascading. */
     public synchronized List<String> unload(String id, boolean cascade) throws IOException {
         requireOpen();
+        return unload(id,cascade,true);
+    }
+    private List<String> unload(String id,boolean cascade,boolean notices)throws IOException{
         if (!plugins.containsKey(id)) throw new IllegalArgumentException("unknown plugin: " + id);
         var affected = new LinkedHashSet<String>();
         affected.add(id);
@@ -774,10 +825,13 @@ public final class PluginHost implements AutoCloseable {
         var order = new ArrayList<>(affected);
         Collections.reverse(order);
         retireLocalMenus(order.stream().map(plugins::get).toList());
+        if(notices)publishLifecycle();
         IOException first = null;
         for (String name : order) {
             Loaded p = plugins.remove(name);
+            boolean enabled=p.enabled;
             first = dispose(p, first);
+            if(notices&&enabled){queueLifecycle(p,"unload",Integer.MAX_VALUE);publishLifecycle();}
         }
         if (first != null) throw first;
         return List.copyOf(order);
@@ -833,9 +887,15 @@ public final class PluginHost implements AutoCloseable {
             while(!databaseBackups.isEmpty())try{wait();}
             catch(InterruptedException waiting){interrupted=true;}
             IOException first=backupShutdownFailure;
-            for (Loaded p : ordered)first=dispose(p,first);
+            publishLifecycle();
+            for (Loaded p : ordered){
+                boolean enabled=p.enabled;
+                first=dispose(p,first);
+                if(enabled){queueLifecycle(p,"unload",p.order);publishLifecycle();}
+            }
             plugins.clear();
             listeners.clear();
+            lifecycleChanges.clear();
             tasks.clear();
             queue.clear();
             localMail.clear();lateMail.clear();localMailBytes=lateMailBytes=0;
@@ -894,7 +954,10 @@ public final class PluginHost implements AutoCloseable {
     }
 
     private void disable(Loaded p, String reason) {
+        if(!p.enabled)return;
+        queueLifecycle(p,"faults",Integer.MAX_VALUE);
         p.enabled = false;
+        changedTrustedLifecycle();
         p.localStorageAccount.disable();
         if(databaseQueries!=null)databaseQueries.retire();
         forgetLocalMail(p);

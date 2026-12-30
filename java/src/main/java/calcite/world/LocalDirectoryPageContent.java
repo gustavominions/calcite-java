@@ -44,7 +44,7 @@ public record LocalDirectoryPageContent(Optional<String> description,
     }
     private static final String HIDDEN="it has a control, invisible or direction-changing character",CR="it has a CR that isn't before an LF";
     private static String tooLong(int max){return "it's over "+max+" characters";}
-    private static String shortText(String text)throws IOException{
+    static String shortText(String text)throws IOException{
         boolean shown=false;int count=0;
         for(int at=0;at<text.length();){
             int c=text.codePointAt(at);at+=Character.charCount(c);count++;
@@ -55,7 +55,8 @@ public record LocalDirectoryPageContent(Optional<String> description,
         if(count>TEXT_MAX)throw new IOException(tooLong(TEXT_MAX));
         return text;
     }
-    private static String longText(String text)throws IOException{
+    private static String longText(String text)throws IOException{return longText(text,DESCRIPTION_MAX);}
+    static String longText(String text,int max)throws IOException{
         boolean shown=false,cr=false;int count=0;
         for(int at=0;at<text.length();){
             int c=text.codePointAt(at);at+=Character.charCount(c);
@@ -65,7 +66,7 @@ public record LocalDirectoryPageContent(Optional<String> description,
                 if(hidden(c))throw new IOException(HIDDEN);
                 if(!blank(c))shown=true;
             }
-            if(++count>DESCRIPTION_MAX)throw new IOException(tooLong(DESCRIPTION_MAX));
+            if(++count>max)throw new IOException(tooLong(max));
         }
         if(cr)throw new IOException(CR);
         if(!shown)throw new IOException("it's blank");

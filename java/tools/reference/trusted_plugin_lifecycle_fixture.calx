@@ -1,0 +1,39 @@
+module trusted_lifecycle_fixture
+import plugin.loader.{Notice,PluginHost,ReloadAsked,Settings}
+import plugin.abi_v1.{EVENT_PLAYER_MOVE_BLOCK,SCOPE_REGION}
+import std.env.{args}
+import std.thread.{sleep}
+import std.time.{Instant}
+
+fn lines(host:mut PluginHost,cut:str){
+    for n in host.take_notices(){
+        if let Notice.Log(_,_,line) = n {println("{cut}\t{line}")}
+        if let Notice.Faulted(f) = n {println("{cut}\ttrip {f.plugin} {f.kind.name()}")}
+    }
+}
+pub fn main(){
+    let argv=args(); let dir=argv[0].copy()
+    var settings=Settings {dir:"{dir}/plugins",cache:"{dir}/cache",reports:"{dir}/reports",universe:dir,trusted:["watch","peer","trap","subject"],fault_limit:1}
+    settings.budgets.tick_ms=500
+    var host=PluginHost.start(settings,[])
+    assert(host.load_order==[String("watch"),String("peer"),String("trap"),String("subject")])
+    lines(mut host,"startup")
+    let ReloadAsked.Readying(_)=host.ask_reload(some([String("subject")]),false) else panic("no reload")
+    let begin=unsafe {Instant.now()};var done=false
+    while host.reloading(){
+        assert(unsafe {Instant.now()}.secs_since(begin)<60.0,"reload timed out")
+        unsafe {sleep(5000000)}
+        if host.finish_reloads(){done=true}
+    }
+    assert(done)
+    lines(mut host,"reload")
+    host.new_tick()
+    _=host.dispatch_event(EVENT_PLAYER_MOVE_BLOCK,SCOPE_REGION,[10,1,0,1,120,1,0])
+    lines(mut host,"fault")
+    host.new_tick()
+    lines(mut host,"next")
+    host.new_tick()
+    lines(mut host,"silent")
+    host.shutdown()
+    lines(mut host,"shutdown")
+}

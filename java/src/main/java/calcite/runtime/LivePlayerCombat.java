@@ -29,7 +29,11 @@ public final class LivePlayerCombat {
         default PlayerHurt.Result hurt(Fighter source,float damage)throws ProtocolException{return hurt(damage);}
         /** Apply knockback, publish hurt animation and handle death using the target's owner. */
         void damaged(Fighter source, PlayerAttack.Swing swing, PlayerHurt.Result result) throws ProtocolException;
+        /** Observation from the same admitted current target, not the client or incoming damage. */
+        default float health(){return Float.NaN;}
         default void swung(Fighter target, PlayerAttack.Swing swing) throws java.io.IOException {}
+        default void swung(Fighter target,PlayerAttack.Swing swing,float dealt)throws java.io.IOException{swung(target,swing);}
+        default void missed(Fighter target,PlayerAttack.Swing swing)throws java.io.IOException{}
     }
     private final Thread owner = Thread.currentThread();
     private final Fighter player;
@@ -75,11 +79,12 @@ public final class LivePlayerCombat {
         var swing = attack.swing(a.speed(), a.damage(), a.enchantedDelta(), a.smashBonus(), a.conditions());
         if (swing.isEmpty()) return false;
         var hit = swing.orElseThrow();
+        float oldHealth=target.health();
         var result = target.hurt(player,hit.damage());
         if (result.accepted()) {
             target.damaged(player, hit, result);
-            player.swung(target, hit);
-        }
+            player.swung(target,hit,oldHealth-target.health());
+        }else player.missed(target,hit);
         return result.accepted();
     }
     private void check() {
