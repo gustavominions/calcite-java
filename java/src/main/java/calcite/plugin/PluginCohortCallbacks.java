@@ -28,6 +28,9 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     private boolean levelsHeard;
     private record LevelSession(UUID player,int entity,long connection){}
     private Map<LevelSession,Integer> toldLevels=Map.of();
+    private final TrustedStockEquipment equipmentNotices=new TrustedStockEquipment();
+    private static final PreparedCohortService.StockEquipmentCut EMPTY_EQUIPMENT=new PreparedCohortService.StockEquipmentCut(List.of(),List.of());
+    private PreparedCohortService.StockEquipmentCut pendingEquipment=EMPTY_EQUIPMENT;
 
 
     public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
@@ -66,6 +69,12 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return next.localStockMenu(tick,player);
     }
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
+
+    @Override public boolean listensForStockEquipment(){return equipmentNotices.retaining()||plugins.listens("player_equipment_changed")||next.listensForStockEquipment();}
+    @Override public void stockEquipmentCut(PreparedCohortService.StockEquipmentCut cut)throws IOException{
+        pendingEquipment=cut;
+        next.stockEquipmentCut(cut);
+    }
 
     @Override public boolean listensForStockEffectRemovals(){
         return plugins.listens("player_effect_removed")||next.listensForStockEffectRemovals();
@@ -305,9 +314,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players,boolean registryPending) throws IOException {
         if(noticeWorld!=null) {
             observePlayerLevels(players);
+            equipmentNotices.refresh(plugins,players,pendingEquipment);
             for(var event:noticeWorld.drainStockStateNotices())if(plugins.listens(event.name()))plugins.dispatch(event);
             noticeWorld.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         }
+        pendingEquipment=EMPTY_EQUIPMENT;
         presence.update(players);
         return next.continuePlaying(tick,players,registryPending);
     }
@@ -321,6 +332,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public void stopped() throws IOException {
         noticeWorld=null;
         levelsHeard=false;toldLevels=Map.of();
+        equipmentNotices.clear();pendingEquipment=EMPTY_EQUIPMENT;
         plugins.bindStockWorldState(null);
         presence.update(List.of());
         next.stopped();

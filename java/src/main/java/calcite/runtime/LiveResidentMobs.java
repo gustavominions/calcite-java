@@ -264,9 +264,11 @@ final class LiveResidentMobs {
         StockFloatGoal.State floatGoal;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
+        StockPigStroll.State pigStroll;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
+            if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -559,6 +561,7 @@ final class LiveResidentMobs {
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         var mob=mobs.get(uuid);if(mob!=null&&mob.groundMotion!=null)return Optional.of(mob.groundMotion.random());
         if(mob!=null&&mob.sheepEat!=null)return Optional.of(mob.sheepEat.voice().random());
+        if(mob!=null&&mob.pigStroll!=null)return Optional.of(mob.pigStroll.voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
@@ -994,6 +997,16 @@ final class LiveResidentMobs {
             if(mob.groundMotion==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
+        if(ambientSounds!=null&&canonicalPigStroll(mob)){
+            if(birth!=null)mob.pigStroll=StockPigStroll.State.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.pigStroll=StockPigStroll.State.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.pigStroll==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         if(ambientSounds!=null&&canonicalSheepEat(mob)){
             if(birth!=null)mob.sheepEat=StockSheepEat.State.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1113,6 +1126,25 @@ final class LiveResidentMobs {
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0&&!m.growth.locked()
                 &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<=0
                 &&ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound())!=null;
+    }
+    private boolean canonicalPigStroll(Mob m){
+        var fields=m.original.children();
+        return m.name.equals("minecraft:pig")&&m.appearance!=null
+                &&m.appearance.sound().equals("minecraft:classic")
+                &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
+                &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
+                &&(!fields.containsKey("variant")||fields.get("variant") instanceof StringTag
+                &&m.appearance.variant().equals(Appearance.key(fields.get("variant"),"")))
+                &&!fields.containsKey("Saddle")&&!fields.containsKey("saddle")&&!fields.containsKey("saddle_item")
+                &&m.ground&&m.persistent()&&!m.noAi()&&!m.noGravity&&m.followRange==16
+                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&m.growth.inLove()==0
+                &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
+                &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<0&&m.velocity.y()>=-.2
+                &&Double.doubleToRawLongBits(m.fallDistance)==0&&world.headlessFrameAudienceFree()
+                &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
     private boolean canonicalSheepEat(Mob m){
         return m.name.equals("minecraft:sheep")&&m.ground&&m.persistent()&&!m.noAi()&&!m.noGravity
@@ -1622,6 +1654,13 @@ final class LiveResidentMobs {
                     m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.blazeAir=null;m.ambientUnproved=true;
+            }
+            if(m.pigStroll!=null){
+                if(tickNativePigStroll(m,from,owner,gameTime)){
+                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.pigStroll=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.sheepEat!=null){
                 if(tickNativeSheepEat(m,from,owner)){
@@ -2292,6 +2331,75 @@ final class LiveResidentMobs {
         m.blazeAir=step.next();
         if(m.nativeBodyRandom)m.aiRandom.restore(m.blazeAir.random());
         return true;
+    }
+    StockPigStroll.State nativePigStroll(UUID id){var m=mobs.get(id);return m==null?null:m.pigStroll;}
+    private boolean tickNativePigStroll(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalPigStroll(m)||mobs.size()!=1
+                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()
+                ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null
+                ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
+        var before=m.pigStroll;
+        if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        try{
+            var turn=StockPigStroll.step(before,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
+                    world::nativeGroundStrollSelect);
+            if(turn==null)return false;
+            var nav=turn.nav();var fence=turn.fence();
+            if(turn.started()){
+                // The held Stroll choice already proved air over the
+                // complete neutral grass surface. Its native getChunkNow
+                // / target normalization is in the read prefix.
+                var goal=turn.target();
+                if(goal==null||goal.y()!=m.pos.y())return false;
+                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                // The selected grounded place requires its actual native
+                // path, not an invented failed search or detour.
+                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                fence=world.nativeGroundFollowFence(m.pos);
+                if(fence==null)return false;
+                nav.request(path,m.pos,1.0);
+            }
+            var waypoint=nav.tick(m.pos,(float)m.width(),true,gameTime);
+            if(waypoint!=null){
+                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                if(y==null||y!=m.pos.y())return false;
+                nav.groundedWanted(y);
+            }
+            nav.controls(m.pos,.25);
+            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
+            if(control.lifted()||control.jump().moving())return false;
+            var wanted=control.wanted();
+            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
+            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+            var move=floor.move();var at=move.position();
+            if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean step=distance>m.nextEmissionStep;
+            var sound=step?neutralAdultStep(m,at):null;
+            if(step){
+                if(sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
+                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
+            }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
+            if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
+            m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
+            m.yaw=control.yaw();
+            var look=turn.look();
+            if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+            nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
+            m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),0,wanted.z()),true,false);
+            // The authoritative self-move alone continues this private
+            // history. Generic/foreign relocation still retires it.
+            m.pigStroll=null;relocate(m,at);
+            m.pigStroll=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence);
+            if(m.nativeBodyRandom)m.aiRandom.restore(m.pigStroll.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
+        }finally{world.discardNativeResidentReads();}
     }
     StockSheepEat.State nativeSheepEat(UUID id){var m=mobs.get(id);return m==null?null:m.sheepEat;}
     private boolean tickNativeSheepEat(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{

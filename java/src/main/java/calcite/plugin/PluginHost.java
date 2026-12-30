@@ -62,6 +62,11 @@ public final class PluginHost implements AutoCloseable {
     private final int faultLimit;
     private final calcite.config.LocalStorageBudgetSettings storageBudgets;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    private long trustedLifecycleRevision;
+    synchronized long trustedLifecycleRevision(){requireOpen();return trustedLifecycleRevision;}
+    private void changedTrustedLifecycle(){
+        trustedLifecycleRevision=trustedLifecycleRevision==Long.MAX_VALUE?1:trustedLifecycleRevision+1;
+    }
     // A copy remains held until the actual SQLite backend has closed and
     // its owned physical staging directory has been cleaned.
     private final Map<String,Thread> databaseBackups=new HashMap<>();
@@ -267,6 +272,7 @@ public final class PluginHost implements AutoCloseable {
             if(originalOrder!=null){var ordered=plugins.values().stream().sorted(Comparator.comparingInt(p->p.order)).toList();
                 plugins.clear();for(var loaded:ordered)plugins.put(loaded.descriptor.id,loaded);}
             accepted = true;
+            changedTrustedLifecycle();
             return d.info(true);
         } catch (ServiceConfigurationError | LinkageError e) {
             throw new IOException("Could not load Java SPI provider for " + d.id, e);
@@ -779,6 +785,7 @@ public final class PluginHost implements AutoCloseable {
 
     private IOException dispose(Loaded p, IOException first) {
         p.admitted=false;
+        changedTrustedLifecycle();
         if (p.enabled && p.entry != null)
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;

@@ -334,7 +334,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }finally{discardNativeResidentReads();}
     }
     private static final int STROLL_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
+    @Override public StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){
+        // Same native ten held neutral grass/air choices as the existing
+        // airborne selector, now followed by the actual grounded path
+        // owner. Neither an absent holder nor an unknown path is failure.
+        if(!captureResidentReads||!readEntryGround||!headlessFrameAudienceFree())return null;
+        return searchDryStroll(attempts,land,true);
+    }
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land){
+        return searchDryStroll(attempts,land,false);
+    }
+    private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam){
         if(attempts.size()!=10||baseResidentReads==null)return null;
         var choices=new ArrayList<BlockPos>();
         try(var reads=new HeldCollisionReads(level)){
@@ -351,7 +361,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 // The three-by-three native PathTypeStatic neighborhood
                 // is all one FULL column here, so cache hit/miss changes no
                 // source chunk keys. Any seam malus probe stays unproved.
-                if((p.x()&15)==0||(p.x()&15)==15||(p.z()&15)==0||(p.z()&15)==15)return null;
+                if((p.x()&15)==0||(p.x()&15)==15||(p.z()&15)==0||(p.z()&15)==15){
+                    if(!cachedSeam)return null;
+                    int x0=(p.x()-1)>>4,x1=(p.x()+1)>>4,z0=(p.z()-1)>>4,z1=(p.z()+1)>>4;
+                    long[] keys=new long[(x1-x0+1)*(z1-z0+1)];int k=0;
+                    for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++)keys[k++]=new ChunkPos(x,z).pack();
+                    // Whether the retained raw path-type cache misses
+                    // is irrelevant only if every possible FULL probe
+                    // is a hit after this actual already-known prefix.
+                    if(!level.allNativeResidentFullAfter(baseResidentReads,keys))return null;
+                }
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++){
                     int sample=reads.state(p.offset(dx,dy,dz)).orElse(-1);
                     if(dy==-1?sample!=STROLL_GRASS:!climbExitAir(sample))return null;
@@ -367,8 +386,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(choices.isEmpty())return new StockDryStroll.Selection(true,null);
         var target=choices.getFirst();
         // GroundPathNavigation.createPath asks now_at and normalizes the
-        // grass surface, then create_paths rejects this airborne, nonriding
-        // dry walker before any path search or random draw.
+        // grass surface. The airborne owner rejects before a path
+        // search; the grounded owner must supply its actual held path.
         baseResidentReads.peek(target);baseResidentReads.load(target);
         return new StockDryStroll.Selection(true,target);
     }

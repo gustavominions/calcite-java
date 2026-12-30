@@ -163,6 +163,61 @@ public final class LocalTypedManifestTest {
             refuse(TEXT.replace("tags = [\"typed\", \"demo\"]","tags = [\"typed\", 4]"),"string array tags");
             refuse(TEXT.replace("[directory.port]","[directory.compatibility.players]"),"unsupported");
             refuse(TEXT.replace("protocol = 780","protocol = -1"),"directory compatibility protocol");
+            // Native basic/literal strings, quoted key spellings, dotted
+            // known table components with spaces, and CRLF multiline rules.
+            String escaped=TEXT.replace("id = \"typed\"","\"i\\u0064\" = \"ty\\u0070ed\"")
+                    .replace("name = \"Typed settings\"","name = \"\"\"\r\nTyped \\\"settings\\\" \\\r\n   v\\u0031\"\"\"")
+                    .replace("main = 'src/typed.calx'","main = \"src\\u002ftyped.calx\"")
+                    .replace("\"data_folder\",","\"data_\\u0066older\",")
+                    .replace("[dependencies]","[\"depend\\u0065ncies\"]")
+                    .replace("economy =","\"econo\\u006dy\" =")
+                    .replace("[directory]","[ \"dir\\u0065ctory\" ]")
+                    .replace("summary = \"Typed local fixtures\"","summary = \"Typed local \\U0001F642 fixtures\"")
+                    .replace("notes = \"Local read-only fixture\"","notes = '''\r\nLine one\r\nLine two''''")
+                    .replace("description_file = \"assets/typed/page/about.md\"","\"description_\\u0066ile\" = \"assets/typed/page/about\\u002emd\"")
+                    .replace("translations_file = \"assets/typed/page/texts.json\"","translations_file = \"\"\"\r\nassets/typed/page/\\\r\n \ttexts.json\"\"\"")
+                    .replace("[[directory.compatibility]]","[[ 'directory' . \"compatibility\" ]]")
+                    .replace("[directory.port]","[ \"directory\" . 'port' ]");
+            put(root,"plugin.toml",escaped);
+            var decoded=LocalAssetManifest.inspect(escaped);
+            eq(decoded.id(),"typed");eq(decoded.name(),"Typed \"settings\" v1");
+            eq(decoded.directory().summary(),Optional.of("Typed local 🙂 fixtures"));
+            eq(decoded.directory().notes(),Optional.of("Line one\nLine two'"));
+            eq(decoded.directory().pageFiles(),meta.directory().pageFiles());eq(decoded.main(),meta.main());
+            eq(decoded.capabilities(),meta.capabilities());eq(decoded.dependencies(),meta.dependencies());
+            eq(decoded.directory().compatibility(),meta.directory().compatibility());eq(decoded.directory().port(),meta.directory().port());
+            var syntaxPack=LocalMergedResourcePack.build(List.of(new LocalMergedResourcePack.Input("typed",root,true)),temp.resolve("syntax.zip")).orElseThrow();
+            check(Arrays.equals(Files.readAllBytes(syntaxPack.archive().archive()),Files.readAllBytes(cli)),"decoded native source asset selection");
+            if(args.length>0){
+                Path expected=temp.resolve("native-syntax.zip");
+                var nativeRun=new ProcessBuilder(Path.of(args[0]).toAbsolutePath().toString(),root.toString(),expected.toString()).redirectErrorStream(true).start();
+                String output=new String(nativeRun.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+                check(nativeRun.waitFor(30,java.util.concurrent.TimeUnit.SECONDS)&&nativeRun.exitValue()==0,output);
+                eq(output.lines().toList(),rows(decoded,syntaxPack.archive().sha1()));
+                check(Arrays.equals(Files.readAllBytes(expected),Files.readAllBytes(syntaxPack.archive().archive())),"native escaped/quoted/multiline ZIP differs");
+                System.out.println("native decoded syntax rows "+output.lines().count()+"; exact ZIP "+Files.size(expected)+" SHA-1 "+syntaxPack.archive().sha1());
+            }
+            var quotedBundle=LocalPluginBundleBuilder.build(root,temp.resolve("syntax.calcite"));
+            eq(LocalDirectoryBundlePreflight.inspectMetadata(quotedBundle.bundle()).manifest(),decoded);
+            var packFromBundle=LocalMergedResourcePack.build(List.of(LocalMergedResourcePack.Input.bundle("typed",quotedBundle.bundle(),quotedBundle.sha256())),temp.resolve("syntax-bundle.zip")).orElseThrow();
+            check(Arrays.equals(Files.readAllBytes(packFromBundle.archive().archive()),Files.readAllBytes(cli)),"decoded pinned physical bundle selection");
+            String minimal="id = 'simple'\nversion = '1.0.0'\napi_version = '1'\n";
+            eq(LocalAssetManifest.inspect(minimal+"name = \"\\\"\\\\\\b\\t\\n\\f\\r\\u0041\\U0001F642\"\n").name(),"\"\\\b\t\n\f\rA🙂");
+            eq(LocalAssetManifest.inspect(minimal+"name = \"raw\ttab\"\n").name(),"raw\ttab");
+            eq(LocalAssetManifest.inspect(minimal+"name = \"\"\"one\"two\"\"\"\"\"\n").name(),"one\"two\"\"");
+            refuse(minimal+"\"i\\u0064\" = 'simple'\n","duplicate");
+            refuse(minimal+"name = \"\\uD800\"\n","Unicode scalar value");
+            refuse(minimal+"name = \"\\U00110000\"\n","Unicode scalar value");
+            refuse(minimal+"name = \"\\u000x\"\n","Unicode escape");
+            refuse(minimal+"name = \"\\x\"\n","escape");
+            refuse(minimal+"name = \"\"\"fold\\ x\"\"\"\n","not at line end");
+            refuse(minimal+"name = \"\"\"unfinished","unclosed string");
+            refuse(minimal+"name = \"loose\rline\"\n","control character");
+            refuse(minimal+"\"directory.port\" = 'x'\n","quoted key");
+            refuse(minimal+"[\"directory\"]\n[directory]\n","table");
+            refuse(escaped.replace("ty\\u0070ed","\\u006dinecraft"),"matching literal id");
+            refuse(escaped.replace("about\\u002emd","\\u002e\\u002e/about.md"),"portable");
+            refuse(escaped.replace("src\\u002ftyped.calx","src\\u002f..\\u002foutside.calx"),"relative main");
             // Valid declarations but incompatible directory pins/review version remain distinct.
             put(root,"plugin.toml",TEXT.replace("protocol = 780","protocol = 781").replace("version = \"1.2.3-beta.2+local\"","version = \"v1.2\""));
             var mismatch=LocalPluginBundleBuilder.build(root,temp.resolve("mismatch.calcite"));

@@ -7,8 +7,9 @@ import calcite.plugin.CalciteV1ResourcePreview;
 import java.io.IOException;
 import java.util.*;
 
-/** Bounded read-only ordinary manifest family: bare keys, literal/basic single
- * line strings (no escapes), decimal i64, bool, flat arrays, dependency tables,
+/** Bounded read-only ordinary manifest family: bare keys or their native
+ * quoted spellings, basic/literal strings including native escapes and
+ * multiline syntax, decimal i64, bool, flat arrays, dependency tables,
  * directory table, ordinary compatibility rows and port credit table.
  * Other TOML grammar is refused, never heuristically scanned. */
 public final class LocalAssetManifest {
@@ -55,13 +56,19 @@ public final class LocalAssetManifest {
         final String text;final Document doc=new Document();final Set<String> tables=new HashSet<>();
         int at,values;String table="";Map<String,Object> fields=doc.root;
         Parser(String text)throws IOException{
-            this.text=Objects.requireNonNull(text);
+            Objects.requireNonNull(text);
             if(text.length()>MAX_BYTES||text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>MAX_BYTES)throw denied("size");
+            if(text.startsWith("\uFEFF"))throw denied("byte order mark");
             for(int i=0;i<text.length();i++){
                 char c=text.charAt(i);
-                if(c==0x7f||c<32&&c!='\n'&&c!='\t'&&(c!='\r'||i+1>=text.length()||text.charAt(i+1)!='\n'))
+                if(Character.isHighSurrogate(c)){
+                    if(i+1>=text.length()||!Character.isLowSurrogate(text.charAt(++i)))throw denied("Unicode scalar value");
+                }else if(Character.isLowSurrogate(c))throw denied("Unicode scalar value");
+                else if(c==0x7f||c<32&&c!='\n'&&c!='\t'&&(c!='\r'||i+1>=text.length()||text.charAt(i+1)!='\n'))
                     throw denied("control character");
             }
+            // Native std.toml.parse normalizes CRLF even within multiline strings.
+            this.text=text.replace("\r\n","\n");
         }
         boolean end(){return at==text.length();}
         char next(){return end()?'\0':text.charAt(at);}
@@ -70,25 +77,84 @@ public final class LocalAssetManifest {
         boolean space(){return next()==' '||next()=='\t';}
         void horizontal(){while(space())at++;}
         void comment(){if(take('#'))while(!end()&&next()!='\r'&&next()!='\n')at++;}
-        boolean newline(){if(take('\n'))return true;if(take('\r')){at++;return true;}return false;}
+        boolean newline(){return take('\n');}
         void whitespace(){for(;;){horizontal();comment();if(!newline())return;}}
         void lineEnd()throws IOException{horizontal();comment();if(!end()&&!newline())throw denied("trailing declaration at "+at);}
         static boolean word(char c){return c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='_'||c=='-';}
         String key()throws IOException{
+            if(next()=='"'||next()=='\''){
+                String decoded=string(false);
+                // Only quoted spellings of the pre-existing bare key
+                // namespace. A quoted dot is not a table separator.
+                if(decoded.isEmpty()||!decoded.chars().allMatch(c->word((char)c)))throw denied("quoted key");
+                return decoded;
+            }
             int start=at;while(word(next()))at++;if(at==start)throw denied("bare key at "+at);return text.substring(start,at);
         }
-        String string()throws IOException{
-            char quote=next();at++;int start=at;
-            while(!end()&&next()!=quote){
-                char c=next();
-                if(c<' '||c==0x7f||quote=='"'&&c=='\\')throw denied("escaped/multiline string");
-                at++;
+        private static int hex(char c){
+            if(c>='0'&&c<='9')return c-'0';
+            if(c>='a'&&c<='f')return c-'a'+10;
+            if(c>='A'&&c<='F')return c-'A'+10;
+            return -1;
+        }
+        private void escape(StringBuilder out)throws IOException{
+            if(end())throw denied("unterminated escape");
+            char c=next();at++;
+            switch(c){
+                case '"','\\' -> out.append(c);
+                case 'n' -> out.append('\n');
+                case 't' -> out.append('\t');
+                case 'r' -> out.append('\r');
+                case 'b' -> out.append('\b');
+                case 'f' -> out.append('\f');
+                case 'u','U' -> {
+                    int n=c=='u'?4:8;long scalar=0;
+                    for(int i=0;i<n;i++){
+                        int digit=end()?-1:hex(next());if(digit<0)throw denied("Unicode escape");
+                        scalar=scalar*16+digit;at++;
+                    }
+                    if(scalar>0x10ffff||scalar>=0xd800&&scalar<=0xdfff)throw denied("Unicode scalar value");
+                    out.appendCodePoint((int)scalar);
+                }
+                default -> throw denied("escape");
             }
-            if(end())throw denied("unclosed string");String v=text.substring(start,at);at++;return v;
+        }
+        private boolean triple(char quote){return at+3<=text.length()&&text.charAt(at)==quote
+                &&text.charAt(at+1)==quote&&text.charAt(at+2)==quote;}
+        String string(boolean multilineAllowed)throws IOException{
+            char quote=next();boolean multiline=multilineAllowed&&triple(quote);
+            at+=multiline?3:1;
+            if(multiline)take('\n');
+            var out=new StringBuilder();
+            while(!end()){
+                char c=next();
+                if(c==quote){
+                    if(!multiline){at++;return out.toString();}
+                    if(triple(quote)){
+                        at+=3;
+                        // Native allows up to two extra end quotes as text.
+                        for(int i=0;i<2&&take(quote);i++)out.append(quote);
+                        return out.toString();
+                    }
+                    at++;out.append(quote);continue;
+                }
+                if(c=='\\'&&quote=='"'){
+                    at++;
+                    if(multiline&&(space()||next()=='\n')){
+                        horizontal();
+                        if(!end()&&next()!='\n')throw denied("multiline escape not at line end");
+                        while(space()||next()=='\n')at++;
+                    }else escape(out);
+                    continue;
+                }
+                if(c==0x7f||c<' '&&c!='\t'&&(!multiline||c!='\n'))throw denied("string control character");
+                out.append(c);at++;
+            }
+            throw denied("unclosed string");
         }
         Object scalar()throws IOException{
             if(++values>MAX_VALUES)throw denied("value count");
-            if(next()=='"'||next()=='\'')return string();
+            if(next()=='"'||next()=='\'')return string(true);
             int start=at;
             while(!end()&&!space()&&next()!='\r'&&next()!='\n'&&next()!='#'&&next()!=','&&next()!=']')at++;
             String v=text.substring(start,at);
@@ -107,7 +173,7 @@ public final class LocalAssetManifest {
         }
         void table()throws IOException{
             need('[');boolean array=take('[');horizontal();
-            String name=key();if(take('.'))name+="."+key();horizontal();need(']');if(array)need(']');
+            String name=key();horizontal();if(take('.')){horizontal();name+="."+key();}horizontal();need(']');if(array)need(']');
             lineEnd();
             if(array){
                 if(!name.equals("directory.compatibility")||!tables.contains("directory")||doc.page.containsKey("compatibility"))

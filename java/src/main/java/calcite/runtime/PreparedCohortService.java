@@ -174,6 +174,16 @@ public final class PreparedCohortService {
     public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                  int state,boolean cancelled) {}
     public record PlacementDecision(int state,boolean cancelled) {}
+    /** At the settled ordinary player barrier, not a guest item lease. */
+    public record StockEquipmentView(Player player,long body,java.util.Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> worn){
+        public StockEquipmentView{worn=java.util.Map.copyOf(worn);}
+    }
+    // A dead or reconfiguring body can temporarily leave the published
+    // player roster without ending its already verified connection.
+    public record StockEquipmentSession(UUID player,long connection){}
+    public record StockEquipmentCut(List<StockEquipmentSession> owned,List<StockEquipmentView> worn){
+        public StockEquipmentCut{owned=List.copyOf(owned);worn=List.copyOf(worn);}
+    }
     /** Actual accepted ordinary placement after synchronous neighbour callbacks. */
     public record StockBlockPlaced(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                    int state,calcite.game.PlayerBlockUse.Hand hand,String item){}
@@ -403,6 +413,8 @@ public final class PreparedCohortService {
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
         default void beforeTick(long tick)throws IOException {}
+        default boolean listensForStockEquipment(){return false;}
+        default void stockEquipmentCut(StockEquipmentCut cut)throws IOException{}
         /** Trusted ordinary stock observer, not a guest event registration. */
         default boolean listensForStockEffectRemovals(){return false;}
         default void stockEffectRemoved(Player player,calcite.game.MobEffects.Kind effect,boolean activeAgain)throws IOException{}
@@ -2155,6 +2167,21 @@ public final class PreparedCohortService {
                             var active=notice.peer().stockEffectActive(notice.effect());
                             if(active.isPresent())afterTick.stockEffectRemoved(p,notice.effect(),active.get());
                         }
+                    }
+                    if(worldFactory!=null&&tape==null&&afterTick.listensForStockEquipment()){
+                        var worn=new ArrayList<StockEquipmentView>();
+                        for(var owner:live){
+                            var body=owner.stockEquipmentBody();
+                            if(body.isEmpty()||!afterTick.allowPlayer(owner.peerId()))continue;
+                            var state=owner.peerState().orElse(null);
+                            if(state!=null)worn.add(new StockEquipmentView(selectorPlayer(state,owner),body.getAsLong(),state.equipment()));
+                        }
+                        worn.sort(java.util.Comparator.comparingLong(view->view.player().selectorJoined()));
+                        var owned=new ArrayList<StockEquipmentSession>();
+                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished&&
+                                slot.owner.ownsStockEquipmentSession(slot.handle))
+                            owned.add(new StockEquipmentSession(slot.owner.peerId(),slot.handle));
+                        afterTick.stockEquipmentCut(new StockEquipmentCut(owned,worn));
                     }
                     // Grant the local holder a single-use checkpoint of this settled cut.
                     // No owner or write can be used outside this callback or from another thread.

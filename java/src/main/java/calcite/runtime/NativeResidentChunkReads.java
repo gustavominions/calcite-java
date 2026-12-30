@@ -87,6 +87,20 @@ final class NativeResidentChunkReads {
         }
 
     }
+    /** Read-only projection of the current actual cache and the accepted
+     * prefix. The unknown retained native path-type entries may suppress
+     * some block probes; certify that every possible probe is already a
+     * positive FULL hit, so neither ordering nor requests can differ. */
+    boolean allFullAfter(Plan prefix,LongUnaryOperator current,long[] wanted){
+        var projected=new NativeResidentChunkReads();
+        projected.size=size;
+        System.arraycopy(keys,0,projected.keys,0,size);
+        System.arraycopy(stamps,0,projected.stamps,0,size);
+        System.arraycopy(statuses,0,projected.statuses,0,size);
+        if(!projected.accept(prefix,current))return false;
+        for(long key:wanted)if(!projected.heldFull(key))return false;
+        return true;
+    }
     /** Native peek_chunk FULL(false), including a remembered absent result.
      * Zero is a no-load miss, never a holder receipt or a queued request. */
     void peekFull(long key,LongUnaryOperator current){

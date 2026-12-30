@@ -3310,6 +3310,24 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return passiveScoreCriteria.observe(board,profile.id(),profile.name(),status,armor);
     }
 
+    /** Existing physical body generation changes on a committed ordinary
+     * respawn; dimension travel and registry listener refresh retain it. */
+    boolean ownsStockEquipmentSession(long handle){
+        bindOwner();
+        return !stopped&&entry!=null&&finalized.get()!=null&&stockInventory!=null&&cohortConnection!=null
+                &&cohortConnection.liveConnection()==handle&&world.dataPacks().enabled().equals(List.of("vanilla"))
+                &&!world.dataPacks().hasWorldChanges();
+    }
+    java.util.OptionalLong stockEquipmentBody(){
+        bindOwner();
+        if(stopped||entry==null||finalized.get()==null||stockInventory==null||vitals==null||
+                deathSettled||savedDeadPending||vitals.health()<=0||!play.hasActivePreparedPlay()||
+                !entry.motion().snapshot().profile().body().alive()||
+                !world.dataPacks().enabled().equals(List.of("vanilla"))||world.dataPacks().hasWorldChanges())
+            return java.util.OptionalLong.empty();
+        return java.util.OptionalLong.of(orbBody);
+    }
+
     Optional<PeerState> peerState(){
         bindOwner();
         return entry==null||!play.hasActivePreparedPlay()?Optional.empty():Optional.of(livePeerState());

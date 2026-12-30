@@ -364,6 +364,8 @@ public final class LiveItemEntities {
         default boolean stockGroundNavigation(){return false;}
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default boolean stockGroundFollow(){return false;}
+        /** Native Stroll's ten actual held local land/default choices. */
+        default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
@@ -2642,6 +2644,8 @@ public final class LiveItemEntities {
     StockSheepEat.State nativeSheepEat(UUID victim){check();return mobs.nativeSheepEat(victim);}
 
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
+    StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
+
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}
     void mobVoid(LiveResidentMobs.Target target)throws IOException{

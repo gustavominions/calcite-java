@@ -71,9 +71,17 @@ public final class LocalSourceAssetManifestTest {
             manifestRefusal(a,ONE+"description_file = 'assets/demo/page/other.md'\n",temp.resolve("duplicate.zip"),"duplicate");
             manifestRefusal(a,ONE.replace("[directory]","[directory.compatibility]"),temp.resolve("unsupported.zip"),"unsupported");
             manifestRefusal(a,ONE.replace("about.md","../about.md"),temp.resolve("path.zip"),"portable");
-            manifestRefusal(a,ONE.replace("about.md","about\\u002emd"),temp.resolve("escape.zip"),"unsupported");
-            manifestRefusal(a,ONE.replace("[directory]","[ \"directory\" ]"),temp.resolve("quoted-table.zip"),"unsupported");
-            manifestRefusal(a,ONE.replace("name = \"one\"","name = \"\"\"one\"\"\""),temp.resolve("multiline.zip"),"unsupported");
+            String escaped=ONE.replace("id = \"one\"","\"i\\u0064\" = \"o\\u006ee\"")
+                    .replace("about.md","about\\u002emd")
+                    .replace("[directory]","[ \"dir\\u0065ctory\" ]")
+                    .replace("name = \"one\"","name = \"\"\"\none\"\"\"");
+            Files.writeString(a.resolve("plugin.toml"),escaped);
+            var exact=LocalMergedResourcePack.build(inputs,temp.resolve("escaped.zip")).orElseThrow();
+            check(Arrays.equals(Files.readAllBytes(exact.archive().archive()),actual),"decoded safe strings changed page exclusions");
+            manifestRefusal(a,ONE.replace("about.md","about\\u002gmd"),temp.resolve("escape.zip"),"Unicode escape");
+            manifestRefusal(a,ONE.replace("about.md","\\u002e\\u002e/about.md"),temp.resolve("escaped-path.zip"),"portable");
+            manifestRefusal(a,ONE+"\n\"description_\\u0066ile\" = 'assets/demo/page/other.md'\n",temp.resolve("quoted-duplicate.zip"),"duplicate");
+            manifestRefusal(a,ONE.replace("name = \"one\"","name = \"\"\"one"),temp.resolve("multiline.zip"),"unclosed string");
             manifestRefusal(a,ONE.replace("version = \"1.0.0\"","version = \"1.0.0\"\nflags = [\"a\"]"),temp.resolve("array.zip"),"unsupported");
             Files.writeString(a.resolve("plugin.toml"),ONE.replace("[directory]","[directory] # page table").replace("name = \"one\"","name = \"one # literal\""));
             var comments=LocalMergedResourcePack.build(inputs,temp.resolve("comments.zip")).orElseThrow();
@@ -83,8 +91,8 @@ public final class LocalSourceAssetManifestTest {
                 refuse(List.of(source("one",a)),temp.resolve("symlink.zip"),"regular");
                 Files.delete(a.resolve("plugin.toml"));
             }
-            Files.writeString(a.resolve("plugin.toml"),ONE);var base=LocalMergedResourcePack.build(List.of(source("one",a)),temp.resolve("base.zip")).orElseThrow();
-            live(temp,base.archive(),merged.archive(),b.resolve("plugin.toml"));
+            Files.writeString(a.resolve("plugin.toml"),escaped);var base=LocalMergedResourcePack.build(List.of(source("one",a)),temp.resolve("base.zip")).orElseThrow();
+            live(temp,base.archive(),exact.archive(),a.resolve("plugin.toml"));
             System.out.println("green: native source snapshot plus exact byte-identical merge and explicit page-file filters; unsupported manifest family refuses; production pinned worker and cold successor");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

@@ -1,0 +1,106 @@
+// Native stock worn_by/equipment_due/observe_equipment observer-only branch.
+// Actual Inventory, equipment_names, same_stack and native unnamed NBT.
+module stock_equipment_notice_fixture
+import nbt.tag.{Tag}
+import protocol.wire.{Writer}
+import std.bytes.{hex}
+import world.inventory.{Inventory,equipment_names}
+import world.menu.{same_stack}
+
+fn stack(item:String,count:i32,named:bool=false)->Tag?{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str("minecraft:{item}"))
+    m.insert(String("count"),Tag.Int(count))
+    if named{
+        var p=JavaHashMap<String,Tag>()
+        p.insert(String("minecraft:custom_name"),Tag.Str(String("Gear")))
+        m.insert(String("components"),Tag.Compound(p))
+    }
+    return some(Tag.Compound(m))
+}
+struct Session {
+    inv:Inventory
+    selected:i32=0
+    revision:i64=0
+    observed:List<Tag?>?=none
+    alive:bool=true
+}
+fn worn_by(c:Session)->List<Tag?>{
+    var now=List<Tag?>()
+    for i in 0usize..8usize{
+        now.push(if i==0{c.inv.menu_slot(36+usize.wrap(c.selected))}else if i<c.inv.equipment.len(){c.inv.equipment[i].copy()}else{none})
+    }
+    return now
+}
+fn equipment_due(c:Session)->bool{
+    if not c.alive{return false}
+    let old=c.observed else return true
+    let selected=c.selected
+    if selected>=0 and selected<9 and usize.wrap(selected)<c.inv.items.len(){
+        if not same_stack(old[0],c.inv.items[usize.wrap(selected)]){return true}
+    }else if old[0]!=none{return true}
+    for i in 1..old.len(){
+        if i<c.inv.equipment.len(){
+            if not same_stack(old[i],c.inv.equipment[i]){return true}
+        }else if old[i]!=none{return true}
+    }
+    return false
+}
+fn equipment_tag(stacks: List<Tag?>) -> Tag {
+    var slots = JavaHashMap<String, Tag>()
+    let names = equipment_names()
+    for i in 0..stacks.len() {
+        if let item = stacks[i] { slots.insert(names[i].copy(), item.copy()) }
+    }
+    return Tag.Compound(slots)
+}
+fn encoded(t:Tag)->String{
+    var writer=Writer.new()
+    writer.nbt(t)
+    assert(writer.problem()==none)
+    return hex(writer.into_bytes())
+}
+fn observe(c:mut Session,label:String,player:String){
+    if not equipment_due(c){println("{label}\t-");return}
+    c.revision=if c.revision==i64.MAX{1}else{c.revision+1}
+    let now=worn_by(c)
+    let initial=c.observed==none
+    let old=c.observed.copy()??List<Tag?>()
+    let before=encoded(equipment_tag(old))
+    let after=encoded(equipment_tag(now))
+    c.observed=some(now.copy())
+    println("{label}\t{player}\t{c.revision}\t{if initial{1}else{0}}\t{before}\t{after}")
+}
+pub fn main(){
+    var a=Session{inv:Inventory.empty()}
+    a.inv.set_menu_slot(36,stack(String("apple"),2))
+    a.inv.set_menu_slot(37,stack(String("apple"),2))
+    a.inv.set_menu_slot(38,stack(String("apple"),5))
+    a.inv.set_menu_slot(39,stack(String("apple"),5,true))
+    a.inv.set_menu_slot(45,stack(String("shield"),1))
+    a.inv.set_menu_slot(8,stack(String("iron_boots"),1))
+    a.inv.set_menu_slot(5,stack(String("leather_helmet"),1))
+    var b=Session{inv:Inventory.empty()}
+    b.inv.set_menu_slot(36,stack(String("stone"),4))
+    observe(mut a,String("first-a"),String("A"));observe(mut b,String("first-b"),String("B"))
+    a.selected=1
+    observe(mut a,String("equal"),String("A"))
+    a.selected=2
+    observe(mut a,String("count"),String("A"))
+    a.selected=3
+    observe(mut a,String("component"),String("A"))
+    let hat=a.inv.menu_slot(5)
+    a.inv.set_menu_slot(40,hat)
+    a.inv.set_menu_slot(5,none)
+    observe(mut a,String("head"),String("A"))
+    a.selected=2
+    observe(mut a,String("plain"),String("A"))
+    a.observed=none;b.observed=none
+    observe(mut a,String("reload-a"),String("A"));observe(mut b,String("reload-b"),String("B"))
+    a.alive=false
+    observe(mut a,String("dead"),String("A"))
+    a.alive=true;a.observed=none
+    observe(mut a,String("respawn-a"),String("A"))
+    b.observed=none;b.revision=0
+    observe(mut b,String("reconnect-b"),String("B"))
+}
