@@ -1465,6 +1465,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
     public String dimension() { check(); return spec.dimension(); }
     @Override public TicketedStockLevel level() { return level; }
+    /** Native TrialSpawner.canSpawnInLevel, on the current dimension and
+     * current ordinary world rules rather than the startup difficulty. */
+    public boolean stockTrialSpawning(){
+        check();return timeline.rules!=null&&timeline.rules.flag("spawner_blocks_work")&&
+                border.spawning(timeline.rules.flag("spawn_mobs"))&&
+                border.difficulty(timeline.difficulty).difficulty()!=calcite.wire.PlayJoinPackets.Difficulty.PEACEFUL;
+    }
+
     @Override public java.util.OptionalLong generationSeed(String dimension){
         check();
         return spec.dimension().equals(dimension)?spec.generationSeed():java.util.OptionalLong.empty();
@@ -1686,6 +1694,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         });
         level.onPlayerLeave(items::forgetPlayer);
         itemSave=save;
+    }
+
+    /** Only the existing detached stock farm constructor is kept for this PREGEN ticket.
+     * It is never installed as a live resident/item owner or ticked. */
+    private void bindPrivateManagedFarm(SavedWorldStart save,calcite.world.ManagedRuntimeLease lease)throws IOException{
+        check();if(items!=null||!lease.farmPregen())throw new IOException("private farm PREGEN owner unavailable");
+        var bounds=bounds(spec);
+        var physics=new LiveItemPhysics(level,calcite.game.MovementShapeCatalog.builtin(),bounds.minY(),bounds.maxY(),null,()->false,()->false);
+        var detached=new LiveItemEntities(physics,lease.farmStore(),new StockEntityIds(),java.util.UUID::randomUUID);
+        detached.spawnRules(()->true,()->false);
+        detached.bindNativeSavedConstructorReservations(new StockConstructorReservations(save.stockConstructorSeeds(),System.currentTimeMillis()));
+        level.bindGenerationFarm(lease.farmSettings(),detached);
     }
 
     private void bindPrivateManagedItems(SavedWorldStart save,calcite.world.ManagedRuntimeLease lease)throws IOException{
@@ -2503,7 +2523,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     child.bindPrivateManagedItems(save,lease);
                     for(var center:lease.residentCenters())if(!child.level.holdPrivateManagedResident(center))
                         throw new IOException("managed forced resident holder refused");
-                }else if(!child.level.holdPregen(lease.center()))throw new IOException("managed PREGEN holder refused");
+                }else {
+                    if(lease.farmPregen())child.bindPrivateManagedFarm(save,lease);
+                    if(!child.level.holdPregen(lease.center()))throw new IOException("managed PREGEN holder refused");
+                }
                 StockWeatherCycle weather=null;
                 if(lease.adoptedOverworld()){
                     var shared=save.stockWeatherStart().shared();var own=lease.initialOwnWeather();

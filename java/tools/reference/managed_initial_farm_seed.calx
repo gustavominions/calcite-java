@@ -1,0 +1,12 @@
+/// Native initial creature roll of the same signed center in three independent worlds.
+module managed_initial_farm_seed
+import random.legacy.{LegacyRandom}
+import random.worldgen.{WorldgenRandom}
+pub fn main() {
+    for seed in [5i64,12i64,77i64] {
+        var r=WorldgenRandom.new(LegacyRandom.new(0))
+        _=r.set_decoration_seed(seed,32,32)
+        let draw=r.next_float()
+        println("{seed}\t{draw.to_bits()}\t{draw<0.1f32}")
+    }
+}

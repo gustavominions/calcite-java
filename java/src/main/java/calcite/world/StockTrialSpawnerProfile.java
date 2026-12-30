@@ -1,0 +1,37 @@
+package calcite.world;
+
+import calcite.wire.NbtCodec.*;
+
+/** Narrow read-only view of the two matching authored trial chamber holders.
+ * Nothing here accepts custom configurations, entities or new registry data. */
+public final class StockTrialSpawnerProfile {
+    private final StockTrialSpawnerData.Row normal, ominous;
+    private StockTrialSpawnerProfile(StockTrialSpawnerData.Row normal,StockTrialSpawnerData.Row ominous){
+        this.normal=normal;this.ominous=ominous;
+    }
+    public static StockTrialSpawnerProfile named(CompoundTag saved){
+        var f=saved.children();
+        if(!(f.get("normal_config") instanceof StringTag n)||!(f.get("ominous_config") instanceof StringTag o)
+                ||!n.value().endsWith("/normal")||!o.value().equals(n.value().substring(0,n.value().length()-6)+"ominous"))return null;
+        var rows=StockTrialSpawnerData.stock().rows();
+        var a=rows.get(n.value());var b=rows.get(o.value());
+        return a==null||b==null?null:new StockTrialSpawnerProfile(a,b);
+    }
+    public boolean exactSpawn(Tag value){
+        return value instanceof CompoundTag&&
+                (normal.spawns().stream().anyMatch(s->s.data().equals(value))||
+                 ominous.spawns().stream().anyMatch(s->s.data().equals(value)));
+    }
+    public boolean exactReward(Tag value){
+        return value instanceof StringTag name&&
+                (normal.loot().stream().anyMatch(s->s.id().equals(name.value()))||
+                 ominous.loot().stream().anyMatch(s->s.id().equals(name.value())));
+    }
+    public int targetTotal(boolean omen,int additional){
+        var c=omen?ominous:normal;
+        return (int)Math.floor(c.totalMobs()+c.totalAdded()*(float)additional);
+    }
+    public boolean hasSpawn(boolean omen){
+        return (omen?ominous:normal).spawns().stream().anyMatch(s->s.weight()>0);
+    }
+}

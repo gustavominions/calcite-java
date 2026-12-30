@@ -40,3 +40,31 @@ peer, rescue/provider/managed storage, replay, fault-recovery, pending light,
 external chunk or unknown physical identity. Unsupported cuts use the previous
 synchronous route. This is not global native asynchronous storage/provider
 closure or an elapsed/TPS improvement claim.
+
+## Worker-side encoding
+
+Native `chunk_jobs.calx` (`save_chunk`, `ChunkWorker` / `Work.Save`,
+`saved_job`, `encode_save`) lets a saver encode the immutable whole
+before the I/O worker can publish it. The Java ordinary cut now similarly
+holds its verified raw before/after images at admission. No zlib encoding
+is performed by its tick/world-monitor owner. The checkpoint lane encodes
+all admitted rows with the previous default DEFLATE codec before opening
+its first physical writer, enforcing each actual compressed inline
+reservation and the cut's 16 MiB held-byte limit. Conservative raw
+reservation may leave a larger compressible body on the former
+synchronous route; it cannot add a new external or oversized admission.
+A codec/size refusal before any physical write leaves the whole raw cut
+dirty and does not set an uncertain-write fence.
+
+Proof: actual encoder and later actual MCA open independently held,
+two subsequent real ticks and disjoint read at the encode gate, overlap
+wait maintained, four physical zlib bodies byte-identical to the previous
+default Java encoder. The pinned native two-cut companion still checks
+the same eight raw FULL records. A native-style injected third encode
+failure occurred before any MCA open; both whole region files, primary and
+backup metadata remained unchanged, ordinary reads succeeded, and all
+four exact physical/cold retries succeeded. Separate real bounded-zlib
+test compares 12 compressed/incompressible inputs (2,932,750 raw,
+1,468,394 encoded bytes) with the former codec and refuses every
+one-byte-short actual output limit. This moves compression off the tick
+owner; it does not claim a whole-server speedup or new external admission.

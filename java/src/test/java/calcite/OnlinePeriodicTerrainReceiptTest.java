@@ -36,6 +36,21 @@ public final class OnlinePeriodicTerrainReceiptTest {
         var method=SavedWorldStart.class.getDeclaredMethod("observeStockTerrainCheckpointWrite",Runnable.class);
         method.setAccessible(true);method.invoke(save,hold);
     }
+    static void encodingWitness(SavedWorldStart save,Runnable hold)throws Exception{
+        var method=SavedWorldStart.class.getDeclaredMethod("observeStockTerrainCheckpointEncoding",Runnable.class);
+        method.setAccessible(true);method.invoke(save,hold);
+    }
+    static void packedExact(Path world,ChunkPos at)throws IOException{
+        byte[] expected=AnvilCompression.DEFLATE.compress(raw(world,at));
+        try(var in=new java.io.RandomAccessFile(region(world).resolve(at.regionFilename()).toFile(),"r")){
+            in.seek(4L*((at.x()&31)+(at.z()&31)*32));
+            int where=in.readInt();check((where&255)>0,"missing physical compressed body");
+            in.seek((where>>>8)*4096L);int length=in.readInt();
+            check(length==expected.length+1&&in.readUnsignedByte()==AnvilCompression.DEFLATE.id(),"native inline compression changed");
+            byte[] body=new byte[length-1];in.readFully(body);
+            check(Arrays.equals(body,expected),"worker changed exact default Java zlib bytes");
+        }
+    }
     static void inhabit(PreparedCohortService.TicketedWorld owner,ChunkPos pos)throws Exception{
         var field=TicketedStockLevel.class.getDeclaredField("chunks");field.setAccessible(true);
         Object chunks=field.get(owner.level());
@@ -99,16 +114,24 @@ public final class OnlinePeriodicTerrainReceiptTest {
                     inhabit(owner,HELD.getFirst());inhabit(owner,HELD.getFirst());
                     proof(world,proof,"before");
                     byte[] level=Files.readAllBytes(world.resolve("level.dat"));
-                    var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var first=new AtomicBoolean();
+                    var enteredEncode=new CountDownLatch(1);var releaseEncode=new CountDownLatch(1);
+                    var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+                    var first=new AtomicBoolean();var encodes=new AtomicInteger();var opens=new AtomicInteger();
+                    Thread tickOwner=Thread.currentThread();
+                    encodingWitness(save,()->{
+                        check(Thread.currentThread()!=tickOwner&&!Thread.holdsLock(save),"DEFLATE remained on world tick/monitor");
+                        if(encodes.incrementAndGet()==1){
+                            enteredEncode.countDown();
+                            try{check(releaseEncode.await(12,TimeUnit.SECONDS),"held encoding blocked world");}
+                            catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+                        }
+                    });
                     witness(save,()->{
+                        check(encodes.get()==HELD.size(),"physical region opened before complete cut was encoded");
+                        opens.incrementAndGet();
                         if(first.compareAndSet(false,true)){
                             entered.countDown();
-                            try{if(!release.await(12,TimeUnit.SECONDS)){
-                                Thread.getAllStackTraces().forEach((thread,stack)->{
-                                    if(thread.getName().equals("main"))for(var frame:stack)System.err.println("BLOCKED "+frame);
-                                });
-                                throw new AssertionError("held physical terrain worker blocked world");
-                            }}
+                            try{check(release.await(12,TimeUnit.SECONDS),"held physical terrain worker blocked world");}
                             catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
                         }
                     });
@@ -116,8 +139,8 @@ public final class OnlinePeriodicTerrainReceiptTest {
                     try{
                         owner.changeDifficulty(Difficulty.HARD);owner.bringAutosaveForward(1);
                         check(owner.completedTick(6000),"periodic owner did not hand whole terrain cut");
-                        check(entered.await(5,TimeUnit.SECONDS),"actual MCA worker not entered");
-                        for(var at:HELD)check(Arrays.equals(raw(world,at),old.get(at)),"old terrain changed before physical release");
+                        check(enteredEncode.await(5,TimeUnit.SECONDS)&&opens.get()==0,"actual encoder not held before any MCA open");
+                        for(var at:HELD)check(Arrays.equals(raw(world,at),old.get(at)),"old terrain changed before encoding release");
                         try{save.close();throw new AssertionError("lease released beneath periodic terrain");}
                         catch(IOException expected){check(expected.getMessage().contains("terrain checkpoint"),expected.toString());}
                         var store=storage(save);var at=HELD.getFirst();
@@ -129,14 +152,17 @@ public final class OnlinePeriodicTerrainReceiptTest {
                         check(simulation.scheduleBlock(new ScheduledBlockTicks.Tick(stone,new BlockPos(at.x()*16+3,64,1),10030,0,order++)),"younger live block row");
                         inhabit(owner,at);inhabit(owner,HELD.get(2)); // previously clean age row becomes dirty
                         step(owner);step(owner);
-                        check(owner.gameTime()==122&&!overlap.isDone(),"later ticks or source barrier failed");
+                        check(owner.gameTime()==122&&!overlap.isDone()&&opens.get()==0,"later ticks or encoding barrier failed");
                         check(!owner.completedTick(6000),"unexpected second autosave");
                         check(Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat"))),"early level metadata");
+                        releaseEncode.countDown();
+                        check(entered.await(5,TimeUnit.SECONDS)&&encodes.get()==HELD.size(),"real file writer did not follow complete encoding");
+                        check(!overlap.isDone(),"overlapping reader crossed held physical open");
                         for(var p:HELD)check(Arrays.equals(raw(world,p),old.get(p)),"held earlier region changed before release");
-                    }finally{release.countDown();}
+                    }finally{releaseEncode.countDown();release.countDown();}
                     lane.submit(()->{}).get(10,TimeUnit.SECONDS);
-                    check(overlap.get(10,TimeUnit.SECONDS).isPresent(),"same-region reader did not finish");
-                    for(var at:HELD)expected(world,at,at.equals(HELD.getFirst())?2:0,bases.get(at),120,false);
+                    check(overlap.get(10,TimeUnit.SECONDS).isPresent()&&opens.get()==2,"same-region reader or region groups did not finish");
+                    for(var at:HELD){expected(world,at,at.equals(HELD.getFirst())?2:0,bases.get(at),120,false);packedExact(world,at);}
                     proof(world,proof,"cut");
                     metadata(save);
                     owner.completedTick(6000);lane.submit(()->{}).get(10,TimeUnit.SECONDS);
@@ -153,7 +179,7 @@ public final class OnlinePeriodicTerrainReceiptTest {
                 check(cold.metadata().time()==122,"younger cold level");
                 for(var at:HELD)check(Arrays.equals(raw(world,at),finalBodies.get(at)),"cold terrain row "+at);
             }
-            System.out.println("actual complete ordinary dimension periodic terrain: 4 held FULLs/2 MCA; physical open worker held; two real later ticks, independent physical read, overlapping wait, older and younger queue/age cuts, exact cold + metadata");
+            System.out.println("actual ordinary periodic terrain: four DEFLATE encodes on worker before two MCA opens; encoder and physical worker separately held; two real later ticks, independent read, overlapping wait, exact raw and compressed bytes, younger queue/age and cold metadata");
     }
 
     private static PreparedCohortService.TicketedWorld queuedOwner(SavedWorldStart save,Path assets,
@@ -200,6 +226,40 @@ public final class OnlinePeriodicTerrainReceiptTest {
             }
         }
         System.out.println("actual stale first-region terrain refusal; healthy successor accepted; metadata unchanged, exact source restored and all rows retried");
+    }
+
+    static void encodeRefusal(Path world,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(world,assets);
+        var before=new LinkedHashMap<ChunkPos,byte[]>();
+        try(var save=SavedWorldStart.openWithPlayerPoseContinuity(world);var lane=Executors.newSingleThreadExecutor()){
+            var owner=queuedOwner(save,assets,registry,lane);var store=storage(save);
+            try(owner){
+                for(var at:HELD)before.put(at,raw(world,at));
+                var mcas=new LinkedHashMap<Path,byte[]>();
+                for(var at:HELD){var path=region(world).resolve(at.regionFilename());mcas.putIfAbsent(path,Files.readAllBytes(path));}
+                byte[] level=Files.readAllBytes(world.resolve("level.dat")),backup=Files.readAllBytes(world.resolve("level.dat_old"));
+                var calls=new AtomicInteger();var opens=new AtomicInteger();
+                encodingWitness(save,()->{
+                    if(calls.incrementAndGet()==3)throw new java.io.UncheckedIOException(new IOException("injected native-style encode refusal"));
+                });
+                witness(save,opens::incrementAndGet);
+                owner.bringAutosaveForward(1);check(owner.completedTick(6000),"actual encoding refusal cut");
+                lane.submit(()->{}).get(10,TimeUnit.SECONDS);
+                try{owner.completedTick(6000);throw new AssertionError("encoding refusal accepted");}
+                catch(java.io.UncheckedIOException expected){check(expected.getCause().getMessage().contains("encode refusal"),expected.toString());}
+                check(calls.get()==3&&opens.get()==0,"a physical write was attempted after pre-encode refusal");
+                for(var entry:mcas.entrySet())check(Arrays.equals(entry.getValue(),Files.readAllBytes(entry.getKey())),"encoding refusal changed whole MCA");
+                check(Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat")))&&Arrays.equals(backup,Files.readAllBytes(world.resolve("level.dat_old"))),"encoding refusal changed level/backup");
+                for(var at:HELD)check(store.load(at).isPresent()&&Arrays.equals(raw(world,at),before.get(at)),"encoding refusal was dirty/fenced");
+                owner.checkpointLocalWorld();
+                for(var at:HELD){expected(world,at,0,age(before.get(at)),120,false);packedExact(world,at);}
+            }
+        }
+        try(var cold=SavedWorldStart.open(world)){
+            check(cold.metadata().time()==120,"cold retry metadata");
+            for(var at:HELD)expected(world,at,0,age(before.get(at)),120,false);
+        }
+        System.out.println("native-style injected third encode refusal: no MCA open/write or level/backup; clean reads and all four actual physical/cold retries");
     }
 
     static void faultWorker(Path world,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
@@ -258,6 +318,7 @@ public final class OnlinePeriodicTerrainReceiptTest {
             }
             healthy(Files.createDirectory(root.resolve("healthy")),assets,registry,args.length==0?null:Path.of(args[0]));
             stale(root.resolve("stale"),assets,registry);
+            encodeRefusal(root.resolve("encode-refusal"),assets,registry);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

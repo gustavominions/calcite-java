@@ -54,6 +54,24 @@ public enum AnvilCompression {
         }
         return bytes.toByteArray();
     }
+    /** Same default zlib stream as compress(DEFLATE), with an explicit
+     * output cap for a private immutable inline region cut. No physical
+     * owner has to reserve or publish an unbounded compressed body. */
+    byte[] compressDeflateBounded(byte[] raw,int limit)throws IOException{
+        Objects.requireNonNull(raw,"raw");
+        if(this!=DEFLATE||limit<=0||limit>MAX_COMPRESSED_BYTES)throw new IllegalArgumentException("invalid bounded deflate limit");
+        if(raw.length>MAX_INFLATED_BYTES)throw new IOException("chunk exceeds uncompressed size limit");
+        var bytes=new ByteArrayOutputStream();
+        var bounded=new OutputStream(){
+            private void room(int count)throws IOException{
+                if(count>limit-bytes.size())throw new SizeLimit("periodic terrain encoded body exceeds inline reservation");
+            }
+            @Override public void write(int b)throws IOException{room(1);bytes.write(b);}
+            @Override public void write(byte[] b,int offset,int count)throws IOException{room(count);bytes.write(b,offset,count);}
+        };
+        try(var stream=new DeflaterOutputStream(bounded)){stream.write(raw);}
+        return bytes.toByteArray();
+    }
     // The store refuses a decodable empty stream, not an arbitrary malformed record.
     boolean emptySave(byte[] data) {
         if (data.length == 0) return true;

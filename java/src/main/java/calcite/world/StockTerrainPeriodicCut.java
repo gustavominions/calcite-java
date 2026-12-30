@@ -16,7 +16,20 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class StockTerrainPeriodicCut {
     private static final int MAX_ROWS=128,MAX_RUNS=8;
     private static final long MAX_BYTES=16L<<20;
-    record Row(TicketedStockChunks.Storage.SaveRequest request,byte[] before,AnvilRegionFile.EncodedChunk encoded,int rawLength){}
+    private static final int MAX_INLINE_PACKED=255*AnvilRegionFile.SECTOR_BYTES-5;
+    record Row(TicketedStockChunks.Storage.SaveRequest request,byte[] before,byte[] after){}
+    // Conservative reservation, not an estimate of the actual compressed
+    // result. The worker independently enforces both exact limits. Larger
+    // inputs keep the existing synchronous route instead of widening this
+    // existing-only inline writer's physical eligibility.
+    private static long packedReservation(int raw){
+        return raw+(((long)raw+7)>>>3)+(((long)raw+63)>>>6)+64;
+    }
+    static long reserve(Row row){
+        long packed=packedReservation(row.after.length);
+        if(row.before.length==0||row.after.length==0||packed>MAX_INLINE_PACKED)return -1;
+        return row.before.length+(long)row.after.length+packed;
+    }
     @FunctionalInterface interface Lease{void verify()throws IOException;}
     private record Identity(Path path,Object key,boolean directory){
         static Identity capture(Path path,boolean directory)throws IOException{
@@ -63,8 +76,8 @@ final class StockTerrainPeriodicCut {
             Region group=null;long bytes=0;
             for(var row:rows){
                 var at=row.request.position();
-                if(!positions.add(at)||(bytes+=row.before.length+(long)row.encoded.packed().length+
-                        row.rawLength)>MAX_BYTES)return null;
+                long reserved=reserve(row);
+                if(!positions.add(at)||reserved<0||(bytes+=reserved)>MAX_BYTES)return null;
                 var key=new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ());
                 var r=regions.get(key);
                 if(r==null){
@@ -117,11 +130,34 @@ final class StockTerrainPeriodicCut {
                 &&Arrays.equals(file.read(at).orElse(null),row.before);
     }
 
-    void write(int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable physicalWitness)throws IOException{
+    private record EncodedRun(Run source,List<AnvilRegionFile.EncodedChunk> chunks){}
+    /** Encode the complete immutable cut before opening the first physical
+     * writer. A codec/size failure is a clean refusal, never an uncertain
+     * publication and never a partially encoded physical cut. */
+    private List<EncodedRun> encode(Lease lease,Runnable encodingWitness)throws IOException{
+        var all=new ArrayList<EncodedRun>(runs.size());long bytes=0;
+        for(var run:runs){
+            var packed=new ArrayList<AnvilRegionFile.EncodedChunk>(run.rows.size());
+            for(var row:run.rows){
+                lease.verify();
+                if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn before encoding");
+                if(encodingWitness!=null)encodingWitness.run();
+                int limit=(int)Math.min(MAX_INLINE_PACKED,packedReservation(row.after.length));
+                byte[] body=AnvilCompression.DEFLATE.compressDeflateBounded(row.after,limit);
+                if((bytes+=row.before.length+(long)row.after.length+body.length)>MAX_BYTES)
+                    throw new IOException("periodic terrain encoded cut exceeds held-byte limit");
+                packed.add(new AnvilRegionFile.EncodedChunk(row.request.position(),body));
+            }
+            all.add(new EncodedRun(run,List.copyOf(packed)));
+        }
+        return all;
+    }
+    void write(int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable encodingWitness,Runnable physicalWitness)throws IOException{
         IOException refused=null;
         try{
-            for(var run:runs){
-                try{lease.verify();writeRun(run,timestamp,lease,uncertain,physicalWitness);}
+            for(var encoded:encode(lease,encodingWitness)){
+                var run=encoded.source;
+                try{lease.verify();writeRun(encoded,timestamp,lease,uncertain,physicalWitness);}
                 catch(IOException failure){
                     if(ambiguous!=null)throw failure;
                     if(refused==null)refused=failure;else refused.addSuppressed(failure);
@@ -132,24 +168,25 @@ final class StockTerrainPeriodicCut {
             for(var region:regions.values())region.done.complete(null);
         }
     }
-    private void writeRun(Run run,int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable physicalWitness)throws IOException{
-        var region=run.region;boolean writing=false;
+    private void writeRun(EncodedRun encoded,int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable physicalWitness)throws IOException{
+        var run=encoded.source;var region=run.region;boolean writing=false;
         try{
             region.verify();
             try(var file=AnvilRegionFile.openExistingDurable(region.directory,region.key.x(),region.key.z())){
                 if(physicalWitness!=null)physicalWitness.run();
                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe periodic terrain region");
-                for(var row:run.rows){
+                for(int i=0;i<run.rows.size();i++){
+                    var row=run.rows.get(i);
                     if(!matches(file,region,row))throw new IOException("periodic terrain capture superseded: "+row.request.position());
-                    file.checkEncodedReplacePreflight(row.request.position(),row.encoded.packed().length,AnvilCompression.DEFLATE);
+                    file.checkEncodedReplacePreflight(row.request.position(),encoded.chunks.get(i).packed().length,AnvilCompression.DEFLATE);
                 }
                 lease.verify();region.verify();
                 for(var row:run.rows)if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn");
                 writing=true;
                 if(run.rows.size()==1){
-                    var row=run.rows.getFirst().encoded;
+                    var row=encoded.chunks.getFirst();
                     file.writePreflightCompressed(row.position(),row.packed(),AnvilCompression.DEFLATE,timestamp);
-                }else file.writePreflightBatch(run.rows.stream().map(Row::encoded).toList(),AnvilCompression.DEFLATE,timestamp);
+                }else file.writePreflightBatch(encoded.chunks,AnvilCompression.DEFLATE,timestamp);
                 for(var row:run.rows)if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn after write");
             }
             region.verify();

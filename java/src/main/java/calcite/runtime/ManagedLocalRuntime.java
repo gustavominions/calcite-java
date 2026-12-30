@@ -20,6 +20,8 @@ public final class ManagedLocalRuntime {
                                 !(q.startsWith("rule:")&&q.length()>5&&q.length()<=133)))throw new IOException("invalid private read-only queries");
                 args=Arrays.copyOf(args,args.length-1);
             }
+            boolean farm=args.length>10&&args[args.length-1].equals("farm=true");
+            if(farm)args=Arrays.copyOf(args,args.length-1);
             var changes=new LinkedHashMap<String,String>();
             while(args.length>10){
                 String option=args[args.length-1];int sep=option.indexOf('=');
@@ -48,8 +50,9 @@ public final class ManagedLocalRuntime {
                 };
                 accepted.put(key,typed);
             }
-            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [border-size=DIAMETER:TICKS] [border-center=X:Z] [query=seed,difficulty,time,gametime,slime,state,border,world-state,rule:NAME]");return 2;}
+            if(args.length<10||args.length>12){System.err.println("Usage: --run-managed-world WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR [farm=true | RESIDENT_TICKS [ordinary=DX:DZ,...]] [set-time=TICKS] [pvp=true|false] [difficulty=peaceful|easy|normal|hard] [spawning=false] [clear-weather=TICKS|rain-weather=TICKS] [border-size=DIAMETER:TICKS] [border-center=X:Z] [query=seed,difficulty,time,gametime,slime,state,border,world-state,rule:NAME]");return 2;}
             int residentTicks=args.length>=11?Integer.parseInt(args[10]):0;
+            if(farm&&(args.length!=10||!accepted.isEmpty()))throw new IOException("initial farm is paused PREGEN only");
             if(args.length>=11&&(residentTicks<1||residentTicks>100))throw new IOException("private resident ticks must be 1..100");
             String name=args[2];int colon=name.indexOf(':');if(colon<=0)throw new IOException("managed world requires namespace");
             var request=new CompoundTag(Map.of("dimension_type",new StringTag(args[3]),"generator",new StringTag(args[4]),"seed",new LongTag(Long.parseLong(args[5]))));
@@ -66,7 +69,8 @@ public final class ManagedLocalRuntime {
                 }
             }
             try(var save=SavedWorldStart.open(root);
-                var lease=save.openManagedRuntime(name.substring(0,colon),name,request,assets,center,journal,residentTicks>0,ordinary)){
+                var lease=farm?save.openManagedFarmRuntime(name.substring(0,colon),name,request,assets,center,journal):
+                    save.openManagedRuntime(name.substring(0,colon),name,request,assets,center,journal,residentTicks>0,ordinary)){
                 var generator=save.stockGeneration("minecraft:overworld",SurfaceAssets.open(assets.resolve("surface.json.gz")),
                         CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
                 var spec=new TicketedStockWorld.Spec(generator,SavedChunkTicks.stockOwner(),unused->TicketedStockWorld.MultiDimension.headlessHooks(),

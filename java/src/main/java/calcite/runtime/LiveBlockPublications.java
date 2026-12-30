@@ -116,6 +116,7 @@ public final class LiveBlockPublications {
         final TreeMap<Integer,Section> sections=new TreeMap<>();
         final LinkedHashMap<BlockPos,byte[]> skullData=new LinkedHashMap<>();
         final LinkedHashMap<BlockPos,byte[]> cookedCampfireData=new LinkedHashMap<>();
+        final LinkedHashMap<BlockPos,byte[]> stockTrialData=new LinkedHashMap<>();
     }
 
     /** Install this sink in the dimension's LiveSimulationHooks factory. */
@@ -337,6 +338,19 @@ public final class LiveBlockPublications {
         try{columns.get(new ColumnKey(dimension,at.chunk())).cookedCampfireData.put(at,data.encode());}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    /** The held trial spawner state changed; its native update tag follows
+     * the block change even when its non-active tag is empty. */
+    void stockTrialSpawner(String dimension,calcite.game.BlockPos pos,int state,calcite.wire.NbtCodec.CompoundTag row){
+        checkOwner();var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        if(!LiveStockTrialSpawners.trialState(state)||!LiveStockTrialSpawners.isTrial(row))
+            throw new IllegalArgumentException("not a held stock trial state update");
+        var entity=calcite.world.FreshStockLighting.project(at.chunk(),row,LiveStockTrialSpawners.active(state)).orElseThrow();
+        var tag=entity.data() instanceof calcite.wire.NbtCodec.CompoundTag t?t:new calcite.wire.NbtCodec.CompoundTag(java.util.Map.of());
+        blockChanged(dimension,pos,state);
+        try{columns.get(new ColumnKey(dimension,at.chunk())).stockTrialData.put(at,
+                new calcite.wire.PlayBlockEntityDataPacket(at,entity.kind(),tag).encode());}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     private void publish(String dimension, LiveChunkEditor.Edit edit) {
         checkOwner();
         var block=edit.block();
@@ -345,6 +359,7 @@ public final class LiveBlockPublications {
             var column=columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column());
             column.sections.computeIfAbsent(pos.y()>>4,ignored->new Section()).put(SectionBlock.index(pos),block.stateId());
             column.skullData.remove(pos);
+            column.stockTrialData.remove(pos);
             // A later replacement supersedes the queued completion. If it
             // keeps the campfire, project the final held row for this position.
             if(column.cookedCampfireData.remove(pos)!=null){
@@ -401,6 +416,7 @@ public final class LiveBlockPublications {
                 result.add(new Packet(key.dimension(),key.position(),false,wire));
                 for(var block:changes){
                     byte[] data=column.cookedCampfireData.get(pos.block(block.index()));
+                    if(data==null)data=column.stockTrialData.get(pos.block(block.index()));
                     if(data!=null)result.add(new Packet(key.dimension(),key.position(),false,data));
                 }
             }

@@ -205,6 +205,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!late.isEmpty())throw new IOException("storage cannot publish late decorated protochunks");
             return publishForTicket(at,body,permit,outcome);
         }
+        /** Exact local PREGEN owner may require the actual stock source plan and constructor receipt.
+         * Ordinary storage is unchanged; this is not a generic entity-sidecar publication path. */
+        default boolean requiresGeneratedFarmProof(){return false;}
+        default Optional<FreshStockLighting.Full> publishGeneratedFarm(ChunkPos at,FreshStockLighting.Generated body,
+                FarmPublication proof,AtomicBoolean permit,java.util.function.Consumer<Boolean> outcome,
+                List<StockWorldGeneration.LateDecoration> late)throws IOException{
+            throw new IOException("storage has no exact generated farm owner");
+        }
         /** One prospective owner edit; documents are immutable while the live
          * ticket permit is still checked at physical acceptance. */
         int REGION_PASS_LIMIT=16;
@@ -288,7 +296,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
     private sealed interface PendingPublication permits GeneratedPending,SavedPending{}
     private record GeneratedPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
-                               List<StockWorldGeneration.LateDecoration> late,List<LegacyTerrainBlender.PackedReceipt> blending) implements PendingPublication{}
+                               List<StockWorldGeneration.LateDecoration> late,List<LegacyTerrainBlender.PackedReceipt> blending,
+                               boolean strictFarm) implements PendingPublication{}
+    /** Single-use proof produced only from the live ticket worker's exact source plan and
+     * owner-thread saved constructor results. A direct storage caller cannot mint it. */
+    public static final class FarmPublication {
+        private final Generate generator;private final ChunkPos at;private final FreshStockLighting.Generated body;
+        private boolean claimed;
+        private FarmPublication(Generate generator,ChunkPos at,FreshStockLighting.Generated body){
+            this.generator=generator;this.at=at;this.body=body;
+        }
+        public synchronized boolean claim(Generate generator,ChunkPos at,FreshStockLighting.Generated body){
+            if(claimed||this.generator!=generator||!this.at.equals(at)||this.body!=body)return false;
+            claimed=true;return true;
+        }
+    }
     private record SavedPending(SavedRead.Finish finish,Map<ChunkPos,FreshStockDecoration.Column> columns,
                                 StockWorkReceipt.JobKind kind) implements PendingPublication{
         SavedPending{columns=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(columns));}
@@ -771,6 +793,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var receipt=issueJob(stagedSaved?StockWorkReceipt.JobKind.FULL_PREPARED:
                     stagedPublication?StockWorkReceipt.JobKind.FULL_STAGED:StockWorkReceipt.JobKind.FULL,position,demand);
             boolean farm=stockReadyTape==null&&generationFarmOwner!=null&&generationFarmOwner.generationFarmEnabled();
+            boolean strictFarm=storage.requiresGeneratedFarmProof();
             created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
@@ -806,15 +829,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     if(!created.permitted.get())return Optional.empty();
                     var late=reused!=null?reused.late:cohort.lateDecorations();
                     var blending=reused!=null?reused.blending:cohort.blended();
+                    if(strictFarm&&(!farm||!full.entities().isEmpty()||!full.pois().isEmpty()||!late.isEmpty()||!blending.isEmpty()))
+                        throw new IOException("private initial farm source or detached sidecar unsupported");
                     if(farm&&full.entities().isEmpty()){
                         var planned=StockGenerationFarm.plan(((StockWorldGeneration)generate).seed(),generationFarmSettings,
                                 position,columns,lit.centerLight());
-                        if(planned.isPresent()&&!planned.orElseThrow().isEmpty())
+                        if(strictFarm&&planned.isEmpty())throw new IOException("private initial farm source geometry unproved");
+                        if(planned.isPresent()&&(strictFarm||!planned.orElseThrow().isEmpty()))
                             return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),
-                                    new GeneratedPending(full,planned.orElseThrow(),late,blending)));
+                                    new GeneratedPending(full,planned.orElseThrow(),late,blending,strictFarm)));
                     }
                     if(stagedPublication)
-                        return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),new GeneratedPending(full,List.of(),late,blending)));
+                        return Optional.of(new HaloRead(demand,full.full(),0,Map.of(),Set.of(),new GeneratedPending(full,List.of(),late,blending,false)));
                     created.generated=null;
                     var published=prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
                             won -> created.generated=won,late),demand,created.permitted,created.permitted,mayAwaitHalo);
@@ -852,15 +878,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     var generated=pending.full();
                     if(!pending.animals().isEmpty()){
                         var rows=generationFarmOwner.generateFarmRows(pending.animals());
+                        if(pending.strictFarm()&&rows.size()!=pending.animals().size())throw new IOException("private farm lost native constructor receipt");
                         generated=new FreshStockLighting.Generated(pending.full().full(),pending.full().document(),rows,pending.full().pois());
                     }
                     final var publishBody=generated;
+                    final var farmProof=pending.strictFarm()?new FarmPublication(generate,position,publishBody):null;
                     current.generated=null;
                     boolean mayAwaitHalo=localPregen(position);
                     var publishing=current;
                     var publishingReceipt=issueJob(StockWorkReceipt.JobKind.PUBLISH_FULL,position,demand);
                     current.job=ownJob(publishingReceipt,decorations.submit(()->{
-                        var published=prepareHalo(position,storage.publishForTicket(position,publishBody,publishing.permitted,
+                        var published=prepareHalo(position,farmProof==null?storage.publishForTicket(position,publishBody,publishing.permitted,
+                                won->publishing.generated=won,pending.late()):storage.publishGeneratedFarm(position,publishBody,farmProof,publishing.permitted,
                                 won->publishing.generated=won,pending.late()),demand,publishing.permitted,publishing.permitted,mayAwaitHalo);
                         return CompletableFuture.completedFuture(afterBlending(published,Boolean.TRUE.equals(publishing.generated),pending.blending()));
                     }));

@@ -1,0 +1,197 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.world.StockTrialSpawnerProfile;
+import java.io.IOException;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+
+/** The already-held named stock trial spawner's non-spawning server turns.
+ * Native world/trial_spawner.calx and server/network.calx trial_step.
+ * Never create a mob, display, reward, detect an unknown player/omen, or
+ * consume its RNG in place of the missing corresponding native owner. */
+final class LiveStockTrialSpawners {
+    private static final String KIND="minecraft:trial_spawner", STATE="trial_spawner_state";
+    private static final String ACTIVE="active", WAIT="waiting_for_players", WAIT_REWARD="waiting_for_reward_ejection",
+            EJECT="ejecting_reward", COOL="cooldown", INACTIVE="inactive";
+    private static final String[] DATA={"registered_players","current_mobs","cooldown_ends_at",
+            "next_mob_spawns_at","total_mobs_spawned","spawn_data","ejecting_loot_table"};
+    private static final Set<String> FIELDS=Set.of("id","x","y","z","keepPacked","components",
+            "normal_config","ominous_config","registered_players","current_mobs","cooldown_ends_at",
+            "next_mob_spawns_at","total_mobs_spawned","spawn_data","ejecting_loot_table");
+    private static final long LENGTH=36000;
+    private final LivePlayWorld world;
+    private final TicketedStockLevel level;
+    private final LiveBlockUpdates blocks;
+    private final LiveFluidWorld fluids;
+    private final BooleanSupplier canSpawn;
+    private final LiveBlockPublications output;
+    private final String dimension;
+
+    LiveStockTrialSpawners(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,
+            LiveFluidWorld fluids,BooleanSupplier canSpawn,LiveBlockPublications output,String dimension){
+        this.world=world;this.level=level;this.blocks=blocks;this.fluids=fluids;
+        this.canSpawn=Objects.requireNonNull(canSpawn);this.output=Objects.requireNonNull(output);this.dimension=dimension;
+    }
+
+    static boolean isTrial(CompoundTag row){return new StringTag(KIND).equals(row.children().get("id"));}
+    static boolean trialState(int state){
+        var r=calcite.world.VanillaWorldRegistries.v26_4_1();
+        return state>=0&&state<r.blockStates().size()&&r.commandText(state).startsWith(KIND+"[");
+    }
+    static boolean active(int state){
+        return trialState(state)&&calcite.world.VanillaWorldRegistries.v26_4_1().commandText(state).contains(STATE+"="+ACTIVE);
+    }
+    private static boolean canonicalEmpty(Tag t){return t==null||t instanceof ListTag l&&(l.elementType()==0||l.elementType()==11)&&l.elements().isEmpty();}
+    private static boolean validPos(BlockPos pos,CompoundTag row){
+        var f=row.children();
+        return isTrial(row)&&new IntTag(pos.x()).equals(f.get("x"))&&new IntTag(pos.y()).equals(f.get("y"))&&
+                new IntTag(pos.z()).equals(f.get("z"));
+    }
+    private static long time(Map<String,Tag> f,String key){return f.get(key) instanceof LongTag n?n.value():0;}
+    private static int total(Map<String,Tag> f){return f.get("total_mobs_spawned") instanceof IntTag n?n.value():0;}
+
+    // Only known canonical Packed data, not arbitrary maps or a tracked mob
+    // whose identity/current owner has not been verified.
+    private static boolean valid(BlockPos pos,CompoundTag row,StockTrialSpawnerProfile profile){
+        var f=row.children();
+        if(!validPos(pos,row)||profile==null||!FIELDS.containsAll(f.keySet())||!canonicalEmpty(f.get("current_mobs"))||
+                f.containsKey("keepPacked")&&!new ByteTag((byte)0).equals(f.get("keepPacked"))||
+                f.containsKey("components")&&!new CompoundTag(Map.of()).equals(f.get("components"))||
+                f.containsKey("total_mobs_spawned")&&(!(f.get("total_mobs_spawned") instanceof IntTag)||total(f)<0)||
+                f.containsKey("spawn_data")&&!profile.exactSpawn(f.get("spawn_data"))||
+                f.containsKey("ejecting_loot_table")&&!profile.exactReward(f.get("ejecting_loot_table")))return false;
+        for(String key:List.of("cooldown_ends_at","next_mob_spawns_at"))
+            if(f.containsKey(key)&&!(f.get(key) instanceof LongTag))return false;
+        return players(f.get("registered_players"))>=0;
+    }
+    private static int players(Tag value){
+        if(value==null)return 0;
+        if(!(value instanceof ListTag list)||list.elementType()!=11&&!(list.elementType()==0&&list.elements().isEmpty())||list.elements().size()>12)return -1;
+        var uuids=new HashSet<UUID>();var input=new ArrayList<UUID>();
+        for(var raw:list.elements()){
+            if(!(raw instanceof IntArrayTag a)||a.length()!=4)return -1;
+            var u=new UUID(((long)a.get(0)<<32)|(a.get(1)&0xffffffffL),((long)a.get(2)<<32)|(a.get(3)&0xffffffffL));
+            if(!uuids.add(u))return -1;input.add(u);
+        }
+        // A whole fresh native set under its first growth threshold, already
+        // in its serialized bucket order. Other live bucket histories fenced.
+        return new ArrayList<>(uuids).equals(input)?input.size():-1;
+    }
+    record Turn(int state,CompoundTag row,String sound,int intermediate){}
+    private static void resetStatistics(Map<String,Tag> data){
+        data.remove("registered_players");data.remove("total_mobs_spawned");
+        data.remove("next_mob_spawns_at");data.remove("cooldown_ends_at");
+    }
+    private static CompoundTag lead(CompoundTag old,Map<String,Tag> data){
+        // Native lead_block_entity_values rebuilds the fresh JavaHashMap each
+        // turn with Packed's keys first, then the old remaining keys.
+        var fresh=new HashMap<String,Tag>();
+        for(String key:DATA)if(data.containsKey(key))fresh.put(key,data.get(key));
+        for(var e:old.children().entrySet())if(!dataKey(e.getKey()))fresh.put(e.getKey(),e.getValue());
+        return new CompoundTag(fresh);
+    }
+    private static boolean dataKey(String key){for(String field:DATA)if(field.equals(key))return true;return false;}
+    static boolean exactRow(CompoundTag a,CompoundTag b){
+        return a.equals(b)&&new ArrayList<>(a.children().keySet()).equals(new ArrayList<>(b.children().keySet()));
+    }
+
+    static boolean readyToOpen(long now,long end){return (float)now>=(float)(end-LENGTH)+40F;}
+    static boolean readyToEject(long now,long end){return (float)(now-(end-LENGTH))%30F==0F;}
+
+    private Turn turn(BlockPos pos,int state,CompoundTag row,long now){
+        var profile=StockTrialSpawnerProfile.named(row);
+        if(!trialState(state)||!valid(pos,row,profile))return null;
+        var before=blocks.prop(state,STATE);boolean omen="true".equals(blocks.prop(state,"ominous"));
+        int next=state,intermediate=-1;String sound=null;
+        var data=new LinkedHashMap<>(row.children());data.remove("current_mobs");
+        if(canonicalEmpty(data.get("registered_players")))data.remove("registered_players");
+        long end=time(data,"cooldown_ends_at");
+        for(String key:List.of("cooldown_ends_at","next_mob_spawns_at"))
+            if(time(data,key)==0)data.remove(key);
+        if(total(data)==0)data.remove("total_mobs_spawned");
+        int registered=players(data.get("registered_players"));
+        boolean enabled=canSpawn.getAsBoolean();
+        // The native player detector acts on the packed position modulo 20.
+        // On its turn, only an entirely absent level roster proves no omen or
+        // detection can occur. An existing roster is not treated as invisible.
+        boolean detectorQuiet=(pos.pack()+now)%20!=0||!level.hasRegisteredPlayers();
+        switch(before){
+            case INACTIVE -> {return null;} // needs display constructor and possible weighted draw
+            case WAIT,ACTIVE -> {
+                if(!enabled){
+                    resetStatistics(data);
+                    if(ACTIVE.equals(before))next=blocks.with(state,STATE,WAIT);
+                }else{
+                    if(!data.containsKey("spawn_data")||!profile.hasSpawn(omen))return null;
+                    if(!detectorQuiet||ACTIVE.equals(before)&&(omen||registered==0))return null;
+                    if(WAIT.equals(before)){
+                        if(registered>0)next=blocks.with(state,STATE,ACTIVE);
+                    }else{
+                        int target=profile.targetTotal(false,Math.max(0,registered-1));
+                        if(total(data)>=target){
+                            long until=now+LENGTH;
+                            if(until==0)data.remove("cooldown_ends_at");
+                            else data.put("cooldown_ends_at",new LongTag(until));
+                            data.remove("total_mobs_spawned");data.remove("next_mob_spawns_at");
+                            next=blocks.with(state,STATE,WAIT_REWARD);
+                        }else if(now>=time(data,"next_mob_spawns_at"))return null; // real trial spawning missing
+                    }
+                }
+            }
+            case WAIT_REWARD -> {
+                if(readyToOpen(now,end)){
+                    next=blocks.with(state,STATE,EJECT);sound="minecraft:block.trial_spawner.open_shutter";
+                }
+            }
+            case EJECT -> {
+                if(readyToEject(now,end)){
+                    if(registered!=0)return null; // real weighted reward owner not available
+                    data.remove("ejecting_loot_table");next=blocks.with(state,STATE,COOL);
+                    sound="minecraft:block.trial_spawner.close_shutter";
+                }
+            }
+            case COOL -> {
+                if(!omen&&!detectorQuiet)return null;
+                if(registered!=0){
+                    data.remove("total_mobs_spawned");data.remove("next_mob_spawns_at");
+                    next=blocks.with(state,STATE,ACTIVE);
+                }else if(now>=end){
+                    if(omen){
+                        // Native removeOminous first issues its own flags-3
+                        // state write, before TrialData.reset and setState.
+                        intermediate=blocks.with(next,"ominous","false");next=intermediate;
+                    }
+                    next=blocks.with(next,STATE,WAIT);resetStatistics(data);data.remove("spawn_data");
+                }
+            }
+            default -> {return null;}
+        }
+        return new Turn(next,lead(row,data),sound,intermediate);
+    }
+
+    boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
+        if(!isTrial(row))return false;
+        var f=row.children();
+        if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return true;
+        var pos=new BlockPos(x.value(),y.value(),z.value());
+        if(!pos.chunk().equals(column)||!world.uniqueBlockEntity(pos,row))return true;
+        int state=world.state(pos).orElse(-1);
+        var turn=turn(pos,state,row,world.gameTime());
+        if(turn==null||state==turn.state()&&exactRow(row,turn.row()))return true;
+        // Native state changes call setChanged then setBlockAndUpdate. Run
+        // the existing physical CAS replacement; no sound/packet before save.
+        if(turn.intermediate()!=-1){
+            var plain=new Turn(turn.intermediate(),row,null,-1);
+            if(!world.commitStockTrialTurn(pos,state,row,plain,null,
+                    ()->output.stockTrialSpawner(dimension,pos,plain.state(),row)))return true;
+            state=plain.state();
+        }
+        if(!world.commitStockTrialTurn(pos,state,row,turn,()->{
+            if(turn.sound()!=null)fluids.stockSound(pos,turn.sound(),1F,1F);
+            blocks.analogChanged(pos);
+        },()->output.stockTrialSpawner(dimension,pos,turn.state(),turn.row())))return true;
+        return true;
+    }
+}

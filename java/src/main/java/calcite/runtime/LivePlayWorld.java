@@ -1097,6 +1097,48 @@ public final class LivePlayWorld {
         level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));return true;
     }
 
+    /** Persist one exact named stock trial spawner turn in the held row and
+     * state. The checked row never becomes a general block-entity write. */
+    boolean commitStockTrialTurn(BlockPos pos,int before,CompoundTag row,LiveStockTrialSpawners.Turn turn,
+                                 Runnable beforePublication,Runnable afterPublication)throws IOException{
+        check();flush();
+        int next=turn.state();var updated=turn.row();
+        if(!LiveStockTrialSpawners.isTrial(row)||!LiveStockTrialSpawners.isTrial(updated)||
+                !LiveStockTrialSpawners.trialState(before)||!LiveStockTrialSpawners.trialState(next)||
+                state(pos).orElse(-1)!=before||!uniqueBlockEntity(pos,row))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
+        if(next==before){
+            var full=level.full(center).orElseThrow();
+            var change=trialRow(center,full.packet(),full.document(),pos,row,updated,next);
+            // lead_block_entity_values alone has no setChanged/publication.
+            level.save(center,new FreshStockLighting.Full(change.packet(),full.ticks(),change.document()));
+            return true;
+        }
+        var edit=level.lighting().replace(position(pos),next);if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();boolean merged=false;
+        for(var change:edit.get().changes()){
+            if(!change.position().equals(center)){changes.add(change);continue;}
+            changes.add(trialRow(center,change.packet(),change.document(),pos,row,updated,next));merged=true;
+        }
+        if(!merged)throw new IOException("trial state replacement omitted held row");
+        var replacement=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
+        queueReplacement(replacement,before,3,new PowerFeedback(beforePublication,afterPublication));
+        flush();return true;
+    }
+    private static LiveChunkEditor.Change trialRow(ChunkPos center,ChunkPacket packet,
+            calcite.world.ChunkNbtDocument doc,BlockPos pos,CompoundTag before,CompoundTag after,int next)throws IOException{
+        var root=new LinkedHashMap<>(doc.tag().children());var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
+        int index=rows.indexOf(before);
+        if(index<0||rows.lastIndexOf(before)!=index)throw new IOException("held trial source row changed");
+        rows.set(index,after);root.put("block_entities",new ListTag(10,rows));
+        var projected=new ArrayList<>(packet.blockEntities());
+        projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+        FreshStockLighting.project(center,after,LiveStockTrialSpawners.active(next)).ifPresent(projected::add);
+        return new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),
+                doc.withTag(new CompoundTag(root)));
+    }
+
     /** A checked stock crafter's scalar trigger/countdown fields share the
      * same physical state and row image before publication. */
     boolean replaceEmptyCrafter(BlockPos pos,int before,int next,CompoundTag row,String field,int value,

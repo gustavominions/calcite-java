@@ -31,6 +31,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final IntUnaryOperator fluidFamily;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
+    private LiveStockTrialSpawners trialSpawners;
     private LiveDaylightDetectors daylight;
     private final LiveCatalystCursors catalysts;
     private final LiveSavedVibrations vibrations;
@@ -209,6 +210,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         stations=new LiveStockStations(world,level,blocks,Objects.requireNonNull(recipes));
         blocks.bindStockHopperStations(recipes);
     }
+    /** Only the ordinary verified stock world factory selects this owner. */
+    public void bindStockTrialSpawners(LiveBlockPublications out,String dimension,java.util.function.BooleanSupplier enabled){
+        if(trialSpawners!=null)throw new IllegalStateException("trial spawners already bound");
+        trialSpawners=new LiveStockTrialSpawners(world,level,blocks,fluids,enabled,out,dimension);
+    }
     public void bindCookedCampfirePublications(LiveBlockPublications output,String dimension){
         stations().cookedCampfireUpdate((pos,state,data)->output.cookedCampfire(dimension,pos,state,data));
     }
@@ -294,7 +300,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners);
         else {
             blocks.bells.tick(columns);blocks.crafters.tick(columns);
             if(daylight!=null)daylight.tick(columns,world.gameTime());

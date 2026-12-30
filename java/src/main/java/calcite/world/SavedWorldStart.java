@@ -1910,6 +1910,16 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     public synchronized ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
             Path assets,ChunkPos center,Path journal,boolean resident,Set<ChunkPos> ordinaryCenters)throws IOException{
+        return openManagedRuntime(owner,dimension,request,assets,center,journal,resident,ordinaryCenters,false);
+    }
+    /** Opt-in local, paused stock PREGEN including actual source-proved initial farm rows.
+     * Does not admit resident ticks, players, foreign registries or plugin worlds. */
+    public synchronized ManagedRuntimeLease openManagedFarmRuntime(String owner,String dimension,CompoundTag request,
+            Path assets,ChunkPos center,Path journal)throws IOException{
+        return openManagedRuntime(owner,dimension,request,assets,center,journal,false,null,true);
+    }
+    private ManagedRuntimeLease openManagedRuntime(String owner,String dimension,CompoundTag request,
+            Path assets,ChunkPos center,Path journal,boolean resident,Set<ChunkPos> ordinaryCenters,boolean farm)throws IOException{
         active();requireKnownSave();
         if(managedRuntime!=null||managedProviderQueue!=null||lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()
                 ||!playerSessions.isEmpty()||stockClockSave!=null||rescue!=null||firstLevel!=null
@@ -1922,6 +1932,7 @@ public final class SavedWorldStart implements AutoCloseable {
         boolean pausedOverworld=!resident&&ordinaryCenters==null&&noiseOverworld;
         boolean adoptedOverworld=resident&&ordinaryCenters!=null&&noiseOverworld;
         if(!end&&!pausedOverworld&&!adoptedOverworld)throw new IOException("private managed runtime requires exact stock End or bounded noise Overworld");
+        if(farm&&!pausedOverworld)throw new IOException("private initial farm requires paused stock noise Overworld");
         var bundle=pausedOverworld?VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")):null;
         // The actual stock feature owner may produce block entities even
         // without structures. Their raw terrain is preserved in PREGEN;
@@ -1939,10 +1950,11 @@ public final class SavedWorldStart implements AutoCloseable {
             if(rules.value("random_tick_speed")!=0||rules.flag("advance_weather")||rules.flag("mob_griefing")||rules.flag("mob_drops")||prepared.spawning()||weather.thundering())
                 throw new IOException("adopted passive Overworld requires frozen nonthundering weather, random ticks off and native spawn/grief/drop off");
         }
+        if(farm&&!prepared.spawning())throw new IOException("private initial farm requires native local spawning enabled");
         var emptyFarm=pausedOverworld?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
         managedRuntime=ManagedRuntimeLease.open(root,folder,dimension,request,prepared.generation(),center,journal,lock,
-                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,wet,adoptedOverworld?assets.resolve("server-26.4.1.jar"):null,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
+                SavedChunkTicks.stockOwner(),resident,ordinaryCenters,emptyFarm,adoptedOverworld,wet,adoptedOverworld?assets.resolve("server-26.4.1.jar"):null,farm,()->{synchronized(SavedWorldStart.this){if(managedPlayerSource!=null)managedPlayerSource.close();managedRuntime=null;}});
         return managedRuntime;
     }
 
@@ -2550,6 +2562,12 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockSavedDataCheckpoint stockSavedDataCheckpoint;
     private volatile StockPoiCheckpoint stockPoiCheckpoint;
     private volatile StockTerrainCheckpoint stockTerrainCheckpoint;
+    private Runnable stockTerrainCheckpointEncodeWitness;
+    synchronized void observeStockTerrainCheckpointEncoding(Runnable witness)throws IOException{
+        active();if(stockTerrainCheckpoint!=null||stockTerrainCheckpointEncodeWitness!=null)
+            throw new IOException("periodic terrain encoding witness already active");
+        stockTerrainCheckpointEncodeWitness=Objects.requireNonNull(witness);
+    }
     private Runnable stockTerrainCheckpointWriteWitness;
     synchronized void observeStockTerrainCheckpointWrite(Runnable witness)throws IOException{
         active();if(stockTerrainCheckpoint!=null||stockTerrainCheckpointWriteWitness!=null)
@@ -2874,14 +2892,14 @@ public final class SavedWorldStart implements AutoCloseable {
         private TicketedStockChunks.Storage.PeriodicResult result;
         private boolean accepted;
         private StockTerrainCheckpoint(StockTerrainPeriodicCut cut,int timestamp,StockTerrainPeriodicCut.Lease lease,
-                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources,Runnable witness){
+                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources,Runnable encodingWitness,Runnable witness){
             this.cut=cut;this.transferSources=transferSources;
             task=new java.util.concurrent.FutureTask<>(()->{
                 cut.write(timestamp,()->{
                     if(stockTerrainCheckpoint!=this||closed||!lock.isValid()||lock.isShared()||rescue!=null||uncertainSave!=null)
                         throw new IOException("periodic terrain lease changed",uncertainSave);
                     lease.verify();
-                },failure->fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure),witness);
+                },failure->fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure),encodingWitness,witness);
                 return null;
             });
         }
@@ -4374,13 +4392,12 @@ public final class SavedWorldStart implements AutoCloseable {
                                 !item.queues()&&!OrdinaryTerrainBeforeImage.clockOnly(request.expected(),request.updated()))
                             return Optional.empty();
                         byte[] before=request.expected().bytes(),after=request.updated().bytes();
+                        var row=new StockTerrainPeriodicCut.Row(request,before,after);
+                        long reserved=StockTerrainPeriodicCut.reserve(row);
+                        if(reserved<0||(held+=reserved)>(16L<<20))return Optional.empty();
                         var verified=ChunkNbtDocument.read(after);
                         feed.fromDocument(verified);ticks.read(request.position(),verified.tag());
-                        byte[] packed=AnvilCompression.DEFLATE.compress(after);
-                        if((packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
-                                (held+=before.length+(long)after.length+packed.length)>(16L<<20))return Optional.empty();
-                        rows.add(new StockTerrainPeriodicCut.Row(request,before,
-                                new AnvilRegionFile.EncodedChunk(request.position(),packed),after.length));
+                        rows.add(row);
                     }
                     var cut=StockTerrainPeriodicCut.capture(root,dimension,region,rows);
                     if(cut==null)return Optional.empty();
@@ -4394,7 +4411,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             var request=row.request();var listed=readForPoi.remove(request.expected());
                             if(listed!=null)readForPoi.put(request.updated(),listed);
                         }
-                    },stockTerrainCheckpointWriteWitness);
+                    },stockTerrainCheckpointEncodeWitness,stockTerrainCheckpointWriteWitness);
                     // Reservation has its own monitor. The no-peer check and
                     // handoff must be atomic with that original reservation.
                     synchronized(playerSessions){

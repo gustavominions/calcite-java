@@ -444,6 +444,11 @@ public final class LiveStockStations {
     }
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts,
               LiveSavedVibrations vibrations,LiveSavedJukeboxes jukeboxes,LiveBells bells,StockEmptyCrafter crafters) throws IOException {
+        tick(columns,daylight,catalysts,vibrations,jukeboxes,bells,crafters,null);
+    }
+    void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts,
+              LiveSavedVibrations vibrations,LiveSavedJukeboxes jukeboxes,LiveBells bells,StockEmptyCrafter crafters,
+              LiveStockTrialSpawners trialSpawners) throws IOException {
         for(var column:columns) {
             var entities=level.stationScanRows(new calcite.world.ChunkPos(column.x(),column.z())).orElse(null);
             if(!(entities instanceof ListTag list))continue;
@@ -452,6 +457,7 @@ public final class LiveStockStations {
                 if(blocks.tickOrdinaryHopperRow(column,entity))continue;
                 if(bells!=null&&bells.tickRow(column,entity))continue;
                 if(crafters!=null&&crafters.tickRow(column,entity))continue;
+                if(trialSpawners!=null&&trialSpawners.tickRow(column,entity))continue;
                 if(daylight!=null&&daylight.tickRow(column,entity))continue;
                 if(vibrations!=null&&vibrations.tickRow(column,entity))continue;
                 if(catalysts!=null&&catalysts.tickRow(column,entity))continue;

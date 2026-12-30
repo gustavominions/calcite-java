@@ -1,0 +1,113 @@
+/// Native Packed and authenticated named config for only the no-spawning
+/// branches of server/network.calx trial_step. This fixture does not run
+/// Network or fabricate a player, reward, mob or display owner.
+module stock_trial_packed_lifecycle_fixture
+import nbt.tag.{Tag}
+import world.trial_spawner.{TrialData,TrialConfig}
+import world.uuids.{uuid_tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+const NORMAL: str = "minecraft:trial_chamber/melee/zombie/normal"
+const OMEN: str = "minecraft:trial_chamber/melee/zombie/ominous"
+
+fn row(id: i32, body: JavaHashMap<String,Tag>) -> JavaHashMap<String,Tag> {
+    let keys: List<str> = ["registered_players","current_mobs","cooldown_ends_at","next_mob_spawns_at","total_mobs_spawned","spawn_data","ejecting_loot_table"]
+    var m=JavaHashMap<String,Tag>()
+    for k in keys {
+        if body.contains(k) { m.insert(String(k),body[k].copy()) }
+    }
+    m.insert(String("id"),Tag.Str(String("minecraft:trial_spawner")))
+    m.insert(String("x"),Tag.Int(3+(id%3)*4))
+    m.insert(String("y"),Tag.Int(5+(id/9)*6))
+    m.insert(String("z"),Tag.Int(3+(id%9/3)*4))
+    m.insert(String("keepPacked"),Tag.Byte(0i8))
+    m.insert(String("normal_config"),Tag.Str(String(NORMAL)))
+    m.insert(String("ominous_config"),Tag.Str(String(OMEN)))
+    return m
+}
+fn stats(spawn: JavaHashMap<String,Tag>, count: i32, total: i32) -> JavaHashMap<String,Tag> {
+    var m=JavaHashMap<String,Tag>()
+    var us=List<Tag>()
+    for n in 1..count+1 { us.push(uuid_tag((0i64,i64(n)))) }
+    m.insert(String("registered_players"),Tag.List(us))
+    m.insert(String("total_mobs_spawned"),Tag.Int(total))
+    m.insert(String("cooldown_ends_at"),Tag.Long(98))
+    m.insert(String("next_mob_spawns_at"),Tag.Long(91))
+    m.insert(String("spawn_data"),Tag.Compound(spawn.copy()))
+    return m
+}
+fn reward(spawn: JavaHashMap<String,Tag>, omen: bool) -> JavaHashMap<String,Tag> {
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("spawn_data"),Tag.Compound(spawn.copy()))
+    m.insert(String("cooldown_ends_at"),Tag.Long(37000))
+    m.insert(String("ejecting_loot_table"),Tag.Str(String(if omen {"minecraft:spawners/ominous/trial_chamber/key"} else {"minecraft:spawners/trial_chamber/key"})))
+    return m
+}
+// Same native lead_block_entity_values fresh JavaHashMap construction.
+fn emit(label: str, id:i32, old: JavaHashMap<String,Tag>, d: TrialData, phase:str, omen:bool) {
+    let first = d.saved()
+    var out = JavaHashMap<String,Tag>()
+    var names=List<String>()
+    for (key,value) in first {
+        names.push(String(key))
+        if let v=value {out.insert(String(key),v.copy())}
+    }
+    for (key,v) in old {
+        if not names.contains(key.copy()){out.insert(key.copy(),v.copy())}
+    }
+    var raw=List<u8>()
+    Tag.Compound(out).write_any(mut raw)!
+    println("{label}\t{id}\t{phase}\t{omen}\t{hex(sha256(raw))}")
+}
+pub fn main() {
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("trial_spawner"))!].copy()
+    let config=TrialConfig.of(some(reg.server_tag(usize.wrap(reg.id_named(String(NORMAL))!))!))
+    let spawn=config.potential_at(0)
+    for omen in [false,true] {
+        let offset=if omen {3} else {0}
+        for id in offset..offset+2 {
+            let old=row(id,stats(spawn,1,8))
+            var d=TrialData.of(old)
+            d.reset_statistics()
+            emit("disabled",id,old,d,"waiting_for_players",omen)
+        }
+        let id=offset+2
+        let old=row(id,reward(spawn,omen))
+        var d=TrialData.of(old)
+        assert(not d.ready_to_open(1039) and d.ready_to_open(1040))
+        emit("opened",id,old,d,"ejecting_reward",omen)
+        assert(not d.ready_to_eject(1059) and d.ready_to_eject(1060))
+        assert(d.players.is_empty())
+        d.ejecting=none
+        emit("closed",id,old,d,"cooldown",omen)
+        d.reset()
+        emit("expired",id,old,d,"waiting_for_players",false)
+    }
+    for id in 0..3 {
+        let old=row(id,stats(spawn,id+1,100))
+        var d=TrialData.of(old)
+        assert(d.total_mobs_spawned>=config.target_total(d.additional_players()))
+        assert(d.mobs.is_empty())
+        d.cooldown_ends_at=1000+i64(d.cooldown_length)
+        d.total_mobs_spawned=0
+        d.next_mob_spawns_at=0
+        emit("terminal",id,old,d,"waiting_for_reward_ejection",false)
+    }
+    // Float precision differences from double and exact negative modulo.
+    for base in [0i64,16777216i64,9007199254740991i64,-16777216i64] {
+        var d=TrialData()
+        d.cooldown_ends_at=base+36000
+        for delta in [-30i64,-1i64,0i64,29i64,30i64,39i64,40i64,41i64,60i64] {
+            println("timer\t{base}\t{delta}\t{d.ready_to_open(base+delta)}\t{d.ready_to_eject(base+delta)}")
+        }
+    }
+}
