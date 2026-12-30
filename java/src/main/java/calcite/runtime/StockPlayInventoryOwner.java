@@ -890,6 +890,40 @@ public final class StockPlayInventoryOwner {
         else patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue(damage)));
         return new Stack(stack.item(),stack.count(),List.copyOf(patch.values()));
     }
+    /** Only the already admitted stock chest elytra, with the actual
+     * glider component and matching equippable slot. Do not admit other
+     * glider items or foreign equipment through the movement owner. */
+    Stack stockGlider(){
+        check();
+        var chest=inventory.worn(PlayerInventory.Equipment.CHEST);
+        if(chest==null||!StockItemData.name(chest.item()).equals("minecraft:elytra")||
+                items.effective(chest,Component.GLIDER)==null||
+                !(items.effective(chest,Component.EQUIPPABLE) instanceof calcite.wire.StockItemEquipmentData.Equippable e)||
+                e.slot()!=calcite.wire.StockItemEquipmentData.Slot.CHEST)return null;
+        if(items.effective(chest,Component.UNBREAKABLE)==null&&
+                items.effective(chest,Component.MAX_DAMAGE) instanceof NumberValue max&&
+                items.effective(chest,Component.DAMAGE) instanceof NumberValue damage&&
+                Math.clamp(damage.value(),0,max.value())>=max.value()-1)return null;
+        return chest;
+    }
+    /** A native cadence draw already selected this held ordinary elytra.
+     * Its durability effect uses the existing level random owner. */
+    boolean wearStockGlider(Stack observed){
+        check();
+        if(observed==null||!observed.equals(stockGlider())||
+                mode.get()==calcite.game.AuthoritativeMovement.Mode.CREATIVE||
+                mode.get()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR||
+                items.effective(observed,Component.UNBREAKABLE)!=null||
+                !(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max)||
+                !(items.effective(observed,Component.DAMAGE) instanceof NumberValue old))return false;
+        int wear=durabilityWear(observed,1);
+        if(wear==0)return false;
+        // nextDamageWillBreak was excluded by the same held candidate.
+        if(wear!=1)throw new IllegalStateException("invalid stock elytra wear");
+        int next=Math.clamp(old.value()+wear,0,max.value());
+        inventory.setWorn(PlayerInventory.Equipment.CHEST,withWearDamage(observed,next));
+        return true;
+    }
     /** Consume exactly the stack observed by an accepted ordinary placement. */
     public boolean consumeHeld(Stack observed) {
         check();

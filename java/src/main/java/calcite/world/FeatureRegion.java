@@ -476,7 +476,8 @@ final class FeatureRegion {
     // Fresh generation regions have no initialized light data yet.
     int rawBrightness(Pos p) { return skyLight ? 15 : 0; }
     FeatureFacts facts() { return facts; }
-    boolean cold(String biome,Pos at) { return SurfaceTemperatures.at(surface,biome,at.x,at.y,at.z,sea)<.15f; }
+    boolean cold(String biome,Pos at) { return SurfaceTemperatures.cold(surface,biome,at.x,at.y,at.z,sea); }
+    SurfaceTemperatures.Column temperatureColumn(){return new SurfaceTemperatures.Column(surface);}
     long seed() { return seed; }
     int seaLevel() { return sea; }
     int nextStructureMobOrdinal(long position,int type) {

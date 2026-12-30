@@ -1,0 +1,94 @@
+module stock_elytra_cadence
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import world.digging.{durability_change,with_damage}
+import world.vibrations.{Carried,Vibration}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import protocol.wire.{Writer}
+
+fn made(shape:i32)->Tag{
+    var m=JavaHashMap<String,Tag>();m.insert(String("id"),Tag.Str(String("minecraft:elytra")));m.insert(String("count"),Tag.Int(1))
+    var patch=JavaHashMap<String,Tag>()
+    let damage=if shape==2{430}else if shape==3 or shape==5{431}else{1}
+    patch.insert(String("minecraft:damage"),Tag.Int(damage))
+    if shape==1{
+        var enchantments=JavaHashMap<String,Tag>()
+        enchantments.insert(String("minecraft:unbreaking"),Tag.Int(3))
+        patch.insert(String("minecraft:enchantments"),Tag.Compound(enchantments))
+    }
+    if shape==3{patch.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    if shape==7{patch.insert(String("!minecraft:glider"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    m.insert(String("components"),Tag.Compound(patch))
+    return Tag.Compound(m)
+}
+// Native network glider_slots, narrowed to the already-owned stock chest.
+fn can(items:ItemCodecs,s:Tag,ground:bool)->bool{
+    if ground or items.component(s.copy(),String("minecraft:glider"))==none{return false}
+    let Tag.Compound(eq)=items.component(s.copy(),String("minecraft:equippable")) ?? Tag.End else return false
+    if not eq.contains("slot") or eq["slot"]!=Tag.Str(String("chest")){return false}
+    if items.component(s.copy(),String("minecraft:unbreakable"))!=none{return true}
+    let max=items.component(s.copy(),String("minecraft:max_damage"))
+    let damage=items.component(s.copy(),String("minecraft:damage"))
+    if let m=max{if let d=damage{let top=m.number_int() ?? 0; if (d.number_int() ?? 0).max(0).min(top)>=top-1{return false}}}
+    return true
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()))
+    for shape in 0..8{
+        var w=Writer.new()
+        for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+            var s=made(shape)
+            var player=LegacyRandom.new(seed)
+            var level=LegacyRandom.new(seed+300)
+            var gliding=can(items,s.copy(),false)
+            var ticks=0
+            var fall=3.25
+            for tick in 1..61{
+                let ground=shape==6 and tick>=13 and tick<=17
+                if shape==6 and tick==18{gliding=can(items,s.copy(),ground)}
+                var posted=false
+                if gliding{
+                    if fall>1.0{fall=1.0}
+                    if not can(items,s.copy(),ground){gliding=false}
+                    else{
+                        let next=ticks+1
+                        if next%10==0{
+                            if (next/10)%2==0{
+                                assert(player.next_int_below(1)==0)
+                                let change=durability_change(s.copy(),1,items,shape==4,mut level)
+                                if change!=0{
+                                    let dam=items.component(s.copy(),String("minecraft:damage"))!.number_int()!
+                                    s=with_damage(s,dam+change,items)
+                                }
+                            }
+                            posted=true
+                        }
+                    }
+                }
+                ticks=if gliding{ticks+1}else{0}
+                w.i32(if gliding{1}else{0})
+                w.i32(items.component(s.copy(),String("minecraft:damage"))!.number_int()!)
+                w.i32(if posted{1}else{0})
+                w.f64(fall)
+            }
+            w.i32(player.next_int());w.i32(level.next_int())
+        }
+        let bytes=w.into_bytes()
+        println("{shape}\t480\t{bytes.len()}\t{hex(sha256(bytes))}")
+    }
+    var carried=Carried{}
+    carried.selector.add(Vibration{event:String("minecraft:elytra_glide"),distance:5.0f32,
+        x:5.5,y:80.5,z:5.5,source:some((63i64,889i64))},0)
+    var bytes=List<u8>();carried.to_tag().write_any(mut bytes)!
+    println("listener\t{hex(bytes)}")
+}

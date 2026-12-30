@@ -3,7 +3,6 @@ package calcite.runtime;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.BlockPos;
 import calcite.game.PlayMotionBinding;
-import calcite.game.PlayerInventory.Equipment;
 import calcite.game.Vec3;
 import calcite.wire.MinecraftProtocol;
 import calcite.wire.PacketReader;
@@ -11,7 +10,6 @@ import calcite.wire.PacketRegistry;
 import calcite.wire.PlayEntityPackets;
 import calcite.wire.PlayItemUsePackets;
 import calcite.wire.PackedVelocity;
-import calcite.wire.ScalarItemStacks;
 import calcite.world.StockItemData;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
@@ -22,11 +20,18 @@ final class LiveGliding {
     static final int COMMAND=PacketRegistry.id(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.SERVERBOUND,"player_command");
     @FunctionalInterface interface Items { LiveItemEntities get()throws IOException; }
     @FunctionalInterface interface Wake { void run()throws IOException; }
+    @FunctionalInterface interface GlidePost { void post(Vec3 at)throws IOException; }
     private final StockPlayInventoryOwner inventory;
     private final StockPlayVitals vitals;
     private final Items items;
     private final int entity;
     private Wake wake=()->{};
+    private java.util.function.Supplier<java.util.random.RandomGenerator> playerRandom=java.util.concurrent.ThreadLocalRandom::current;
+    private GlidePost glidePost=ignored->{};
+    private int fallFlyTicks;
+    LiveGliding withNativeCadence(java.util.function.Supplier<java.util.random.RandomGenerator> random,GlidePost post){
+        playerRandom=java.util.Objects.requireNonNull(random);glidePost=java.util.Objects.requireNonNull(post);return this;
+    }
     LiveGliding withWake(Wake wake){this.wake=java.util.Objects.requireNonNull(wake);return this;}
     LiveGliding(StockPlayInventoryOwner inventory,StockPlayVitals vitals,Items items,int entity){
         this.inventory=inventory;this.vitals=vitals;this.items=items;this.entity=entity;
@@ -41,13 +46,7 @@ final class LiveGliding {
     private boolean canGlide(AuthoritativeMovement.Snapshot p,TicketedStockLevel level){
         var b=p.profile().body();
         if(!b.alive()||p.physics().onGround()||p.profile().posture().riding()||b.levitation()||p.profile().abilities().flying())return false;
-        var chest=inventory.equipment().get(Equipment.CHEST);
-        if(chest==null||!StockItemData.name(chest.item()).equals("minecraft:elytra"))return false;
-        var stacks=ScalarItemStacks.builtin();
-        if(stacks.effective(chest,ScalarItemStacks.Component.UNBREAKABLE)==null
-                &&stacks.effective(chest,ScalarItemStacks.Component.MAX_DAMAGE) instanceof ScalarItemStacks.NumberValue max
-                &&stacks.effective(chest,ScalarItemStacks.Component.DAMAGE) instanceof ScalarItemStacks.NumberValue damage
-                &&damage.value()>=max.value()-1)return false;
+        if(inventory.stockGlider()==null)return false;
         var box=p.box().deflate(1e-5);var registry=VanillaWorldRegistries.v26_4_1();
         for(int y=(int)Math.floor(box.minY());y<Math.ceil(box.maxY());y++)
             for(int z=(int)Math.floor(box.minZ());z<Math.ceil(box.maxZ());z++)
@@ -76,8 +75,20 @@ final class LiveGliding {
     void tick(PlayMotionBinding motion,TicketedStockLevel level,Consumer<byte[]> out)throws IOException {
         var p=motion.snapshot();var world=items.get();
         if(world!=null)world.followFireworks(entity,p);
-        if(!p.profile().body().gliding())return;
-        if(!canGlide(p,level)){set(motion,false,out);return;}
+        if(!p.profile().body().gliding()){fallFlyTicks=0;return;}
+        vitals.clampGlidingFall(p.physics().velocity().y());
+        if(!canGlide(p,level)){set(motion,false,out);fallFlyTicks=0;return;}
+        int next=++fallFlyTicks;
+        if(next%10==0){
+            if((next/10)%2==0){
+                var chest=inventory.stockGlider();
+                if(chest==null)return;
+                // Native Util.getRandom consumes the singleton choice draw.
+                playerRandom.get().nextInt(1);
+                if(inventory.wearStockGlider(chest))inventory.broadcastCommandInventory(out);
+            }
+            glidePost.post(p.position());
+        }
         if(world==null||world.attachedFireworks(entity)==0)return;
         double yaw=Math.toRadians(p.facing().yaw()),pitch=Math.toRadians(p.facing().pitch());
         double lx=-Math.sin(yaw)*Math.cos(pitch),ly=-Math.sin(pitch),lz=Math.cos(yaw)*Math.cos(pitch);

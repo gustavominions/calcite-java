@@ -249,6 +249,22 @@ public final class AnvilRegionFile implements AutoCloseable {
         return Optional.of(record.array());
     }
 
+    /** Detached first-level read scope only. Reuse the parsed allocation
+     * while the same physical file is held, but never follow a stale selected
+     * slot header when an outside writer has preserved size/mtime. */
+    synchronized boolean currentReadSlot(ChunkPos pos)throws IOException {
+        ensureOpen();
+        if(writable)throw new IOException("read-slot witness requires a read-only region");
+        int slot=checkedSlot(pos);
+        if(file.size()==0)return locations[slot]==0&&timestamps[slot]==0;
+        var word=ByteBuffer.allocate(4);
+        readFully(file,word,slot*4L);
+        if(word.getInt(0)!=locations[slot])return false;
+        word.clear();
+        readFully(file,word,(SLOTS+slot)*4L);
+        return word.getInt(0)==timestamps[slot];
+    }
+
     synchronized boolean isExternal(ChunkPos pos)throws IOException {
         ensureOpen();
         int location=locations[checkedSlot(pos)];

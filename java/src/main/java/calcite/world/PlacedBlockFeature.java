@@ -557,15 +557,17 @@ final class PlacedBlockFeature {
 
     private boolean freezeTop(FeatureRegion w,Pos origin) {
         int ice=SurfaceAssets.state("minecraft:ice"),snow=SurfaceAssets.state("minecraft:snow");
+        var temperature=w.temperatureColumn();
         for(int dx=0;dx<16;dx++) for(int dz=0;dz<16;dz++) {
             int x=origin.x()+dx,z=origin.z()+dz,y=w.height(WorldChunk.Heightmap.MOTION_BLOCKING,x,z);
             var top=new Pos(x,y,z); var below=top.move(0,-1,0);
             String biome=w.biome(top);
-            if(w.cold(biome,below)&&!w.outside(below.y())) {
+            temperature.reset(x,z);
+            if(temperature.cold(biome,below.y(),w.seaLevel())&&!w.outside(below.y())) {
                 int surface=w.state(below);
                 if(FeatureFacts.block(surface).equals("minecraft:water")&&facts.fluidSource(surface)) w.set(below,ice,2);
             }
-            if(facts.precipitates(biome)&&w.cold(biome,top)&&!w.outside(y)) {
+            if(facts.precipitates(biome)&&temperature.cold(biome,y,w.seaLevel())&&!w.outside(y)) {
                 int occupied=w.state(top);
                 if((PROPERTIES.air(occupied)||FeatureFacts.block(occupied).equals("minecraft:snow"))&&predicates.survives(w,top,snow)) {
                     w.set(top,snow,2);

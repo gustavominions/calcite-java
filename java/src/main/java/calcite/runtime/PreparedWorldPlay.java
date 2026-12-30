@@ -1039,7 +1039,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     });
                     session.withItemUse(itemUseWorld);
                     session.withGliding(new LiveGliding(stockInventory,vitals,()->ticketWorld.liveItems(
-                            currentDimension(joined.dimension())).orElse(null),joined.entityId()).withWake(this::wakeFromSleep));
+                            currentDimension(joined.dimension())).orElse(null),joined.entityId()).withWake(this::wakeFromSleep)
+                            .withNativeCadence(this::gameplayRandom,at->ticketWorld.liveHooks(currentDimension(joined.dimension()))
+                                    .ifPresent(hooks->hooks.postStockElytraGlide(peerId(),at))));
                     var blocks=blockInput(joined.dimension());
                     if(blocks!=null)session.withTicketedBlocks(blocks,digInput(joined.dimension(),blocks));
                 }

@@ -83,11 +83,15 @@ final class StockPoiUpdates {
 
     record StartupPoi(CompoundTag raw,CompoundTag root,PoiChunkData.Loaded decoded){}
     static StartupSidecarRead<StartupPoi> captureStartup(Path directory,ChunkPos pos,int minSection,int count,long remaining)throws IOException{
+        return captureStartup(directory,pos,minSection,count,remaining,null);
+    }
+    static StartupSidecarRead<StartupPoi> captureStartup(Path directory,ChunkPos pos,int minSection,int count,long remaining,
+            StartupRegionReads scope)throws IOException{
         return StartupSidecarRead.capture(directory,pos,remaining,bytes->{
             var raw=ChunkSidecarNbt.read(bytes);
             if(PoiChunkData.storedVersion(raw)!=calcite.wire.MinecraftProtocol.DATA_VERSION)return null;
             return new StartupPoi(raw,raw,PoiChunkData.loadCurrent(minSection,count,raw));
-        });
+        },scope);
     }
     /** Read the sidecar with its own version and check unverified sections against disk terrain. */
     static Optional<Plan> load(Path directory,ChunkPos pos,int minSection,int sectionCount,

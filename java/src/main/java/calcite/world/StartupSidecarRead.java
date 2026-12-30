@@ -31,9 +31,13 @@ final class StartupSidecarRead<T> {
     }
     int size(){return source.raw.length;}
     static <T> StartupSidecarRead<T> capture(Path folder,ChunkPos pos,long remaining,Decode<T> decoder)throws IOException{
+        return capture(folder,pos,remaining,decoder,null);
+    }
+    static <T> StartupSidecarRead<T> capture(Path folder,ChunkPos pos,long remaining,Decode<T> decoder,
+            StartupRegionReads scope)throws IOException{
         if(remaining<=0)return null;
         var path=folder.toAbsolutePath().normalize();
-        var source=physical(path,pos);
+        var source=physical(path,pos,scope);
         if(source==null||source.raw==null||source.raw.length>remaining)return null;
         T decoded=decoder.decode(source.raw);
         return decoded==null?null:new StartupSidecarRead<>(path,pos,source,decoded);
@@ -52,13 +56,18 @@ final class StartupSidecarRead<T> {
         return new Identity(a.fileKey(),a.size(),a.lastModifiedTime());
     }
     private static Physical physical(Path folder,ChunkPos at)throws IOException{
+        return physical(folder,at,null);
+    }
+    private static Physical physical(Path folder,ChunkPos at,StartupRegionReads scope)throws IOException{
         Path file=folder.resolve(at.regionFilename()),external=folder.resolve(at.externalFilename());
         Identity before;
         try{before=identity(file);}catch(NoSuchFileException missing){
             if(Files.notExists(file,LinkOption.NOFOLLOW_LINKS))return null;throw missing;
         }
         byte[] raw;
-        try(var region=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){
+        var captured=scope==null?null:scope.inline(folder,at);
+        if(captured!=null)raw=captured.raw();
+        else try(var region=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){
             if(!region.diagnostics().isEmpty()||region.isExternal(at)||!Files.notExists(external,LinkOption.NOFOLLOW_LINKS))return null;
             raw=region.read(at).orElse(null);
         }

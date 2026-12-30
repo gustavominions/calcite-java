@@ -72,7 +72,10 @@ public final class ItemEntityAnvil {
     private Map<ChunkPos,StartupSidecarRead<Snapshot>> startupReads;
     private StartupSidecarRead.Stats startupStats;
     static StartupSidecarRead<Snapshot> captureStartup(Path directory,ChunkPos pos,long remaining)throws IOException{
-        return StartupSidecarRead.capture(directory,pos,remaining,b->decode(pos,b));
+        return captureStartup(directory,pos,remaining,null);
+    }
+    static StartupSidecarRead<Snapshot> captureStartup(Path directory,ChunkPos pos,long remaining,StartupRegionReads scope)throws IOException{
+        return StartupSidecarRead.capture(directory,pos,remaining,b->decode(pos,b),scope);
     }
     synchronized void bindStartupReads(Map<ChunkPos,StartupSidecarRead<Snapshot>> reads,StartupSidecarRead.Stats stats){
         if(writeStarted||startupStats!=null)throw new IllegalStateException("startup entity reads already bound");

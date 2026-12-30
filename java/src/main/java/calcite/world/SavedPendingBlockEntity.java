@@ -79,8 +79,16 @@ public final class SavedPendingBlockEntity {
             "minecraft:chests/spawn_bonus_chest","minecraft:chests/stronghold_corridor","minecraft:chests/stronghold_crossing",
             "minecraft:chests/stronghold_library","minecraft:chests/abandoned_mineshaft","minecraft:chests/end_city_treasure");
 
+    // Typed canonical decorative/display rows already supported by the
+    // existing FULL pending codec. Do not add DUMMY constructors, active
+    // cooking/transfer, sensor, spawner, custom or ticking cursor owners.
+    private static final Set<String> RETAINED_DISPLAY_ROWS=Set.of(
+            "minecraft:sign","minecraft:hanging_sign","minecraft:banner","minecraft:comparator",
+            "minecraft:daylight_detector","minecraft:decorated_pot","minecraft:lectern",
+            "minecraft:chiseled_bookshelf","minecraft:shelf");
+
     /** The positive old terminal source may retain an all-or-none bounded
-     * list of already packed ordinary stock container rows. Validate the
+     * list of already packed ordinary stock container/display rows. Validate the
      * existing loaded field codec against the actual saved block palette.
      * There is no materialization, pending activation, or new live type. */
     static Optional<ListTag> retainedPackedRows(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean decorated){
@@ -90,10 +98,25 @@ public final class SavedPendingBlockEntity {
         var byPlace=new HashMap<FeatureRegion.Pos,CompoundTag>();
         var pending=new GeneratedBlockEntityOrder.PendingPositions();
         var palettes=new HashMap<Integer,RuntimePalette>();
+        ChunkNbtDocument fullCodecView=null;
         try{
             for(var candidate:list.elements()){
                 var tag=row(doc,candidate,true);
-                if(tag==null)return Optional.empty();
+                boolean display=tag==null;
+                if(display){
+                    if(!(candidate instanceof CompoundTag c)||!(c.children().get("id") instanceof StringTag id)
+                            ||!RETAINED_DISPLAY_ROWS.contains(id.value()))return Optional.empty();
+                    // Typed codecs already require current FULL. This local
+                    // metadata view only checks the existing value decoder;
+                    // it is never handed to the live owner or saved.
+                    if(fullCodecView==null){
+                        var fields=new LinkedHashMap<>(doc.tag().children());
+                        fields.put("status",new StringTag("minecraft:full"));
+                        fullCodecView=doc.withTag(new CompoundTag(fields));
+                    }
+                    tag=typedPackedRow(fullCodecView,candidate);
+                    if(tag==null)return Optional.empty();
+                }
                 var f=tag.children();var pos=position(tag);
                 if(pos==null||pos.y()<dim.minY()||pos.y()>=dim.maxY()
                         ||!new ByteTag((byte)1).equals(f.get("keepPacked")))return Optional.empty();
@@ -101,17 +124,21 @@ public final class SavedPendingBlockEntity {
                 if(byPlace.putIfAbsent(at,tag)!=null)return Optional.empty();
                 var palette=palettes.computeIfAbsent(pos.y()>>4,
                         y->doc.section(y).flatMap(sec->sec.palette(RuntimePalette.Kind.BLOCK_STATES,registry)).orElseThrow());
-                String type=type(palette.get(pos.x()&15,pos.y()&15,pos.z()&15));
-                if(type==null||!CONTAINERS.contains(type))return Optional.empty();
-                var saved=ownFields(type,tag);
-                if(saved==null)return Optional.empty();
-                if(!new StringTag("DUMMY").equals(f.get("id"))){
-                    // Ordinary persisted typed rows are canonical already;
-                    // do not silently normalize items, names or loot fields.
-                    var own=new HashMap<>(f);
-                    for(String field:List.of("id","x","y","z","keepPacked","components"))own.remove(field);
-                    if(!own.equals(saved)||own.get("LootTable") instanceof StringTag table
-                            &&!RETAINED_STRUCTURE_LOOT.contains(table.value()))return Optional.empty();
+                int state=palette.get(pos.x()&15,pos.y()&15,pos.z()&15);
+                if(display){
+                    if(!retainedDisplayFields(fullCodecView,tag,state))return Optional.empty();
+                }else{
+                    String type=type(state);
+                    if(type==null||!CONTAINERS.contains(type))return Optional.empty();
+                    var saved=ownFields(type,tag);
+                    if(saved==null)return Optional.empty();
+                    if(!new StringTag("DUMMY").equals(f.get("id"))){
+                        // Ordinary persisted typed rows are canonical already;
+                        // do not silently normalize items, names or loot fields.
+                        var own=retainedOwnFields(f);
+                        if(!own.equals(saved)||own.get("LootTable") instanceof StringTag table
+                                &&!RETAINED_STRUCTURE_LOOT.contains(table.value()))return Optional.empty();
+                    }
                 }
                 pending.put(at);
             }
@@ -123,6 +150,38 @@ public final class SavedPendingBlockEntity {
             for(var at:GeneratedBlockEntityOrder.save(null,pending,Set.of()))ordered.add(byPlace.get(at));
             return Optional.of(new ListTag(10,ordered));
         }catch(IllegalArgumentException|NoSuchElementException invalid){return Optional.empty();}
+    }
+
+    private static Map<String,Tag> retainedOwnFields(Map<String,Tag> row){
+        var own=new HashMap<>(row);
+        for(String field:List.of("id","x","y","z","keepPacked","components"))own.remove(field);
+        return own;
+    }
+
+    /** The real saved block must own the exact existing typed codec. Keep
+     * only canonical values and coherent ordinary analog/display state;
+     * decoded metadata is temporary and the packed source stays untouched. */
+    private static boolean retainedDisplayFields(ChunkNbtDocument full,CompoundTag row,int state){
+        var fields=row.children();
+        String id=((StringTag)fields.get("id")).value();
+        if(!id.equals(loadedPendingType(state)))return false;
+        var loaded=resolveAtState(full,row,state);
+        if(loaded.isEmpty()||!retainedOwnFields(fields).equals(retainedOwnFields(loaded.orElseThrow().children())))return false;
+        if(id.equals("minecraft:comparator")){
+            if(!(fields.get("OutputSignal") instanceof IntTag n)||n.value()<0||n.value()>15)return false;
+        }else if(id.equals("minecraft:chiseled_bookshelf")){
+            if(!(fields.get("last_interacted_slot") instanceof IntTag last)||last.value()<-1||last.value()>5
+                    ||!(fields.get("Items") instanceof ListTag list))return false;
+            var held=new boolean[6];
+            for(var raw:list.elements()){
+                if(!(raw instanceof CompoundTag stack)||!(stack.children().get("Slot") instanceof ByteTag slot)
+                        ||slot.value()<0||slot.value()>=held.length)return false;
+                held[slot.value()]=true;
+            }
+            String text=VanillaWorldRegistries.v26_4_1().commandText(state);
+            for(int i=0;i<held.length;i++)if(!text.contains("slot_"+i+"_occupied="+held[i]))return false;
+        }
+        return true;
     }
 
     static void writePacked(Map<String,Tag> fields,ChunkNbtDocument source){
@@ -355,7 +414,11 @@ public final class SavedPendingBlockEntity {
     private static Optional<CompoundTag> resolve(ChunkNbtDocument doc,WorldChunk body,CompoundTag row){
         var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
-        int state=body.block(x&15,y,z&15);
+        return resolveAtState(doc,row,body.block(x&15,y,z&15));
+    }
+
+    private static Optional<CompoundTag> resolveAtState(ChunkNbtDocument doc,CompoundTag row,int state){
+        var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         String id=((StringTag)f.get("id")).value();
         boolean namedContainer=namedStockContainer(id,f);
         boolean loaded=FULL_LOADED_PACKED.contains(id)||namedContainer;

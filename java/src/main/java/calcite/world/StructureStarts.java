@@ -558,7 +558,7 @@ final class StructureStarts {
         }
         if(!valid(x,y,z,allowed)) return List.of();
         boolean cold=SurfaceAssets.bool(setup.get("can_be_cold"))
-                &&SurfaceTemperatures.at(surfaces,biomes.biomeAtQuart(x>>2,y>>2,z>>2),x,y,z,sea)<.15f;
+                &&SurfaceTemperatures.cold(surfaces,biomes.biomeAtQuart(x>>2,y>>2,z>>2),x,y,z,sea);
         var props=new HashMap<String,Tag>();
         props.put("cold",flag(cold)); props.put("mossiness",new FloatTag(scalar(setup,"mossiness")));
         props.put("air_pocket",flag(pocket)); props.put("overgrown",flag(SurfaceAssets.bool(setup.get("overgrown"))));

@@ -1,0 +1,136 @@
+/// Stock canonical typed display rows through the actual saved LIGHT and unlit RegionChunk owners.
+module native_retained_display_rows
+
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import registry.components.{ItemCodecs}
+import std.fs.{read_text}
+import worldgen.block_entities.{loaded_reporting}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import storage.chunk.{ChunkData,ChunkRest,ChunkFormat}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import server.chunk_jobs.{ChunkContext,Loaded,prepare,pending_read,lit_as_saved}
+import world.chunk.{Chunk,BlockStates}
+import world.pos.{ChunkPos}
+import world.light.{LightStates}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn emit(out: mut List<u8>,rows: List<Tag>) {
+    var bytes=List<u8>()
+    Tag.List(rows.copy()).write_any(mut bytes)!
+    word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+}
+struct Row { id: String,block: String,fields: JavaHashMap<String,Tag> }
+fn display_rows(group: i32) -> List<Row> {
+    var rows=List<Row>()
+    var names=List<String>()
+    if group==0 {names.push(String("stock-waxed-sign-pending-26.4.1.tsv"));names.push(String("stock-typed-banner-26.4.1.tsv"))}
+    else {names.push(String("stock-typed-pending-26.4.1.tsv"))}
+    for name in names {
+        let raw=read_text("java/src/test/resources/calcite/runtime/{name}")!!
+        for line in raw.split("\n") {
+            if line=="" or line.starts_with("#") {continue}
+            let cols=line.split("|")
+            let id=cols[0].copy();let block=cols[1].copy()
+            if group==1 and id!="minecraft:comparator" and id!="minecraft:decorated_pot" and id!="minecraft:lectern" and id!="minecraft:chiseled_bookshelf" and id!="minecraft:shelf" {continue}
+            let Tag.Compound(fields)=parse(cols[3].copy())! else panic("bad native loaded fixture")
+            if id=="minecraft:comparator" and (fields["OutputSignal"].int_value() ?? -1)<0 {continue}
+            rows.push(Row {id:id,block:block,fields:fields})
+        }
+    }
+    if group==1 {rows.push(Row {id:String("minecraft:daylight_detector"),block:String("minecraft:daylight_detector"),fields:JavaHashMap<String,Tag>()})}
+    rows.push(Row {id:String("DUMMY"),block:String("minecraft:chest"),fields:JavaHashMap<String,Tag>()})
+    return rows
+}
+fn make_row(cx: i32,cz: i32,i: i32,row: Row) -> Tag {
+    var m=row.fields.copy()
+    let x=(cx<<4)+((i*11+3)&15)
+    let z=(cz<<4)+((i*7+5)&15)
+    let y=48+(i/16)*16
+    m.insert("x",Tag.Int(x));m.insert("y",Tag.Int(y));m.insert("z",Tag.Int(z))
+    m.insert("keepPacked",Tag.Byte(1));m.insert("id",Tag.Str(row.id.copy()))
+    if row.id!="DUMMY" {m.insert("components",Tag.Compound(JavaHashMap<String,Tag>()))}
+    return Tag.Compound(m)
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let format=ChunkFormat.new(reg)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let ctx=ChunkContext {format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    let light=LightStates.new()
+    var out=List<u8>()
+    for (cx,cz,group) in [(-19,-11,0),(15,8,1)] {
+        let pos=ChunkPos {x:cx,z:cz}
+        var chunk=Chunk.new(table,-64,24,format.plains)
+        var rest=ChunkRest.empty(24)
+        let rows=display_rows(group)
+        let n=i32.wrap(rows.len())
+        word(mut out,u32.wrap(n))
+        var states=List<u32>()
+        for j in 0..n {
+            let i=n-1-j
+            let row=rows[usize.wrap(i)].copy()
+            var state=f.default_state(f.named_block(row.block[10..])!)
+            if row.id!="DUMMY" {
+                var problems=List<String>()
+                let loaded=loaded_reporting(row.id.copy(),row.fields.copy(),some(items.copy()),none,mut problems)!
+                if not problems.is_empty() or Tag.Compound(loaded)!=Tag.Compound(row.fields.copy()) {panic("noncanonical stock {row.id}")}
+            }
+            if row.id=="minecraft:lectern" {
+                state=f.with_name(state,String("has_book"),String(if row.fields.contains("Book") {"true"}else{"false"}))!
+            }else if row.id=="minecraft:chiseled_bookshelf" {
+                let Tag.List(slot_rows)=row.fields["Items"] else panic("bookshelf items")
+                for t in slot_rows {
+                    let Tag.Compound(stack)=t else panic("stock bookshelf stack")
+                    let slot=stack["Slot"].byte_value()!
+                    state=f.with_name(state,"slot_{slot}_occupied",String("true"))!
+                }
+            }
+            word(mut out,state);states.push(state)
+            _=chunk.set_block(table,((i*11+3)&15),48+(i/16)*16,((i*7+5)&15),state)
+            rest.block_entities.push(make_row(cx,cz,i,row))
+        }
+        emit(mut out,rest.block_entities)
+        var lit=ChunkData.generated(format,pos,chunk,rest.copy())
+        lit.status=format.unspawned_status()
+        lit.light_correct=true
+        var bytes=List<u8>()
+        lit.write_bytes(format,mut bytes)!
+        let stored=pending_read(encode(bytes,Compression.Stored))
+        let prepared=prepare(pos,ChunkRead.Stored(stored),ctx,light,mut logs)
+        let Loaded.Saved(saved)=lit_as_saved(prepared,false,false) else panic("saved light not promoted")
+        for j in 0..n {
+            let i=n-1-j
+            if saved.chunk.value.block((i*11+3)&15,48+(i/16)*16,(i*7+5)&15)!=states[usize.wrap(j)] {panic("saved LIGHT changed the stock block")}
+        }
+        emit(mut out,saved.rest!.block_entities())
+        var data=ChunkData.generated(format,pos,chunk,rest)
+        data.status=format.init_light_status()
+        let region=RegionChunk.saved(f,data,-64,384)
+        for j in 0..n {
+            let i=n-1-j
+            let idx=usize.wrap(((48+(i/16)*16+64)<<8)|(((i*7+5)&15)<<4)|((i*11+3)&15))
+            if region.filled.state_at(idx)!=states[usize.wrap(j)] {panic("saved INIT changed the stock block")}
+        }
+        emit(mut out,region.saved_block_entities(f,mut logs))
+    }
+    write(out);flush()
+}

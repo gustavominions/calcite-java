@@ -203,7 +203,7 @@ public final class StockSpawnSettings {
     boolean rains(String biome,int x,int y,int z,int seaLevel){
         var climate=climates.get(biome);
         if(climate==null||!climate.precipitation())return false;
-        return StockClimateNoise.temperatureAt(climate.temperature(),climate.frozen(),x,y,z,seaLevel)>=.15f;
+        return StockClimateNoise.warmEnoughToRain(climate.temperature(),climate.frozen(),x,y,z,seaLevel);
     }
     static Entry spawner(String type,Map<?,?> fields)throws IOException{
         int weight=number(fields.get("weight")),min,max;boolean uniform=false;

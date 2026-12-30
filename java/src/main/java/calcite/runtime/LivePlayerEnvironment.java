@@ -160,6 +160,7 @@ final class LivePlayerEnvironment {
     void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
+    void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
     void forgetMovement(){resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){

@@ -2200,51 +2200,61 @@ public final class SavedWorldStart implements AutoCloseable {
             var poiFolder=directory(dimensionPath(dimension)+"/poi",false);
             var entitySlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<ItemEntityAnvil.Snapshot>>();
             var poiSlots=new LinkedHashMap<ChunkPos,StartupSidecarRead<StockPoiUpdates.StartupPoi>>();
-            for(var at:demand.reads()){
-                if(count+protoCount+outerFullCount>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
-                probes++;
-                // Capture only physical current NBT. Proto classification,
-                // promotion and all canonicalization remain in the actual owner.
-                try{
-                    var raw=VoidChunkFrontier.read(folder,at).orElse(null);
-                    if(raw==null||raw.length>limit-total)continue;
-                    var doc=ChunkNbtDocument.read(raw);var tags=doc.tag().children();
-                    if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))||tags.containsKey("retrogen"))continue;
-                    boolean full=doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent();
-                    if(demand.full().contains(at)&&full){
-                        // Decode the actual stock column privately while the
-                        // first saver is still outstanding. No packet, owner,
-                        // POI repair or write capability accompanies this body.
-                        SavedChunkFeed.LoadedChunk body=null;
-                        long charge=startupBodyCharge(realm.bounds());
-                        if(starts&&bodyCount<STARTUP_BODY_COUNT&&charge<=STARTUP_BODY_BUDGET-bodyCharge&&canDecodeStartupBody(doc,realm)){
-                            try{body=SavedChunkFeed.decodeStock(doc,realm.bounds());}
-                            catch(IOException|IllegalArgumentException unsuitable){/* ordinary strict/recovery reader owns errors */}
-                            if(body!=null&&firstLevel.ready)body=null;
-                            if(body!=null){bodyCount++;bodyCharge+=charge;}
+            // Only the real exclusive ordinary no-rescue startup cut: the
+            // pending first-level writer cannot touch these physical folders,
+            // and no active storage or player owner has been installed.
+            final boolean retainReads;
+            synchronized(playerSessions){
+                retainReads=firstLevel.task!=null&&firstLevel.recovered==null&&rescue==null&&managedProviderQueue==null
+                        &&managedPlayerSource==null&&playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty();
+            }
+            try(var scope=new StartupRegionReads(retainReads)){
+                for(var at:demand.reads()){
+                    if(count+protoCount+outerFullCount>=maxReceipts||probes>=maxProbes||total>=limit||firstLevel.ready)break;
+                    probes++;
+                    // Capture only physical current NBT. Proto classification,
+                    // promotion and all canonicalization remain in the actual owner.
+                    try{
+                        var raw=scope.terrain(folder,at).orElse(null);
+                        if(raw==null||raw.length>limit-total)continue;
+                        var doc=ChunkNbtDocument.read(raw);var tags=doc.tag().children();
+                        if(!doc.position().equals(at)||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))||tags.containsKey("retrogen"))continue;
+                        boolean full=doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent();
+                        if(demand.full().contains(at)&&full){
+                            // Decode the actual stock column privately while the
+                            // first saver is still outstanding. No packet, owner,
+                            // POI repair or write capability accompanies this body.
+                            SavedChunkFeed.LoadedChunk body=null;
+                            long charge=startupBodyCharge(realm.bounds());
+                            if(starts&&bodyCount<STARTUP_BODY_COUNT&&charge<=STARTUP_BODY_BUDGET-bodyCharge&&canDecodeStartupBody(doc,realm)){
+                                try{body=SavedChunkFeed.decodeStock(doc,realm.bounds());}
+                                catch(IOException|IllegalArgumentException unsuitable){/* ordinary strict/recovery reader owns errors */}
+                                if(body!=null&&firstLevel.ready)body=null;
+                                if(body!=null){bodyCount++;bodyCharge+=charge;}
+                            }
+                            slots.put(at,new StartupChunkRead(raw,doc,body,body==null?0:charge));count++;total+=raw.length;terrainBytes+=raw.length;
+                        }else if(starts&&full&&outerFullCount<maxOuterFulls&&!tags.containsKey("below_zero_retrogen")&&tags.get("structures") instanceof CompoundTag){
+                            // An outer border/start query may still find a FULL
+                            // record. Only its immutable physical read is overlapped;
+                            // no entity/POI or FULL-admission receipt is issued.
+                            outerFulls.put(at,new StartupChunkRead(raw,doc));outerFullCount++;total+=raw.length;outerFullBytes+=raw.length;
+                        }else if(ordinaryStartupProto(doc)){
+                            protos.put(at,new StartupChunkRead(raw,doc));protoCount++;total+=raw.length;protoBytes+=raw.length;
                         }
-                        slots.put(at,new StartupChunkRead(raw,doc,body,body==null?0:charge));count++;total+=raw.length;terrainBytes+=raw.length;
-                    }else if(starts&&full&&outerFullCount<maxOuterFulls&&!tags.containsKey("below_zero_retrogen")&&tags.get("structures") instanceof CompoundTag){
-                        // An outer border/start query may still find a FULL
-                        // record. Only its immutable physical read is overlapped;
-                        // no entity/POI or FULL-admission receipt is issued.
-                        outerFulls.put(at,new StartupChunkRead(raw,doc));outerFullCount++;total+=raw.length;outerFullBytes+=raw.length;
-                    }else if(ordinaryStartupProto(doc)){
-                        protos.put(at,new StartupChunkRead(raw,doc));protoCount++;total+=raw.length;protoBytes+=raw.length;
-                    }
-                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary reader will judge the physical slot */}
-                if(!slots.containsKey(at)||firstLevel.ready)continue;
-                // Independent current physical sidecars of this very same held FULL demand.
-                // Invalid/absent/historical/external input is judged only by its ordinary owner.
-                try{
-                    var read=ItemEntityAnvil.captureStartup(entityFolder,at,limit-total);
-                    if(read!=null){entitySlots.put(at,read);total+=read.size();}
-                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary entity read */}
-                if(firstLevel.ready)continue;
-                try{
-                    var read=StockPoiUpdates.captureStartup(poiFolder,at,realm.bounds().minY()>>4,realm.bounds().sections(),limit-total);
-                    if(read!=null){poiSlots.put(at,read);total+=read.size();}
-                }catch(IOException|IllegalArgumentException unsuitable){/* ordinary POI read */}
+                    }catch(IOException|IllegalArgumentException unsuitable){/* ordinary reader will judge the physical slot */}
+                    if(!slots.containsKey(at)||firstLevel.ready)continue;
+                    // Independent current physical sidecars of this very same held FULL demand.
+                    // Invalid/absent/historical/external input is judged only by its ordinary owner.
+                    try{
+                        var read=ItemEntityAnvil.captureStartup(entityFolder,at,limit-total,scope);
+                        if(read!=null){entitySlots.put(at,read);total+=read.size();}
+                    }catch(IOException|IllegalArgumentException unsuitable){/* ordinary entity read */}
+                    if(firstLevel.ready)continue;
+                    try{
+                        var read=StockPoiUpdates.captureStartup(poiFolder,at,realm.bounds().minY()>>4,realm.bounds().sections(),limit-total,scope);
+                        if(read!=null){poiSlots.put(at,read);total+=read.size();}
+                    }catch(IOException|IllegalArgumentException unsuitable){/* ordinary POI read */}
+                }
             }
             if(!slots.isEmpty()||!protos.isEmpty()||!outerFulls.isEmpty())
                 reads.put(dimension,new StartupRealmRead(settings,Map.copyOf(slots),Map.copyOf(protos),Map.copyOf(outerFulls)));

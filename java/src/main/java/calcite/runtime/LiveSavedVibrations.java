@@ -193,6 +193,17 @@ final class LiveSavedVibrations {
         // Stock ordinary ice is not in the pinned dampens/occludes tags.
         return prepareSourceLess(from,"minecraft:block_destroy");
     }
+    /** A verified ordinary player cadence, with only the existing checked
+     * isolated sensor receiver. No new listener or actor admission. */
+    void postStockElytraGlide(UUID source,Vec3 origin){
+        if(particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source))return;
+        var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:elytra_glide",source,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock elytra glide lost its checked receiver");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

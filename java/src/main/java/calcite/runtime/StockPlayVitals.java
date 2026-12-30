@@ -208,6 +208,7 @@ public final class StockPlayVitals {
     void restoreFire(int previous){check();environment.restoreFire(previous);}
     double fallDistance(){check();return environment.fallDistance();}
     void resetFall(){check();environment.resetFall();}
+    void clampGlidingFall(double vy){check();environment.clampGlidingFall(vy);}
     boolean inWater(){check();return environment.inWater();}
     boolean climbing(){check();return environment.climbing();}
     /** Poison is magical damage, ignores armor and cannot lower health below one. */

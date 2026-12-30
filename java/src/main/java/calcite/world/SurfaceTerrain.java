@@ -404,6 +404,7 @@ public final class SurfaceTerrain {
         final int oreBottom,oreTop;
         final String[] blockBiomes;
         final int[] biomeEpoch;
+        final SurfaceTemperatures.Column temperatures=new SurfaceTemperatures.Column(assets);
         private java.util.IdentityHashMap<Object,OreFields> preparedOres;
         final double[] noise2=new double[columnNoiseSlots.size()];
         final int[] noiseEpoch=new int[columnNoiseSlots.size()];
@@ -432,6 +433,7 @@ public final class SurfaceTerrain {
             });
         }
         void reset(int x,int z,int slopeX,int slopeZ) {
+            temperatures.reset(x,z);
             this.x=x; this.z=z; steep=slopeX<=-4||slopeZ>=4;
             surfaceDepth=(int)((double)primary.sample(x,0,z)*2.75+3.0+position.at(x,0,z).nextDouble()*0.25);
             minSurface=Integer.MIN_VALUE;
@@ -588,7 +590,7 @@ public final class SurfaceTerrain {
                 });
             }
             case "minecraft:temperature","temperature" -> cursor->
-                    !(SurfaceTemperatures.at(assets,cursor.biome(),cursor.x,cursor.y,cursor.z,settings.sea())>=0.15f);
+                    !(cursor.temperatures.at(cursor.biome(),cursor.y,settings.sea())>=0.15f);
             case "minecraft:steep","steep" -> (ColumnCondition)cursor->cursor.steep;
             case "minecraft:hole","hole" -> (ColumnCondition)cursor->cursor.surfaceDepth<=0;
             case "minecraft:above_preliminary_surface","above_preliminary_surface" -> partition(cursor->cursor.y>=cursor.preliminary(),
