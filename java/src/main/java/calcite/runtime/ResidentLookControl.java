@@ -4,14 +4,15 @@ import calcite.game.Vec3;
 
 /** LookControl and BodyRotationControl for an ordinary, unmounted farm animal. */
 final class ResidentLookControl {
-    private float head,body,lastStable,speed;
+    private float head,body,lastStable,speed,maxPitch=40;
     private Vec3 target;
     private double targetY;
     private int cooldown,stableTime;
     ResidentLookControl(float yaw){head=body=yaw;}
     float head(){return head;}
-    void at(Vec3 feet,float eyes,float speed){
-        target=feet;targetY=feet.y()+eyes;this.speed=speed;cooldown=2;
+    void at(Vec3 feet,float eyes,float speed){at(feet,eyes,speed,40F);}
+    void at(Vec3 feet,float eyes,float speed,float maxPitch){
+        target=feet;targetY=feet.y()+eyes;this.speed=speed;this.maxPitch=maxPitch;cooldown=2;
     }
     float tick(Vec3 pos,float eyes,boolean navigating){
         float pitch=0;
@@ -22,7 +23,7 @@ final class ResidentLookControl {
             if(Math.abs(dx)>1e-5f||Math.abs(dz)>1e-5f)
                 head+=clampTurn(ResidentRotation.direction(dz,dx)-90-head,speed);
             if(Math.abs(dy)>1e-5f||horizontal>1e-5f)
-                pitch+=clampTurn(-ResidentRotation.direction(dy,horizontal),40);
+                pitch+=clampTurn(-ResidentRotation.direction(dy,horizontal),maxPitch);
         }else{
             head+=clampTurn(body-head,10);
         }

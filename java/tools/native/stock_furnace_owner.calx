@@ -1,0 +1,93 @@
+module stock_furnace_owner
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_furnace_cell.{FurnaceCell}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot}
+import world.furnace.{furnace_tick,input_set,furnace_slots}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+fn item(id:str,count:i32,slot:i32)->Tag{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("id"),Tag.Str("minecraft:{id}"))
+    m.insert(String("count"),Tag.Int(count))
+    m.insert(String("Slot"),Tag.Byte(i8.wrap(slot)))
+    return Tag.Compound(m)
+}
+fn setup(loot:Shared<Loot>,facts:Facts,kind:str,slots:List<Tag>,lit:i32,lit_total:i32,spent:i32,total:i32,speed:f32)->FurnaceCell{
+    var row=JavaHashMap<String,Tag>()
+    row.insert(String("id"),Tag.Str("minecraft:{kind}"))
+    row.insert(String("Items"),Tag.List(slots.copy()))
+    row.insert(String("cooking_time_spent"),Tag.Int(spent))
+    row.insert(String("cooking_total_time"),Tag.Int(total))
+    row.insert(String("lit_time_remaining"),Tag.Int(lit))
+    row.insert(String("lit_total_time"),Tag.Int(lit_total))
+    row.insert(String("speed_multiplier"),Tag.Float(speed))
+    let shown=facts.with_bool(facts.default_state(facts.named_block(String(kind))!),"lit",lit>0)!
+    return FurnaceCell{row,shown,loot:loot.copy(),random:some(TapedRandom.new(731))}
+}
+fn packed(cell:FurnaceCell,label:String){
+    var slots=List<String>()
+    for slot in furnace_slots(cell.row.copy()){
+        if let Tag.Compound(s)=slot{let Tag.Str(id)=s["id"] else panic("id");let n=s["count"].number_int() ?? 1;slots.push("{id}={n}")}
+        else{slots.push(String("-"))}
+    }
+    let r=cell.row.copy()
+    var used=0
+    if r.contains("RecipesUsed"){let Tag.Compound(m)=r["RecipesUsed"].copy() else panic("used");for (_,c) in m{used+=c.number_int() ?? 0}}
+    let lit=r["lit_time_remaining"].number_int()!
+    let fuel=r["lit_total_time"].number_int()!
+    let spent=r["cooking_time_spent"].number_int()!
+    let total=r["cooking_total_time"].number_int()!
+    let bits=r["speed_multiplier"].number_float()!.to_bits()
+    println("{label}\t{lit}\t{fuel}\t{spent}\t{total}\t{bits}\t{slots[0]}\t{slots[1]}\t{slots[2]}\t{used}\t{cell.touched}")
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Shared(Loot.new(Shared(regs.copy())))
+    for shape in 0..11{
+        var level=match shape{
+            0=>setup(loot,facts,"furnace",[item("wet_sponge",2,0),item("bucket",1,1)],5,1600,199,200,1.0),
+            1=>setup(loot,facts,"furnace",[item("wet_sponge",1,0),item("lava_bucket",1,1)],0,0,199,200,1.0),
+            2=>setup(loot,facts,"blast_furnace",[item("raw_iron",2,0),item("coal",2,1)],0,0,30,100,1.0),
+            3=>setup(loot,facts,"smoker",[item("beef",2,0),item("coal",2,1)],2,800,99,100,1.0),
+            4=>setup(loot,facts,"furnace",[item("raw_iron",2,0),item("bucket",1,1)],0,25,31,80,2.5),
+            5=>setup(loot,facts,"furnace",[item("dirt",1,0),item("coal",2,1)],7,10,28,200,1.5),
+            6=>setup(loot,facts,"furnace",[item("dirt",1,0),item("coal",2,1)],0,0,28,200,1.0),
+            7=>setup(loot,facts,"furnace",[item("raw_iron",1,0),item("coal",2,1),item("gold_ingot",1,2)],0,0,28,200,1.0),
+            8=>setup(loot,facts,"furnace",[],0,0,10,0,1.0),
+            9=>setup(loot,facts,"smoker",[item("beef",1,0)],4,10,0,0,0.0),
+            _=>setup(loot,facts,"furnace",[item("raw_iron",1,0),item("coal",1,1),item("iron_ingot",64,2)],5,10,32,200,1.0),
+        }
+        for tick in 1..6{
+            let state=level.shown
+            furnace_tick(facts,mut level,state,0,64,0)!
+            packed(level,"tick:{shape}:{tick}")
+        }
+    }
+    for shape in 0..6{
+        let kind=if shape<2{"furnace"}else if shape<4{"blast_furnace"}else{"smoker"}
+        let name=if shape<4{"raw_iron"}else{"beef"}
+        var old=item(name,1,0)
+        if shape%2==1{
+            var tag=JavaHashMap<String,Tag>()
+            tag.insert(String("id"),Tag.Str("minecraft:{name}"));tag.insert(String("count"),Tag.Int(1))
+            var patch=JavaHashMap<String,Tag>();patch.insert(String("minecraft:repair_cost"),Tag.Int(2))
+            tag.insert(String("components"),Tag.Compound(patch));old=Tag.Compound(tag)
+        }
+
+        let replacement=item(name,2,0)
+        var level=setup(loot,facts,kind,[replacement.copy()],10,10,37,111,1.5)
+        let state=level.shown
+        input_set(facts,mut level,state,0,64,0,some(old),some(replacement))
+        packed(level,"input:{shape}")
+    }
+}

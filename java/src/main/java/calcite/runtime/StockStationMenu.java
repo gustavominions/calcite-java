@@ -159,12 +159,15 @@ public final class StockStationMenu {
     /** Mutations of inputs refresh virtual results. Result removal is completed by onTake. */
     public void setSlot(int n,Stack stack) {
         if(n<0||n>=size())throw new IndexOutOfBoundsException(n);
-        Stack old=slots[n];slots[n]=stack;
-        if(kind.furnace()&&n==0&&!sameItem(old,stack)) {
-            progress=0;
+        Stack old=slots[n];
+        // Native input_set reads the prior effective component patch and
+        // current saved speed, not merely the item ID or nominal recipe time.
+        if(kind.furnace()&&n==0&&(stack==null||!sameSavedComponents(old,stack))) {
             var cook=recipes.cooking(kind.heat,stack);
-            total=cook==null?200:cook.time();
+            total=cook==null?200:totalCookTime(cook.time(),speed);
+            progress=0;
         }
+        slots[n]=stack;
         if(kind==Kind.STONECUTTER&&n==0&&!sameItem(old,stack))selected=-1;
         if(n!=resultSlot())refresh();
     }
@@ -186,14 +189,14 @@ public final class StockStationMenu {
         slots[n]=stack;
         if(touch){
             var recipe=recipes.cooking(kind.heat,stack);
-            total=recipe==null?200:savedSpeed>0?(int)Math.ceil((float)recipe.time()/savedSpeed):recipe.time();
+            total=recipe==null?200:totalCookTime(recipe.time(),savedSpeed);
             progress=0;
         }
         return touch;
     }
     private static boolean sameCommandInput(Stack a,Stack b)throws ProtocolException{
         if(a==null||a.item()!=b.item())return false;
-        if(a.patch().isEmpty()&&b.patch().isEmpty())return true;
+        if(a.patch().equals(b.patch()))return true;
         // Native same_components compares the saved component patch by key, not
         // count or the transport's component order. Respect nested text and raw NBT.
         var x=StockItemData.toSavedPlay(a).children().get("components");
@@ -203,6 +206,13 @@ public final class StockStationMenu {
         if(first.size()!=second.size())return false;
         for(var entry:first.entrySet())if(!calcite.wire.StockComponentEquality.component(entry.getKey(),entry.getValue(),second.get(entry.getKey())))return false;
         return true;
+    }
+    private static boolean sameSavedComponents(Stack a,Stack b){
+        try{return sameCommandInput(a,b);}
+        catch(ProtocolException malformed){throw new IllegalStateException("invalid held stock furnace stack",malformed);}
+    }
+    private static int totalCookTime(int time,float speed){
+        return speed>0?(int)Math.ceil((float)time/speed):time;
     }
     private static Integer mapId(Stack stack){
         if(stack==null||!ScalarItemStacks.stockFilledMap(StockItemData.name(stack.item())))return null;
@@ -332,40 +342,48 @@ public final class StockStationMenu {
         if(left==null)slots[slot]=rest;
         else { slots[slot]=left;if(rest!=null)drops.add(rest); }
     }
+    private static final int WET_SPONGE=StockItemData.id("minecraft:wet_sponge"),
+            BUCKET=StockItemData.id("minecraft:bucket"),WATER_BUCKET=StockItemData.id("minecraft:water_bucket");
     private void furnaceTick(FuelResolver resolver,List<Stack> drops) {
         if(burn>0)burn--;
-        var recipe=recipes.cooking(kind.heat,slots[0]);
-        boolean fits=recipe!=null&&fitsOutput(recipe.result(),slots[2]);
-        if(burn==0&&fits) {
-            var f=fuel(slots[1],Component.COOKING_FUEL);
-            if(f!=null) {
-                var resolved=resolver.resolve(f);
-                burn=burnTotal=Math.max(0,resolved.amount());
-                speed=resolved.speed()>0?resolved.speed():1;
-                if(burn>0) {
-                    consume(1,drops);
-                    if(total>0&&progress<total) {
-                        float ratio=(float)progress/total;
-                        total=Math.max(1,(int)Math.ceil(recipe.time()/speed));
-                        progress=(int)Math.ceil(ratio*total);
-                    }
+        boolean lit=burn>0;
+        // Native outer branch: no fuel AND unlit is cooldown; unlit with
+        // both slots populated still tries the recipe and fuel value.
+        if(lit||slots[0]!=null&&slots[1]!=null) {
+            if(slots[0]==null){progress=0;return;}
+            var recipe=recipes.cooking(kind.heat,slots[0]);
+            // A miss in quickCheck leaves the timer as it is. A matched
+            // recipe whose result cannot fit resets it.
+            if(recipe==null)return;
+            if(!fitsOutput(recipe.result(),slots[2])){progress=0;return;}
+            if(!lit){
+                var f=fuel(slots[1],Component.COOKING_FUEL);
+                var resolved=f==null?new Fuel(0,1):resolver.resolve(f);
+                burn=burnTotal=resolved.amount();
+                speed=resolved.speed();
+                if(total>0&&progress<total){
+                    float ratio=(float)progress/total;
+                    total=totalCookTime(recipe.time(),speed);
+                    progress=(int)Math.ceil(ratio*(float)total);
                 }
+                if(burn>0){consume(1,drops);lit=true;}
             }
-        }
-        if(burn>0) {
-            if(fits) {
-                if(++progress>=total) {
-                    progress=0;total=Math.max(1,(int)Math.ceil(recipe.time()/speed));
-                    Stack out=recipe.result(), old=slots[2];
-                    slots[2]=old==null?out:new Stack(old.item(),old.count()+out.count(),old.patch());
-                    slots[0]=shrink(slots[0],1);used.merge(recipe.id(),1,Integer::sum);
-                }
-            } else progress=0;
-        } else if(progress>0)progress=Math.min(Math.max(0,progress-2),Math.max(0,total));
+            if(!lit){progress=0;return;}
+            if(++progress>=total){
+                progress=0;total=totalCookTime(recipe.time(),speed);
+                Stack out=recipe.result(),old=slots[2];
+                slots[2]=old==null?out:new Stack(old.item(),old.count()+out.count(),old.patch());
+                // Native burn fills the bucket already in the fuel slot
+                // before the wet sponge is consumed.
+                if(slots[0].item()==WET_SPONGE&&slots[1]!=null&&slots[1].item()==BUCKET)
+                    slots[1]=new Stack(WATER_BUCKET,1,List.of());
+                slots[0]=shrink(slots[0],1);used.merge(recipe.id(),1,Integer::sum);
+            }
+        }else if(progress>0)progress=Math.min(Math.max(0,progress-2),Math.max(0,total));
     }
     private boolean fitsOutput(Stack out,Stack old) {
         if(old==null)return true;
-        return old.item()==out.item()&&old.patch().equals(out.patch())&&old.count()+out.count()<=maximum(2,old);
+        return sameSavedComponents(old,out)&&old.count()+out.count()<=Math.min(99,maximum(2,out));
     }
     private void brewTick(FuelResolver resolver,List<Stack> drops) {
         if(brewFuel<=0) {
@@ -409,7 +427,7 @@ public final class StockStationMenu {
             progress=data[0];brewFuel=data[1];
             brewingItem=slots[3]==null?null:StockItemData.name(slots[3].item());
         } else if(data.length!=0)throw new IllegalArgumentException("invalid station data");
-        this.speed=speed>0?speed:1;
+        this.speed=kind.furnace()?speed:speed>0?speed:1;
         used.clear();used.putAll(recipesUsed);
     }
     public float speed() { return speed; }

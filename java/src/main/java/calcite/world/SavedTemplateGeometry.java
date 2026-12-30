@@ -47,6 +47,46 @@ final class SavedTemplateGeometry {
                 &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty();
     }
 
+    /** Exact ordinary Overworld template family, using the current stock
+     * definition and no generated or selected-pack replacement. */
+    String stockTemplateStructure(String name){
+        if(!name.startsWith("minecraft:")||!assets.registryOrder().contains(name))return null;
+        String resource="worldgen/structure/"+name.substring(10)+".json";
+        if(!packs.includesStock("minecraft",resource)||packs.resource("minecraft",resource).isPresent())return null;
+        return switch(SurfaceAssets.text(assets.definition(name).get("type"))){
+            case "minecraft:igloo" -> "iglu";
+            case "minecraft:shipwreck" -> "shipwreck";
+            case "minecraft:ocean_ruin" -> "orp";
+            case "minecraft:ruined_portal" -> name.equals("minecraft:ruined_portal_nether")?null:"rupo";
+            case "minecraft:woodland_mansion" -> "wmp";
+            default -> null;
+        };
+    }
+
+    boolean stockTemplatePiece(String kind,Map<String,Tag> fields,StockStructureTemplates templates){
+        String raw=SavedStructureIndex.text(fields,"Template");
+        String name=kind.equals("wmp")?"minecraft:woodland_mansion/"+raw:raw;
+        String prefix=switch(kind){
+            case "iglu" -> "igloo/";
+            case "shipwreck" -> "shipwreck/";
+            case "orp" -> "underwater_ruin/";
+            case "rupo" -> "ruined_portal/";
+            case "wmp" -> "woodland_mansion/";
+            default -> null;
+        };
+        if(prefix==null||!name.startsWith("minecraft:"+prefix)||!canonicalStockPath(name.substring(10))
+                ||!assets.hasTemplate(name))return false;
+        var size=assets.size(name);
+        if(size.x()<=0||size.y()<=0||size.z()<=0)return false;
+        String resource="structure/"+name.substring(10)+".nbt";
+        if(!noGeneratedOverride(generated.resolve("minecraft").resolve(resource))
+                ||!packs.includesStock("minecraft",resource)||packs.resource("minecraft",resource).isPresent())return false;
+        try{
+            var template=templates.template(name);
+            return template.sizeX()==size.x()&&template.sizeY()==size.y()&&template.sizeZ()==size.z();
+        }catch(UnsupportedOperationException unknown){return false;}
+    }
+
     /** Strict stock-only saved jigsaw source: a current world override or
      * unrecognized template/processor is not authority to reconstruct an
      * older physical start. No placement/template decoding is done. */

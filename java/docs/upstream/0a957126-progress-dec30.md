@@ -50,3 +50,9 @@ Scoped Java A/B measured independently on CPU6, three fresh JVM forks and 21 mat
 ## Additional ordinary stock menu parity (CAL-748)
 
 - Native occupied brewing bottle hotbar/offhand swap consumes one glass bottle and reinserts the displaced potion, including a real physical thrown remainder if full. Nineteen native actual menu receipts, 18 real selected station operations and cold inventory/station rows, ten exact durable grants, single statistic/throw callback. All 20 existing HotbarSwapTest cases now pass, including former depth-veto discrepancy. No guest/creative admission extension.
+
+## Additional native ordinary gameplay and retained geometry
+
+- Native stock ordinary furnace, blast furnace and smoker: 55 real native heater turns, six actual ordinary swaps, eleven physical cold FULL heater records; raw speed preservation, reset on actual component change, wet sponge conversion (including lava remainder), no-recipe/blocked/invalid-fuel/cooldown distinctions. See [furnace owner](../STOCK-FURNACE-ORDINARY-OWNER.md).
+- #1785 native airborne stock zombie melee goal: 660 actual physical ticks across ten routes, all 32 real attacks, goal running/lastCheck/cooldown/arms/aggression/position/motion, two mid-route and ten final cold saves. Broader path, acquisition and idle RNG still partial. See [zombie melee owner](../JAVA-STOCK-ZOMBIE-MELEE-GOAL.md).
+- #1769 already-decorated/LIGHT authenticated NONE-adaptation template starts: seven canonical native starts, 576 pieces including real mansion, igloo, warm/cold ruins, portal, shipwreck/beached; 28 exact physical FULL/packet cold pairs, 2,016 distinct unchanged neighbor slots. Active preterrain/TERRAIN route and unknown/custom controls remain refused. See [retained stock template owners](../JAVA-RETAINED-STOCK-TEMPLATE-OWNERS.md).

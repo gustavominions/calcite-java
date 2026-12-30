@@ -2386,6 +2386,29 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return (key.equals("minecraft:air")||key.equals("minecraft:cave_air")||key.equals("minecraft:void_air"))
                 &&shapes.byState(state).boxes().isEmpty();
     }
+    /** Dry stationary zombie ground-navigation refusal. The body is
+     * physically unsupported; a held neutral wall elsewhere in its shell
+     * may occlude its target but cannot affect the zero displacement. */
+    @Override public boolean nativeAirborneMeleeSpace(Vec3 feet,double width,double height){
+        var zero=SavedBodyMotion.REST;
+        var cover=simpleDryCover(feet,width,height,zero);
+        if(cover==null||residentFluids==null)return false;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        if(!heldAirRows(cover))try(var reads=new HeldCollisionReads(level)){
+            for(int z=cover.z0;z<=cover.z1;z++)for(int y=cover.y0;y<=cover.y1;y++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(state<0||state>=shapes.stateCount()||residentFluids.fluid(state).id()!=residentFluids.emptyFluid())return false;
+                if(!registry.commandText(state).equals("minecraft:stone")||!ResidentSpawnPosition.fullCollision(state)
+                        ||!shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1))))return false;
+                // Entire body and immediately supporting face must be free.
+                if(body.inflate(ShapeCollision.EPSILON,ShapeCollision.EPSILON,ShapeCollision.EPSILON)
+                        .intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))return false;
+            }
+        }
+        var moved=moveBody(feet,zero,width,height);
+        return !moved.onGround()&&moved.position().equals(feet)&&moved.velocity().equals(zero);
+    }
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;

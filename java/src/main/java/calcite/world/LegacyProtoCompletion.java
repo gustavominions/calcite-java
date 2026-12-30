@@ -848,7 +848,7 @@ final class LegacyProtoCompletion {
         if(proof==null||!(structuredDecoratedRetrogenSource(source,dim.minY(),dim.sections())
                     &&(!parkedNeedsSpawnProof(source)||initialStockSpawnEmpty(proof.seed(),source.position()))
                 ||structuredReachedDecorationSource(source,dim.minY(),dim.sections())&&initialStockSpawnEmpty(proof.seed(),source.position()))
-                ||!proof.adapted()||!source.position().equals(proof.position())||!source.position().equals(lit.position())
+                ||!proof.terminalPositive()||!source.position().equals(proof.position())||!source.position().equals(lit.position())
                 ||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!proof.structures().equals(lit.tag().children().get("structures"))
                 ||!generated.entities().isEmpty()||!generated.pois().isEmpty())
@@ -883,7 +883,7 @@ final class LegacyProtoCompletion {
         return proof!=null&&(structuredLitRetrogenSource(doc,dim)
                 ||structuredReachedLightSource(doc,dim)&&initialStockSpawnEmpty(proof.seed(),doc.position()))
                 &&proof.position().equals(doc.position())
-                &&proof.adapted()&&proof.structures().equals(doc.tag().children().get("structures"))
+                &&proof.terminalPositive()&&proof.structures().equals(doc.tag().children().get("structures"))
                 ?Optional.of(litToFull(doc)):Optional.empty();
     }
 

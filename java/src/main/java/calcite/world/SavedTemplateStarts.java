@@ -146,6 +146,44 @@ final class SavedTemplateStarts {
         };
     }
 
+    /** The other ordinary immutable terminal stock templates. Native reload
+     * reconstructs their boxes from each authenticated template; evaluate
+     * exactly that saved shape, never place the piece or trust a stale box. */
+    static java.util.Optional<StructureStarts.Start> exactStockTemplateStart(String name,ChunkPos at,CompoundTag saved,
+                                                 SavedTemplateGeometry geometry,StockStructureTemplates templates){
+        String kind=geometry.stockTemplateStructure(name);
+        if(kind==null||!(saved.children().get("references") instanceof IntTag references)||references.value()<0
+                ||!(saved.children().get("Children") instanceof ListTag children)||children.elementType()!=10
+                ||children.elements().isEmpty()||children.elements().size()>4096
+                ||(kind.equals("rupo")||kind.equals("shipwreck"))&&children.elements().size()!=1)
+            return java.util.Optional.empty();
+        var pieces=new ArrayList<StructureStarts.Piece>();
+        for(var value:children.elements()){
+            if(!(value instanceof CompoundTag piece))return java.util.Optional.empty();
+            var fields=piece.children();
+            if(!new StringTag("minecraft:"+kind).equals(fields.get("id"))
+                    ||!new IntTag(2).equals(fields.get("O"))
+                    ||!(fields.get("GD") instanceof IntTag depth)||depth.value()<0||depth.value()>128
+                    ||!(fields.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                    ||!geometry.stockTemplatePiece(kind,fields,templates))return java.util.Optional.empty();
+            int[] b=bb.value();
+            if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                    ||b[1]<-2048||b[4]>2047||b[0]>b[3]||b[1]>b[4]||b[2]>b[5]
+                    ||Math.abs((long)b[0]-(at.x()<<4))>256||Math.abs((long)b[3]-(at.x()<<4))>256
+                    ||Math.abs((long)b[2]-(at.z()<<4))>256||Math.abs((long)b[5]-(at.z()<<4))>256)
+                return java.util.Optional.empty();
+            for(String key:List.of("TPX","TPZ"))if(!(fields.get(key) instanceof IntTag n)
+                    ||Math.abs((long)n.value()-(key.equals("TPX")?at.x()<<4:at.z()<<4))>256)return java.util.Optional.empty();
+            if(!(fields.get("TPY") instanceof IntTag y)||y.value()<-2048||y.value()>2047)return java.util.Optional.empty();
+            var extra=new LinkedHashMap<>(fields);
+            for(var key:List.of("id","BB","O","GD"))extra.remove(key);
+            pieces.add(new StructureStarts.Piece("minecraft:"+kind,box(b),2,depth.value(),Map.copyOf(extra)));
+        }
+        if(!saved.equals(start(name,at,saved,geometry,OptionalLong.empty())))return java.util.Optional.empty();
+        var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),List.copyOf(pieces));
+        return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
     private static CompoundTag start(String name,ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry,OptionalLong seed) {
         var fields=saved.children();
         if(!(fields.get("Children") instanceof ListTag pieces)||pieces.elements().isEmpty())return null;

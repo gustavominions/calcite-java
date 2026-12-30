@@ -350,7 +350,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             throw new UnsupportedOperationException(prefix+" native new below-zero start requires placement");
         var fresh=actual.structureProof(at);
         var centerStructures=(CompoundTag)center.tag().children().get("structures");
-        boolean freshInfluence=fresh.adapted()&&Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References"));
+        boolean freshInfluence=(stage==2?fresh.adapted():fresh.terminalPositive())&&Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References"));
         boolean savedLoaderAllowed=geometry!=null;
         if(!freshInfluence&&!savedLoaderAllowed)
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
@@ -384,13 +384,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             if(!savedLoaderAllowed)throw freshMismatch;
             // Native saved start ownership is authoritative. The exact
             // stock immutable jigsaw loader, and for already-decorated or
-            // lit bodies the canonical stock stronghold loader, can explain
+            // lit bodies the canonical stock stronghold and template loaders, can explain
             // geometry not present in current fresh generation. The preterrain
             // empty-own-start filter above already refused any fresh
             // below-zero addition; a saved TERRAIN uses in_fresh_order.
             var retained=actual.retainedSavedJigsawView(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts),stage!=2);
             var proof=retained.proof();
-            if(!proof.adapted()||!proof.structures().equals(centerStructures))
+            if(!(stage==2?proof.adapted():proof.terminalPositive())||!proof.structures().equals(centerStructures))
                 throw new UnsupportedOperationException(prefix+" center influence differs from retained saved jigsaw proof");
             return new ProvenStructuredRetrogen(retained.world(),proof);
         }
@@ -505,7 +505,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     boolean acceptsPositiveBorder(PositiveBorderReceipt receipt,ChunkNbtDocument doc)throws IOException{
         return receipt!=null&&receipt.owner==this&&java.util.Arrays.equals(receipt.source.bytes(),doc.bytes())
-                &&receipt.proof.position().equals(doc.position())&&receipt.proof.adapted()
+                &&receipt.proof.position().equals(doc.position())&&(receipt.gap()?receipt.proof.adapted():receipt.proof.terminalPositive())
                 &&receipt.proof.structures().equals(doc.tag().children().get("structures"));
     }
 

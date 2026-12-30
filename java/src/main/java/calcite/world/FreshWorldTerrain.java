@@ -108,6 +108,10 @@ public final class FreshWorldTerrain {
     record StructureProof(long seed,String noise,NoiseTerrain.Level level,ClimateBiomeSource source,ChunkPos position,
                           CompoundTag structures,StructureBeardifier.Input density) {
         boolean adapted(){return density.adapted();}
+        /** A terminal structure receipt can own saved starts and references
+         * without any density adjustment (native adaptation NONE). */
+        boolean terminalPositive(){return LegacyProtoCompletion.structuredFields(structures)
+                &&!LegacyProtoCompletion.emptyStructures(structures);}
     }
     record ProvenBase(NoiseTerrain.Chunk terrain,StructureProof proof){}
     private record TerrainInputs(StructureBeardifier adjustment,StructureProof proof){}
@@ -163,10 +167,10 @@ public final class FreshWorldTerrain {
         return retainedSavedJigsawView(center,physicalStarts,geometry,templates,facts,false);
     }
     RetainedSavedJigsawView retainedSavedJigsawView(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
-                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts,boolean allowStronghold){
+                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts,boolean allowTerminalTemplates){
         requireBounds(center);
         if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
-        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts,allowStronghold));
+        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts,allowTerminalTemplates));
         return new RetainedSavedJigsawView(retained,retained.structureProof(center));
     }
 

@@ -166,7 +166,11 @@ public final class StockStationsLoadedFieldsTest {
             var data=brew?new int[]{numeric(expected,"BrewTime"),numeric(expected,"Fuel")}:
                     new int[]{numeric(expected,"lit_time_remaining"),numeric(expected,"lit_total_time"),numeric(expected,"cooking_time_spent"),numeric(expected,"cooking_total_time")};
             assert Arrays.equals(menu.data(),data):"owner clocks "+n+": "+Arrays.toString(menu.data());
-            float speed=((FloatTag)expected.get("speed_multiplier")).value();assert menu.speed()==(speed>0?speed:1);
+            float speed=((FloatTag)expected.get("speed_multiplier")).value();
+            // Native furnace_tick retains the saved speed word, including zero;
+            // total_cook_time chooses the nominal recipe where speed <= 0.
+            // The existing stock brewing hydration profile is unchanged.
+            assert Float.floatToRawIntBits(menu.speed())==Float.floatToRawIntBits(brew?(speed>0?speed:1):speed);
             if(brew)assert menu.totalBrew()==numeric(expected,"total_brew_time")&&menu.totalFuel()==numeric(expected,"total_fuel");
             else{
                 var used=new LinkedHashMap<String,Integer>();((CompoundTag)expected.get("RecipesUsed")).children().forEach((k,v)->used.put(k,((IntTag)v).value()));

@@ -274,6 +274,8 @@ final class LiveResidentMobs {
         UUID alert; Vec3 alertAt;
         ResidentAttack pendingResidentAttack;
         int repath,attackDelay;
+        StockZombieMeleeGoal airborneMelee;
+        boolean airborneMeleeLost;
         final LiveBlazeBehavior blaze;
         boolean blazeRunning;
         WorldgenRandom.Legacy aiRandom;
@@ -1572,7 +1574,7 @@ final class LiveResidentMobs {
                 if(m.noAction<Integer.MAX_VALUE)m.noAction++;
                 boolean stationary=stationaryAlertObserver(m,owner);
                 boolean movingAlert=m.externallyAlerted&&ordinaryMovingAlertObserver(m,owner);
-                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary,movingAlert);
+                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary,movingAlert,gameTime,owner);
                 if(m.growth!=null){
                     if(m.panicTicks>0){pursuing=panicMovement(m);if(runsOrdinaryGoals(m))m.tempt.stop();}
                     else{
@@ -3373,7 +3375,7 @@ final class LiveResidentMobs {
         return m.ground&&m.fallDistance==0&&owner.simpleCarryResidents(m.box(),zero)
                 &&world.simpleDryFloor(m.pos,m.width(),m.height(),zero,true)!=null;
     }
-    private boolean pursue(Mob mob,boolean stationary,boolean movingAlert)throws IOException{
+    private boolean pursue(Mob mob,boolean stationary,boolean movingAlert,long gameTime,LiveItemEntities owner)throws IOException{
         teams.refresh();
         if(mob.attackDelay>0)mob.attackDelay--;
         int tick=mob.age+1;
@@ -3454,6 +3456,38 @@ final class LiveResidentMobs {
                 }
             }
         }
+        // Native ZombieAttackGoal is separate from TargetGoal. In this
+        // known path-refusal cut the full-pass attempt clock is still
+        // consulted, even without a selected target. Existing player/team/
+        // presence and resident selection gates above are unchanged.
+        if(stockAirborneMelee(mob,owner)){
+            if(mob.airborneMelee==null)mob.airborneMelee=new StockZombieMeleeGoal();
+            var position=target!=null?target.position():resident==null?null:resident.pos;
+            var box=target!=null?target.box():resident==null?null:resident.box();
+            boolean seen=target!=null?canSee(mob,target):resident!=null&&canSee(mob,resident);
+            boolean reaches=box!=null&&mob.meleeReach.meets(mob.box(),box);
+            var step=mob.airborneMelee.step(gameTime,full,position,reaches,seen,
+                    position==null?0:distanceSquared(mob.pos,position),mob.aiRandom);
+            mob.dx=mob.dz=0;mob.path.clear();
+            if(step.look()){
+                if(mob.look==null)mob.look=new ResidentLookControl(mob.yaw);
+                mob.look.at(position,target!=null?target.eyes():resident.eyeHeight(),30F,30F);
+            }
+            if(step.strike()){
+                if(resident!=null)mob.pendingResidentAttack=new ResidentAttack(resident.id,mob.pos,mob.attackDamage);
+                else{
+                    attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id,mob.uuid,null));
+                    while(attacks.size()>4096)attacks.removeFirst();
+                }
+            }
+            return true;
+        }
+        if(mob.airborneMelee!=null){
+            // The fallback cannot deliver a duplicate strike on the very
+            // turn this real owner loses its physical witness.
+            mob.attackDelay=Math.max(mob.attackDelay,mob.airborneMelee.view().untilAttack());
+            mob.airborneMelee=null;mob.airborneMeleeLost=true;mob.look=null;
+        }
         if(holdExternal){
             // alertOther assigned a valid current target, with no active
             // TargetGoal to cancel it for range. This is not new path
@@ -3527,6 +3561,23 @@ final class LiveResidentMobs {
         }
         navigate(mob,target.position(),mob.zombieBaby?.115*1.5:.115);
         return true;
+    }
+    private boolean stockAirborneMelee(Mob m,LiveItemEntities owner){
+        if(m.airborneMeleeLost||m.age!=0&&m.airborneMelee==null||owner==null||!world.stockGroundNavigation()
+                ||!m.name.equals("minecraft:zombie")||m.baby()||m.ground||!m.noGravity||m.fireTicks!=0
+                ||m.health<=0||m.fallDistance!=0||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!m.velocity.equals(SavedBodyMotion.REST)||!m.path.isEmpty()||m.wanderTarget!=null
+                ||!knownCarryPeer(m)||!plainLifecycle(m.original.children())
+                ||!world.residentSearchAccessible(m.column())||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))return false;
+        // The actual zero-input body is dry and unsupported, not a
+        // remote/unknown navigation result. The nearby player may be in
+        // attack range but no body may overlap and push our observer.
+        for(var peer:mobs.values())if(peer!=m&&m.box().intersects(peer.box()))return false;
+        for(var player:nearbyPlayers.values())if(m.box().intersects(player.box()))return false;
+        return world.nativeAirborneMeleeSpace(m.pos,m.width(),m.height());
+    }
+    StockZombieMeleeGoal.View airborneMeleeView(UUID id){
+        var mob=mobs.get(id);return mob==null||mob.airborneMelee==null?null:mob.airborneMelee.view();
     }
     private boolean canSee(Mob mob,Mob target){
         var from=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
