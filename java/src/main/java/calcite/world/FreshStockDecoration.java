@@ -577,7 +577,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     /** Obtain the center 3×3 once every dependency has decorated. */
-    public Optional<Map<ChunkPos,Column>> take() {
+    public Optional<Map<ChunkPos,Column>> take() {return take(false);}
+    /** Private managed cold PREGEN: return actual raw proto rows rather than the
+     * final LevelChunk projection. No saved/foreign input or structure owner. */
+    Optional<Map<ChunkPos,Column>> takeManagedPartWay(){
+        if(!saved.isEmpty()||placesStructures()||sharedFresh||positiveGap)throw new IllegalStateException("managed partial requires actual fresh structure-free owner");
+        return take(true);
+    }
+    private Optional<Map<ChunkPos,Column>> take(boolean managedPartWay) {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
             for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()
@@ -596,7 +603,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var chunk=chunks.get(pos);
                 var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
                 var saved=placesStructures()?structureCheck.savedStructures(pos):EMPTY_STRUCTURES;
-                var column=new Column(body.terrain(),body.ticks(),saved,FeatureRegion.blockEntityTags(chunk));
+                var column=new Column(body.terrain(),body.ticks(),saved,managedPartWay?FeatureRegion.partWayBlockEntityTags(chunk):FeatureRegion.blockEntityTags(chunk));
                 result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk))
                         .withPois(chunk.savedPois()));
             }

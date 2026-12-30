@@ -78,6 +78,21 @@ public final class TerrainHandoff {
         return decodeRetainedForLighting(doc,dim,center);
     }
 
+    /** The exact managed receipt's native INITIALIZE_LIGHT payload has block
+     * biomes, no transient quart grid. The authenticated proto rows are kept
+     * separately, and all existing post-processing offsets remain owned. */
+    static Unlit retainedManagedPartWayForLighting(ChunkNbtDocument source,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        if(!source.status().filter("minecraft:initialize_light"::equals).isPresent()||source.tag().children().containsKey("isLightOn"))
+            throw new java.io.IOException("not native managed INITIALIZE_LIGHT input");
+        var fields=new LinkedHashMap<>(source.tag().children());
+        if(!(fields.get("entities") instanceof calcite.wire.NbtCodec.ListTag entities)||!entities.elements().isEmpty())
+            throw new java.io.IOException("managed partial entity sidecar unavailable");
+        fields.remove("block_entities");fields.remove("entities");
+        var retained=decodePrivateTerminal(source.withTag(new calcite.wire.NbtCodec.CompoundTag(fields)),dim);
+        return new Unlit(source.position(),retained.column(),List.of(),
+                SavedPostProcessing.offsets(source,dim.minY(),dim.sections()),ChunkProperties.vanilla26_4_1());
+    }
+
     /** The independently proved positive center owns the exact packed
      * rows outside the private lighting projection. Strip them only from
      * that projection, never from the source or the resulting FULL save. */

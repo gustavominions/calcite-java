@@ -2030,13 +2030,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     /** Native CAL-3225 short slime tick: the real flat generator, matching held
      * 3x3 template and the accepted body witness are jointly required. Never
      * turn a coincidental local slab of stone into a native flat cache receipt. */
-    @Override public boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean ground,StockSlimeAi.Turn turn){
+    @Override public boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,float movementSpeed,boolean ground,StockSlimeAi.Turn turn){
         if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
                 ||!grazingEdits.stablePassiveSupport()||level.hasRegisteredPlayers())return false;
         var center=ChunkPos.containing(feet.x(),feet.z());
         if(!level.dryFlatAround(center))return false;
         float width=.52F*size,eyes=.325F*size;
-        double half=width/2F,speed=(double)(.2F+.1F*size);
+        double half=width/2F,speed=(double)movementSpeed;
         var border=growthBorder.get();
         if(border==null||!border.contains(new Aabb(feet.x()-half-4,feet.y(),feet.z()-half-4,
                 feet.x()+half+4,feet.y()+width,feet.z()+half+4)))return false;
@@ -2046,6 +2046,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double rx=half+Math.abs(velocity.x())+speed+1.000001,rz=half+Math.abs(velocity.z())+speed+1.000001;
         int x0=floor(feet.x()-rx),x1=floor(feet.x()+rx),z0=floor(feet.z()-rz),z1=floor(feet.z()+rz);
         if((x0>>4)<center.x()-1||(x1>>4)>center.x()+1||(z0>>4)<center.z()-1||(z1>>4)>center.z()+1)return false;
+        var about=residentReadPlan();
+        for(int cz=z0>>4;cz<=z1>>4;cz++)for(int cx=x0>>4;cx<=x1>>4;cx++)about.peek(new BlockPos(cx*16,fy,cz*16));
+        // Native flat_about happens before its roof, landing and fast-ready
+        // tests. Keep the positive look even when the ordinary tick wins;
+        // an uncached multi-column look asks nothing.
+        boolean looked=level.acceptNativeItemLook(about);
+        if(!turn.fastReadEligible())return false;
         try{
             var chunk=level.editable(center).orElseThrow().world();
             int surf=fy;
@@ -2057,11 +2064,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             if(!st.equals("minecraft:stone")&&!st.equals("minecraft:dirt")&&!st.equals("minecraft:bedrock")
                     &&!st.equals("minecraft:grass_block[snowy=false]"))return false;
         }catch(IOException ex){return false;}
-        var about=residentReadPlan();
-        for(int cz=z0>>4;cz<=z1>>4;cz++)for(int cx=x0>>4;cx<=x1>>4;cx++)about.peek(new BlockPos(cx*16,fy,cz*16));
-        // Top bounds are not part of native flat_about; its one-column
-        // lookup or all-held hit can still use the pre-existing fast lane.
-        if(max>=maxY)return level.acceptFlatSlimeReads(about,null);
+        // Top bounds constrain only an uncached flat_to_ask.
+        if(looked||max>=maxY)return level.acceptFlatSlimeReads(about,null);
         var exact=residentReadPlan();
         var from=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+width,feet.z()+half);
         if(!baseBodyReads(exact,feet,width,width,eyes,true))return false;
@@ -2594,6 +2598,33 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         var moved=moveBody(feet,zero,width,height);
         return !moved.onGround()&&moved.position().equals(feet)&&moved.velocity().equals(zero);
+    }
+    /** CAL-3242's ordinary flat-roof slime still uses actual Shapes.collide.
+     * Only the complete held configured flat template, neutral full cubes,
+     * no external actors and a vertically separated roof are accepted. */
+    @Override public LiveItemEntities.Move simpleDrySlimeCeiling(Vec3 feet,float width,Vec3 wanted,boolean grounded){
+        if(!headlessFrameAudienceFree()||!level.dryFlatAround(ChunkPos.containing(feet.x(),feet.z())))return null;
+        var b=simpleDryCover(feet,width,width,wanted);if(b==null)return null;
+        if(!ChunkPos.containing(feet.x(),feet.z()).equals(ChunkPos.containing(feet.x()+wanted.x(),feet.z()+wanted.z())))return null;
+        double floorY=Double.NEGATIVE_INFINITY,roofY=Double.POSITIVE_INFINITY;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++){
+                int state=reads.uniformPlane(b.x0,b.z0,b.x1,b.z1,y);
+                if(state==0)continue;
+                if(state<0||!nativePlainCell(state)||!inertEscapeCube(state)
+                        ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return null;
+                if(y+1.0<=feet.y())floorY=Math.max(floorY,y+1.0);
+                else if(y>=feet.y()+(double)width)roofY=Math.min(roofY,y);
+                else return null;
+            }
+        }
+        if(!Double.isFinite(roofY)||grounded&&feet.y()!=floorY)return null;
+        double dy=Math.max(floorY-feet.y(),Math.min(wanted.y(),roofY-(feet.y()+width)));
+        var moved=moveBody(feet,wanted,width,width,false,0,false,true);
+        if(moved.horizontalCollision()||moved.onGround()!=(wanted.y()<dy)
+                ||!moved.position().equals(new Vec3(feet.x()+wanted.x(),feet.y()+dy,feet.z()+wanted.z()))
+                ||moved.velocity().x()!=wanted.x()||moved.velocity().z()!=wanted.z())return null;
+        return moved;
     }
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);

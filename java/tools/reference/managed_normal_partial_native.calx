@@ -1,0 +1,55 @@
+/// Native physical INITIALIZE_LIGHT read, decorated whole journal writer, and cold packed BE owner.
+module managed_normal_partial_native
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Whole,decorated_saved,journal_bytes}
+import storage.chunk.{ChunkData,ChunkFormat}
+import storage.region.{Compression}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import world.chunk.{BlockStates}
+import world.light.{LightStates}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+import worldgen.generator.{Parked}
+import worldgen.blending.{chunk_biomes}
+import std.fs.{read}
+import std.io.{write,flush}
+fn word(out: mut List<u8>,v: u32){for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn emit(out: mut List<u8>,bytes: List<u8>){word(mut out,u32.wrap(bytes.len()));out.extend(bytes.copy())}
+pub fn main(){
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let format=ChunkFormat.new(reg)!
+    let context=ChunkContext {format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let light=LightStates.new()
+    var out=List<u8>();word(mut out,9u32)
+    for i in 0..9 {
+        let raw=read("physical-{i}.nbt")!
+        var at=0usize;var budget=Accounter.unlimited()
+        let Tag.Compound(root)=read_unnamed(raw,mut at,mut budget)! else panic("native managed proto root")
+        let input=ChunkData.parse(format,-4,24,root,mut logs)!!
+        if input.status!=format.init_light_status() or input.light_correct {panic("not native managed INITIALIZE_LIGHT")}
+        let pos=input.pos;let update=input.last_update;let structures=input.structures.copy()
+        let quart=chunk_biomes(format,input,-4,24)
+        let made=RegionChunk.saved(f,input,-64,384)
+        var raw_rows=List<u8>();Tag.List(made.part_way_block_entities()).write_any(mut raw_rows)!
+        var full_rows=List<u8>();Tag.List(made.saved_block_entities(f,mut logs)).write_any(mut full_rows)!
+        let saved=decorated_saved(context,light,Parked {x:pos.x,z:pos.z,made:made,biomes:quart,structures:structures,decorated:true})
+        if not saved.init_only or not saved.fresh or not saved.whole or saved.lighted {panic("not native decorated level-34 holder")}
+        let whole=Whole {chunk:saved.chunk,rest:saved.rest!,last_update:update,init_only:saved.init_only,light_on:false}
+        let bytes=journal_bytes(context,pos,whole)!
+        if bytes[4]!=3u8 {panic("native stored save framing")}
+        emit(mut out,bytes);emit(mut out,raw_rows);emit(mut out,full_rows)
+    }
+    write(out);flush()
+}

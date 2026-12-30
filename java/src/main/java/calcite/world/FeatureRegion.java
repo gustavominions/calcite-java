@@ -740,6 +740,24 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:brushable_block",fields);
     }
 
+    /** Actual native ProtoChunk part-way save: keep original fields and key order,
+     * including raw DUMMY markers, never a LevelChunk keepPacked projection. */
+    static List<CompoundTag> partWayBlockEntityTags(Chunk chunk){
+        if(chunk.savedInput||chunk.imposter)throw new IllegalStateException("only actual fresh proto block entities may be parked here");
+        var order=GeneratedBlockEntityOrder.partWay(chunk.realOrder,chunk.pending);
+        if(order.size()!=chunk.blockEntities.size())throw new IllegalStateException("proto block entity owner map disagrees with tags");
+        var rows=new ArrayList<CompoundTag>(order.size());
+        for(var at:order){var entity=chunk.blockEntities.get(at);
+            if(entity==null||!(entity.data instanceof CompoundTag raw)||raw.children().containsKey("keepPacked")||
+                    !(raw.children().get("id") instanceof StringTag id)||
+                    entity.real==id.value().equals("DUMMY")||
+                    (entity.real?(chunk.realOrder==null||!chunk.realOrder.contains(at)):(chunk.pending==null||!chunk.pending.contains(at))))
+                throw new IllegalStateException("unresolved fresh proto block entity "+at);
+            rows.add(raw);
+        }
+        return List.copyOf(rows);
+    }
+
     /** Native full save map/key order for actual generated real and pending
      * block entities. Preserve the existing state/type validation and tags. */
     static List<CompoundTag> blockEntityTags(Chunk chunk) {

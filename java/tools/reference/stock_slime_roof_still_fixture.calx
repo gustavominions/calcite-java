@@ -1,0 +1,336 @@
+/// Actual pinned native Entities stock slime roof and zero movement speed cases, with exact native ChunkReads and pristine FULL flat scalar Level adapter.
+module test.stock_slime_roof_still_fixture
+
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.chunk_reads.{ChunkReads,READ_FULL,READ_BIOMES,HELD_NONE,NOT_HELD}
+import world.inside.{GatewayExit,Gateways,Rain}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+import random.legacy.{LegacyRandom}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+import world.movement.{MovementStates}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+
+struct Plain {}
+impl StackSizes for Plain {
+    fn stack_most(self,stack:Tag)->i32{_=stack
+        return 64}
+}
+impl Wearing for Plain {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? { _ = stack
+        _ = name
+        return none }
+    fn worn_types(self, set: Tag) -> List<i32> { _ = set
+        return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> { _ = stack
+        return List<(i32, JavaHashMap<String, Tag>)>() }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c+1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+fn registry(index: usize, name: str) -> Registry {
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+struct Cut { cache: ChunkReads; roof:bool; rain:bool; time:i64 }
+// Pristine FULL configured flat spawn cohort. Every probe of these
+// signed starting/colliding and stationary bodies is within its loaded ring.
+impl Cut {
+    fn full(self,k:i64)->bool{_=(self.time,k);return true}
+    fn state(self,k:i64,y:i32)->u32?{
+        if self.full(k) and y>=-64 and y<320{return some(self.flat_layer_state(y))}
+        return none
+    }
+    fn peek(self,k:i64)->bool{
+        let h=self.cache.peek_full(k)
+        if h==NOT_HELD{
+            self.cache.miss(k,READ_FULL,self.full(k),false)
+            return true
+        }
+        return h!=HELD_NONE
+    }
+}
+impl CollisionBlocks for Cut {
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{return self.state(ChunkPos{x:x>>4,z:z>>4}.pack(),y)!=none}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        let held=self.cache.peek_full(k)
+        if held==HELD_NONE{return false}
+        if held==NOT_HELD and self.full(k){self.cache.miss(k,READ_FULL,true,false)}
+        return self.state(k,y)!=none
+    }
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if y>=-64 and y<320{_=self.cache.get(k,READ_FULL,self.full(k),true)}
+        return self.state(k,y)
+    }
+    fn swept_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if not self.peek(k){return none}
+        return self.state(k,y)
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{
+        let k=ChunkPos{x:cx,z:cz}.pack()
+        return self.peek(k) and self.state(k,y)!=none
+    }
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{
+        _=(cx,cz,y0,y1)
+        return false
+    }
+    fn flat_layer_state(self,y:i32)->u32{
+        return if y == -64{88u32}else if y < -61{10u32}else if y == -61{9u32}else if self.roof and y == -54{10u32}else{0u32}
+    }
+    fn read_air(self,x0:i32,y0:i32,z0:i32,x1:i32,y1:i32,z1:i32)->bool{
+        if y0< -60 or y1>=320 or y0>y1 or (self.roof and y0<= -54 and y1>= -54){return false}
+        if x0>>4==x1>>4 and z0>>4==z1>>4{_=self.collision_state(x0,y0,z0);return true}
+        return self.asks_nothing(x0,z0,x1,z1)
+    }
+    fn asks_nothing(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        for cz in (z0>>4)..=(z1>>4){for cx in (x0>>4)..=(x1>>4){if not self.cache.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}}}
+        return true
+    }
+    fn flat_about(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        return self.look_about(x0,z0,x1,z1)
+    }
+    fn flat_to_ask(self,x0:i32,z0:i32,x1:i32,z1:i32,top:i32)->bool{
+        _=(x0,z0,x1,z1)
+        return top<320
+    }
+    fn ask_sweep(self,x0:i32,y0:i32,z0:i32,x1:i32,y1:i32,z1:i32)->bool{
+        if self.asks_nothing(x0,z0,x1,z1){return true}
+        if x0>>4==x1>>4 and z0>>4==z1>>4{return self.peek(ChunkPos{x:x0>>4,z:z0>>4}.pack())}
+        for z in z0..=z1{for y in y0..=y1{for x in x0..=x1{
+            if (x==x0 or x==x1) and (y==y0 or y==y1) and (z==z0 or z==z1){continue}
+            _=self.peek(ChunkPos{x:x>>4,z:z>>4}.pack())
+        }}}
+        return true
+    }
+    fn look_about(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        if x0>>4==x1>>4 and z0>>4==z1>>4{
+            let k=ChunkPos{x:x0>>4,z:z0>>4}.pack()
+            let held=self.cache.peek_full(k)
+            if held!=NOT_HELD{return held!=HELD_NONE}
+            if not self.full(k){return false}
+            self.cache.miss(k,READ_FULL,true,false)
+            return true
+        }
+        for cz in (z0>>4)..=(z1>>4){
+            for cx in (x0>>4)..=(x1>>4){
+                if not self.cache.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}
+            }
+        }
+        return true
+    }
+}
+impl Rain for Cut {
+    fn rains_at_all(self)->bool{return self.rain}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{
+        if not self.rain or (self.roof and y<= -54){return false}
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        _=self.cache.get(k,READ_FULL,true,true)
+        _=self.cache.get(k,READ_BIOMES,true,false)
+        return true
+    }
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{return self.rains_on(x,y,z)}
+    fn ask_rain(self,x:i32,y:i32,z:i32,top:i32){
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if not self.rain or (self.cache.hit(k,READ_BIOMES,false) and self.cache.hit(k,READ_FULL,true)){return}
+        if not self.rains_on(x,y,z){_=self.rains_on(x,top,z)}
+    }
+}
+impl Gateways for Cut {
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=(x,y,z)
+        return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{return true}
+    fn end_leads_within(self)->bool{return false}
+    fn end_exit_within(self)->(f64,f64,f64,f32,f32)?{return none}
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=(x,y,z)
+        return false}
+}
+impl MobLight for Cut {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Cut {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Cut {
+    fn level_time(self) -> i64 {
+        return self.time
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0u64
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        _=i
+        panic("no changed terrain")
+    }
+}
+
+impl EntityTicking for Cut{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{_=(chunk_x,chunk_z);return true}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{_=(chunk_x,chunk_z);return true}
+}
+fn snapshot(cache: ChunkReads)->String{
+    let s=cache.slots()
+    var out=String("[")
+    for i in 0usize..12{
+        if i>0{out.push_str(", ")}
+        out.push_str("{s[i]}")
+    }
+    out.push_str("]\tslots=[")
+    for i in 0usize..4{
+        if i>0{out.push_str(",")}
+        if let (k,st)=cache.slot(i){out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}:{st}")}
+        else{out.push_str("none")}
+    }
+    out.push_str("] pending=[")
+    for i in 0..cache.pending(){
+        if i>0{out.push_str(",")}
+        let (k,lv)=cache.pending_at(i)
+        out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}@{lv}")
+    }
+    out.push_str("]")
+    return out
+}
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+fn row(x:f64,y:f64,z:f64,roof:bool,ground:bool,vy:f64)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=parse(String(#"{id:"minecraft:slime",Pos:[8.5d,-60.0d,8.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],Size:0,Health:1.0f,OnGround:0b,wasOnGround:0b,PersistenceRequired:1b,Invulnerable:1b}"#))! else panic("saved")
+    var r=data.copy()
+    r.insert(String("UUID"),uuid_tag((3242i64,83i64)))
+    r.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(z)]))
+    r.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(vy),Tag.Double(0.0)]))
+    if ground{r.insert(String("OnGround"),Tag.Byte(1i8));r.insert(String("wasOnGround"),Tag.Byte(1i8))}
+    if not roof{
+        let attrs=parse(String(#"[{id:"minecraft:movement_speed",base:0.0d}]"#))!
+        r.insert(String("attributes"),attrs)
+    }
+    return r
+}
+fn before(cache:ChunkReads,seed:i64){
+    var random=LegacyRandom.new(seed)
+    cache.clear();cache.taken()
+    for _ in 0..random.next_int_below(9){
+        let x=random.next_int_below(5)-2
+        let z=random.next_int_below(5)-2
+        _=cache.get(ChunkPos{x:x,z:z}.pack(),READ_FULL,true,random.next_int_below(2)==0)
+    }
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="slime"{kind=u32.wrap(i);break}}
+    for roof in [true,false]{
+        var random=LegacyRandom.new(3053i64)
+        for round in 0i64..if roof{20i64}else{40i64}{
+            let rx=random.next_double()*36.0-10.0;let rz=random.next_double()*36.0-10.0
+            _=random.next_int_below(1)
+            let (x,z)=if roof{(rx,rz)}else{(17.26,8.5)}
+            var reference=List<String>()
+            for fast in [false,true]{
+                var es=Entities.new();es.mob_drops=false;es.mob_griefing=false;es.fast_slime_enabled=fast
+                var level=Cut{cache:ChunkReads.new(),roof:roof,rain:round%3==2,time:0i64}
+                var seeds=Seeds{base:some(3053i64+round)};var lines=List<Entry>();let id=1
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(x,if roof{-59.9}else{-60.0},z,roof,not roof,if roof{2.8}else{-0.0784000015258789}),mut lines)!)
+                es.tick_again(id,0u64)
+                for turn in 1i64..=if roof{8i64}else{60i64}{
+                    before(level.cache,round*100+turn-1)
+                    es.game_time=turn;level.time=turn
+                    var sounds=List<EntitySound>()
+                    let hits=es.fast_slime_hits
+                    es.begin_tick()
+                    while es.tick_next_live(u64.MAX,f,m,t,lf,Plain{},mut level,-64,false,List<Follower>(),mut sounds,none){}
+                    es.end_tick();_=es.take_shown()
+                    let a=es.mob(id);let b=a.living.body
+                    let line="{roof}\t{round}\t{turn}\t{b.x.to_bits()}\t{b.y.to_bits()}\t{b.z.to_bits()}\t{b.vx.to_bits()}\t{b.vy.to_bits()}\t{b.vz.to_bits()}\t{b.fall.to_bits()}\t{b.on_ground}\t{b.random.raw_seed()}\t{a.no_action_time}\t{b.y_rot.to_bits()}\t{snapshot(level.cache)}"
+                    if not fast{reference.push(line)}else{
+                        if line!=reference[usize.wrap(turn-1)]{panic("native fast/ordinary {roof}/{round}/{turn}: {line} vs {reference[usize.wrap(turn-1)]}")}
+                        println("{line}\t{es.fast_slime_hits-hits}")
+                    }
+                }
+            }
+        }
+    }
+}

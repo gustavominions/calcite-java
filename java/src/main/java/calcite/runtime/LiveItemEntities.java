@@ -241,7 +241,7 @@ public final class LiveItemEntities {
          * could not prove the source, never synthetic dry weather. */
         default Optional<Boolean> ordinaryNativeBodyRain(Vec3 feet,float height){return Optional.empty();}
         default Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){return Optional.empty();}
-        default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,boolean grounded,StockSlimeAi.Turn move){return false;}
+        default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,float movementSpeed,boolean grounded,StockSlimeAi.Turn move){return false;}
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
         /** Already selected ordinary farm travel at a missing neighbor;
          * this private source prefix must precede its actual goal pass. */
@@ -260,6 +260,7 @@ public final class LiveItemEntities {
         default boolean acceptNativeCorpseClimb(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step){return false;}
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        default Move simpleDrySlimeCeiling(Vec3 feet,float width,Vec3 wanted,boolean grounded){return null;}
         default PowderSnowContact nativeStillPowderSnow(Aabb body,Vec3 feet,float width,float height,double fall,boolean admission){return null;}
         default boolean acceptNativeLocalFreeze(Vec3 feet){return false;}
         default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}

@@ -158,6 +158,8 @@ final class NativeResidentChunkReads {
         }else {
             // The native top/rise guard constrains only the new cold
             // multi-column shortcut. A pre-existing cache hit never needs it.
+            // flat_to_ask refuses where the real cache remembers NONE.
+            if(near.keySet().stream().anyMatch(k->slot(k)>=0&&!heldFull(k)))return false;
             var exact=replay==null?null:replay.qualify(current);
             if(exact==null)return false;
             apply(replay,exact);

@@ -3920,15 +3920,15 @@ final class LiveResidentMobs {
         // then accept only the source-selected trace after the body commits.
         boolean nativeReads=!dying&&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty();
         if(nativeReads)world.beginNativeResidentReads(m.pos,m.slime.width(),m.slime.width(),m.slime.eyes(),true,m.ground,true);
-        var turn=m.slime.ai.step(m.uuid,m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
+        var turn=m.slime.ai.step(m.uuid,m.id,m.age+1,m.slime.size,m.slime.movementSpeed(),m.yaw,m.pos,m.velocity,m.ground,
                 m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
                 id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying);
         if(turn==null){if(nativeReads)world.discardNativeResidentReads();return false;}
         boolean fast=false;
-        if(nativeReads&&turn.fastReadEligible()&&!m.noGravity&&m.hurtTime==0&&m.damageCooldown==0&&m.fireTicks<=0&&m.playerMemory==0
+        if(nativeReads&&!m.noGravity&&m.hurtTime==0&&m.damageCooldown==0&&m.fireTicks<=0&&m.playerMemory==0
                 &&m.lastLivingAttacker==null&&m.lastPlayer==null&&m.target==null
                 &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty())
-            fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.ground,turn);
+            fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.slime.movementSpeed(),m.ground,turn);
         if(nativeReads){
             boolean accepted=fast||turn.eventsAsked();
             if(fast||turn.eventsAsked())world.discardNativeResidentReads();

@@ -1959,7 +1959,7 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     /** Existing exact managed realm, cold sidecar-free level-34 pre-generation and resume.
-     * Only a stock End generation owner is admitted; its native initial mobs step is disabled. */
+     * Stock End or normal noise Overworld with an exact negative initial farm. */
     public synchronized ManagedRealmPartialChunks.Result managedChunk(String owner,String dimension,
             CompoundTag request,ChunkPos center,Path assets,boolean finish)throws IOException{
         return managedChunk(owner,dimension,request,center,assets,finish,null);
@@ -1969,13 +1969,20 @@ public final class SavedWorldStart implements AutoCloseable {
         active();requireKnownSave();
         ManagedRuntimeLease.requireAbsent(root,dimension);
         if(stockClockSave!=null)throw new IOException("managed partial chunks require a new cold stock owner");
-        if(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
-                ||!new StringTag("minecraft:end").equals(request.children().get("generator")))
-            throw new IOException("managed partial chunks currently require the exact stock End generator");
+        boolean normal=ManagedRealmPartialChunks.normalNoise(request);
+        if(!normal&&(!new StringTag("minecraft:the_end").equals(request.children().get("dimension_type"))
+                ||!new StringTag("minecraft:end").equals(request.children().get("generator"))))
+            throw new IOException("managed partial chunks require stock End or exact negative-farm normal noise");
+        ManagedRealmPartialChunks.requireNegativeNoiseRoll(request,center);
+        var bundle=normal?VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")):null;
+        var templates=normal?new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
+                JigsawPools.openStock(bundle),StockStructureTemplates.open(bundle)):null;
         var prepared=prepareManagedRealm(owner,dimension,request,SurfaceAssets.open(assets.resolve("surface.json.gz")),
-                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),templates);
+        if(flag(prepared.generation().settings().children().get("generate_structures"),true))throw new IOException("managed partial requires structure-free generation");
+        var normalFarm=normal?calcite.runtime.StockSpawnSettings.load(bundle):null;
         var folder=directory(dimensionPath(dimension),true);
-        var result=ManagedRealmPartialChunks.run(root,folder,dimension,request,prepared.generation(),center,metadata().time(),finish,rescue,witness);
+        var result=ManagedRealmPartialChunks.run(root,folder,dimension,request,prepared.generation(),center,metadata().time(),finish,rescue,witness,normalFarm);
         if(rescue!=null&&result.journalAppended()&&!checkpointDrainedRescue())throw new IOException("managed chunk journal retained: exact physical save not proven");
         return result;
     }

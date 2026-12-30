@@ -344,6 +344,27 @@ public final class FreshStockLighting {
         return ChunkNbtDocument.createFull(pos,bottom).withTag(new CompoundTag(ordered));
     }
 
+    /** Fresh managed normal-noise stage shares the native level-34 body writer,
+     * with only its actual raw proto block entities restored after independent
+     * validation. The ordinary empty-border gate remains unchanged. */
+    static ChunkNbtDocument parkManagedNoiseInitializeLight(FreshStockDecoration.Column column,long gameTime)throws java.io.IOException{
+        if(!column.entities().isEmpty()||!column.pois().isEmpty()||!LegacyProtoCompletion.emptyStructures(column.structures()))
+            throw new java.io.IOException("managed noise partial would need additional storage owners");
+        ManagedPartialBlockEntities.validate(column.blockEntities(),column.terrain());
+        var bare=parkOrdinaryInitializeLight(new FreshStockDecoration.Column(column.terrain(),column.ticks(),column.structures()),gameTime);
+        var fields=new LinkedHashMap<>(bare.tag().children());
+        fields.put("block_entities",new ListTag(column.blockEntities().isEmpty()?0:10,new ArrayList<Tag>(column.blockEntities())));
+        return bare.withTag(new CompoundTag(fields));
+    }
+    /** Terminal cold managed source has only retained block biomes, not a
+     * generated quart palette. The actual retained waiting BEs stay packed. */
+    static Storage finishManagedNoiseStorage(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,long gameTime){
+        var registry=GeneratedBlockRegistry.stock();var light=settle(center,decorated,sky,registry);var column=decorated.get(center);
+        var doc=save(column,light,SavedChunkTicks.WORLDGEN,gameTime,registry,false);
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.put("LastUpdate",new LongTag(gameTime));
+        return new Storage(doc.withTag(new CompoundTag(fields)),column.entities(),column.pois());
+    }
+
     /** Serialize the actual generated decorated column before any lighting operation.
      * Empty entity/POI/structure state only: the narrow managed Anvil owner has no
      * live sidecar authority. All six unlit heightmaps and quart palettes are retained. */

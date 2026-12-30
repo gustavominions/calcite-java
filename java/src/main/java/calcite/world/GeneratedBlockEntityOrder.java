@@ -88,6 +88,16 @@ final class GeneratedBlockEntityOrder {
         List<Pos> order(){return keys.keySet().stream().map(Key::pos).toList();}
     }
 
+    /** Native part_way_block_entities: original ProtoChunk pending/real maps,
+     * not the new LevelChunk maps constructed for a FULL save. */
+    static List<Pos> partWay(RealPositions proto,PendingPositions pending){
+        var waits=pending==null?List.<Pos>of():pending.order();
+        var set=HashSet.<Key>newHashSet(Math.max(12,waits.size()));
+        for(var pos:waits)set.add(new Key(pos));
+        if(proto!=null)for(var pos:proto.order())set.add(new Key(pos));
+        return set.stream().map(Key::pos).toList();
+    }
+
     /** Native saved_block_entities: insert kept real keys into a new open map
      * in ProtoChunk map order, copy pending map into LevelChunk's reserved map,
      * then a HashSet of pending keys followed by the real map's keys.

@@ -97,7 +97,7 @@ public final class ManagedRealmPartialChunks {
     /** Recovery chooses a different header write timestamp. Authenticate all logical rows,
      * all 1024 occupied slots and an optional exact FULL receipt, not an obsolete MCA timestamp. */
     private static Reopened reopen(Path region,Path target,ChunkPos center,List<ChunkPos> positions,
-            SavedChunkFeed.Dimension bounds,Receipt saved,Path fullReceiptPath,Path stageReceiptPath)throws IOException{
+            SavedChunkFeed.Dimension bounds,Receipt saved,Path fullReceiptPath,Path stageReceiptPath,boolean normalNoise)throws IOException{
         boolean journaled=!saved.journal.equals("none");
         if(!journaled&&!saved.region.equals(digest(target)))throw new IOException("managed partial receipt stale or FULL already committed");
         try(var files=Files.list(region)){if(!files.toList().equals(List.of(target)))throw new IOException("managed stage region set changed");}
@@ -121,11 +121,13 @@ public final class ManagedRealmPartialChunks {
                 }
                 if(!digest(row).equals(hash))throw new IOException("managed partial row changed");
                 if(!doc.position().equals(pos)||doc.status().filter("minecraft:initialize_light"::equals).isEmpty()
-                        ||!new ByteTag((byte)0).equals(doc.tag().children().get("isLightOn")))
+                        ||(normalNoise?doc.tag().children().containsKey("isLightOn"):!new ByteTag((byte)0).equals(doc.tag().children().get("isLightOn"))))
                     throw new IOException("unexpected managed partial column stage "+doc.status());
-                var terrain=TerrainHandoff.retainedForLighting(doc,bounds,true);
-                columns.put(pos,new FreshStockDecoration.Column(terrain,SavedChunkTicks.WORLDGEN.read(pos,doc.tag()),
-                        (CompoundTag)doc.tag().children().get("structures")));
+                var terrain=normalNoise?TerrainHandoff.retainedManagedPartWayForLighting(doc,bounds):TerrainHandoff.retainedForLighting(doc,bounds,true);
+                var structures=(CompoundTag)doc.tag().children().get("structures");
+                if(normalNoise&&!LegacyProtoCompletion.emptyStructures(structures))throw new IOException("managed noise partial has foreign structures");
+                var waiting=normalNoise?ManagedPartialBlockEntities.cold(ManagedPartialBlockEntities.raw(doc),terrain):List.<CompoundTag>of();
+                columns.put(pos,new FreshStockDecoration.Column(terrain,SavedChunkTicks.WORLDGEN.read(pos,doc.tag()),structures,waiting));
             }
         }
         return new Reopened(columns,bytes,full);
@@ -145,6 +147,7 @@ public final class ManagedRealmPartialChunks {
         for(Path at=folder;!at.equals(root);at=at.getParent())
             if(!Files.isDirectory(at,NOFOLLOW_LINKS))throw new IOException("managed realm path not real");
         ManagedAnvilRealm.verify(root,folder,binding.descriptor);
+        requireNegativeNoiseRoll(binding.descriptor(),binding.center());
         emptySidecars(folder);
         var positions=neighborhood(binding.center());
         Path receiptDir=root.resolve(".calcite-java-managed-stages");
@@ -326,8 +329,18 @@ public final class ManagedRealmPartialChunks {
         return cut;
     }
 
+    static boolean normalNoise(CompoundTag request){return new StringTag("minecraft:overworld").equals(request.children().get("dimension_type"))&&
+            new StringTag("minecraft:overworld").equals(request.children().get("generator"));}
+    static void requireNegativeNoiseRoll(CompoundTag request,ChunkPos center)throws IOException{
+        if(normalNoise(request)&&(!(request.children().get("seed") instanceof LongTag seed)||
+                !calcite.runtime.StockSpawnSettings.zeroInitialFarmRoll(seed.value(),center)))
+            throw new IOException("managed partial normal noise requires exact native zero first farm roll");
+    }
     static Result run(Path root,Path folder,String name,CompoundTag request,StockWorldGeneration generation,
-            ChunkPos center,long gameTime,boolean finish,StockWorldRescue rescue,JournalCut witness)throws IOException{
+            ChunkPos center,long gameTime,boolean finish,StockWorldRescue rescue,JournalCut witness,calcite.runtime.StockSpawnSettings normalFarm)throws IOException{
+        boolean normalNoise=normalFarm!=null;
+        if(normalNoise!=normalNoise(request)||normalNoise&&!generation.stockInitialFarmGeneration())throw new IOException("managed partial generation owner differs");
+        requireNegativeNoiseRoll(request,center);
         var positions=neighborhood(center);
         for(Path parent=folder.getParent();!parent.equals(root);parent=parent.getParent())
             if(Files.exists(parent.resolve("calcite-world.dat"),NOFOLLOW_LINKS))throw new IOException("nested managed world");
@@ -343,15 +356,18 @@ public final class ManagedRealmPartialChunks {
         if(existing!=null)verifyReceipt(existing,meta,journal,center);
         if(finish){
             if(existing==null)throw new IOException("missing managed stage receipt");
-            var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt);
+            var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt,normalNoise);
             if(reopened.full)return new Result(center,9,reopened.bytes,true);
-            var full=FreshStockLighting.finishStorage(center,reopened.columns,generation.sky(),SavedChunkTicks.WORLDGEN,existing.time,GeneratedBlockRegistry.stock());
+            if(normalNoise&&!normalFarm.provesNoInitialFarm(generation.seed(),center,reopened.columns.get(center).terrain().column()))
+                throw new IOException("cold managed partial lacks exact native zero-farm proof");
+            var full=normalNoise?FreshStockLighting.finishManagedNoiseStorage(center,reopened.columns,generation.sky(),existing.time):
+                    FreshStockLighting.finishStorage(center,reopened.columns,generation.sky(),SavedChunkTicks.WORLDGEN,existing.time,GeneratedBlockRegistry.stock());
             byte[] body=full.document().bytes();
             if(body.length>900000||!full.entities().isEmpty()||!full.pois().isEmpty())throw new IOException("managed FULL requires unsupported sidecar");
             ManagedAnvilRealm.verify(root,folder,request);emptySidecars(folder);
             if(!meta.equals(digest(descriptor)))throw new IOException("managed descriptor changed before FULL publication");
             // Revalidate rows immediately before any append/physical write.
-            if(reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt).full)
+            if(reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt,normalNoise).full)
                 throw new IOException("managed center already FULL");
             if(rescue!=null){
                 byte[] intended=(digest(small(receipt))+"\n"+digest(body)+"\n").getBytes(StandardCharsets.US_ASCII);
@@ -370,7 +386,7 @@ public final class ManagedRealmPartialChunks {
         if(existing!=null){
             if(rescue==null)throw new IOException("managed stage receipt already exists");
             if(Files.exists(target,NOFOLLOW_LINKS)){
-                var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt);
+                var reopened=reopen(region,target,center,positions,bounds,existing,fullReceipt,receipt,normalNoise);
                 if(reopened.full)throw new IOException("managed center already FULL");
                 return new Result(center,9,reopened.bytes,false);
             }
@@ -379,13 +395,18 @@ public final class ManagedRealmPartialChunks {
         }
         empty(region);
         var job=generation.begin(center);while(job.advance()){}
-        var generated=job.take().orElseThrow(()->new IOException("generation did not produce managed neighborhood"));
+        if(normalNoise&&!(job instanceof FreshStockDecoration))throw new IOException("managed partial lacks fresh normal decoration owner");
+        var generated=(normalNoise?((FreshStockDecoration)job).takeManagedPartWay():job.take())
+                .orElseThrow(()->new IOException("generation did not produce managed neighborhood"));
+        if(normalNoise&&!normalFarm.provesNoInitialFarm(generation.seed(),center,generated.get(center).terrain().column()))
+            throw new IOException("managed partial lacks exact native zero-farm proof");
         var rows=new ArrayList<String>();var images=new ArrayList<StockWorldRescue.TerrainImage>();long bytes=0;
         Path stage=Files.createTempDirectory(receiptDir,".stage-");
         try{
             try(var file=AnvilRegionFile.open(stage,center.regionX(),center.regionZ(),true)){
                 for(var pos:positions){
-                    var doc=FreshStockLighting.parkManagedInitializeLight(Objects.requireNonNull(generated.get(pos)),gameTime);
+                    var column=Objects.requireNonNull(generated.get(pos));
+                    var doc=normalNoise?FreshStockLighting.parkManagedNoiseInitializeLight(column,gameTime):FreshStockLighting.parkManagedInitializeLight(column,gameTime);
                     byte[] row=doc.bytes();if(row.length>900000)throw new IOException("managed partial requires external chunk storage");
                     rows.add(digest(row));bytes+=row.length;
                     if(rescue!=null)images.add(new StockWorldRescue.TerrainImage(pos,doc.tag(),AnvilCompression.DEFLATE.compress(row)));

@@ -13,13 +13,14 @@ final class StockSavedSlime {
     private static final Set<String> FIELDS=Set.of("id","UUID","Size","wasOnGround","Pos","Motion","Rotation",
             "Health","OnGround","Invulnerable","Silent","NoAI","NoGravity","PersistenceRequired","LeftHanded",
             "DeathTime","HurtTime","fall_distance","current_impulse_context_reset_grace_time",
-            "last_hurt_by_mob","ticks_since_last_hurt_by_mob","last_hurt_by_player","last_hurt_by_player_memory_time");
+            "last_hurt_by_mob","ticks_since_last_hurt_by_mob","last_hurt_by_player","last_hurt_by_player_memory_time","attributes");
     final int size;
     final boolean active,damageable;
+    final boolean stillSpeed;
     StockSlimeAi ai;
     boolean wasGround;
     private int quiet;
-    private StockSavedSlime(int size,boolean wasGround,boolean active,boolean damageable){this.size=size;this.wasGround=wasGround;this.active=active;this.damageable=damageable;}
+    private StockSavedSlime(int size,boolean wasGround,boolean active,boolean damageable,boolean stillSpeed){this.size=size;this.wasGround=wasGround;this.active=active;this.damageable=damageable;this.stillSpeed=stillSpeed;}
     static StockSavedSlime read(Map<String,Tag> f){
         boolean durable=flag(f,"Invulnerable"),idle=flag(f,"NoAI");
         if(!FIELDS.containsAll(f.keySet())||!idle&&flag(f,"NoGravity")
@@ -48,15 +49,24 @@ final class StockSavedSlime {
         int stored=f.get("Size") instanceof IntTag n?n.value():0;
         // Outside this stock range keep the original sidecar. Never scan a large AABB at admission.
         if(stored<0||stored>3||h.value()>(stored+1)*(stored+1))return null;
-        return new StockSavedSlime(stored+1,flag(f,"wasOnGround"),!flag(f,"NoAI"),!durable);
+        boolean stillSpeed=f.containsKey("attributes");
+        // Native CAL-3242 stationary stock case: only one exact zero base.
+        // No modifiers, arbitrary values or other attribute authority.
+        if(stillSpeed&&(idle||!(f.get("attributes") instanceof ListTag attrs)||attrs.elementType()!=10||attrs.elements().size()!=1
+                ||!(attrs.elements().getFirst() instanceof CompoundTag attr)||!attr.children().keySet().equals(Set.of("id","base"))
+                ||!new StringTag("minecraft:movement_speed").equals(attr.children().get("id"))
+                ||!(attr.children().get("base") instanceof DoubleTag b)||Double.doubleToRawLongBits(b.value())!=0))return null;
+        return new StockSavedSlime(stored+1,flag(f,"wasOnGround"),!flag(f,"NoAI"),!durable,stillSpeed);
     }
     static boolean flag(Map<String,Tag> f,String key){return f.get(key) instanceof ByteTag b&&b.value()!=0;}
     float width(){return .52F*size;}
+    float movementSpeed(){return stillSpeed?0F:.2F+.1F*size;}
     float eyes(){return .325F*size;}
     boolean held(LiveItemEntities.World world,Vec3 pos,boolean grounded){
         return (grounded?world.simpleDryFloor(pos,width(),width(),SavedBodyMotion.REST,true):
                 world.simpleDryAir(pos,width(),width(),SavedBodyMotion.REST))!=null||
-                (active||damageable)&&!grounded&&world.simpleDryFloor(pos,width(),width(),SavedBodyMotion.REST,false)!=null;
+                (active||damageable)&&!grounded&&world.simpleDryFloor(pos,width(),width(),SavedBodyMotion.REST,false)!=null
+                ||active&&world.simpleDrySlimeCeiling(pos,width(),SavedBodyMotion.REST,grounded)!=null;
     }
     LiveResidentMobs.Type type(){return new LiveResidentMobs.Type(width(),width(),size*size,false,10);}
     /** Mob.base_tick_end: a slime has no ambient sound, even when its interval expires. */
