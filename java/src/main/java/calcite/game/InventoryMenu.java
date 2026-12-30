@@ -119,6 +119,9 @@ public final class InventoryMenu<S> {
         /** Called before processing predictions, including for action paths that threw. */
         default void finishClick(Header h, ActionOutcome outcome) {}
         default void suppressClickError(Header h, Predictions known) {}
+        /** Only slots belonging to the player's real inventory, rather than
+         * an external station or its private crafting/recipe grid. */
+        default boolean playerInventoryListener(int n){return n>=5;}
         default void inventoryChanged(int n, S stack) {}
         default ActionOutcome specialClick(Header h) { return ActionOutcome.UNSUPPORTED; }
         /** Optional container-specific handling before the stock player-slot actions. */
@@ -298,6 +301,12 @@ public final class InventoryMenu<S> {
         synced = true;
     }
 
+    /** The verified peer already received its initial inventory bootstrap.
+     * Seed only the listener snapshots after its initial advancement pass. */
+    public void rememberCurrentListeners(){
+        for(int n=0;n<size;n++)last.set(n,world.slot(n));
+    }
+
     /** Restore the shared storage view when the player's crafting table closes. */
     public void takeCraftingTableView(InventoryMenu<S> table) {
         if (container != 0 || table.container == 0)
@@ -412,7 +421,7 @@ public final class InventoryMenu<S> {
     private void listen(int n, S current) {
         if (world.sameStack(last.get(n), current)) return;
         last.set(n, current);
-        if (n >= 5) world.inventoryChanged(n, current);
+        if (world.playerInventoryListener(n)) world.inventoryChanged(n, current);
     }
 
     private void resetQuickCraft() {

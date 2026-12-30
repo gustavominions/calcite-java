@@ -94,6 +94,38 @@ public final class StockPlayInventoryOwner {
         brewedReceipts=Objects.requireNonNull(receiver);
     }
 
+    @FunctionalInterface interface InventoryReceipts {
+        void changed(Stack stack,Consumer<byte[]> output);
+    }
+    private InventoryReceipts inventoryReceipts;
+    private boolean inventoryReceiptsStarted;
+    void bindInventoryReceipts(InventoryReceipts receiver){
+        check();
+        if(inventoryReceipts!=null)throw new IllegalStateException("stock inventory listener already installed");
+        inventoryReceipts=Objects.requireNonNull(receiver);
+    }
+    /** Initial saved stacks must be heard once, after the verified peer has
+     * become active; the bootstrap content was assembled before this binding. */
+    void startInventoryReceipts(Consumer<byte[]> sink){
+        check();
+        if(inventoryReceipts==null||inventoryReceiptsStarted)return;
+        if(tableOpen())throw new IllegalStateException("initial inventory listener has an external menu");
+        for(int n=5;n<=45;n++){
+            Stack stack=inventory.menuSlot(n);
+            if(stack!=null)inventoryReceipts.changed(stack,sink);
+        }
+        menu.rememberCurrentListeners();
+        inventoryReceiptsStarted=true;
+    }
+    /** Preserve the prior bounded path for non-stock and speculative guest
+     * menus. Their draft clicks are never an ordinary stock receipt. */
+    boolean pollsInventoryAdvancements(){
+        return !inventoryReceiptsStarted||storage!=null&&storage.contents instanceof LocalStockMenu;
+    }
+    private void inventoryReceipt(Stack stack,Consumer<byte[]> sink){
+        if(inventoryReceiptsStarted)inventoryReceipts.changed(stack,sink);
+    }
+
     record CraftReceipt(String recipe,List<Stack> grid,boolean special) {}
     void bindCraftReceipts(Consumer<CraftReceipt> receiver) {
         check();
@@ -712,34 +744,55 @@ public final class StockPlayInventoryOwner {
             output.accept(packet);
         }
     }
-    /** Apply mending to equipped damaged stacks, returning the XP left to award. */
-    int repairExperience(int amount) {
+    record ExperienceRepair(int remaining,boolean changed) {}
+    private static final PlayerInventory.Equipment[] MENDING_ORDER=PlayerInventory.Equipment.values();
+
+    /** Native repairPlayerItems for the already admitted stock equipment. The
+     * owner lends its existing gameplay RNG; never draw from a private stream.
+     * A one-point repair spends zero XP but still changes the physical stack. */
+    ExperienceRepair repairExperience(int amount,java.util.random.RandomGenerator random) {
         check();
         int remaining=amount;
-        var slots=List.of(PlayerInventory.Equipment.MAINHAND,PlayerInventory.Equipment.OFFHAND,
-                PlayerInventory.Equipment.FEET,PlayerInventory.Equipment.LEGS,
-                PlayerInventory.Equipment.CHEST,PlayerInventory.Equipment.HEAD);
+        boolean changed=false;
         while(remaining>0){
-            var picks=new ArrayList<PlayerInventory.Equipment>();
-            for(var slot:slots){
+            int eligible=0;
+            for(int i=0;i<MENDING_ORDER.length;i++){
+                var slot=MENDING_ORDER[i];
                 Stack s=slot==PlayerInventory.Equipment.MAINHAND?held():inventory.worn(slot);
-                if(s!=null&&StockEnchantments.level(s,"minecraft:mending")>0&&
-                        items.effective(s,Component.DAMAGE) instanceof NumberValue n&&n.value()>0)picks.add(slot);
+                if(s!=null&&s.item()<ScalarItemStacks.builtin().itemCount()&&
+                        items.effective(s,Component.MAX_DAMAGE) instanceof NumberValue max&&max.value()>0&&
+                        items.effective(s,Component.UNBREAKABLE)==null&&
+                        items.effective(s,Component.DAMAGE) instanceof NumberValue n&&n.value()>0&&
+                        StockEnchantments.level(s,"minecraft:mending")>0)
+                    eligible|=1<<i;
             }
-            if(picks.isEmpty())break;
-            var slot=picks.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(picks.size()));
+            if(eligible==0)break;
+            int pick=random.nextInt(Integer.bitCount(eligible));
+            while(pick-->0)eligible&=eligible-1;
+            var slot=MENDING_ORDER[Integer.numberOfTrailingZeros(eligible)];
             Stack s=slot==PlayerInventory.Equipment.MAINHAND?held():inventory.worn(slot);
             int damage=((NumberValue)items.effective(s,Component.DAMAGE)).value();
-            int repaired=(int)Math.min(damage,2L*remaining);
+            int max=((NumberValue)items.effective(s,Component.MAX_DAMAGE)).value();
+            // Stock mending's MultiplyValue factor is 2 for every admitted
+            // level. Native MutableFloat.intValue is a saturating f32 cast.
+            int toRepair=(int)((float)remaining*2.0F);
+            int repaired=Math.min(damage,toRepair);
+            if(repaired<=0)return new ExperienceRepair(0,changed);
+            int kept=Math.max(0,Math.min(damage-repaired,max));
             var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
             for(var change:s.patch())patch.put(change.component(),change);
-            patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue(damage-repaired)));
+            var base=items.effective(new Stack(s.item(),s.count(),List.of()),Component.DAMAGE);
+            if(base instanceof NumberValue n&&n.value()==kept)patch.remove(Component.DAMAGE);
+            else patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue(kept)));
             var next=new Stack(s.item(),s.count(),List.copyOf(patch.values()));
-            if(slot==PlayerInventory.Equipment.MAINHAND)inventory.setMenuSlot(36+selected,next);
+            if(slot==PlayerInventory.Equipment.MAINHAND)inventory.changeMenuSlot(36+selected,next);
             else inventory.setWorn(slot,next);
-            remaining-=(int)((long)repaired*remaining/(2L*remaining));
+            changed=true;
+            // Native wrapping i32 multiplication and truncating division.
+            // Canonical stock orb values are positive saved shorts and never overflow.
+            remaining-=repaired*remaining/toRepair;
         }
-        return remaining;
+        return new ExperienceRepair(remaining,changed);
     }
     private static final PlayerInventory.Equipment[] PASSIVE_ARMOR_SLOTS=PlayerInventory.Equipment.values();
     private Stack[] passiveArmorObserved;
@@ -1476,6 +1529,11 @@ public final class StockPlayInventoryOwner {
             sentData=data;
         }
         @Override public int menuSize(){return start()+36;}
+        @Override public boolean playerInventoryListener(int n){return n>=start()&&n<start()+36;}
+        @Override public void inventoryChanged(int n,Stack stack){inventoryReceipt(stack,output);}
+        @Override public void finishClick(PlayContainerPackets.Header header,InventoryMenu.ActionOutcome outcome){
+            if(inventoryReceiptsStarted&&outcome==InventoryMenu.ActionOutcome.DONE)save();
+        }
         @Override public boolean resultSlot(int n){return n==contents.resultSlot();}
         @Override public boolean ready(){return ready.getAsBoolean()&&valid.getAsBoolean();}
         @Override public boolean spectator(){return spectatorMode();}
@@ -2215,6 +2273,14 @@ public final class StockPlayInventoryOwner {
         }
         int start(){return contents.size();}
         @Override public int menuSize(){return start()+36;}
+        @Override public boolean playerInventoryListener(int n){
+            return !(contents instanceof LocalStockMenu)&&n>=start()&&n<start()+36;
+        }
+        @Override public void inventoryChanged(int n,Stack stack){inventoryReceipt(stack,output);}
+        @Override public void finishClick(PlayContainerPackets.Header header,InventoryMenu.ActionOutcome outcome){
+            if(inventoryReceiptsStarted&&!(contents instanceof LocalStockMenu)&&outcome==InventoryMenu.ActionOutcome.DONE)
+                try{contents.save();}catch(IOException failure){throw new UncheckedIOException(failure);}
+        }
         @Override public boolean resultSlot(int n){return false;}
         @Override public boolean ready(){return ready.getAsBoolean()&&live();}
         @Override public boolean spectator(){return spectatorMode();}
@@ -2361,6 +2427,8 @@ public final class StockPlayInventoryOwner {
         @Override public int craftingSelectedHotbar() { return selected; }
         @Override public Stack craftingTableOffhand() { return inventory.menuSlot(45); }
         @Override public void setCraftingTableOffhand(Stack stack) { inventory.setMenuSlot(45,stack); }
+        @Override public boolean playerInventoryListener(int n){return n>=10&&n<46;}
+        @Override public void inventoryChanged(int n,Stack stack){inventoryReceipt(stack,output);}
         @Override public Stack slot(int n) { return n >= 0 && n <= 9 ? grid[n] : n >= 10 && n < 46 ? inventory.menuSlot(n - 1) : n==46 ? inventory.menuSlot(45) : null; }
         @Override public void setSlot(int n, Stack stack) {
             if (n >= 0 && n <= 9) grid[n] = stack;
@@ -2492,6 +2560,9 @@ public final class StockPlayInventoryOwner {
         @Override public void acted() {}
         @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
         @Override public int craftingSelectedHotbar() { return selected; }
+        @Override public void inventoryChanged(int n,Stack stack){
+            if(inventoryReceiptsStarted)inventoryReceipt(stack,ingress::emitAdvancement);
+        }
         @Override public Stack slot(int n) { return inventory.menuSlot(n); }
         @Override public Stack carried() { return cursor; }
         @Override public void setSlot(int n, Stack stack) { inventory.setMenuSlot(n, stack); }

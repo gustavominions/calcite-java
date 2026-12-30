@@ -116,8 +116,8 @@ final class LiveResidentMobs {
     }
     record Target(int entity,UUID uuid,String type,Vec3 position,Aabb box,float health,int color,boolean sheared,
                   boolean baby) {}
-    enum HitKind { ORDINARY, FALL, ON_FIRE, DROWN, CACTUS, FREEZE, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
-        boolean environmental(){return this==FALL||this==ON_FIRE||this==DROWN||this==CACTUS||this==FREEZE||this==MAGIC||this==WITHER;}
+    enum HitKind { ORDINARY, FALL, VOID, ON_FIRE, DROWN, CACTUS, FREEZE, MAGIC, WITHER, SNOWBALL, CREATIVE_SNOWBALL, FIREBALL, CREATIVE_FIREBALL;
+        boolean environmental(){return this==FALL||this==VOID||this==ON_FIRE||this==DROWN||this==CACTUS||this==FREEZE||this==MAGIC||this==WITHER;}
         boolean fireball(){return this==FIREBALL||this==CREATIVE_FIREBALL;}
         boolean thrown(){return this==SNOWBALL||this==CREATIVE_SNOWBALL||fireball();}
         boolean creative(){return this==CREATIVE_SNOWBALL||this==CREATIVE_FIREBALL;}
@@ -189,7 +189,11 @@ final class LiveResidentMobs {
         final byte flags;
         WorldgenRandom.Legacy sheepRandom;
         Vec3 pos,velocity;float yaw,pitch,health;boolean ground;int age,death,hurtTime,invulnerableTime,wander,noAction,mateTicks,eggTime;
-        int damageCooldown,fireTicks;
+        int damageCooldown,fireTicks,portalCooldown;
+        WorldgenRandom.Legacy voidRandom;
+        ResidentIdleAmbient voidAmbient;
+        ResidentIdleAmbient.Kind voidVoice;
+        boolean voidStriking;
         // The canonical short saved fire lane can never reach an on_fire
         // damage pulse. Any different incoming fire or unknown turn retires
         // its private constructor/ambient stream before new side effects.
@@ -332,6 +336,7 @@ final class LiveResidentMobs {
             noGravity=EntityNumbers.byteOr(fields.get("NoGravity"),0)!=0;
             invulnerable=EntityNumbers.byteOr(fields.get("Invulnerable"),0)!=0;
             invulnerableTime=EntityNumbers.intOr(fields.get("invulnerable_time"),0);
+            portalCooldown=ResidentBodyTimers.portal(original);
             fireTicks=Math.max(0,EntityNumbers.shortOr(fields.get("Fire"),0));
             frozenTicks=fields.get("TicksFrozen") instanceof IntTag ft&&ft.value()>=0&&ft.value()<=140?ft.value():0;
             wards=ResidentDamageEffects.read(fields.get("active_effects"));
@@ -446,7 +451,7 @@ final class LiveResidentMobs {
             if(noAi())f.put("NoAI",new ByteTag((byte)1));else f.remove("NoAI");
             if(noGravity)f.put("NoGravity",new ByteTag((byte)1));else f.remove("NoGravity");
             f.put("Invulnerable",new ByteTag((byte)(invulnerable?1:0)));
-            if(invulnerableTime>0)f.put("invulnerable_time",new IntTag(invulnerableTime));else f.remove("invulnerable_time");
+            ResidentBodyTimers.save(f,portalCooldown,invulnerableTime);
             if(name.equals("minecraft:sheep")){
                 f.put("Sheared",new ByteTag((byte)(sheared?1:0)));f.put("Color",new ByteTag((byte)color));
             }
@@ -542,7 +547,8 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());if(mob!=null&&mob.id==target.entity())mob.retireSavedAmbient();
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
-        var mob=mobs.get(uuid);if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
+        var mob=mobs.get(uuid);if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
+        if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
         if(mob!=null&&mob.freezeRandom!=null)return Optional.of(mob.freezeRandom.snapshot());
         if(mob!=null&&mob.dryStroll!=null)return Optional.of(mob.dryStroll.random());
@@ -718,6 +724,7 @@ final class LiveResidentMobs {
     }
     private static void brightIdle(Mob mob){mob.noAction=Math.min(mob.noAction,Integer.MAX_VALUE-2)+2;}
     int idleTicks(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.noAction;}
+    int damageCooldown(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.damageCooldown;}
     boolean overlapsSpawn(Vec3 at,double width,double height){return overlapsSpawn(at,width,height,null);}
     boolean overlapsSpawn(Vec3 at,double width,double height,Set<ChunkPos> fullCut){
         double r=width/2;
@@ -962,6 +969,22 @@ final class LiveResidentMobs {
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
+        // The no-travel, below-world ordinary body has the complete
+        // base/voice/death owner independent of the dry terrain witness.
+        if(canonicalSavedVoid(mob)&&!world.mobDrops()&&ambientSounds!=null){
+            if(birth!=null)mob.voidRandom=mob.aiRandom;
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.voidRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.voidRandom!=null){
+                mob.voidAmbient=new ResidentIdleAmbient();
+                mob.voidVoice=ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound());
+            }else mob.ambientUnproved=true;
+            // A precise or uncertain constructor receipt is consumed once;
+            // do not attempt to claim it again in the ordinary idle lane.
+            add(mob);return true;
+        }
         boolean canonicalBreathing=canonicalSavedBreathing(mob);
         boolean breathing=canonicalBreathing&&(mob.air<300||world.residentInWater(mob.box()));
         boolean cactus=savedAmbientSeeds!=null&&canonicalBreathing&&!breathing&&mob.noGravity&&mob.air==300&&!mob.ground
@@ -1024,6 +1047,28 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    private boolean canonicalSavedVoid(Mob m){
+        if(m.slime!=null||m.pos.y()>world.minY()-64||!m.noAi()||!m.noGravity||m.ground||m.baby()||m.jockey
+                ||m.fireTicks!=0||m.air!=300||m.fallDistance!=0||!m.velocity.equals(SavedBodyMotion.REST)
+                ||!m.equipment.isEmpty()||m.protection!=null||m.impulse!=null||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||m.growth!=null&&(m.growth.age()!=0||m.growth.locked()||m.growth.inLove()!=0||m.growth.forcedAgeTimer()!=0)
+                ||m.chickenEgg!=null&&(!stockEggVariant(m)||m.eggTime<=1))return false;
+        var f=m.original.children();
+        if(!plainLifecycle(f)||f.containsKey("RootVehicle")||f.containsKey("NoPhysics")
+                ||!savedAmbientDefault(f.get("FallFlying"),new ByteTag((byte)0))
+                ||f.containsKey("attributes")&&(!(f.get("attributes") instanceof ListTag attrs)||!attrs.elements().isEmpty())
+                ||f.containsKey("ArmorItems")||f.containsKey("HandItems")||f.containsKey("equipment")
+                ||f.containsKey("Pose")||f.containsKey("Scale")||f.containsKey("scale"))return false;
+        if(m.appearance!=null){
+            if(f.containsKey("variant")&&!m.appearance.variant().equals(Appearance.key(f.get("variant"),"")))return false;
+            if(f.containsKey("sound_variant")&&!m.appearance.sound().equals(Appearance.key(f.get("sound_variant"),"")))return false;
+        }
+        // Resistance's stock timed state is already owned; this damage's
+        // native tags bypass it. No other active effect is claimed here.
+        if(f.containsKey("active_effects")&&(m.wards==null||!(f.get("active_effects") instanceof ListTag effects)
+                ||effects.elements().size()!=1||m.wards.amplifier(Kind.RESISTANCE)<0))return false;
+        return ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound())!=null;
+    }
     private static boolean canonicalSavedBreathing(Mob mob){return canonicalSavedBreathing(mob,false);}
     private static boolean canonicalSavedBreathing(Mob mob,boolean freezing){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep"))
@@ -1371,6 +1416,7 @@ final class LiveResidentMobs {
             if(m.extinguishCooldown>0)m.extinguishCooldown--;
             if(m.shortBurnExpected>=0&&m.shortBurnExpected!=m.fireTicks)m.retireSavedAmbient();
             if(m.invulnerableTime>0)m.invulnerableTime--;
+            if(m.portalCooldown>0)m.portalCooldown--;
             if(m.fireTicks>0){
                 if(m.blaze!=null)m.fireTicks=0;
                 else{
@@ -1379,6 +1425,24 @@ final class LiveResidentMobs {
                 }
             }
             if(m.shortBurnExpected>=0)m.shortBurnExpected=m.fireTicks;
+            // Native Mob.base_tick_to_air tests the entry feet below
+            // min_y−64, after fire and before living timers/air. There is
+            // no instant discard at the end of travel for an ordinary mob.
+            if(m.voidRandom!=null&&(!canonicalSavedVoid(m)||world.mobDrops()||ambientSounds==null
+                    ||owner==null||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))){
+                m.voidRandom=null;m.ambientUnproved=true;
+            }
+            if(owner!=null&&m.slime==null&&m.health>0&&m.pos.y()<world.minY()-64){
+                long before=m.hurtSequence;
+                m.voidStriking=true;
+                try{owner.mobVoid(targetRow(m));}finally{m.voidStriking=false;}
+                m.noAction=0;
+                if(m.voidRandom!=null&&m.hurtSequence!=before){
+                    var sound=m.health>0?m.voidAmbient.hurt(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent()):
+                            m.voidAmbient.death(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
+                    if(sound!=null)ambientSounds.accept(sound);
+                }
+            }
             tickNativeBreathingBase(m,owner);
             if(m.hurtTime>0)m.hurtTime--;
             if(m.damageCooldown>0)m.damageCooldown--;
@@ -1497,7 +1561,11 @@ final class LiveResidentMobs {
             }else if(m.breathingTurn){
                 var sound=m.breathingAmbient.tick(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
                 if(sound!=null)ambientSounds.accept(sound);
-            }else if(m.slime!=null)m.slime.ambient(m.aiRandom);else tickIdleAmbient(m,owner,sunDue);
+            }else if(m.slime!=null)m.slime.ambient(m.aiRandom);
+            else if(m.voidRandom!=null){
+                var sound=m.voidAmbient.tick(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
+                if(sound!=null)ambientSounds.accept(sound);
+            }else tickIdleAmbient(m,owner,sunDue);
             // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
@@ -1610,7 +1678,7 @@ final class LiveResidentMobs {
                 tickAnimal(m,owner,activate);
                 world.finishNativeHitGround();
                 m.endTurn();m.age++;dirty.add(from);
-                if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+                if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
                 continue;
             }
             if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
@@ -1830,7 +1898,7 @@ final class LiveResidentMobs {
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
             finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);dirty.add(to);
-            if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+            if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
         }
         if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
@@ -2042,6 +2110,7 @@ final class LiveResidentMobs {
         return owner.simpleVerticalResidents(from);
     }
     private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
+        if(m.voidRandom!=null&&m.noAi()&&m.velocity.equals(SavedBodyMotion.REST))return;
         boolean chicken=m.name.equals("minecraft:chicken"),blaze=m.blaze!=null;
         // These two ordinary retained bodies have a witnessed NO_AI-only
         // phase. Active flyer travel/flapping and rider effects remain out.
@@ -2996,7 +3065,7 @@ final class LiveResidentMobs {
         if(species.empty())kinSections.remove(mob.name);
     }
     private void relocate(Mob mob,Vec3 at){
-        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();}
+        if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();mob.voidRandom=null;}
         long before=kinKey(mob.pos),after=kinKey(at);
         if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
         mob.pos=at;
@@ -3560,7 +3629,7 @@ final class LiveResidentMobs {
     private Strike planStrike(Target target,float amount,HitKind kind,float editedAmount,double editedPush){
         var m=mobs.get(target.uuid());
         if(m==null||m.slime!=null&&(m.invulnerable||kind!=HitKind.ORDINARY)||m.id!=target.entity()||m.health<=0||m.health!=target.health()
-                ||m.protectsFromOrdinaryDamage()&&!kind.creative()
+                ||m.protectsFromOrdinaryDamage()&&!kind.creative()&&kind!=HitKind.VOID
                 ||(kind.fireball()||kind==HitKind.ON_FIRE)&&(m.blaze!=null||m.wards!=null&&m.wards.amplifier(Kind.FIRE_RESISTANCE)>=0)
                 ||kind==HitKind.FALL&&StockLanding.immuneResident(m.name)
                 ||!Float.isFinite(amount)||amount<0||amount==0&&!kind.thrown()&&kind!=HitKind.MAGIC)return null;
@@ -3571,8 +3640,9 @@ final class LiveResidentMobs {
         double push=Double.isNaN(editedPush)?(timing.hit()==CombatRules.Hit.FULL&&!kind.environmental()?0.4F:0.0):editedPush;
         float dealt=accepted;
         if(!kind.environmental())dealt=CombatRules.afterArmor(dealt,(float)Math.floor(m.defense.armor()),(float)m.defense.toughness());
-        if(m.wards!=null)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
-        if(m.protection!=null&&dealt>0)dealt=CombatRules.afterProtection(dealt,m.protection.points(kind));
+        if(m.wards!=null&&kind!=HitKind.VOID)dealt=CombatRules.afterResistance(dealt,m.wards.amplifier(Kind.RESISTANCE));
+        // Stock Protection requires damage not tagged bypasses_invulnerability.
+        if(m.protection!=null&&dealt>0&&kind!=HitKind.VOID)dealt=CombatRules.afterProtection(dealt,m.protection.points(kind));
         int fire=kind.fireball()?Math.max(m.fireTicks,m.defense.burning(100)):m.fireTicks;
         float healthDamage=dealt,left=0;
         if(m.absorption!=null){
@@ -3784,7 +3854,7 @@ final class LiveResidentMobs {
         // Animal.actuallyHurt runs after admission even for zero, resisted or absorbed hits.
         // Rejected/cancelled/cooldown-ignored strikes never reach this settlement.
         if(m.growth!=null)m.growth.resetLove();
-        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL);
+        recordDamage(m,strike.incoming(),strike.dealt(),strike.timing(),strike.kind()!=HitKind.FALL&&strike.kind()!=HitKind.VOID);
         m.velocity=knocked(m,strike,source,m.aiRandom);
         if(m.slime!=null&&strike.timing().hit()==CombatRules.Hit.FULL){
             var sound=m.slime.struck(m.health<=0,m.presentation.silent(),m.pos,m.aiRandom);
@@ -3832,6 +3902,7 @@ final class LiveResidentMobs {
     }
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.ambientUnproved=true;mob.retireSavedAmbient();
+        if(!mob.voidStriking)mob.voidRandom=null;
         if(!mob.breathingStriking)mob.retireBreathing();
         if(!mob.cactusStriking)mob.retireCactus();
         if(!mob.freezeStriking)mob.retireFreeze();

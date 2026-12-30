@@ -1056,6 +1056,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(stockInventory!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
                         stockInventory.bindBrewedReceipts(stack->
                                 applyAdvancementRewards(advancementLedger.brewed(stack,advancementTime)));
+                    if(stockInventory!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+                        stockInventory.bindInventoryReceipts((stack,output)->advancementLedger.inventoryChanged(
+                                stockInventory.inventory(),stack,advancementTime,reward->applyInventoryAdvancementReward(reward,output)));
                     if(stockInventory!=null&&ticketWorld.crafting().isPresent()&&
                             world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
                         stockInventory.enableVerifiedStockTrim();
@@ -1393,8 +1396,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
             playerTicks++;
             combat.tick();
             if(advancementLedger!=null && stockInventory!=null) {
+                stockInventory.startInventoryReceipts(packet->play.emitPreparedPeer(List.of(packet)));
                 applyAdvancementRewards(advancementLedger.tick(advancementTime));
-                applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
+                if(stockInventory.pollsInventoryAdvancements())
+                    applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
             }
             boolean regenerates=ticketWorld==null?naturalRegeneration:ticketWorld.stockNaturalRegeneration(naturalRegeneration);
             vitals.tick(difficulty,regenerates).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
@@ -1477,9 +1482,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             var picked=items.pickupOrb(motion.box().inflate(1,0.5,1),entry.join().entityId());
                             if(picked.isPresent()){
                                 var orb=picked.orElseThrow();experiencePickupDelay=2;
-                                int left=stockInventory.repairExperience(orb.value());
+                                var repaired=stockInventory.repairExperience(orb.value(),gameplayRandom());
+                                int left=repaired.remaining();
                                 var packets=new ArrayList<byte[]>();
-                                if(left!=orb.value())packets.add(stockInventory.contentPacket());
+                                if(repaired.changed())packets.add(stockInventory.contentPacket());
                                 if(left>0){
                                     int priorLevel=vitals.status().experience().level();
                                     byte[] experience=vitals.giveExperience(left);
@@ -1568,6 +1574,20 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private void recipeUnlocked(String key){
         if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.recipe(key,advancementTime));
+    }
+
+    /** Keep stock inventory listener rewards at their actual slot callback's
+     * packet position; nested recipe events settle before the outer packet. */
+    private void applyInventoryAdvancementReward(PlayerAdvancementLedger.Reward reward,Consumer<byte[]> output){
+        if(reward.experience()>0)output.accept(vitals.giveExperience(reward.experience()));
+        java.util.function.Consumer<String> learned=key->{
+            for(var nested:advancementLedger.recipe(key,advancementTime))applyInventoryAdvancementReward(nested,output);
+        };
+        for(String recipe:reward.recipes())try{
+            var result=savedRecipeBook!=null?savedRecipeBook.edit(true,recipe,learned):
+                    entry.freshBook()!=null?entry.freshBook().edit(true,recipe,learned):null;
+            if(result!=null)result.packets().forEach(output);
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     private void applyAdvancementRewards(List<PlayerAdvancementLedger.Reward> rewards) {

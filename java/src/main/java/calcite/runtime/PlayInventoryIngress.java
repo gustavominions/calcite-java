@@ -27,7 +27,8 @@ public final class PlayInventoryIngress {
     private final boolean stockCloseOutputs;
     private Consumer<byte[]> output;
     private boolean closeDispatch,gridDispatch;
-    private int emitted;
+    private int emitted,advancementEmitted;
+    private static final int RECIPE_ADD=clientbound("recipe_book_add"),EXPERIENCE=clientbound("set_experience");
     private boolean attached;
 
     /**
@@ -135,7 +136,19 @@ public final class PlayInventoryIngress {
         if (Thread.currentThread() != owner || !attached || output != null) throw new IllegalStateException("inventory owner scope");
         if (menu.world().open() != null) throw new IllegalStateException("container-zero route cannot service an open external menu");
         output = Objects.requireNonNull(out);
-        emitted = 0;
+        emitted = 0;advancementEmitted=0;
+    }
+
+    /** Only verified player slot listeners may attach their own existing
+     * stock recipe/experience reward packets to this same ordered sink. */
+    void emitAdvancement(byte[] body){
+        if(Thread.currentThread()!=owner||output==null||body.length==0||body.length>TcpFrameCodec.MAX_INFLATED_BYTES||
+                ++advancementEmitted>2048)throw new IllegalStateException("inventory advancement output scope");
+        try{
+            int id=new PacketReader(body).varInt();
+            if(id!=RECIPE_ADD&&id!=EXPERIENCE)throw new IllegalStateException("unsupported inventory advancement output");
+        }catch(ProtocolException invalid){throw new IllegalStateException("invalid inventory advancement output",invalid);}
+        output.accept(body.clone());
     }
 
     private void emit(byte[] body) {

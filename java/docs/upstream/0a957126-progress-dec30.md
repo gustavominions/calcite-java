@@ -22,3 +22,13 @@ This is an incremental evidence index for revisions still partial or audited gap
 ## #1751 — ordinary local startup metadata
 
 - Existing exclusive no-rescue stock startup now handles readable structurally damaged current metadata using verified previous metadata and canonical settings. Four physical malformed source kinds, exact native archive (71 bytes) and restored level (1,488 bytes); five-tick actual CLI keeps original seed 1234 despite changed properties. Backup intentionally retained, readable incompatible/foreign/missing-settings/held lease refused. Broader native retry/provider/time-size identity remains outside. See [damaged level startup](../JAVA-ORDINARY-DAMAGED-LEVEL-STARTUP.md).
+
+## Additional #1785 ordinary stock gameplay
+
+- Existing residents below dimension minY−64 now follow native periodic void damage and portal cooldown rather than instant discard. 3,668 physical native frames, 74 trajectories, seven species, both construction sources, 120 terminal retirements and 28 cold intermediate saves. Existing admission and active AI scope unchanged. See [living void owner](../JAVA-STOCK-LIVING-VOID-OWNER.md).
+- Real ordinary orb→inventory mending: native 448 stock outcomes and exact post-draw words; 56 changes without XP debit still synchronize the inventory, 112 no-candidate cases draw no RNG, eight physical cold saves. Existing gameplay/replay seed stream and stock slot/permission boundaries unchanged. See [orb mending owner](../STOCK-ORB-MENDING-OWNER.md).
+- Native stock inventory listener dispatch replaces the ordinary verified tick poll: 13 actual native menu stages, 70 ordered recipe grants and exact packets, item inserted/removed before a tick still grants, external physical save before receipt, real central giveaway, exact cold progression/book/inventory with no duplicate. Unsupported guest fallback unchanged. See [inventory listener](../JAVA-STOCK-INVENTORY-LISTENER.md).
+
+## #1644 — independent native CPU consumer
+
+- Native Calx consumes Java's actual packed fill receipt via translate/could_be_given/fill_given/same_fill: 14 fills, 140,664 words, 1,890 cells, 950,272 subsequent density-zero carving checks and 3,628 schedules, exact learned bank and stdout SHA. CPU only; no device activation. Safe-span optimization rejected on actual full-fill A/B. See [fill cross-consumer](../JAVA-STOCK-FILL-CROSS-CONSUMER.md).

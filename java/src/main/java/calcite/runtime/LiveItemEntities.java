@@ -2260,6 +2260,7 @@ public final class LiveItemEntities {
     void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier random){check();mobs.sheepColors(colors,random);}
     void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
+    int residentDamageCooldown(UUID uuid){check();return mobs.damageCooldown(uuid);}
     Optional<WorldgenRandom.Legacy.State> savedResidentAmbientRandomState(UUID uuid){check();return mobs.savedAmbientRandomState(uuid);}
     void retireSavedResidentAmbient(LiveResidentMobs.Target target){check();mobs.retireSavedAmbient(target);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
@@ -2619,6 +2620,10 @@ public final class LiveItemEntities {
         if(effect!=null)effect.run();
     }
     UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
+    void mobVoid(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,4,LiveResidentMobs.HitKind.VOID),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
     void mobBurned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.ON_FIRE),target.position(),null,false,null);
         if(effect!=null)effect.run();

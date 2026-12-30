@@ -1,0 +1,146 @@
+module stock_orb_mending
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,item_filtered_value}
+import world.digging.{is_damaged,mends_in,with_damage,java_int}
+import world.inventory.{equipment_names}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import protocol.wire.{Writer}
+
+fn made(id:str,damage:i32,mending:i32,unbreakable:bool,unbreaking:bool)->Tag{
+    var stack=JavaHashMap<String,Tag>()
+    stack.insert(String("id"),Tag.Str("minecraft:{id}"))
+    stack.insert(String("count"),Tag.Int(1))
+    var patch=JavaHashMap<String,Tag>()
+    if damage>0{patch.insert(String("minecraft:damage"),Tag.Int(damage))}
+    if unbreakable{patch.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    var levels=JavaHashMap<String,Tag>()
+    if mending>0{levels.insert(String("minecraft:mending"),Tag.Int(mending))}
+    if unbreaking{levels.insert(String("minecraft:unbreaking"),Tag.Int(3))}
+    if not levels.is_empty(){patch.insert(String("minecraft:enchantments"),Tag.Compound(levels))}
+    if not patch.is_empty(){stack.insert(String("components"),Tag.Compound(patch))}
+    return Tag.Compound(stack)
+}
+fn scene(shape:i32)->List<Tag?>{
+    var slots=List<Tag?>()
+    for _ in 0..8{slots.push(none)}
+    if shape==0{
+        slots[0]=some(made("diamond_hoe",0,1,false,false))
+        slots[2]=some(made("iron_boots",4,0,false,false))
+    }else if shape==1{
+        slots[0]=some(made("diamond_hoe",1,1,false,true))
+    }else if shape==2{
+        slots[1]=some(made("diamond_sword",99,1,false,false))
+    }else if shape==3{
+        slots[0]=some(made("diamond_hoe",1,1,false,true))
+        slots[1]=some(made("diamond_sword",7,1,false,false))
+        slots[2]=some(made("iron_boots",3,1,false,false))
+        slots[3]=some(made("iron_leggings",20,1,false,true))
+        slots[4]=some(made("diamond_chestplate",130,1,true,false))
+        slots[5]=some(made("golden_helmet",1,1,false,false))
+    }else if shape==4{
+        slots[1]=some(made("diamond_sword",8,1,true,false))
+        slots[3]=some(made("iron_leggings",4,0,false,false))
+        slots[4]=some(made("book",0,1,false,false))
+    }else if shape==5{
+        slots[6]=some(made("iron_chestplate",5,1,false,false))
+        slots[7]=some(made("wooden_axe",6,1,false,false))
+        slots[0]=some(made("diamond_hoe",2,1,false,false))
+    }else if shape==6{
+        slots[0]=some(made("diamond_hoe",37,3,false,true))
+    }else{
+        slots[0]=some(made("diamond_hoe",19,1,false,true))
+        slots[1]=some(made("diamond_sword",13,1,false,true))
+        slots[2]=some(made("iron_boots",7,1,false,false))
+        slots[3]=some(made("iron_leggings",11,1,false,false))
+        slots[4]=some(made("diamond_chestplate",5,1,false,false))
+        slots[5]=some(made("golden_helmet",3,1,false,false))
+    }
+    return slots
+}
+fn run(loot:Loot,facts:Facts,slots:mut List<Tag?>,player:mut LegacyRandom,world:mut LegacyRandom,amount:i32)->(i32,bool){
+    let names=equipment_names()
+    var left=amount
+    var changed=false
+    while left>0{
+        var picks=List<usize>()
+        for slot in 0..names.len(){
+            let stack=slots[slot] else continue
+            if not is_damaged(stack.copy(),loot.items){continue}
+            for (_,definition) in loot.items.enchantments(stack.copy()){
+                if mends_in(definition,names[slot]){picks.push(slot)}
+            }
+        }
+        if picks.is_empty(){return (left,changed)}
+        let at=picks[usize.wrap(player.next_int_below(i32.wrap(picks.len())))]
+        let stack=slots[at].copy()!
+        var missing=List<String>()
+        let amount_to_repair=java_int(item_filtered_value(loot,facts,EmptyLevel{},mut world,stack.copy(),"minecraft:repair_with_xp",stack.copy(),f32.nearest(left),mut missing)).max(0)
+        assert(missing.is_empty(),"{missing}")
+        let damage=loot.items.component(stack.copy(),String("minecraft:damage"))!.number_int()!
+        let repair=amount_to_repair.min(damage)
+        slots[at]=some(with_damage(stack,damage-repair,loot.items))
+        if repair<=0 or amount_to_repair<=0{return (0,changed)}
+        changed=true
+        left-=repair.wrapping_mul(left)/amount_to_repair
+    }
+    return (0,changed)
+}
+fn emit(w:mut Writer,slot:Tag?,items:ItemCodecs){
+    let item=slot else {w.i32(0);return}
+    w.i32(1)
+    let Tag.Compound(fields)=item.copy() else panic("item")
+    let Tag.Str(name)=fields["id"] else panic("name")
+    w.raw_string(name.copy())
+    w.i32(if let damage=items.component(item.copy(),String("minecraft:damage")){damage.number_int() ?? -1}else{-1})
+    var patch=JavaHashMap<String,Tag>()
+    if fields.contains("components"){
+        let Tag.Compound(c)=fields["components"].copy() else panic("patch")
+        patch=c
+    }
+    w.i32(if patch.contains("minecraft:damage"){1}else{0})
+    w.i32(if patch.contains("minecraft:unbreakable"){1}else{0})
+    var ench=JavaHashMap<String,Tag>()
+    if patch.contains("minecraft:enchantments"){
+        let Tag.Compound(e)=patch["minecraft:enchantments"].copy() else panic("enchant")
+        ench=e
+    }
+    w.i32(if ench.contains("minecraft:mending"){ench["minecraft:mending"].number_int()!}else{0})
+    w.i32(if ench.contains("minecraft:unbreaking"){ench["minecraft:unbreaking"].number_int()!}else{0})
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    for shape in 0..8{
+        var w=Writer.new()
+        for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+            for xp in [1,2,3,5,17,100,32767]{
+                var slots=scene(shape)
+                var player=LegacyRandom.new(seed)
+                var world=LegacyRandom.new(1492)
+                let (left,changed)=run(loot,facts,mut slots,mut player,mut world,xp)
+                w.i32(left);w.i32(if changed{1}else{0})
+                for slot in slots{emit(mut w,slot.copy(),loot.items)}
+                w.i32(player.next_int())
+                // Vanilla stock mending's factor has no level RNG draw.
+                var direct=LegacyRandom.new(1492)
+                assert(world.next_int()==direct.next_int(),"stock repair consumed level random")
+            }
+        }
+        let bytes=w.into_bytes()
+        println("{shape}\t56\t{bytes.len()}\t{hex(sha256(bytes))}")
+    }
+}

@@ -482,6 +482,29 @@ final class PlayerAdvancementLedger {
             return type.equals(predicate.get("minecraft:entity_type"));
         });
     }
+    /** The owner's real visible slot listener, not a periodic inventory census.
+     * Native pre-collects matches for this changed stack and processes each
+     * completion's rewards (including nested recipe events) before the next. */
+    void inventoryChanged(calcite.game.PlayerInventory<Stack> inv,Stack changed,long now,
+                          java.util.function.Consumer<Reward> sink){
+        if(listeners("inventory_changed").isEmpty())return;
+        var stacks=new ArrayList<Stack>(43);
+        for(int slot=5;slot<=45;slot++)stacks.add(inv.menuSlot(slot));
+        stacks.add(inv.worn(calcite.game.PlayerInventory.Equipment.BODY));
+        stacks.add(inv.worn(calcite.game.PlayerInventory.Equipment.SADDLE));
+        // The existing unsupported guest-screen census must restart from the
+        // last observed real owner view, not the player's join snapshot.
+        lastInventory=stacks;
+        var current=new StockAdvancementCatalog.InventoryEvent(stacks);
+        var matched=new ArrayList<StockAdvancementCatalog.Listener>();
+        for(var row:inventoryCandidates(changed))
+            if(!muted(row)&&catalog.inventoryMatches(row.criterion().conditions(),current,changed))matched.add(row);
+        for(var row:matched){
+            var rewards=new ArrayList<Reward>(1);
+            award(row.definition(),row.criterion().name(),now,rewards);
+            for(var reward:rewards)sink.accept(reward);
+        }
+    }
     List<Reward> inventory(calcite.game.PlayerInventory<Stack> inv,long now){
         var rows=listeners("inventory_changed");
         if(rows.isEmpty())return List.of();

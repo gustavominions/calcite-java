@@ -1,0 +1,166 @@
+/// Actual native stock menu SlotListener, item predicates and recipe/advancement receipts.
+module stock_inventory_listener_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.codecs.{field}
+import registry.streams.{Streams}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+import world.advancements.{Advancements,PlayerAdvancements,TimeOffsets,Listener}
+import world.recipes.{Recipes,RecipeBook}
+import world.menu.{Menu,Slots,Clicker,Effect,CHEST_MENU,INVENTORY_MENU,SWAP,QUICK_MOVE,stack_in,of_inventory,count_of,add_item}
+import world.inventory.{Inventory}
+import world.loot.{Loot,item_holds,item_may_hold,ints_hold}
+import storage.progress.{Kind,ProgressFiles}
+import json.tree.{Json}
+import protocol.play.{BookRecipes,ClientboundRecipeBookAdd}
+import protocol.wire.{Writer,write_packet}
+import protocol.state.{State}
+
+struct Output{
+    changes:List<String>=List<String>()
+    learned:List<String>=List<String>()
+    packets:List<String>=List<String>()
+    experience:i32=0
+}
+fn stack(name:String,count:i32=1)->Tag?{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("id",Tag.Str("minecraft:{name}"))
+    fields.insert("count",Tag.Int(count))
+    return some(Tag.Compound(fields))
+}
+fn tell(t:Tag?)->String{
+    let value=t else return String("-")
+    let Tag.Str(id)=field(value,"id") else panic("id")
+    return "{id}/{count_of(some(value.copy()))}"
+}
+fn grant(a:Advancements,r:Recipes,p:mut PlayerAdvancements,b:mut RecipeBook,out:mut Output,key:Listener,now:i64){
+    let result=p.award(a,key.at,key.criterion,now)
+    if not result.finished{return}
+    let rewards=a.all[key.at].rewards.copy()
+    assert(rewards.loot==none and rewards.function==none)
+    out.experience+=rewards.experience
+    // Each verified inventory_changed completion names at most a single recipe.
+    assert(rewards.recipes.len()<=1)
+    for id in rewards.recipes{
+        let at=r.find(id.copy())!
+        if not b.learn(r,at){continue}
+        out.learned.push(id.copy())
+        var nested=List<Listener>()
+        for (k,cond) in p.listening("minecraft:recipe_unlocked"){
+            if field(cond,"recipes")==Tag.Str(id.copy()){nested.push(k.copy())}
+        }
+        for k in nested{grant(a,r,mut p,mut b,mut out,k,now)}
+        var w=Writer.new()
+        r.write_entries(at,true,true,mut w)
+        let entries=BookRecipes{count:r.displays(at),bytes:w.into_bytes(),problem:none}
+        var packet=Writer.new()
+        write_packet(ClientboundRecipeBookAdd{recipes:entries,replace:false},State.Play,mut packet)
+        assert(packet.problem()==none)
+        out.packets.push(hex(packet.into_bytes()))
+    }
+}
+fn changed(a:Advancements,r:Recipes,l:Loot,p:mut PlayerAdvancements,b:mut RecipeBook,out:mut Output,inv:Inventory,t:Tag?,now:i64){
+    out.changes.push(tell(t.copy()))
+    var all=List<Tag?>()
+    for n in 0usize..36{
+        all.push(if n<9{inv.menu_slot(n+36)}else{inv.menu_slot(n)})
+    }
+    for n in [8usize,7usize,6usize,5usize,45usize]{all.push(inv.menu_slot(n))}
+    all.push(none);all.push(none)
+    var occupied=0i32
+    var full=0i32
+    for v in all{if let s=v{occupied+=1
+        if count_of(some(s.copy()))>=l.items.max_stack_size(s){full+=1}
+    }}
+    var matched=List<Listener>()
+    for (key,cond) in p.listening("minecraft:inventory_changed"){
+        let bounds=field(cond,"slots")
+        if not ints_hold(field(bounds,"full"),full) or not ints_hold(field(bounds,"empty"),43-occupied) or not ints_hold(field(bounds,"occupied"),occupied){continue}
+        assert(field(cond,"player")==Tag.End)
+        let wanted=match field(cond,"items"){Tag.List(rows)=>rows,_=>List<Tag>()}
+        var good=true
+        var missing=List<String>()
+        if wanted.len()==1{
+            good=t!=none and item_holds(l,wanted[0],t.copy(),mut missing)
+        }else{
+            for predicate in wanted{
+                var yes=false
+                for s in all{
+                    if item_may_hold(predicate,s.copy()) and item_holds(l,predicate,s.copy(),mut missing){yes=true;break}
+                }
+                if not yes{good=false;break}
+            }
+        }
+        assert(missing.is_empty())
+        if good{matched.push(key.copy())}
+    }
+    matched=p.in_own_order("minecraft:inventory_changed",matched)
+    for k in matched{grant(a,r,mut p,mut b,mut out,k,now)}
+}
+fn hear(a:Advancements,r:Recipes,l:Loot,p:mut PlayerAdvancements,b:mut RecipeBook,m:mut Menu,s:Slots,label:String,now:i64){
+    var out=Output()
+    for n in 0usize..m.slots(){
+        let current=stack_in(s,n)
+        if m.listen(n,current.copy()) and (if s.kind==INVENTORY_MENU{n>=5}else{of_inventory(s,n)}){
+            changed(a,r,l,mut p,mut b,mut out,s.inv,current,now)
+        }
+    }
+    let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
+    let saved=files.text(p.to_json(a,TimeOffsets.Fixed(0)))
+    var book=List<u8>()
+    b.pack(r).write_any(mut book)!
+    println("{label}\t{out.changes.join(";")}\t{out.learned.join(";")}\t{out.packets.join(";")}\t{out.experience}\t{hex(saved.to_bytes())}\t{hex(book)}")
+}
+fn main(){
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(args()[0].copy())!),none,mut logs)??panic("registries")
+    let a=Advancements.of_unchecked(regs.copy())
+    let r=Recipes.of(regs.copy(),Streams.new(),mut logs)
+    let loot=Loot.new(Shared(regs))
+    var p=PlayerAdvancements.fresh(a)
+    var b=RecipeBook()
+    var inv=Inventory()
+    inv.set_menu_slot(9,stack(String("emerald")))
+    inv.set_menu_slot(36,stack(String("coal")))
+    let now=1760000000000i64
+    var personal=Menu()
+    hear(a,r,loot,mut p,mut b,mut personal,Slots{inv:inv.copy()},"initial",now)
+    var slots=List<Tag?>()
+    for _ in 0..27{slots.push(none)}
+    slots[0]=stack(String("diamond"))
+    slots[1]=stack(String("oak_log"))
+    slots[2]=stack(String("gold_ingot"))
+    slots[3]=stack(String("iron_ingot"))
+    slots[4]=stack(String("amethyst_shard"))
+    var chest=Slots{inv:inv.copy(),kind:CHEST_MENU,container:slots}
+    var menu=Menu.of(63)
+    hear(a,r,loot,mut p,mut b,mut menu,chest,"open",now+1000)
+    for (slot,button,input,label) in [(0,1,SWAP,String("transient-in")),(0,1,SWAP,String("transient-out")),
+            (1,0,QUICK_MOVE,String("log-shift")),(2,2,SWAP,String("gold-swap")),(3,3,SWAP,String("iron-swap"))]{
+        var effects=List<Effect>()
+        assert(menu.click(mut chest,loot.items,Clicker(),slot,button,input,mut effects))
+        hear(a,r,loot,mut p,mut b,mut menu,chest,label,now+2000)
+    }
+    personal.transfer_from(menu,27)
+    inv=chest.inv.copy()
+    hear(a,r,loot,mut p,mut b,mut personal,Slots{inv:inv.copy()},"closed",now+3000)
+    p=PlayerAdvancements.loaded(a,some(Json.Object(p.to_json(a,TimeOffsets.Fixed(0)))),"inventory-cold",mut logs)
+    b=RecipeBook.loaded(r,b.pack(r),mut logs)
+    personal=Menu()
+    hear(a,r,loot,mut p,mut b,mut personal,Slots{inv:inv.copy()},"cold-initial",now+4000)
+    menu=Menu.of(63)
+    hear(a,r,loot,mut p,mut b,mut menu,chest,"cold-open",now+5000)
+    var effects=List<Effect>()
+    assert(menu.click(mut chest,loot.items,Clicker(),0,1,SWAP,mut effects))
+    hear(a,r,loot,mut p,mut b,mut menu,chest,"cold-transient",now+6000)
+    effects=List<Effect>()
+    assert(menu.click(mut chest,loot.items,Clicker(),4,4,SWAP,mut effects))
+    hear(a,r,loot,mut p,mut b,mut menu,chest,"cold-new",now+7000)
+    personal.transfer_from(menu,27)
+    inv=chest.inv.copy()
+    assert(add_item(mut inv,stack(String("redstone"))!,loot.items,Clicker())==none)
+    hear(a,r,loot,mut p,mut b,mut personal,Slots{inv:inv},"central-give",now+8000)
+}

@@ -39,6 +39,11 @@ final class ResidentIdleAmbient {
         var hurt=new Kind(kind.name().substring(0,kind.name().length()-"ambient".length())+"hurt",kind.source(),kind.volume(),kind.interval());
         return silent?null:new Sound(hurt,at,pitch);
     }
+    Sound death(Kind kind,Vec3 at,WorldgenRandom.Legacy random,boolean silent){
+        float pitch=(random.nextFloat()-random.nextFloat())*.2F+1F;
+        var death=new Kind(kind.name().substring(0,kind.name().length()-"ambient".length())+"death",kind.source(),kind.volume(),kind.interval());
+        return silent?null:new Sound(death,at,pitch);
+    }
     Sound tick(Kind kind,Vec3 at,WorldgenRandom.Legacy random,boolean silent){
         int drawn=random.nextInt(1000);
         boolean due=drawn<quiet;

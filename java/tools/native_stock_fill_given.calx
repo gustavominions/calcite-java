@@ -1,0 +1,87 @@
+/// CPU-only D2619 cross-consumer of the independently made Java stock fill receipt.
+module native_stock_fill_given
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions,data_json}
+import worldgen.gpu_program.{translate}
+import worldgen.terrain.{read_shape,precompile_shape,fill_noise_with_program,fill_given,same_fill,could_be_given,SurfaceLevels}
+import worldgen.sampler.{Context}
+import std.fs.{read}
+import std.env.{args}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn take(bytes: List<u8>,at: mut usize) -> u32 {
+    var v: u32=0
+    for i in 0..4u32 {v=v | (u32(bytes[at])<<(i*8));at+=1}
+    return v
+}
+pub fn main() {
+    let argv=args()
+    assert(argv.len()==1,"local generated fill receipt required")
+    let receipt=read(argv[0].copy())!
+    var off: usize=0
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>()
+    for name in ["overworld","amplified","large_biomes","nether","end","caves","floating_islands"] {
+        let Json.Object(members)=data_json(data,"minecraft:{name}",String("noise_settings"))! else panic("missing stock shape")
+        let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+        for (seed,cx,cz) in [(42i64,-3,5),(3070i64,75,-75)] {
+            var functions=Functions.new(legacy,seed)
+            var s=read_shape(mut functions,data,members.copy(),StateCodec.new(blocks.copy()),states)!
+            precompile_shape(mut functions,mut s)
+            let made=translate(functions.program,s.density_root()!,s.min_y,s.height,s.fill_facts(states))!
+            let f=made.fill ?? panic("no native fill layout")
+            assert(take(receipt,mut off)==u32.wrap(s.min_y) and take(receipt,mut off)==u32.wrap(s.height),"shape bounds")
+            for n in [f.states,f.marks,f.mark_words,f.heights,f.cells,f.cell_count] {
+                assert(take(receipt,mut off)==u32.wrap(n),"native fill layout")
+            }
+            let n=usize(take(receipt,mut off))
+            assert(n==f.cells+1+f.cell_count*2,"native fill word count")
+            var values=List<f32>()
+            for _ in 0..n {values.push(f32.from_bits(take(receipt,mut off)))}
+            assert(could_be_given(values,f,s.height),"native fill range")
+            var ctx=Context.new(true)
+            var freshCtx=Context.new(true)
+            let (given,ga)=fill_given(functions.program,s,states,mut ctx,cx,cz,s.min_y,s.height,SurfaceLevels.new(),none,values,f)!
+            let (fresh,fa)=fill_noise_with_program(functions.program,s,states,mut freshCtx,cx,cz,s.min_y,s.height,SurfaceLevels.new(),none)!
+            var give=ga
+            var learn=fa
+            assert(same_fill(given,give,fresh,learn),"native supplied/full CPU fill mismatch for {name} / {seed}")
+            word(mut out,u32.wrap(given.state_len()))
+            // Check every cell via descending density-zero carve queries;
+            // this learns statuses not touched by the ordinary terrain fill.
+            for x in (cx<<4)..(cx<<4)+16 {
+                for z in (cz<<4)..(cz<<4)+16 {
+                    var y=s.min_y+s.height-1
+                    while y>=s.min_y {
+                        let a=give.carved(functions.program,mut ctx,s,x,y,z)!
+                        let b=learn.carved(functions.program,mut freshCtx,s,x,y,z)!
+                        assert(a==b and give.schedules()==learn.schedules(),"different given carve {name} / {seed} / {x},{y},{z}")
+                        // Packed native state and schedule bit; none -> default stone.
+                        word(mut out,(a ?? s.default_block)|(if give.schedules(){1u32<<31}else{0u32}))
+                        y-=1
+                    }
+                }
+            }
+            assert(give.knows(learn),"native discovered cell disagreement")
+        }
+    }
+    assert(off==receipt.len(),"trailing receipt bytes")
+    write(out)
+    flush()
+}
