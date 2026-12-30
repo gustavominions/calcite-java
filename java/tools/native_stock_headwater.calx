@@ -1,0 +1,59 @@
+/// Actual native stock terrain fill and StructureWorld base-height queries.
+module native_stock_headwater
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates,WORLD_SURFACE_WG,OCEAN_FLOOR_WG}
+import world.states.{StateCodec}
+import worldgen.density.{Functions,data_json}
+import worldgen.terrain.{read_shape,precompile_shape,fill_chunk,base_column_program,base_height_program,SurfaceLevels}
+import worldgen.sampler.{Context}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+pub fn main() {
+    var logs=List<Entry>()
+    let archive=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(archive),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>()
+    for name in ["overworld","amplified","large_biomes","nether","end","caves","floating_islands"] {
+        let Json.Object(members)=data_json(data,"minecraft:{name}",String("noise_settings"))! else panic("missing stock shape")
+        let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+        for (seed,cx,cz,low,high) in [(42i64,-3,5,-64,320),(3070i64,75,-75,-96,96),(-47i64,-17,3,96,176),(1i64,-6,11,320,352)] {
+            var functions=Functions.new(legacy,seed)
+            var s=read_shape(mut functions,data,members.copy(),StateCodec.new(blocks.copy()),states)!
+            precompile_shape(mut functions,mut s)
+            let filled=fill_chunk(mut functions,s,states,cx,cz,low,high-low)!
+            word(mut out,u32.wrap(filled.state_len()))
+            for i in 0usize..filled.state_len() {word(mut out,filled.state_at(i))}
+            for i in 0..256usize {w(mut out,filled.ocean_floor[i]);w(mut out,filled.world_surface[i])}
+            for section in filled.marked {word(mut out,u32.wrap(section.len()));for p in section{word(mut out,u32(p))}}
+            var ctx=Context.new(true)
+            var surfaces: SurfaceLevels?=none
+            for i in 0..32 {
+                let x=(cx<<4)+(i*7&15)
+                let z=(cz<<4)+((i*11+i/16)&15)
+                let column=base_column_program(functions.program,s,x,z,low,high-low)! ?? panic("no column")
+                w(mut out,column.min_y);word(mut out,u32.wrap(column.states.len()))
+                for state in column.states {word(mut out,state)}
+                w(mut out,base_height_program(functions.program,mut ctx,mut surfaces,s,states,OCEAN_FLOOR_WG,x,z,low,high-low)!)
+                w(mut out,base_height_program(functions.program,mut ctx,mut surfaces,s,states,WORLD_SURFACE_WG,x,z,low,high-low)!)
+            }
+        }
+    }
+    write(out)
+    flush()
+}

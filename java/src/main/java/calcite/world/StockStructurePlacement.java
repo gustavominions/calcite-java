@@ -94,7 +94,8 @@ final class StockStructurePlacement {
                     var updated=ruins.place(piece,random);
                     starts.replacePiece(start,i,updated);
                 } else if(piece.id().equals("minecraft:rupo")) {
-                    portals.place(piece,random);
+                    var updated=portals.place(piece,random);
+                    if(updated!=piece)starts.replacePiece(start,i,updated);
                 } else if(piece.id().equals("minecraft:nefos")) {
                     templates.netherFossil(piece,random,seed);
                 } else if(piece.id().equals("minecraft:omb")) {

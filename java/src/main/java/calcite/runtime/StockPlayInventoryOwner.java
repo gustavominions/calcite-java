@@ -87,6 +87,13 @@ public final class StockPlayInventoryOwner {
         check();stationRandom=Objects.requireNonNull(random);stationAwards=Objects.requireNonNull(receiver);
     }
 
+    private Consumer<Stack> brewedReceipts;
+    void bindBrewedReceipts(Consumer<Stack> receiver){
+        check();
+        if(brewedReceipts!=null)throw new IllegalStateException("stock brewing receipt binding already installed");
+        brewedReceipts=Objects.requireNonNull(receiver);
+    }
+
     record CraftReceipt(String recipe,List<Stack> grid,boolean special) {}
     void bindCraftReceipts(Consumer<CraftReceipt> receiver) {
         check();
@@ -1538,6 +1545,18 @@ public final class StockPlayInventoryOwner {
         }
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public void taken(int n,Stack stack) {
+            // PotionSlot.onTake is not a recipe result. The native slot can
+            // award even a water/no-base-potion stack, including a hotbar
+            // swap. A bottle merely brewing or being inserted never does.
+            if(contents.kind()==StockStationMenu.Kind.BREWING_STAND&&n>=0&&n<3){
+                if(brewedReceipts!=null&&items.effective(stack,Component.POTION_CONTENTS) instanceof ScalarItemStacks.PotionValue){
+                    // Native container_changed before menu_effects. Do not
+                    // publish from an uncommitted block-entity mutation.
+                    save();
+                    brewedReceipts.accept(stack);
+                }
+                return;
+            }
             if(n!=contents.resultSlot())return;
             if(contents.kind()==StockStationMenu.Kind.CARTOGRAPHY){
                 var made=pendingCartographyTarget;pendingCartographyTarget=null;
@@ -1694,7 +1713,8 @@ public final class StockPlayInventoryOwner {
                 }
                 var targets=new ArrayList<Integer>();
                 if(source<start()) {
-                    if(source==contents.resultSlot())for(int n=menuSize()-1;n>=start();n--)targets.add(n);
+                    if(source==contents.resultSlot()||contents.kind()==StockStationMenu.Kind.BREWING_STAND)
+                        for(int n=menuSize()-1;n>=start();n--)targets.add(n);
                     else for(int n=start();n<menuSize();n++)targets.add(n);
                 } else targets.addAll(contents.quickTargets(stack));
                 int left=move(stack,stack.count(),targets);
@@ -1721,7 +1741,8 @@ public final class StockPlayInventoryOwner {
                 if(cursor==null&&before!=null&&mayPickup(source)&&canThrow()) {
                     int count=h.button()==0?1:before.count();
                     Stack take=withCount(before,count), rest=count==before.count()?null:withCount(before,before.count()-count);
-                    if(commitSlotThrow(source,before,take,rest))taken(source,take);
+                    // The physical transfer already invokes Slot.onTake exactly once.
+                    commitSlotThrow(source,before,take,rest);
                 }
                 return InventoryMenu.ActionOutcome.DONE;
             }

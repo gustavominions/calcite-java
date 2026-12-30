@@ -30,12 +30,9 @@ final class RuinedPortalPlacement {
     private boolean writable(FeatureRegion.Pos p){return region.canWrite(p);}
     private boolean air(int state){return ChunkProperties.vanilla26_4_1().air(state);}
 
-    void place(StructureStarts.Piece piece,WorldgenRandom random) {
-        var data=piece.extra();var box=piece.box();
+    StructureStarts.Piece place(StructureStarts.Piece piece,WorldgenRandom random) {
+        var data=piece.extra();
         int x=integer(data,"TPX"),y=integer(data,"TPY"),z=integer(data,"TPZ");
-        int mx=box.minX()+(box.maxX()-box.minX()+1)/2,my=box.minY()+(box.maxY()-box.minY()+1)/2,
-                mz=box.minZ()+(box.maxZ()-box.minZ()+1)/2;
-        if((mx>>4)!=cx||(mz>>4)!=cz||my<=region.level().minY()||my>=region.level().topExclusive())return;
         int turn=-1;
         for(int i=0;i<ROT.length;i++)if(ROT[i].equals(text(data,"Rotation")))turn=i;
         if(turn<0)throw new IllegalArgumentException("invalid portal rotation");
@@ -47,6 +44,18 @@ final class RuinedPortalPlacement {
                 vines=flag(props,"vines"),black=flag(props,"replace_with_blackstone");
         float moss=props.children().get("mossiness") instanceof FloatTag f?f.value():0;
         var template=templates.template(text(data,"Template"));
+        // Native template_piece gates the whole placement by the current
+        // template's mirrored, rotated bounds, not the retained saved box.
+        // The same reconstructed box also anchors all subsequent weathering.
+        int px=template.sizeX()/2,pz=template.sizeZ()/2;
+        int[] lo=StructureStarts.transform(0,0,turn,px,pz);
+        int[] hi=StructureStarts.transform(mirror==2?1-template.sizeX():template.sizeX()-1,
+                mirror==1?1-template.sizeZ():template.sizeZ()-1,turn,px,pz);
+        var box=new StructureStarts.Box(x+Math.min(lo[0],hi[0]),y,z+Math.min(lo[1],hi[1]),
+                x+Math.max(lo[0],hi[0]),y+template.sizeY()-1,z+Math.max(lo[1],hi[1]));
+        int mx=box.minX()+(box.maxX()-box.minX()+1)/2,my=box.minY()+(box.maxY()-box.minY()+1)/2,
+                mz=box.minZ()+(box.maxZ()-box.minZ()+1)/2;
+        if((mx>>4)!=cx||(mz>>4)!=cz||my<=region.level().minY()||my>=region.level().topExclusive())return piece;
         if(!template.palettes().isEmpty()) {
             int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
             var placed=new ArrayList<StockStructureProcessors.Block>();
@@ -116,6 +125,7 @@ final class RuinedPortalPlacement {
                 if(vines)vines(p,random);
                 if(overgrown)leaves(p,random);
             }
+        return box.equals(piece.box())?piece:new StructureStarts.Piece(piece.id(),box,piece.direction(),piece.depth(),data);
     }
 
     private boolean replaces(int s,String placement) {

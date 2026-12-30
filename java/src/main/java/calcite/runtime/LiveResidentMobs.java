@@ -1357,6 +1357,14 @@ final class LiveResidentMobs {
                     ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
             }
+            // Native Entities.prepare_mob runs checkDespawn before baseTick.
+            // A discarded body is already removed for every living-only
+            // damage/effect/ambient check, even if it had begun dying.
+            // Retire only the current admitted row, with no death event,
+            // equipment/drop pulse or new constructor on this turn.
+            if(despawn(m,difficulty)){
+                owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);continue;
+            }
             m.beforeSunWear=null;
             m.visualFireShown=m.presentation.visualFire();
             m.lateRainFireShown=false;m.shortBurnTurn=false;
@@ -1423,9 +1431,6 @@ final class LiveResidentMobs {
                 tickAnimalGrowth(m,activate);
                 m.endTurn();m.age++;dirty.add(from);
                 continue;
-            }
-            if(despawn(m,difficulty)){
-                owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);continue;
             }
             if(m.slime!=null&&m.slime.ai!=null){
                 if(!tickActiveSlime(m,owner,false)){

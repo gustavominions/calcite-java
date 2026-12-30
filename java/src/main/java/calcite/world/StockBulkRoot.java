@@ -108,6 +108,20 @@ final class StockBulkRoot {
         }
     }
 
+    @FunctionalInterface interface MaterialMatch { boolean test(int y,float density); }
+
+    /** Same full-column interpolation and live masks, but the structure
+     * height query stops after the first qualifying material, top down. */
+    int highest(Grid grids,Scratch s,TerrainNoise.Volume whole,MaterialMatch match) {
+        for(int iy=(whole.height()-1)/LANES*LANES;iy>=0;iy-=LANES){
+            int n=Math.min(LANES,whole.height()-iy),y=whole.y()+iy;
+            Arrays.fill(s.done,0);
+            eval(root,-1>>>(LANES-n),grids,s,whole.x(),y,whole.z(),1);
+            for(int i=n-1;i>=0;i--)if(match.test(y+i,s.value[root][i]))return y+i+1;
+        }
+        return Integer.MIN_VALUE;
+    }
+
     private void eval(int id,int mask,Grid grids,Scratch s,int x,int y,int z,int step) {
         mask&=~s.done[id];
         if(mask==0) return;

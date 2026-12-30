@@ -1,0 +1,49 @@
+// Native 0a957126 WorldFolder.load_level against the Java startup witness.
+// Argument is the output folder of OrdinaryDamagedLevelStartupTest.
+module test.ordinary_damaged_level_startup
+import storage.world.{WorldFolder}
+import std.env.{args}
+import std.fs.{make_dir_all,read,write,exists,temp_dir,remove_dir_all}
+import std.path.{join}
+import std.time.{DateTime}
+import java.uuid.{Uuid}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import std.hash.{sha256}
+
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])}
+    return s
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java witness folder")
+    let base=join(temp_dir()!,"native_level_fallback_{Uuid.random().to_string()}")
+    make_dir_all(base.copy())!
+    let time=DateTime.new(2026,12,29,15,4,9)!
+    for i in 0..4{
+        let name="case{i}"
+        let w=join(base.copy(),name.copy())
+        let given=join(args()[0].copy(),name.copy())
+        make_dir_all(w.copy())!
+        let prior=read(join(given.copy(),"backup"))!
+        let corrupt=read(join(given.copy(),"source"))!
+        write(join(w.copy(),"level.dat"),corrupt.copy())!
+        write(join(w.copy(),"level.dat_old"),prior.copy())!
+        var logs=List<Entry>()
+        let owner=WorldFolder.open(base.copy(),name.copy(),mut logs)!
+        let start=logs.len()
+        let chosen=owner.load_level(time,mut logs) ?? panic("native fallback refused")
+        assert(chosen["LevelName"]==Tag.Str(String("kept-world")),"wrong restored level")
+        assert(logs.len()==start+2 and logs[start].message.starts_with("Failed to load world data from ")
+                and logs[start+1].message.starts_with("Attempting to use fallback "),"wrong fallback diagnostic order")
+        let archive=read(join(w.copy(),"level.dat_corrupted_2026-12-29_15-04-09"))!
+        let restored=read(join(w.copy(),"level.dat"))!
+        assert(archive==corrupt and archive==read(join(given.copy(),"archived"))!,"archive differs")
+        assert(restored==prior and restored==read(join(given.copy(),"restored"))!,"restored metadata differs")
+        assert(not exists(join(w.copy(),"level.dat_old")),"native fallback didn't move backup")
+        owner.close(mut logs)
+        println("{name}\t{archive.len()}\t{hex(sha256(archive))}\t{restored.len()}\t{hex(sha256(restored))}")
+    }
+    remove_dir_all(base)!
+}

@@ -75,6 +75,10 @@ public final class TerrainDensity {
         return volumeUnchecked(context,v,FINAL);
     }
 
+    int highestBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume whole,StockBulkRoot.MaterialMatch match){
+        return graph.terrainHighest(context,FINAL,whole,match);
+    }
+
     NativeNoiseLayers.Inventory nativeNoiseLayers(boolean aquifer){return graph.nativeNoiseLayers(aquifer);}
     NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer){return graph.nativeNoiseConstruction(aquifer);}
     NativeNoiseLayers.Construction nativeNoiseConstruction(boolean aquifer,boolean seededAquifer){return graph.nativeNoiseConstruction(aquifer,seededAquifer);}

@@ -39,6 +39,17 @@ final class WorldMetadataMigration {
     private static void open(Path world, boolean preflight, boolean relocatedCopy) throws IOException {
         var levelImage=WorldTimeFiles.Image.capture(world.resolve("level.dat"));
         var document=WorldTimeFiles.document(levelImage);
+        openCaptured(world,preflight,relocatedCopy,levelImage,document);
+    }
+
+    /** Already captured and decoded by the exclusive ordinary stock startup
+     * before fallback selection. Never reread a second root in that phase. */
+    static void openCaptured(Path world,WorldTimeFiles.Image levelImage,NbtCodec.Named document)throws IOException{
+        openCaptured(world,false,false,levelImage,document);
+    }
+
+    private static void openCaptured(Path world,boolean preflight,boolean relocatedCopy,
+            WorldTimeFiles.Image levelImage,NbtCodec.Named document)throws IOException {
         if (!(document.tag() instanceof CompoundTag root) || !(root.children().get("Data") instanceof CompoundTag data))
             throw new IOException("level.dat must contain a Data compound");
         int from=LevelData.dataVersion(data);

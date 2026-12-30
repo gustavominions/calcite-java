@@ -424,6 +424,14 @@ final class PlayerAdvancementLedger {
         }
         listening.put("enter_block",eligible(rows));
     }
+    /** Native PotionSlot.onTake reaches BREWED_POTION only where the
+     * taken stack actually has the effective potion_contents component. */
+    List<Reward> brewed(Stack stack,long now){
+        if(!catalog.brewedPotionPlan()||stack==null||
+                !(calcite.wire.ScalarItemStacks.builtin().effective(stack,calcite.wire.ScalarItemStacks.Component.POTION_CONTENTS)
+                        instanceof calcite.wire.ScalarItemStacks.PotionValue))return List.of();
+        return event("brewed_potion",now,Map::isEmpty);
+    }
     List<Reward> placed(String state,long now){
         return placed(state,null,null,0,now);
     }

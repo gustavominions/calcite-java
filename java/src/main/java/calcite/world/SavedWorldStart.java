@@ -785,32 +785,11 @@ public final class SavedWorldStart implements AutoCloseable {
             if(declaredMarker&&(poseContinuity||editableContinuity||preflight||setup!=null||stockStartup))
                 throw new IOException("declared-block world requires its explicit frozen physical registry owner");
             if(!preflight)markExclusiveLock(lockPath,channel,created);
-            if(stockStartup&&setup==null&&!preflight&&Files.notExists(root.resolve("level.dat"),NOFOLLOW_LINKS)
-                    &&Files.exists(root.resolve("level.dat_old"),NOFOLLOW_LINKS)){
-                // CAL-3119: a previous-only world is not a new one. Start with
-                // exact existing metadata and settings; never reapply property
-                // seed/flat options to it. No rescue-owned recovery is bypassed.
-                var primary=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
-                var previous=WorldTimeFiles.Image.capture(root.resolve("level.dat_old"));
-                if(primary.bytes()!=null||previous.bytes()==null)throw new IOException("level backup cut changed");
-                var savedData=compound(compound(WorldTimeFiles.document(previous).tag()).children().get("Data"));
-                LevelData.requireCurrent(savedData);var saved=LevelData.parse(savedData);
-                if(!saved.initialized()||saved.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
-                    throw new IOException("previous-only startup requires initialized stock metadata");
-                var settingsPath=root.resolve("data/minecraft/world_gen_settings.dat");
-                requireDirectory(settingsPath.getParent().getParent(),true);
-                requireDirectory(settingsPath.getParent(),true);
-                var settings=WorldTimeFiles.Image.capture(settingsPath);
-                var generator=readStartupGenerator(settingsPath,true);
-                if(!StockWorldInitializer.stockInitialData(generator))
-                    throw new IOException("previous-only startup requires stock generation settings");
-                var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,true,saved);
-                if(!world.level.equals(saved)||world.dataPacks.hasWorldChanges()||!world.dataPacks.enabled().equals(List.of("vanilla"))||!held.isValid())
-                    throw new IOException("previous-only startup owner changed");
-                settings.verify();primary.verify();previous.verify();
-                WorldTimeFiles.publishPreviousLevel(primary,previous,null);
-                return world;
-            }
+            boolean ordinaryStartup=stockStartup&&setup==null&&!preflight;
+            if(ordinaryStartup&&Files.notExists(root.resolve("level.dat"),NOFOLLOW_LINKS)
+                    &&Files.exists(root.resolve("level.dat_old"),NOFOLLOW_LINKS))
+                return openOrdinaryPreviousLevel(root,channel,held,poseContinuity,editableContinuity,
+                        WorldTimeFiles.Image.capture(root.resolve("level.dat")),false);
             // The rescue owner validates read-only current metadata under this lease
             // before publication, waiting only for temporarily held level inputs.
             StockWorldRescue.Recovered deferred=null;
@@ -820,12 +799,28 @@ public final class SavedWorldStart implements AutoCloseable {
                 else rescue=StockWorldRescue.open(root,setup.directory(),setup.level(),setup.maxBytes(),held);
             }
             boolean currentBefore=false;
-            if(reopenedFirstLevel){
-                var raw=WorldTimeFiles.document(WorldTimeFiles.Image.capture(root.resolve("level.dat"))).tag();
-                if(raw instanceof CompoundTag doc&&doc.children().get("Data") instanceof CompoundTag data)
+            if(ordinaryStartup){
+                var primary=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
+                final NbtCodec.Named doc;
+                try{doc=WorldTimeFiles.document(primary);}
+                catch(IOException primaryFailure){
+                    // Only the original physical root read can select
+                    // fallback, before migration or any stage can publish.
+                    if(primary.bytes()==null||!Files.exists(root.resolve("level.dat_old"),NOFOLLOW_LINKS)
+                            ||!LevelDatFile.definitelyDamaged(primary.bytes()))throw primaryFailure;
+                    return openOrdinaryPreviousLevel(root,channel,held,poseContinuity,editableContinuity,primary,true);
+                }
+                if(reopenedFirstLevel&&doc.tag() instanceof CompoundTag raw&&raw.children().get("Data") instanceof CompoundTag data)
                     currentBefore=LevelData.dataVersion(data)==MinecraftProtocol.DATA_VERSION;
+                WorldMetadataMigration.openCaptured(root,primary,doc);
+            }else{
+                if(reopenedFirstLevel){
+                    var raw=WorldTimeFiles.document(WorldTimeFiles.Image.capture(root.resolve("level.dat"))).tag();
+                    if(raw instanceof CompoundTag doc&&doc.children().get("Data") instanceof CompoundTag data)
+                        currentBefore=LevelData.dataVersion(data)==MinecraftProtocol.DATA_VERSION;
+                }
+                WorldMetadataMigration.open(root,preflight||declaredMarker);
             }
-            WorldMetadataMigration.open(root,preflight||declaredMarker);
             var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,stockStartup);
             if(reopenedFirstLevel&&currentBefore&&world.level.initialized()){
                 world.firstLevel=world.new FirstLevelOwner(WorldTimeFiles.prepareFirstLevel(root,world.level,lastPlayed),deferred);
@@ -837,6 +832,42 @@ public final class SavedWorldStart implements AutoCloseable {
             try { channel.close(); } catch(IOException close) { failed.addSuppressed(close); }
             throw failed;
         }
+    }
+
+    /** Native WorldFolder.load_level's ordinary stock fallback. Use exactly
+     * the existing exclusive startup and durable copy-first publication.
+     * The previous file remains a valid backup even across an interrupted
+     * archive/restore; no provider or journal recovery enters this route. */
+    private static SavedWorldStart openOrdinaryPreviousLevel(Path root,FileChannel channel,FileLock held,
+            boolean poseContinuity,boolean editableContinuity,WorldTimeFiles.Image primary,boolean damaged)throws IOException{
+        var previous=WorldTimeFiles.Image.capture(root.resolve("level.dat_old"));
+        if((primary.bytes()!=null)!=damaged||previous.bytes()==null)throw new IOException("level backup cut changed");
+        System.err.println("Warning: Failed to load world data from "+primary.path());
+        System.err.println("Attempting to use fallback "+previous.path());
+        var savedData=compound(compound(WorldTimeFiles.document(previous).tag()).children().get("Data"));
+        LevelData.requireCurrent(savedData);var saved=LevelData.parse(savedData);
+        if(!saved.initialized()||saved.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
+            throw new IOException("previous-only startup requires initialized stock metadata");
+        var settingsPath=root.resolve("data/minecraft/world_gen_settings.dat");
+        requireDirectory(settingsPath.getParent().getParent(),true);
+        requireDirectory(settingsPath.getParent(),true);
+        var settings=WorldTimeFiles.Image.capture(settingsPath);
+        var generator=readStartupGenerator(settingsPath,true);
+        if(!StockWorldInitializer.stockInitialData(generator))
+            throw new IOException("previous-only startup requires stock generation settings");
+        var world=new SavedWorldStart(root,channel,held,poseContinuity,editableContinuity,true,saved);
+        if(!world.level.equals(saved)||world.dataPacks.hasWorldChanges()||!world.dataPacks.enabled().equals(List.of("vanilla"))||!held.isValid())
+            throw new IOException("previous-only startup owner changed");
+        Path archive=null;
+        if(damaged){
+            String prefix="level.dat_corrupted_"+java.time.format.DateTimeFormatter.ofPattern(
+                    "uuuu-MM-dd_HH-mm-ss",Locale.ROOT).format(java.time.LocalDateTime.now());
+            archive=root.resolve(prefix);
+            if(!Files.notExists(archive,NOFOLLOW_LINKS))archive=root.resolve(prefix+"_"+UUID.randomUUID());
+        }
+        settings.verify();primary.verify();previous.verify();
+        WorldTimeFiles.publishPreviousLevel(primary,previous,archive);
+        return world;
     }
 
     /** CAL-3119: finish an interrupted new-world settings-only cut under

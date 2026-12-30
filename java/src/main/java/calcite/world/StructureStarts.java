@@ -650,8 +650,8 @@ final class StructureStarts {
     int seaLevel() { return sea; }
 
     int first(int x,int z,boolean oceanFloor) {
-        var column=column(x,z);
-        return (column.height()==0?level.minY():oceanFloor?column.oceanFloor():column.worldSurface())-1;
+        if(flatColumn==null)return terrain.baseHeight(x,z,level,oceanFloor)-1;
+        return (flatColumn.height()==0?level.minY():oceanFloor?flatColumn.oceanFloor():flatColumn.worldSurface())-1;
     }
 
     private static int face(WorldgenRandom random) {

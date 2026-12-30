@@ -1,0 +1,150 @@
+/// Actual stock portal templates, center gate, canonical bounds, all nine decorated chunks.
+module native_stock_ruined_portal_owner
+
+import json.tree.{Json,Member,parse}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.biome_manager.{Zoom,SourceBiomes}
+import worldgen.biome_source.{ClimateSampler,read_source}
+import worldgen.density.{Functions}
+import worldgen.facts.{Facts}
+import worldgen.pieces.{Piece,PieceData,TemplatePiece,TemplateKind,PortalProperties}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Settings,Bounds}
+import worldgen.template_pieces.{template_piece}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled,read_shape}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32,profile: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    let stone=u16.wrap(f.default_state(f.named_block(String("stone"))!))
+    let sand=u16.wrap(f.default_state(f.ids.sand))
+    let gravel=u16.wrap(f.default_state(f.named_block(String("gravel"))!))
+    let water=u16.wrap(f.default_state(f.ids.water))
+    let air=u16.wrap(f.ids.air_state)
+    for dz in -1..2 {
+        for dx in -1..2 {
+            var marked=List<List<u16>>()
+            for _ in 0..6 {marked.push(List<u16>())}
+            var floor=List<i32>()
+            for z in 0..16 {for x in 0..16 {floor.push(58+(((cx+dx)*16+x)*7+((cz+dz)*16+z)*3&3))}}
+            var states=List<u16>()
+            for y in 0..96 {
+                for i in 0usize..256 {
+                    let h=floor[i]
+                    states.push(if y<h-1 {stone}else if y<h {if i&1usize==0usize {sand}else{gravel}}else if profile==2 and y<63 {water}else{air})
+                }
+            }
+            var surface: List<i32>=[63;256]
+            if profile!=2 {for i in 0usize..256 {surface[i]=floor[i]}}
+            let fill=Filled {min_y:0,height:96,states:states,ocean_floor:floor,world_surface:surface,marked:marked}
+            chunks.push(RegionChunk.of(f,fill))
+            biomes.push(Shared([biome;384]))
+        }
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:96,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+fn member_of(json: Json) -> List<Member> {
+    match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var templates=Templates.new()
+    let codec=StateCodec.new(blocks.copy())
+    var functions=Functions.new(false,7)
+    let shape_json=String(#"{"noise":{"min_y":0,"height":96},"default_fluid":{"id":"minecraft:water"},"sea_level":63,"noise_router":{"final_density":{"type":"minecraft:constant","value":0.0}}}"#)
+    let shape=read_shape(mut functions,Data.new([],[]),member_of(parse(shape_json)!),codec,BlockStates.new([1],[1],1))!
+    let source=read_source(Data.new([],[]),biomes.copy(),parse(String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#))!)!
+    let climate=ClimateSampler {temperature:0,humidity:0,continentalness:0,erosion:0,depth:0,weirdness:0}
+    var out=List<u8>()
+
+    for i in 0..13 {
+        let sx=if i&1==0 {0}else{-17}
+        let sz=if i&1==0 {0}else{3}
+        let seed=47i64+i64(i)
+        let turn=i%4
+        let mirror=if i&2==0 {0}else{2}
+        let profile=i%6
+        let biome=biomes.id(Identifier {namespace:"minecraft",path:String(if profile==2 {"ocean"}else if profile==5 {"nether_wastes"}else if profile==0 {"jungle"}else{"plains"})})!
+        let name=if i<10 {"minecraft:ruined_portal/portal_{i+1}"}else{"minecraft:ruined_portal/giant_portal_{i-9}"}
+        let ti=templates.get_or_create(data,f,name.copy())!
+        let t=templates.list[ti].value.copy()
+        let sw=StructureWorld {functions:Shared(functions.copy()),shape:shape.copy(),facts:f.copy(),biomes:SourceBiomes.new(source.copy(),climate,seed),templates:templates.copy(),temps:Temperatures.of([],[],[]),level_min:0,level_height:96,seed:seed}
+        let x=(sx<<4)+4
+        let y=if profile==1 or profile==4 {56}else{59}
+        let z=(sz<<4)+5
+        let props=PortalProperties {cold:i%3==1,mossiness:0.8f32,air_pocket:i&1==0,overgrown:profile==0 or profile==1,vines:profile==0,blackstone:profile==5}
+        let s=Settings {rotation:turn,mirror:mirror,pivot_x:t.size_x/2,pivot_z:t.size_z/2}
+        let box=t.bounding_box(s,x,y,z)
+        let mx=box.min_x+(box.max_x-box.min_x+1)/2
+        let mz=box.min_z+(box.max_z-box.min_z+1)/2
+        let cx=mx>>4
+        let cz=mz>>4
+        for stale in [false,true] {
+            var r=blank(f,biome,seed,cx,cz,profile)
+            let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:96,sea:63},sky_light:true,gen_depth:96,items:some(items.copy())}
+            var placer=WorldgenRandom.new(XoroshiroRandom.new(27+i64(i)))
+            var area=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:95,max_z:(cz<<4)+15}
+            let initial=if stale {Bounds {min_x:(cx<<4)+14,min_y:box.min_y-2,min_z:box.min_z,max_x:(cx<<4)+14+box.max_x-box.min_x,max_y:box.max_y-2,max_z:box.max_z}}else{box}
+            var piece=Piece {kind:String("minecraft:rupo"),bb:initial,orientation:-1,gen_depth:0,data:PieceData.Template(TemplatePiece {name:name.copy(),template:ti,x:x,y:y,z:z,rotation:turn,mirror:mirror,pivot_x:t.size_x/2,pivot_y:0,pivot_z:t.size_z/2,kind:TemplateKind.RuinedPortal {placement:profile,props:props}})}
+            match template_piece(e,sw,mut r,mut placer,mut piece,mut area,x,y,z) {
+                ok=>{},err(problem)=>panic("{problem.exception}: {problem.message}"),
+            }
+            var pt=List<u8>()
+            piece.tag().write_any(mut pt)!
+            word(mut out,u32.wrap(pt.len()));out.extend(pt)
+            for c in r.chunks {
+                for at in 0usize..24576 {word(mut out,if at<c.filled.state_len() {c.filled.state_at(at)}else{f.ids.air_state})}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()] {
+                    word(mut out,u32.wrap(ticks.len()))
+                    for tick in ticks {word(mut out,tick.kind);w(mut out,tick.x);w(mut out,tick.y);w(mut out,tick.z);w(mut out,tick.priority)}
+                }
+                for marked in c.filled.marked.copy() {
+                    word(mut out,u32.wrap(marked.len()))
+                    for m in marked {word(mut out,u32(m))}
+                }
+                var saved=List<u8>()
+                Tag.List(c.saved_block_entities(f,mut logs)).write_any(mut saved)!
+                word(mut out,u32.wrap(saved.len()));out.extend(saved)
+                word(mut out,u32.wrap(c.entities.len()))
+            }
+            w(mut out,placer.next_int())
+            w(mut out,r.random.next_int())
+        }
+    }
+    write(out)
+    flush()
+}

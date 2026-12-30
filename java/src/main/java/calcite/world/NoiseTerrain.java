@@ -307,6 +307,24 @@ public final class NoiseTerrain {
         return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
     }
 
+    /** Native StructureWorld.base_height_program, distinct from the
+     * getBaseColumn probe: no hit returns the WORLD bottom, including an
+     * overlapping but empty noise cut. The stock solid/fluid categories
+     * suffice for both height predicates here. */
+    int baseHeight(int blockX,int blockZ,Level level,boolean oceanFloor){
+        int low=Math.max(level.minY,settings.minY);
+        int high=Math.min(level.topExclusive(),settings.minY+settings.height);
+        if(high<=low)return level.minY;
+        var aq=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
+        var whole=new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1);
+        int y=density.highestBaseTerrain(density.context(),whole,(by,d)->{
+            if(d>0f)return true;
+            int id=aq==null?material(by,d,solid):aq.substance(blockX,by,blockZ,d);
+            return id!=AIR&&(!oceanFloor||id==solid);
+        });
+        return y==Integer.MIN_VALUE?level.minY:y;
+    }
+
     public Column column(int blockX,int blockZ,Level level) {
         return column(blockX,blockZ,level,solid);
     }

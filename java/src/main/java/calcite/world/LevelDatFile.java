@@ -53,6 +53,29 @@ public final class LevelDatFile {
         return archive;
     }
 
+    /** Classifies bytes already read from the actual regular primary. Keep
+     * incompatible readable metadata, codec limits and arbitrary I/O
+     * failures outside the fallback. Vanilla's compressed root is read
+     * prefix-wise; a damaged unused gzip trailer is not corruption. */
+    static boolean definitelyDamaged(byte[] bytes)throws IOException {
+        boolean gzip=bytes.length>=2&&(bytes[0]&255)==31&&(bytes[1]&255)==139;
+        // A non-gzip image cannot be native level.dat, but a raw named NBT
+        // compound might be an unsupported alternate save. Preserve it.
+        if(!gzip&&(bytes.length==0||(bytes[0]&255)!=10))return true;
+        try {
+            var doc=gzip?NbtCodec.readCompressedNamed(new java.io.ByteArrayInputStream(bytes),NbtCodec.DEFAULT_LIMITS)
+                    :NbtCodec.readNamed(bytes,NbtCodec.DEFAULT_LIMITS);
+            return gzip&&!(doc.tag() instanceof CompoundTag);
+        }catch(ZipException|EOFException|java.io.UTFDataFormatException malformed){
+            return true;
+        }catch(ProtocolException malformed){
+            String message=malformed.getMessage();
+            if(message!=null&&(message.startsWith("unknown NBT type ")||message.equals("invalid NBT list type or count")
+                    ||!gzip&&message.startsWith("Not enough bytes in buffer")))return true;
+            throw malformed;
+        }
+    }
+
     private static void regular(Path file)throws IOException{
         if(!Files.readAttributes(file,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS).isRegularFile())
             throw new IOException("not a regular file: "+file);

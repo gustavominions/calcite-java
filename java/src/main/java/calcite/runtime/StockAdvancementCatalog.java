@@ -283,6 +283,17 @@ public final class StockAdvancementCatalog {
         if(!verifiedBundle||!StockCraftedAdvancements.ALL.equals(d.id()))return false;
         return d.criteria().size()==8&&d.criteria().stream().allMatch(c->craftedPlans.containsKey(c.conditions()));
     }
+    // The pinned source currently has one unconditional BREWED_POTION listener.
+    // An altered/synthetic catalog must not gain this event through this owner.
+    boolean brewedPotionPlan(){
+        if(!verifiedBundle)return false;
+        var rows=triggeredBy("minecraft:brewed_potion");
+        if(rows.size()!=1)return false;
+        var row=rows.getFirst();var def=row.definition();var criterion=row.criterion();
+        return def.id().equals("minecraft:nether/brew_potion")&&criterion.name().equals("potion")&&
+                criterion.conditions().isEmpty()&&def.criteria().size()==1&&def.requirements().equals(List.of(List.of("potion")))&&
+                def.experience()==0&&def.recipes().isEmpty();
+    }
     boolean waterEntryPlan(Map<?,?> conditions){return waterEntryPlans.contains(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}

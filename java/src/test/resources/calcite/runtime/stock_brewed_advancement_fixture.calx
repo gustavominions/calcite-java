@@ -1,0 +1,117 @@
+/// Exact native brewing menu and the pinned unconditional potion-receipt criterion.
+module stock_brewed_advancement_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.codecs.{field}
+import registry.streams.{Streams}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+import world.advancements.{Advancements,PlayerAdvancements,TimeOffsets,Listener}
+import world.recipes.{Recipes}
+import world.menu.{Menu,Slots,Clicker,Effect,BREWING_MENU,PICKUP,QUICK_MOVE,SWAP,THROW,CLONE}
+import world.inventory.{Inventory}
+import storage.progress.{Kind,ProgressFiles}
+import json.tree.{Json}
+
+fn stack(item:String,potion:String,count:i32=1)->Tag?{
+    if item=="-"{return none}
+    var m=JavaHashMap<String,Tag>()
+    m.insert("id",Tag.Str("minecraft:{item}"))
+    m.insert("count",Tag.Int(count))
+    if potion!="-"{var p=JavaHashMap<String,Tag>()
+        p.insert("potion",Tag.Str("minecraft:{potion}"))
+        var c=JavaHashMap<String,Tag>()
+        c.insert("minecraft:potion_contents",Tag.Compound(p))
+        m.insert("components",Tag.Compound(c))
+    }
+    return some(Tag.Compound(m))
+}
+fn describe(t:Tag?)->String{
+    let v=t else return String("-")
+    let Tag.Str(id)=field(v,"id") else panic("item")
+    let count=field(v,"count").number_int()!
+    let potion=field(field(field(v,"components"),"minecraft:potion_contents"),"potion")
+    let name=if let Tag.Str(x)=potion{x}else{String("-")}
+    return "{id}/{count}/{name}"
+}
+fn test(a:Advancements,items:ItemCodecs,r:Shared<Recipes>,p:mut PlayerAdvancements,label:String,
+        bottle:Tag?,slot:i32,button:i32,action:i32,carried:Tag?,source:Tag?,filled:bool=false,
+        creative:bool=false,now:i64=1760000000000i64){
+    var inv=Inventory()
+    if filled{for i in 9usize..45{inv.set_menu_slot(i,stack(String("stone"),String("-"),64))}}
+    inv.set_menu_slot(36,source.copy())
+    if filled{inv.set_menu_slot(36,stack(String("stone"),String("-"),64))}
+    var s=Slots{inv:inv,kind:BREWING_MENU,container:[bottle.copy(),none,none,stack(String("nether_wart"),String("-"),2),none],recipes:some(r.copy())}
+    var menu=Menu.of(41)
+    menu.carried=carried.copy()
+    var fx=List<Effect>()
+    assert(menu.click(mut s,items,Clicker{creative:creative,infinite:creative},slot,button,action,mut fx))
+    var receipts=List<String>()
+    var grants=0
+    for e in fx{
+        if let Effect.Brewed(t)=e{
+            receipts.push(describe(t.copy()))
+            let value=t else continue
+            let _contents=items.component(value,String("minecraft:potion_contents")) else continue
+            var matched=List<Listener>()
+            for (key,cond) in p.listening("minecraft:brewed_potion"){
+                assert(field(cond,"potion")==Tag.End and field(cond,"player")==Tag.End)
+                matched.push(key.copy())
+            }
+            for key in matched{
+                let result=p.award(a,key.at,key.criterion,now)
+                assert(result.granted and result.finished and a.all[key.at].rewards.experience==0 and a.all[key.at].rewards.recipes.is_empty())
+                grants+=1
+            }
+        }
+    }
+    let files=ProgressFiles.at(Kind.Advancements,String("players/advancements"))
+    let saved=if grants>0{hex(files.text(p.to_json(a,TimeOffsets.Fixed(0))).to_bytes())}else{String("-")}
+    let receipt=if receipts.is_empty(){String("-")}else{receipts.join(";")}
+    println("{label}\t{receipt}\t{grants}\t{describe(s.container[0].copy())}\t{describe(s.container[3].copy())}\t{describe(menu.carried.copy())}\t{describe(s.inv.menu_slot(36))}\t{describe(s.inv.menu_slot(44))}\t{describe(s.inv.menu_slot(45))}\t{saved}")
+}
+fn main(){
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(args()[0].copy())!),none,mut logs)??panic("registries")
+    let a=Advancements.of_unchecked(regs.copy())
+    let r=Shared(Recipes.of(regs.copy(),Streams.new(),mut logs))
+    let items=ItemCodecs.new(Shared(regs))
+    let water=stack(String("potion"),String("water"))
+    let awkward=stack(String("potion"),String("awkward"))
+    let splash=stack(String("splash_potion"),String("swiftness"))
+    let linger=stack(String("lingering_potion"),String("strength"))
+    let glass=stack(String("glass_bottle"),String("-"))
+    let empty=stack(String("potion"),String("-"))
+    var p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("water-pickup"),water.copy(),0,0,PICKUP,none,none)
+    test(a,items,r,mut p,String("repeat-pickup"),awkward.copy(),0,1,PICKUP,none,none,now:1760000001000i64)
+    p=PlayerAdvancements.loaded(a,some(Json.Object(p.to_json(a,TimeOffsets.Fixed(0)))),String("brew-cold"),mut logs)
+    test(a,items,r,mut p,String("cold-repeat"),splash.copy(),0,0,QUICK_MOVE,none,none,now:1760000002000i64)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("awkward-shift"),awkward.copy(),0,0,QUICK_MOVE,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("glass-pickup"),glass.copy(),0,0,PICKUP,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("splash-swap"),splash.copy(),0,0,SWAP,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("linger-offhand"),linger.copy(),0,40,SWAP,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("hotbar-exchange"),water.copy(),0,0,SWAP,none,awkward.copy())
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("cursor-exchange"),water.copy(),0,0,PICKUP,awkward.copy(),none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("insert"),none,0,0,PICKUP,water.copy(),none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("full-shift"),water.copy(),0,0,QUICK_MOVE,none,none,filled:true)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("reagent-take"),water.copy(),3,0,PICKUP,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("empty-potion"),empty.copy(),0,0,PICKUP,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("throw"),water.copy(),0,0,THROW,none,none)
+    p=PlayerAdvancements.fresh(a)
+    test(a,items,r,mut p,String("clone"),water.copy(),0,2,CLONE,none,none,creative:true)
+}

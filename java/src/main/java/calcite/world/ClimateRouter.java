@@ -292,6 +292,30 @@ public final class ClimateRouter {
         }
     }
 
+    /** Stock base-height band evaluation with the exact original whole
+     * column boundary; changing the volume per band changes interpolation
+     * at singleton/aligned axes. No interval/sign approximation. */
+    int terrainHighest(Context context,int field,TerrainNoise.Volume whole,StockBulkRoot.MaterialMatch match){
+        if(context.router!=this||context.blendAccess!=null||whole.width()!=1||whole.depth()!=1||whole.stepY()!=1)
+            throw new IllegalArgumentException("expected unblended stock column");
+        var previous=context.corners;
+        var previousBox=context.bulk;
+        var previousAxes=context.axes;
+        context.corners=new StockCornerGrid.Scope(whole,gridSlots);
+        try{
+            if(field==6&&bulkFinal!=null){
+                begin(context);context.bulk=whole;context.axes=whole.size()>1?axisFields.scope(whole):null;
+                if(context.bulkScratch==null)context.bulkScratch=bulkFinal.scratch();
+                return bulkFinal.highest(context::asVolume,context.bulkScratch,whole,match);
+            }
+            for(int y=whole.y()+whole.height()-1;y>=whole.y();y--){
+                float d=terrainBulkValue(context,field,whole.x(),y,whole.z(),whole);
+                if(match.test(y,d))return y+1;
+            }
+            return Integer.MIN_VALUE;
+        }finally{context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;}
+    }
+
     private static final class DenseGridSource implements StockBulkRoot.Grid {
         private final Context c;
         DenseGridSource(Context c){this.c=c;}

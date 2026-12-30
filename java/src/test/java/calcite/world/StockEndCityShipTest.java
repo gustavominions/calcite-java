@@ -139,6 +139,27 @@ public final class StockEndCityShipTest {
         check(new IntArrayTag(new int[4]).equals(FeatureRegion.entityTags(at,ordinary.chunk(at.x()<<4,at.z()<<4))
                 .getFirst().children().get("UUID")),"ordinary frame parking widened");
     }
+    /** Detached physical fixture for the pending chest owner: the actual ship
+     * placement produces the seed, block state and pending entity, never a
+     * synthetic externally supplied loot table. Returns its signed position. */
+    public static BlockPos savedPendingChest(Path assets,Path folder)throws Exception{
+        var facts=FeatureFacts.open(assets.resolve("features.gz"));
+        var templates=StockStructureTemplates.open(assets.resolve("server-26.4.1.jar"));
+        int x=10,y=60,z=8;long seed=1;
+        var piece=piece(templates.template("minecraft:end_city/ship"),x,y,z,0);var bb=piece.box();
+        for(int cz=bb.minZ()>>4;cz<=(bb.maxZ()>>4);cz++)for(int cx=bb.minX()>>4;cx<=(bb.maxX()>>4);cx++){
+            var center=new ChunkPos(cx,cz);var r=region(facts,cx,cz,seed);
+            new StructureTemplatePlacement(templates,facts,r,cx,cz).place(piece,WorldgenRandom.xoroshiro(27),new FeatureRegion.Pos(x,y,z));
+            for(var row:FeatureRegion.blockEntityTags(r.chunk(cx<<4,cz<<4))){
+                var fields=row.children();
+                if(new StringTag("minecraft:chests/end_city_treasure").equals(fields.get("LootTable"))){
+                    cold(r,center,seed,folder);
+                    return new BlockPos(((IntTag)fields.get("x")).value(),((IntTag)fields.get("y")).value(),((IntTag)fields.get("z")).value());
+                }
+            }
+        }
+        throw new AssertionError("actual ship did not produce a pending chest");
+    }
     public static void main(String[] args)throws Exception{
         String ff=System.getenv("CALCITE_TEST_FEATURE_FACTS"),bundle=System.getenv("CALCITE_TEST_JIGSAW_BUNDLE");
         if(ff==null||bundle==null)StandaloneSkip.missing("stock feature facts and template bundle");

@@ -1053,6 +1053,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(vitals!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
                         vitals.bindEnteredWater(advancementLedger::hasWaterEntryListeners,()->
                                 advancementLedger.enteredWater(advancementTime,reward->applyAdvancementRewards(List.of(reward))));
+                    if(stockInventory!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+                        stockInventory.bindBrewedReceipts(stack->
+                                applyAdvancementRewards(advancementLedger.brewed(stack,advancementTime)));
                     if(stockInventory!=null&&ticketWorld.crafting().isPresent()&&
                             world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
                         stockInventory.enableVerifiedStockTrim();
