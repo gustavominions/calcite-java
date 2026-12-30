@@ -1,0 +1,180 @@
+// Actual native Level scheduled crafter, recipe cache, holder and row owners.
+module stock_crafter_barrel_fixture
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import registry.streams.{Streams}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import resources.identifier.{Identifier}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatChunk,FlatWorld}
+import world.level_writer.{UPDATE_ALL}
+import world.loot.{Loot}
+import world.recipes.{Recipes}
+import world.pos.{ChunkPos}
+import world.analog_output.{analog_output}
+import worldgen.facts.{Facts,NORTH}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.bytes.{hex}
+import std.env.{args}
+fn check(got: bool, what: str) {
+    if not got {
+        panic(what)
+    }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The built-in registries, and plains as the one biome, in a world from y -64 to 320.
+fn context() -> ChunkContext {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(Identifier { namespace: "minecraft", path: "worldgen/biome" }, true)
+    biomes.add(Identifier { namespace: "minecraft", path: "plains" }, some(0))
+    let made = ChunkFormat.new(Registries { synced: [biomes], builtin: builtin })!
+    return ChunkContext { format: made, table: BlockStates.new([1], [1], 1), min_section: -4, sections: 24, sky_light: true }
+}
+
+// The flat world: bedrock, two dirt and grass, by vanilla's IDs, air from y -60.
+fn flat_chunk() -> FlatChunk {
+    var world = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, BlockStates.new([1], [1], 1))
+    let made = world.take_chunk() else panic("the flat world has no chunk")
+    return made
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+// The block facts, from the built-in block and fluid registries (4 and 2).
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+// A flat level, its spawn's chunks full and given the facts, with a player at its middle, so
+// its chunks tick.
+fn flat_level(f: Facts) -> Level {
+    var level = Level.new(10, 10)
+    level.ground(flat_chunk())
+    level.open(none, context(), none)
+    let spawn = ChunkPos { x: 0, z: 0 }
+    level.load_spawn(spawn)
+    let reach = SPAWN_RADIUS + 1
+    for x in -reach..reach + 1 {
+        for z in -reach..reach + 1 {
+            check(level.read_chunk(ChunkPos { x: x, z: z }, [], Loaded.Generate, []), "a spawn chunk wasn't asked for")
+        }
+    }
+    check(level.full_around(spawn, SPAWN_RADIUS), "the spawn isn't full")
+    level.add_player(spawn, 1)
+    level.pump()
+    level.set_env(Env { facts: f.copy(), ctx: GenContext { min_y: -64, depth: 384, sea: -63 }, sky_light: true, gen_depth: 384 })
+    event_tagged(mut level)
+    return level
+}
+
+fn named(f: Facts, name: str) -> u32 {
+    return match f.named_block(String(name)) {
+        ok(b) => f.default_state(b),
+        err(_) => panic("no block {name}"),
+    }
+}
+
+fn with(f: Facts, name: str, prop: str, value: str) -> u32 {
+    return match f.with_name(named(f, name), String(prop), String(value)) {
+        ok(s) => s,
+        err(_) => panic("{name} has no {prop} {value}"),
+    }
+}
+
+
+fn event_tagged(level: mut Level) {
+    let vibrating: List<str> = ["block_attach", "block_change", "block_close", "block_destroy", "block_detach", "block_open", "block_place", "block_activate", "block_deactivate", "bounce", "container_close", "container_open", "drink", "eat", "elytra_glide", "entity_damage", "entity_die", "entity_dismount", "entity_interact", "entity_mount", "entity_place", "entity_action", "equip", "explode", "fluid_pickup", "fluid_place", "hit_ground", "instrument_play", "item_interact_finish", "lightning_strike", "note_block_play", "prime_fuse", "projectile_land", "projectile_shoot", "shear", "splash", "step", "swim", "teleport", "unequip", "resonate_1", "resonate_2", "resonate_3", "resonate_4", "resonate_5", "resonate_6", "resonate_7", "resonate_8", "resonate_9", "resonate_10", "resonate_11", "resonate_12", "resonate_13", "resonate_14", "resonate_15", "flap"]
+    let sneaking: List<str> = ["hit_ground", "projectile_shoot", "step", "swim", "item_interact_start", "item_interact_finish"]
+    let shrieker: List<str> = ["sculk_sensor_tendrils_clicking"]
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        if names[i] == "game_event" {
+            for (tag, values) in [("vibrations", vibrating.copy()), ("shrieker_can_listen", shrieker.copy()), ("ignore_vibrations_sneaking", sneaking.copy())] {
+                var ids = List<i32>()
+                for v in values {
+                    ids.push(r.id(full(String(v))) ?? panic("no game event {v}"))
+                }
+                r.tags.push(RegistryTag { name: full(String(tag)), values: ids })
+            }
+        }
+        builtin.push(r)
+    }
+    level.shared_items = some(Shared(ItemCodecs.new(Shared(Registries { synced: [], builtin: builtin }))))
+}
+
+fn item(slot:i32,name:str,count:i32)->Tag{
+    var parts=JavaHashMap<String,Tag>();parts.insert("Slot",Tag.Byte(i8.wrap(slot)))
+    parts.insert("id",Tag.Str("minecraft:{name}"));parts.insert("count",Tag.Int(count));return Tag.Compound(parts)
+}
+fn encoded(tag:Tag)->String{var raw=List<u8>();tag.write_any(mut raw)!;return hex(raw)}
+fn field(tag:Tag,key:str)->Tag{let Tag.Compound(m)=tag else panic("expected row");return m[String(key)].copy()}
+fn row(level:Level,x:i32,y:i32,z:i32)->Tag{return level.block_entity_tag(x,y,z)!}
+fn show(level:Level,f:Facts,label:str,phase:str,x:i32,y:i32,z:i32,dx:i32,dy:i32,dz:i32){
+    let s=level.spawn_state(x,y,z);let source=row(level,x,y,z);let target=row(level,x+dx,y+dy,z+dz)
+    let triggered=field(source,"triggered").number_int()??0
+    let left=field(source,"crafting_ticks_remaining").number_int()??0
+    let signal=analog_output(f,level,s,x,y,z,NORTH)!
+    println("{label}\t{phase}\t{s}\t{triggered}\t{left}\t{signal}\t{encoded(field(source,"Items"))}\t{encoded(field(target,"Items"))}")
+}
+fn run(level:mut Level,ticks:i32){
+    for _ in 0..ticks {level.handling=true;level.game_time+=1;level.run_block_ticks();level.run_fluid_ticks();level.run_block_events();level.handling=false;level.tick_block_entities()}
+}
+fn setup(level:mut Level,f:Facts,x:i32,y:i32,z:i32,orientation:str,dx:i32,dy:i32,dz:i32,items:List<Tag>,target:List<Tag>,disabled:List<i32>){
+    assert(level.set_block(x,y,z,with(f,"crafter","orientation",orientation),UPDATE_ALL))
+    assert(level.set_block(x+dx,y+dy,z+dz,named(f,"barrel"),UPDATE_ALL))
+    level.change_block_entity(x,y,z,"Items",Tag.List(items.copy()))
+    level.change_block_entity(x,y,z,"disabled_slots",Tag.IntArray(disabled.copy()))
+    level.change_block_entity(x+dx,y+dy,z+dz,"Items",Tag.List(target.copy()))
+}
+pub fn main(){
+    let argv=args();var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    let recipes=Shared(Recipes.of(regs,Streams.new(),mut logs));let loot=Shared(Loot.new(Shared(regs)))
+    let f=facts();var level=flat_level(f);level.recipes=some(recipes);level.items=some(loot.value.items.copy());level.shared_items=some(Shared(loot.value.items.copy()));level.replace_loot(some(loot))
+    setup(mut level,f,4,4,4,"east_up",1,0,0,[item(4,"oak_log",3)],[item(0,"oak_planks",63)],[0,1])
+    setup(mut level,f,4,10,4,"north_up",0,0,-1,[item(0,"milk_bucket",1),item(1,"milk_bucket",1),item(2,"milk_bucket",1),item(3,"sugar",2),item(4,"egg",2),item(5,"sugar",2),item(6,"wheat",2),item(7,"wheat",2),item(8,"wheat",2)],[item(0,"bucket",15)],[])
+    setup(mut level,f,4,16,4,"up_north",0,1,0,[item(0,"honey_bottle",2),item(1,"honey_bottle",2),item(3,"honey_bottle",2),item(4,"honey_bottle",2)],[item(0,"glass_bottle",63)],[8])
+    for (label,y,dx,dy,dz) in [("planks",4,1,0,0),("cake",10,0,0,-1),("honey",16,0,1,0)]{show(level,f,label,"initial",4,y,4,dx,dy,dz);assert(level.set_block(3,y,4,named(f,"redstone_block"),UPDATE_ALL));show(level,f,label,"rise",4,y,4,dx,dy,dz)}
+    run(mut level,4)
+    for (label,y,dx,dy,dz) in [("planks",4,1,0,0),("cake",10,0,0,-1),("honey",16,0,1,0)]{show(level,f,label,"due",4,y,4,dx,dy,dz)}
+    run(mut level,5)
+    for (label,y,dx,dy,dz) in [("planks",4,1,0,0),("cake",10,0,0,-1),("honey",16,0,1,0)]{show(level,f,label,"final",4,y,4,dx,dy,dz)}
+}

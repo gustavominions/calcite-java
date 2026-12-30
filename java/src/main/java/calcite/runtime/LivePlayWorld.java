@@ -1035,16 +1035,64 @@ public final class LivePlayWorld {
         return true;
     }
 
-    /** Only the checked canonical empty crafter's two scalar fields. Its
-     * physical state and row are committed in one image before publication. */
+    private boolean stockCrafterRecipes;
+    void bindStockCrafterRecipes(){check();if(stockCrafterRecipes)throw new IllegalStateException("crafter already bound");stockCrafterRecipes=true;}
+    boolean hasStockCrafterRecipes(){check();return stockCrafterRecipes;}
+
+    /** The successful ordinary system craft moves every output into the same
+     * physical column before accepting the grid decrement. No unowned drop,
+     * another region, partial barrel insertion or mutable context can escape. */
+    boolean completeStockCrafter(BlockPos pos,int before,int next,CompoundTag source,BlockPos dest,int destState,
+            CompoundTag target,StockCrafterGrid.Plan plan)throws IOException{
+        check();flush();
+        if(!stockCrafterRecipes||!pos.chunk().equals(dest.chunk())||pos.equals(dest)||
+                state(pos).orElse(-1)!=before||state(dest).orElse(-1)!=destState||
+                !StockEmptyCrafter.canonical(pos,before,source,true)||!uniqueBlockEntity(pos,source)||
+                !StockCrafterGrid.canonicalBarrel(dest,target)||!uniqueBlockEntity(dest,target)||!containers.cloneIdle(dest)||
+                !calcite.world.VanillaWorldRegistries.v26_4_1().commandText(destState).startsWith("minecraft:barrel["))return false;
+        var sourceFields=new LinkedHashMap<>(source.children());sourceFields.put("Items",plan.source());
+        sourceFields.put("crafting_ticks_remaining",new IntTag(6));var updatedSource=new CompoundTag(sourceFields);
+        var targetFields=new LinkedHashMap<>(target.children());targetFields.put("Items",plan.target());var updatedTarget=new CompoundTag(targetFields);
+        if(!StockEmptyCrafter.canonical(pos,next,updatedSource,true)||!StockCrafterGrid.canonicalBarrel(dest,updatedTarget))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
+        if(next==before){
+            var old=level.full(center).orElseThrow();var change=craftRows(center,old.packet(),old.document(),pos,source,updatedSource,dest,target,updatedTarget);
+            level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));return true;
+        }
+        var edit=level.lighting().replace(position(pos),next);if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();boolean merged=false;
+        for(var change:edit.orElseThrow().changes()){
+            if(!change.position().equals(center)){changes.add(change);continue;}
+            changes.add(craftRows(center,change.packet(),change.document(),pos,source,updatedSource,dest,target,updatedTarget));merged=true;
+        }
+        if(!merged)throw new IOException("crafter commit missing its column");
+        queueReplacement(new LiveChunkEditor.Edit(edit.orElseThrow().block(),changes,edit.orElseThrow().lights()),before,2,null);
+        flush();return true;
+    }
+    private static LiveChunkEditor.Change craftRows(ChunkPos center,ChunkPacket packet,calcite.world.ChunkNbtDocument document,
+            BlockPos pos,CompoundTag source,CompoundTag updatedSource,BlockPos dest,CompoundTag target,CompoundTag updatedTarget)throws IOException{
+        var root=new LinkedHashMap<>(document.tag().children());
+        if(!(root.get("block_entities") instanceof ListTag raw))throw new IOException("crafter commit rows missing");
+        var rows=new ArrayList<Tag>(raw.elements());int a=rows.indexOf(source),b=rows.indexOf(target);
+        if(a<0||b<0||a==b||rows.lastIndexOf(source)!=a||rows.lastIndexOf(target)!=b)throw new IOException("crafter commit rows changed");
+        rows.set(a,updatedSource);rows.set(b,updatedTarget);root.put("block_entities",new ListTag(10,rows));
+        var projected=new ArrayList<>(packet.blockEntities());
+        for(var p:List.of(pos,dest))projected.removeIf(e->e.x()==(p.x()&15)&&e.y()==p.y()&&e.z()==(p.z()&15));
+        FreshStockLighting.project(center,updatedSource).ifPresent(projected::add);FreshStockLighting.project(center,updatedTarget).ifPresent(projected::add);
+        return new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),document.withTag(new CompoundTag(root)));
+    }
+
+    /** A checked stock crafter's scalar trigger/countdown fields share the
+     * same physical state and row image before publication. */
     boolean replaceEmptyCrafter(BlockPos pos,int before,int next,CompoundTag row,String field,int value,
             int flags,Runnable schedule)throws IOException{
         check();flush();
         if(!(field.equals("triggered")||field.equals("crafting_ticks_remaining"))||
-                state(pos).orElse(-1)!=before||!StockEmptyCrafter.canonical(pos,before,row)||!uniqueBlockEntity(pos,row))return false;
+                state(pos).orElse(-1)!=before||!StockEmptyCrafter.canonical(pos,before,row,stockCrafterRecipes)||!uniqueBlockEntity(pos,row))return false;
         var fields=new LinkedHashMap<>(row.children());fields.put(field,new IntTag(value));
         var updated=new CompoundTag(fields);
-        if(!StockEmptyCrafter.canonical(pos,next,updated))return false;
+        if(!StockEmptyCrafter.canonical(pos,next,updated,stockCrafterRecipes))return false;
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
         if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
         if(next==before)return schedule==null&&!updated.equals(row)&&blockEntityField(pos,field,new IntTag(value));

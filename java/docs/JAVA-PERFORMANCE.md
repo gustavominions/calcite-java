@@ -193,3 +193,12 @@ Do not interpret cross-run differences on this shared host as improvements.
 ### Native five-grid sky top (source port, 2026-12-30)
 
 Native actual pre_sky_top and fill_noise_with_program witness gates the named stock 5-grid sky bound and same-fill XZ source reuse. 84 full frames / 7,741,440 states exact, 83 sealed terrain cases, and 891,648 independent raw density words unchanged. Same two pre-surface TerrainOracle frames on CPU8 (shared host), ABBAAB 3 fresh pairs, 100 warm + 50 measured per fork: p50 70.066 → 55.542 ms, p95 193.156 → 129.058 ms, median process CPU 77.2 → 66.6 ms. All 1,824 binary frames exact and three pairs favorable. This is java-port source-matched A/B, not a new Calx or perf-hot-paths baseline. See the corresponding native sky-top source proof.
+
+### Exact three-way current source comparison (2026-12-30)
+
+Pinned current java-port tree 19ddbbe6dd7b5fa9cf9d87451bf82d32f7e1a9ec (commit 11202cbe24f95956caafe61d4e8978ff54426255), live verified perf-hot-paths 87ae848d0017d90c000c54e49215c930f1593f9b, Calx 0a957126 + ff3db0fa. Same exact two raw pre-surface TerrainOracle inputs (cb4c...), CPU8/shared host, JDK21 512MiB, AJCCJAACJ three fresh processes per version, 300 warm + 100 measured; 7,236 byte-for-byte identical frames. Pooled p50/p95/median process CPU:
+- Calx 19.904 / 49.913 / 21.2 ms.
+- perf-hot-paths 31.816 / 78.858 / 41.4 ms.
+- java-port current 62.360 / 163.977 / 78.9 ms.
+
+Elapsed ratios 1.598x and 3.133x native. Shared-host variation (native process medians 20.124/18.444/37.882) is substantial; do not compute cross-session absolute speedup. These measurements are raw pre-surface terrain, not full chunk generation, TPS, startup or the 11ms target.

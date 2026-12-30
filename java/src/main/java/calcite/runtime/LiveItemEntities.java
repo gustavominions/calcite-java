@@ -2669,6 +2669,25 @@ public final class LiveItemEntities {
         }
         return prepareStrike(strike,source,attacker,attacker!=null,held==null?null:()->held);
     }
+    record StockPrimaryStrike(LiveResidentMobs.Target target,boolean accepted,boolean full,float afterHealth,
+                              long sequence,Vec3 velocity) {}
+    /** Apply the same authorized actual resident strike on its held owner.
+     * A null result means this source still uses its former (unproved) path. */
+    StockPrimaryStrike stockPrimaryStrike(LiveResidentMobs.Target target,float amount,Vec3 source,UUID attacker,Stack held)throws IOException{
+        check();
+        if(attacker==null||damageListener!=null||!StockPlayerMeleeReceipt.supports(held)||
+                !mobs.stockPrimaryReady(target,source,amount))return null;
+        var before=mobs.stockStrikeBody(target);
+        var hit=prepareMobStrike(target,amount,source,attacker,held);
+        mobs.resetStockStrikeIdle(target);
+        if(hit==null)return new StockPrimaryStrike(target,false,false,before.health(),before.sequence(),before.velocity());
+        hit.run();
+        var after=mobs.stockStrikeBody(target);
+        return new StockPrimaryStrike(target,true,before.sequence()!=after.sequence(),after.health(),after.sequence(),after.velocity());
+    }
+    void stockResidentSweepPush(LiveResidentMobs.Target target,float yaw){
+        check();if(damageListener==null)mobs.stockSweepPush(target,yaw);
+    }
     /** Resolve an ordinary resident strike on the same owning level, without player kill credit. */
     void residentMobMelee(int entity,Vec3 source,float damage,UUID attacker,int attackerEntity)throws IOException{
         check();

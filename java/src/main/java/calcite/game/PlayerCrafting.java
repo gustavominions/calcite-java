@@ -95,6 +95,13 @@ public final class PlayerCrafting<S> {
         }
         private static int key(int width,int height,int count){return ((width-1)*3+height-1)*10+count;}
         private List<Candidate<S>> candidates(Grid board){return buckets.get(key(board.width(),board.height(),board.count()));}
+        /** Existing native positioned ordinary scan, without a player/result slot owner. */
+        public Recipe<S> firstOrdinaryTable(List<S> cells){
+            if(cells.size()!=9)throw new IllegalArgumentException("crafting grid size");
+            var slots=new ArrayList<S>(10);slots.add(null);slots.addAll(cells);
+            var board=grid(slots,Layout.TABLE);
+            return board.count()==0?null:firstOrdinary(this,slots,Layout.TABLE,board,null);
+        }
     }
     private record Candidate<S>(Recipe<S> recipe,boolean trimmed){}
     /** Native CraftingInput.ofPositioned: the smallest occupied bounding box
@@ -123,7 +130,7 @@ public final class PlayerCrafting<S> {
         boolean special(){return ordinary==null;}
     }
 
-    private Grid grid(List<S> slots){
+    private static <S> Grid grid(List<S> slots,Layout layout){
         int mask=0,left=layout.width()-1,right=0,top=layout.height()-1,bottom=0;
         for(int y=0;y<layout.height();y++)for(int x=0;x<layout.width();x++){
             int slot=y*layout.width()+x;
@@ -134,12 +141,20 @@ public final class PlayerCrafting<S> {
     }
 
     private Match<S> match(List<S> slots){
-        var board=grid(slots);
+        var board=grid(slots,layout);
         if(board.count()==0)return null;
+        var ordinary=firstOrdinary(catalog,slots,layout,board,stacks);
+        if(ordinary!=null)return stacks.usable(ordinary)?new Match<>(ordinary.result(),board.occupied(),ordinary,null):null;
+        var cells=new ArrayList<S>(layout.cells());
+        for(int i=0;i<layout.cells();i++)cells.add(slots.get(i+1));
+        var found=stacks.computed(Collections.unmodifiableList(cells),layout.width(),layout.height());
+        return found==null||!stacks.usable(found)?null:new Match<>(found.result(),board.occupied(),null,found.specialRecipe());
+    }
+    private static <S> Recipe<S> firstOrdinary(Catalog<S> catalog,List<S> slots,Layout layout,Grid board,Stacks<S> stacks){
         ShapelessScratch scratch=null;
         for(var candidate:catalog.candidates(board)){
             var recipe=candidate.recipe();
-            if(!stacks.enabled(recipe))continue;
+            if(stacks!=null&&!stacks.enabled(recipe))continue;
             boolean matches;
             if(recipe.shapeless()){
                 if(board.count()==1)matches=recipe.ingredients().getFirst().matches(
@@ -152,32 +167,29 @@ public final class PlayerCrafting<S> {
                 // Native shaped_as checks the already-positioned pattern,
                 // mirror first, and then ordinary. The occupied mask is the
                 // complete used set whichever overlap matches.
-                matches=shaped(recipe,slots,board.left(),board.top(),true)||
-                        recipe.width()>1&&shaped(recipe,slots,board.left(),board.top(),false);
+                matches=shaped(recipe,slots,layout,board.left(),board.top(),true)||
+                        recipe.width()>1&&shaped(recipe,slots,layout,board.left(),board.top(),false);
             }else{
                 matches=false;
                 outer:for(int y=0;y<=layout.height()-recipe.height();y++)
                     for(int x=0;x<=layout.width()-recipe.width();x++){
-                        if(shapedPadded(recipe,slots,x,y,true)||shapedPadded(recipe,slots,x,y,false)){
+                        if(shapedPadded(recipe,slots,layout,x,y,true)||shapedPadded(recipe,slots,layout,x,y,false)){
                             matches=true;break outer;
                         }
                     }
             }
-            if(matches)return stacks.usable(recipe)?new Match<>(recipe.result(),board.occupied(),recipe,null):null;
+            if(matches)return recipe;
         }
-        var cells=new ArrayList<S>(layout.cells());
-        for(int i=0;i<layout.cells();i++)cells.add(slots.get(i+1));
-        var found=stacks.computed(Collections.unmodifiableList(cells),layout.width(),layout.height());
-        return found==null||!stacks.usable(found)?null:new Match<>(found.result(),board.occupied(),null,found.specialRecipe());
+        return null;
     }
-    private boolean shaped(Recipe<S> recipe,List<S> slots,int left,int top,boolean mirror){
+    private static <S> boolean shaped(Recipe<S> recipe,List<S> slots,Layout layout,int left,int top,boolean mirror){
         for(int y=0;y<recipe.height();y++)for(int x=0;x<recipe.width();x++){
             int index=y*recipe.width()+(mirror?recipe.width()-1-x:x);
             if(!recipe.ingredients().get(index).matches(slots.get(1+(top+y)*layout.width()+left+x)))return false;
         }
         return true;
     }
-    private boolean shapedPadded(Recipe<S> recipe,List<S> slots,int left,int top,boolean mirror){
+    private static <S> boolean shapedPadded(Recipe<S> recipe,List<S> slots,Layout layout,int left,int top,boolean mirror){
         for(int gy=0;gy<layout.height();gy++)for(int gx=0;gx<layout.width();gx++){
             int x=gx-left,y=gy-top;
             S held=slots.get(1+gy*layout.width()+gx);
@@ -203,7 +215,7 @@ public final class PlayerCrafting<S> {
             return false;
         }
     }
-    private boolean shapeless(Recipe<S> recipe,List<S> slots,int occupied,ShapelessScratch scratch){
+    private static <S> boolean shapeless(Recipe<S> recipe,List<S> slots,int occupied,ShapelessScratch scratch){
         int n=recipe.ingredients().size();
         // Each pair of item/ingredient is tested at most once. The native
         // assignment uses only those edges, never factorial backtracking.

@@ -4557,6 +4557,51 @@ final class LiveResidentMobs {
             if(next!=m.health){m.retireSavedAmbient();m.health=next;dirty.add(m.column());}
         }
     }
+    /** Current already admitted ordinary stock primary target. No target,
+     * plugin decision, enchanted gear, body-armor, slime or death lottery
+     * is manufactured by this completion. Drawless direct push only. */
+    private static boolean plainStockMeleeBody(Mob m){
+        if(m.slime!=null||m.jockey||!m.equipment.isEmpty()||m.protection!=null||m.wards!=null||m.absorption!=null)return false;
+        var f=m.original.children();
+        if(!plainLifecycle(f)||f.containsKey("ArmorItems")||f.containsKey("HandItems")||f.containsKey("RootVehicle")||
+                f.containsKey("NoPhysics")||f.containsKey("SleepingX")||f.containsKey("Pose")||f.containsKey("Scale")||
+                f.containsKey("scale")||f.containsKey("FallFlying"))return false;
+        // Unprojected saved gear/effects must not be mistaken for an empty body.
+        if(f.get("equipment")!=null&&(!(f.get("equipment") instanceof CompoundTag gear)||!gear.children().isEmpty()))return false;
+        if(f.get("active_effects")!=null&&(!(f.get("active_effects") instanceof ListTag effects)||!effects.elements().isEmpty()))return false;
+        return true;
+    }
+    boolean stockPrimaryReady(Target target,Vec3 source,float amount){
+        var m=mobs.get(target.uuid());
+        if(m==null||m.id!=target.entity()||m.health!=target.health()||!plainStockMeleeBody(m))return false;
+        double x=source.x()-m.pos.x(),z=source.z()-m.pos.z();
+        if(.4F*(1-m.defense.resistance())>0&&x*x+z*z<(double)1e-5F)return false;
+        var plan=planStrike(target,amount,HitKind.ORDINARY);
+        return plan==null||plan.dealt()<target.health()||!world.mobDrops();
+    }
+    void resetStockStrikeIdle(Target target){
+        var m=mobs.get(target.uuid());
+        // Mob.hurt_as_living clears no_action_time before the living cooldown
+        // decision, but not for an invulnerable or already dying body.
+        if(m!=null&&m.id==target.entity()&&m.health>0&&!m.protectsFromOrdinaryDamage())m.noAction=0;
+    }
+    record StockStrikeBody(float health,long sequence,Vec3 velocity){}
+    StockStrikeBody stockStrikeBody(Target target){
+        var m=mobs.get(target.uuid());
+        if(m==null||m.id!=target.entity())throw new IllegalStateException("lost already admitted resident");
+        return new StockStrikeBody(m.health,m.hurtSequence,m.velocity);
+    }
+    /** Native sweep_living has a second, independent facing-direction push
+     * after Living.hurt_server. This does not choose a new target. */
+    void stockSweepPush(Target target,float yaw){
+        var m=mobs.get(target.uuid());
+        if(m==null||m.id!=target.entity()||!plainStockMeleeBody(m))return;
+        float turn=yaw*.017453292F;
+        var way=new Vec3(calcite.game.AuthoritativeMovement.tableSin(turn),0,-calcite.game.AuthoritativeMovement.tableCos(turn));
+        m.velocity=CombatRules.knockMotion(new CombatRules.Knock(CombatRules.Kind.SWEEP,(double).4F,
+                m.defense.resistance(),way),m.velocity,m.ground).orElse(m.velocity);
+        dirty.add(m.column());
+    }
     Strike planStrike(Target target,float amount,HitKind kind){
         return planStrike(target,amount,kind,Float.NaN,Double.NaN);
     }

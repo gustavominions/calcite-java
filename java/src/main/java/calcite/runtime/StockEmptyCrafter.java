@@ -7,7 +7,8 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.*;
 
-/** Actual held, canonical empty or pending-loot CrafterBlock. No recipes, slots or loot loading. */
+/** Stock crafter pulse and countdown. Ordinary nonempty success is restricted to a verified
+ * same-column barrel which can hold the complete plain result and remainders. */
 final class StockEmptyCrafter {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final int KIND=R.blockTypeId("minecraft:crafter"),FIRST=first(KIND),END=first(KIND+1);
@@ -39,6 +40,11 @@ final class StockEmptyCrafter {
     private final TicketedStockLevel level;
     private final LiveBlockUpdates blocks;
     private final LiveFluidWorld fluids;
+    private StockCraftingRecipes recipes;
+    void bindRecipes(StockCraftingRecipes catalog){
+        if(recipes!=null)throw new IllegalStateException("stock crafter recipes already bound");
+        recipes=Objects.requireNonNull(catalog);world.bindStockCrafterRecipes();
+    }
     StockEmptyCrafter(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,LiveFluidWorld fluids){
         this.world=world;this.level=level;this.blocks=blocks;this.fluids=fluids;
     }
@@ -54,7 +60,8 @@ final class StockEmptyCrafter {
         int prev=-1;var values=array.value();for(int slot:values){if(slot<=prev||slot>=9)return -1;prev=slot;}
         return values.length;
     }
-    static boolean canonical(BlockPos p,int state,CompoundTag row){
+    static boolean canonical(BlockPos p,int state,CompoundTag row){return canonical(p,state,row,false);}
+    static boolean canonical(BlockPos p,int state,CompoundTag row,boolean nonempty){
         if(!handles(state)||row==null)return false;
         var fields=row.children();
         if(!FIELDS.containsAll(fields.keySet())||!ID.equals(fields.get("id"))||
@@ -67,8 +74,13 @@ final class StockEmptyCrafter {
         var table=fields.get("LootTable");var seed=fields.get("LootTableSeed");
         if(table==null?seed!=null:!stockTable(table)||seed!=null&&!(seed instanceof LongTag))return false;
         var items=fields.get("Items");
-        if(items!=null&&(!(items instanceof ListTag list)||!list.elements().isEmpty()||
-                list.elementType()!=0&&list.elementType()!=10))return false;
+        if(items!=null&&(!(items instanceof ListTag list)||list.elementType()!=0&&list.elementType()!=10))return false;
+        if(items instanceof ListTag list&&!list.elements().isEmpty()){
+            if(!nonempty||table!=null)return false;
+            var slots=StockCrafterGrid.read(row,9);if(slots==null)return false;
+            if(fields.get("disabled_slots") instanceof IntArrayTag off)for(int slot:off.value())
+                if(slot<0||slot>=9||slots.get(slot)!=null)return false;
+        }
         int triggered=field(row,"triggered"),left=remaining(row);
         int flags=FLAGS[state-FIRST];
         return disabled(row)>=0&&triggered>=0&&triggered<=1&&left>=0&&left<=6&&
@@ -76,10 +88,12 @@ final class StockEmptyCrafter {
     }
     static CompoundTag admitted(LivePlayWorld world,BlockPos p,int state){
         var row=world.blockEntity(p).orElse(null);
-        return canonical(p,state,row)&&world.uniqueBlockEntity(p,row)?row:null;
+        return canonical(p,state,row,world.hasStockCrafterRecipes())&&world.uniqueBlockEntity(p,row)?row:null;
     }
     static OptionalInt signal(LivePlayWorld world,BlockPos p,int state){
-        var row=admitted(world,p,state);return row==null?OptionalInt.empty():OptionalInt.of(disabled(row));
+        var row=admitted(world,p,state);if(row==null)return OptionalInt.empty();
+        int occupied=row.children().get("Items") instanceof ListTag list?list.elements().size():0;
+        return OptionalInt.of(disabled(row)+occupied);
     }
     void power(BlockPos at,int state,boolean powered)throws IOException{
         if(!handles(state)||powered==((FLAGS[state-FIRST]&1)!=0))return;
@@ -91,11 +105,28 @@ final class StockEmptyCrafter {
                 powered?()->world.scheduleBlockAt(blocks.blockKind(state),at,due,0):null);
     }
     void scheduled(BlockPos at,int state){
-        if(admitted(world,at,state)!=null){
-            // Native CRAFTER_FAIL, no random, loot, crafting, comparator or
-            // vibration effect, including an already untriggered empty block.
-            fluids.eventFrom(at,1050,0,-1);
+        var row=admitted(world,at,state);if(row==null)return;
+        if(!(row.children().get("Items") instanceof ListTag items)||items.elements().isEmpty()){
+            // Native CRAFTER_FAIL without opening pending loot or drawing RNG.
+            fluids.eventFrom(at,1050,0,-1);return;
         }
+        if(recipes==null)return;
+        try{
+            var grid=StockCrafterGrid.read(row,9);if(grid==null)return;
+            String orientation=blocks.prop(state,"orientation");if(orientation==null)return;
+            var facing=calcite.game.FlowingFluid.Direction.valueOf(orientation.substring(0,orientation.indexOf('_')).toUpperCase(Locale.ROOT));
+            var target=facing.move(at);if(!at.chunk().equals(target.chunk()))return;
+            int targetState=world.state(target).orElse(-1);
+            if(targetState<0||!"minecraft:barrel".equals(blocks.name(targetState)))return;
+            var targetRow=world.blockEntity(target).orElse(null);
+            if(!StockCrafterGrid.canonicalBarrel(target,targetRow)||!world.uniqueBlockEntity(target,targetRow))return;
+            var plan=StockCrafterGrid.craft(recipes,grid,StockCrafterGrid.read(targetRow,27));
+            if(plan==null)return; // no speculative spill, custom recipe or map post-processing
+            int next=blocks.with(state,"crafting","true");
+            if(world.completeStockCrafter(at,state,next,row,target,targetState,targetRow,plan)){
+                blocks.analogChanged(target);blocks.analogChanged(at);
+            }
+        }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         var f=row.children();if(!ID.equals(f.get("id")))return false;

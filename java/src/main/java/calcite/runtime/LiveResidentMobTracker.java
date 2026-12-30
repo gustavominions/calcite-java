@@ -17,10 +17,22 @@ final class LiveResidentMobTracker {
     private record Seen(LiveResidentMobs.View view,Vec3 sentVelocity,List<calcite.wire.PlayEquipmentPackets.Slot> sentEquipment) {}
     private Map<UUID,Seen> known=new HashMap<>();
     private boolean trackedSlime;
+    private final Map<UUID,Long> primaryWhole=new HashMap<>();
+    private final Set<UUID> primaryDeath=new HashSet<>();
     private final PinnedVanillaRegistrySnapshot registry;
     LiveResidentMobTracker(PinnedVanillaRegistrySnapshot registry){this.registry=Objects.requireNonNull(registry);}
-    void reset(){known.clear();trackedSlime=false;}
+    void reset(){known.clear();primaryWhole.clear();primaryDeath.clear();trackedSlime=false;}
     boolean knows(int entity){return known.values().stream().anyMatch(v->v.view().entity()==entity);}
+    /** Existing watcher of the actual resident only, not players who merely
+     * track its attacker. The complete source-bearing damage event happened
+     * synchronously; do not later invent an entity status 2 for that hit. */
+    boolean primaryStrike(LiveItemEntities.StockPrimaryStrike hit){
+        var t=hit.target();var old=known.get(t.uuid());
+        if(old==null||old.view().entity()!=t.entity()||!hit.accepted())return false;
+        if(hit.full())primaryWhole.put(t.uuid(),hit.sequence());
+        if(hit.afterHealth()<=0)primaryDeath.add(t.uuid());
+        return true;
+    }
     List<byte[]> refresh(LiveItemEntities owner,Vec3 viewer,int radius,Predicate<ChunkPos> sent)throws IOException{
         return update(owner.mobViews(viewer,radius,sent),owner.mobDeaths(),viewer);
     }
@@ -107,9 +119,9 @@ final class LiveResidentMobTracker {
                 }
                 if(!sync&&angle(old.headYaw())!=angle(mob.headYaw()))
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Head(mob.entity(),angle(mob.headYaw()))));
-                if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
+                if(old.health()>0&&mob.health()<=0&&!primaryDeath.contains(mob.uuid()))out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
-                else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence()&&!drownDamage)
+                else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence()&&!drownDamage&&!Objects.equals(primaryWhole.get(mob.uuid()),mob.hurtSequence()))
                     out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
                 // Wear is settled after detectEquipmentUpdates. Existing viewers see the
@@ -133,6 +145,7 @@ final class LiveResidentMobTracker {
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)10)));
             }
             visible.put(mob.uuid(),new Seen(mob,sentVelocity,sentEquipment));
+            primaryWhole.remove(mob.uuid());primaryDeath.remove(mob.uuid());
             if(old==null||old.growthSequence()!=mob.growthSequence())for(var effect:mob.growthParticles()){
                 var at=effect.at();double x=at.x()-viewer.x(),y=at.y()-viewer.y(),z=at.z()-viewer.z();
                 if(x*x+y*y+z*z>=32*32)continue;
@@ -157,6 +170,7 @@ final class LiveResidentMobTracker {
             }
             out.add(PlayEntityPackets.write(new PlayEntityPackets.Remove(removed)));
         }
+        primaryWhole.keySet().retainAll(visible.keySet());primaryDeath.retainAll(visible.keySet());
         known=visible;return List.copyOf(out);
     }
     private static boolean sendVelocity(Vec3 sent,Vec3 now){

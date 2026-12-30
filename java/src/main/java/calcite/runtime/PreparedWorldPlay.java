@@ -287,6 +287,27 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(peerUsed.get()||peerMeleeParticles!=null)throw new IllegalStateException("stock melee audience already bound");
         peerMeleeParticles=Objects.requireNonNull(audience);
     }
+    private java.util.function.BiConsumer<PeerState,LiveItemEntities.StockPrimaryStrike> peerResidentStrike;
+    void withCohortResidentStrike(java.util.function.BiConsumer<PeerState,LiveItemEntities.StockPrimaryStrike> audience){
+        if(peerUsed.get()||peerResidentStrike!=null)throw new IllegalStateException("resident strike audience already bound");
+        peerResidentStrike=Objects.requireNonNull(audience);
+    }
+    void presentStockResidentStrike(PeerState source,LiveItemEntities.StockPrimaryStrike hit){
+        bindOwner();var viewer=peerState().orElse(null);
+        if(viewer==null||!viewer.dimension().equals(source.dimension())||residentMobTracker==null||
+                !residentMobTracker.primaryStrike(hit))return;
+        var packets=new ArrayList<byte[]>();
+        try{
+            if(hit.full()){
+                int type=ticketRegistries.networkId("minecraft:damage_type","minecraft:player_attack").orElseThrow();
+                packets.add(new calcite.wire.PlayCombatPackets.Damage(hit.target().entity(),type,OptionalInt.of(source.entity()),
+                        OptionalInt.of(source.entity()),Optional.empty()).encode());
+            }
+            if(hit.afterHealth()<=0)packets.add(PlayJoinBootstrap.writeEntityEvent(
+                    new PlayJoinBootstrap.EntityEvent(hit.target().entity(),(byte)3)));
+        }catch(ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+        if(!packets.isEmpty())sendPeer(packets);
+    }
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
     private LiveBlockPublications consumePublications;
     void withConsumablePublications(LiveBlockPublications publications){
@@ -2856,7 +2877,28 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var target=items.mobTarget(entity).orElseThrow();
         var swing=combat.swingResident(target.box(),LiveCombatEnchantments.meleeBonus(held,target.type())).orElse(null);
         if(swing==null)return;
-        var hit=items.prepareMobStrike(target,swing.damage(),entry.motion().snapshot().position(),peerId(),held);
+        var source=entry.motion().snapshot();
+        var fighter=new Fighter();
+        var receipt=peerResidentStrike==null||replayRandom!=null||swing.sprintKnockback()||
+                source.profile().posture().sleeping()||source.profile().posture().riding()||
+                StockEquipmentSlots.attribute(stockInventory.equipment(),"minecraft:attack_knockback",0)!=0
+                ?null:fighter.nativeMeleeReceipt();
+        if(receipt!=null){
+            var nativeHit=items.stockPrimaryStrike(target,swing.damage(),source.position(),peerId(),held);
+            if(nativeHit!=null){
+                if(!nativeHit.accepted()){receipt.missed();return;}
+                var peer=peerState().orElseThrow();
+                peerResidentStrike.accept(peer,nativeHit);
+                if(advancementLedger!=null&&nativeHit.afterHealth()<=0)
+                    applyAdvancementRewards(advancementLedger.killed(target.type(),advancementTime));
+                var box=target.box();var middle=new calcite.game.Vec3(target.position().x(),
+                        target.position().y()+(box.maxY()-box.minY())*.5,target.position().z());
+                receipt.complete(held,swing,target.entity(),middle,target.health()-nativeHit.afterHealth(),
+                        ()->sweepAround(box,target.entity(),swing,true));
+                return;
+            }
+        }
+        var hit=items.prepareMobStrike(target,swing.damage(),source.position(),peerId(),held);
         if(hit==null)return;
         hit.run();
         if(advancementLedger!=null&&items.mobTarget(entity).isEmpty())
@@ -2887,6 +2929,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var hit=items.prepareMobStrike(other,damage,source,peerId(),held);
             if(hit!=null) {
                 hit.run();
+                if(nativeBase&&StockPlayerMeleeReceipt.supports(held))
+                    items.stockResidentSweepPush(other,entry.motion().snapshot().facing().yaw());
                 if(advancementLedger!=null&&items.mobTarget(other.entity()).isEmpty())
                     applyAdvancementRewards(advancementLedger.killed(other.type(),advancementTime));
                 int fire=LiveCombatEnchantments.level(held,"fire_aspect");
@@ -3161,12 +3205,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         public boolean alive(){return vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay();}
         @Override public float health(){return vitals==null?Float.NaN:vitals.health();}
         private StockPlayerMeleeReceipt nativeMelee(LivePlayerCombat.Fighter target)throws IOException{
-            if(!(target instanceof PreparedWorldPlay.Fighter other)||ticketWorld==null||ticketRegistries==null||
-                    !ticketRegistries.pristineVerifiedExport()||stockViewAudit!=null||peerSound==null||trackedOutput==null||
-                    peerMeleeParticles==null||!world.dataPacks().enabled().equals(List.of("vanilla"))||world.dataPacks().hasWorldChanges()||
-                    !StockPlayerMeleeReceipt.supports(stockInventory.held()))return null;
+            if(!(target instanceof PreparedWorldPlay.Fighter other))return null;
             // No arbitrary worn combat effects are newly claimed here.
             for(var piece:other.ownerWorld().stockInventory.equipment().values())if(StockEquipmentSlots.enchanted(piece))return null;
+            return nativeMeleeReceipt();
+        }
+        private StockPlayerMeleeReceipt nativeMeleeReceipt()throws IOException{
+            if(ticketWorld==null||ticketRegistries==null||!ticketRegistries.pristineVerifiedExport()||
+                    stockViewAudit!=null||peerSound==null||trackedOutput==null||peerMeleeParticles==null||
+                    !world.dataPacks().enabled().equals(List.of("vanilla"))||world.dataPacks().hasWorldChanges()||
+                    !StockPlayerMeleeReceipt.supports(stockInventory.held()))return null;
             var state=peerState().orElse(null);if(state==null)return null;
             var hooks=ticketWorld.liveHooks(state.dimension()).orElse(null);
             if(hooks==null||hooks.stockLevelSoundSeeds()==null)return null;

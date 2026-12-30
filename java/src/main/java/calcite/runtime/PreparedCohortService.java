@@ -1294,6 +1294,14 @@ public final class PreparedCohortService {
                                         if(viewer!=null&&viewer!=owner&&!slotView.closed&&!slotView.finished)viewer.pairStockSnowball(source,shot);
                                     }
                                 });
+                                owner.withCohortResidentStrike((source,hit)->{
+                                    // No new resident lookup or cross-dimension audience: each
+                                    // current viewer already owns a paired resident tracker row.
+                                    for(var slotView:gates.snapshot()){
+                                        var viewer=slotView.owner;
+                                        if(viewer!=null&&!slotView.closed&&!slotView.finished)viewer.presentStockResidentStrike(source,hit);
+                                    }
+                                });
                                 owner.withCohortMeleeParticles((source,update)->{
                                     try{
                                         byte[] body=update.encode();
