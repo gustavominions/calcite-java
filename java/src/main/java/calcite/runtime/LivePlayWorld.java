@@ -1082,9 +1082,10 @@ public final class LivePlayWorld {
         return new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),document.withTag(new CompoundTag(root)));
     }
 
-    /** Existing ordinary held same-column hopper/station pair. Only the
-     * typed native station transfer plan may replace these two inventory rows. */
-    boolean completeStockHopperStation(BlockPos from,int aState,CompoundTag a,BlockPos into,int bState,CompoundTag b,
+    boolean idleStockHopperPair(BlockPos from,BlockPos into){check();return containers.cloneIdle(from)&&containers.cloneIdle(into);}
+    /** Existing ordinary held same-column hopper/holder pair. Only the
+     * typed native transfer plan may replace these two inventory rows. */
+    boolean completeStockHopperPair(BlockPos from,int aState,CompoundTag a,BlockPos into,int bState,CompoundTag b,
             StockHopperStation.Plan plan)throws IOException{
         check();flush();
         if(!from.chunk().equals(into.chunk())||from.equals(into)||state(from).orElse(-1)!=aState||state(into).orElse(-1)!=bState||

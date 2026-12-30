@@ -43,12 +43,32 @@ public final class UniformFlatLightTest {
         }
     }
 
+    // Native FlatWorld.layered_lit starts its live palette with air, unlike
+    // the ordinary generated-section packer used by old(). Rebuild the
+    // exact live section order independently, as UniformFlatGroundTest does;
+    // the old path still independently supplies the heights, lighting and
+    // compact disk NBT. No wire comparison is dropped.
+    private static WorldChunk layeredReference(List<FlatWorldSettings.Layer> blocks){
+        var registry=VanillaWorldRegistries.v26_4_1();
+        int biome=registry.biomes().decode(new StringTag("minecraft:plains"));
+        var shape=new WorldChunk(LEVEL.minY(),LEVEL.height()>>4,ChunkProperties.vanilla26_4_1(),biome);
+        var flat=new FlatWorldSettings(blocks,"minecraft:plains",null,false,false);
+        int[] layers=flat.adjustedLayers();
+        for(int row=0;row<Math.min(layers.length,LEVEL.height());row++)
+            if(layers[row]!=0)for(int x=0;x<16;x++)for(int z=0;z<16;z++)
+                shape.setBlock(x,LEVEL.minY()+row,z,layers[row]);
+        return shape;
+    }
+
     private static int totalWire,totalNbt,totalStorage,pristine,fallbacks;
     private static FreshStockLighting.Generated compare(ChunkPos p,Map<ChunkPos,FreshStockDecoration.Column> a,
-                                  Map<ChunkPos,FreshStockDecoration.Column> b,boolean sky)throws Exception{
+                                  Map<ChunkPos,FreshStockDecoration.Column> b,boolean sky,WorldChunk layered)throws Exception{
         var expected=FreshStockLighting.finish(p,a,sky,TICKS,42);
         var actual=FreshStockLighting.finish(p,b,sky,TICKS,42);
-        var wire=expected.full().packet().encode();var nbt=expected.document().bytes();
+        var reference=expected.full().packet();
+        var wire=new ChunkPacket(p,reference.heightmaps(),layered.writePacketSections(),
+                reference.blockEntities(),reference.light()).encode();
+        var nbt=expected.document().bytes();
         require(Arrays.equals(wire,actual.full().packet().encode()),"wire "+p);
         require(Arrays.equals(nbt,actual.document().bytes()),"NBT "+p);
         var bound=new SavedChunkFeed.Dimension(-64,24,sky);
@@ -72,7 +92,7 @@ public final class UniformFlatLightTest {
         require(light==second.full().packet().light(),"duplicate flat light settlement");
         pristine+=2;
         for(var p:List.of(a,b)){
-            var output=compare(p,old(p,surfaces,facts,blocks),finish(stock.begin(p)),true);
+            var output=compare(p,old(p,surfaces,facts,blocks),finish(stock.begin(p)),true,layeredReference(blocks));
             require(output.full().packet().light()==light,"no reuse for later pristine ground");pristine++;
         }
         var wantStorage=FreshStockLighting.finishStorage(a,old(a,surfaces,facts,blocks),true,TICKS,42,GeneratedBlockRegistry.stock());
@@ -95,32 +115,34 @@ public final class UniformFlatLightTest {
         int glow=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:glowstone"));
         baseline.get(right).terrain().column().setBlock(0,-40,0,glow);
         edited.get(right).terrain().column().setBlock(0,-40,0,glow);
-        var changed=compare(b,baseline,edited,true);
+        var changed=compare(b,baseline,edited,true,layeredReference(blocks));
         require(changed.full().packet().light()!=light,"modified neighbor reused cache");fallbacks++;
         // A center edit also exercises real light emission, even after the cache is seeded.
         baseline=old(b,surfaces,facts,blocks);edited=finish(stock.begin(b));
         baseline.get(b).terrain().column().setBlock(15,-40,15,glow);
         edited.get(b).terrain().column().setBlock(15,-40,15,glow);
-        changed=compare(b,baseline,edited,true);
+        var centerShape=layeredReference(blocks);centerShape.setBlock(15,-40,15,glow);
+        changed=compare(b,baseline,edited,true,centerShape);
         require(changed.full().packet().light()!=light&&!changed.full().packet().light().block().isEmpty(),"edited center reused light");fallbacks++;
         baseline=old(b,surfaces,facts,blocks);edited=finish(stock.begin(b));
         int desert=VanillaWorldRegistries.v26_4_1().biomes().decode(new StringTag("minecraft:desert"));
         baseline.get(b).terrain().column().setBiome(0,-64,0,desert);
         edited.get(b).terrain().column().setBiome(0,-64,0,desert);
-        changed=compare(b,baseline,edited,true);
+        var biomeShape=layeredReference(blocks);biomeShape.setBiome(0,-64,0,desert);
+        changed=compare(b,baseline,edited,true,biomeShape);
         require(changed.full().packet().light()!=light,"biome change reused receipt");fallbacks++;
         baseline=old(b,surfaces,facts,blocks);edited=finish(stock.begin(b));
         var map=new BitStorage(9,256);map.set(0,44);
         baseline.get(b).terrain().column().setHeightWords(WorldChunk.Heightmap.WORLD_SURFACE,map.words());
         edited.get(b).terrain().column().setHeightWords(WorldChunk.Heightmap.WORLD_SURFACE,map.words());
-        changed=compare(b,baseline,edited,true);
+        changed=compare(b,baseline,edited,true,layeredReference(blocks));
         require(changed.full().packet().light()!=light,"height change reused receipt");fallbacks++;
         // A second uniform owner with identical blocks is still a different private receipt.
         var another=generator(surfaces,facts,blocks);
         var mixed=new HashMap<>(finish(stock.begin(b)));mixed.put(right,finish(another.begin(b)).get(right));
-        changed=compare(b,old(b,surfaces,facts,blocks),mixed,true);
+        changed=compare(b,old(b,surfaces,facts,blocks),mixed,true,layeredReference(blocks));
         require(changed.full().packet().light()!=light,"mixed owner reused cache");fallbacks++;
-        changed=compare(b,old(b,surfaces,facts,blocks),finish(stock.begin(b)),false);
+        changed=compare(b,old(b,surfaces,facts,blocks),finish(stock.begin(b)),false,layeredReference(blocks));
         require(changed.full().packet().light()!=light&&changed.full().packet().light().skyMask().length==0,"skyless fallback");fallbacks++;
         byte[] before=second.full().packet().encode();
         var skyMask=light.skyMask();if(skyMask.length!=0)skyMask[0]^=1;

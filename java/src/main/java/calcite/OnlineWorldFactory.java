@@ -278,8 +278,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     live.bindSavedJukeboxes(spawnEnvironment,publications,dimension);
                 }
                 live.bindStations(crafting.stations());
-                if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges())
-                    live.bindCrafterRecipes(crafting);
+                if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){
+                    live.bindCrafterRecipes(crafting);live.bindOrdinaryHopperRows();
+                }
                 if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla")))
                     live.bindCookedCampfirePublications(publications,dimension);
                 if(save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){

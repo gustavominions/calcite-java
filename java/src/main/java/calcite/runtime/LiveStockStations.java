@@ -356,17 +356,10 @@ public final class LiveStockStations {
         if(entry==null||!valid(pos,entry.menu.kind()))return false;
         var current=world.blockEntity(pos);
         if(current.isEmpty()||!current.orElseThrow().equals(entry.saved))return false;
-        var list=new ArrayList<Tag>();
-        for(int i=0;i<entry.menu.size();i++) {
-            Stack stack=entry.menu.slot(i);
-            if(stack==null)continue;
-            var item=StockItemData.toSavedPlay(stack);
-            var fields=new LinkedHashMap<>(item.children());
-            fields.put("Slot",new ByteTag((byte)i));
-            list.add(new CompoundTag(fields));
-        }
+        var slots=new ArrayList<Stack>(entry.menu.size());
+        for(int i=0;i<entry.menu.size();i++)slots.add(entry.menu.slot(i));
         var changes=new LinkedHashMap<String,Tag>();
-        changes.put("Items",new ListTag(list.isEmpty()?0:10,list));
+        changes.put("Items",StockCrafterGrid.pack(slots));
         var data=entry.menu.data();
         if(entry.menu.kind().furnace()) {
             changes.put("lit_time_remaining",new IntTag(data[0]));
@@ -458,6 +451,7 @@ public final class LiveStockStations {
             if(!(entities instanceof ListTag list))continue;
             for(var raw:list.elements()) {
                 if(!(raw instanceof CompoundTag entity))continue;
+                if(blocks.tickOrdinaryHopperRow(column,entity))continue;
                 if(bells!=null&&bells.tickRow(column,entity))continue;
                 if(crafters!=null&&crafters.tickRow(column,entity))continue;
                 if(daylight!=null&&daylight.tickRow(column,entity))continue;

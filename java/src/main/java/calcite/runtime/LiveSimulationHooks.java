@@ -203,6 +203,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     void bindTurtleEggClock(java.util.function.DoubleSupplier chance){turtleEggs.clock(chance);}
     /** Bind the shared stock recipe catalog before the dimension starts ticking. */
     public void bindCrafterRecipes(StockCraftingRecipes recipes){blocks.crafters.bindRecipes(recipes);}
+    public void bindOrdinaryHopperRows(){blocks.bindOrdinaryHopperRows();}
     public void bindStations(StockStationRecipes recipes) {
         if(stations!=null)throw new IllegalStateException("stations already bound");
         stations=new LiveStockStations(world,level,blocks,Objects.requireNonNull(recipes));
