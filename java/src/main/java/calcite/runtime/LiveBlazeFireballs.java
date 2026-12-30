@@ -37,7 +37,7 @@ final class LiveBlazeFireballs {
         Vec3 pos,velocity;
         float yaw,pitch;
         boolean leftOwner,inWater,shot,nativeFluidCandidate,privateSplashSeed;
-        boolean nativeRainCandidate,fireShown=true;
+        boolean nativeRainCandidate,dryObserved,fireShown=true;
         boolean nativePushCandidate,pushObserved,ground,pendingLidMove;
         double fallDistance,pendingLidDy;
         long pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
@@ -65,7 +65,7 @@ final class LiveBlazeFireballs {
             fields.put("Pos",vector(pos));fields.put("Motion",vector(velocity));
             fields.put("Rotation",new ResidentRotation(yaw,pitch).save());
             fields.put("acceleration_power",new DoubleTag(power));
-            if(pushObserved){fields.put("fall_distance",new DoubleTag(fallDistance));fields.put("OnGround",new ByteTag((byte)(ground?1:0)));}
+            if(pushObserved||dryObserved){fields.put("fall_distance",new DoubleTag(fallDistance));fields.put("OnGround",new ByteTag((byte)(ground?1:0)));}
             ResidentBodyTimers.save(fields,portalCooldown,unhurt);
             return new CompoundTag(fields);
         }
@@ -101,6 +101,14 @@ final class LiveBlazeFireballs {
         if(!f.containsKey("Item"))return true;
         var charge=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:fire_charge"),1,List.of());
         return f.get("Item").equals(calcite.world.StockItemData.toSavedPlay(charge));
+    }
+    private static boolean canonicalAirHistory(CompoundTag row,double power)throws IOException{
+        // A persisted positive native Body.land accumulator is an ordinary
+        // saved airborne body, not an extra launch or fluid permission.
+        if(!(row.children().get("fall_distance") instanceof DoubleTag fall)
+                ||!Double.isFinite(fall.value())||fall.value()<=0)return false;
+        var normalized=new LinkedHashMap<>(row.children());normalized.put("fall_distance",new DoubleTag(0));
+        return canonical(new CompoundTag(normalized),power);
     }
     private static boolean canonicalPush(CompoundTag row,double power,Vec3 motion)throws IOException{
         var f=row.children();
@@ -169,7 +177,7 @@ final class LiveBlazeFireballs {
         savedSplashSeeds=Objects.requireNonNull(seeds);
     }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null||ball.privateSplashSeed&&!ball.nativeFluidCandidate?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null||ball.privateSplashSeed&&!ball.nativeFluidCandidate&&!(ball.nativeRainCandidate&&ball.dryObserved)?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
     }
     private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
 
@@ -191,8 +199,9 @@ final class LiveBlazeFireballs {
         if(id<0||balls.containsKey(uuid))throw new IOException("duplicate small fireball identity");
         var body=madeBody(id);
         boolean splash=canonical(root,power),push=canonicalPush(root,power,velocity);
+        boolean airHistory=canonicalAirHistory(root,power)&&world.headlessFrameAudienceFree()&&world.stockSlimeRainSupported();
         boolean selected=false;
-        if(body==null&&splash&&savedSplashSeeds!=null){var seed=savedSplashSeeds.apply(id);
+        if(body==null&&(splash||airHistory)&&savedSplashSeeds!=null){var seed=savedSplashSeeds.apply(id);
             if(seed.isPresent()){body=new Legacy(seed.getAsLong());selected=true;}}
         if(body!=null)ResidentBodyRandom.uuid(body);
         var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power,body);
@@ -200,7 +209,7 @@ final class LiveBlazeFireballs {
         ball.nativePushCandidate=push;
         // The existing private native saved constructor owns the complete
         // positive Fire=20 row; no player/blaze launch source is added.
-        ball.nativeRainCandidate=ball.nativeFluidCandidate&&!f.containsKey("Owner")
+        ball.nativeRainCandidate=body!=null&&(splash||airHistory)&&!f.containsKey("Owner")
                 &&world.headlessFrameAudienceFree()&&world.stockSlimeRainSupported();
         if(ball.nativeRainCandidate)ball.fireShown=false; // native load_onto has not yet set the shared fire flag
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();admit(ball);return true;
@@ -320,21 +329,33 @@ final class LiveBlazeFireballs {
                 ball.yaw=turn(ball.yaw,yTo);
                 ball.pitch=pitch(turn(ball.pitch,xTo));
             }
-            // Body.in_rain is part of Fireball.go, not baseTick. A small
-            // fireball quietly puts its Fire out (no pitch or cooldown),
-            // then tick_end sets the visual flag before ignite_for(20).
-            // The persisted Fire=20 is intentionally unchanged.
-            if(ball.nativeRainCandidate&&owner.simpleCarryResidents(new calcite.game.Aabb(before.x()-.15625,before.y(),before.z()-.15625,
-                    before.x()+.15625,before.y()+.3125,before.z()+.15625),velocity)){
-                var rain=world.nativeSmallFireballRain(before,end);
-                if(rain.isPresent())ball.fireShown=!rain.orElseThrow();
-                else{ball.nativeRainCandidate=false;ball.fireShown=true;}
+            // The already-admitted ownerless dry body has a complete
+            // source tick receipt: clip, Go/inside, Body.land, rain and
+            // Projectile.tick_end's fluid peeks. Land accumulates distance
+            // even while not grounded; positive native history survives cold.
+            java.util.Optional<Boolean> dry=java.util.Optional.empty();
+            if(ball.nativeRainCandidate&&owner.simpleCarryResidents(box(before),velocity))
+                dry=world.nativeSmallFireballDryTick(before,end,block);
+            if(dry.isPresent()){
+                double dy=end.y()-before.y();
+                if(dy<0)ball.fallDistance-=dy;
+                if(ball.inWater)ball.fallDistance=0; // native fall_distance_multiplier
+                ball.dryObserved=true;
+                ball.fireShown=!dry.orElseThrow();
             }else{ball.nativeRainCandidate=false;ball.fireShown=true;}
             firstShot(ball);
-            var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,end,ball.velocity,.3125F,.3125F,.3125F*.85F,
-                    ball.inWater,ball.age==1,EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
-            if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();}
-            else{ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
+            if(dry.isPresent()){
+                // The exact dry receipt already owns tick_end's no-fluid
+                // reads. No duplicate read, splash, draw or current.
+                ball.inWater=false;
+            }else{
+                var immersed=ball.nativeFluidCandidate?world.nativeProjectileFluid(ball.uuid,end,ball.velocity,.3125F,.3125F,.3125F*.85F,
+                        ball.inWater,ball.age==1,EntityNumbers.byteOr(ball.original.children().get("Silent"),0)!=0,ball.bodyRandom):null;
+                if(immersed!=null){ball.inWater=immersed.wet();ball.velocity=immersed.velocity();
+                    if(ball.inWater&&ball.dryObserved)ball.fallDistance=0; // same native water receipt
+                }
+                else{ball.inWater=world.fluid(end)==LiveItemEntities.Fluid.WATER;ball.nativeFluidCandidate=false;}
+            }
             if(!ball.leftOwner){
                 var ownerBox=shooter==null?mobs.ownerBox(ball.owner):shooter.box();
                 var reach=new calcite.game.Aabb(end.x()-.15625,end.y(),end.z()-.15625,end.x()+.15625,end.y()+.3125,end.z()+.15625)

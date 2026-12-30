@@ -13,7 +13,7 @@ final class CommonNeighborTopology {
                     "MangroveRootsBlock","SlabBlock","ChainBlock","TrapDoorBlock","BaseRailBlock","EnderChestBlock",
                     "BarrierBlock","CandleBlock","ConduitBlock","CopperGolemStatueBlock","DecoratedPotBlock","DriedGhastBlock",
                     "HeavyCoreBlock","LightBlock","LightningRodBlock","SculkSensorBlock","SculkShriekerBlock","ShelfBlock",
-                    "SignBlock","WaterloggedTransparentBlock" -> true;
+                    "SignBlock","WaterloggedTransparentBlock","JukeboxBlock" -> true;
             default -> false;
         };
     }
@@ -38,6 +38,7 @@ final class CommonNeighborTopology {
                 blockTick(world,pos,state);
                 yield state;
             }
+            case "JukeboxBlock" -> playlistMode(predicates,world,pos,state);
             case "CampfireBlock" -> {
                 waterTick(world,pos,state);
                 yield direction==DOWN?FeatureFacts.property(state,"signal_fire",
@@ -49,6 +50,30 @@ final class CommonNeighborTopology {
                 yield state;
             }
         };
+    }
+
+    /** Native JukeboxBlock.updateShape recomputes from the actual above
+     * block on every direction. Stock state topology only; no BE/player or
+     * playlist ticker admission. The official tag's current ten members are
+     * chest variants, all of which require a single chest. */
+    private static int playlistMode(FeaturePredicates predicates,FeatureRegion world,Pos pos,int state) {
+        int above=world.state(pos.move(0,1,0));
+        boolean mode=false;
+        if(predicates.member(above,"minecraft:jukebox_containers")){
+            String kind=StockTemplateBlockEntities.typeForStockBlock(FeatureFacts.blockId(above));
+            if(kind!=null&&switch(kind){
+                case "minecraft:chest","minecraft:trapped_chest","minecraft:barrel","minecraft:shulker_box",
+                        "minecraft:dispenser","minecraft:dropper","minecraft:crafter","minecraft:hopper",
+                        "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand",
+                        "minecraft:chiseled_bookshelf","minecraft:decorated_pot","minecraft:jukebox","minecraft:shelf" -> true;
+                default -> false;
+            }){
+                String shape=world.facts().shape(above);
+                mode=(!shape.equals("ChestBlock")&&!shape.equals("CopperChestBlock"))
+                        ||FeatureFacts.property(above,"type","single")==above;
+            }
+        }
+        return FeatureFacts.property(state,"playlist_mode",Boolean.toString(mode));
     }
 
     private static int fire(FeaturePredicates predicates,FeatureRegion world,Pos pos,int previous) {

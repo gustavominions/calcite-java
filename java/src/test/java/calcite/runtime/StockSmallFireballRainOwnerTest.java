@@ -113,9 +113,12 @@ public final class StockSmallFireballRainOwnerTest {
         var all=new ArrayList<ChunkPos>();for(int z=-1;z<=2;z++)for(int x=-1;x<=2;x++)all.add(new ChunkPos(x,z));
         var folder=root.resolve("dimensions/minecraft/overworld/region");
         var physical=new LinkedHashMap<ChunkPos,byte[]>();
-        try(var world=SavedWorldStart.open(root)){
-            var g=world.stockGeneration(DIM,SurfaceAssets.open(assets.resolve("surface.json.gz")),
-                    CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),null);
+        try(var world=SavedWorldStart.openForStockStartup(root,null,null,0)){
+            var surfaces=SurfaceAssets.open(assets.resolve("surface.json.gz"));
+            var carvers=CarverAssets.open(assets.resolve("carvers.json.gz"));
+            var facts=assets.resolve("features.gz");
+            world.initializeStockSpawn(surfaces,carvers,facts,null,TICKS);
+            var g=world.stockGeneration(DIM,surfaces,carvers,facts,null);
             for(var at:all){
                 var c=g.begin(at);while(c.advance()){}
                 var doc=FreshStockLighting.finish(at,c.take().orElseThrow(),true,TICKS,0).document();

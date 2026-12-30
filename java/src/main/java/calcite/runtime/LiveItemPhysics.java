@@ -236,21 +236,32 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         plan.load(StockLanding.onBlock(level,feet,null));
         return level.acceptResidentReads(plan)?new Vec3(velocity.x(),y,velocity.z()):null;
     }
-    /** Fireball.go runs the ordinary inside/rain suffix before baseTick.
-     * This one-column dry-air proof retires the separate source receipt
-     * on fluid, opaque geometry, seam or any unsupported audience. */
-    @Override public java.util.Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){
-        if(!headlessFrameAudienceFree()||nativeRainClimate==null||!(residentFluids instanceof LiveFluidCurrents))
+    /** Complete native already-shot small fireball dry body owner:
+     * clip, direct inside walk, rain and tick_end dry base peeks.
+     * Only the same physical FULL air shell, no impact/receiver authority. */
+    @Override public java.util.Optional<Boolean> nativeSmallFireballDryTick(Vec3 from,Vec3 end,calcite.game.BlockRaycast.Hit ray){
+        if(!headlessFrameAudienceFree()||nativeRainClimate==null||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||!(residentFluids instanceof LiveFluidCurrents)||ray==null||!ray.missed()||ray.border()||!ray.point().equals(end))
             return java.util.Optional.empty();
         var wanted=new Vec3(end.x()-from.x(),end.y()-from.y(),end.z()-from.z());
         var b=simpleDryCover(from,.3125,.3125,wanted);
-        if(b==null||(b.x0>>4)!=(b.x1>>4)||(b.z0>>4)!=(b.z1>>4)||!heldAirRows(b))return java.util.Optional.empty();
-        // Native clip and inside walk share the same already-held FULL
-        // key in this entire air shell. Rain then asks BIOMES before
-        // the same-key fluid reads made by Projectile.tick_end.
-        var inside=residentReadPlan();inside.load(readBlock(from,0));
-        if(!level.acceptResidentReads(inside))return java.util.Optional.empty();
-        return ordinaryNativeBodyRain(end,.3125F);
+        if(b==null||!heldAirRows(b))return java.util.Optional.empty();
+        var plan=residentReadPlan();
+        var checked=calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
+            public java.util.List<Aabb> boxes(BlockPos p,calcite.game.BlockRaycast.ShapeKind kind){
+                plan.load(p);return java.util.List.of();
+            }
+        },from,end,calcite.game.BlockRaycast.ShapeKind.COLLIDER,calcite.game.BlockRaycast.FluidMode.NONE);
+        if(!checked.equals(ray))return java.util.Optional.empty();
+        var fallback=residentReadPlan();
+        NativeInsideReads.direct(fallback,from,end,.3125F,.3125F,minY,maxY);
+        NativeInsideReads.append(level,plan,fallback,from,end,.3125F,.3125F,minY,maxY);
+        var block=readBlock(end,0);var top=new BlockPos(block.x(),floor(end.y()+.3125),block.z());
+        boolean rained=nativeRainActive.getAsBoolean()&&(slimeRainsOn(block,plan)||slimeRainsOn(top,plan));
+        // Body.land for this airborne dry body changes the accumulator,
+        // without a support query or landing event.
+        if(!baseBodyReads(plan,end,.3125F,.3125F,0,false))return java.util.Optional.empty();
+        return level.acceptResidentReads(plan)?java.util.Optional.of(rained):java.util.Optional.empty();
     }
     /** Native rocket_move reads its effect/standing and speed after the
      * entry base event. In the unimpeded one-column shell all these real

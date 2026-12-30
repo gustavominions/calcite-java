@@ -245,7 +245,7 @@ public final class LiveItemEntities {
         /** Actual held stock body precipitation; absent means the owner
          * could not prove the source, never synthetic dry weather. */
         default Optional<Boolean> ordinaryNativeBodyRain(Vec3 feet,float height){return Optional.empty();}
-        default Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){return Optional.empty();}
+        default Optional<Boolean> nativeSmallFireballDryTick(Vec3 from,Vec3 end,calcite.game.BlockRaycast.Hit ray){return Optional.empty();}
         default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,float movementSpeed,boolean grounded,StockSlimeAi.Turn move){return false;}
         /** Native XP orb's dry ordinary movement prefix, before Body.land's
          * existing real receiver callback and the rain/friction suffix. */

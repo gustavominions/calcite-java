@@ -1,0 +1,141 @@
+/// Native detached ordinary jukebox state topology: all authenticated stock
+/// container states, dry physical placements and non-container controls.
+/// No record playback, block entity ticking or live entity activity.
+module native_stock_jukebox_shape
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts,clockwise,step_x,step_z,opposite}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.shapes.{update_shape}
+import worldgen.survive.{Env}
+import worldgen.terrain.{Filled}
+import nbt.tag.{Tag}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn blank(f: Facts,biome: i32,cx: i32,cz: i32,seed: i64) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..4 {marked.push(List<u16>())}
+        let stone=f.default_state(f.named_block(String("stone"))!)
+        let fill=Filled {min_y:0,height:64,states:[u16.wrap(stone);16384],ocean_floor:[64;256],world_surface:[64;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill));biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+fn jukebox(f: Facts,record: bool,mode: bool) -> u32 {
+    let state=f.default_state(f.named_block(String("jukebox"))!)
+    return f.with_bool(f.with_bool(state,"has_record",record)!,"playlist_mode",mode)!
+}
+fn chest(f: Facts,block: str,half: str,facing: str,water: bool) -> u32 {
+    let state=f.default_state(f.named_block(String(block))!)
+    return f.with_bool(f.with_name(f.with_name(state,"type",String(half))!,"facing",String(facing))!,"waterlogged",water)!
+}
+fn control(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn shape_case(e: Env,r: mut Region,out: mut List<u8>,x: i32,y: i32,z: i32,above: u32) {
+    _=r.set_block(e.facts,x,y+1,z,above,18)
+    word(mut out,above)
+    for record in [false,true] {
+        for mode in [false,true] {
+            let j=jukebox(e.facts,record,mode)
+            _=r.set_block(e.facts,x,y,z,j,18)
+            for d in 0..6 {
+                // On the upper face the actual above state is the neighbor;
+                // the other five actual faces retain stone.
+                let neighbor=if d==1 {above}else{control(e.facts,"stone")}
+                word(mut out,update_shape(e,mut r,j,x,y,z,d,neighbor)!)
+            }
+        }
+    }
+}
+fn physical_case(e: Env,r: mut Region,index: i32,cx: i32,cz: i32,above: u32,paired: u32?,dir: i32) {
+    let x=(cx<<4)+2+(index%4)*4
+    let z=(cz<<4)+2+((index/4)%4)*4
+    let y=4+(index/16)*5
+    let j=jukebox(e.facts,false,index%2==0)
+    _=r.set_block(e.facts,x,y,z,j,18)
+    _=r.set_block(e.facts,x,y+1,z,above,18)
+    if let other=paired {
+        _=r.set_block(e.facts,x+step_x(dir),y+1,z+step_z(dir),other,18)
+    }
+    // Actual shape edge pair, same order as StockTemplateJoins.face.
+    let updated=update_shape(e,mut r,j,x,y,z,1,above)!
+    if updated!=j {_=r.set_block(e.facts,x,y,z,updated,2)}
+    let joined=update_shape(e,mut r,above,x,y+1,z,0,updated)!
+    if joined!=above {_=r.set_block(e.facts,x,y+1,z,joined,2)}
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64}
+    let names=["chest","trapped_chest","copper_chest","exposed_copper_chest","weathered_copper_chest",
+        "oxidized_copper_chest","waxed_copper_chest","waxed_exposed_copper_chest","waxed_weathered_copper_chest",
+        "waxed_oxidized_copper_chest"]
+    let controls=["air","stone","barrel","shulker_box","hopper","dispenser","dropper","crafter","furnace",
+        "blast_furnace","smoker","brewing_stand","chiseled_bookshelf","decorated_pot","jukebox","ender_chest","oak_shelf"]
+    let cx=-19;let cz=-11;let seed=83i64
+    var scalar=blank(f,biome,cx,cz,seed)
+    var out=List<u8>()
+    for name in names {
+        for half in ["single","left","right"] {
+            for facing in ["north","east","south","west"] {
+                for water in [false,true] {
+                    shape_case(e,mut scalar,mut out,(cx<<4)+8,8,(cz<<4)+8,chest(f,name,half,facing,water))
+                }
+            }
+        }
+    }
+    for name in controls {shape_case(e,mut scalar,mut out,(cx<<4)+8,8,(cz<<4)+8,control(f,name))}
+    word(mut out,u32.wrap(scalar.random.next_int()))
+    var r=blank(f,biome,cx,cz,seed)
+    var index=0
+    for name in names {
+        for half in ["single","left","right"] {
+            for (facing,d) in [("north",2),("east",5),("south",3),("west",4)] {
+                let above=chest(f,name,half,facing,false)
+                var pair: u32?=none
+                let side=if half=="left" {clockwise(d)}else{opposite(clockwise(d))}
+                if half!="single" {pair=some(chest(f,name,if half=="left" {"right"}else{"left"},facing,false))}
+                physical_case(e,mut r,index,cx,cz,above,pair,side)
+                index+=1
+            }
+        }
+    }
+    // Physical negative controls use the genuine dry non-container states
+    // only (not inventory or fluid behavior).
+    for name in ["air","stone","barrel","shulker_box","hopper","dispenser","dropper","ender_chest"] {
+        physical_case(e,mut r,index,cx,cz,control(f,name),none,0)
+        index+=1
+    }
+    word(mut out,u32.wrap(index));word(mut out,u32.wrap(r.random.next_int()))
+    let center=r.chunks[4].copy()
+    for state in center.filled.states {word(mut out,u32(state))}
+    let rows=center.saved_block_entities(f,mut logs)
+    var bytes=List<u8>();Tag.List(rows).write_any(mut bytes)!
+    word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+    write(out);flush()
+}
