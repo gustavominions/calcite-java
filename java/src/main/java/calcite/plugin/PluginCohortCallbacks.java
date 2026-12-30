@@ -25,6 +25,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     private final PreparedCohortService.AfterTick next;
     private final PluginPlayerPresence presence;
     private PreparedCohortService.TicketedWorld noticeWorld;
+    private boolean levelsHeard;
+    private record LevelSession(UUID player,int entity,long connection){}
+    private Map<LevelSession,Integer> toldLevels=Map.of();
+
 
     public PluginCohortCallbacks(PluginHost plugins, PreparedCohortService.AfterTick next) {
         this.plugins = Objects.requireNonNull(plugins);
@@ -240,6 +244,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players,boolean registryPending) throws IOException {
         if(noticeWorld!=null) {
+            observePlayerLevels(players);
             for(var event:noticeWorld.drainStockStateNotices())if(plugins.listens(event.name()))plugins.dispatch(event);
             noticeWorld.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         }
@@ -255,9 +260,46 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public void stopped() throws IOException {
         noticeWorld=null;
+        levelsHeard=false;toldLevels=Map.of();
         plugins.bindStockWorldState(null);
         presence.update(List.of());
         next.stopped();
+    }
+
+    /**
+     * Native notify_level_changes: tell an observed net level transition only
+     * once at the existing settled player barrier. A newly listening host or
+     * newly admitted session starts from the actual current balance.
+     * This is the trusted SPI projection, not a newer guest ABI declaration.
+     */
+    private void observePlayerLevels(List<PreparedCohortService.Player> players) {
+        if(!plugins.listens("player_level_change")){
+            levelsHeard=false;toldLevels=Map.of();return;
+        }
+        boolean fresh=!levelsHeard;
+        var current=new java.util.LinkedHashMap<LevelSession,Integer>();
+        var identities=new java.util.HashSet<UUID>();
+        for(var player:players){
+            if(!identities.add(player.id()))throw new IllegalArgumentException("repeated player in owner snapshot");
+            var connection=player.connection();
+            // Only the already admitted, live stock player owner. Detached
+            // previews/stale sockets cannot acquire a level observation.
+            if(connection==null||connection.peer()==null||connection.state()==null||!connection.state().live()
+                    ||connection.protocolState()!=CalciteV1AdmissionView.PLAY||player.selectorJoined()<=0
+                    ||player.entity()<0||player.level()<0||player.food()<0||!Float.isFinite(player.health()))continue;
+            var session=new LevelSession(player.id(),player.entity(),connection.liveConnection());
+            current.put(session,player.level());
+        }
+        // Validate the whole real roster before handing any receipt to a
+        // listener. Preserve the owner snapshot's order exactly.
+        var previous=toldLevels;toldLevels=Map.copyOf(current);levelsHeard=true;
+        for(var row:current.entrySet()){
+            Integer old=fresh?null:previous.get(row.getKey());
+            int now=row.getValue();
+            if(old!=null&&old!=now)
+                plugins.dispatch(new PluginEvent("player_level_change",PluginEvent.Scope.REGION,false,
+                        Map.of("player",uuid(row.getKey().player()),"old_level",integer(old),"new_level",integer(now)),Set.of()));
+        }
     }
 
     private boolean cancel(String name, Map<String, byte[]> fields) {

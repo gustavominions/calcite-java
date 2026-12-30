@@ -12,8 +12,17 @@ import java.util.function.Supplier;
  * JVM SPI is cooperative: an uninterruptible callback is waited out, unlike a Wasm forced trap. */
 final class LocalProviderCallLane implements AutoCloseable {
     record Limit(long cpu,long wall){
-        static Limit ordinary(boolean recentlyFaulted){return new Limit(500_000_000L,recentlyFaulted?2_000_000_000L:10_000_000_000L);}
-        static Limit recovery(){return new Limit(30_000_000_000L,120_000_000_000L);}
+        static Limit ordinary(int worldgenMillis,boolean recentlyFaulted){
+            long cpu=worldgenMillis*1_000_000L;
+            // isolation.calx backstop_ns also keeps the 50ms scheduler
+            // floor when the operator chooses a very short CPU budget.
+            long backstop=Math.max(4*cpu,50_000_000L);
+            return new Limit(cpu,recentlyFaulted?backstop:Math.max(backstop,10_000_000_000L));
+        }
+        static Limit recovery(int worldgenMillis){
+            long cpu=Math.max(worldgenMillis,30_000)*1_000_000L;
+            return new Limit(cpu,4*cpu);
+        }
     }
     static final class Fault extends IOException {
         private final long cpu,wall;private final boolean timed,chargeable;

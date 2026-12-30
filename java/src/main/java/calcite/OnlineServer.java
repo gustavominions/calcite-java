@@ -498,7 +498,8 @@ final class OnlineServer {
         var functionsForDiagnostics=new calcite.runtime.StockFunctionCommands();
         var policy = new PreparedCohortService.Policy("calcite-java", UUID.randomUUID(), 256, true, rate,
                 () -> RandomGenerator.getDefault().nextLong(), opts.players, Long.MAX_VALUE, Duration.ofSeconds(10),watchdog(properties,functionsForDiagnostics),Path.of("."),shutdown);
-        try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet());
+        try (var plugins = new PluginHost(opts.world.resolve("plugin-data"), opts.plugins.keySet(),
+                     calcite.config.LocalStorageBudgetSettings.load(calciteProperties));
              var verifier = new MojangSessionVerifier(Duration.ofSeconds(10));
              var tape = opts.recordReplay==null?null:ReplayInputTape.record(opts.recordReplay)) {
             if(tape!=null){tape.startupServerList(listing.initial());factory.withReplaySeeds(tape);}

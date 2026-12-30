@@ -58,6 +58,7 @@ public final class PluginHost implements AutoCloseable {
     private final LongSupplier clock;
     private final long faultWindow;
     private final int faultLimit;
+    private final calcite.config.LocalStorageBudgetSettings storageBudgets;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final Set<String> databaseBackups=new java.util.HashSet<>();
     private PluginDatabaseQueries databaseQueries;
@@ -84,7 +85,14 @@ public final class PluginHost implements AutoCloseable {
     private Thread localMailWriter;
 
     public PluginHost(Path dataRoot, Set<String> trustedIds) throws IOException {
-        this(dataRoot, trustedIds, System.err::println, Duration.ofMillis(10), 5, Duration.ofSeconds(60));
+        this(dataRoot,trustedIds,calcite.config.LocalStorageBudgetSettings.defaults());
+    }
+
+    /** Operator-owned local SPI policy; this never grants storage or a guest
+     * capability to an otherwise untrusted/disabled plugin. */
+    public PluginHost(Path dataRoot,Set<String> trustedIds,calcite.config.LocalStorageBudgetSettings storageBudgets)throws IOException{
+        this(dataRoot,trustedIds,System.err::println,Duration.ofMillis(10),5,
+                Duration.ofSeconds(storageBudgets.faultWindowSeconds()),System::nanoTime,storageBudgets);
     }
 
     public PluginHost(Path dataRoot, Set<String> trustedIds, Consumer<String> log,
@@ -96,10 +104,17 @@ public final class PluginHost implements AutoCloseable {
      * selected by guest metadata or exposed to a Java plugin context. */
     PluginHost(Path dataRoot,Set<String> trustedIds,Consumer<String> log,Duration callbackBudget,
                int faultLimit,Duration faultWindow,LongSupplier clock)throws IOException{
+        this(dataRoot,trustedIds,log,callbackBudget,faultLimit,faultWindow,clock,calcite.config.LocalStorageBudgetSettings.defaults());
+    }
+    private PluginHost(Path dataRoot,Set<String> trustedIds,Consumer<String> log,Duration callbackBudget,
+               int faultLimit,Duration faultWindow,LongSupplier clock,calcite.config.LocalStorageBudgetSettings storageBudgets)throws IOException{
         this.clock=Objects.requireNonNull(clock);
         this.dataRoot = Objects.requireNonNull(dataRoot).toAbsolutePath().normalize();
         this.trusted = Set.copyOf(trustedIds);
         for (String id : trusted) checkPluginId(id);
+        this.storageBudgets=Objects.requireNonNull(storageBudgets);
+        if(!trusted.containsAll(storageBudgets.operatorOverrides().keySet()))
+            throw new IllegalArgumentException("storage budget override is not an operator-trusted plugin");
         this.log = Objects.requireNonNull(log);
         this.callbackBudget = positive(callbackBudget);
         this.faultWindow = positive(faultWindow);
@@ -522,17 +537,20 @@ public final class PluginHost implements AutoCloseable {
     @FunctionalInterface public interface ManagedStorageAction<T>{T read(ManagedStorageRead view)throws IOException;}
     @FunctionalInterface public interface ManagedStorageWriteAction<T>{T write(ManagedStorageWrite view)throws IOException;}
     private synchronized LocalProviderCallLane.Limit localProviderLimit(Loaded admitted,boolean recovering){
-        if(recovering)return LocalProviderCallLane.Limit.recovery();
+        int budget=storageBudgets.forPlugin(admitted.descriptor.id);
+        if(recovering)return LocalProviderCallLane.Limit.recovery(budget);
         long now=clock.getAsLong();
-        while(!admitted.faults.isEmpty()&&now-admitted.faults.peekFirst()>faultWindow)admitted.faults.removeFirst();
-        return LocalProviderCallLane.Limit.ordinary(!admitted.faults.isEmpty());
+        // Native FaultWindow.expire drops a fault at the exact end of
+        // its window, not one tick or nanosecond later.
+        while(!admitted.faults.isEmpty()&&now-admitted.faults.peekFirst()>=faultWindow)admitted.faults.removeFirst();
+        return LocalProviderCallLane.Limit.ordinary(budget,!admitted.faults.isEmpty());
     }
     private synchronized void localProviderFault(Loaded admitted,IOException failure){
         if(plugins.get(admitted.descriptor.id)!=admitted||!admitted.enabled)return;
         String measurement=failure instanceof LocalProviderCallLane.Fault fault?
                 " (wall="+fault.wall()+"ns, cpu="+(fault.cpu()<0?"unavailable":fault.cpu()+"ns")+")":"";
         emit("plugin "+admitted.descriptor.id+" storage fault: "+failure.getMessage()+measurement);
-        if(!(failure instanceof LocalProviderCallLane.Fault fault)||fault.chargeable())recordFault(admitted);
+        if(!(failure instanceof LocalProviderCallLane.Fault fault)||fault.chargeable())recordFault(admitted,true);
     }
     private long nextLocalStorageHandle;
     public <T> T readManagedStorage(calcite.world.ManagedProviderRealm.Binding binding,ManagedStorageAction<T> action)throws IOException{
@@ -763,9 +781,14 @@ public final class PluginHost implements AutoCloseable {
         }
     }
 
-    private void recordFault(Loaded p) {
+    private void recordFault(Loaded p) {recordFault(p,false);}
+    private void recordFault(Loaded p,boolean storageWindow) {
         long now = clock.getAsLong();
-        while (!p.faults.isEmpty() && now - p.faults.peekFirst() > faultWindow) p.faults.removeFirst();
+        while (!p.faults.isEmpty()) {
+            long age=now-p.faults.peekFirst();
+            if(age<faultWindow||!storageWindow&&age==faultWindow)break;
+            p.faults.removeFirst();
+        }
         p.faults.addLast(now);
         if (p.faults.size() >= faultLimit) disable(p, p.faults.size() + " recent faults");
     }

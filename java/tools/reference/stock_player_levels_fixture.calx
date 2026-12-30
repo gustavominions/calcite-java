@@ -1,0 +1,81 @@
+/// The exact native notify_level_changes implementation from server/network.calx,
+/// with the connection array and slot_event boundary recorded rather than opening a socket.
+module stock_player_levels_fixture
+import plugin.abi_v1.{EVENT_PLAYER_LEVEL_CHANGE}
+import nbt.tag.{Tag}
+
+struct Status{xp_level:i32=0}
+struct Player{told_level:i32=-1
+status:Status=Status{}
+removed:bool=false}
+struct Connection{raw:u64
+player:Player=Player{}
+closing:bool=false
+gone:bool=false
+world:bool=true}
+struct Slot{value:Connection?=none}
+fn in_world(c:Connection)->bool{return c.world}
+fn plugin_player(c:Connection)->u64{return c.raw}
+struct Network{
+    levels_heard:bool=false
+    listening:bool=false
+    connections:List<Slot?>
+    phase:String=String()
+}
+impl Network{
+    fn plugins_listen(self,event:u32)->bool{assert(event==EVENT_PLAYER_LEVEL_CHANGE);return self.listening}
+    fn slot_event(self,slot:usize,event:u32,fields:JavaHashMap<String,Tag>)->bool{
+        assert(event==EVENT_PLAYER_LEVEL_CHANGE and fields.len()==3)
+        let Tag.Long(player)=fields["player"] else panic("handle")
+        let Tag.Int(old)=fields["old_level"] else panic("old")
+        let Tag.Int(now)=fields["new_level"] else panic("new")
+        let con=self.connections[slot]!.value!
+        assert(i64.wrap(con.raw)==player and con.player.status.xp_level==now and con.player.told_level==now)
+        println("{self.phase}\t{player}\t{old}\t{now}")
+        return true
+    }
+    fn notify_level_changes(mut self) {
+        if not self.plugins_listen(EVENT_PLAYER_LEVEL_CHANGE) {
+            self.levels_heard = false
+            return
+        }
+        let fresh = not self.levels_heard
+        self.levels_heard = true
+        for slot in 0..self.connections.len() {
+            var told: (u64, i32, i32)? = none
+            if let entry = mut self.connections[slot] {
+                if let c = mut entry.value {
+                    // The dead as well, whose level then is from before anyone stopped listening.
+                    if fresh { c.player.told_level = -1 }
+                    if c.closing or c.gone or c.player.removed or not in_world(c) { continue }
+                    let (old, now) = (c.player.told_level, c.player.status.xp_level)
+                    c.player.told_level = now
+                    if old >= 0 and old != now { told = some((plugin_player(c), old, now)) }
+                }
+            }
+            let (player, old, now) = told else continue
+            var fields = JavaHashMap<String, Tag>()
+            fields.insert(String("player"), Tag.Long(i64.wrap(player)))
+            fields.insert(String("old_level"), Tag.Int(old))
+            fields.insert(String("new_level"), Tag.Int(now))
+            _ = self.slot_event(slot, EVENT_PLAYER_LEVEL_CHANGE, fields)
+        }
+    }
+    fn barrier(mut self,phase:str){self.phase=String(phase);self.notify_level_changes()}
+    fn level(mut self,index:usize,n:i32){if let entry=mut self.connections[index]{if let c=mut entry.value{c.player.status.xp_level=n;return}};panic("missing owner")}
+}
+fn main(){
+    var n=Network{listening:true,connections:[some(Slot{value:some(Connection{raw:1u64})}),some(Slot{value:some(Connection{raw:2u64})})]}
+    n.barrier("join")
+    n.level(0,1);n.level(0,2);n.level(1,1)
+    n.barrier("coalesced")
+    n.level(0,3);n.level(0,2)
+    n.barrier("net_same")
+    n.listening=false;n.level(1,2);n.barrier("unheard")
+    n.listening=true;n.barrier("reload")
+    n.level(1,3);n.barrier("post_reload")
+    n.connections[0]=none;n.barrier("depart")
+    n.connections[0]=some(Slot{value:some(Connection{raw:3u64,player:Player{status:Status{xp_level:2}}})})
+    n.barrier("reconnect")
+    n.level(0,3);n.barrier("post_reconnect")
+}
