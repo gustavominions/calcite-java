@@ -212,6 +212,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         default Optional<RegionSave> beginOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryRegion(){return false;}
+        default boolean groupsPeriodicQueueRegion(){return false;}
+        default boolean savePeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return false;}
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
         default boolean pipelinesOrdinaryLightRegion(){return false;}
@@ -1954,6 +1956,52 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         finishInhabited();var ready=prepareOwned(position,updated,gameTime.getAsLong());var request=ready.request;
         storage.saveLighting(request.position(),request.expected(),request.updated(),request.permit());acceptOwned(ready);
     }
+    boolean groupsPeriodicQueueRegion(){check();return stockReadyTape==null&&storage.groupsPeriodicQueueRegion();}
+    private OwnedSave captureQueue(TicketedStockSimulation.QueueSnapshot row,long time,SavedChunkTicks codec)throws IOException{
+        var at=new ChunkPos(row.position().x(),row.position().z());var current=work.get(at);
+        if(current==null||current.full==null||current.readyOrder==0||!current.pinned)
+            throw new IOException("periodic tick column is no longer held");
+        var before=current.full;var tags=new LinkedHashMap<>(before.document().tag().children());
+        tags.putAll(codec.pack(time,row.queues()).children());
+        return prepareOwned(at,new FreshStockLighting.Full(before.packet(),row.queues(),
+                before.document().withTag(new CompoundTag(tags))),time);
+    }
+    /** Preserve native scheduled container order, then let the existing
+     * inhabited pass handle the uncaptured dirty tail. A queue-bearing save
+     * includes that holder's exact current inhabited delta, as before. */
+    void checkpointQueueRegions(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            java.util.function.Consumer<ChunkPos> invalidate,
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        check();finishInhabited();
+        for(int from=0;from<snapshots.size();){
+            var first=snapshots.get(from).position();int end=from+1;
+            while(end<snapshots.size()&&end-from<Storage.REGION_PASS_LIMIT){
+                var next=snapshots.get(end).position();
+                if((first.x()>>5)!=(next.x()>>5)||(first.z()>>5)!=(next.z()>>5))break;
+                end++;
+            }
+            var captures=new java.util.ArrayList<OwnedSave>(end-from);
+            for(int i=from;i<end;i++)captures.add(captureQueue(snapshots.get(i),time,codec));
+            boolean grouped=false;
+            if(captures.size()>1){
+                grouped=storage.savePeriodicQueueRegion(captures.stream().map(OwnedSave::request).toList());
+            }
+            if(grouped){
+                for(var capture:captures)requireOwned(capture,false);
+                for(int i=from;i<end;i++){
+                    var capture=captures.get(i-from);acceptOwned(capture);invalidate.accept(capture.position());
+                    accepted.accept(snapshots.get(i).position());
+                }
+            }else for(int i=from;i<end;i++){
+                var capture=captures.get(i-from);var req=capture.request;
+                try{storage.save(req.position(),req.expected(),req.updated(),req.permit());acceptOwned(capture);}
+                finally{invalidate.accept(capture.position());}
+                accepted.accept(snapshots.get(i).position());
+            }
+            from=end;
+        }
+    }
+
     private void persistInhabited(ChunkPos at,long time)throws IOException{
         if(!inhabitedDirty.contains(at))return;
         var body=work.get(at);

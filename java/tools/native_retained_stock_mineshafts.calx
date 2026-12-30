@@ -1,0 +1,93 @@
+/// Actual stock normal and badlands mineshaft starts with native NONE adaptation, loaded as saved.
+module native_retained_stock_mineshafts
+
+import json.tree.{Json,Member,parse,get}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.pieces.{Start,KeptBoxes,load_start,reloaded_start}
+import worldgen.references.{StartMap,chunk_key,create_references,beardifier_for}
+import worldgen.beardifier.{beard_kernel}
+import worldgen.structures.{Structures,StructureState,create_structures}
+import worldgen.jigsaw.{Pools}
+import worldgen.template.{Templates}
+import worldgen.terrain.{read_shape,precompile_shape}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import worldgen.facts.{Facts}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.temperature.{Temperatures}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn w(out: mut List<u8>,v: i32) {word(mut out,u32.wrap(v))}
+fn member_of(json: Json) -> List<Member> {
+    match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let structures=Structures.read(data,biomes.copy())!
+    let members=member_of(data_json(data,String("minecraft:overworld"),String("noise_settings"))!)
+    let router=member_of(get(members,"noise_router")!)
+    var out=List<u8>()
+    for (sx,sz,seed,biome,id,count) in [
+        (6,-8,20261110i64,"plains","minecraft:mineshaft",1),
+        (-6,8,20261110i64,"plains","minecraft:mineshaft",7),
+        (-1,-12,20261110i64,"badlands","minecraft:mineshaft_mesa",2),
+        (5,-14,20261110i64,"badlands","minecraft:mineshaft_mesa",4)] {
+        var functions=Functions.new(false,seed)
+        let source=read_source(data,biomes.copy(),parse("\{\"type\":\"minecraft:fixed\",\"biome\":\"minecraft:{biome}\"\}")!)!
+        let climate=climate_of(mut functions,data,router.copy())!
+        var shape=read_shape(mut functions,data,members.copy(),f.codec,f.table)!
+        precompile_shape(mut functions,mut shape)
+        let possible=source.possible()
+        let temps=Temperatures.read(data,biomes.copy(),possible.copy())!
+        var sw=StructureWorld {functions:Shared(functions),shape:shape,facts:f.copy(),biomes:SourceBiomes.new(source,climate,seed),templates:Templates.new(),temps:temps,level_min:-64,level_height:384,seed:seed}
+        var pools=Pools.new()
+        var state=StructureState.new(structures,possible,seed)
+        let starts=create_structures(mut sw,mut pools,data,structures,mut state,sx,sz)!
+        var found: Start?=none
+        for each in starts {if each.id==id {found=some(each.copy())}}
+        var start=found!
+        start.references=count
+        var loader=KeptBoxes {}
+        let canon=reloaded_start(start.id.copy(),start.tag(false),ChunkPos {x:sx,z:sz},mut loader,mut logs)!
+        let loaded=load_start(canon.copy(),start.id.copy(),mut loader,mut logs)!
+        var bytes=List<u8>()
+        canon.write_any(mut bytes)!
+        word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        var map=StartMap.new_indexed()
+        map.put(structures,chunk_key(sx,sz),Shared([loaded]))
+        let refs=create_references(structures,map,sx,sz)
+        word(mut out,u32.wrap(refs.len()))
+        for r in refs {
+            let names=structures.structures[r.structure].id.copy()
+            var n=List<u8>();Tag.Str(names).write_any(mut n)!
+            word(mut out,u32.wrap(n.len()));out.extend(n)
+            let keys=r.chunks.values()
+            word(mut out,u32.wrap(keys.len()))
+            for k in keys {w(mut out,i32.wrap(k));w(mut out,i32.wrap(k>>32))}
+        }
+        let beard=beardifier_for(structures,map,refs,sx,sz,beard_kernel())
+        word(mut out,if beard==none {0u32}else{1u32})
+    }
+    write(out)
+    flush()
+}

@@ -828,6 +828,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 motion.die();savedDeadPending=true;
             }
             if(cohortHeal!=null)vitals.bindGameHeal(listensForPlayerHeal,this::gameHeal);
+            stockInventory.bindDamageRandom(()->ticketWorld.commandLootRandom(
+                    currentDimension(joined.dimension())).orElseThrow(()->new IllegalStateException("durability level random unavailable")));
             stockInventory.bindStationAwards(()->ticketWorld.commandLootRandom(
                     currentDimension(joined.dimension())).orElseThrow(()->new IllegalStateException("station level random unavailable")),
                     this::awardFurnaceCooked);

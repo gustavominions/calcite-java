@@ -195,6 +195,29 @@ public final class SavedWorldWritePlan {
         }
     }
 
+    /** A current periodic queue owner's immutable FULL snapshot has only
+     * native tick rows and the ordinary clock/inhabited metadata changed.
+     * A canonical source and result are essential: do not discard hidden
+     * extension fields, normalize aliases, foreign rows or partial lists. */
+    static boolean ordinaryQueueBody(ChunkNbtDocument before,ChunkNbtDocument after,SavedChunkTicks codec){
+        if(before==null||after==null||!before.rootName().equals(after.rootName())
+                ||!before.position().equals(after.position()))return false;
+        var a=new LinkedHashMap<>(before.tag().children());var b=new LinkedHashMap<>(after.tag().children());
+        if(!(a.get("isLightOn") instanceof calcite.wire.NbtCodec.ByteTag lit)||lit.value()==0)return false;
+        if(!(b.get("LastUpdate") instanceof calcite.wire.NbtCodec.LongTag)
+                ||!(b.get("InhabitedTime") instanceof calcite.wire.NbtCodec.LongTag))return false;
+        try{
+            var old=codec.pack(0,codec.read(before.position(),before.tag())).children();
+            var next=codec.pack(0,codec.read(after.position(),after.tag())).children();
+            for(String field:List.of("block_ticks","fluid_ticks")){
+                Tag prior=a.remove(field),changed=b.remove(field);
+                if(prior!=null&&!prior.equals(old.get(field))||!Objects.equals(changed,next.get(field)))return false;
+            }
+        }catch(IllegalArgumentException malformed){return false;}
+        for(String field:List.of("LastUpdate","InhabitedTime")){a.remove(field);b.remove(field);}
+        return a.equals(b);
+    }
+
     private static boolean ordinaryHeightmaps(ChunkNbtDocument before,ChunkNbtDocument after){
         var old=before.tag().children().get("Heightmaps");
         var next=after.tag().children().get("Heightmaps");

@@ -820,6 +820,11 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     InhabitedCut inhabitCut(SpawnCandidates batch){check();return new InhabitedCut(batch);}
     java.util.OptionalLong inhabitedTime(ChunkPos at){check();return chunks.inhabitedTime(at);}
+    boolean groupsPeriodicQueueRegion(){check();return !hasRegisteredPlayers()&&chunks.groupsPeriodicQueueRegion();}
+    void checkpointQueueRegions(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        check();chunks.checkpointQueueRegions(snapshots,time,codec,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
+    }
     void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
     boolean beginInhabitedCheckpoint(long time)throws IOException{check();return chunks.beginInhabitedCheckpoint(time);}
     boolean pollInhabitedCheckpoint()throws IOException{check();return chunks.pollInhabitedCheckpoint();}

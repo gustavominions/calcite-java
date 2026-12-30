@@ -146,6 +146,75 @@ final class SavedTemplateStarts {
         };
     }
 
+    /** Complete canonical retained stock mineshafts, including the native
+     * post-placement corridor flags and room entrance boxes. No old piece
+     * is re-placed; this is only a receipt for the terminal source. */
+    static java.util.Optional<StructureStarts.Start> exactStockMineshaftStart(String name,ChunkPos at,
+                                                     CompoundTag saved,SavedTemplateGeometry geometry){
+        int type=geometry.stockMineshaftType(name);
+        if(type<0||!(saved.children().get("references") instanceof IntTag references)||references.value()<0
+                ||!(saved.children().get("Children") instanceof ListTag children)||children.elementType()!=10
+                ||children.elements().isEmpty()||children.elements().size()>4096)return java.util.Optional.empty();
+        var pieces=new ArrayList<StructureStarts.Piece>();
+        int anchorX=(at.x()<<4)+2,anchorZ=(at.z()<<4)+2;
+        for(var item:children.elements()){
+            if(!(item instanceof CompoundTag piece))return java.util.Optional.empty();
+            var fields=piece.children();
+            if(!(fields.get("id") instanceof StringTag id)||!new IntTag(type).equals(fields.get("MST"))
+                    ||!(fields.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                    ||!(fields.get("O") instanceof IntTag direction)||direction.value()<-1||direction.value()>3
+                    ||!(fields.get("GD") instanceof IntTag depth)||depth.value()<0||depth.value()>9)
+                return java.util.Optional.empty();
+            int[] b=bb.value();
+            if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                    ||b[1]<-2048||b[4]>2047||b[0]>b[3]||b[1]>b[4]||b[2]>b[5]
+                    ||Math.abs((long)b[0]-anchorX)>100||Math.abs((long)b[3]-anchorX)>100
+                    ||Math.abs((long)b[2]-anchorZ)>100||Math.abs((long)b[5]-anchorZ)>100)return java.util.Optional.empty();
+            int x=b[3]-b[0]+1,z=b[5]-b[2]+1,h=b[4]-b[1]+1;
+            int d=direction.value(),w=(d&1)==0?x:z,len=(d&1)==0?z:x;
+            boolean valid;
+            switch(id.value()){
+                case "minecraft:msroom" -> valid=pieces.isEmpty()&&d==-1&&depth.value()==0
+                        &&b[0]==anchorX&&b[2]==anchorZ&&x>=8&&x<=13&&z>=8&&z<=13&&h>=5&&h<=10
+                        &&validMineshaftEntrances(b,fields.get("Entrances"));
+                case "minecraft:mscorridor" -> valid=!pieces.isEmpty()&&depth.value()>0&&d>=0&&w==3&&h==3
+                        &&fields.get("Num") instanceof IntTag n&&n.value()>=1&&n.value()<=4&&len==n.value()*5
+                        &&!(flag(fields,"hr")&&flag(fields,"sc"))&&(!flag(fields,"hps")||flag(fields,"sc"));
+                case "minecraft:mscrossing" -> valid=!pieces.isEmpty()&&depth.value()>0&&d==-1&&x==5&&z==5
+                        &&(h==3&&!flag(fields,"tf")||h==7&&flag(fields,"tf"))
+                        &&fields.get("D") instanceof ByteTag facing&&facing.value()>=0&&facing.value()<=3;
+                case "minecraft:msstairs" -> valid=!pieces.isEmpty()&&depth.value()>0&&d>=0&&w==3&&h==8&&len==9;
+                default -> valid=false;
+            }
+            if(!valid)return java.util.Optional.empty();
+            var extra=new LinkedHashMap<>(fields);
+            for(var key:List.of("id","BB","O","GD"))extra.remove(key);
+            pieces.add(new StructureStarts.Piece(id.value(),box(b),d,depth.value(),Map.copyOf(extra)));
+        }
+        if(!saved.equals(start(name,at,saved,geometry,OptionalLong.empty())))return java.util.Optional.empty();
+        var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),List.copyOf(pieces));
+        return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
+    private static boolean flag(Map<String,Tag> fields,String key){return new ByteTag((byte)1).equals(fields.get(key));}
+
+    /** The ordinary room's two-block-wide opening strips are anchored to
+     * one of its four side walls, and move with the complete shaft. The
+     * native child may extend above or below the room. */
+    private static boolean validMineshaftEntrances(int[] room,Tag raw){
+        if(!(raw instanceof ListTag entries)||entries.elements().size()>16)return false;
+        for(var item:entries.elements()){
+            if(!(item instanceof IntArrayTag ints)||ints.value().length!=6)return false;
+            int[] b=ints.value();
+            if(b[0]>b[3]||b[1]>b[4]||b[2]>b[5]||b[1]<room[1]-5||b[4]>room[4]+7
+                    ||b[0]<room[0]-1||b[3]>room[3]+1||b[2]<room[2]-1||b[5]>room[5]+1)return false;
+            boolean eastWest=b[3]-b[0]==1&&(b[0]==room[0]||b[3]==room[3]);
+            boolean northSouth=b[5]-b[2]==1&&(b[2]==room[2]||b[5]==room[5]);
+            if(!eastWest&&!northSouth)return false;
+        }
+        return true;
+    }
+
     /** The other ordinary immutable terminal stock templates. Native reload
      * reconstructs their boxes from each authenticated template; evaluate
      * exactly that saved shape, never place the piece or trust a stale box. */

@@ -202,6 +202,11 @@ final class StructureStarts {
                 if(loaded.isPresent())return loaded.orElseThrow();
                 throw new UnsupportedOperationException("saved start has no exact stock stronghold loader proof at "+pos+" for "+name);
             }
+            if(allowTerminalTemplates&&(name.equals("minecraft:mineshaft")||name.equals("minecraft:mineshaft_mesa"))){
+                var loaded=SavedTemplateStarts.exactStockMineshaftStart(name,pos,raw,geometry);
+                if(loaded.isPresent())return loaded.orElseThrow();
+                throw new UnsupportedOperationException("saved start has no exact stock mineshaft loader proof at "+pos+" for "+name);
+            }
             if(allowTerminalTemplates&&geometry.stockTemplateStructure(name)!=null){
                 var loaded=SavedTemplateStarts.exactStockTemplateStart(name,pos,raw,geometry,templates);
                 if(loaded.isPresent())return loaded.orElseThrow();

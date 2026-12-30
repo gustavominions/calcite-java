@@ -17,6 +17,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--pure-density", action="store_true",
+                        help="also export the verified complete context-free stock density graph")
     args = parser.parse_args()
     with args.bundle.open("rb") as data:
         if hashlib.file_digest(data, "sha1").hexdigest() != BUNDLE_SHA1:
@@ -31,6 +33,7 @@ def main():
             settings[key] = [d["noise"]["min_y"], d["noise"]["height"], d["sea_level"],
                              d["legacy_random_source"], d["material_rule"]]
         rules, conditions, noises, biomes, densities = {}, {}, {}, {}, {}
+        all_density = {}
         for path in sorted(z.namelist()):
             if not path.startswith(root) or not path.endswith(".json"):
                 continue
@@ -46,8 +49,31 @@ def main():
             elif kind=="biome":
                 d=read(kind,k)
                 biomes["minecraft:"+k]=[d["temperature"],d.get("temperature_modifier","none")]
-            elif kind=="density_function" and ("ore" in k or k=="y"):
-                densities["minecraft:"+k]=read(kind,k)
+            elif kind=="density_function":
+                if args.pure_density:
+                    all_density["minecraft:"+k]=read(kind,k)
+                elif "ore" in k or k=="y":
+                    densities["minecraft:"+k]=read(kind,k)
+        if args.pure_density:
+            contextual={"minecraft:beardifier","minecraft:blend_alpha","minecraft:blend_offset","minecraft:blend_density"}
+            memo={}
+            def pure_name(name,visiting):
+                if name in memo:
+                    return memo[name]
+                if name in visiting:
+                    return False
+                result=pure(all_density[name],visiting|{name})
+                memo[name]=result
+                return result
+            def pure(value,visiting):
+                if isinstance(value,str) and value in all_density:
+                    return pure_name(value,visiting)
+                if isinstance(value,dict):
+                    return value.get("type") not in contextual and all(pure(v,visiting) for v in value.values())
+                if isinstance(value,list):
+                    return all(pure(v,visiting) for v in value)
+                return True
+            densities={name:value for name,value in all_density.items() if pure_name(name,set())}
         payload=json.dumps([settings,rules,conditions,noises,biomes,densities],ensure_ascii=True,separators=(",",":"))
         with args.output.open("wb") as dest, gzip.GzipFile(filename="", mode="wb", fileobj=dest, mtime=0) as out:
             out.write(payload.encode("ascii"))

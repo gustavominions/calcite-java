@@ -3871,13 +3871,34 @@ public final class SavedWorldStart implements AutoCloseable {
             // a pending entity transfer or POI data. The prior direct path is
             // the fallback whenever any member is outside this bound.
             private boolean plainOrdinary(TicketedStockChunks.Storage.SaveRequest request)throws IOException{
+                return plainOrdinary(request,false);
+            }
+            private boolean plainOrdinary(TicketedStockChunks.Storage.SaveRequest request,boolean periodicQueues)throws IOException{
                 var before=request.expected();var after=request.updated();
                 if(sourceForPromotion.containsKey(before)||normalizedForPoi.containsKey(before)||pendingEntities.containsKey(before)
                         ||pendingPois.containsKey(request.position())
                         ||before.status().filter(v->v.equals("full")||v.equals("minecraft:full")).isEmpty()
                         ||integer(before.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
                         ||integer(after.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)return false;
-                return SavedWorldWritePlan.ordinaryTerrainBody(before,after,realm.bounds());
+                return periodicQueues?SavedWorldWritePlan.ordinaryQueueBody(before,after,ticks)
+                        :SavedWorldWritePlan.ordinaryTerrainBody(before,after,realm.bounds());
+            }
+
+            @Override public boolean groupsPeriodicQueueRegion(){
+                synchronized(playerSessions){
+                    return rescue==null&&!lock.isShared()&&!editableContinuity&&ticketedBootstrap&&ticks.isStockOwner()&&level.initialized()
+                            &&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
+                            &&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null
+                            &&playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty()
+                            &&failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty()
+                            &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()
+                            &&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END));
+                }
+            }
+            @Override public boolean savePeriodicQueueRegion(List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
+                if(!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return false;
+                var receipt=beginOrdinaryRegion(requests,true).orElse(null);
+                return receipt!=null&&receipt.await();
             }
 
             @Override public boolean groupsOrdinaryRegion(){return true;}
@@ -3891,8 +3912,13 @@ public final class SavedWorldStart implements AutoCloseable {
 
             @Override public Optional<TicketedStockChunks.Storage.RegionWrite> stageOrdinaryRegion(
                     List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException {
+                return stageOrdinaryRegion(requests,false);
+            }
+            private Optional<TicketedStockChunks.Storage.RegionWrite> stageOrdinaryRegion(
+                    List<TicketedStockChunks.Storage.SaveRequest> requests,boolean periodicQueues)throws IOException{
                 synchronized(SavedWorldStart.this){
                     check();
+                    if(periodicQueues&&!groupsPeriodicQueueRegion())return Optional.empty();
                     if(requests.size()<2||requests.size()>TicketedStockChunks.Storage.REGION_PASS_LIMIT)return Optional.empty();
                     var group=List.copyOf(requests);
                     var first=group.getFirst().position();
@@ -3911,7 +3937,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 ||!positions.add(at)||!at.equals(request.expected().position())||!at.equals(request.updated().position()))
                             throw new IOException("stock region pass has duplicate or mismatched positions");
                         if(!request.permit().get())throw new IOException("stock region pass permit withdrawn");
-                        if(!plainOrdinary(request))return Optional.empty();
+                        if(!plainOrdinary(request,periodicQueues))return Optional.empty();
                         byte[] before=request.expected().bytes(),bytes=request.updated().bytes();
                         var verified=ChunkNbtDocument.read(bytes);
                         feed.fromDocument(verified);ticks.read(at,verified.tag());
@@ -3945,7 +3971,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid region pass write timestamp");
                     var staged=new OrdinaryRegionStage(first.regionX(),first.regionZ(),List.copyOf(rows),
-                            regionWriteEpoch,journal,generation,savedTick,(int)timestamp);
+                            regionWriteEpoch,journal,generation,savedTick,(int)timestamp,periodicQueues);
                     stagedStockRegions.put(key,staged);publishRegionReceiptCut();
                     return Optional.of(staged);
                 }
@@ -3974,9 +4000,13 @@ public final class SavedWorldStart implements AutoCloseable {
 
             @Override public Optional<TicketedStockChunks.Storage.RegionSave> beginOrdinaryRegion(
                     List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
+                return beginOrdinaryRegion(requests,false);
+            }
+            private Optional<TicketedStockChunks.Storage.RegionSave> beginOrdinaryRegion(
+                    List<TicketedStockChunks.Storage.SaveRequest> requests,boolean periodicQueues)throws IOException{
                 if(Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
                 synchronized(SavedWorldStart.this){
-                    var plan=stageOrdinaryRegion(requests).orElse(null);
+                    var plan=stageOrdinaryRegion(requests,periodicQueues).orElse(null);
                     if(plan==null)return Optional.empty();
                     var captured=(OrdinaryRegionStage)plan;
                     var key=new StockRegionInbox.Region(dimension,captured.rx,captured.rz);
@@ -4016,11 +4046,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 private final List<OrdinaryRow> rows;
                 private final long epoch,generation,savedTick;
                 private final StockWorldRescue journal;
+                private final boolean periodicQueues;
                 private boolean retired;
                 private OrdinaryRegionStage(int rx,int rz,List<OrdinaryRow> rows,long epoch,
-                        StockWorldRescue journal,long generation,long savedTick,int timestamp){
+                        StockWorldRescue journal,long generation,long savedTick,int timestamp,boolean periodicQueues){
                     this.rx=rx;this.rz=rz;this.rows=rows;this.epoch=epoch;this.journal=journal;
-                    this.generation=generation;this.savedTick=savedTick;this.timestamp=timestamp;
+                    this.generation=generation;this.savedTick=savedTick;this.timestamp=timestamp;this.periodicQueues=periodicQueues;
                 }
                 private void permits()throws IOException{
                     for(var row:rows)if(!row.request.permit().get())throw new IOException("stock region pass permit withdrawn");
@@ -4034,7 +4065,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         StockWorldRescue.TerrainBatchReceipt receipt=null;
                         try{
                             check();
-                            if(epoch!=regionWriteEpoch||journal!=rescue
+                            if(epoch!=regionWriteEpoch||journal!=rescue||periodicQueues&&!groupsPeriodicQueueRegion()
                                     ||journal!=null&&journal.captureTerrainGeneration()!=generation)
                                 throw new SupersededStockRegion("stock region pass superseded by a newer storage acceptance");
                             permits();
@@ -4045,7 +4076,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock region pass");
                                 for(var row:rows){
                                     var at=row.request.position();
-                                    if(!plainOrdinary(row.request)||file.isExternal(at)
+                                    if(!plainOrdinary(row.request,periodicQueues)||file.isExternal(at)
                                             ||Files.exists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)
                                             ||!Arrays.equals(file.read(at).orElse(null),row.before))
                                         throw new SupersededStockRegion("stock region pass changed before acceptance: "+at);

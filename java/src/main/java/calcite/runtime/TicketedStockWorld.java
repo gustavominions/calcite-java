@@ -2943,9 +2943,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.flushItems();
         }
         /** Persist the live block and fluid queues in every dimension at the same game time. */
-        public void checkpointChunks()throws IOException {
+        public void checkpointChunks()throws IOException {checkpointChunks(false);}
+        public void checkpointChunks(boolean ordinaryPeriodic)throws IOException{
             check();
-            for(var world:dimensions.values())world.simulation.checkpoint(timeline.gameTime);
+            boolean grouped=ordinaryPeriodic&&emptyPregenRoster()&&managed.isEmpty()&&(pregen==null||!pregen.pending());
+            for(var world:dimensions.values())world.simulation.checkpoint(timeline.gameTime,grouped);
         }
         public boolean displaceFluid(String dimension,calcite.game.BlockPos pos,int state,StockBlockLoot loot) {
             return world(dimension).displaceFluid(pos,state,loot);

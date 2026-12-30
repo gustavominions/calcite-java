@@ -21,6 +21,8 @@ import java.util.zip.GZIPInputStream;
 public final class SurfaceAssets {
     public static final String FILE_SHA256="3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b";
     public static final String CONTENT_SHA256="3d4161bab2aba6ce292df131282236dbf0c9d20c20a83a81a5d0adcdb9579bdd";
+    public static final String PURE_FILE_SHA256="8cdefdf12abe2b090a9e1f15983bdfa68144873bea5d42f7209291270af78a6c";
+    public static final String PURE_CONTENT_SHA256="4ba19f6cfb16bf9596e560eaaa717bbe0abf770fc253e1733fc1fd71b7f3c03d";
     private static final int MAX_BYTES=2*1024*1024;
     final Map<?,?> settings, rules, conditions, noises, biomes, densities;
 
@@ -97,15 +99,16 @@ public final class SurfaceAssets {
             byte[] compressed;
             try(var raw=Files.newInputStream(path)) { compressed=raw.readNBytes(MAX_BYTES+1); }
             var digest=MessageDigest.getInstance("SHA-256");
-            if(compressed.length>MAX_BYTES || !FILE_SHA256.equals(HexFormat.of().formatHex(digest.digest(compressed))))
-                throw new IOException("surface asset file SHA-256 mismatch");
+            String archive=HexFormat.of().formatHex(digest.digest(compressed));
+            String expected=FILE_SHA256.equals(archive)?CONTENT_SHA256:PURE_FILE_SHA256.equals(archive)?PURE_CONTENT_SHA256:null;
+            if(compressed.length>MAX_BYTES || expected==null)throw new IOException("surface asset file SHA-256 mismatch");
             byte[] bytes;
             try(var gzip=new GZIPInputStream(new ByteArrayInputStream(compressed))) {
                 bytes=gzip.readNBytes(MAX_BYTES+1);
             }
             if(bytes.length>MAX_BYTES) throw new IOException("material tables exceed budget");
             String hash=HexFormat.of().formatHex(digest.digest(bytes));
-            if(!CONTENT_SHA256.equals(hash)) throw new IOException("surface asset content SHA-256 mismatch");
+            if(!expected.equals(hash)) throw new IOException("surface asset content SHA-256 mismatch");
             List<?> table=ClimateRouter.list(JsonReader.parseFrame(new String(bytes,StandardCharsets.UTF_8)));
             if(table.size()!=6) throw new IOException("incorrect surface table schema");
             return new SurfaceAssets(table);

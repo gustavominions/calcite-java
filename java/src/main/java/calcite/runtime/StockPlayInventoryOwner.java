@@ -81,6 +81,10 @@ public final class StockPlayInventoryOwner {
     }
     @FunctionalInterface interface StationAwards { void award(StockStationMenu.Cooked receipt)throws IOException; }
     private java.util.function.Supplier<java.util.random.RandomGenerator> stationRandom=java.util.concurrent.ThreadLocalRandom::current;
+    private java.util.function.Supplier<java.util.random.RandomGenerator> damageRandom=java.util.concurrent.ThreadLocalRandom::current;
+    void bindDamageRandom(java.util.function.Supplier<java.util.random.RandomGenerator> random){
+        check();damageRandom=Objects.requireNonNull(random);
+    }
     private StationAwards stationAwards=receipt->{};
 
     void bindStationAwards(java.util.function.Supplier<java.util.random.RandomGenerator> random,StationAwards receiver) {
@@ -829,8 +833,8 @@ public final class StockPlayInventoryOwner {
         }
         return Map.copyOf(out);
     }
-    private static final List<PlayerInventory.Equipment> ARMOR = List.of(PlayerInventory.Equipment.HEAD,
-            PlayerInventory.Equipment.CHEST, PlayerInventory.Equipment.LEGS, PlayerInventory.Equipment.FEET);
+    private static final List<PlayerInventory.Equipment> ARMOR = List.of(PlayerInventory.Equipment.FEET,
+            PlayerInventory.Equipment.LEGS, PlayerInventory.Equipment.CHEST, PlayerInventory.Equipment.HEAD);
 
     boolean plainArmor() {
         check();
@@ -839,39 +843,52 @@ public final class StockPlayInventoryOwner {
     }
 
     /** Wear is applied before reading armor attributes, including when a piece breaks. */
-    float armorDamage(float damage, boolean commit) {
+    float armorDamage(float damage,boolean commit) {
+        return armorDamage(damage,commit,LiveCombatEnchantments.Source.MELEE);
+    }
+    float armorDamage(float damage, boolean commit,LiveCombatEnchantments.Source source) {
         check();
         var worn = new java.util.EnumMap<PlayerInventory.Equipment, Stack>(PlayerInventory.Equipment.class);
         worn.putAll(equipment());
         int wear = Math.max(1, (int)(damage / 4));
-        for (var slot : ARMOR) {
+        if(damage>0)for (var slot : ARMOR) {
             Stack stack = worn.get(slot);
             if (stack == null || items.effective(stack, Component.UNBREAKABLE) != null
-                    || !(items.effective(stack, Component.MAX_DAMAGE) instanceof NumberValue max)) continue;
-            int unbreaking=LiveCombatEnchantments.level(stack,"unbreaking");
-            int actualWear=wear;
-            if(commit&&unbreaking>0) {
-                actualWear=0;
-                var random=java.util.concurrent.ThreadLocalRandom.current();
-                for(int i=0;i<wear;i++)
-                    if(random.nextFloat()<.6F+.4F/(unbreaking+1))actualWear++;
-                if(actualWear==0)continue;
-            }
-            int old = items.effective(stack, Component.DAMAGE) instanceof NumberValue n ? n.value() : 0;
-            long next = (long)old + actualWear;
-            Stack changed = null;
-            if (next < max.value()) {
-                var patch = new java.util.LinkedHashMap<Component, ScalarItemStacks.Change>();
-                for (var change : stack.patch()) patch.put(change.component(), change);
-                patch.put(Component.DAMAGE, new ScalarItemStacks.Change(Component.DAMAGE, new NumberValue((int)next)));
-                changed = new Stack(stack.item(), stack.count(), List.copyOf(patch.values()));
-                worn.put(slot, changed);
-            } else worn.remove(slot);
-            if (commit) inventory.setWorn(slot, changed);
+                    || !(items.effective(stack, Component.MAX_DAMAGE) instanceof NumberValue max)
+                    || !(items.effective(stack, Component.DAMAGE) instanceof NumberValue oldDamage)
+                    || !(items.effective(stack,Component.EQUIPPABLE) instanceof calcite.wire.StockItemEquipmentData.Equippable e)
+                    || !e.damageOnHurt()||stockFireResistance(stack,source)) continue;
+            int actualWear=commit?durabilityWear(stack,wear):wear;
+            if(actualWear==0)continue;
+            int next=Math.clamp(oldDamage.value()+actualWear,0,max.value());
+            Stack changed=null;
+            if(next<max.value()){
+                changed=withWearDamage(stack,next);
+                worn.put(slot,changed);
+            }else worn.remove(slot);
+            if(commit)inventory.setWorn(slot,changed);
         }
         float armor = (float)Math.floor(Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor", 0), 0, 30));
         float toughness = (float)Math.clamp(StockEquipmentSlots.attribute(worn, "minecraft:armor_toughness", 0), 0, 20);
         return calcite.game.CombatRules.afterArmor(damage, armor, toughness);
+    }
+    private boolean stockFireResistance(Stack stack,LiveCombatEnchantments.Source source){
+        return (source==LiveCombatEnchantments.Source.FIRE||source==LiveCombatEnchantments.Source.FIREBALL
+                    ||source==LiveCombatEnchantments.Source.ON_FIRE)
+                &&items.effective(stack,Component.DAMAGE_RESISTANT) instanceof calcite.wire.StockItemUseData.Resistant resistant
+                &&"minecraft:is_fire".equals(resistant.types().tag());
+    }
+    private int durabilityWear(Stack stack,int amount){
+        return StockEnchantments.level(stack,"minecraft:unbreaking")<=0?amount:
+                StockEnchantments.wear(stack,amount,damageRandom.get());
+    }
+    private Stack withWearDamage(Stack stack,int damage){
+        var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
+        for(var change:stack.patch())patch.put(change.component(),change);
+        var base=items.effective(new Stack(stack.item(),stack.count(),List.of()),Component.DAMAGE);
+        if(base instanceof NumberValue n&&n.value()==damage)patch.remove(Component.DAMAGE);
+        else patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue(damage)));
+        return new Stack(stack.item(),stack.count(),List.copyOf(patch.values()));
     }
     /** Consume exactly the stack observed by an accepted ordinary placement. */
     public boolean consumeHeld(Stack observed) {
@@ -964,19 +981,17 @@ public final class StockPlayInventoryOwner {
         int slot=hand==1?45:36+selected;
         if(observed==null||amount<=0||!Objects.equals(inventory.menuSlot(slot),observed)
                 ||items.effective(observed,Component.UNBREAKABLE)!=null
-                ||!(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max)||max.value()<=0)return false;
-        amount=StockEnchantments.wear(observed,amount);
+                ||!(items.effective(observed,Component.MAX_DAMAGE) instanceof NumberValue max)||max.value()<=0
+                ||!(items.effective(observed,Component.DAMAGE) instanceof NumberValue old))return false;
+        amount=durabilityWear(observed,amount);
         if(amount==0)return false;
-        int old=items.effective(observed,Component.DAMAGE) instanceof NumberValue n?n.value():0;
-        long next=(long)old+amount;
-        var patch=new java.util.LinkedHashMap<Component,ScalarItemStacks.Change>();
-        for(var change:observed.patch())patch.put(change.component(),change);
-        patch.put(Component.DAMAGE,new ScalarItemStacks.Change(Component.DAMAGE,new NumberValue((int)Math.min(next,max.value()))));
+        int next=Math.clamp(old.value()+amount,0,max.value());
+        var worn=withWearDamage(observed,next);
         if(next>=max.value()){
             inventory.setMenuSlot(slot,observed.count()==1?null:
-                    new Stack(observed.item(),observed.count()-1,List.copyOf(patch.values())));
+                    new Stack(worn.item(),worn.count()-1,worn.patch()));
             if(countBreak&&statistics!=null)statistics.award("minecraft:broken",StockItemData.name(observed.item()),1);
-        }else inventory.changeMenuSlot(slot,new Stack(observed.item(),observed.count(),List.copyOf(patch.values())));
+        }else inventory.changeMenuSlot(slot,worn);
         return true;
     }
     /** Detached death plan. Crafting results are derived and never counted as stock. */

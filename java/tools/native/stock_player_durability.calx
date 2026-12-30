@@ -1,0 +1,121 @@
+module stock_player_durability
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,item_filtered_value}
+import world.digging.{durability_change,with_damage,java_int}
+import world.damage.{DamageTypes,resists}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import protocol.wire.{Writer}
+
+fn made(name:str,damage:i32,level:i32,unbreak:bool)->Tag{
+    var stack=JavaHashMap<String,Tag>()
+    stack.insert(String("id"),Tag.Str("minecraft:{name}"))
+    stack.insert(String("count"),Tag.Int(1))
+    var patch=JavaHashMap<String,Tag>()
+    if damage>0{patch.insert(String("minecraft:damage"),Tag.Int(damage))}
+    if unbreak{patch.insert(String("minecraft:unbreakable"),Tag.Compound(JavaHashMap<String,Tag>()))}
+    if level>0{
+        var es=JavaHashMap<String,Tag>();es.insert(String("minecraft:unbreaking"),Tag.Int(level))
+        patch.insert(String("minecraft:enchantments"),Tag.Compound(es))
+    }
+    if not patch.is_empty(){stack.insert(String("components"),Tag.Compound(patch))}
+    return Tag.Compound(stack)
+}
+fn damaged(loot:Loot,facts:Facts,stack:Tag,amount:i32,rng:mut LegacyRandom)->i32{
+    if loot.items.component(stack.copy(),String("minecraft:max_damage"))==none or
+        loot.items.component(stack.copy(),String("minecraft:unbreakable"))!=none or
+        loot.items.component(stack.copy(),String("minecraft:damage"))==none{return 0}
+    if amount<=0{return amount}
+    var missing=List<String>()
+    let changed=java_int(item_filtered_value(loot,facts,EmptyLevel{},mut rng,stack.copy(),"minecraft:item_damage",stack.copy(),f32.nearest(amount),mut missing))
+    assert(missing.is_empty(),"{missing}")
+    return changed
+}
+fn apply(items:ItemCodecs,stack:Tag,change:i32)->Tag?{
+    if change==0{return some(stack.copy())}
+    let old=items.component(stack.copy(),String("minecraft:damage"))!.number_int()!
+    let max=items.component(stack.copy(),String("minecraft:max_damage"))!.number_int()!
+    let next=(old+change).max(0).min(max)
+    if next>=max{return none}
+    return some(with_damage(stack,next,items))
+}
+fn emit(w:mut Writer,slot:Tag?,items:ItemCodecs){
+    let item=slot else {w.i32(0);return}
+    w.i32(1)
+    let Tag.Compound(fields)=item.copy() else panic("item")
+    let Tag.Str(name)=fields["id"] else panic("name")
+    w.raw_string(name.copy())
+    w.i32(if let d=items.component(item.copy(),String("minecraft:damage")){d.number_int() ?? -1}else{-1})
+    var present=false
+    if fields.contains("components"){let Tag.Compound(c)=fields["components"].copy() else panic("patch");present=c.contains("minecraft:damage")}
+    w.i32(if present{1}else{0})
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    var bits=Writer.new();var n=0;var armor=0
+    while loot.items.builtin_name("item",n)!=none{
+        let yes=loot.items.holder_set_has("item",Tag.Str(String("#minecraft:enchantable/armor")),n)
+        bits.i32(if yes{1}else{0});if yes{armor+=1};n+=1
+    }
+    let members=bits.into_bytes()
+    println("armor_tag\t{n}\t{armor}\t{hex(sha256(members))}")
+    for name in ["diamond_pickaxe","iron_chestplate","elytra","turtle_helmet","leather_boots","shield","netherite_helmet","wooden_hoe"]{
+        var w=Writer.new()
+        for level in [0,1,2,3,255]{
+            for amount in [1,2,7,32,128,129,512,4096]{
+                for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+                    let stack=made(name,1,level,false)
+                    var rng=LegacyRandom.new(seed)
+                    let change=damaged(loot,facts,stack.copy(),amount,mut rng)
+                    var second=LegacyRandom.new(seed)
+                    assert(durability_change(stack.copy(),amount,loot.items,false,mut second)==change,"native value discrepancy")
+                    w.i32(change)
+                    emit(mut w,apply(loot.items,stack,change),loot.items)
+                    let next=rng.next_int();assert(second.next_int()==next,"native rng discrepancy");w.i32(next)
+                }
+            }
+        }
+        let bytes=w.into_bytes()
+        println("{name}\t320\t{bytes.len()}\t{hex(sha256(bytes))}")
+    }
+    let types=DamageTypes.vanilla()
+    for shape in 0..4{
+        var w=Writer.new()
+        for seed in [0i64,1i64,22i64,333i64,1000i64,-1i64,987654321i64,31415i64]{
+            for wear in [1,2,5,128,129,512]{
+                let gear=match shape{
+                    0=>[made("iron_boots",185,1,false),made("iron_leggings",210,2,false),made("diamond_chestplate",527,3,false),made("golden_helmet",1,3,false)],
+                    1=>[made("iron_boots",1,1,false),made("netherite_leggings",1,2,false),made("elytra",1,3,false),made("turtle_helmet",1,1,false)],
+                    2=>[made("netherite_boots",1,3,false),made("netherite_leggings",1,3,false),made("diamond_chestplate",1,3,false),made("netherite_helmet",1,3,false)],
+                    _=>[made("iron_boots",1,3,true),made("iron_leggings",1,3,true),made("diamond_chestplate",1,3,true),made("iron_helmet",1,3,true)],
+                }
+                var rng=LegacyRandom.new(seed)
+                let kind=types.id(if shape==2{"fireball"}else{"player_attack"})
+                for stack in gear{
+                    let Tag.Compound(e)=loot.items.component(stack.copy(),String("minecraft:equippable")) ?? Tag.End else panic("equippable")
+                    let on_hurt=if e.contains("damage_on_hurt"){(e["damage_on_hurt"].number_int() ?? 1)!=0}else{true}
+                    let resistant=resists(loot.items.component(stack.copy(),String("minecraft:damage_resistant")),types,kind)
+                    let change=if on_hurt and not resistant{damaged(loot,facts,stack.copy(),wear,mut rng)}else{0}
+                    emit(mut w,apply(loot.items,stack.copy(),change),loot.items)
+                }
+                w.i32(rng.next_int())
+            }
+        }
+        let data=w.into_bytes()
+        println("armor:{shape}\t48\t{data.len()}\t{hex(sha256(data))}")
+    }
+}

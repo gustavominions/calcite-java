@@ -809,7 +809,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         else sequenceSave.checkpoint();
                         stopwatchSave.checkpoint();
                     }
-                    world.checkpointChunks();
+                    world.checkpointChunks(deferredEntities);
                     boolean entityHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryEntityCheckpoint(metadataLane);
                     if(!entityHanded)world.checkpointEntities();
                     save.checkpointStockMapFrames();

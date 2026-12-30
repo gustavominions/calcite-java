@@ -460,6 +460,24 @@ public final class TicketedStockSimulation implements AutoCloseable {
         hooks.randomTick(new calcite.game.BlockPos((column.x()<<4)+x,y,(column.z()<<4)+z),levelRandom);
         return true;
     }
+    record QueueSnapshot(ChunkPos position,SavedChunkTicks.Queues queues){}
+    void checkpoint(long gameTime,boolean ordinaryPeriodic)throws IOException{
+        check();
+        if(ordinaryPeriodic&&hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()){
+            var snapshots=new java.util.ArrayList<QueueSnapshot>();
+            for(var at:List.copyOf(registered)){
+                var b=blocks.save(at,gameTime).orElseThrow();var f=fluids.save(at,gameTime).orElseThrow();
+                var pos=new calcite.world.ChunkPos(at.x(),at.z());
+                var previous=level.full(pos).orElseThrow(()->new IOException("checkpoint tick column is no longer held")).ticks();
+                if(b.isEmpty()&&f.isEmpty()&&previous.blocks().isEmpty()&&previous.fluids().isEmpty())continue;
+                snapshots.add(new QueueSnapshot(at,new SavedChunkTicks.Queues(b,f)));
+            }
+            live.checkpointQueueRegions(snapshots,gameTime);
+            level.checkpointInhabited(gameTime);
+            return;
+        }
+        checkpoint(gameTime);
+    }
     /** Persist live scheduled work at the checkpoint time without releasing its containers. */
     void checkpoint(long gameTime)throws IOException {
         check();

@@ -47,6 +47,22 @@ final class SavedTemplateGeometry {
                 &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty();
     }
 
+    /** The two official ordinary mineshaft definitions; a selected-pack
+     * replacement is not evidence of old native stock geometry. */
+    int stockMineshaftType(String name){
+        int type=switch(name){
+            case "minecraft:mineshaft" -> 0;
+            case "minecraft:mineshaft_mesa" -> 1;
+            default -> -1;
+        };
+        if(type<0||!assets.registryOrder().contains(name))return -1;
+        String resource="worldgen/structure/"+name.substring(10)+".json";
+        var definition=assets.definition(name);
+        return "minecraft:mineshaft".equals(definition.get("type"))
+                &&(type==1?"mesa":"normal").equals(definition.get("mineshaft_type"))
+                &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty()?type:-1;
+    }
+
     /** Exact ordinary Overworld template family, using the current stock
      * definition and no generated or selected-pack replacement. */
     String stockTemplateStructure(String name){

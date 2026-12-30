@@ -228,7 +228,7 @@ public final class StockPlayVitals {
     }
     private float reduce(float amount,StockPlayInventoryOwner inventory,LiveCombatEnchantments.Source source,
                          boolean armor,boolean commit) {
-        float armored=armor?inventory.armorDamage(amount,commit):amount;
+        float armored=armor?inventory.armorDamage(amount,commit,source):amount;
         float resisted=resisted(armored);
         return CombatRules.afterProtection(resisted,LiveCombatEnchantments.protection(inventory.equipment(),source));
     }

@@ -289,6 +289,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
             if(jukeboxes!=null)jukeboxes.tick(columns);
         }
     }
+    boolean groupsPeriodicQueueRegion(){return world.stablePassiveSupport()&&level.groupsPeriodicQueueRegion();}
+    void checkpointQueueRegions(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time)throws IOException{
+        if(!world.stablePassiveSupport())throw new IOException("periodic tick batch has pending live terrain publications");
+        level.checkpointQueueRegions(snapshots,time,codec,blocks::unloadBlockEntities);
+    }
     @Override public void save(BlockPos.ChunkPos chunk, SavedChunkTicks.Queues queues, long gameTime) throws IOException {
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);

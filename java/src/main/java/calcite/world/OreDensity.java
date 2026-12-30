@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -19,14 +20,16 @@ final class OreDensity {
     private final Function<String,TerrainNoise> noise;
     private final Field overworldDepth;
     private final SurfaceAssets.Settings settings;
+    private final long seed;
+    private final Map<String,TerrainNoise> legacyNether=new HashMap<>();
     private int nodes;
     private boolean preparedVolume;
 
     boolean preparedVolume() { return preparedVolume; }
 
     OreDensity(SurfaceAssets assets,Function<String,TerrainNoise> noise,Field overworldDepth,
-               SurfaceAssets.Settings settings) {
-        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth; this.settings=settings;
+               SurfaceAssets.Settings settings,long seed) {
+        this.assets=assets; this.noise=noise; this.overworldDepth=overworldDepth; this.settings=settings;this.seed=seed;
     }
 
     Field read(Object raw,int depth) {
@@ -82,7 +85,9 @@ final class OreDensity {
         if(raw instanceof String key) {
             String id=ClimateRouter.qualified(key);
             if(id.equals("minecraft:overworld/depth")) return fieldRoot(overworldDepth);
-            return root(assets.densities.get(id),depth+1);
+            Object definition=assets.densities.get(id);
+            if(definition==null)throw new IllegalArgumentException("unknown or contextual stock material density "+id);
+            return root(definition,depth+1);
         }
         var f=map(raw);
         String id=ClimateRouter.qualified(text(f.get("type")));
@@ -90,6 +95,13 @@ final class OreDensity {
         return switch(kind) {
             case "cache" -> root(f.get("input"),depth+1);
             case "constant" -> fixed(constant(f.get("value")));
+            case "old_blended_noise" -> DensityBlendedSlice.root(f,seed,settings.legacy());
+            case "end_outer_islands" -> {
+                // Pure XZ source. Native End roots always start with legacy
+                // seed; the private volume cache projects away vertical Y.
+                preparedVolume=true;
+                yield DensityExtended.cache(DensityEndIslands.root(seed));
+            }
             case "sub","add","min","max","mul","div" -> {
                 Object l=f.get("left"),r=f.get("right");
                 yield DensityBinary.named(kind).compile(root(l,depth+1),root(r,depth+1),literal(l),literal(r));
@@ -187,7 +199,14 @@ final class OreDensity {
     }
 
     private TerrainNoise namedNoise(Map<?,?> f) {
-        return noise.apply(ClimateRouter.qualified(text(f.get("noise"))));
+        String id=ClimateRouter.qualified(text(f.get("noise")));
+        // Functions.noise_sampler, unlike material noise_threshold,
+        // seeds these two biome noises from the legacy level seed and
+        // seed+1 even under a modern noise setting.
+        if(id.equals("minecraft:nether/temperature")||id.equals("minecraft:nether/vegetation"))
+            return legacyNether.computeIfAbsent(id,name->TerrainNoise.normal(
+                    new WorldgenRandom.Legacy(seed+(name.endsWith("vegetation")?1:0)),assets.noiseParameters(name),true));
+        return noise.apply(id);
     }
 
     private static boolean linear(Object raw) {

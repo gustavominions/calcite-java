@@ -500,7 +500,7 @@ public final class SurfaceTerrain {
                     }
                 }
                 java.util.function.Supplier<OreFields> factory=()->{
-                    var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),settings);
+                    var fieldsReader=new OreDensity(assets,this::noise,new DepthReference(),settings,seed);
                     var shape=fieldsReader.read(fields.get("density"),recursion+1);
                     boolean prepare=fieldsReader.preparedVolume();
                     var richness=fieldsReader.read(fields.get("richness"),recursion+1);

@@ -73,6 +73,8 @@ public final class SavedChunkTicks {
         this.stockOwner=stockOwner;
     }
 
+    boolean isStockOwner(){return stockOwner;}
+
     record Recovered(ChunkNbtDocument document,Queues queues,List<String> diagnostics){
         Recovered {diagnostics=List.copyOf(diagnostics);}
     }
