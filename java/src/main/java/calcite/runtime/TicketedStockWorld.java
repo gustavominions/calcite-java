@@ -2969,28 +2969,56 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             for(var world:dimensions.values())world.flushItems();
         }
-        private TicketedStockWorld queuedTerrainWorld;
+        private List<TicketedStockWorld> queuedTerrainWorlds=List.of();
         public boolean beginOrdinaryTerrainCheckpoint(java.util.concurrent.ExecutorService lane)throws IOException{
             check();
-            if(lane==null||queuedTerrainWorld!=null||queuedEntityWorld!=null||!emptyPregenRoster()
+            if(lane==null||!queuedTerrainWorlds.isEmpty()||queuedEntityWorld!=null||!emptyPregenRoster()
                     ||!managed.isEmpty()||pregen!=null&&pregen.pending()||hasOrdinaryEntityCheckpointWork()||
                     !save.ordinaryTerrainSidecarsIdle())return false;
-            TicketedStockWorld candidate=null;
+            var staged=new LinkedHashMap<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain>();
+            int remainingRows=TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT;
+            long remainingBytes=TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT;
             for(var world:dimensions.values()){
                 if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers()))return false;
-                if(world.simulation.periodicTerrainWork(timeline.gameTime)){
-                    if(candidate!=null)return false;candidate=world;
-                }
+                if(!world.simulation.periodicTerrainWork(timeline.gameTime))continue;
+                var cut=world.simulation.stagePeriodicTerrain(timeline.gameTime,remainingRows,remainingBytes).orElse(null);
+                if(cut==null)return false; // no selected dimension has been submitted
+                remainingRows-=cut.receipt().rowCount();remainingBytes-=cut.receipt().heldBytes();
+                staged.put(world,cut);
             }
-            if(candidate==null||!candidate.simulation.beginPeriodicTerrain(timeline.gameTime,lane))return false;
-            queuedTerrainWorld=candidate;return true;
+            if(staged.isEmpty())return false;
+            var activated=new ArrayList<TicketedStockWorld>();boolean submitted=false;
+            try{
+                for(var entry:staged.entrySet()){
+                    entry.getKey().level.activatePeriodicTerrain(entry.getValue());activated.add(entry.getKey());
+                }
+                if(!save.beginStockTerrainCheckpoint(staged.values().stream().map(TicketedStockChunks.PeriodicTerrain::receipt).toList(),lane))
+                    return false;
+                submitted=true;queuedTerrainWorlds=List.copyOf(activated);return true;
+            }finally{
+                if(!submitted)for(var world:activated)world.level.discardPeriodicTerrain(staged.get(world));
+            }
         }
         public boolean collectOrdinaryTerrainCheckpoint(boolean wait)throws IOException{
-            check();var world=queuedTerrainWorld;if(world==null)return true;
-            try{
-                if(!world.level.collectPeriodicTerrain(wait))return false;
-            }catch(IOException|RuntimeException|Error failure){queuedTerrainWorld=null;throw failure;}
-            queuedTerrainWorld=null;return true;
+            check();if(queuedTerrainWorlds.isEmpty())return true;
+            Throwable failure=null;
+            // Every stage belongs to the same physical task. A refusal in
+            // one dimension must not hide already-durable holders in another.
+            var retained=new ArrayList<TicketedStockWorld>();
+            for(int i=0;i<queuedTerrainWorlds.size();i++){
+                var world=queuedTerrainWorlds.get(i);
+                try{
+                    if(!world.level.collectPeriodicTerrain(wait)){
+                        retained.addAll(queuedTerrainWorlds.subList(i,queuedTerrainWorlds.size()));break;
+                    }
+                }catch(IOException|RuntimeException|Error refused){
+                    if(world.level.hasPeriodicTerrain())retained.add(world);
+                    if(failure==null)failure=refused;else if(failure!=refused)failure.addSuppressed(refused);
+                }
+            }
+            queuedTerrainWorlds=List.copyOf(retained);
+            if(failure instanceof IOException e)throw e;if(failure instanceof RuntimeException e)throw e;if(failure instanceof Error e)throw e;
+            return retained.isEmpty();
         }
 
         /** Persist the live block and fluid queues in every dimension at the same game time. */

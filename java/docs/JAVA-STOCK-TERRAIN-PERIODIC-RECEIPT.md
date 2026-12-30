@@ -68,3 +68,42 @@ test compares 12 compressed/incompressible inputs (2,932,750 raw,
 1,468,394 encoded bytes) with the former codec and refuses every
 one-byte-short actual output limit. This moves compression off the tick
 owner; it does not claim a whole-server speedup or new external admission.
+
+## All-valid stock dimension cut
+
+Native Network.save_all visits each dimension's existing saved-data/chunk/
+entity owner in order before the world metadata. All selected ordinary
+stock dimensions now prepare their own immutable queue/clock images, but
+no stage is submitted unless the complete combined source/physical cut
+is valid. The previous row/held-byte/run budgets are global (128 rows,
+16 MiB, 8 runs); the existing no-peer, no-rescue/provider, sidecar and
+light gates remain. Each directory and MCA has a distinct verified
+physical identity, even for numerically equal region coordinates.
+All raw images are encoded before the first physical write. A later
+dimension's clean stale group does not erase earlier or independent
+durable receipts; the live collector processes each definitive dimension
+even on group failure. The global level/backup cannot publish until all
+accepted dimension receipts have been consumed successfully. Unsupported
+stages keep the prior synchronous route; no prefix is handed to the lane
+during rejected combined admission.
+
+Actual all three stock dimensions: 12 held FULLs / 6 real MCA groups.
+Held the middle dimension at its first real file open after the first
+dimension's accepted rows. Equal-coordinate first-dimension read and
+a disjoint middle-region read returned; overlapping middle and later
+dimension reads waited. Two actual later ticks retained younger work
+in all three dimensions. A stale final dimension before combined
+admission produced zero physical writer opens; a staged stale middle
+region refused while the healthy earlier and later groups were
+physically and live accepted, metadata unchanged, exact source
+restored and all 12 cold retried. The same pinned native LevelTicks +
+RegionStorage executable compared each dimension's two actual cuts:
+24 physical FULL bodies / 9,498 raw NBT bytes identical. This extension
+does not alter active peer/provider/rescue/replay/light paths.
+Actual Linux RLIMIT_FSIZE=8192 applied at the middle dimension's first
+physical open, after the first dimension's two groups committed: actual
+kernel EFBIG, four prior physical AND live FULL receipts remained
+accepted, all eight suffix rows and whole MCA files and level/backup
+unchanged, global receipt retired and sticky terrain fence established.
+Fresh uncapped cold open retained exactly the four accepted and eight
+untouched physical rows.

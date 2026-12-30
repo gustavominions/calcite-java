@@ -475,9 +475,10 @@ public final class TicketedStockSimulation implements AutoCloseable {
     boolean periodicTerrainWork(long time)throws IOException{
         check();return level.periodicTerrainWork()||!periodicSnapshots(time).isEmpty();
     }
-    boolean beginPeriodicTerrain(long time,java.util.concurrent.ExecutorService lane)throws IOException{
-        check();return hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()&&
-                live.beginPeriodicTerrain(periodicSnapshots(time),time,lane);
+    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(long time,int remainingRows,long remainingBytes)throws IOException{
+        check();
+        return hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()?
+                live.stagePeriodicTerrain(periodicSnapshots(time),time,remainingRows,remainingBytes):java.util.Optional.empty();
     }
     void checkpoint(long gameTime,boolean ordinaryPeriodic)throws IOException{
         check();

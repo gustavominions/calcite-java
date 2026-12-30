@@ -86,6 +86,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         int flags = world.updateFlags();
         if ((flags & 2) != 0) published.accept(edit);
         blocks.changed(edit, flags);
+        if(trialSpawners!=null)trialSpawners.changed(edit,world.previousState());
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
         stockLevelSoundSeeds=Objects.requireNonNull(seeds);
@@ -215,6 +216,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(trialSpawners!=null)throw new IllegalStateException("trial spawners already bound");
         trialSpawners=new LiveStockTrialSpawners(world,level,blocks,fluids,enabled,out,dimension);
     }
+    /** Binding is only for the existing ordinary stock factory after the
+     * verified named loot owner and dimension generation seed are captured. */
+    public void bindStockTrialDispensing(StockBlockLoot loot,java.util.function.LongSupplier seed){
+        Objects.requireNonNull(trialSpawners,"stock trial spawner not bound").dispensing(loot,seed);
+    }
     public void bindCookedCampfirePublications(LiveBlockPublications output,String dimension){
         stations().cookedCampfireUpdate((pos,state,data)->output.cookedCampfire(dimension,pos,state,data));
     }
@@ -310,9 +316,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         }
     }
     boolean groupsPeriodicQueueRegion(){return world.stablePassiveSupport()&&level.groupsPeriodicQueueRegion();}
-    boolean beginPeriodicTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
-            java.util.concurrent.ExecutorService lane)throws IOException{
-        return level.beginPeriodicTerrain(snapshots,time,codec,lane,blocks::unloadBlockEntities);
+    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
+            int remainingRows,long remainingBytes)throws IOException{
+        return level.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,blocks::unloadBlockEntities);
     }
     void checkpointQueueRegions(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time)throws IOException{
         if(!world.stablePassiveSupport())throw new IOException("periodic tick batch has pending live terrain publications");
@@ -322,5 +328,5 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);
     }
-    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);}
+    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);if(trialSpawners!=null)trialSpawners.unload(chunk);}
 }

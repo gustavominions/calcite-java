@@ -2883,33 +2883,79 @@ public final class SavedWorldStart implements AutoCloseable {
                 &&pendingStockPois.values().stream().allMatch(Map::isEmpty);
     }
 
-    private final class StockTerrainCheckpoint implements TicketedStockChunks.Storage.PeriodicReceipt{
+    private boolean canStageStockTerrain(){
+        return stockTerrainCheckpoint==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null&&
+                stockPoiCheckpoint==null&&canQueueStockEntityCheckpoint()&&stockRegionInbox.diagnostic().total()==0&&
+                ordinaryTerrainSidecarsIdle();
+    }
+
+    /** An immutable existing local dimension cut. Staging is not permission
+     * to write; the world owner seals every selected dimension together. */
+    private final class StockTerrainStage implements TicketedStockChunks.Storage.PeriodicReceipt{
+        private final SavedWorldStart world=SavedWorldStart.this;
         private final Thread owner=Thread.currentThread();
-        private final StockTerrainPeriodicCut cut;
-        private final java.util.concurrent.FutureTask<Void> task;
+        private final StockTerrainPeriodicCut.Source source;
+        private final long heldBytes;
+        private final StockTerrainPeriodicCut.Lease lease;
         private final Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources;
-        private volatile SaveWriteUncertain fence;
+        private StockTerrainCheckpoint checkpoint;
         private TicketedStockChunks.Storage.PeriodicResult result;
-        private boolean accepted;
-        private StockTerrainCheckpoint(StockTerrainPeriodicCut cut,int timestamp,StockTerrainPeriodicCut.Lease lease,
-                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources,Runnable encodingWitness,Runnable witness){
-            this.cut=cut;this.transferSources=transferSources;
-            task=new java.util.concurrent.FutureTask<>(()->{
-                cut.write(timestamp,()->{
-                    if(stockTerrainCheckpoint!=this||closed||!lock.isValid()||lock.isShared()||rescue!=null||uncertainSave!=null)
-                        throw new IOException("periodic terrain lease changed",uncertainSave);
-                    lease.verify();
-                },failure->fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure),encodingWitness,witness);
-                return null;
-            });
+        private boolean finished;
+        private StockTerrainStage(StockTerrainPeriodicCut.Source source,long heldBytes,StockTerrainPeriodicCut.Lease lease,
+                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources){
+            this.source=source;this.heldBytes=heldBytes;this.lease=lease;this.transferSources=transferSources;
         }
-        @Override public boolean done(){return task.isDone();}
+        @Override public int rowCount(){return source.rows().size();}
+        @Override public long heldBytes(){return heldBytes;}
+        @Override public boolean done(){return checkpoint!=null&&checkpoint.task.isDone();}
         @Override public TicketedStockChunks.Storage.PeriodicResult await()throws IOException{
             if(Thread.currentThread()!=owner||Thread.holdsLock(SavedWorldStart.this))
                 throw new IOException("foreign periodic terrain collector");
             synchronized(SavedWorldStart.this){
-                active();if(stockTerrainCheckpoint!=this||result!=null)throw new IOException("periodic terrain receipt changed");
+                active();if(checkpoint==null||stockTerrainCheckpoint!=checkpoint||result!=null)
+                    throw new IOException("periodic terrain receipt changed");
             }
+            var all=checkpoint.await();
+            var local=new LinkedHashSet<TicketedStockChunks.Storage.SaveRequest>();
+            for(var row:source.rows())if(all.accepted().contains(row.request()))local.add(row.request());
+            result=new TicketedStockChunks.Storage.PeriodicResult(Set.copyOf(local),all.failure());
+            return result;
+        }
+        @Override public void finish(boolean liveAccepted)throws IOException{
+            if(Thread.currentThread()!=owner)throw new IOException("foreign periodic terrain owner");
+            synchronized(SavedWorldStart.this){
+                if(checkpoint==null||stockTerrainCheckpoint!=checkpoint||result==null||finished||!checkpoint.task.isDone())
+                    throw new IOException("periodic terrain result not definitive");
+                checkpoint.finish(this,liveAccepted);
+            }
+        }
+    }
+
+    private final class StockTerrainCheckpoint{
+        private final StockTerrainPeriodicCut cut;
+        private final Map<String,StockTerrainStage> stages;
+        private final java.util.concurrent.FutureTask<Void> task;
+        private int remaining;
+        private boolean allLiveAccepted=true;
+        private volatile SaveWriteUncertain fence;
+        private TicketedStockChunks.Storage.PeriodicResult result;
+        private boolean accepted;
+        private StockTerrainCheckpoint(StockTerrainPeriodicCut cut,int timestamp,Map<String,StockTerrainStage> stages,
+                Runnable encodingWitness,Runnable witness){
+            this.cut=cut;this.stages=Map.copyOf(stages);remaining=stages.size();
+            task=new java.util.concurrent.FutureTask<>(()->{
+                cut.write(timestamp,dimension->{
+                    if(stockTerrainCheckpoint!=this||closed||!lock.isValid()||lock.isShared()||rescue!=null||uncertainSave!=null)
+                        throw new IOException("periodic terrain lease changed",uncertainSave);
+                    var stage=this.stages.get(dimension);
+                    if(stage==null)throw new IOException("unowned periodic terrain dimension");
+                    stage.lease.verify();
+                },failure->fence=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure),encodingWitness,witness);
+                return null;
+            });
+        }
+        private TicketedStockChunks.Storage.PeriodicResult await(){
+            if(result!=null)return result;
             boolean interrupted=false;Throwable failure=null;
             try{
                 for(;;)try{task.get();break;}
@@ -2919,21 +2965,55 @@ public final class SavedWorldStart implements AutoCloseable {
                 return result;
             }finally{if(interrupted)Thread.currentThread().interrupt();}
         }
-        @Override public void finish(boolean liveAccepted)throws IOException{
-            if(Thread.currentThread()!=owner)throw new IOException("foreign periodic terrain owner");
-            synchronized(SavedWorldStart.this){
-                if(stockTerrainCheckpoint!=this||result==null||!task.isDone())
-                    throw new IOException("periodic terrain result not definitive");
-                if(fence!=null&&uncertainSave==null)uncertainSave=fence;
-                try{
-                    if(liveAccepted)transferSources.accept(result.accepted());
-                    else if(!result.accepted().isEmpty()&&uncertainSave==null)
-                        uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,new IOException("periodic terrain lost a live accepted holder"));
-                    accepted=liveAccepted&&result.failure()==null;
-                }catch(RuntimeException|Error lost){
-                    if(uncertainSave==null)uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,lost);
-                    throw lost;
-                }finally{stockTerrainCheckpoint=null;}
+        private void finish(StockTerrainStage stage,boolean liveAccepted){
+            if(fence!=null&&uncertainSave==null)uncertainSave=fence;
+            try{
+                if(liveAccepted)stage.transferSources.accept(stage.result.accepted());
+                else if(!stage.result.accepted().isEmpty()&&uncertainSave==null)
+                    uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,new IOException("periodic terrain lost a live accepted holder"));
+                allLiveAccepted&=liveAccepted;
+            }catch(RuntimeException|Error lost){
+                allLiveAccepted=false;
+                if(uncertainSave==null)uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,lost);
+                throw lost;
+            }finally{
+                stage.finished=true;
+                if(--remaining==0){
+                    accepted=allLiveAccepted&&result.failure()==null;
+                    stockTerrainCheckpoint=null;
+                }
+            }
+        }
+    }
+
+    /** One world-owned all-valid capture; never hand a prefix of selected
+     * dimensions to the lane before the rest have passed admission. */
+    public synchronized boolean beginStockTerrainCheckpoint(List<TicketedStockChunks.Storage.PeriodicReceipt> receipts,
+            java.util.concurrent.ExecutorService lane)throws IOException{
+        active();requireKnownSave();
+        if(lane==null||receipts.isEmpty()||receipts.size()>3||!canStageStockTerrain())return false;
+        var stages=new LinkedHashMap<String,StockTerrainStage>();int rows=0;long held=0;
+        for(var receipt:receipts){
+            if(!(receipt instanceof StockTerrainStage stage)||stage.world!=this||stage.owner!=Thread.currentThread()||
+                    stage.checkpoint!=null||stage.finished||stage.result!=null||stages.putIfAbsent(stage.source.dimension(),stage)!=null||
+                    (rows+=stage.rowCount())>TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT||
+                    (held+=stage.heldBytes())>TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT)return false;
+            try{stage.lease.verify();}catch(IOException stale){return false;}
+        }
+        var cut=StockTerrainPeriodicCut.capture(root,stages.values().stream().map(stage->stage.source).toList());
+        if(cut==null)return false;
+        long now=Clock.systemUTC().instant().getEpochSecond();
+        if(now<0||now>0xffff_ffffL)throw new IOException("invalid periodic terrain write timestamp");
+        var checkpoint=new StockTerrainCheckpoint(cut,(int)now,stages,stockTerrainCheckpointEncodeWitness,stockTerrainCheckpointWriteWitness);
+        synchronized(playerSessions){
+            if(!canStageStockTerrain())return false;
+            for(var stage:stages.values())try{stage.lease.verify();}catch(IOException stale){return false;}
+            stockTerrainCheckpoint=checkpoint;
+            for(var stage:stages.values())stage.checkpoint=checkpoint;
+            try{lane.execute(checkpoint.task);return true;}
+            catch(java.util.concurrent.RejectedExecutionException refused){
+                for(var stage:stages.values())stage.checkpoint=null;
+                stockTerrainCheckpoint=null;throw new IOException("periodic terrain lane refused",refused);
             }
         }
     }
@@ -4449,16 +4529,15 @@ public final class SavedWorldStart implements AutoCloseable {
                 return beginOrdinaryRegion(requests,true);
             }
 
-            @Override public Optional<TicketedStockChunks.Storage.PeriodicReceipt> beginPeriodicTerrain(
-                    List<TicketedStockChunks.Storage.PeriodicSave> requests,
-                    java.util.concurrent.ExecutorService lane)throws IOException{
+            @Override public Optional<TicketedStockChunks.Storage.PeriodicReceipt> stagePeriodicTerrain(
+                    List<TicketedStockChunks.Storage.PeriodicSave> requests,int remainingRows,long remainingBytes)throws IOException{
                 if(Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
                 synchronized(SavedWorldStart.this){
                     check();
-                    if(lane==null||requests.isEmpty()||requests.size()>128||stockTerrainCheckpoint!=null||
-                            stockSavedDataCheckpoint!=null||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||
-                            !canQueueStockEntityCheckpoint()||stockRegionInbox.diagnostic().total()!=0||
-                            !ordinaryTerrainSidecarsIdle()||!groupsPeriodicQueueRegion())
+                    if(requests.isEmpty()||requests.size()>remainingRows||
+                            remainingRows>TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT||remainingBytes<=0||
+                            remainingBytes>TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT||
+                            !canStageStockTerrain()||!groupsPeriodicQueueRegion())
                         return Optional.empty();
                     var rows=new ArrayList<StockTerrainPeriodicCut.Row>();long held=0;
                     for(var item:requests){
@@ -4470,16 +4549,13 @@ public final class SavedWorldStart implements AutoCloseable {
                         byte[] before=request.expected().bytes(),after=request.updated().bytes();
                         var row=new StockTerrainPeriodicCut.Row(request,before,after);
                         long reserved=StockTerrainPeriodicCut.reserve(row);
-                        if(reserved<0||(held+=reserved)>(16L<<20))return Optional.empty();
+                        if(reserved<0||(held+=reserved)>remainingBytes)return Optional.empty();
                         var verified=ChunkNbtDocument.read(after);
                         feed.fromDocument(verified);ticks.read(request.position(),verified.tag());
                         rows.add(row);
                     }
-                    var cut=StockTerrainPeriodicCut.capture(root,dimension,region,rows);
-                    if(cut==null)return Optional.empty();
-                    long epoch=regionWriteEpoch,now=Clock.systemUTC().instant().getEpochSecond();
-                    if(now<0||now>0xffff_ffffL)throw new IOException("invalid periodic terrain write timestamp");
-                    var receipt=new StockTerrainCheckpoint(cut,(int)now,()->{
+                    long epoch=regionWriteEpoch;
+                    var stage=new StockTerrainStage(new StockTerrainPeriodicCut.Source(dimension,region,rows),held,()->{
                         if(epoch!=regionWriteEpoch||!groupsPeriodicQueueRegion())
                             throw new IOException("periodic terrain owner changed before physical write");
                     },accepted->{
@@ -4487,17 +4563,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             var request=row.request();var listed=readForPoi.remove(request.expected());
                             if(listed!=null)readForPoi.put(request.updated(),listed);
                         }
-                    },stockTerrainCheckpointEncodeWitness,stockTerrainCheckpointWriteWitness);
-                    // Reservation has its own monitor. The no-peer check and
-                    // handoff must be atomic with that original reservation.
-                    synchronized(playerSessions){
-                        if(!groupsPeriodicQueueRegion())return Optional.empty();
-                        stockTerrainCheckpoint=receipt;
-                        try{lane.execute(receipt.task);return Optional.of(receipt);}
-                        catch(java.util.concurrent.RejectedExecutionException refused){
-                            stockTerrainCheckpoint=null;throw new IOException("periodic terrain lane refused",refused);
-                        }
-                    }
+                    });
+                    return Optional.of(stage);
                 }
             }
 

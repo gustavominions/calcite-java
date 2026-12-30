@@ -248,15 +248,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default boolean groupsPeriodicQueueRegion(){return false;}
         default boolean savePeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return false;}
         default Optional<RegionSave> beginPeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
+        int PERIODIC_ROW_LIMIT=128;
+        long PERIODIC_HELD_LIMIT=16L<<20;
         record PeriodicSave(SaveRequest request,boolean queues){}
         record PeriodicResult(Set<SaveRequest> accepted,Throwable failure){}
         interface PeriodicReceipt {
+            int rowCount();
+            long heldBytes();
             boolean done();
             PeriodicResult await()throws IOException;
             void finish(boolean liveAccepted)throws IOException;
         }
-        default Optional<PeriodicReceipt> beginPeriodicTerrain(List<PeriodicSave> requests,
-                java.util.concurrent.ExecutorService lane)throws IOException{return Optional.empty();}
+        /** Stage immutable raw rows only. The owning world must seal all
+         * selected dimension stages before any physical work is submitted. */
+        default Optional<PeriodicReceipt> stagePeriodicTerrain(List<PeriodicSave> requests,
+                int remainingRows,long remainingBytes)throws IOException{return Optional.empty();}
 
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
@@ -2184,7 +2190,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return prepareOwned(at,new FreshStockLighting.Full(before.packet(),row.queues(),
                 before.document().withTag(new CompoundTag(tags))),time);
     }
-    private record PeriodicTerrain(List<OwnedSave> captures,int queues,Storage.PeriodicReceipt receipt,
+    record PeriodicTerrain(List<OwnedSave> captures,int queues,Storage.PeriodicReceipt receipt,
             LinkedHashSet<ChunkPos> earlierDirty,LinkedHashSet<ChunkPos> nextDirty,
             java.util.function.Consumer<ChunkPos> invalidate,
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted){}
@@ -2192,35 +2198,49 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();return !inhabitedDirty.isEmpty()||pendingInhabited!=null||pendingTerrain!=null
                 ||!lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave();
     }
-    boolean beginPeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
-            java.util.concurrent.ExecutorService lane,java.util.function.Consumer<ChunkPos> invalidate,
+    Optional<PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            int remainingRows,long remainingBytes,java.util.function.Consumer<ChunkPos> invalidate,
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
         check();
-        if(stockReadyTape!=null||pendingInhabited!=null||pendingTerrain!=null||!storage.groupsPeriodicQueueRegion()
-                ||!lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave())return false;
+        if(remainingRows<=0||remainingBytes<=0||stockReadyTape!=null||pendingInhabited!=null||pendingTerrain!=null||!storage.groupsPeriodicQueueRegion()
+                ||!lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave())return Optional.empty();
         var captures=new java.util.ArrayList<OwnedSave>();
         var requests=new java.util.ArrayList<Storage.PeriodicSave>();
         var selected=new java.util.HashSet<ChunkPos>();var oldDirty=new LinkedHashSet<>(inhabitedDirty);
         for(var row:snapshots){
+            if(captures.size()>=remainingRows)return Optional.empty();
             var capture=captureQueue(row,time,codec);
             if(!selected.add(capture.position)||capture.current.editable==null||capture.current.blending!=null||
-                    !lighting.settledForResend(capture.position))return false;
+                    !lighting.settledForResend(capture.position))return Optional.empty();
             captures.add(capture);requests.add(new Storage.PeriodicSave(capture.request,true));
         }
         int queues=captures.size();
         for(var at:oldDirty)if(selected.add(at)){
+            if(captures.size()>=remainingRows)return Optional.empty();
             var current=work.get(at);
             if(current==null||current.full==null||current.editable==null||current.readyOrder==0||current.blending!=null||
-                    !lighting.settledForResend(at))return false;
+                    !lighting.settledForResend(at))return Optional.empty();
             var capture=prepareOwned(at,current.full,time);
             captures.add(capture);requests.add(new Storage.PeriodicSave(capture.request,false));
         }
-        if(captures.isEmpty()||captures.size()>128)return false;
-        var receipt=storage.beginPeriodicTerrain(List.copyOf(requests),lane).orElse(null);
-        if(receipt==null)return false;
-        pendingTerrain=new PeriodicTerrain(List.copyOf(captures),queues,receipt,oldDirty,new LinkedHashSet<>(),invalidate,accepted);
-        return true;
+        if(captures.isEmpty())return Optional.empty();
+        var receipt=storage.stagePeriodicTerrain(List.copyOf(requests),remainingRows,remainingBytes).orElse(null);
+        if(receipt==null)return Optional.empty();
+        return Optional.of(new PeriodicTerrain(List.copyOf(captures),queues,receipt,oldDirty,new LinkedHashSet<>(),invalidate,accepted));
     }
+    void activatePeriodicTerrain(PeriodicTerrain cut){
+        check();
+        // Register every live holder before the world seals the physical
+        // group. An aborted stage has not changed any dirty holder.
+        if(pendingTerrain!=null)throw new IllegalStateException("periodic terrain already handed");
+        pendingTerrain=cut;
+    }
+    void discardPeriodicTerrain(PeriodicTerrain cut){
+        check();
+        if(pendingTerrain!=cut)throw new IllegalStateException("foreign periodic terrain stage");
+        pendingTerrain=null;
+    }
+    boolean hasPeriodicTerrain(){check();return pendingTerrain!=null;}
     private void requirePeriodic(OwnedSave row)throws IOException{
         var current=row.current;
         if(work.get(row.position)!=current||current.full!=row.before||!current.permitted.get()||

@@ -832,10 +832,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();chunks.checkpointQueueRegions(snapshots,time,codec,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
     }
     boolean periodicTerrainWork(){check();return chunks.periodicTerrainWork();}
-    boolean beginPeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
-            java.util.concurrent.ExecutorService lane,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
-        check();return chunks.beginPeriodicTerrain(snapshots,time,codec,lane,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
+    Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            int remainingRows,long remainingBytes,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
     }
+    void activatePeriodicTerrain(TicketedStockChunks.PeriodicTerrain cut){check();chunks.activatePeriodicTerrain(cut);}
+    void discardPeriodicTerrain(TicketedStockChunks.PeriodicTerrain cut){check();chunks.discardPeriodicTerrain(cut);}
+    boolean hasPeriodicTerrain(){check();return chunks.hasPeriodicTerrain();}
     boolean collectPeriodicTerrain(boolean wait)throws IOException{check();return chunks.collectPeriodicTerrain(wait);}
     void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
     boolean beginInhabitedCheckpoint(long time)throws IOException{check();return chunks.beginInhabitedCheckpoint(time);}

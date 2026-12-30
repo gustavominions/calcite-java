@@ -14,8 +14,8 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * live ticket owner validates complete canonical documents and freezes
  * them before this class sees a row. Never read mutable holder state. */
 final class StockTerrainPeriodicCut {
-    private static final int MAX_ROWS=128,MAX_RUNS=8;
-    private static final long MAX_BYTES=16L<<20;
+    private static final int MAX_ROWS=TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT,MAX_RUNS=8;
+    private static final long MAX_BYTES=TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT;
     private static final int MAX_INLINE_PACKED=255*AnvilRegionFile.SECTOR_BYTES-5;
     record Row(TicketedStockChunks.Storage.SaveRequest request,byte[] before,byte[] after){}
     // Conservative reservation, not an estimate of the actual compressed
@@ -30,7 +30,11 @@ final class StockTerrainPeriodicCut {
         if(row.before.length==0||row.after.length==0||packed>MAX_INLINE_PACKED)return -1;
         return row.before.length+(long)row.after.length+packed;
     }
+    record Source(String dimension,Path directory,List<Row> rows){
+        Source{rows=List.copyOf(rows);}
+    }
     @FunctionalInterface interface Lease{void verify()throws IOException;}
+    @FunctionalInterface interface ScopedLease{void verify(String dimension)throws IOException;}
     private record Identity(Path path,Object key,boolean directory){
         static Identity capture(Path path,boolean directory)throws IOException{
             var a=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
@@ -61,39 +65,42 @@ final class StockTerrainPeriodicCut {
     private final Set<TicketedStockChunks.Storage.SaveRequest> accepted=ConcurrentHashMap.newKeySet();
     private volatile Throwable ambiguous;
 
-    static StockTerrainPeriodicCut capture(Path root,String dimension,Path directory,List<Row> rows){
-        if(rows.isEmpty()||rows.size()>MAX_ROWS)return null;
+    static StockTerrainPeriodicCut capture(Path root,List<Source> sources){
+        if(sources.isEmpty()||sources.size()>3)return null;
         try{
-            var parents=new ArrayList<Identity>();
-            for(Path p=directory;;p=p.getParent()){
-                if(!p.startsWith(root))return null;
-                var id=Identity.capture(p,true);if(id==null)return null;
-                parents.add(id);if(p.equals(root))break;
-            }
             var regions=new LinkedHashMap<StockRegionInbox.Region,Region>();
-            var physical=new HashSet<Object>();var positions=new HashSet<ChunkPos>();
-            var runs=new ArrayList<Run>();var batch=new ArrayList<Row>();
-            Region group=null;long bytes=0;
-            for(var row:rows){
-                var at=row.request.position();
-                long reserved=reserve(row);
-                if(!positions.add(at)||reserved<0||(bytes+=reserved)>MAX_BYTES)return null;
-                var key=new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ());
-                var r=regions.get(key);
-                if(r==null){
-                    var file=Identity.capture(directory.resolve(at.regionFilename()),false);
-                    if(file==null||!physical.add(file.key))return null;
-                    r=new Region(key,directory,file,List.copyOf(parents));regions.put(key,r);
+            var physical=new HashSet<Object>();var directories=new HashSet<Object>();var dimensions=new HashSet<String>();
+            var runs=new ArrayList<Run>();long bytes=0;int count=0;
+            for(var source:sources){
+                if(source.rows.isEmpty()||!dimensions.add(source.dimension))return null;
+                var parents=new ArrayList<Identity>();
+                for(Path p=source.directory;;p=p.getParent()){
+                    if(!p.startsWith(root))return null;
+                    var id=Identity.capture(p,true);if(id==null)return null;
+                    parents.add(id);if(p.equals(root))break;
                 }
-                if(group!=null&&(group!=r||batch.size()>=TicketedStockChunks.Storage.REGION_PASS_LIMIT)){
-                    add(runs,group,batch);batch=new ArrayList<>();
+                if(!directories.add(parents.getFirst().key))return null;
+                var positions=new HashSet<ChunkPos>();var batch=new ArrayList<Row>();Region group=null;
+                for(var row:source.rows){
+                    var at=row.request.position();long reserved=reserve(row);
+                    if(++count>MAX_ROWS||!positions.add(at)||reserved<0||(bytes+=reserved)>MAX_BYTES)return null;
+                    var key=new StockRegionInbox.Region(source.dimension,at.regionX(),at.regionZ());
+                    var r=regions.get(key);
+                    if(r==null){
+                        var file=Identity.capture(source.directory.resolve(at.regionFilename()),false);
+                        if(file==null||!physical.add(file.key))return null;
+                        r=new Region(key,source.directory,file,List.copyOf(parents));regions.put(key,r);
+                    }
+                    if(group!=null&&(group!=r||batch.size()>=TicketedStockChunks.Storage.REGION_PASS_LIMIT)){
+                        add(runs,group,batch);batch=new ArrayList<>();
+                    }
+                    group=r;batch.add(row);
                 }
-                group=r;batch.add(row);
+                if(group!=null)add(runs,group,batch);
+                if(runs.size()>MAX_RUNS)return null;
             }
-            if(group!=null)add(runs,group,batch);
-            if(runs.size()>MAX_RUNS)return null;
-            // The same exact stored source cut is already present at
-            // admission. Recheck every region and slot again on its worker.
+            // All dimensions' existing physical source rows are verified
+            // before ANY worker handoff. The worker still rechecks each.
             for(var run:runs){
                 var r=run.region;r.verify();
                 try(var file=AnvilRegionFile.openReadOnly(r.directory,r.key.x(),r.key.z())){
@@ -134,12 +141,12 @@ final class StockTerrainPeriodicCut {
     /** Encode the complete immutable cut before opening the first physical
      * writer. A codec/size failure is a clean refusal, never an uncertain
      * publication and never a partially encoded physical cut. */
-    private List<EncodedRun> encode(Lease lease,Runnable encodingWitness)throws IOException{
+    private List<EncodedRun> encode(ScopedLease lease,Runnable encodingWitness)throws IOException{
         var all=new ArrayList<EncodedRun>(runs.size());long bytes=0;
         for(var run:runs){
             var packed=new ArrayList<AnvilRegionFile.EncodedChunk>(run.rows.size());
             for(var row:run.rows){
-                lease.verify();
+                lease.verify(run.region.key.dimension());
                 if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn before encoding");
                 if(encodingWitness!=null)encodingWitness.run();
                 int limit=(int)Math.min(MAX_INLINE_PACKED,packedReservation(row.after.length));
@@ -152,12 +159,12 @@ final class StockTerrainPeriodicCut {
         }
         return all;
     }
-    void write(int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable encodingWitness,Runnable physicalWitness)throws IOException{
+    void write(int timestamp,ScopedLease lease,Consumer<Throwable> uncertain,Runnable encodingWitness,Runnable physicalWitness)throws IOException{
         IOException refused=null;
         try{
             for(var encoded:encode(lease,encodingWitness)){
                 var run=encoded.source;
-                try{lease.verify();writeRun(encoded,timestamp,lease,uncertain,physicalWitness);}
+                try{lease.verify(run.region.key.dimension());writeRun(encoded,timestamp,lease,uncertain,physicalWitness);}
                 catch(IOException failure){
                     if(ambiguous!=null)throw failure;
                     if(refused==null)refused=failure;else refused.addSuppressed(failure);
@@ -168,7 +175,7 @@ final class StockTerrainPeriodicCut {
             for(var region:regions.values())region.done.complete(null);
         }
     }
-    private void writeRun(EncodedRun encoded,int timestamp,Lease lease,Consumer<Throwable> uncertain,Runnable physicalWitness)throws IOException{
+    private void writeRun(EncodedRun encoded,int timestamp,ScopedLease lease,Consumer<Throwable> uncertain,Runnable physicalWitness)throws IOException{
         var run=encoded.source;var region=run.region;boolean writing=false;
         try{
             region.verify();
@@ -180,7 +187,7 @@ final class StockTerrainPeriodicCut {
                     if(!matches(file,region,row))throw new IOException("periodic terrain capture superseded: "+row.request.position());
                     file.checkEncodedReplacePreflight(row.request.position(),encoded.chunks.get(i).packed().length,AnvilCompression.DEFLATE);
                 }
-                lease.verify();region.verify();
+                lease.verify(region.key.dimension());region.verify();
                 for(var row:run.rows)if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn");
                 writing=true;
                 if(run.rows.size()==1){

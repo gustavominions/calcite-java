@@ -1,0 +1,89 @@
+/// Actual native stock ominous trial authored table under explicit level
+/// generation seed + low-resolution packed position, or the zero sequence.
+module stock_trial_dispensing_fixture
+import nbt.tag.{Tag}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.loot.{Loot,LootParams,roll_table}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import world.pos.{BlockPos}
+import world.menu.{with_count,count_of}
+import world.random_sequences.{sequence_of}
+import random.source.{RandomSource}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+const TABLE: str = "minecraft:spawners/trial_chamber/items_to_drop_when_ominous"
+fn low(x:i32,y:i32,z:i32)->i64{
+    return BlockPos{x:i32.saturate(f64(f32.nearest(x)/30.0f32).floor()),y:i32.saturate(f64(f32.nearest(y)/20.0f32).floor()),z:i32.saturate(f64(f32.nearest(z)/30.0f32).floor())}.pack()
+}
+fn roll<R:RandomSource>(loot:Loot,f:Facts,random:mut R)->List<(Tag,i32)>{
+    var missing=List<String>()
+    let rows=roll_table(loot,f,EmptyLevel{},mut random,LootParams{},String(TABLE),mut missing)
+    assert(missing.is_empty(),"{missing}")
+    var out=List<(Tag,i32)>()
+    for s in rows{if let t=s{
+        let n=count_of(some(t.copy()))
+        out.push((with_count(t.copy(),1)!,n))
+    }}
+    assert(out.len()==2)
+    return out
+}
+fn show(prefix:String, rows:List<(Tag,i32)>){
+    for i in 0..rows.len(){
+        let (t,n)=rows[i].copy()
+        var raw=List<u8>();t.write_any(mut raw)!
+        println("{prefix}\t{i}\t{n}\t{hex(sha256(raw))}")
+    }
+}
+fn total(rows:List<(Tag,i32)>)->i32{return rows[0].1+rows[1].1}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    // Explicit signed dimensions, including f32 coordinate rounding and negatives.
+    let coords:List<(i32,i32,i32)>=[(3,5,3),(-1,-1,-1),(-30,-20,-30),(-31,-21,-31),(29,19,29),(30,20,30),(16777229,-64,-16777231),(-29999999,319,29999999)]
+    for k in 0..128{
+        let (x,y,z)=coords[usize.wrap(k%8)]
+        let world=i64(k)*971713-10922
+        let seed=world+low(x,y,z)
+        assert(seed!=0)
+        var rng=LegacyRandom.new(seed)
+        let rows=roll(loot,f,mut rng)
+        show("R\t{k}\t{world}\t{x}\t{y}\t{z}\t{seed}",rows)
+    }
+    // Actual cache order: three distinct BE preparations on first turn, only
+    // two continue. On cold restart, two again; zero uses one saved sequence.
+    for world in [0i64,712341234i64,-912341i64]{
+        var seq=sequence_of(42i64,some(String(TABLE)))
+        let mutLevel=7241i64
+        var retained=List<List<(Tag,i32)>>()
+        for pass in 0..2{
+            var level=LegacyRandom.new(mutLevel)
+            retained.clear()
+            for id in 0..(if pass==0{3}else{2}){
+                let seed=world+low(3+id*4,5,3)
+                let rows=if seed==0{roll(loot,f,mut seq)}else{
+                    var rng=LegacyRandom.new(seed)
+                    roll(loot,f,mut rng)
+                }
+                show("C\t{world}\t{pass}\t{id}",rows)
+                retained.push(rows.copy())
+            }
+            let (a,b)=seq.seeds()
+            for tick in 0..3{
+                for id in 0..(if pass==0 and tick==0{3}else{2}){
+                    _=level.next_int_below(total(retained[usize.wrap(id)]))
+                }
+                println("T\t{world}\t{pass}\t{tick}\t{level.raw_seed()}\t{a}\t{b}")
+            }
+        }
+    }
+}

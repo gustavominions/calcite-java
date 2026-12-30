@@ -281,6 +281,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){
                     live.bindCrafterRecipes(crafting);live.bindOrdinaryHopperRows();
                     live.bindStockTrialSpawners(publications,dimension,owner::stockTrialSpawning);
+                    live.bindStockTrialDispensing(liveLoot,()->owner.generationSeed(dimension).orElseThrow(
+                            ()->new IllegalStateException("ordinary stock trial dimension seed missing")));
                 }
                 if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla")))
                     live.bindCookedCampfirePublications(publications,dimension);

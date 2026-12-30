@@ -27,6 +27,9 @@ public final class StockTrialSpawnerProfile {
                 (normal.loot().stream().anyMatch(s->s.id().equals(name.value()))||
                  ominous.loot().stream().anyMatch(s->s.id().equals(name.value())));
     }
+    public boolean authenticOminousDispensing(){
+        return ominous.ominousItems().equals("minecraft:spawners/trial_chamber/items_to_drop_when_ominous");
+    }
     public int targetTotal(boolean omen,int additional){
         var c=omen?ominous:normal;
         return (int)Math.floor(c.totalMobs()+c.totalAdded()*(float)additional);

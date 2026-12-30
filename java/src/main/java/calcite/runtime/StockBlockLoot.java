@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath;
+    private final boolean sheepShearing, slimeDeath, trialDispensing;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -87,6 +87,7 @@ public final class StockBlockLoot {
         this.stockPredicatePlans=Map.copyOf(named);
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
+        trialDispensing=StockTrialDispensing.verified(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
         farmDeath=StockFarmDeathLoot.verified(this.documents);
         this.itemFunctions=itemFunctions;
@@ -150,7 +151,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -570,6 +571,16 @@ public final class StockBlockLoot {
     /** The existing stock sheep shear has its actual unsheared/color context
      * checked by LiveResidentMobs. Lend the world's root named sequence
      * only for the exact authenticated stock table shape. */
+    /** The fixed authenticated ominous trial table has a world-seed
+     * caller, not the ordinary named/inline command loot context. */
+    boolean stockTrialDispensingReady(){return trialDispensing&&sequences!=null&&selectedLenses==null&&selectedModifiers==null;}
+    List<StockTrialDispensing.Weighted> stockTrialDispensing(long seed){
+        if(!stockTrialDispensingReady())throw bad("authenticated trial dispensing table required");
+        // Native withOptionalRandomSeed: nonzero must bypass its named
+        // sequence entirely; exactly zero borrows the server's sequence.
+        if(seed!=0)return StockTrialDispensing.roll(new calcite.world.WorldgenRandom.Legacy(seed));
+        return sequences.get().withSequence(StockTrialDispensing.TABLE,StockTrialDispensing::roll);
+    }
     boolean stockSlimeDeathReady(){return slimeDeath&&sequences!=null;}
     int stockSlimeDeathCount(int size){
         if(!stockSlimeDeathReady()||size<1||size>4)throw new IllegalStateException("stock slime loot unavailable");
