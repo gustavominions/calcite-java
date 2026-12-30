@@ -83,6 +83,16 @@ public final class NoiseTerrain {
             int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
             return PackedPalette.blocks(Arrays.copyOfRange(states,at,at+4096));
         }
+        StockGeneratedSections.Packed stockSection(int sectionY,StockGeneratedSections scratch){
+            if(wide||properties!=ChunkProperties.vanilla26_4_1())throw new IllegalArgumentException("expected narrow stock terrain");
+            int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
+            return scratch.pack(states,at);
+        }
+        /** Dense states remain privately owned by the generated column. */
+        void primeStockFinals(WorldChunk owner){
+            if(wide||properties!=ChunkProperties.vanilla26_4_1())throw new IllegalArgumentException("expected narrow stock terrain");
+            owner.primeStockFinals(states);
+        }
     }
 
     /** One base column, with no-hit heights equal to its clamped bottom, not the level bottom. */

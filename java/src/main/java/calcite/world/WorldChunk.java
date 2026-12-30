@@ -290,24 +290,34 @@ public final class WorldChunk {
 
     /** Replaces a section from an already parsed document, retaining its packet palette order. */
     void restoreSection(int y, RuntimePalette blocks, RuntimePalette biomes) {
-        Section target = checkedSectionFor(y);
-        if ((y & 15) != 0) throw new IllegalArgumentException("section position not aligned");
-        if (blocks != null) {
-            if (blocks.kind() != RuntimePalette.Kind.BLOCK_STATES || blocks.registrySize() != properties.stateCount())
-                throw new IllegalArgumentException("wrong section block registry");
-        }
-        if (biomes != null) {
-            if (biomes.kind() != RuntimePalette.Kind.BIOMES || biomes.registrySize() != properties.biomeCount())
-                throw new IllegalArgumentException("wrong section biome registry");
-            target.biomes = biomes;
-        }
-        if (blocks != null){target.blocks = blocks;blockVersion++;}
-        checkedFlatGround=null;
-        target.groups=null;
+        Section target=replaceSection(y,blocks,biomes);
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
         target.resetRows();
         updateOccupancy((y>>4)-bottomSection,target);
+    }
+
+    /** Native Section.from_counted_container, only for the checked stock
+     * generator's freshly packed body and counts from the same dense scan. */
+    void restoreStockSection(int y,StockGeneratedSections.Packed packed,RuntimePalette biomes){
+        if(properties!=ChunkProperties.vanilla26_4_1())throw new IllegalArgumentException("expected stock generation owner");
+        var target=replaceSection(y,packed.palette(),biomes);var c=packed.counts();
+        target.nonEmpty=c.nonEmpty();target.ticking=c.ticking();target.fluid=c.fluid();target.tickingFluid=c.tickingFluid();
+        target.resetRows();updateOccupancy((y>>4)-bottomSection,target);
+    }
+
+    private Section replaceSection(int y,RuntimePalette blocks,RuntimePalette biomes){
+        Section target=checkedSectionFor(y);
+        if((y&15)!=0)throw new IllegalArgumentException("section position not aligned");
+        if(blocks!=null&&(blocks.kind()!=RuntimePalette.Kind.BLOCK_STATES||blocks.registrySize()!=properties.stateCount()))
+            throw new IllegalArgumentException("wrong section block registry");
+        if(biomes!=null){
+            if(biomes.kind()!=RuntimePalette.Kind.BIOMES||biomes.registrySize()!=properties.biomeCount())
+                throw new IllegalArgumentException("wrong section biome registry");
+            target.biomes=biomes;
+        }
+        if(blocks!=null)target.blocks=blocks;
+        checkedFlatGround=null;target.groups=null;return target;
     }
     ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
                                       ChunkSectionNbt.Registry biomes) {
@@ -436,6 +446,30 @@ public final class WorldChunk {
                     }
                     left[col]=pending;
                     if(pending==0)remaining--;
+                }
+            }
+        }
+    }
+
+    /** Native prime_finals_flat over the original complete, checked stock
+     * rows. No palette decoding or inferred height predicates. */
+    void primeStockFinals(int[] states){
+        if(properties!=ChunkProperties.vanilla26_4_1()||states.length!=sections.length*4096)
+            throw new IllegalArgumentException("expected complete stock rows");
+        int selected=Heightmap.WORLD_SURFACE.mask()|Heightmap.OCEAN_FLOOR.mask()|Heightmap.MOTION_BLOCKING.mask()|Heightmap.MOTION_BLOCKING_NO_LEAVES.mask();
+        if((properties.heightMask(0)&selected)!=0){primeHeightmaps(Set.of(Heightmap.WORLD_SURFACE,Heightmap.OCEAN_FLOOR,Heightmap.MOTION_BLOCKING,Heightmap.MOTION_BLOCKING_NO_LEAVES));return;}
+        int[] left=PRIME_PENDING.get();Arrays.fill(left,selected);int remaining=256;
+        long[] active={-1L,-1L,-1L,-1L};
+        for(int s=sections.length-1;s>=0&&remaining!=0;s--){
+            if(sections[s].nonEmpty==0)continue;
+            for(int y=15;y>=0&&remaining!=0;y--){
+                int row=(s<<12)|(y<<8),height=(s<<4)+y+1;
+                for(int group=0;group<4;group++)for(long mask=active[group];mask!=0;mask&=mask-1){
+                    int bit=Long.numberOfTrailingZeros(mask),col=(group<<6)|bit;
+                    int pending=left[col],hit=properties.heightMask(states[row+col])&pending;
+                    if(hit==0)continue;
+                    setPrimeHits(col,height,hit);left[col]=pending&~hit;
+                    if(left[col]==0){remaining--;active[group]&=~(1L<<bit);}
                 }
             }
         }

@@ -23,7 +23,12 @@ final class PluginDataStore {
     private final Path file;
     private final PluginRecordTombstone deletion;
     private String persisted;
-    private final Map<PluginDataKey, byte[]> values = new HashMap<>();
+    // Native plugin.storage keeps transient records out of the saved-file
+    // map. Keep the same split here and account the existing combined
+    // conservative quota once per changed record rather than once per tick
+    // for every retained record.
+    private final Map<PluginDataKey,byte[]> saved=new HashMap<>(),sessions=new HashMap<>();
+    private long savedCost,sessionCost;
     private boolean dirty;
     // Opt-in only by the already trusted local JVM host; the detached data
     // service retains its original serial ownership path.
@@ -114,8 +119,9 @@ final class PluginDataStore {
                 if (size < 0 || size > MAX_RECORD_BYTES || (total += size) > MAX_FILE_BYTES)
                     throw new IOException("Invalid record size");
                 byte[] blob = input.readNBytes(size);
-                if (blob.length != size || values.put(key, blob) != null)
+                if (blob.length != size || saved.put(key, blob) != null)
                     throw new IOException("Invalid or repeated record");
+                savedCost+=cost(key,blob);
             }
             if (input.read() != -1) throw new IOException("Trailing data in plugin snapshot");
         } catch (IllegalArgumentException e) {
@@ -125,40 +131,53 @@ final class PluginDataStore {
     }
 
     Optional<byte[]> get(PluginDataKey key) {
-        var bytes = values.get(key);
+        var bytes = records(key).get(key);
         return bytes == null ? Optional.empty() : Optional.of(bytes.clone());
     }
 
+    private Map<PluginDataKey,byte[]> records(PluginDataKey key){
+        return key.lifetime()==PluginDataKey.Lifetime.SAVED?saved:sessions;
+    }
+
     void apply(Map<PluginDataKey, Optional<byte[]>> changes) {
-        if (changes.isEmpty()) return;
-        // Check the whole transaction first; do not partially commit a failed quota check.
-        int count = values.size();
-        long bytes = 0;
-        for (var entry : values.entrySet()) bytes += cost(entry.getKey(), entry.getValue());
-        for (var entry : changes.entrySet()) {
-            var old = values.get(entry.getKey());
-            if (old != null) { count--; bytes -= cost(entry.getKey(), old); }
-            var value = entry.getValue();
-            if (value.isPresent()) { count++; bytes += cost(entry.getKey(), value.get()); }
+        if(changes.isEmpty())return;
+        // Check the complete transaction before changing either lifetime.
+        // A cold image can exceed the conservative runtime accounting even
+        // if its serialized size was valid: keep the same repair-by-removal
+        // rule, never grant a larger quota to restored records.
+        int count=saved.size()+sessions.size();
+        long nextSaved=savedCost,nextSession=sessionCost;
+        for(var entry:changes.entrySet()){
+            var key=entry.getKey();var old=records(key).get(key);long delta=0;
+            if(old!=null){count--;delta-=cost(key,old);}
+            var value=entry.getValue();
+            if(value.isPresent()){count++;delta+=cost(key,value.get());}
+            if(key.lifetime()==PluginDataKey.Lifetime.SAVED)nextSaved+=delta;else nextSession+=delta;
         }
-        if (count > MAX_RECORDS || bytes > MAX_FILE_BYTES - 8)
+        if(count>MAX_RECORDS||nextSaved+nextSession>MAX_FILE_BYTES-8)
             throw new IllegalStateException("plugin data quota exceeded");
-        for (var entry : changes.entrySet()) {
-            var key = entry.getKey();
-            if (entry.getValue().isPresent()) values.put(key, entry.getValue().get().clone());
+        for(var entry:changes.entrySet()){
+            var key=entry.getKey();var values=records(key);
+            if(entry.getValue().isPresent())values.put(key,entry.getValue().get().clone());
             else values.remove(key);
-            if (key.lifetime() == PluginDataKey.Lifetime.SAVED) dirty = true;
+            if(key.lifetime()==PluginDataKey.Lifetime.SAVED)dirty=true;
+        }
+        savedCost=nextSaved;sessionCost=nextSession;
+    }
+
+    void forgetSession(PluginDataKey.Owner owner,String id){
+        var it=sessions.entrySet().iterator();
+        while(it.hasNext()){
+            var row=it.next();var key=row.getKey();
+            if(key.owner()==owner&&key.ownerId().equals(id)
+                    ||owner==PluginDataKey.Owner.WORLD&&key.chunkIn(id)){
+                sessionCost-=cost(key,row.getValue());it.remove();
+            }
         }
     }
 
-    void forgetSession(PluginDataKey.Owner owner, String id) {
-        values.keySet().removeIf(key -> key.lifetime() == PluginDataKey.Lifetime.SESSION
-                && (key.owner() == owner && key.ownerId().equals(id)
-                    || owner == PluginDataKey.Owner.WORLD && key.chunkIn(id)));
-    }
-
-    void forgetSessions() {
-        values.keySet().removeIf(key -> key.lifetime() == PluginDataKey.Lifetime.SESSION);
+    void forgetSessions(){
+        sessions.clear();sessionCost=0;
     }
 
     void flush() throws IOException {
@@ -167,10 +186,6 @@ final class PluginDataStore {
         // Replay a committed intent before starting a newer checkpoint.
         // The local owner's persisted baseline may already be physically gone.
         if(deletion.recoverPending())persisted=null;
-        var saved = new TreeMap<PluginDataKey, byte[]>();
-        for (var entry : values.entrySet())
-            if (entry.getKey().lifetime() == PluginDataKey.Lifetime.SAVED)
-                saved.put(entry.getKey(), entry.getValue());
         if(saved.isEmpty()){
             deletion.delete(persisted);requireDirectoryOwner();persisted=null;dirty=false;return;
         }
@@ -182,7 +197,7 @@ final class PluginDataStore {
             try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
                 output.writeInt(MAGIC);
                 output.writeInt(saved.size());
-                for (var entry : saved.entrySet()) {
+                for (var entry : new TreeMap<>(saved).entrySet()) {
                     var key = entry.getKey();
                     output.writeByte(key.owner().ordinal());
                     output.writeUTF(key.ownerId());

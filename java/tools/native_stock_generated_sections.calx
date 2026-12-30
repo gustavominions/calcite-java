@@ -1,0 +1,58 @@
+/// Run the original pinned narrow generator packer/prime owner on exact
+/// retained stock Filled rows supplied on stdin. See companion extractor.
+module native_stock_generated_sections
+import std.io.{read_exact,write,flush}
+import pack.vanilla.{vanilla_only,vanilla_jar}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import worldgen.terrain.{air_filled}
+import stock_generated_section_source.{to_chunk_view}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn get_word(bytes:List<u8>,p:usize)->u32{return u32(bytes[p])|(u32(bytes[p+1])<<8)|(u32(bytes[p+2])<<16)|(u32(bytes[p+3])<<24)}
+pub fn main(){
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let block=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let table=BlockStates.new(block.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"}),
+        block.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"}),u32.wrap(biomes.entries.len()))
+    var nbuf=List<u8>();assert(read_exact(mut nbuf,4));let n=get_word(nbuf,0)
+    var out=List<u8>();word(mut out,n)
+    var lut=List<u8>()
+    for _ in 0..n{
+        var header=List<u8>();assert(read_exact(mut header,12))
+        let id=get_word(header,0);let low=i32.wrap(get_word(header,4));let height=i32.wrap(get_word(header,8));let ns=height/16
+        var raw=List<u8>();assert(read_exact(mut raw,usize.wrap(height)*512usize))
+        var f=air_filled(low,height)
+        var non_air=List<i32>()
+        for s in 0..ns{
+            var count=0
+            for i in 0..4096usize{
+                let k=usize.wrap(s)*4096+i;let value=u16.wrap(u32(raw[k*2])|(u32(raw[k*2+1])<<8))
+                f.states[k]=value
+                if not table.is_air(u32(value)){count+=1}
+            }
+            non_air.push(count)
+        }
+        let c=to_chunk_view(table,f,non_air,[],[42;usize.wrap(ns)*64usize],true,mut lut)
+        word(mut out,id);word(mut out,u32.wrap(ns))
+        var wire=List<u8>();var packet=List<u8>();c.write_sections(mut packet)
+        for s in 0..usize.wrap(ns){c.section(s).write(mut wire)}
+        word(mut out,u32.wrap(wire.len()));out.extend(wire);word(mut out,u32.wrap(packet.len()));out.extend(packet)
+        for s in 0..usize.wrap(ns){
+            let container=c.section(s).states();let packed=container.pack()
+            word(mut out,u32.wrap(packed.palette.len()));for v in packed.palette{word(mut out,v)}
+            if let words=packed.data{word(mut out,u32.wrap(words.len()));for w in words{wide(mut out,w)}}else{word(mut out,0u32)}
+            var keys=List<u32>();var counts=List<i32>();for (k,v) in container.counts(){keys.push(k);counts.push(i32.wrap(v))}
+            let (ne,tk,fl,tf,_,_,_)=table.count_palette(keys,counts)
+            for v in [ne,tk,fl,tf]{word(mut out,u32.wrap(v))}
+        }
+        for kind in [WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES]{
+            let words=c.heightmap_longs(kind);word(mut out,u32.wrap(words.len()));for w in words{wide(mut out,w)}
+        }
+    }
+    write(out);flush()
+}

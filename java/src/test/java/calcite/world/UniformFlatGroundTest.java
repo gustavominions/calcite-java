@@ -102,7 +102,7 @@ public final class UniformFlatGroundTest {
         same(nativeSections,bb.full().packet().sections(),"wire from independent layer insertion");
         if(corrected==0){same(aa.full().packet().encode(),pkt,"unchanged full wire");totalPackets+=pkt.length;}
         else {
-            check(!Arrays.equals(aa.full().packet().encode(),pkt),"old packed wire discrepancy was not corrected");
+            check(!Arrays.equals(aa.full().packet().encode(),pkt),"expected distinct native generator and layered_lit wire order");
             correctedPackets++;correctedBytes+=pkt.length;
         }
         var nbt=aa.document().bytes();same(nbt,bb.document().bytes(),"FULL NBT");
@@ -136,9 +136,11 @@ public final class UniformFlatGroundTest {
         var surface=SurfaceAssets.open(Path.of(sf));var facts=Path.of(ff);
         var root=Files.createTempDirectory("uniform-flat-ground");
         try{
-            compare(root,surface,facts,new ChunkPos(-4,7),"minecraft:plains",List.of(layer(1,"bedrock"),layer(2,"dirt"),layer(1,"grass_block")));
+            // The real generator now packs in first-cell order, while the
+            // independently proven native layered_lit owner starts with air.
+            compare(root,surface,facts,new ChunkPos(-4,7),"minecraft:plains",List.of(layer(1,"bedrock"),layer(2,"dirt"),layer(1,"grass_block")),3);
             compare(root,surface,facts,new ChunkPos(8,-9),"minecraft:the_void",List.of(layer(6,"air")));
-            compare(root,surface,facts,new ChunkPos(-33,-32),"minecraft:desert",List.of(layer(2,"stone"),layer(5,"air"),layer(1,"glowstone")));
+            compare(root,surface,facts,new ChunkPos(-33,-32),"minecraft:desert",List.of(layer(2,"stone"),layer(5,"air"),layer(1,"glowstone")),3);
             compare(root,surface,facts,new ChunkPos(31,32),"minecraft:forest",List.of(layer(381,"air"),layer(35,"stone")));
             var p=new ChunkPos(0,0);var stone=List.of(layer(1,"stone"));
             for(var block:List.of("torch","chest","composter"))
@@ -172,7 +174,7 @@ public final class UniformFlatGroundTest {
                     .begin(p) instanceof FreshFlatDecoration,"non-overworld");
             var base=StockWorldGeneration.open(saved(OVER,stone,"minecraft:plains",false,false),OVER,surface,null,facts,null);
             try{base.begin(new ChunkPos(30_000_000>>4,0));throw new AssertionError("boundary");}catch(IllegalArgumentException expected){}
-            System.out.printf("uniform ground: %d physical FULL/cold cases, %d legacy terrain + %d decoration passes -> %d owned columns; %d unchanged packet bytes and %d NBT bytes exact; %d corrected native palette packets (%d bytes)%n",
+            System.out.printf("uniform ground: %d physical FULL/cold cases, %d legacy terrain + %d decoration passes -> %d owned columns; %d unchanged packet bytes and %d NBT bytes exact; %d distinct native layered_lit palette packets (%d bytes)%n",
                     cases,totalOldTerrain,totalOldPasses,cases*9,totalPackets,totalNbt,correctedPackets,correctedBytes);
         }finally{try(var all=Files.walk(root)){for(var p:all.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }

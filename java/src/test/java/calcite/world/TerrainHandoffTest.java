@@ -91,8 +91,9 @@ public final class TerrainHandoffTest {
         var t = ordinary.counts(1);
         var witness = ByteBuffer.allocate(20 + mixed.length).putInt(t.nonEmpty()).putInt(t.ticking())
                 .putInt(t.fluid()).putInt(t.tickingFluid()).putInt(mixed.length).put(mixed);
-        // Native chunk probe installs the mixed section's runs in Y/Z/X order, then counts and writes it.
-        hash("f75b50f8429af0a7e42481867137e42df62caa9034ebce5ae391c70a09963486", witness.array());
+        // Actual native generator.to_chunk_view, not the historical air-seeded
+        // chunk mutation probe. NativeStockGeneratedSectionsTest emits this same cut.
+        hash("ea363996122e1ce77fdc48b3093a9c6e66c8aea570eb70229100ef3bf1ae1af2", witness.array());
     }
 
     private static void checkVerticalBoundsAndWidePalette() throws Exception {
@@ -126,8 +127,8 @@ public final class TerrainHandoffTest {
         if (clippedLow == 0 || clippedHigh == 0) throw new AssertionError("fixture did not reach both vertical caps");
         var sectionBytes = new PacketReader(ordinary.writeSections());
         sectionBytes.i32();
-        if (sectionBytes.u8() != 5 || sectionBytes.varInt() != 18 || sectionBytes.varInt() != 0)
-            throw new AssertionError("wide generated palettes must preserve the unused air entry");
+        if (sectionBytes.u8() != 5 || sectionBytes.varInt() != 17)
+            throw new AssertionError("native narrow generated wide palette must not invent an unused air entry");
         for (int i = 1; i <= 17; i++) if (sectionBytes.varInt() != i)
             throw new AssertionError("wide generated palette lost first-seen order");
     }

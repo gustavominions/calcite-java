@@ -47,6 +47,16 @@ public final class RuntimePalette {
         add(initialValue);
     }
 
+    /** Only the stock generator's checked direct packer supplies these
+     * freshly constructed first-cell keys and already packed words. */
+    static RuntimePalette generatedBlocks(int registry,int[] keys,int count,int bits,long[] words){
+        if(count<2||count>255||bits<4||bits>8||count>(1<<bits))throw new IllegalArgumentException("invalid generated narrow palette");
+        var p=new RuntimePalette(Kind.BLOCK_STATES,registry,keys[0]);
+        for(int i=1;i<count;i++){p.checkValue(keys[i]);p.add(keys[i]);}
+        p.values=new BitStorage(bits,4096,words);
+        return p;
+    }
+
     /** Native BiomeContainer.from_values_scratch small generated palette
      * path. Keep the old relist behavior if the initial (quart) palette seed
      * is not the first actual block, or more than 16 IDs occur. */

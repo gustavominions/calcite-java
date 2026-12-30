@@ -199,12 +199,12 @@ public final class TerrainHandoff {
         var upscaled=zoom.upscaleRetained(source,center,minY,sections,props.biomeCount(),s->ordered.get(4).get(s).get(0));
         var owner = new WorldChunk(minY, sections, props);
         var pending = new ArrayList<List<Integer>>(sections);
+        var stock=!wide&&props==ChunkProperties.vanilla26_4_1()?new StockGeneratedSections():null;
         for (int section = 0; section < sections; section++) {
             int y = minY + (section << 4);
             int sy = y >> 4;
-            var blocks = generatedBlocks(terrain.section(sy), props.stateCount(), wide);
-
-            owner.restoreSection(y, blocks, upscaled.get(section));
+            if(stock!=null)owner.restoreStockSection(y,terrain.stockSection(sy,stock),upscaled.get(section));
+            else owner.restoreSection(y,generatedBlocks(terrain.section(sy),props.stateCount(),wide),upscaled.get(section));
             var marks = terrain.fluidUpdates(sy);
             for (int off : marks) if (off < 0 || off >= 4096) throw new IllegalArgumentException("invalid post-processing offset");
             pending.add(List.copyOf(marks));
@@ -220,7 +220,8 @@ public final class TerrainHandoff {
         }
         owner.setHeightWords(WORLD_SURFACE_WG, surface.words());
         owner.setHeightWords(OCEAN_FLOOR_WG, floor.words());
-        owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
+        if(stock!=null)terrain.primeStockFinals(owner);
+        else owner.primeHeightmaps(Set.of(WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES));
         return new Unlit(center, owner, ordered.get(4).stream().map(RuntimePalette::pack).toList(), pending,props);
     }
 
