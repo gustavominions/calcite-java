@@ -368,6 +368,10 @@ public final class LiveItemEntities {
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         /** Current held neutral adult kin's ground-navigation target. */
         default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}
+        /** Actual held surface normalization preceding the native
+         * airborne GroundPathNavigation.canUpdatePath refusal. */
+        default boolean nativeAirBreedTarget(Vec3 feet){return false;}
+
 
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
@@ -1237,6 +1241,36 @@ public final class LiveItemEntities {
         if(!mobs.spawn(identity.finish(at,0f,traits,null,null)))return Optional.empty();
         pendingTransfers=true; // same held entity owner flushes before retirement/close
         return Optional.of(new FarmSummon(id,identity.uuid(),type));
+    }
+    /** Same already-authorized stock child birth, with its precise
+     * reserved constructor and the smaller dry newborn/orb geometry.
+     * No general spawn or fresh-orb authority is enabled. */
+    boolean nativeAirBreedBirthReady(Vec3 at){
+        check();var col=columnOf(at);
+        return nativeSavedRootSource()&&world.headlessFrameAudienceFree()&&columns.containsKey(col)
+                &&world.available(col)&&!orbs.hasResidents()&&items.isEmpty()&&arrows.views().isEmpty()
+                &&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&mobs.fireballViews().isEmpty()
+                &&world.simpleDryAir(at,.45F,.7F,SavedBodyMotion.REST)!=null
+                &&world.simpleDryAir(at,.5,.5,SavedBodyMotion.REST)!=null;
+    }
+    LiveResidentMobs.NaturalMob reserveNativeAirBreedChild(Vec3 at)throws IOException{
+        check();if(!nativeAirBreedBirthReady(at))throw new IOException("stock breeding constructor lost its held source");
+        int id=nextConstructorId();if(id<0)throw new IOException("invalid stock breeding child ID");
+        long seed=savedRootSeed(id);UUID uuid=ResidentBodyRandom.uuid(new calcite.world.WorldgenRandom.Legacy(seed));
+        if(!slimeBirthIdentity(uuid,columnOf(at)))throw new IOException("duplicate stock breeding child UUID");
+        return mobs.summonConstructor("minecraft:cow",id,seed);
+    }
+    Runnable prepareNativeAirBreedOrb(Vec3 at,int amount,UUID child)throws IOException{
+        check();if(amount<1||amount>7||child==null||!nativeAirBreedBirthReady(at))
+            throw new IOException("stock breeding experience lost its held source");
+        var col=columnOf(at);
+        var commit=orbs.prepareNativeBreedAward(at,amount,this::savedRootSeed,
+                uuid->!uuid.equals(child)&&slimeBirthIdentity(uuid,col));
+        return ()->{check();commit.run();pendingTransfers=true;};
+    }
+    void finishNativeAirBreedBirth(UUID child){
+        check();if(mobs.entityId(child)<0)throw new IllegalStateException("confirmed stock child missing");
+        pendingTransfers=true;
     }
     boolean exactSlimeBirthSource(){check();return nativeSavedRootSource();}
     long reserveSlimeBirthSeed(int id){check();return savedRootSeed(id);}
@@ -2649,6 +2683,8 @@ public final class LiveItemEntities {
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
     StockFollowParent nativeFollowParent(UUID victim){check();return mobs.nativeFollowParent(victim);}
+    StockAirBreed nativeAirBreed(UUID victim){check();return mobs.nativeAirBreed(victim);}
+
 
 
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}

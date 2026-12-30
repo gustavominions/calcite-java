@@ -250,6 +250,23 @@ final class LiveExperienceOrbs {
         born.savedEscapeSeed=bodySeeds==null;
         admit(born);dirty.add(born.column());
     }
+    /** Native ordinary breeding adds one new ExperienceOrb, not
+     * ExperienceOrb.award's denomination split or merge. Stage this
+     * exact already-owned constructor before the child publication. */
+    Runnable prepareNativeBreedAward(Vec3 at,int value,java.util.function.IntToLongFunction seed,
+                                    java.util.function.Predicate<UUID> identity)throws IOException{
+        if(value<1||value>7)throw new IOException("invalid stock breeding experience value");
+        int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock breeding experience ID");
+        var orb=ExperienceOrb.seeded(id,seed.applyAsLong(id),at,value);
+        if(!identity.test(orb.uuid()))throw new IOException("duplicate stock breeding experience UUID");
+        var initial=new LinkedHashMap<String,Tag>();
+        initial.put("id",new StringTag("minecraft:experience_orb"));initial.put("UUID",LiveItemEntities.uuidTag(orb.uuid()));
+        initial.put("Rotation",new ResidentRotation(orb.spin(),0).save());
+        initial.put("Air",new ShortTag((short)300));initial.put("Fire",new ShortTag((short)-1));
+        initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+        var born=new Resident(orb,new CompoundTag(initial),0);
+        return ()->{admit(born);dirty.add(born.column());};
+    }
     /** Stage all denominations before changing the player's inventory or life state. */
     Runnable prepareAward(Vec3 position,int amount)throws IOException {
         var at=ChunkPos.containing(position.x(),position.z());

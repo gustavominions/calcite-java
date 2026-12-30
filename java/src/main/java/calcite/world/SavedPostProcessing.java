@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec.*;
+import calcite.game.FlowingFluid.Direction;
+import calcite.runtime.LiveFencePaneSupport;
+import calcite.runtime.LiveWallShape;
 import java.io.IOException;
 import java.util.*;
 
@@ -8,6 +11,7 @@ import java.util.*;
 public final class SavedPostProcessing {
     private SavedPostProcessing() {}
     private static final int UP_CENTER=6;
+    private static final Direction[] DIRECTIONS=Direction.values();
     private static final int[] SHAPE_ORDER={4,5,2,3,0,1}; // west, east, north, south, down, up
     private static final class Shapes {
         static final BitSet PLAIN=load();
@@ -142,6 +146,7 @@ public final class SavedPostProcessing {
                 default -> {
                     if(block.endsWith("_door"))yield door(reads,at,state);
                     if(block.endsWith("_fence_gate"))yield gate(reads,at,state);
+                    if(LiveFencePaneSupport.handles(state)||LiveWallShape.handles(state))yield dryConstruction(reads,at,state);
                     yield StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):-1;
                 }
             };
@@ -153,6 +158,41 @@ public final class SavedPostProcessing {
         }
         return Optional.of(new Pass(changes));
     }
+    /** Native updateFromNeighbourShapes, in the six native directions,
+     * using the same pure stock live join/wall kernels. A shape proof is
+     * local and dry; independent linked terms may decide a join, but no
+     * unknown dynamic support or neighboring column is guessed. */
+    private static int dryConstruction(Reads reads,BlockPos at,int state){
+        boolean wall=LiveWallShape.handles(state);
+        boolean fence=LiveFencePaneSupport.fence(state);
+        for(int d:SHAPE_ORDER){
+            if(d==0||d==1&&!wall)continue;
+            int join=0;
+            if(d>=2){
+                int neighbor=reads.neighbor(at,d);
+                if(neighbor<0)return -1;
+                Direction direction=DIRECTIONS[d];
+                boolean gate=FeatureFacts.block(neighbor).endsWith("_fence_gate")
+                        &&LiveFencePaneSupport.gateAcross(DIRECTIONS[FeaturePredicates.facing(neighbor)],direction);
+                boolean linked=fence?LiveFencePaneSupport.sameFence(state,neighbor)||gate:
+                        LiveFencePaneSupport.pane(neighbor)||SavedPostJoinFacts.wall(neighbor)||(wall&&gate);
+                int mask=SavedPostJoinFacts.dynamic(neighbor)?-1:supportMask(neighbor);
+                join=LiveFencePaneSupport.join(linked,SavedPostJoinFacts.exception(neighbor)?1:0,
+                        ()->mask<0?-1:(mask>>>(d^1))&1);
+                if(join<0)return -1;
+            }
+            if(wall){
+                int above=reads.neighbor(at,1);
+                if(above<0)return -1;
+                int cover=SavedPostJoinFacts.cover(above);
+                if(cover<0)return -1;
+                boolean post=LiveWallShape.handles(above)&&LiveWallShape.post(above);
+                state=LiveWallShape.updated(state,DIRECTIONS[d],cover,join==1,post,SavedPostJoinFacts.post(above));
+            }else state=FeatureFacts.property(state,FeaturePredicates.direction(d),Boolean.toString(join==1));
+        }
+        return state;
+    }
+
     private static int mounted(Reads reads,BlockPos at,int state,int face){
         int neighbor=reads.neighbor(at,(face==UP_CENTER?1:face)^1);
         int mask=neighbor<0?-1:supportMask(neighbor);

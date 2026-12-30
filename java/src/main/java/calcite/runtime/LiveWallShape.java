@@ -4,7 +4,7 @@ import calcite.game.FlowingFluid.Direction;
 import calcite.world.VanillaWorldRegistries;
 
 /** Stock WallBlock side-height and post geometry for ordinary held static cells. */
-final class LiveWallShape {
+public final class LiveWallShape {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final String[] NAMES={"north","east","south","west"};
     private static final Direction[] SIDES={Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST};
@@ -25,11 +25,11 @@ final class LiveWallShape {
         for(var shapes:STATES)if(shapes!=null)for(int state:shapes)if(state<0)throw new IllegalStateException("incomplete native wall shape states");
     }
     private LiveWallShape(){}
-    static boolean handles(int state){return state>=0&&state<SHAPES.length&&SHAPES[state]>=0;}
-    static boolean post(int state){return SHAPES[state]%162>=81;}
+    public static boolean handles(int state){return state>=0&&state<SHAPES.length&&SHAPES[state]>=0;}
+    public static boolean post(int state){return SHAPES[state]%162>=81;}
     static int code(int state){return SHAPES[state];}
     static int state(int reference,int code){return STATES[R.blockType(reference)][code];}
-    static int updated(int state,Direction direction,int cover,boolean joins,boolean abovePost,boolean postOverride){
+    public static int updated(int state,Direction direction,int cover,boolean joins,boolean abovePost,boolean postOverride){
         if(direction==Direction.DOWN)return state;
         int old=SHAPES[state],s=0;
         for(int i=0;i<4;i++){

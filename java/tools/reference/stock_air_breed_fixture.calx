@@ -1,0 +1,286 @@
+module test.stock_air_breed_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.goals.{Goal}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+
+
+import world.experience_orb.{Follower,ExperienceOrb}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+struct Air{pub stone:u32; pub ticking:bool; pub listing:bool; pub time:i64}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=x+z
+        return some(if y==63{self.stone}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return self.time
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> { _=set; return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _=stack;return List<(i32,JavaHashMap<String,Tag>)>()
+    }
+}
+
+fn row(second:bool,silent:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=match parse(String(#"{id:"minecraft:cow",Pos:[5.5d,72.0d,8.5d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:0b,NoGravity:1b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:10.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,Age:0,ForcedAge:0,InLove:600,variant:"minecraft:temperate",sound_variant:"minecraft:classic"}"#)){ok(v)=>v,err(e)=>panic("{e}")} else panic("tag")
+    var r=data.copy()
+    r.insert(String("UUID"),uuid_tag((3171i64,if second{76i64}else{75i64})))
+    if second{
+        r.insert(String("Pos"),Tag.List([Tag.Double(8.45),Tag.Double(72.0),Tag.Double(8.5)]))
+        r.insert(String("variant"),Tag.Str(String("minecraft:warm")))
+    }
+    if silent{r.insert(String("Silent"),Tag.Byte(1i8))}
+    return r
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    let grass=f.default_state(f.block_named(String("minecraft:grass_block"))!)
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="cow"{kind=u32.wrap(i);break}}
+    for mode in 0..=2{for start_id in [1,2]{
+        var es=Entities.new();var seeds=Seeds{base:some(1785i64)}
+        let drops=mode!=1
+        es.mob_drops=drops;es.mob_griefing=false
+        var lines=List<Entry>();var id=start_id
+        for j in 0..=1{
+            es.add_mob(Mob.loaded(lf,mf,kind,id+j,seeds.take(id+j,0u64),row(j==1,mode==2),mut lines)!)
+            es.tick_again(id+j,0u64)
+        }
+        var child_id=0
+        var orb_id=0
+        var born_by=0
+        var birth_orb=0
+        var birth_variant=0
+        for turn in 1..=100{
+            if mode==2 and turn==22{
+                let Tag.Compound(one)=es.saved(id) else panic("cold")
+                let Tag.Compound(two)=es.saved(id+1) else panic("cold")
+                es=Entities.new();es.mob_drops=drops;es.mob_griefing=false;id+=2
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),one,mut lines)!)
+                es.add_mob(Mob.loaded(lf,mf,kind,id+1,seeds.take(id+1,0u64),two,mut lines)!)
+                es.tick_again(id,0u64);es.tick_again(id+1,0u64)
+            }
+            es.game_time=i64(turn)
+            var air=Air{stone:grass,ticking:true,listing:true,time:i64(turn)}
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){
+                let who=es.shown_by.copy()
+                for (i,event) in es.take_shown().enumerate(){
+                    if let Shown.Bred(b)=event{
+                        if born_by!=0{panic("duplicate native birth")}
+                        born_by=who[i];birth_orb=b.orb;birth_variant=b.variant;child_id=id+2
+                        if let p=es.lend_mob(b.partner){
+                            var partner=p;partner.bred_again();es.give_back_mob(partner)
+                        }else{panic("actual partner absent")}
+                        // Native Network.bred's ordinary Cow branch, with
+                        // actual native constructors and entity registration.
+                        var baby=Mob.made(lf,mf,b.species,b.kind,child_id,seeds.take(child_id,0u64),b.x,b.y,b.z)
+                        baby.persistence_required=false;baby.set_breed_variant(b.variant);let birth_age=baby.baby_start_age();baby.set_age(birth_age)
+                        baby.living.snap_to(b.x,b.y,b.z,0.0f32,0.0f32)
+                        if b.orb>0{
+                            orb_id=child_id+1
+                            es.add_orb(ExperienceOrb.new(orb_id,seeds.take(orb_id,0u64),b.x,b.y,b.z,b.orb))
+                        }
+                        es.add_mob(baby)
+                    }
+                }
+                if born_by!=0{es.push_bred(lf,f,m,mut air,Sizes{},List<Follower>(),mut sounds,none)}
+            }
+            es.end_tick()
+            for j in 0..=1{
+                let a=es.mob(id+j)
+                let nav=a.live_navigation()
+                var partner=-1
+                var love=0
+                var running=false
+                for (_,active,g) in a.live_goals().debug_entries(){
+                    if let Goal.Breed(state)=g{running=active;partner=state.partner ?? -1;love=state.love_time}
+                }
+                var probe=a.living.body.random
+                let gauss=probe.next_gaussian()
+                println("P {mode} {start_id} {turn} {id} {j} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {gauss.to_bits()} {probe.raw_seed()} {a.no_action_time} {a.age} {a.in_love} {running} {partner} {love} {nav.paths_made()}")
+            }
+            print("S {mode} {start_id} {turn} {sounds.len()}")
+            for sound in sounds{let (x,y,z)=(sound.x,sound.y,sound.z);print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()} {x.to_bits()} {y.to_bits()} {z.to_bits()}")}
+            println("")
+            if born_by!=0{
+                let baby=es.mob(child_id);let (hi,lo)=baby.living.body.uuid
+                println("B {mode} {start_id} {turn} {born_by} {child_id} {hi} {lo} {baby.living.body.x.to_bits()} {baby.living.body.y.to_bits()} {baby.living.body.z.to_bits()} {baby.living.body.vx.to_bits()} {baby.living.body.vy.to_bits()} {baby.living.body.vz.to_bits()} {baby.living.body.y_rot.to_bits()} {baby.living.body.x_rot.to_bits()} {baby.age} {birth_variant} {baby.living.body.random.raw_seed()} {birth_orb}")
+                if orb_id!=0{
+                    let o=es.orb(orb_id);let (ohi,olo)=o.body.uuid
+                    println("O {mode} {start_id} {turn} {orb_id} {ohi} {olo} {o.value} {o.count} {o.age} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.y_rot.to_bits()} {o.body.random.raw_seed()}")
+                }
+                break
+            }
+        }
+        if born_by==0{panic("native pair did not breed")}
+    }}
+}

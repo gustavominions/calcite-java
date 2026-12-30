@@ -1,0 +1,137 @@
+/// Actual native dry FenceBlock, IronBarsBlock and WallBlock generation
+/// postprocessing's exact dry update_from_neighbours branch on a real
+/// native Region with official 26.4.1 registries.
+module native_saved_post_join_shapes
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import worldgen.shapes.{update_from_neighbours}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.terrain.{Filled}
+import worldgen.biome_manager.{Zoom}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn named(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn prop(f: Facts,state: u32,name: str,value: str) -> u32 {
+    return f.with_name(state,String(name),String(value))!
+}
+struct Row {
+    x: i32
+    y: i32
+    z: i32
+    before: u32
+    neighbors: List<u32>
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    var chunks=List<RegionChunk>()
+    var biomes_by_chunk=List<Shared<List<i32>>>()
+    let plains=biomes.id_named(String("minecraft:plains"))!
+    for _ in 0..9 {
+        var marks=List<List<u16>>()
+        for _ in 0..24 {marks.push(List<u16>())}
+        chunks.push(RegionChunk.of(f,Filled {min_y:-64,height:384,states:[u16.wrap(f.ids.air_state);98304],
+                ocean_floor:[-64;256],world_surface:[-64;256],marked:marks}))
+        biomes_by_chunk.push(Shared([plains;1536]))
+    }
+    let zoom=Zoom {chunk_x:0,chunk_z:0,min_y:-64,height:384,seed:1,chunks:biomes_by_chunk}
+    var region=Region.around(0,0,chunks,zoom,0,63,AnyRandom.Xoroshiro(XoroshiroRandom.new(1)))
+    let air=f.ids.air_state
+    let stone=named(f,"stone")
+    let glass=named(f,"glass_pane")
+    let iron=named(f,"iron_bars")
+    let oak=named(f,"oak_fence")
+    let nether=named(f,"nether_brick_fence")
+    let wall=named(f,"cobblestone_wall")
+    let wallPost=f.with_bool(wall,String("up"),true)!
+    let gateN=prop(f,named(f,"oak_fence_gate"),"facing","north")
+    let gateE=prop(f,named(f,"oak_fence_gate"),"facing","east")
+    let barrier=named(f,"barrier")
+    let pumpkin=named(f,"pumpkin")
+    let leaves=named(f,"oak_leaves")
+    let torch=named(f,"torch")
+    let honey=named(f,"honey_block")
+    let slab=prop(f,named(f,"oak_slab"),"type","bottom")
+    var rows=List<Row>()
+    var counts=[0u32;3]
+    for b in 0..blocks.entries.len() {
+        let shape=f.shape_class(u32.wrap(b))
+        let family=if shape=="FenceBlock" {0}else if shape=="IronBarsBlock" {1}else if shape=="WallBlock" {2}else{-1}
+        if family<0 {continue}
+        counts[usize.wrap(family)]+=1
+        let base=f.default_state(u32.wrap(b))
+        for kind in 0..6 {
+            var state=base
+            for (name,side) in [("north",0),("east",1),("south",2),("west",3)] {
+                if family==2 {
+                    state=prop(f,state,name,["none","low","tall"][usize.wrap((kind+side)%3)])
+                }else{
+                    state=f.with_bool(state,String(name),(kind+side)%2==0)!
+                }
+            }
+            if family==2 {state=f.with_bool(state,String("up"),kind%2==0)!}
+            let neighbors=match kind {
+                0=>[air,air,stone,glass,oak,nether],
+                1=>[air,stone,barrier,pumpkin,gateN,gateE],
+                2=>[air,torch,base,leaves,wall,iron],
+                3=>[air,honey,air,air,air,air],
+                4=>[air,slab,stone,stone,stone,stone],
+                _=>[air,wallPost,wall,iron,gateN,gateE]
+            }
+            let i=i32.wrap(rows.len())
+            rows.push(Row {x:2+(i%4)*4,y:48+3*(i/16),z:2+((i/4)%4)*4,before:state,neighbors:neighbors.to_list()})
+        }
+    }
+    if counts[0]!=14 or counts[1]!=26 or counts[2]!=37 {panic("native owner family count")}
+    let dirs=[(0,-1,0),(0,1,0),(0,0,-1),(0,0,1),(-1,0,0),(1,0,0)]
+    let quiet=276 // exact native postProcessGeneration flags
+    for row in rows {
+        for i in 0usize..6 {
+            let (dx,dy,dz)=dirs[i]
+            let st=row.neighbors[i]
+            if region.state(f,row.x+dx,row.y+dy,row.z+dz)! !=st {
+                if not region.set_block(f,row.x+dx,row.y+dy,row.z+dz,st,quiet) {panic("native fixture neighbor placement")}
+            }
+        }
+        if not region.set_block(f,row.x,row.y,row.z,row.before,quiet) {panic("native fixture center placement")}
+    }
+    var out=List<u8>()
+    for n in counts {word(mut out,n)}
+    word(mut out,u32.wrap(rows.len()))
+    for row in rows {
+        if region.state(f,row.x,row.y,row.z)! !=row.before {panic("native fixture shape changed before post")}
+        for v in [u32.wrap(row.x),u32.wrap(row.y),u32.wrap(row.z),row.before] {word(mut out,v)}
+        for v in row.neighbors {word(mut out,v)}
+        // The exact dry branch of world.post_process.post_process:
+        // updateFromNeighbourShapes, then flags276 only when changed.
+        let after=update_from_neighbours(env,mut region,row.before,row.x,row.y,row.z)!
+        if after!=row.before {_=region.set_block(f,row.x,row.y,row.z,after,quiet)}
+        word(mut out,region.state(f,row.x,row.y,row.z)!)
+        for i in 0usize..6 {
+            let (dx,dy,dz)=dirs[i]
+            if region.state(f,row.x+dx,row.y+dy,row.z+dz)! !=row.neighbors[i] {panic("native dry post wrote neighbor")}
+        }
+    }
+    write(out);flush()
+}

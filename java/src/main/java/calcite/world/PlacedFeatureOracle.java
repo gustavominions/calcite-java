@@ -33,7 +33,9 @@ public final class PlacedFeatureOracle {
         var shape=ClimateRouter.list(input.get("level"));
         var level=new NoiseTerrain.Level(SurfaceAssets.i(shape.get(0)),SurfaceAssets.i(shape.get(1)));
         var settings=surface.readSettings(name);
-        var generation=new CarverProviders.Bounds(Math.max(level.minY(),settings.minY()),Math.min(level.height(),settings.height()),settings.sea());
+        // Native Materials.gen is the noise shape, not the clipped world
+        // used by bounds checks and by structure WorldGenerationContext.
+        var generation=new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea());
         boolean shared=flag(input,"shared"),finalOnly=flag(input,"final");
         if(finalOnly&&!shared) throw new IllegalArgumentException("`final` needs `shared`");
         var operations=ClimateRouter.list(input.get("ops"));

@@ -266,11 +266,13 @@ final class LiveResidentMobs {
         StockSheepEat.State sheepEat;
         StockPigStroll.State pigStroll;
         StockFollowParent nativeParent;
+        StockAirBreed airBreed;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
+            if(airBreed!=null){airBreed=null;ambientUnproved=true;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -565,6 +567,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.sheepEat!=null)return Optional.of(mob.sheepEat.voice().random());
         if(mob!=null&&mob.pigStroll!=null)return Optional.of(mob.pigStroll.voice().random());
         if(mob!=null&&mob.nativeParent!=null)return Optional.of(mob.nativeParent.stroll().voice().random());
+        if(mob!=null&&mob.airBreed!=null)return Optional.of(mob.airBreed.voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
@@ -1000,6 +1003,16 @@ final class LiveResidentMobs {
             if(mob.groundMotion==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
+        if(ambientSounds!=null&&canonicalAirBreedBody(mob)&&mob.growth.age()==0&&mob.growth.inLove()>0){
+            if(birth!=null)mob.airBreed=StockAirBreed.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.airBreed=StockAirBreed.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.airBreed==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         if(ambientSounds!=null&&mob.baby()&&canonicalParentBody(mob)){
             if(birth!=null)mob.nativeParent=StockFollowParent.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1139,6 +1152,22 @@ final class LiveResidentMobs {
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0&&!m.growth.locked()
                 &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<=0
                 &&ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound())!=null;
+    }
+    private boolean canonicalAirBreedBody(Mob m){
+        var fields=m.original.children();
+        return m.name.equals("minecraft:cow")&&m.appearance!=null&&m.appearance.sound().equals("minecraft:classic")
+                &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
+                &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
+                &&(!fields.containsKey("variant")||fields.get("variant") instanceof StringTag
+                &&m.appearance.variant().equals(Appearance.key(fields.get("variant"),"")))
+                &&m.persistent()&&!m.ground&&!m.noAi()&&m.noGravity&&m.followRange==16
+                &&m.growth!=null&&!m.baby()&&!m.growth.locked()&&m.growth.saved().loveCause()==null
+                &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
+                &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                &&m.velocity.equals(SavedBodyMotion.REST)&&Double.doubleToRawLongBits(m.fallDistance)==0
+                &&world.headlessFrameAudienceFree()&&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
     private boolean canonicalParentBody(Mob m){
         var fields=m.original.children();
@@ -1693,6 +1722,12 @@ final class LiveResidentMobs {
                     m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.blazeAir=null;m.ambientUnproved=true;
+            }
+            if(m.airBreed!=null){
+                if(tickNativeAirBreed(m,from,owner,gameTime)){
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.airBreed=null;m.ambientUnproved=true;
             }
             if(m.nativeParent!=null){
                 if(tickNativeFollowParent(m,from,owner,gameTime)){
@@ -2377,6 +2412,113 @@ final class LiveResidentMobs {
         m.blazeAir=step.next();
         if(m.nativeBodyRandom)m.aiRandom.restore(m.blazeAir.random());
         return true;
+    }
+    StockAirBreed nativeAirBreed(UUID id){var m=mobs.get(id);return m==null?null:m.airBreed;}
+    private boolean tickNativeAirBreed(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalAirBreedBody(m)||mobs.size()<2||mobs.size()>3
+                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||m.panicTicks!=0
+                ||m.target!=null||m.parent!=null||m.tempt.player()!=null||m.wanderTarget!=null||!m.path.isEmpty()
+                ||inRain(m)||!owner.noSlimeReceivers(m.pos))return false;
+        var before=m.airBreed;
+        boolean terminal=before.terminalTick()==gameTime;
+        if(before.terminalTick()>=0&&!terminal||!terminal&&m.growth.age()!=0)return false;
+        // Only the actual second ordinary, exact-seeded body, and the
+        // very same newborn if its owner's turn remains this tick.
+        Mob peer=null;
+        for(var other:mobs.values())if(other!=m){
+            if(terminal&&other.uuid.equals(before.baby())){
+                if(!other.name.equals(m.name)||!other.baby()||!other.velocity.equals(SavedBodyMotion.REST)
+                        ||other.growth.age()!=-24000||!other.column().equals(from))return false;
+                continue;
+            }
+            if(peer!=null||other.airBreed==null||!canonicalAirBreedBody(other)
+                    ||!other.column().equals(from)||other.pos.y()!=m.pos.y()||!world.residentSearchAccessible(other.column()))return false;
+            peer=other;
+        }
+        if(peer==null||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        var ambient=StockGroundMotion.ambient(before.voice(),voice,m.pos,m.presentation.silent());
+        var random=WorldgenRandom.Legacy.fromState(ambient.next().random());
+        UUID partner=before.partner();int loveTime=before.loveTime();var idleLook=before.idleLook();
+        boolean full=runsOrdinaryGoals(m),breed=false,lookAtPartner=false;
+        if(full){
+            // BreedGoal owns MOVE|LOOK. STOP clears only its own partner
+            // and timer, after its source continuation test.
+            if(partner!=null&&(!partner.equals(peer.uuid)||peer.health<=0||peer.growth.inLove()==0
+                    ||peer.panicTicks>0||loveTime>=60)){partner=null;loveTime=0;}
+            if(partner==null&&m.growth.inLove()>0){
+                var nearest=nearestKin(m,true);if(nearest!=null){partner=nearest.uuid;idleLook=null;}
+            }
+            if(partner!=null){
+                if(!partner.equals(peer.uuid))return false;
+                lookAtPartner=true;loveTime++;
+                breed=loveTime>=30&&distanceSquared(m.pos,peer.pos)<9;
+            }else{
+                if(idleLook!=null&&idleLook.time()<0)idleLook=null;
+                // Do not infer the different real Stroll target/path.
+                if(m.noAction+1<100&&random.nextInt(60)==0)return false;
+                random.nextFloat();
+                if(idleLook==null&&random.nextFloat()<.02F){
+                    double angle=6.283185307179586*random.nextDouble();
+                    idleLook=new StockFloatGoal.Look(StrictMath.cos(angle),StrictMath.sin(angle),20+random.nextInt(20));
+                }
+            }
+        }
+        if(idleLook!=null)idleLook=idleLook.tick();
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,false,true);
+        try{
+            if(lookAtPartner&&!world.nativeAirBreedTarget(peer.pos))return false;
+            var still=world.simpleDryAir(m.pos,m.width(),m.height(),SavedBodyMotion.REST);
+            if(still==null||still.onGround()||!still.position().equals(m.pos)
+                    ||!world.acceptNativeResidentReads(still,m.pos,(float)m.width(),(float)m.height(),SavedBodyMotion.REST,SavedBodyMotion.REST))return false;
+            if(breed){
+                // This is the already existing ordinary stock birth gate:
+                // choose the native inherited coat, then the native one
+                // orb value, reserve the precise child before the orb.
+                if(!owner.nativeAirBreedBirthReady(m.pos))return false;
+                String variant=(random.nextBoolean()?m.appearance:peer.appearance).variant();
+                int amount=world.mobDrops()?1+random.nextInt(7):0;
+                var identity=owner.reserveNativeAirBreedChild(m.pos);
+                var child=new Spawn(identity.entity(),identity.uuid(),m.name,m.pos,0,0,true,variant,false,
+                        null,null,null,identity.birth());
+                var peerBefore=peer.airBreed;var peerAt=peer.pos;
+                var ownGrowth=m.growth.saved();var peerGrowth=peer.growth.saved();
+                boolean accepted=breedingGate.test(new LiveItemEntities.NaturalSpawn(child.entity(),child.uuid(),child.type(),
+                        child.position(),child.yaw(),m.type.health(),true));
+                // A callback must not turn the exact held candidate into
+                // a different birth after its constructor reservation.
+                if(mobs.get(m.uuid)!=m||mobs.get(peer.uuid)!=peer||m.airBreed!=before||peer.airBreed!=peerBefore
+                        ||!m.pos.equals(child.position())||!peer.pos.equals(peerAt)||!ownGrowth.equals(m.growth.saved())
+                        ||!peerGrowth.equals(peer.growth.saved())||!canonicalAirBreedBody(m)||!canonicalAirBreedBody(peer)
+                        ||accepted&&!owner.nativeAirBreedBirthReady(m.pos))
+                    throw new IOException("stock breeding gate changed its held body authority");
+                Runnable xp=accepted&&amount>0?owner.prepareNativeAirBreedOrb(m.pos,amount,child.uuid()):()->{};
+                if(ambient.sound()!=null)ambientSounds.accept(ambient.sound());
+                m.growth.finishBreeding();peer.growth.finishBreeding();
+                UUID baby=accepted?child.uuid():null;
+                if(accepted){
+                    m.hearts++;xp.run();
+                    if(!spawn(child))throw new IOException("confirmed stock breeding child was not admitted");
+                    owner.finishNativeAirBreedBirth(child.uuid());
+                    owner.residentBred(m.growth.saved().loveCause(),peer.growth.saved().loveCause());
+                }
+                before=before.terminal(gameTime,baby);peer.airBreed=peer.airBreed.terminal(gameTime,baby);
+                dirty.add(peer.column());
+            }else if(ambient.sound()!=null)ambientSounds.accept(ambient.sound());
+            m.noAction++;
+            if(lookAtPartner)m.look.at(peer.pos,peer.eyeHeight(),10F);
+            else if(idleLook!=null)m.look.at(new Vec3(m.pos.x()+idleLook.relX(),m.pos.y(),m.pos.z()+idleLook.relZ()),m.eyeHeight(),10F);
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);m.look.body(m.pos,m.pos,m.yaw);
+            // For the admitted adult, the existing late growth/love
+            // owner has no resize or particle-lock clock. Its heart
+            // draws use precisely the SAME body RNG, including cache.
+            m.growth.tick(m.health>0,m.pos,(float)m.width(),(float)m.height(),random);
+            m.mate=partner;m.mateTicks=loveTime;
+            m.airBreed=new StockAirBreed(new StockGroundMotion.Voice(random.snapshot(),ambient.next().quiet()),partner,loveTime,idleLook,
+                    before.terminalTick(),before.baby());
+            if(m.nativeBodyRandom)m.aiRandom.restore(m.airBreed.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
+        }finally{world.discardNativeResidentReads();}
     }
     StockFollowParent nativeFollowParent(UUID id){var m=mobs.get(id);return m==null?null:m.nativeParent;}
     private boolean tickNativeFollowParent(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{

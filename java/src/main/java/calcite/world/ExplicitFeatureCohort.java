@@ -69,7 +69,9 @@ final class ExplicitFeatureCohort {
             quarts.put(pos, biomes.quartPalettes(pos, level.minY(), level.height()));
         }
         this.feature = new PlacedBlockFeature(feature, facts,
-                new CarverProviders.Bounds(Math.max(level.minY(), settings.minY()), Math.min(level.height(), settings.height()), settings.sea()));
+                // Material feature providers own the complete noise shape;
+                // only actual writes are limited by the held level.
+                new CarverProviders.Bounds(settings.minY(), settings.height(), settings.sea()));
     }
 
     boolean advance() {

@@ -3483,6 +3483,23 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             return true;
         }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
     }
+    @Override public boolean nativeAirBreedTarget(Vec3 feet){
+        if(!captureResidentReads||readEntryGround||!headlessFrameAudienceFree()
+                ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z())))return false;
+        var target=readBlock(feet,0);
+        // Native ground navigation asks getChunkNow and normalizes
+        // downward through the actually held column. Its subsequent
+        // createPaths refuses this dry nonriding airborne walker.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=target.y();y>=minY;y--){
+                int state=reads.state(new BlockPos(target.x(),y,target.z())).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(!inertEscapeCube(state))return false;
+                baseResidentReads.peek(target);baseResidentReads.load(target);return true;
+            }
+        }
+        return false;
+    }
     @Override public BlockPos nativeParentTarget(Vec3 feet,float height){
         if(!captureResidentReads||feet.y()!=Math.floor(feet.y())||!headlessFrameAudienceFree()
                 ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z())))return null;
