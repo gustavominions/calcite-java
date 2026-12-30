@@ -25,17 +25,18 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     public record Visible(ManagedProviderRealm.Row row,Stage stage){}
     public record Offer(Stage stage,int records,long packedBytes){}
     public record Status(int journaled,int aside,long packedBytes,long retrySeconds,long completedPasses,String refusal,boolean closed){}
-    private record Packed(Key key,Optional<Revision> base,byte[] bytes,int raw,boolean deleted,long savedAt,long handoff){
+    private record Packed(Key key,Optional<Revision> base,byte[] bytes,int raw,boolean deleted,long savedAt,long handoff,boolean finished){
         boolean generated(){return handoff!=0;}
         long charge(){return 64L+bytes.length;}
         static Packed of(ManagedProviderRealm.Edit edit)throws IOException{return of(edit,0);}
         static Packed of(ManagedProviderRealm.Edit edit,long handoff)throws IOException{
             ManagedProviderRealm.validatePayload(edit.key(),edit.payload());
-            if(edit.payload().isEmpty())return new Packed(edit.key(),edit.base(),new byte[0],0,true,Long.MIN_VALUE,handoff);
-            byte[] raw=edit.payload().get().bytes();long savedAt=Long.MIN_VALUE;
+            if(edit.payload().isEmpty())return new Packed(edit.key(),edit.base(),new byte[0],0,true,Long.MIN_VALUE,handoff,false);
+            byte[] raw=edit.payload().get().bytes();long savedAt=Long.MIN_VALUE;boolean finished=false;
             if(edit.key().kind()==Kind.CHUNK){
                 var doc=ChunkNbtDocument.read(raw);
-                if(!doc.status().filter((handoff==0?"minecraft:full":"minecraft:initialize_light")::equals).isPresent())
+                finished=doc.status().filter("minecraft:full"::equals).isPresent();
+                if(!finished&&(handoff==0||!doc.status().filter("minecraft:initialize_light"::equals).isPresent()))
                     throw new IOException("provider terrain save lacks its ordinary/generated source");
                 var update=doc.tag().children().get("LastUpdate");
                 if(update instanceof calcite.wire.NbtCodec.LongTag n)savedAt=n.value();
@@ -43,7 +44,7 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
             var deflater=new Deflater(1);var compressed=new ByteArrayOutputStream(Math.min(raw.length,65536));
             try(var out=new DeflaterOutputStream(compressed,deflater,8192)){out.write(raw);out.finish();}
             finally{deflater.end();}
-            return new Packed(edit.key(),edit.base(),compressed.toByteArray(),raw.length,false,savedAt,handoff);
+            return new Packed(edit.key(),edit.base(),compressed.toByteArray(),raw.length,false,savedAt,handoff,finished);
         }
         ManagedProviderRealm.Edit edit()throws IOException{
             if(deleted)return new ManagedProviderRealm.Edit(key,base,Optional.empty());
@@ -72,8 +73,9 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     private final Set<Key> fullFence=new HashSet<>();
     private ScheduledFuture<?> generatedWake;
     private String generatedWarning;
-    private record GeneratedSource(Path assets,StockWorldGeneration generator){}
+    private record GeneratedSource(Path assets,StockWorldGeneration generator,VerifiedVanillaBundle bundle){}
     private GeneratedSource generatedSource;
+    private calcite.runtime.StockSpawnSettings generatedFarm;
     private int waitSeconds=1,journaled;
     private String refusal;
     private boolean closed;
@@ -102,12 +104,12 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     }
     /** Source receipt only from this existing authenticated local provider's actual
      * fresh generation owner. One handoff per included position; a caller cannot mint
-     * or modify partial NBT, nor hand a cut to a different queue. */
+     * or modify generated NBT, nor hand a cut to a different queue. */
     public static final class GeneratedCut {
-        private final ManagedProviderSaveQueue owner;private final long number;
+        private final ManagedProviderSaveQueue owner;private final long number;private final ChunkPos fullCenter;
         private final Map<ChunkPos,ManagedProviderRealm.Edit> rows;private final Set<ChunkPos> spent=new HashSet<>();
-        private GeneratedCut(ManagedProviderSaveQueue owner,long number,Map<ChunkPos,ManagedProviderRealm.Edit> rows){
-            this.owner=owner;this.number=number;this.rows=Collections.unmodifiableMap(new LinkedHashMap<>(rows));
+        private GeneratedCut(ManagedProviderSaveQueue owner,long number,Map<ChunkPos,ManagedProviderRealm.Edit> rows,ChunkPos fullCenter){
+            this.owner=owner;this.number=number;this.rows=Collections.unmodifiableMap(new LinkedHashMap<>(rows));this.fullCenter=fullCenter;
         }
         public long number(){return number;}
         public Map<ChunkPos,byte[]> rows(){var result=new LinkedHashMap<ChunkPos,byte[]>();rows.forEach((at,edit)->result.put(at,edit.payload().orElseThrow().bytes()));return Collections.unmodifiableMap(result);}
@@ -116,7 +118,12 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     public record GeneratedStatus(int waiting,long accepted,long dropped,long latestAccepted,String warning){}
     /** Actual stock generator cut, not caller-supplied arbitrary NBT. Existing provider
      * pin/descriptor and empty source revisions are captured before detached generation. */
-    public GeneratedCut prepareGenerated(ChunkPos center,Path assets)throws IOException{
+    public GeneratedCut prepareGenerated(ChunkPos center,Path assets)throws IOException{return prepareGenerated(center,assets,false);}
+    /** A finished, unwatched normal-noise center. The original-farm branch must
+     * be proven empty on the same actual source; no entity or light owner is
+     * forged. Other positions retain their genuine INIT_LIGHT cut. */
+    public GeneratedCut prepareGeneratedFull(ChunkPos center,Path assets)throws IOException{return prepareGenerated(center,assets,true);}
+    private GeneratedCut prepareGenerated(ChunkPos center,Path assets,boolean full)throws IOException{
         final List<ChunkPos> positions=FeatureDependencyPlan.window(Objects.requireNonNull(center),1);
         final long number,tick;GeneratedSource held;
         Path canonical=assets.toAbsolutePath().normalize();
@@ -138,18 +145,30 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
             var structures=new StockWorldGeneration.Structures(StructureAssets.open(canonical.resolve("structures.json.gz"),bundle),JigsawPools.openStock(bundle),StockStructureTemplates.open(bundle));
             synchronized(save){
                 requireOpen();source(List.of());
-                if(generatedSource==null)generatedSource=new GeneratedSource(canonical,save.queuedProviderGeneration(this,surface,carvers,canonical.resolve("features.gz"),structures));
+                if(generatedSource==null)generatedSource=new GeneratedSource(canonical,save.queuedProviderGeneration(this,surface,carvers,canonical.resolve("features.gz"),structures),bundle);
                 held=generatedSource;if(!held.assets().equals(canonical))throw new IOException("generated provider asset owner differs");
+            }
+        }
+        calcite.runtime.StockSpawnSettings farm=null;
+        if(full){
+            if(!held.generator().stockInitialFarmGeneration())throw new IOException("generated FULL requires actual managed normal-noise source");
+            synchronized(save){farm=generatedFarm;}
+            if(farm==null){
+                var loaded=calcite.runtime.StockSpawnSettings.load(held.bundle());
+                synchronized(save){requireOpen();if(generatedFarm==null)generatedFarm=loaded;farm=generatedFarm;}
             }
         }
         var job=held.generator().begin(center);while(job.advance()){}
         if(!(job instanceof FreshStockDecoration fresh))throw new IOException("generated provider source lacks actual stock proto owner");
-        var columns=fresh.takeManagedPartWay().orElseThrow(()->new IOException("generated provider source not complete"));
+        var columns=(full?fresh.takeManagedGeneratedFull():fresh.takeManagedPartWay()).orElseThrow(()->new IOException("generated provider source not complete"));
+        if(full&&!farm.provesNoInitialFarm(held.generator().seed(),center,columns.get(center).terrain().column()))
+            throw new IOException("generated FULL lacks exact native zero-farm proof");
         var rows=new LinkedHashMap<ChunkPos,ManagedProviderRealm.Edit>();
-        for(var at:positions){var column=Objects.requireNonNull(columns.get(at));var doc=FreshStockLighting.parkManagedNoiseInitializeLight(column,tick);
+        for(var at:positions){var column=Objects.requireNonNull(columns.get(at));var doc=full&&at.equals(center)
+                    ?FreshStockLighting.parkManagedGeneratedFull(column,tick):FreshStockLighting.parkManagedNoiseInitializeLight(column,tick);
             byte[] raw=doc.bytes();if(raw.length>900000)throw new IOException("generated provider inline chunk too large");
             rows.put(at,new ManagedProviderRealm.Edit(chunkKey(at),Optional.empty(),Optional.of(new Value(raw))));}
-        synchronized(save){requireOpen();source(List.of());complete=true;return new GeneratedCut(this,number,rows);}
+        synchronized(save){requireOpen();source(List.of());complete=true;return new GeneratedCut(this,number,rows,full?center:null);}
         }finally{if(!complete)synchronized(save){if(!closed)releasePrepared(positions);}}
     }
     private void releasePrepared(Collection<ChunkPos> positions){
@@ -190,9 +209,11 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
         for(var at:positions){var edit=cut.rows.get(at);var key=edit.key();var prior=aside.get(key);
             if(before.broken().containsKey(key)){warnedGenerated(before.broken().get(key));dropped++;continue;}
             var current=before.pending().getOrDefault(key,before.physical().get(key));
-            if(fullFence.contains(key)||prior!=null&&(!prior.generated()||prior.handoff>=cut.number)||
+            boolean finished=at.equals(cut.fullCenter);
+            if(fullFence.contains(key)||prior!=null&&(!prior.generated()||prior.handoff>=cut.number||prior.finished&&!finished)||
                     prior==null&&current!=null&&(current.payload().isPresent()||!current.revision().equals(edit.base()))) {dropped++;continue;}
-            var packed=Packed.of(edit,cut.number);long beforeCharge=charge-packedCharge(prior);
+            var packed=Packed.of(edit,cut.number);if(packed.finished!=finished)throw new IOException("generated source stage receipt changed");
+            long beforeCharge=charge-packedCharge(prior);
             if(!generatedMemoryRoom(beforeCharge,packed.charge())||prior==null&&aside.size()+added>=KEY_LIMIT){
                 warnedGenerated("no room for half-made chunks");dropped++;continue;
             }
@@ -388,6 +409,6 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
         do {int count=aside.size()+journaled;drain(true);if(!generated||aside.size()+journaled>=count)break;}while(waiting());
         if(waiting())throw new IOException("provider still has queued saves; lease retained");}}
     @Override public void close()throws IOException{synchronized(save){
-        if(closed)return;flush();closed=true;timer.shutdownNow();preparedKeys.clear();fullFence.clear();preparedRows=0;generatedSource=null;save.releaseManagedProviderQueue(this);
+        if(closed)return;flush();closed=true;timer.shutdownNow();preparedKeys.clear();fullFence.clear();preparedRows=0;generatedSource=null;generatedFarm=null;save.releaseManagedProviderQueue(this);
     }}
 }

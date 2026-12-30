@@ -356,6 +356,38 @@ public final class FreshStockLighting {
         fields.put("block_entities",new ListTag(column.blockEntities().isEmpty()?0:10,new ArrayList<Tag>(column.blockEntities())));
         return bare.withTag(new CompoundTag(fields));
     }
+    /** Native Whole of a really finished unwatched generator chunk. Unlike a
+     * cold INIT_LIGHT resume, its original real block entities already carry
+     * the FULL projection (keepPacked=0); no lighting or live sidecar is invented. */
+    static ChunkNbtDocument parkManagedGeneratedFull(FreshStockDecoration.Column column,long gameTime)throws java.io.IOException{
+        if(!column.entities().isEmpty()||!column.pois().isEmpty()||!LegacyProtoCompletion.emptyStructures(column.structures()))
+            throw new java.io.IOException("managed generated FULL would need additional storage owners");
+        var doc=save(column,null,SavedChunkTicks.WORLDGEN,gameTime,GeneratedBlockRegistry.stock(),false);
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.put("LastUpdate",new LongTag(gameTime));
+        // Native RegionChunk.saved_block_entities copies its tag map and inserts
+        // keepPacked before serialization, through the native Java-map order.
+        // The retained proto map order and the ordinary lit writer stay separate.
+        var rows=new ArrayList<Tag>();
+        for(var tag:column.blockEntities()){
+            Tag packed=tag.children().get("keepPacked");
+            if(!(packed instanceof ByteTag byteTag)||(byteTag.value()!=0&&byteTag.value()!=1))
+                throw new java.io.IOException("managed generated FULL lacks its real/pending block entity projection");
+            var map=new java.util.HashMap<String,Tag>();
+            tag.children().forEach((name,value)->{if(!name.equals("keepPacked"))map.put(name,value);});
+            map.put("keepPacked",packed);rows.add(new CompoundTag(map));
+        }
+        fields.put("block_entities",new ListTag(rows.isEmpty()?0:10,rows));
+        var structures=new LinkedHashMap<String,Tag>();
+        for(var name:List.of("References","starts")){var tag=column.structures().children().get(name);if(tag!=null)structures.put(name,tag);}
+        fields.put("structures",new CompoundTag(structures));
+        var heights=new LinkedHashMap<String,Tag>();var world=column.terrain().column();
+        for(var kind:List.of(WorldChunk.Heightmap.OCEAN_FLOOR,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.WORLD_SURFACE))
+            heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
+        fields.put("Heightmaps",new CompoundTag(heights));
+        return doc.withTag(new CompoundTag(fields));
+    }
+
     /** Terminal cold managed source has only retained block biomes, not a
      * generated quart palette. The actual retained waiting BEs stay packed. */
     static Storage finishManagedNoiseStorage(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,long gameTime){
@@ -398,8 +430,8 @@ public final class FreshStockLighting {
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
         for(int y=bottom-1;y<=bottom+world.sectionCount();y++){
-            var sky=light.savedLayer(true,y);
-            var block=light.savedLayer(false,y);
+            var sky=light==null?null:light.savedLayer(true,y);
+            var block=light==null?null:light.savedLayer(false,y);
             if(y>=bottom&&y<bottom+world.sectionCount()){
                 var section=terrain.storageSection(y,registry,keepNoiseBiomes);
                 sections.add(section.withLight(true,sky).withLight(false,block).tag());
@@ -424,7 +456,7 @@ public final class FreshStockLighting {
         fields.put("Heightmaps",new CompoundTag(heights));
         fields.put("sections",new ListTag(10,sections));
         fields.put("PostProcessing",new ListTag(9,post));
-        fields.put("isLightOn",new ByteTag((byte)1));
+        if(light!=null)fields.put("isLightOn",new ByteTag((byte)1));
         fields.putAll(ticks.pack(gameTime,column.ticks()).children());
         return ChunkNbtDocument.createFull(pos,bottom).withTag(new CompoundTag(fields));
     }

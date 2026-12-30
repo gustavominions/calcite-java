@@ -339,8 +339,8 @@ public final class ManagedProviderRealm {
                 if(!unique.add(edit.key())||binding.pending.contains(edit.key())||edit.key().kind()!=Kind.CHUNK||edit.base().isPresent()||edit.payload().isEmpty())
                     throw new IOException("generated append requires disjoint absent source keys");
                 validatePayload(edit.key(),edit.payload());
-                if(!ChunkNbtDocument.read(edit.payload().orElseThrow().bytes()).status().filter("minecraft:initialize_light"::equals).isPresent())
-                    throw new IOException("generated append requires exact retained INIT_LIGHT source");
+                if(!ChunkNbtDocument.read(edit.payload().orElseThrow().bytes()).status().filter(s->s.equals("minecraft:initialize_light")||s.equals("minecraft:full")).isPresent())
+                    throw new IOException("generated append requires exact retained INIT_LIGHT or finished FULL source");
             }
             var accepted=new LinkedHashSet<Key>();var dropped=new LinkedHashMap<Key,String>();
             var ready=host.readManagedStorage(binding,view->{

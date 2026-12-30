@@ -48,8 +48,8 @@ checks, **not** a physical 192-column/32 MiB stress test. Re-run with
 `CALCITE_TEST_PLAY_ASSETS` pointing to the verified stock asset directory.
 
 Remaining native scope: the general concurrent IO-to-saver owner, dynamic
-guest world/provider registration, arbitrary generator stages (including
-unrequested generated FULL), subsequent edits to already present generated
+guest world/provider registration, arbitrary generator stages beyond the
+proven INIT_LIGHT and negative-farm normal FULL, later edits to present generated
 records, pin/direct section variants, same-key revision chains and the full
 server stop/unload/hot-restart barriers. Queue close and cold reopen are genuine
 local lease boundaries, not a claim of native concurrent hot restart.
@@ -74,3 +74,39 @@ cleaning up its refusal. The physical provider has refused all six bodies at pro
 actually writes all six once. Recovery and reopening verify six exact physical
 rows, an absent memory-only seventh, the untouched root seed and retirement of
 the real journal. This does not claim complete native D2648 production parity.
+
+## Genuinely finished generated FULL
+
+D2648 includes both half-made and finished chunks handed from the generator
+without a level-owned player's FULL save. The same authenticated private queue
+now has an explicit stock normal-noise finished center receipt. The actual
+fresh generator supplies its real FULL block entity projection and all eight
+neighbor INIT_LIGHT cuts in the same source; the existing stock original-farm
+proof must be negative on the real center, and any entity, POI or structure
+sidecar is refused. No light is invented for an unwatched chunk. This is the
+native `Whole` saved with FULL status, no `isLightOn` and no spawn-due marker.
+
+Native `tools/reference/managed_generated_full_native.calx` independently runs
+the pinned Calx `Generator.full` with the actual vanilla structure-free normal
+seed 0 center (3,1), checks the real negative decoration-stream farm roll,
+constructs native `generated` / `Whole` and uses `journal_bytes`. Its 47,684
+raw uncompressed named NBT bytes have SHA-256
+`63e86c81d69ec45a9f56f20196203e5ccf939e4d932ae839ae2deff556322fa6`,
+compiler d41d6e119a66983359184bdde464281da7c4debb release x86-64-v3.
+The initial Java body had the same length and all NBT values, blocks, biomes,
+four heightmaps, tick order/marks and dungeon chest/spawner contents; 196 bytes
+differed solely in the two real `keepPacked` field positions. The explicitly
+finished local serializer now writes native Java-map order for the authentic
+real/pending block entities, preserving `keepPacked=0` for the two real rows
+(rather than the cold saved proto's `keepPacked=1`). The ordinary lit and
+raw part-way writers are unchanged.
+
+`ManagedProviderGeneratedFullTest` compares those complete native bytes
+before the actual trusted SPI handoff. Three genuine neighboring proto rows
+have a durable refused prior batch; the genuine FULL is appended to the same
+exact journal. A newer independent raw proto receipt may not regress that
+retained FULL, even while it waits. All nine exact physical rows cold reopen,
+and the known positive native original-farm seed12 center (2,2) is refused
+without creating a journal. The explicit finished lane does not admit positive
+farm sidecars, light/spawn-due stages, foreign generators, subsequent edits to
+an already stored generated record, or new live/provider/plugin authority.
