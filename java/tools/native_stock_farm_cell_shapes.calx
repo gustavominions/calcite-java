@@ -1,0 +1,58 @@
+/// Exact dry static cell-contained stock spawn geometry facts and native
+/// collision predicates, independently executed from the pinned source.
+module native_stock_farm_cell_shapes
+
+import world.collision_shapes.{state_shapes,shape_starts,shape_boxes}
+import world.movement_shapes.{state_shapes as movement,shape_starts as movement_starts,shape_boxes as movement_boxes}
+import world.block_flags.{state_flags,FLUID,BLOCK_ENTITY,LARGE_COLLISION,OFFSET}
+import world.collision.{CollisionStates,Aabb}
+import std.io.{write,flush}
+
+pub fn main() {
+    let collision=state_shapes()
+    let other=movement()
+    let starts=shape_starts()
+    let boxes=shape_boxes()
+    let flags=state_flags()
+    if starts!=movement_starts() or boxes!=movement_boxes() {panic("native shape table geometry differs")}
+    if collision.len()!=37840 or other.len()!=37840 or flags.len()!=37840 {panic("native stock state count")}
+    var table=List<u8>()
+    let coll=CollisionStates.new()
+    for i in 0..collision.len() {
+        let shape=usize(collision[i])
+        var code=255u8
+        if flags[i]&(FLUID|BLOCK_ENTITY|LARGE_COLLISION|OFFSET)==0 and collision[i]==other[i] and not (i>=24892 and i<=24923) and i!=32595 {
+            let from=usize(starts[shape])*6
+            let to=usize(starts[shape+1])*6
+            var contained=true
+            for j in from..to {
+                if boxes[j]<16u8 or boxes[j]>48u8 {contained=false}
+            }
+            if contained {
+                code=if from==to {0u8} else if to==from+6 and boxes[from]==16u8 and boxes[from+1]==16u8 and boxes[from+2]==16u8 and boxes[from+3]==48u8 and boxes[from+4]==48u8 and boxes[from+5]==48u8 {1u8} else {2u8}
+            }
+        }
+        table.push(code)
+    }
+    var out=table.copy()
+    let queries=[
+        Aabb {min_x:-0.45,min_y:0.0,min_z:-0.45,max_x:0.45,max_y:1.4,max_z:0.45},
+        Aabb {min_x:0.35,min_y:0.0,min_z:0.35,max_x:0.75,max_y:0.7,max_z:0.75},
+        Aabb {min_x:0.5,min_y:0.5,min_z:0.5,max_x:1.4,max_y:1.4,max_z:1.4},
+        Aabb {min_x:0.0,min_y:1.0,min_z:0.0,max_x:1.0,max_y:2.0,max_z:1.0},
+        Aabb {min_x:0.0,min_y:0.99999995,min_z:0.0,max_x:1.0,max_y:1.4,max_z:1.0},
+        Aabb {min_x:1.0,min_y:0.0,min_z:0.0,max_x:1.7,max_y:1.0,max_z:1.0},
+        Aabb {min_x:0.0625,min_y:0.0,min_z:0.0625,max_x:0.9375,max_y:0.125,max_z:0.9375},
+        Aabb {min_x:0.4375,min_y:0.25,min_z:0.0,max_x:0.5625,max_y:1.0,max_z:1.0},
+    ]
+    for state in 0..table.len() {
+        let kind=table[state]
+        if kind==255u8 {continue}
+        for query in queries {
+            let hit=if kind==1u8 {query.intersects(0.0,0.0,0.0,1.0,1.0,1.0)}
+                else {coll.meets(u32.wrap(state),0,0,0,query)}
+            out.push(if hit {1u8}else{0u8})
+        }
+    }
+    write(out);flush()
+}

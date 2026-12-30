@@ -14,6 +14,7 @@ import java.util.*;
 final class StockGenerationFarm {
     record Animal(String type,Vec3 position,float yaw,StockFarmSpawn traits){}
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    private static final int AIR_STATE=REG.blockStates().decode(new StringTag("minecraft:air"));
     private static final int GRASS=REG.blockTypeId("minecraft:grass_block");
     private static final int MYCELIUM=REG.blockTypeId("minecraft:mycelium");
     private static final Set<Integer> AIR=Set.of(REG.blockTypeId("minecraft:air"),
@@ -54,11 +55,31 @@ final class StockGenerationFarm {
         }
         private static boolean pathfindable(int state){return (STOCK[state>>>3]&(1<<(state&7)))!=0;}
     }
+    // Native spawn/movement shape selectors agree for these exact dry,
+    // nonoffset, nonlarge, non-BE cell-contained stock states. All other
+    // classes retain the old narrow proof or refuse.
+    static final class CellShapes {
+        private static final byte[] STATIC=load();
+        private static byte[] load(){
+            var resource=StockGenerationFarm.class.getResourceAsStream("/calcite/world/stock-farm-cell-shapes-26.4.1.bin.gz");
+            if(resource==null)throw new IllegalStateException("missing native stock cell collision facts");
+            try(var in=new java.util.zip.GZIPInputStream(resource)){
+                var bytes=in.readNBytes(37841);
+                if(bytes.length!=37840||REG.blockStates().size()!=37840)throw new java.io.IOException("stock cell collision fact count");
+                for(byte value:bytes)if(value < -1 || value > 2)throw new java.io.IOException("stock cell collision fact value");
+                return bytes;
+            }catch(java.io.IOException failure){throw new ExceptionInInitializerError(failure);}
+        }
+        static int shape(int state){return known(state)?STATIC[state]:-1;}
+    }
+
     /** Immutable ordinary shape facts only: empty (0), full (1), pinned
      * partial (2), pure liquid (3). -1 is unproved geometry. No unknown
      * or conditional collision is substituted by an empty shape. */
     private static int body(int state){
         if(!known(state))return -1;
+        int staticShape=CellShapes.shape(state);
+        if(staticShape>=0)return staticShape;
         int kind=REG.blockType(state);
         if(AIR.contains(kind))return 0;
         if(FLUIDS.contains(kind))return 3;
@@ -77,9 +98,28 @@ final class StockGenerationFarm {
         // at or above it. Retain checks for every intervening occupied cell,
         // without scanning the remaining empty sky.
         int surface=world.height(WorldChunk.Heightmap.WORLD_SURFACE,x,z);
-        for(int by=y;by<surface;by++)if(body(world.block(x,by,z))!=0)return false;
+        // Empty collision is not a light proof. In the expanded dry
+        // lane check actual optical dampening/face occlusion too.
+        var light=LightStates.vanilla26_4_1();
+        int above=AIR_STATE;
+        for(int by=surface-1;by>=y;by--){
+            int state=world.block(x,by,z);
+            if(body(state)!=0||light.dampening(state)!=0||light.occluded(above,state,0))return false;
+            above=state;
+        }
         return true;
     }
+    static boolean partialOverlap(int state,int x,int y,int z,
+                                  double minX,double minY,double minZ,double maxX,double maxY,double maxZ){
+        // Native non-full Shapes.joinIsNotEmpty requires >1e-7 on each axis.
+        for(var box:Shapes.CATALOG.byState(state).boxes()){
+            if(Math.min(maxX,x+box.maxX())-Math.max(minX,x+box.minX())>1e-7&&
+                    Math.min(maxY,y+box.maxY())-Math.max(minY,y+box.minY())>1e-7&&
+                    Math.min(maxZ,z+box.maxZ())-Math.max(minZ,z+box.minZ())>1e-7)return true;
+        }
+        return false;
+    }
+
     private static int room(ChunkPos at,Map<ChunkPos,FreshStockDecoration.Column> columns,WorldChunk world,
                             double fx,int y,double fz,float half,float height){
         int minX=(int)Math.floor(fx-half),maxX=(int)Math.ceil(fx+half),minZ=(int)Math.floor(fz-half),maxZ=(int)Math.ceil(fz+half);
@@ -103,14 +143,7 @@ final class StockGenerationFarm {
                 int state=source.block(dx&15,by,dz&15),known=body(state);
                 if(known<0)return -1;
                 if(known==1&&dx>=minX&&dx<maxX&&dz>=minZ&&dz<maxZ&&by>=y&&by<maxY)return 1;
-                if(known==2){
-                    // Native non-full Shapes.joinIsNotEmpty requires >1e-7 on each axis.
-                    for(var box:Shapes.CATALOG.byState(state).boxes()){
-                        if(Math.min(fx+half,dx+box.maxX())-Math.max(fx-half,dx+box.minX())>1e-7&&
-                                Math.min(y+(double)height,by+box.maxY())-Math.max(y,by+box.minY())>1e-7&&
-                                Math.min(fz+half,dz+box.maxZ())-Math.max(fz-half,dz+box.minZ())>1e-7)return 1;
-                    }
-                }
+                if(known==2&&partialOverlap(state,dx,by,dz,fx-half,y,fz-half,fx+half,y+(double)height,fz+half))return 1;
                 if(known==3&&dx>=minX&&dx<=(int)Math.floor(fx+half)&&dz>=minZ&&dz<=(int)Math.floor(fz+half)&&
                         by>=y&&by<=(int)Math.floor(y+(double)height)){
                     // Pure liquids do not collide before construction. A later

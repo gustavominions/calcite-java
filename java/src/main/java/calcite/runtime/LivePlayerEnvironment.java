@@ -178,7 +178,7 @@ final class LivePlayerEnvironment {
         previousLevel=level;previousPosition=feet;
         double dy=feet.y()-previous.y();
         if(dy<0&&cells!=null){
-            var contacted=PlayerFallContacts.onWay(cells,previous,feet,motion.box());
+            var contacted=PlayerFallContacts.onWay(level,cells,previous,motion,fall);
             if(contacted.reset())landed(feet,vitals);
             touchedWater|=contacted.water();
         }

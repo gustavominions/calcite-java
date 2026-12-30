@@ -158,8 +158,12 @@ final class FeatureProviders {
             float v=sampleSlow(slow,slowScale,p);
             int variants=(int)(low+Math.clamp(((double)v+1d)/2d,0d,1d)*(high+1-low));
             if(variants<1) throw new IndexOutOfBoundsException("Index 0 out of bounds for length 0");
+            // The native DualNoise provider never evaluates the fast noise for
+            // a single local variety, and reuses the original slow sample for
+            // variety zero. Neither branch draws from the placement RNG.
+            if(variants==1)return states[pick(states.length,v)];
             int idx=pick(variants,sample(noise,scale,p));
-            float n=sampleSlow(slow,slowScale,p.move(idx*54545,0,idx*34234));
+            float n=idx==0?v:sampleSlow(slow,slowScale,p.move(idx*54545,0,idx*34234));
             return states[pick(states.length,n)];
         };
         return noiseGround(sample,states);

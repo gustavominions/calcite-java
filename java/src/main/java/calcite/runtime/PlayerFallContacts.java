@@ -15,6 +15,7 @@ final class PlayerFallContacts {
             "minecraft:twisting_vines_plant","minecraft:cave_vines","minecraft:cave_vines_plant",
             "minecraft:sweet_berry_bush","minecraft:cobweb");
     private static final byte[] FACTS=facts();
+    private static final int NETHER_PORTAL=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:nether_portal");
     private static byte[] facts(){
         var reg=VanillaWorldRegistries.v26_4_1();
         byte[] out=new byte[reg.blockTypeCount()];
@@ -26,6 +27,47 @@ final class PlayerFallContacts {
         return out;
     }
     record Contact(boolean water,boolean reset){}
+    /** Native Network.fall_on_way on an already accepted physical player
+     * move. The source asks every intersected cell, also after both reset
+     * and water were found, with fluid height's above read in place.
+     * This receipt never loads a new holder or owns a portal transition. */
+    static Contact onWay(TicketedStockLevel level,FluidCurrents.Blocks blocks,Vec3 from,AuthoritativeMovement.Snapshot motion,double fall){
+        var to=motion.position();var target=motion.box();
+        if(blocks instanceof LiveFluidCurrents){
+            // Network uses (x-dx,y-dy,z-dz) as its direct source origin.
+            var nativeFrom=new Vec3(to.x()-(to.x()-from.x()),to.y()-(to.y()-from.y()),to.z()-(to.z()-from.z()));
+            var nativeStart=motion.profile().body().pose().box(nativeFrom,motion.profile().body().scale());
+            var delta=new Vec3(to.x()-nativeFrom.x(),to.y()-nativeFrom.y(),to.z()-nativeFrom.z());
+            var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
+            boolean wet=false,reset=false,valid=true;
+            var reg=VanillaWorldRegistries.v26_4_1();
+            try{
+                for(var met:InsideTraversal.intersected(nativeFrom,to,target).met()){
+                    var at=met.position();var state=level.block(at);
+                    if(state.isEmpty()){valid=false;break;}
+                    plan.load(at);
+                    int id=state.getAsInt();if(id==0)continue;
+                    int type=reg.blockType(id);
+                    if(type==NETHER_PORTAL){valid=false;break;}
+                    byte fact=FACTS[type];
+                    if(fact==2||fact==1&&BlockRaycast.shape(InsideContactGeometry.insideShape(id,fall).orElse(UNIT_SHAPE),nativeFrom,to,at).isPresent()){
+                        reset=true;fall=0;
+                    }
+                    var liquid=blocks.fluid(id);
+                    if(!blocks.water(liquid.id()))continue;
+                    // FluidState.getHeight performs its above state query
+                    // whether or not a previous water cell already touched.
+                    var above=at.offset(0,1,0);var upper=level.block(above);
+                    if(upper.isEmpty()){valid=false;break;}
+                    plan.load(above);
+                    float height=blocks.fluid(upper.getAsInt()).id()==liquid.id()?1F:liquid.amount()/9F;
+                    if(InsideContactGeometry.sweptInto(nativeStart,delta,List.of(new Aabb(0,0,0,1,height,1)),at))wet=true;
+                }
+            }catch(IllegalArgumentException unproved){valid=false;}
+            if(valid&&level.acceptResidentReads(plan))return new Contact(wet,reset);
+        }
+        return onWay(blocks,from,to,target); // prior bounded owner on unsupported / absent terrain
+    }
     static Contact onWay(FluidCurrents.Blocks blocks,Vec3 from,Vec3 to,Aabb target){
         var delta=new Vec3(to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
         var size=new Vec3(target.maxX()-target.minX(),target.maxY()-target.minY(),target.maxZ()-target.minZ());

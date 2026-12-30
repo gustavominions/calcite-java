@@ -190,6 +190,33 @@ public final class StockGenerationFarmTest {
         provePhysical(seed,at,columns,plan,assets);
         System.out.println("actual stock normal noise seed12 chunk 2,2: "+steps+" real generator/decorator steps, four native positive sheep at y71/72, actual FULL entities and cold admission");
     }
+    /** Actual new forest normal-noise result: the old source refused an
+     * authored leaf-litter collision cell, now proved dry/static/empty. */
+    private static void generatedForestCells(StockSpawnSettings settings,Path assets)throws Exception{
+        long seed=5;var at=new ChunkPos(1,14);
+        var prior=new CompoundTag(Map.of("dimensions",new CompoundTag(Map.of())));
+        var bundle=assets.resolve("server-26.4.1.jar");
+        var structures=new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
+                JigsawPools.openStock(bundle),StockStructureTemplates.open(bundle));
+        var generation=StockWorldGeneration.open(normalSettings(seed,prior),HOME,SurfaceAssets.open(assets.resolve("surface.json.gz")),
+                CarverAssets.open(assets.resolve("carvers.json.gz")),assets.resolve("features.gz"),structures);
+        var cohort=generation.begin(at);int steps=0;while(cohort.advance())steps++;
+        var columns=cohort.take().orElseThrow();var center=columns.get(at);var terrain=center.terrain().column();
+        check(generation.seed()==seed&&generation.stockInitialFarmGeneration()&&center.entities().isEmpty(),"actual forest generation owner");
+        check(REG.biomes().encode(terrain.biome(0,terrain.maxYExclusive()-1,0)).equals(new StringTag("minecraft:forest")),"native forest corner");
+        check(REG.commandText(35825).equals("minecraft:leaf_litter[facing=east,segment_amount=1]")
+                &&StockGenerationFarm.CellShapes.shape(35825)==0,"actual previously refused native leaf litter collision cell");
+        var lit=FreshStockLighting.finishWithCenterLight(at,columns,true,TICKS,0);
+        var plan=StockGenerationFarm.plan(seed,settings,at,columns,lit.centerLight()).orElseThrow();
+        check(steps==319&&plan.size()==1,"actual forest stock positive pack");
+        var animal=plan.getFirst();
+        check(animal.type().equals("minecraft:sheep")&&animal.position().equals(new Vec3(24,64,228)),"actual forest sheep block");
+        check(retryRow(4,seed,animal).equals("4|5|4627448617123184640,4642226053400494080,1126584128,0,false,4584352642258596453,false"),
+                "actual forest existing native selection/trait receipt");
+        provePhysical(seed,at,plan,assets,lit.generated());
+        System.out.println("actual forest normal noise seed5 chunk 1,14: 319 generation steps, one newly proved sheep, actual center LIGHT, FULL/entity sidecar and cold ordinary owner");
+    }
+
     private static final String NATIVE_PROBABILITY="""
 0|chance|1022739087,1023487616
 1|chance|1022739087,1023487616
@@ -407,6 +434,7 @@ public final class StockGenerationFarmTest {
         if(args.length==1&&args[0].equals("surface")){surface(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("light")){light(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("noise")){generatedNoise(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
+        if(args.length==1&&args[0].equals("forest_cells")){generatedForestCells(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         if(args.length==1&&args[0].equals("retries")){retries(settings,Path.of(bundle).toAbsolutePath().getParent());return;}
         var output=new ArrayList<String>();var first=new HashSet<UUID>();
         for(long seed:new long[]{2,9,10}){
