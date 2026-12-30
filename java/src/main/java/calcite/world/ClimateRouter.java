@@ -43,6 +43,9 @@ public final class ClimateRouter {
         private final float[] results;
         private final boolean[] volumeValues, bulkValues;
         private boolean isVolume;
+        private boolean fiveGridCorners;
+        // The pure XZ elevation remains on the existing axis-broadcast owner.
+        private final StockCaveDensity.Elevation caveElevation=(x,y,z)->call(243,x,y,z);
         private TerrainNoise.Volume bulk;
         private StockCornerGrid.Scope corners;
         private StockAxisFields.Scope axes;
@@ -92,7 +95,7 @@ public final class ClimateRouter {
         }
     }
 
-    private record Tables(Map<?,?> settings, List<?> nodes, List<?> noise, Map<?,?> tags) {}
+    private record Tables(Map<?,?> settings, List<?> nodes, List<?> noise, Map<?,?> tags,boolean stockTerrain) {}
     private static final class BuiltIn {
         static final Tables DATA = load("climate-router-26.4.1.json.gz");
         private static Tables load(String filename) {
@@ -102,11 +105,20 @@ public final class ClimateRouter {
                 if (data.length > 4 * 1024 * 1024) throw new IOException("climate table exceeds its byte budget");
                 var root = list(JsonReader.parseFrame(new String(data, StandardCharsets.UTF_8)));
                 if (root.size()!=4) throw new IOException("invalid climate table");
-                return new Tables((Map<?,?>)root.get(0),list(root.get(1)),list(root.get(2)),(Map<?,?>)root.get(3));
+                return new Tables((Map<?,?>)root.get(0),list(root.get(1)),list(root.get(2)),(Map<?,?>)root.get(3),
+                        filename.equals("terrain-blending-26.4.1.json.gz")&&stockTerrainDigest(data));
             } catch (IOException e) {
                 throw new IllegalStateException("reading pinned climate data",e);
             }
         }
+    }
+
+    /** Hardcoded cave DAG indices are admitted only for these exact decoded
+     * official stock table bytes. All other data retain the graph interpreter. */
+    private static boolean stockTerrainDigest(byte[] bytes){
+        try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+                .equals("96acdd410dfa94246e799bd152e4f94fcda8f79e6ac6433e5d4ee04196e62935");}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
 
     private static final class ClimateAxes {
@@ -137,6 +149,8 @@ public final class ClimateRouter {
     private record GridCell(int slot,int source,int x,int y,int z){}
     private final GridCell[] denseGridByNode;
     private final StockBulkRoot bulkFinal;
+    private final StockFiveGrid.Plan fiveGrid;
+    private StockCaveDensity stockCaves;
     private final StockAxisFields axisFields;
     private record DepthColumn(DensityGradient gradient,int horizontal){}
     private final DepthColumn depthColumn;
@@ -181,6 +195,9 @@ public final class ClimateRouter {
             functions[i]=compile(i,node);
         }
         bulkFinal=terrain?StockBulkRoot.compile(data.nodes,fields[6]):null;
+        // The native multi-grid expression is structurally recognized
+        // from the actual pinned graph, not a hardcoded sampler ID.
+        fiveGrid=bulkFinal!=null?StockFiveGrid.plan(data.nodes,fields[6]):null;
         axisFields=bulkFinal==null?null:new StockAxisFields(data.nodes);
         depthColumn=terrain?null:compileDepthColumn();
     }
@@ -302,12 +319,24 @@ public final class ClimateRouter {
         var previous=context.corners;
         var previousBox=context.bulk;
         var previousAxes=context.axes;
+        var previousFiveGrid=context.fiveGridCorners;
         context.corners=context.blendAccess==null?new StockCornerGrid.Scope(box,gridSlots,given):null;
         try {
             if(field==6 && bulkFinal!=null && context.corners!=null) {
                 begin(context);
-                context.bulk=box;
                 context.axes=box.size()>1?axisFields.scope(box):null;
+                if(given==null&&fiveGrid!=null&&(StockFiveGrid.eligible(box)||StockFiveGrid.columnEligible(box))){
+                    // Corners retain the original scalar-volume context.
+                    // The fixed five-grid expression and the verified
+                    // pure cave subtree avoid recursive dispatch.
+                    context.bulk=null;
+                    context.fiveGridCorners=true;
+                    StockFiveGrid.Corner source=context::asVolume;
+                    if(box.width()==16)StockFiveGrid.sample(fiveGrid,box,source,out);
+                    else StockFiveGrid.sampleColumn(fiveGrid,box,source,out);
+                    return;
+                }
+                context.bulk=box;
                 if(context.bulkScratch==null) context.bulkScratch=bulkFinal.scratch();
                 StockBulkRoot.Grid grids=box.stepX()==1&&box.stepY()==1&&box.stepZ()==1&&box.width()>1&&box.height()>1&&box.depth()>1
                         ?new DenseGridSource(context):context::asVolume;
@@ -321,6 +350,7 @@ public final class ClimateRouter {
             context.corners=previous;
             context.bulk=previousBox;
             context.axes=previousAxes;
+            context.fiveGridCorners=previousFiveGrid;
         }
     }
 
@@ -471,6 +501,17 @@ public final class ClimateRouter {
             case "range" -> {
                 int src=integer(n.get(1)), inside=integer(n.get(4)), outside=integer(n.get(5));
                 float low=floating(n,2), high=floating(n,3);
+                if(data.stockTerrain&&!legacy&&(node==271||node==484||node==553)
+                        &&(src==157||src==474||src==543)&&low==-1_000_000f&&high==1.5625f){
+                    if(stockCaves==null)stockCaves=new StockCaveDensity(this::noise);
+                    var caves=stockCaves;
+                    yield (c,x,y,z)->{
+                        float v=c.call(src,x,y,z);
+                        if(c.fiveGridCorners&&c.isVolume&&c.bulk==null)
+                            return caves.sample(v,x,y,z,c.caveElevation);
+                        return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);
+                    };
+                }
                 yield (c,x,y,z)->{
                     float v=c.call(src,x,y,z);
                     return c.call(DensitySelector.inRange(v,low,high)?inside:outside,x,y,z);

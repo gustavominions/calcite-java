@@ -90,6 +90,13 @@ public final class LiveBlockUseIngress {
         stockSnowballSwing.accept(hand);
         return true;
     }
+    private Consumer<Hand> stockBucketSwing;
+    void withStockBucket(java.util.random.RandomGenerator random,LiveBlockPublications publications,String dimension,
+                         LiveBucketUse.FluidReceipt receipt,Consumer<Hand> swing){
+        check();if(stockBucketSwing!=null)throw new IllegalStateException("stock bucket already bound");
+        buckets.bindNative(random,publications,dimension,playerEntity,receipt);
+        stockBucketSwing=Objects.requireNonNull(swing);
+    }
     private StockMapScaling emptyMapOwner;
     private String emptyMapDimension;
     private java.util.function.LongSupplier emptyMapSoundSeed;
@@ -327,6 +334,11 @@ public final class LiveBlockUseIngress {
                 minY,maxY,allowed,true,send);
         if(used){
             inventory.startUseCooldown(held,send,chargedGroup);
+            if(buckets.usedNative()){
+                inventory.ingress().repair(send);
+                stockBucketSwing.accept(hand);
+                return true;
+            }
             send.accept(inventory.contentPacket());
             var neighbor=face.neighbor(pos);
             if(allowed.test(pos))world.state(pos).ifPresent(s->send.accept(PlayDiggingBinding.blockUpdate(pos,s)));

@@ -2358,6 +2358,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         peerStockSnowball.accept(state,shot);
                     }),
                     hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
+        if(mapSoundSeeds!=null&&punch!=null&&consumePublications!=null&&
+                world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
+            var bucketRandom=ticketWorld.commandLootRandom(dimension).orElse(null);
+            if(bucketRandom!=null)use.withStockBucket(bucketRandom,consumePublications,dimension,
+                    (at,pickup,state)->hooks.postStockBucketFluid(at,pickup,state,peerId()),
+                    hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
+        }
         if(mapSoundSeeds!=null&&punch!=null)use.withEmptyMapUse(world.stockMapScaling(),dimension,mapSoundSeeds,
                 body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},
                 hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));

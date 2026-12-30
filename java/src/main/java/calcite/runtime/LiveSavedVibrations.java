@@ -228,6 +228,17 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock timed use lost its checked sensor");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Only a committed actual held ordinary fluid receipt, with the
+     * existing isolated sensor and verified player source. */
+    void postStockBucketFluid(BlockPos at,boolean pickup,int state,UUID source){
+        if(particle==null||!completeOrdinaryRoster||source==null||!arrowOnline.contains(source)||world.state(at).orElse(-1)!=state)return;
+        var candidate=prepareEvent(at,new Vec3(at.x()+.5,at.y()+.5,at.z()+.5),
+                pickup?"minecraft:fluid_pickup":"minecraft:fluid_place",source,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock held bucket lost its checked sensor");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Actual player's committed ordinary strip: new-state BLOCK_CHANGE,
      * not a command/source-less edit. Existing exact isolated sensor only. */
     void postStockAxeStrip(BlockPos from,int before,int after,UUID source){

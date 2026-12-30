@@ -1032,6 +1032,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try { world.replace(pos,dead,2); }
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
+    /** Actual ordinary held water source into the already selected container.
+     * Reuse native douse/scheduling owner and require the durable new state. */
+    boolean bucketWaterlog(BlockPos pos,int before,int wet){
+        if(world.state(pos).orElse(-1)!=before||!fluids.waterloggable(before)||fluids.doubleSlab(before))return false;
+        int expected=fluids.withWaterlogged(before);
+        if(fluids.campfire(before)||fluids.candle(before)&&fluids.lit(before))expected=fluids.withoutLit(expected);
+        if(wet!=fluids.withWaterlogged(before))return false;
+        calcite.game.FlowingFluid.placeLiquid(fluids,pos,before,new calcite.game.FlowingFluid.Liquid(fluids.waterFluid(),8,true));
+        return world.state(pos).orElse(-1)==expected;
+    }
     /** Run liquid contact and scheduling after an accepted bucket placement. */
     void fluidPlaced(BlockPos pos,int state) {
         var current=world.state(pos);
