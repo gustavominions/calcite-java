@@ -1333,6 +1333,52 @@ public final class LiveItemEntities {
         for(int i=0;i<picks.length;i++)orbs.stockSlimeAward(at,values.get(i),picks[i],this::savedRootSeed,uuid->slimeBirthIdentity(uuid,col));
         pendingTransfers=true;
     }
+    /** Preserve only a previously admitted exact constructor receipt
+     * during the ordinary paired attack lookup; no target is acquired here. */
+    boolean stockFarmDeathPotential(LiveResidentMobs.Target target){
+        check();return stockSlimeDeathReady()&&slimeDeathLoot.stockFarmDeathReady(target.type())
+                &&world.mobDrops()&&damageListener==null&&mobs.stockFarmDeathPotential(target);
+    }
+    private boolean stockFarmDeathAvailable(LiveResidentMobs.Target target,int xp){
+        var at=target.position();var col=columnOf(at);
+        return stockFarmDeathPotential(target)&&columns.containsKey(col)&&world.available(col)
+                &&world.stockSlimeContactListed(col)&&simpleCarryResidents(target.box(),SavedBodyMotion.REST)
+                &&noSlimeReceivers(at)&&world.noSlimeReceivers(at)&&orbs.stockSlimeAwardAvailable(at,xp)
+                &&dryFarmDeathBody(at,LiveResidentMobs.type(target.type()).width(),LiveResidentMobs.type(target.type()).height())
+                &&dryFarmDeathBody(at,.5,.5);
+    }
+    private boolean dryFarmDeathBody(Vec3 at,double width,double height){
+        return world.simpleDryAir(at,width,height,SavedBodyMotion.REST)!=null
+                ||world.simpleDryFloor(at,width,height,SavedBodyMotion.REST,false)!=null;
+    }
+    private void stockFarmDeathReward(LiveResidentMobs.FarmDeathPlan plan)throws IOException{
+        var strike=plan.strike();var target=strike.target();var at=target.position();var col=columnOf(at);
+        // The named sequence is consumed only after the actual lethal body
+        // settles. Native emit_death_items queues every item in table order;
+        // level orb picks precede the queued constructors as for stock slime.
+        var drops=slimeDeathLoot.stockFarmDeathDrops(target.type(),strike.burning(),target.color(),target.sheared());
+        var values=calcite.game.ExperienceOrb.split(plan.reward());
+        var picks=new int[values.size()];
+        for(int i=0;i<picks.length;i++){
+            picks[i]=slimeOrbPick.getAsInt();if(picks[i]<0||picks[i]>=40)throw new IOException("invalid stock farm experience draw");
+        }
+        for(var drop:drops){
+            var stack=StockItemData.toSavedPlay(drop);
+            if(stack==null)throw new IOException("stock farm drop codec unavailable");
+            int id=ids.getAsInt();if(id<0)throw new IOException("invalid stock farm drop ID");
+            var birth=ItemBodyRandom.made(savedRootSeed(id),true);
+            if(!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate stock farm drop UUID");
+            var initial=new LinkedHashMap<String,Tag>();
+            initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+            initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
+            initial.put("fall_distance",new DoubleTag(0));
+            var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(stack,5,0,10,null,null),
+                    at,birth.motion(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+            item.savedEscapeSeed=itemBodySeeds==null;admit(item);dirty.add(col);
+        }
+        for(int i=0;i<picks.length;i++)orbs.stockSlimeAward(at,values.get(i),picks[i],this::savedRootSeed,uuid->slimeBirthIdentity(uuid,col));
+        pendingTransfers=true;
+    }
     private boolean nativeSavedRootSource(){return itemBodySeeds!=null||constructorReservations!=null&&constructorReservations.precise();}
     private long savedRootSeed(int id){return itemBodySeeds!=null?itemBodySeeds.applyAsLong(id):takeSelectedConstructor(id).orElseThrow();}
     private boolean keptArmorStandRoots;
@@ -2678,10 +2724,25 @@ public final class LiveItemEntities {
     /** Apply the same authorized actual resident strike on its held owner.
      * A null result means this source still uses its former (unproved) path. */
     StockPrimaryStrike stockPrimaryStrike(LiveResidentMobs.Target target,float amount,Vec3 source,UUID attacker,Stack held)throws IOException{
+        return stockPrimaryStrike(target,amount,source,attacker,held,false);
+    }
+    StockPrimaryStrike stockPrimaryStrike(LiveResidentMobs.Target target,float amount,Vec3 source,UUID attacker,Stack held,
+                                           boolean plainWorn)throws IOException{
         check();
-        if(attacker==null||damageListener!=null||!StockPlayerMeleeReceipt.supports(held)||
-                !mobs.stockPrimaryReady(target,source,amount))return null;
+        if(attacker==null||damageListener!=null||!StockPlayerMeleeReceipt.supports(held))return null;
+        var death=plainWorn&&!StockEquipmentSlots.enchanted(held)&&stockFarmDeathPotential(target)
+                ?mobs.stockFarmDeathPlan(target,amount,source,attacker):null;
+        if(death!=null&&!stockFarmDeathAvailable(target,death.reward()))death=null;
+        if(!mobs.stockPrimaryReady(target,source,amount,death!=null))return null;
         var before=mobs.stockStrikeBody(target);
+        if(death!=null){
+            mobs.checkFarmDeathPlan(death);mobs.resetStockStrikeIdle(target);
+            float health=mobs.damage(death.strike(),source);mobs.hurtBy(target.uuid(),attacker,true);
+            if(health!=0)throw new IllegalStateException("lost stock farm terminal hit");
+            mobs.finishStockFarmDeath(death);stockFarmDeathReward(death);
+            var after=mobs.stockStrikeBody(target);
+            return new StockPrimaryStrike(target,true,true,after.health(),after.sequence(),after.velocity());
+        }
         var hit=prepareMobStrike(target,amount,source,attacker,held);
         mobs.resetStockStrikeIdle(target);
         if(hit==null)return new StockPrimaryStrike(target,false,false,before.health(),before.sequence(),before.velocity());

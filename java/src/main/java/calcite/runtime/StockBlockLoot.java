@@ -56,6 +56,7 @@ public final class StockBlockLoot {
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing, slimeDeath;
+    private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
     private final Map<String,Condition> stockPredicatePlans;
@@ -87,6 +88,7 @@ public final class StockBlockLoot {
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
+        farmDeath=StockFarmDeathLoot.verified(this.documents);
         this.itemFunctions=itemFunctions;
         sequences=null;
         var names=new HashMap<String,String>();
@@ -148,7 +150,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -575,6 +577,14 @@ public final class StockBlockLoot {
         // size one there is exactly one positive entry; unenchanted
         // attacker adds no enchantment draw and roll selection draws none.
         return sequences.get().withSequence(StockSlimeDeathLoot.SEQUENCE,r->size==1?r.nextInt(3):0);
+    }
+    boolean stockFarmDeathReady(String species){return sequences!=null&&farmDeath.contains(species);}
+    List<Stack> stockFarmDeathDrops(String species,boolean burning,int color,boolean sheared){
+        if(!stockFarmDeathReady(species)||color<0||color>=16)throw new IllegalStateException("unverified farm death loot");
+        // A nested stock sheep color table is rolled with the root's random.
+        // Neither the single positive candidate nor plain non-looting modifier draws.
+        return sequences.get().withSequence("minecraft:entities/"+species.substring(10),
+                r->StockFarmDeathLoot.roll(species,burning,color,sheared,r));
     }
     OptionalInt sheepShearingCount(){
         if(!sheepShearing||sequences==null)return OptionalInt.empty();

@@ -147,7 +147,8 @@ public final class SavedPostProcessing {
                     if(block.endsWith("_door"))yield door(reads,at,state);
                     if(block.endsWith("_fence_gate"))yield gate(reads,at,state);
                     if(LiveFencePaneSupport.handles(state)||LiveWallShape.handles(state))yield dryConstruction(reads,at,state);
-                    yield StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):-1;
+                    yield StockTemplateJoins.stair(state)?StockTemplateJoins.stairs(state,d->reads.neighbor(at,d)):
+                            SavedPostVegetationFacts.update(state,d->reads.neighbor(at,d));
                 }
             };
             if(next<0)return Optional.empty();

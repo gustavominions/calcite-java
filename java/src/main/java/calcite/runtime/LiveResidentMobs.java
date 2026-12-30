@@ -261,6 +261,7 @@ final class LiveResidentMobs {
         // saved idle baseTick. Never use it for AI, growth, death, shearing
         // or any of the existing unproved legacy body random consumers.
         WorldgenRandom.Legacy savedAmbientRandom;
+        WorldgenRandom.Legacy.State terminalFarmDeathRandom;
         StockFloatGoal.State floatGoal;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
@@ -580,6 +581,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
         if(mob!=null&&mob.freezeRandom!=null)return Optional.of(mob.freezeRandom.snapshot());
         if(mob!=null&&mob.dryStroll!=null)return Optional.of(mob.dryStroll.random());
+        if(mob!=null&&mob.terminalFarmDeathRandom!=null&&mob.death==0)return Optional.of(mob.terminalFarmDeathRandom);
         if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
@@ -4643,13 +4645,57 @@ final class LiveResidentMobs {
         if(f.get("active_effects")!=null&&(!(f.get("active_effects") instanceof ListTag effects)||!effects.elements().isEmpty()))return false;
         return true;
     }
-    boolean stockPrimaryReady(Target target,Vec3 source,float amount){
+    /** The retained private saved constructor is authoritative only
+     * while its previously admitted idle path has not been retired. */
+    boolean stockFarmDeathPotential(Target target){
+        var m=mobs.get(target.uuid());
+        return m!=null&&m.id==target.entity()&&m.savedAmbientRandom!=null&&!m.ambientUnproved
+                &&m.health==target.health()&&m.health==m.type.health()&&m.noAi()&&m.noGravity&&!m.baby()
+                &&m.growth!=null&&m.growth.inLove()==0&&m.damageCooldown==0&&m.hurtTime==0&&m.death==0
+                &&m.lastPlayer==null&&m.lastLivingAttacker==null&&plainStockMeleeBody(m)&&m.velocity.equals(SavedBodyMotion.REST)
+                &&m.air==300&&!m.ground&&m.impulse==null&&m.frozenTicks==0&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                &&ambientSounds!=null&&(m.appearance==null||m.appearance.sound().equals("minecraft:classic"))&&teams.ordinary(m.uuid);
+    }
+    record FarmDeathPlan(Strike strike,WorldgenRandom.Legacy.State before,WorldgenRandom.Legacy.State after,
+                         int reward,ResidentIdleAmbient.Sound sound){}
+    FarmDeathPlan stockFarmDeathPlan(Target target,float amount,Vec3 source,UUID attacker){
+        if(!stockFarmDeathPotential(target))return null;
+        var m=mobs.get(target.uuid());var peer=players.get(attacker);
+        if(peer==null||!peer.position().equals(source)||m.box().intersects(peer.box()))return null;
+        double x=source.x()-m.pos.x(),z=source.z()-m.pos.z();
+        if(x*x+z*z<(double)1e-5F)return null;
+        var strike=planStrike(target,amount,HitKind.ORDINARY);
+        if(strike==null||strike.timing().hit()!=CombatRules.Hit.FULL||strike.dealt()<target.health())return null;
+        var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+        if(voice==null)return null;
+        var before=m.savedAmbientRandom.snapshot();
+        var random=WorldgenRandom.Legacy.fromState(before);
+        // Full lethal Living.hurt_server is drawless with this noncoincident
+        // push and plain defense. Mob.hurt_as_living draws death voice first,
+        // including Silent; Mob.experience_reward then draws the adult's 1..3.
+        var sound=new ResidentIdleAmbient().death(voice,m.pos,random,m.presentation.silent());
+        int xp=1+random.nextInt(3);
+        return new FarmDeathPlan(strike,before,random.snapshot(),xp,sound);
+    }
+    void checkFarmDeathPlan(FarmDeathPlan plan){
+        var m=mobs.get(plan.strike().target().uuid());
+        if(m==null||m.savedAmbientRandom==null||!m.savedAmbientRandom.snapshot().equals(plan.before()))
+            throw new IllegalStateException("stock farm death body receipt changed");
+    }
+    void finishStockFarmDeath(FarmDeathPlan plan){
+        var m=mobs.get(plan.strike().target().uuid());
+        if(m==null||m.health!=0||m.savedAmbientRandom!=null)
+            throw new IllegalStateException("stock farm terminal body changed");
+        m.terminalFarmDeathRandom=plan.after();
+        if(plan.sound()!=null)ambientSounds.accept(plan.sound());
+    }
+    boolean stockPrimaryReady(Target target,Vec3 source,float amount,boolean exactFarmDeath){
         var m=mobs.get(target.uuid());
         if(m==null||m.id!=target.entity()||m.health!=target.health()||!plainStockMeleeBody(m))return false;
         double x=source.x()-m.pos.x(),z=source.z()-m.pos.z();
         if(.4F*(1-m.defense.resistance())>0&&x*x+z*z<(double)1e-5F)return false;
         var plan=planStrike(target,amount,HitKind.ORDINARY);
-        return plan==null||plan.dealt()<target.health()||!world.mobDrops();
+        return plan==null||plan.dealt()<target.health()||!world.mobDrops()||exactFarmDeath;
     }
     void resetStockStrikeIdle(Target target){
         var m=mobs.get(target.uuid());

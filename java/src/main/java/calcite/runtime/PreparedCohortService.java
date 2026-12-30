@@ -1325,7 +1325,7 @@ public final class PreparedCohortService {
                                     }
                                 });
                                 owner.withCohortInput((source,request)->{
-                                    var resident=owner.residentTarget(request.entity());
+                                    var resident=owner.residentTarget(request.entity(),request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK);
                                     if(resident.isPresent()){
                                         if(afterTick.allowResidentInteraction(new ResidentInteraction(
                                                 player(source),resident.orElseThrow(),request))){

@@ -1092,6 +1092,9 @@ public final class StockPlayInventoryOwner {
     void countDirectVictimDamage(String kind,float amount){
         check();if(statistics!=null&&amount>0F&&amount<3.4028235e37F)statistics.awardCustom(kind,Math.round(amount*10F));
     }
+    void countKilledResident(String species){
+        check();if(statistics!=null)statistics.award("minecraft:killed",species,1);
+    }
     void countMeleeDamage(float dealt){
         check();if(statistics!=null)statistics.awardCustom("damage_dealt",Math.round(dealt*10F));
     }

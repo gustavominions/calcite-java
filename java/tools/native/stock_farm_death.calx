@@ -1,0 +1,121 @@
+/// Actual native authored adult farm loot tables and native body/item/orb
+/// constructors, using the same precise already-held stock terminal source.
+module stock_farm_death
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.loot.{Loot,LootParams,LootEntity,roll_table}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import random.source.{RandomSource}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{mix_stafford13}
+import world.random_sequences.{sequence_of}
+import world.body.{EntitySound}
+import world.entity_data.{SILENT,Value}
+import world.damage.{Damage}
+import world.living.{LivingFacts,Ward,Warding}
+import world.mob.{COW,MOOSHROOM,PIG,SHEEP,CHICKEN,Mob}
+import world.variants.{MobFacts}
+import world.item_entity.{ItemEntity}
+import world.experience_orb.{ExperienceOrb,orb_values}
+import std.env.{args}
+struct Bare {}
+impl Warding for Bare {
+    fn protection<R: RandomSource,V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32,List<String>){
+        _=worn;_=params;_=random;_=theirs;return (0.0f32,[])
+    }
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool,List<String>){
+        _=worn;_=params;_=random;return (false,[])
+    }
+    fn armor_effects<R: RandomSource>(self, weapon: Tag, params: LootParams, random: mut R) -> (List<(Tag,i32)>,List<String>){
+        _=weapon;_=params;_=random;return ([],[])
+    }
+}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    let lf=LivingFacts.new(f)
+    let kinds=builtin_entries(7)
+    let variants=MobFacts.vanilla(4,[1],[2])
+    var case=0
+    for (k,species) in [COW,MOOSHROOM,PIG,SHEEP,CHICKEN].enumerate(){
+        let name=["cow","mooshroom","pig","sheep","chicken"][k]
+        var kind=0u32
+        for n in 0..kinds.len(){if kinds[n]==name{kind=u32.wrap(n)}}
+        let table="minecraft:entities/{name}"
+        var seq=sequence_of(42i64,some(table.copy()))
+        for color in 0..(if species==SHEEP{16}else{1}){
+          for sheared in 0..(if species==SHEEP{2}else{1}){
+            for fire in 0..(if species==CHICKEN{1}else{2}){
+              for silent in 0..2{
+                let base=155i64+i64(case)*791i64
+                let level_seed=9871i64+i64(case)
+                var m=Mob.made(lf,variants,species,kind,1,mix_stafford13(base^1i64),8.5,64.5,8.5)
+                m.living.body.fire=if fire==1{12}else{0}
+                m.living.body.on_ground=false
+                m.living.data.set(SILENT,Value.Bool(silent==1))
+                if species==SHEEP{m.set_color(color);if sheared==1{m.shear_wool()}}
+                let before=m.living.body.random.raw_seed()
+                var d=Damage.of(lf.damage,"player_attack")
+                d.player=some((1i64,2i64));d.cause=91;d.direct=91;d.living_cause=true;d.at=some((6.0,64.5,8.5))
+                var sounds=List<EntitySound>();var missing=List<String>()
+                let h=m.hurt(lf,lf.damage,d,40.0f32,0,Ward(),Bare{},mut sounds,mut missing)
+                assert(h.hurt and h.dies and h.full and missing.is_empty(),"{missing}")
+                let victim=m.loot_entity()
+                let player=LootEntity{kind:String("minecraft:player")}
+                let params=LootParams{origin:some((8.5,64.5,8.5)),this_entity:true,this:some(victim),damage_source:true,
+                    attacker:some(player.copy()),direct_attacker:some(player.copy()),killed_by_player:true,
+                    attacking_player:some(player),damage_tags:some(lf.damage.tags_of(d.kind)),damage_kind:d.kind}
+                let rows=roll_table(loot,f,EmptyLevel{},mut seq,params,table.copy(),mut missing)
+                assert(missing.is_empty(),"{table} {missing}")
+                var stacks=List<Tag>()
+                for r in rows{if let item=r{
+                    let Tag.Compound(t)=item.copy() else panic("not item")
+                    let count=if t.contains("count"){t["count"].number_int()!}else{1}
+                    if count>0{stacks.push(item.copy())}
+                }}
+                let (lo,hi)=seq.seeds()
+                let reward=m.experience_reward()
+                var level=LegacyRandom.new(level_seed)
+                let values=orb_values(reward);var picks=List<i32>()
+                for _ in values{picks.push(level.next_int_below(40))}
+                let pitch=if sounds.is_empty(){0u32}else{sounds[0].pitch.to_bits()}
+                let b=m.living.body.copy()
+                println("d {case} {name} {color} {sheared} {fire} {silent} {base} {level_seed} {before} {b.random.raw_seed()} {reward} {lo} {hi} {level.raw_seed()} {pitch} {stacks.len()} {b.vx.to_bits()} {b.vy.to_bits()} {b.vz.to_bits()}")
+                var cursor=1
+                for stack in stacks{
+                    cursor+=1
+                    let Tag.Compound(t)=stack.copy() else panic("item")
+                    let Tag.Str(key)=t["id"] else panic("key")
+                    let count=if t.contains("count"){t["count"].number_int()!}else{1}
+                    let item=ItemEntity.new(cursor,mix_stafford13(base^i64(cursor)),8.5,64.5,8.5,stack.copy())
+                    let body=item.body
+                    println("i {case} {cursor} {key} {count} {body.uuid.0} {body.uuid.1} {body.y_rot.to_bits()} {body.vx.to_bits()} {body.vy.to_bits()} {body.vz.to_bits()} {body.random.raw_seed()}")
+                }
+                var existing=List<(i32,i32)>()
+                for j in 0..values.len(){
+                    let value=values[j];let pick=picks[j];var merge=0
+                    for (id,v) in existing{if v==value and (id-pick)%40==0{merge=id;break}}
+                    if merge!=0{println("m {case} {merge} {value} {pick}");continue}
+                    cursor+=1
+                    let orb=ExperienceOrb.new(cursor,mix_stafford13(base^i64(cursor)),8.5,64.5,8.5,value)
+                    let body=orb.body
+                    existing.push((cursor,value))
+                    println("o {case} {cursor} {value} {pick} {body.uuid.0} {body.uuid.1} {body.y_rot.to_bits()} {body.vx.to_bits()} {body.vy.to_bits()} {body.vz.to_bits()} {body.random.raw_seed()}")
+                }
+                case+=1
+              }
+            }
+          }
+        }
+    }
+}

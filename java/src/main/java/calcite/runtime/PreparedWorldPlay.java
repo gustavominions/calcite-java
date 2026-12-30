@@ -2848,7 +2848,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     /** Apply a paired, authorized ordinary attack on the shared world owner. */
     private byte[] peerHurtAnimation;
-    Optional<UUID> residentTarget(int entity)throws IOException {
+    Optional<UUID> residentTarget(int entity)throws IOException {return residentTarget(entity,false);}
+    private boolean plainStockFarmKiller(){
+        if(stockInventory==null||replayRandom!=null||stockViewAudit!=null)return false;
+        for(var piece:stockInventory.equipment().values())if(piece!=null)for(var change:piece.patch())
+            if(change.component()!=ScalarItemStacks.Component.DAMAGE)return false;
+        return StockPlayerMeleeReceipt.supports(stockInventory.held())&&!StockEquipmentSlots.enchanted(stockInventory.held());
+    }
+    Optional<UUID> residentTarget(int entity,boolean attack)throws IOException {
         bindOwner();
         if(ticketWorld==null||entry==null||residentMobTracker==null||!residentMobTracker.knows(entity))return Optional.empty();
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElse(null);
@@ -2865,14 +2872,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         // The existing, authorized paired interaction/attack may use the
         // entity's body RNG. Retire only its narrow saved-idle receipt;
         // do not relax reach, tracking, target or interaction authority.
-        items.retireSavedResidentAmbient(target);
+        // Keep the already verified private source through this read-only
+        // attack lookup only for the bounded ordinary farm terminal owner.
+        if(!attack||!plainStockFarmKiller()||!items.stockFarmDeathPotential(target))items.retireSavedResidentAmbient(target);
         return Optional.of(target.uuid());
     }
     void attackResident(int entity)throws IOException {
         bindOwner();
         if(combat==null||stockInventory==null)return;
         var held=stockInventory.held();
-        if(!StockEquipmentSlots.simpleAttack(held)||residentTarget(entity).isEmpty())return;
+        if(!StockEquipmentSlots.simpleAttack(held)||residentTarget(entity,true).isEmpty())return;
         var items=ticketWorld.liveItems(currentDimension(entry.join().dimension())).orElseThrow();
         var target=items.mobTarget(entity).orElseThrow();
         var swing=combat.swingResident(target.box(),LiveCombatEnchantments.meleeBonus(held,target.type())).orElse(null);
@@ -2884,13 +2893,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 StockEquipmentSlots.attribute(stockInventory.equipment(),"minecraft:attack_knockback",0)!=0
                 ?null:fighter.nativeMeleeReceipt();
         if(receipt!=null){
-            var nativeHit=items.stockPrimaryStrike(target,swing.damage(),source.position(),peerId(),held);
+            var nativeHit=items.stockPrimaryStrike(target,swing.damage(),source.position(),peerId(),held,plainStockFarmKiller());
             if(nativeHit!=null){
-                if(!nativeHit.accepted()){receipt.missed();return;}
+                if(!nativeHit.accepted()){items.retireSavedResidentAmbient(target);receipt.missed();return;}
                 var peer=peerState().orElseThrow();
                 peerResidentStrike.accept(peer,nativeHit);
-                if(advancementLedger!=null&&nativeHit.afterHealth()<=0)
-                    applyAdvancementRewards(advancementLedger.killed(target.type(),advancementTime));
+                if(nativeHit.afterHealth()<=0){
+                    stockInventory.countKilledResident(target.type());
+                    if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.killed(target.type(),advancementTime));
+                }
                 var box=target.box();var middle=new calcite.game.Vec3(target.position().x(),
                         target.position().y()+(box.maxY()-box.minY())*.5,target.position().z());
                 receipt.complete(held,swing,target.entity(),middle,target.health()-nativeHit.afterHealth(),
@@ -2898,6 +2909,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 return;
             }
         }
+        items.retireSavedResidentAmbient(target);
         var hit=items.prepareMobStrike(target,swing.damage(),source.position(),peerId(),held);
         if(hit==null)return;
         hit.run();

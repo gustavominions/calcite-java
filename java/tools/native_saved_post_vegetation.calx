@@ -1,0 +1,193 @@
+/// Complete native deterministic dry vegetation/snow/carpet and double-plant
+/// support rows plus actual Level generation postProcessGeneration.
+module native_saved_post_vegetation
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatWorld}
+import world.pos.{ChunkPos}
+import world.level_writer.{UPDATE_KNOWN_SHAPE,UPDATE_SKIP_ON_PLACE}
+import world.post_process.{post_process}
+import worldgen.facts.{Facts,SHAPE_SURVIVE_OR_AIR,SHAPE_DOUBLE_PLANT,SHAPE_SMALL_DRIPLEAF,SURVIVE_NONE,
+    SURVIVE_VEGETATION,SURVIVE_DOUBLE_PLANT,SURVIVE_SMALL_DRIPLEAF,SURVIVE_MUSHROOM,SURVIVE_SNOW_LAYER,
+    SURVIVE_LEAF_LITTER,SURVIVE_CARPET,PLACE_ON_CONFIGURED,PLACE_ON_OTHER}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.terrain.{Filled}
+import worldgen.biome_manager.{Zoom}
+import world.blocks.{STATE_COUNT}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env,can_survive}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn named(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn prop(f: Facts,s: u32,k: str,v: str) -> u32 {return f.with_name(s,String(k),String(v))!}
+fn put(level: mut Level,x: i32,y: i32,z: i32,s: u32) {
+    if not level.set_block(x,y,z,s,UPDATE_KNOWN_SHAPE|UPDATE_SKIP_ON_PLACE) {panic("fixture placement {x} {y} {z}")}
+}
+fn snapshot(level: Level,out: mut List<u8>) {
+    for cz in -1..2 {for cx in -1..2 {for y in -64..320 {for z in 0..16 {for x in 0..16 {
+        word(mut out,level.spawn_state(cx*16+x,y,cz*16+z))
+    }}}}}
+}
+struct Owner {block: u32,lower: u32,group: u32,paired: bool}
+struct Support {key: String,representative: u32}
+struct Mark {x:i32,y:i32,z:i32}
+fn dry(f: Facts,s: u32) -> u32 {
+    if f.get_bool(s,"waterlogged") {return f.with_bool(s,String("waterlogged"),false)!}
+    return s
+}
+fn family(f: Facts,block: u32) -> (bool,String)? {
+    let shape=f.shape_kind(block)
+    let survive=f.survive_kind(block)
+    let place=f.place_on_kind(block)
+    if shape==SHAPE_SURVIVE_OR_AIR {
+        if survive==SURVIVE_NONE or survive==SURVIVE_MUSHROOM or survive==SURVIVE_SNOW_LAYER or survive==SURVIVE_LEAF_LITTER or survive==SURVIVE_CARPET {
+            return some((false,"survive:{survive}"))
+        }
+        if survive==SURVIVE_VEGETATION and place!=PLACE_ON_OTHER {
+            if place==PLACE_ON_CONFIGURED {return some((false,"configured:{f.codec.blocks.name(block)}"))}
+            return some((false,"vegetation:{place}"))
+        }
+    }
+    if (shape==SHAPE_DOUBLE_PLANT and survive==SURVIVE_DOUBLE_PLANT) or (shape==SHAPE_SMALL_DRIPLEAF and survive==SURVIVE_SMALL_DRIPLEAF) {
+        if place==PLACE_ON_OTHER {return none}
+        if place==PLACE_ON_CONFIGURED {return some((true,"paired:{f.codec.blocks.name(block)}"))}
+        return some((true,"paired:{survive}:{place}"))
+    }
+    return none
+}
+fn layout(f: Facts,plains: i32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marks=List<List<u16>>()
+        for _ in 0..24 {marks.push(List<u16>())}
+        chunks.push(RegionChunk.of(f,Filled {min_y:-64,height:384,states:[u16.wrap(f.ids.air_state);98304],
+                ocean_floor:[-64;256],world_surface:[-64;256],marked:marks}))
+        biomes.push(Shared([plains;1536]))
+    }
+    return Region.around(0,0,chunks,Zoom {chunk_x:0,chunk_z:0,min_y:-64,height:384,seed:1,chunks:biomes},0,63,AnyRandom.Xoroshiro(XoroshiroRandom.new(1)))
+}
+fn region_put(f: Facts,r: mut Region,x:i32,y:i32,z:i32,st:u32) {
+    if r.state(f,x,y,z)! !=st and not r.set_block(f,x,y,z,st,276) {panic("native support fixture write")}
+}
+fn sample(_f: Facts,level: mut Level,x:i32,y:i32,z:i32,state:u32) {
+    if level.spawn_state(x,y,z)!=state {put(mut level,x,y,z,state)}
+}
+fn pos(i:i32) -> (i32,i32,i32) {return (2+(i%4)*4,48+4*(i/16),2+((i/4)%4)*4)}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let count=u32.wrap(blocks.entries.len())
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let context=ChunkContext {format:ChunkFormat.new(reg)!,table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    let plains=u32.wrap(biomes.id_named(String("minecraft:plains"))!)
+    let air=f.ids.air_state
+    var ground=FlatWorld.new(FlatBlocks {bedrock:air,dirt:air,grass_block:air,biome:plains},table)
+    var level=Level.new(10,10)
+    level.ground(ground.take_chunk()!)
+    level.open(none,context,none)
+    let center=ChunkPos {x:0,z:0}
+    level.load_spawn(center)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {for z in -reach..reach+1 {
+        if not level.read_chunk(ChunkPos {x:x,z:z},[],Loaded.Generate,[]) {panic("native level did not admit stock column")}
+    }}
+    if not level.full_around(center,SPAWN_RADIUS) {panic("native stock halo not full")}
+    level.add_player(center,1)
+    level.pump()
+    level.set_env(env.copy())
+    var owners=List<Owner>()
+    var support=List<Support>()
+    for block in 0u32..count {
+        let (paired,key)=family(f,block) else continue
+        var state=dry(f,f.default_state(block))
+        if paired {state=prop(f,state,"half","lower")}
+        // Only the dry non-fluid body whose exact support is independent of
+        // brightness, emitted ticks or an unowned changing block entity.
+        if f.fluid(state)!=0 {continue}
+        var group=-1
+        for i in 0..support.len() {if support[i].key==key {group=i32.wrap(i);break}}
+        if group<0 {group=i32.wrap(support.len());support.push(Support {key:key,representative:state})}
+        owners.push(Owner {block:block,lower:state,group:u32.wrap(group),paired:paired})
+    }
+    var r=layout(f,i32.wrap(plains))
+    var matrix=List<List<u8>>()
+    for rule in support {
+        region_put(f,mut r,8,48,8,rule.representative)
+        var data=List<u8>()
+        for state in 0u32..STATE_COUNT {
+            if f.lidded(state) or f.block(state)==f.ids.moving_piston or f.has_offset_collision(state) {data.push(2u8);continue}
+            region_put(f,mut r,8,47,8,state)
+            data.push(if can_survive(env,r,rule.representative,8,48,8)! {1u8} else {0u8})
+        }
+        matrix.push(data)
+    }
+    // Real Level dry postprocess proof for every emitted native owner:
+    // two known surviving/dead support options per single, complete valid
+    // double and both missing halves plus a failing lower then upper.
+    let samples: List<u32>=[air,named(f,"stone"),named(f,"dirt"),named(f,"grass_block"),named(f,"farmland"),named(f,"sand"),named(f,"soul_sand"),named(f,"moss_block"),named(f,"clay"),named(f,"crimson_nylium"),named(f,"warped_nylium"),named(f,"water"),named(f,"ice"),named(f,"oak_leaves"),named(f,"netherrack"),named(f,"mud"),named(f,"podzol"),named(f,"mycelium"),prop(f,named(f,"snow"),"layers","8")]
+    var marks=List<Mark>()
+    var i=0
+    for owner in owners {
+        let mask=matrix[usize(owner.group)].copy()
+        var yes=List<u32>()
+        var no=List<u32>()
+        for sample_state in samples {if mask[usize(sample_state)]==1u8 {yes.push(sample_state)} else if mask[usize(sample_state)]==0u8 {no.push(sample_state)}}
+        if yes.is_empty() {panic("no native static valid sample for {f.codec.blocks.name(owner.block)}")}
+        if no.is_empty() {no.push(yes[0])}
+        let valid=yes[0]
+        let invalid=no[0]
+        if owner.paired {
+            let upper=prop(f,owner.lower,"half","upper")
+            let (x,y,z)=pos(i);i+=1
+            sample(f,mut level,x,y-1,z,valid);sample(f,mut level,x,y,z,owner.lower);sample(f,mut level,x,y+1,z,upper)
+            marks.push(Mark {x:x,y:y,z:z});marks.push(Mark {x:x,y:y+1,z:z})
+            let (a,b,c)=pos(i);i+=1
+            sample(f,mut level,a,b-1,c,valid);sample(f,mut level,a,b,c,owner.lower);marks.push(Mark {x:a,y:b,z:c})
+            let (u,v,w)=pos(i);i+=1
+            sample(f,mut level,u,v,w,upper);marks.push(Mark {x:u,y:v,z:w})
+            let (j,k,l)=pos(i);i+=1
+            sample(f,mut level,j,k-1,l,invalid);sample(f,mut level,j,k,l,owner.lower);sample(f,mut level,j,k+1,l,upper)
+            marks.push(Mark {x:j,y:k,z:l});marks.push(Mark {x:j,y:k+1,z:l})
+        } else {
+            let support_cases=[valid,invalid,yes[if yes.len()>1 {1usize} else {0usize}],no[if no.len()>1 {1usize} else {0usize}]]
+            for below in support_cases {
+                let (x,y,z)=pos(i);i+=1
+                sample(f,mut level,x,y-1,z,below);sample(f,mut level,x,y,z,owner.lower);marks.push(Mark {x:x,y:y,z:z})
+            }
+        }
+    }
+    var out=List<u8>()
+    word(mut out,0x50564547u32);word(mut out,count);word(mut out,STATE_COUNT);word(mut out,u32.wrap(support.len()));word(mut out,u32.wrap(owners.len()))
+    for owner in owners {word(mut out,owner.block);word(mut out,owner.group);word(mut out,owner.lower);word(mut out,if owner.paired {1u32} else {0u32})}
+    for bytes in matrix {for b in bytes {out.push(b)}}
+    word(mut out,u32.wrap(marks.len()))
+    for mark in marks {word(mut out,u32.wrap(mark.x));word(mut out,u32.wrap(mark.y));word(mut out,u32.wrap(mark.z))}
+    snapshot(level,mut out)
+    for mark in marks {
+        let before=level.spawn_state(mark.x,mark.y,mark.z)
+        if f.fluid(before)!=0 {panic("dry source unexpectedly fluid")}
+        post_process(env,mut level,mark.x,mark.y,mark.z)!
+    }
+    snapshot(level,mut out)
+    write(out)
+    flush()
+}
