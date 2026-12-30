@@ -1,0 +1,70 @@
+// Native loader data event and actual plugin-file saver; the cut driver uses
+// the autosave_in countdown from Network.tick / autosave without linking the
+// entire server binary.
+module trusted_autosave_fixture
+import plugin.loader.{PluginHost,Settings,Notice}
+import plugin.storage.{DataFiles,DiskFiles,Owner,Store}
+import plugin.abi_v1.{AbiHandle,LIFETIME_SAVED,EVENT_AUTOSAVE,SCOPE_GLOBAL,HANDLE_WORLD}
+import server.saving.{Saving}
+import storage.players.{PlayerFiles}
+import std.env.{args}
+import std.net.{Net}
+import std.fs.{make_dir_all,is_file}
+import std.bytes.{hex}
+fn lines(host:mut PluginHost,cut:str){
+    for n in host.take_notices(){
+        if let Notice.Log(_,_,line)=n {println("{cut}\t{line}")}
+        if let Notice.Faulted(f)=n {panic("plugin fault: {f.message}")}
+    }
+}
+fn saved(dir:String,cut:str,count:u8){
+    let disk:dyn DataFiles=DiskFiles {root:dir.copy()}
+    var store=Store.new()
+    assert(store.load(disk,String("saveprobe"),Owner.Global)==none)
+    let record=store.read(disk,String("saveprobe"),Owner.Global,LIFETIME_SAVED,String("Saves"))
+    assert(record==[10u8,3,0,1,110,0,0,0,count,0])
+    println("{cut}\tdisk {hex(record)}")
+}
+fn save(host:mut PluginHost,saving:mut Saving){
+    host.settle_service_writes()
+    host.flush_services(mut saving)
+    saving.wait()
+    for notes in saving.take_done(){assert(notes.is_empty(),"save refused: {notes}")}
+}
+pub fn main(){
+    let argv=args();let dir=argv[0].copy()
+    var settings=Settings{dir:"{dir}/plugins",cache:"{dir}/cache",reports:"{dir}/reports",universe:dir.copy(),trusted:["saveprobe"]}
+    settings.budgets.tick_ms=500
+    var host=PluginHost.start(settings,[])
+    assert(host.listens(EVENT_AUTOSAVE))
+    host.bindings.worlds=some(Shared([(AbiHandle.make(HANDLE_WORLD,0,1).raw,String("minecraft:overworld"))]))
+    let world="{dir}/world"
+    make_dir_all("{world}/players/data")!
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:"{world}/players/data"},world,net.waker()!)
+    lines(mut host,"startup")
+    var remaining=2i32
+    var count=0u8
+    for tick in 1..6 {
+        host.new_tick()
+        if tick==4 {remaining=remaining.min(1)}
+        // Native remaining decrements once per completed nonterminal tick.
+        if tick==5 {break}
+        remaining-=1
+        if remaining<=0 {
+            remaining=6000
+            count+=1
+            let cut=if count==1{"first"}else{"second"}
+            let before=host.permission_tick
+            _=host.dispatch_event(EVENT_AUTOSAVE,SCOPE_GLOBAL,[10,0])
+            assert(host.permission_tick==before)
+            lines(mut host,cut)
+            save(mut host,mut saving)
+            saved(dir.copy(),cut,count)
+        } else {
+            lines(mut host,if tick==1{"before"}else{"between"})
+            if tick==1 {save(mut host,mut saving);lines(mut host,"manual");assert(not is_file("{dir}/plugins-data/saveprobe/global.dat"))}
+        }
+    }
+    host.shutdown();lines(mut host,"shutdown");saved(dir.copy(),"shutdown",2)
+}

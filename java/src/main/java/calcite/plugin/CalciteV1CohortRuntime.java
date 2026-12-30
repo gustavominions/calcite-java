@@ -260,6 +260,10 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         playChannels=!host.playChannelNames().isEmpty();
     }
 
+    // This cut is only for the existing trusted Java owner, not guest event registration.
+    @Override public boolean wantsStockAutosave(){return next.wantsStockAutosave();}
+    @Override public void stockAutosave()throws IOException{next.stockAutosave();}
+
     @Override public void beforeTick(long tick) throws IOException {
         init(tick);
         this.tick = tick;

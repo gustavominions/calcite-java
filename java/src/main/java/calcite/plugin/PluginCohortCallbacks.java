@@ -64,6 +64,19 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public Optional<calcite.runtime.ReplayInputTape> inputTape() { return next.inputTape(); }
 
+    @Override public boolean wantsStockAutosave(){return !plugins.plugins().isEmpty()||next.wantsStockAutosave();}
+    @Override public void stockAutosave()throws IOException {
+        if(noticeWorld!=null){
+            // Native data_event runs in the current turn, without beginning
+            // another plugin tick. Its committed records join this save cut.
+            if(plugins.listens("autosave"))plugins.dispatch(new PluginEvent("autosave",PluginEvent.Scope.GLOBAL,
+                    false,Map.of(),Set.of()));
+            try{plugins.flush();}
+            catch(IOException failure){System.err.println("Plugin data checkpoint failed: "+failure.getMessage());}
+        }
+        next.stockAutosave();
+    }
+
     @Override public boolean offersLocalStockMenus(){return next.offersLocalStockMenus();}
     @Override public Optional<calcite.runtime.LocalStockMenu> localStockMenu(long tick,PreparedCohortService.Player player){
         return next.localStockMenu(tick,player);

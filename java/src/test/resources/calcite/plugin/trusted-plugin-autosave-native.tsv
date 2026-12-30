@@ -1,0 +1,7 @@
+first	early 1
+first	observe 1
+first	disk 0a0300016e0000000100
+second	early 2
+second	observe 2
+second	disk 0a0300016e0000000200
+shutdown	disk 0a0300016e0000000200

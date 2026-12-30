@@ -575,6 +575,13 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer);
     }
 
+    /** Only the existing periodic map owner lends the identity of its
+     * exact private stage and before-image across this physical move. */
+    static Image writeOwnedMapData(Image source,CompoundTag data,StagedWitness observer,
+            StagedWitness beforeMove)throws IOException{
+        return writeSingleSavedData(source,data,()->{},observer,beforeMove);
+    }
+
     @FunctionalInterface interface RandomSequenceJournal {void durable(Staged stage,byte[] raw)throws IOException;}
     @FunctionalInterface interface RandomSequenceLease {void verify()throws IOException;}
     @FunctionalInterface interface RandomSequenceReissueWitness {
@@ -822,18 +829,23 @@ final class WorldTimeFiles {
     /** D188 stock saved-data replacement, not the level.dat safe_replace/backup path. */
     private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
             StagedWitness observer)throws IOException{
+        return writeSingleSavedData(source,data,begins,observer,null);
+    }
+    private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
+            StagedWitness observer,StagedWitness beforeMove)throws IOException{
         byte[] encoded=AnvilCompression.GZIP.compress(savedDataBytes(source,data));
         source.verifyWritable();
         // Match replace_file: an identical compressed image is already the save.
         // No temp file, journal witness, rename or fsync for this unchanged data.
         if(Arrays.equals(source.bytes(),encoded))return source;
-        try(var stage=Stage.copy(source.path(),encoded)){
+        try(var stage=beforeMove==null?Stage.copy(source.path(),encoded):Stage.copyExisting(source.path(),encoded)){
             var expected=stage.image();
             if(!Arrays.equals(encoded,expected.bytes()))throw new IOException("staged saved data changed before publication");
             source.verifyWritable();
             notifyStaged(observer,List.of(stage));
             begins.run();
             source.verifyWritable();
+            if(beforeMove!=null)notifyStaged(beforeMove,List.of(stage));
             stage.publish(ignored->{});
             return expected;
         }
@@ -861,8 +873,9 @@ final class WorldTimeFiles {
         for(var stage:stages)stage.verifySavedSource();
     }
 
-    private record Stage(Path temporary,Path target,Image savedSource,byte[] planned) implements AutoCloseable {
+    private record Stage(Path temporary,Path target,Image savedSource,byte[] planned,Object heldKey) implements AutoCloseable {
         static Stage copy(Path target,byte[] bytes)throws IOException{return stage(target,bytes,false,null,null);}
+        static Stage copyExisting(Path target,byte[] bytes)throws IOException{return stage(target,bytes,false,null,bytes,true);}
         static Stage gzip(Path target,byte[] bytes)throws IOException{return stage(target,bytes,true,null,null);}
 
         /** D188 SavedFiles, excluding level.dat and level.dat_old safe_replace. */
@@ -884,7 +897,7 @@ final class WorldTimeFiles {
             if(savedSource!=null)savedSource.verifyWritable();
         }
 
-        private static void ensureParent(Path parent)throws IOException {
+        private static void ensureParent(Path parent,boolean existing)throws IOException {
             // A newly created realm may not have a saved-data directory yet. Validate
             // every existing component without following links before creating children.
             Path absolute=parent.toAbsolutePath().normalize();
@@ -895,6 +908,7 @@ final class WorldTimeFiles {
                     if(!Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
                         throw new IOException("expected a real save directory: "+current);
                 }catch(NoSuchFileException missing) {
+                    if(existing)throw missing;
                     Files.createDirectory(current);
                     RescueFilesystem.syncDirectory(current.getParent());
                 }
@@ -902,15 +916,34 @@ final class WorldTimeFiles {
         }
 
         private static Stage stage(Path target,byte[] bytes,boolean gzip,Image savedSource,byte[] planned)throws IOException {
-            ensureParent(target.getParent());
+            return stage(target,bytes,gzip,savedSource,planned,false);
+        }
+        private static Stage stage(Path target,byte[] bytes,boolean gzip,Image savedSource,byte[] planned,boolean existing)throws IOException {
+            ensureParent(target.getParent(),existing);
             var tmp = Files.createTempFile(target.getParent(), ".calcite-time-", ".pending");
+            Object key=null;
             try {
-                if (gzip) try (var output = new GZIPOutputStream(Files.newOutputStream(tmp))) { output.write(bytes); }
-                else Files.write(tmp, bytes);
-                try (var file = FileChannel.open(tmp, StandardOpenOption.WRITE, NOFOLLOW_LINKS)) { file.force(true); }
-                return new Stage(tmp,target,savedSource,planned);
+                if(existing){
+                    key=Files.readAttributes(tmp,BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey();
+                    if(key==null)throw new IOException("map stage has no held physical identity");
+                    try(var file=FileChannel.open(tmp,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+                        var a=Files.readAttributes(tmp,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                        if(!a.isRegularFile()||!key.equals(a.fileKey())||file.size()!=0)
+                            throw new IOException("map stage changed before writing");
+                        var data=ByteBuffer.wrap(bytes);
+                        while(data.hasRemaining())if(file.write(data)<=0)throw new IOException("map stage write stalled");
+                        file.force(true);
+                    }
+                    if(!key.equals(Files.readAttributes(tmp,BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey()))
+                        throw new IOException("map stage changed after forcing");
+                }else{
+                    if (gzip) try (var output = new GZIPOutputStream(Files.newOutputStream(tmp))) { output.write(bytes); }
+                    else Files.write(tmp, bytes);
+                    try (var file = FileChannel.open(tmp, StandardOpenOption.WRITE, NOFOLLOW_LINKS)) { file.force(true); }
+                }
+                return new Stage(tmp,target,savedSource,planned,key);
             } catch (IOException | RuntimeException failure) {
-                try { Files.deleteIfExists(tmp); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+                try { removeStage(tmp,key,existing); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
             }
         }
@@ -925,6 +958,10 @@ final class WorldTimeFiles {
 
         private void publish(Witness witness,boolean metadata)throws IOException{
             verifySavedSource();
+            if(heldKey!=null){
+                var a=Files.readAttributes(temporary,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!a.isRegularFile()||!heldKey.equals(a.fileKey()))throw new IOException("map stage moved before publication");
+            }
             if(metadata){
                 MetadataPublication.moveWithRetry(temporary,target);
                 MetadataPublication.syncMoved(target);
@@ -935,6 +972,15 @@ final class WorldTimeFiles {
             witness.published(target);
         }
 
-        @Override public void close() throws IOException { Files.deleteIfExists(temporary); }
+        private static void removeStage(Path temporary,Object key,boolean owned)throws IOException{
+            if(!owned){Files.deleteIfExists(temporary);return;}
+            try{
+                var a=Files.readAttributes(temporary,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(key==null||!a.isRegularFile()||!key.equals(a.fileKey()))
+                    throw new IOException("map stage cleanup source changed");
+                Files.delete(temporary);
+            }catch(NoSuchFileException absent){/* definitive move or no current stage */}
+        }
+        @Override public void close() throws IOException { removeStage(temporary,heldKey,heldKey!=null); }
     }
 }

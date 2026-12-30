@@ -161,6 +161,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Map<String,LinkedHashMap<ChunkPos,StockPoiUpdates.Plan>> pendingStockPois=new LinkedHashMap<>();
     private StockClockSave stockClockSave;
     private calcite.runtime.StockMapScaling stockMapScaling;
+    private StockMapStore stockMapStore;
     private StockCommandStorage stockCommandStorage;
     private StockScoreboardSave stockScoreboardSave;
     private StockRandomSequenceSave ordinaryRandomSequenceOwner;
@@ -1020,7 +1021,14 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized calcite.runtime.StockMapScaling stockMapScaling() {
         active();
         if(lock.isShared())throw new IllegalStateException("map storage requires an exclusive world lease");
-        if(stockMapScaling==null)stockMapScaling=new calcite.runtime.StockMapScaling(new calcite.runtime.StockMapScaling.Store() {
+        if(stockMapScaling==null){
+            stockMapStore=new StockMapStore();
+            stockMapScaling=new calcite.runtime.StockMapScaling(stockMapStore);
+        }
+        return stockMapScaling;
+    }
+
+    private final class StockMapStore implements calcite.runtime.StockMapScaling.Store {
             private final Map<Integer,Optional<calcite.runtime.StockMapScaling.MapData>> maps=new HashMap<>();
             private final Map<Integer,WorldTimeFiles.Image> frameSources=new HashMap<>();
             private final LinkedHashMap<Integer,calcite.runtime.StockMapScaling.MapData> dirtyFrames=new LinkedHashMap<>();
@@ -1108,13 +1116,19 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             private boolean publishFrame(int id,calcite.runtime.StockMapScaling.MapData after){
-                    try{requireKnownSave();frameSources.get(id).verifyWritable();}
-                    catch(IOException invalid){return false;}
+                    try{
+                        requireKnownSave();
+                        var cut=stockSavedDataCheckpoint==null?null:stockSavedDataCheckpoint.mapCuts.get(id);
+                        if(cut!=null)cut.verifyLive();
+                        else frameSources.get(id).verifyWritable();
+                    }catch(IOException invalid){return false;}
                     maps.put(id,Optional.of(after));dirtyFrames.put(id,after);
                     return true;
             }
             @Override public void checkpointFrames()throws IOException{
                 synchronized(SavedWorldStart.this){
+                    if(stockSavedDataCheckpoint!=null&&!stockSavedDataCheckpoint.mapCuts.isEmpty())
+                        throw new IOException("stock map checkpoint still awaits owner acceptance");
                     if(dirtyFrames.isEmpty())return;
                     active();requireKnownSave();
                     for(var it=dirtyFrames.entrySet().iterator();it.hasNext();){
@@ -1181,8 +1195,41 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                 }
             }
-        });
-        return stockMapScaling;
+        /** Seal only the actual previously authorized cached map rows. If
+         * exact physical identity is unavailable keep the original sync route. */
+        private LinkedHashMap<Integer,StockMapCheckpointCut> captureCheckpoint(){
+            var cuts=new LinkedHashMap<Integer,StockMapCheckpointCut>();
+            if(dirtyFrames.isEmpty())return cuts;
+            try{
+                Path dir=directory("data/minecraft/maps",true);
+                var parents=StockMapCheckpointCut.Parents.capture(root,dir);
+                if(parents==null)return null;
+                for(var entry:dirtyFrames.entrySet()){
+                    int id=entry.getKey();
+                    var source=frameSources.get(id);
+                    if(id<0||source==null||source.bytes()==null||maps.getOrDefault(id,Optional.empty()).orElse(null)!=entry.getValue()
+                            ||!source.path().equals(dir.resolve(id+".dat")))return null;
+                    var cut=StockMapCheckpointCut.capture(id,entry.getValue(),source,parents);
+                    if(cut==null)return null;
+                    cuts.put(id,cut);
+                }
+                return cuts;
+            }catch(IOException unavailable){return null;}
+        }
+        private void handed(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
+            for(var cut:cuts.values())dirtyFrames.remove(cut.id);
+        }
+        private void accept(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
+            var retained=new LinkedHashMap<Integer,calcite.runtime.StockMapScaling.MapData>();
+            for(var cut:cuts.values()){
+                if(cut.saved!=null)frameSources.put(cut.id,cut.saved);
+                var younger=dirtyFrames.get(cut.id);
+                if(younger!=null||cut.saved==null)
+                    retained.put(cut.id,younger!=null?younger:cut.data);
+            }
+            dirtyFrames.forEach(retained::putIfAbsent);
+            dirtyFrames.clear();dirtyFrames.putAll(retained);
+        }
     }
     /** The actual world checkpoint writes dirty already-owned frame rows. */
     public synchronized void checkpointStockMapFrames()throws IOException{
@@ -2563,12 +2610,13 @@ public final class SavedWorldStart implements AutoCloseable {
         if(schedule.events.dirty())cuts.add(new SavedDataCut(SavedDataKind.SCHEDULE,schedule.image,schedule.events.packed()));
         if(sequences.accessed&&sequences.values.dirty())cuts.add(new SavedDataCut(SavedDataKind.RANDOM,sequences.image,sequences.values.packed()));
         if(stopwatches.watches.needsSave())cuts.add(new SavedDataCut(SavedDataKind.STOPWATCH,stopwatches.image,stopwatches.watches.packed()));
-        if(cuts.isEmpty())return false;
+        var mapCuts=stockMapStore==null?new LinkedHashMap<Integer,StockMapCheckpointCut>():stockMapStore.captureCheckpoint();
+        if(mapCuts==null||cuts.isEmpty()&&mapCuts.isEmpty())return false;
         // Each source is from its original level-owned current saved file.
         var dir=directory("data/minecraft",true);
         for(var cut:cuts)if(!cut.image.path().equals(dir.resolve(cut.kind.file)))
             throw new IOException("stock saved data checkpoint source changed");
-        var receipt=new StockSavedDataCheckpoint(schedule,sequences,stopwatches,List.copyOf(cuts));
+        var receipt=new StockSavedDataCheckpoint(schedule,sequences,stopwatches,List.copyOf(cuts),mapCuts);
         stockSavedDataCheckpoint=receipt;
         try{lane.execute(receipt.task);}
         catch(java.util.concurrent.RejectedExecutionException refused){
@@ -2582,6 +2630,7 @@ public final class SavedWorldStart implements AutoCloseable {
             case RANDOM->sequences.values.checkpointed();
             case STOPWATCH->stopwatches.watches.checkpointed();
         }
+        if(stockMapStore!=null)stockMapStore.handed(mapCuts);
         return true;
     }
 
@@ -2599,12 +2648,13 @@ public final class SavedWorldStart implements AutoCloseable {
         private final StockRandomSequenceSave sequences;
         private final StockStopwatchSave stopwatches;
         private final List<SavedDataCut> cuts;
+        private final LinkedHashMap<Integer,StockMapCheckpointCut> mapCuts;
         private final EnumMap<SavedDataKind,WorldTimeFiles.Image> written=new EnumMap<>(SavedDataKind.class);
         private final java.util.concurrent.FutureTask<Void> task;
         private boolean accepted;
         private StockSavedDataCheckpoint(StockFunctionSchedule schedule,StockRandomSequenceSave sequences,
-                StockStopwatchSave stopwatches,List<SavedDataCut> cuts){
-            this.schedule=schedule;this.sequences=sequences;this.stopwatches=stopwatches;this.cuts=cuts;
+                StockStopwatchSave stopwatches,List<SavedDataCut> cuts,LinkedHashMap<Integer,StockMapCheckpointCut> mapCuts){
+            this.schedule=schedule;this.sequences=sequences;this.stopwatches=stopwatches;this.cuts=cuts;this.mapCuts=mapCuts;
             task=new java.util.concurrent.FutureTask<>(()->{write();return null;});
         }
         private void checkReceipt()throws IOException{
@@ -2627,6 +2677,19 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw fatal;
                 }
             }
+            // Preserve the existing stock order: ancillary files before
+            // already-owned dirty map rows, in their original dirty order.
+            for(var cut:mapCuts.values()){
+                synchronized(SavedWorldStart.this){checkReceipt();requireKnownSave();}
+                try{cut.write();}
+                catch(IOException|RuntimeException failure){
+                    if(cut.publishing())throw fence(SaveWriteUncertain.Part.MAP_DATA,failure);
+                    throw failure;
+                }catch(Error fatal){
+                    if(cut.publishing())fence(SaveWriteUncertain.Part.MAP_DATA,fatal);
+                    throw fatal;
+                }
+            }
             synchronized(SavedWorldStart.this){checkReceipt();requireKnownSave();}
         }
         private SaveWriteUncertain fence(SaveWriteUncertain.Part part,Throwable failure){
@@ -2637,7 +2700,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
         private void acceptResult(){
-            // All three immutable source images remain in this receipt.
+            // All immutable source images remain in this receipt.
             // Accept only completed writes, even if a later file refused.
             // The newer live dirty flags are not cleared here.
             for(var cut:cuts){
@@ -2648,6 +2711,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     case STOPWATCH->{if(saved!=null)stopwatches.image=saved;else stopwatches.watches.checkpointRefused();}
                 }
             }
+            if(!mapCuts.isEmpty())stockMapStore.accept(mapCuts);
         }
     }
 

@@ -378,6 +378,9 @@ public final class PreparedCohortService {
     @FunctionalInterface public interface DiskWait {
         void begin()throws IOException;
     }
+    @FunctionalInterface public interface StockAutosaveCut {
+        void beforeSave()throws IOException;
+    }
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** The owner exposes the entire currently switching roster, not one representative socket. */
@@ -390,6 +393,9 @@ public final class PreparedCohortService {
          * must not end a disk-saving grace. */
         default boolean wantsCompletedOwnerBeat(){return false;}
         default void completedOwnerTurn(long tick)throws IOException{}
+        /** Existing trusted stock autosave owner only; not a manual save or guest event. */
+        default boolean wantsStockAutosave(){return false;}
+        default void stockAutosave()throws IOException{}
 
         /** Existing trusted local owner, not a player command or guest callback. */
         default boolean continuePlaying(long tick,List<Player> players,boolean registryPending,
@@ -778,6 +784,11 @@ public final class PreparedCohortService {
         default boolean sprintReportToOperators(){return false;}
         /** Work due only after a successful, nonterminal server tick. */
         default boolean completedTick(int nextAutosaveInterval)throws IOException {return false;}
+        /** The actual stock countdown invokes the hook before its save cut.
+         * Other/replay owners retain their existing, unobserved route. */
+        default boolean completedTick(int nextAutosaveInterval,StockAutosaveCut beforeAutosave)throws IOException {
+            return completedTick(nextAutosaveInterval);
+        }
         @Override void close() throws IOException;
     }
 
@@ -1044,6 +1055,7 @@ public final class PreparedCohortService {
             // All direct ticketed peers share native admission ordering.
             // Offline recording retains its separately pinned replay driver.
             boolean globalGameplay=worldFactory!=null&&tape==null;
+            StockAutosaveCut stockAutosave=globalGameplay&&afterTick.wantsStockAutosave()?afterTick::stockAutosave:null;
             var ingressOrder=new BoundedPlayTranscript.GlobalIngressOrder();
             var chatAudience=chat==null?null:PlaySignedChatAudience.authenticatedCohort(registries,policy.capacity(),
                     System::currentTimeMillis,tracking::knowsTab,message->{
@@ -2227,7 +2239,7 @@ public final class PreparedCohortService {
                     if(!keepPlaying)current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){
-                        if(ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true))){
+                        if(ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true),stockAutosave)){
                             for(var slot:gates.snapshot()){
                                 if(slot.owner==null||slot.finished||slot.closed||slot.checkpoint!=null)continue;
                                 var snapshot=slot.owner.checkpointSnapshot();

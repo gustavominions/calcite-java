@@ -786,11 +786,17 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 metadataCheckpoint.drain();
             }
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
+                return completedTick(nextAutosaveInterval,null);
+            }
+            @Override public boolean completedTick(int nextAutosaveInterval,PreparedCohortService.StockAutosaveCut beforeAutosave)throws IOException {
                 pollStockCheckpoint();
                 long nowNanos=deferredSequences?System.nanoTime():0;
                 if(deferredSequences)sequenceSave.retryDue(nowNanos);
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
-                if(due)checkpointStock(nowNanos,ordinaryEntityCheckpoints&&stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null);
+                if(due){
+                    if(beforeAutosave!=null)beforeAutosave.beforeSave();
+                    checkpointStock(nowNanos,ordinaryEntityCheckpoints&&stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null);
+                }
                 return due;
             }
             @Override public void checkpointLocalWorld()throws IOException{
@@ -812,7 +818,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     world.checkpointChunks(deferredEntities);
                     boolean entityHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryEntityCheckpoint(metadataLane);
                     if(!entityHanded)world.checkpointEntities();
-                    save.checkpointStockMapFrames();
+                    if(!savedDataHanded)save.checkpointStockMapFrames();
                     world.checkpointTickets();
                     save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),

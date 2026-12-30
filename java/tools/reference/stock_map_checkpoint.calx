@@ -1,0 +1,71 @@
+// Pinned ordinary Maps.take_saves -> real Saving Save.Data. Replay actual
+// Java map-owner edits from the exact physical before-image; compare each
+// uncompressed saved map to the actual Java periodic/cold witness.
+module stock_map_checkpoint
+import world.maps.{Maps}
+import server.log.{Entry}
+import server.saving.{Saving,Save}
+import storage.players.{PlayerFiles}
+import storage.world.{read_compressed}
+import nbt.tag.{Accounter}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import java.uuid.{Uuid}
+import std.hash.{sha256}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+fn pixel(maps:mut Maps,id:i32,at:i32,color:u8){
+    var map=maps.lend(id) else panic("missing map")
+    assert(map.set_pixel(at,color),"native pixel was unchanged")
+    maps.give_back(id,map)
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java map checkpoint witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_map_checkpoint_{Uuid.random().to_string()}")
+    let data=join(root.copy(),"data/minecraft/maps")
+    let players=join(root.copy(),"players/data")
+    make_dir_all(data.copy())!;make_dir_all(players.copy())!
+    var maps=Maps()
+    for id in 7..15{
+        let name="{id}.dat"
+        let path=join(input.copy(),"before/{name}")
+        write(join(data.copy(),name),read(path.copy())!)!
+        var quota=Accounter.with_quota(1048576)
+        let decoded=read_compressed(path,mut quota)!
+        var lines=List<Entry>()
+        maps.read(id,some(decoded),mut lines)
+        assert(lines.is_empty(),"native map read diagnostics")
+        pixel(mut maps,id,100+id,u8.wrap(40+id))
+    }
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles {folder: players},root.copy(),net.waker()!)
+    for phase in [String("cut"),String("next")]{
+        if phase=="next"{
+            pixel(mut maps,7,200,31);pixel(mut maps,8,200,35)
+            pixel(mut maps,7,201,51);pixel(mut maps,9,200,53)
+        }
+        let rows=maps.take_saves()
+        let expected:usize=if phase=="cut" {8} else {3}
+        assert(rows.len()==expected,"wrong native dirty map count")
+        saving.hold()
+        for (id,body) in rows{saving.save(Save.Data(id.copy(),body.copy()))}
+        saving.release();saving.wait()
+        let done=saving.take_done()
+        assert(done.len()==expected,"missing native map receipts")
+        for lines in done{assert(lines.is_empty(),"native map save diagnostics")}
+        for id in 7..15{
+            let actual=decompress(read(join(data.copy(),"{id}.dat"))!,Format.Gzip,1048576)!
+            let wanted=decompress(read(join(input.copy(),"{phase}/{id}.dat"))!,Format.Gzip,1048576)!
+            assert(actual==wanted,"physical native map differs: {phase} {id}")
+            println("{phase}\t{id}\t{actual.len()}\t{hex(sha256(actual))}")
+        }
+    }
+    remove_dir_all(root)!
+}

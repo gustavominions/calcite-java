@@ -694,7 +694,9 @@ final class OnlineServer {
                     public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players,boolean registryPending,
                             PreparedCohortService.LocalCheckpoint checkpoint)throws IOException {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
-                        int interval = rate.autosaveInterval(true);
+                        // Recording stays on its existing checkpoint route. The
+                        // ordinary trusted host saves at the real world countdown.
+                        int interval = tape==null?0:rate.autosaveInterval(true);
                         if (interval > 0 && tick % interval == 0) {
                             try { plugins.flush(); }
                             catch (IOException failure) {

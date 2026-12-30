@@ -1,0 +1,30 @@
+import calcite.{AbiError,GlobalCtx,DATA_OWNER_GLOBAL,LIFETIME_SAVED,LOG_LEVEL_INFO,STATUS_DENIED}
+import calcite.attrs.{Priority,on,plugin}
+import calcite.kit.{Event}
+@plugin(id: "saveprobe")
+pub struct Probe {first:First,last:Last}
+fn verify(ctx:GlobalCtx,e:Event) ! AbiError {
+    assert(e.fields.is_empty() and not (try ctx.event_cancelled()) and (try ctx.event_flags())==0)
+    let err(refused)=Event.cancel(ctx,true) else panic("cancelled autosave")
+    assert(refused.code==STATUS_DENIED)
+    let world=try ctx.world_by_name("minecraft:overworld")
+    assert((try ctx.world_name(world))=="minecraft:overworld")
+}
+@on("autosave",priority:Priority.Early)
+pub fn first(ctx:GlobalCtx,e:Event) ! AbiError {
+    try verify(ctx,e)
+    let old=try ctx.data_read(DATA_OWNER_GLOBAL,0,LIFETIME_SAVED,"Saves")
+    assert(old.is_empty() or old.len()==10)
+    let count:u8=if old.is_empty(){1}else{old[8]+1}
+    let record:List<u8>=[10u8,3,0,1,110,0,0,0,count,0]
+    try ctx.data_write(DATA_OWNER_GLOBAL,0,LIFETIME_SAVED,"Saves",record.copy())
+    assert((try ctx.data_read(DATA_OWNER_GLOBAL,0,LIFETIME_SAVED,"Saves"))==record)
+    try ctx.log(LOG_LEVEL_INFO,"early {count}")
+}
+@on("autosave",priority:Priority.Observe)
+pub fn last(ctx:GlobalCtx,e:Event) ! AbiError {
+    try verify(ctx,e)
+    let record=try ctx.data_read(DATA_OWNER_GLOBAL,0,LIFETIME_SAVED,"Saves")
+    assert(record.len()==10)
+    try ctx.log(LOG_LEVEL_INFO,"observe {record[8]}")
+}
