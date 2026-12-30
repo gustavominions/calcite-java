@@ -294,8 +294,10 @@ final class StructureTemplatePlacement {
         placeBlocks(blocks,random,18,water);
         for(var entity:template.entityAnchors()) {
             int[] at=StructureStarts.transform(entity.x(),entity.z(),turn,0,0);
-            if(inside(x+at[0],y+entity.y(),z+at[1]))
-                StockTemplateEntities.place(entity,region,x,y,z,turn,true,templateName.startsWith("minecraft:bastion/"));
+            if(!inside(x+at[0],y+entity.y(),z+at[1]))continue;
+            if(StockStructureMobs.villageZombieTemplate(templateName))
+                StockTemplateEntities.placeVillageZombie(entity,region,x,y,z,turn,templateName);
+            else StockTemplateEntities.place(entity,region,x,y,z,turn,true,templateName.startsWith("minecraft:bastion/"));
         }
         return true;
     }

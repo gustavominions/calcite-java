@@ -180,13 +180,20 @@ public final class ManagedProviderRealm {
     /** Exact queue incarnation, never inferred from a path or a later plugin's claim alone. */
     record QueueStamp(String provider,int format,String world,String target,Map<Path,Object> directories,
                       String descriptor,String pin,String level) {}
-    record QueueSource(QueueStamp stamp,Map<Key,Row> pending,Map<Key,Optional<Revision>> bases,Map<Key,Row> physical) {
-        QueueSource{pending=Map.copyOf(pending);bases=Map.copyOf(bases);physical=Map.copyOf(physical);}
+    record QueueSource(QueueStamp stamp,Map<Key,Row> pending,Map<Key,Optional<Revision>> bases,Map<Key,Row> physical,Map<Key,String> broken) {
+        QueueSource{pending=Map.copyOf(pending);bases=Map.copyOf(bases);physical=Map.copyOf(physical);broken=Map.copyOf(broken);}
+    }
+    private static final class BrokenGeneratedBase extends IOException{
+        BrokenGeneratedBase(String reason){super(reason);}
     }
     private static QueueStamp stamp(Binding binding){return new QueueStamp(binding.provider(),binding.format(),binding.world(),binding.target(),
             binding.directoryKeys,binding.descriptor.digest(),binding.pinImage.digest(),binding.levelImage.digest());}
     static QueueSource queueSource(Path root,Path folder,String id,CompoundTag descriptor,Path journal,FileLock lease,PluginHost host,
                                    QueueStamp expected,List<Key> requested)throws IOException{
+        return queueSource(root,folder,id,descriptor,journal,lease,host,expected,requested,false);
+    }
+    static QueueSource queueSource(Path root,Path folder,String id,CompoundTag descriptor,Path journal,FileLock lease,PluginHost host,
+                                   QueueStamp expected,List<Key> requested,boolean generated)throws IOException{
         var normalized=journal.toAbsolutePath().normalize();
         boolean recovering=Files.exists(normalized.resolve("journal-1.bin"),NOFOLLOW_LINKS);
         var binding=bind(root,folder,id,descriptor,normalized,lease,false,recovering);
@@ -194,7 +201,7 @@ public final class ManagedProviderRealm {
             binding.recoveryClock=false; // a live leased retry is ordinary, not cold crash recovery
             var currentStamp=stamp(binding);
             if(expected!=null&&!expected.equals(currentStamp))throw new IOException("queued provider incarnation or physical owner changed");
-            var journalRows=new LinkedHashMap<Key,Row>();var bases=new LinkedHashMap<Key,Optional<Revision>>();var physical=new LinkedHashMap<Key,Row>();
+            var journalRows=new LinkedHashMap<Key,Row>();var bases=new LinkedHashMap<Key,Optional<Revision>>();var physical=new LinkedHashMap<Key,Row>();var broken=new LinkedHashMap<Key,String>();
             if(recovering){
                 binding.pending=ManagedProviderJournal.recover(binding.journal,root.toString(),binding.levelImage.digest(),binding.world(),id);
                 for(var row:binding.pending.rows()){journalRows.put(row.key(),new Row(row.key(),Optional.of(row.next()),row.nbt()));bases.put(row.key(),row.base());}
@@ -202,11 +209,13 @@ public final class ManagedProviderRealm {
             var missing=requested.stream().filter(k->!journalRows.containsKey(k)).distinct().toList();
             if(!missing.isEmpty())host.readManagedStorage(binding,view->{
                 long bytes=0;
-                for(var key:missing){var row=current(view,key);bytes+=row.payload().map(v->v.bytes().length).orElse(0);
+                for(var key:missing){
+                    Current row;try{row=current(view,key);}catch(BrokenGeneratedBase invalid){if(!generated)throw invalid;broken.put(key,invalid.getMessage());continue;}
+                    bytes+=row.payload().map(v->v.bytes().length).orElse(0);
                     if(bytes>ManagedProviderJournal.MAX_PAYLOAD)throw new IOException("queued provider physical read batch exceeds 32 MiB");
                     physical.put(key,new Row(key,row.revision(),row.payload()));}return null;
             });
-            binding.requireCurrent();return new QueueSource(currentStamp,journalRows,bases,physical);
+            binding.requireCurrent();return new QueueSource(currentStamp,journalRows,bases,physical,broken);
         }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
     }
 
@@ -214,9 +223,11 @@ public final class ManagedProviderRealm {
     private static Current current(PluginHost.ManagedStorageRead view,Key key)throws IOException{
         return switch(view.read(key)){
             case CalciteV1StorageSession.Missing ignored->new Current(Optional.empty(),Optional.empty());
-            case CalciteV1StorageSession.Record record->{validatePayload(key,record.payload());yield new Current(Optional.of(record.revision()),record.payload());}
+            case CalciteV1StorageSession.Record record->{try{validatePayload(key,record.payload());}
+                catch(IOException|IllegalArgumentException invalid){throw new BrokenGeneratedBase(Objects.toString(invalid.getMessage(),"unreadable provider record"));}
+                yield new Current(Optional.of(record.revision()),record.payload());}
             case CalciteV1StorageSession.Sections ignored->throw new IOException("provider negotiated section revisions; whole-NBT batch refused");
-            case CalciteV1StorageSession.Broken broken->throw new IOException(broken.reason());
+            case CalciteV1StorageSession.Broken broken->throw new BrokenGeneratedBase(broken.reason());
             case CalciteV1StorageSession.ReadFailed failed->throw new IOException(failed.reason());
         };
     }

@@ -1724,6 +1724,27 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedProviderRealm.queueSource(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
                 queue.journal(),lock,queue.host(),queue.stamp(),keys);
     }
+    synchronized ManagedProviderRealm.QueueSource queuedGeneratedProviderSource(ManagedProviderSaveQueue queue,List<calcite.plugin.CalciteV1StorageWire.Key> keys)throws IOException{
+        if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
+        return ManagedProviderRealm.queueSource(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
+                queue.journal(),lock,queue.host(),queue.stamp(),keys,true);
+    }
+    /** Detached actual generation of the exact existing local pinned provider's stock
+     * descriptor. No live dimension, provider registration or guest authority is added. */
+    synchronized StockWorldGeneration queuedProviderGeneration(ManagedProviderSaveQueue queue,SurfaceAssets surfaces,
+            CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets)throws IOException{
+        if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
+        queuedProviderFolder(queue.owner(),queue.dimension());
+        var f=queue.request().children();String type=text(f.get("dimension_type")),generator=text(f.get("generator"));
+        boolean normal="minecraft:overworld".equals(type)&&Set.of("minecraft:overworld","minecraft:normal","minecraft:noise").contains(generator);
+        boolean end="minecraft:the_end".equals(type)&&"minecraft:end".equals(generator);
+        if(!normal&&!end)throw new IOException("generated provider requires exact stock normal or End source");
+        var base=realms.stream().filter(r->r.name().equals(type)&&r.type().equals(type)).findFirst().orElseThrow(()->new IOException("no verified stock provider dimension type"));
+        var gen=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
+        if(flag(gen.children().getOrDefault("generate_structures",gen.children().get("generate_features")),true))
+            throw new IOException("generated provider source requires existing structure-free stock settings");
+        return ManagedAnvilRealm.generation(queue.dimension(),queue.request(),base.bounds(),false,surfaces,carvers,facts,assets);
+    }
     synchronized ManagedProviderRealm.Commit queuedProviderWrite(ManagedProviderSaveQueue queue,List<ManagedProviderRealm.Edit> edits,boolean recovery)throws IOException{
         if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
         var folder=queuedProviderFolder(queue.owner(),queue.dimension());

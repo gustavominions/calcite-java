@@ -207,6 +207,102 @@ final class StockStructureMobs {
         region.addEntity(at,new CompoundTag(tags));
     }
 
+    // Fixed stock family, not an arbitrarily authored zombie villager NBT loader.
+    static boolean villageZombieTemplate(String name) {
+        if(!name.startsWith("minecraft:village/")||!name.contains("/zombie/villagers/"))return false;
+        String[] parts=name.split("/");
+        return parts.length==5&&parts[0].equals("minecraft:village")
+                &&List.of("desert","plains","savanna","snowy","taiga").contains(parts[1])
+                &&parts[2].equals("zombie")&&parts[3].equals("villagers")
+                &&List.of("nitwit","unemployed").contains(parts[4]);
+    }
+
+    private static boolean emptyStockList(Tag value,int size){
+        return value instanceof ListTag list&&list.elements().size()==size
+                &&list.elements().stream().allMatch(t->t instanceof CompoundTag c&&c.children().isEmpty());
+    }
+
+    /** Native Mob.loaded + placed + zombie finalize for the ten authored abandoned
+     * village jigsaw anchors. Detached normal generation, no live owner. */
+    static boolean placeVillageZombie(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,
+                                     double x,double y,double z,float yaw,float pitch,String template){
+        if(!id.equals("minecraft:zombie_villager")||!villageZombieTemplate(template)
+                ||!new StringTag(id).equals(source.get("id"))
+                ||!source.keySet().equals(java.util.Set.of(
+                "HurtByTimestamp","FallFlying","ForcedAge","Gossips","Invulnerable","AbsorptionAmount",
+                "PortalCooldown","DeathTime","Xp","PersistenceRequired","id","UUID","food_level","Age","Motion",
+                "Leashed","Health","LeftHanded","Air","Dimension","OnGround","fall_distance","Rotation",
+                "HandItems","Pos","lastRestock","ArmorItems","Fire","CanPickUpLoot","VillagerData","attributes",
+                "HurtTime","Inventory"))||!emptyStockList(source.get("Gossips"),0)
+                ||!emptyStockList(source.get("Inventory"),0)||!emptyStockList(source.get("attributes"),0)
+                ||!emptyStockList(source.get("HandItems"),2)||!emptyStockList(source.get("ArmorItems"),4)
+                ||!(source.get("VillagerData") instanceof CompoundTag data)
+                ||!(source.get("Motion") instanceof ListTag motion)||motion.elements().size()!=3)return false;
+        String[] path=template.split("/");
+        String type=path[1].equals("snowy")?"snow":path[1];
+        String profession=path[4].equals("nitwit")?"nitwit":"none";
+        if(!data.children().equals(Map.of("type",new StringTag("minecraft:"+type),
+                "profession",new StringTag("minecraft:"+profession),"level",new IntTag(1)))
+                ||!new FloatTag(20).equals(source.get("Health"))
+                ||!flag(true).equals(source.get("PersistenceRequired")))return false;
+        for(String key:List.of("Age","ForcedAge","Leashed","HurtByTimestamp","DeathTime","HurtTime","Xp",
+                "Dimension","food_level","lastRestock","AbsorptionAmount","FallFlying","Invulnerable",
+                "PortalCooldown","fall_distance"))if(number(source.get(key),-1).doubleValue()!=0)return false;
+        if(!motion.elements().equals(List.of(new DoubleTag(0),new DoubleTag(-0.0784000015258789),new DoubleTag(0)))
+                ||!new ShortTag((short)-1).equals(source.get("Fire"))
+                ||!new ShortTag((short)300).equals(source.get("Air"))
+                ||!flag(true).equals(source.get("OnGround")))return false;
+
+        // Loaded VillagerData is finalized already, independent of the
+        // decoration biome. Loading setBaby(false) has materialized speed.
+        var random=region.regionRandom();
+        var attrs=new ArrayList<Tag>();
+        attrs.add(savedAttribute("minecraft:movement_speed",(double).23f,List.of()));
+        attrs.add(savedAttribute("minecraft:follow_range",35,
+                List.of(savedModifier(BONUS,random.triangle(0,0.11485000000000001),"add_multiplied_base"))));
+        boolean left=random.nextFloat()<.05f;
+        random.nextFloat(); // CanPickUpLoot = false at zero special difficulty
+        boolean baby=random.nextFloat()<.05f;
+        // Detached nearby-chicken lookup is empty. Keep the two exact
+        // short-circuit draws; a new mount still needs its own source owner.
+        if(baby&&random.nextFloat()>=.05f&&random.nextFloat()<.05f)
+            throw new UnsupportedOperationException("stock village zombie requires native mount owner");
+        random.nextFloat(); // doors
+        random.nextFloat(); // armor
+        var equipment=new HashMap<String,Tag>();
+        if(random.nextFloat()<.01f){
+            String weapon=switch(random.nextInt(6)){case 0->"iron_sword";case 1->"iron_spear";default->"iron_shovel";};
+            equipment.put("mainhand",stockEquipment(weapon));
+            random.nextFloat(); // no enchant at zero special difficulty
+        }
+
+        var tags=freshEntity(id,x,y,z,yaw);
+        tags.put("Motion",motion);
+        tags.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
+        tags.put("Fire",source.get("Fire"));
+        tags.put("OnGround",source.get("OnGround"));
+        var own=assignUuid(region,at,159,tags);
+        attrs.add(savedAttribute("minecraft:spawn_reinforcements",own.nextDouble()*(double).1f,List.of()));
+        attrs.add(savedAttribute("minecraft:knockback_resistance",0,
+                List.of(savedModifier(BONUS,own.nextDouble()*(double).05f,"add_value"))));
+        own.nextDouble();
+        own.nextFloat();
+        addLiving(tags,20,new ListTag(10,attrs),true,left,Map.of(),equipment);
+        tags.put("IsBaby",flag(baby));
+        tags.put("CanBreakDoors",flag(false));
+        var saved=new HashMap<String,Tag>();
+        saved.put("type",data.children().get("type"));
+        saved.put("profession",data.children().get("profession"));
+        saved.put("level",data.children().get("level"));
+        tags.put("VillagerData",new CompoundTag(saved));
+        tags.put("VillagerDataFinalized",flag(true));
+        tags.put("Gossips",new ListTag(0,List.of()));
+        tags.put("ConversionTime",new IntTag(-1));
+        tags.put("Xp",new IntTag(0));
+        region.addEntity(at,new CompoundTag(tags));
+        return true;
+    }
+
     /** The igloo bottom's two actual stock anchors are loaded, not
      * finalized. This does not use the region random or add a live mob owner. */
     static boolean placeLoadedIglooMob(FeatureRegion region,FeatureRegion.Pos at,String id,Map<String,Tag> source,

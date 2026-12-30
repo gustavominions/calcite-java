@@ -37,7 +37,7 @@ final class LiveExperienceOrbs {
         final StockSelectorTags selectorTags;
         long admission,honeyLandings,pushAdmission,tickOrder,pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
-        boolean nativePushCandidate,pendingLidMove;
+        boolean nativePushCandidate,pendingLidMove,nativeReadPrefix;
         double pendingLidDy;
         boolean savedEscapeSeed,savedEscapeRetired,lavaOwner,lavaTurn,lavaObserved;
         int lavaFire,portalCooldown,unhurt;
@@ -88,6 +88,10 @@ final class LiveExperienceOrbs {
     private java.util.function.IntToLongFunction bodySeeds;
     private java.util.function.IntFunction<java.util.OptionalLong> savedBodySeeds;
     private java.util.function.Predicate<ExperienceOrb> savedEscapeOwnerGate=ignored->false;
+    @FunctionalInterface interface NativeReadOwnerGate{boolean test(ExperienceOrb orb,Vec3 before,Vec3 wanted);}
+    private NativeReadOwnerGate nativeReadOwnerGate=(o,b,w)->false;
+    void bindNativeReadOwnerGate(NativeReadOwnerGate gate){nativeReadOwnerGate=Objects.requireNonNull(gate);}
+
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||savedBodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
@@ -382,7 +386,11 @@ final class LiveExperienceOrbs {
             public boolean inLavaBlock(ExperienceOrb o){
                 boolean lava=physics.inLavaBlock(o);if(lava){var r=orbs.get(o.uuid());if(r!=null)r.nativePushCandidate=false;}return lava;
             }
-            public float supportFriction(ExperienceOrb o,calcite.game.BlockPos p){return physics.supportFriction(o,p);}
+            public float supportFriction(ExperienceOrb o,calcite.game.BlockPos p){
+                float friction=physics.supportFriction(o,p);
+                if(orbs.get(o.uuid()).nativeReadPrefix)terrain.finishNativeOrbReadFriction(o);
+                return friction;
+            }
             public float speedFactor(ExperienceOrb o,calcite.game.BlockPos p){return physics.speedFactor(o,p);}
             public float blockBounce(ExperienceOrb o,calcite.game.BlockPos p){return physics.blockBounce(o,p);}
             @Override public Vec3 savedBodyEscape(ExperienceOrb o,boolean colliding,boolean followed,Legacy random){
@@ -419,15 +427,27 @@ final class LiveExperienceOrbs {
                     if(o.onGround()||resident.pendingLidMove)throw new IllegalStateException("changed orb water sweep");
                     resident.fallDistance=0;resident.waterObserved=true;return;
                 }
+                // Native base fluids, noCollision, move, speed and inside
+                // source reads precede the existing landing event. Proof
+                // uses the already resolved ordinary body; never changes it.
+                resident.nativeReadPrefix=resident.nativePushCandidate&&!resident.pendingLidMove&&!resident.lavaOwner
+                        &&!resident.waterOwner&&resident.lavaFire<=0&&players.isEmpty()&&o.following()==null
+                        &&nativeReadOwnerGate.test(o,old,requested)&&terrain.acceptNativeOrbReadPrefix(o,old,requested,resident.fallDistance);
                 // Own turn consumes any prior lid recording; piston never adds one.
+                double down=Math.max(0,old.y()-o.position().y());
+                boolean landed=o.onGround()&&resident.fallDistance+down>0;
                 settleFall(resident,old,requested,true);
+                if(resident.nativeReadPrefix&&!landed)terrain.acceptNativeSlimeRain(o.position(),.5F,false);
+                // A real GroundLanding receipt already owns post-rain
+                // supportFriction. Avoid a redundant source-plan allocation.
+                resident.nativeReadPrefix&=!landed;
             }
             public void matchMerges(ExperienceOrb o){merge(o);}
         };
         }
         void tick(Resident r)throws IOException{
             var o=r.orb;if(o.removed()||!active.contains(r.column()))return;
-            r.waterTurn=null;
+            r.waterTurn=null;r.nativeReadPrefix=false;
             if(r.waterOwner){
                 if(players.isEmpty()&&o.following()==null&&!o.onGround()&&!r.pendingLidMove&&savedEscapeOwnerGate.test(o)&&isolatedSavedEscape(o))
                     r.waterTurn=terrain.nativeOrbWater(o.position(),o.velocity(),false);

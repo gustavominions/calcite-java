@@ -1,0 +1,111 @@
+/// All ten official abandoned village zombie villager templates, actual palette and mob placement.
+module native_stock_village_zombies
+
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.play.{mob_facts_of}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.difficulty.{LocalDifficulty}
+import world.living.{LivingFacts}
+import world.mob.{Occasion}
+import world.modes.{Difficulty}
+import world.structure_mobs.{WorldgenMobs,Seeding}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Settings,Bounds,Processor,place_in_world}
+import worldgen.terrain.{Filled}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+
+fn blank(f: Facts,biome: i32,seed: i64,cx: i32,cz: i32,stone: u32) -> Region {
+    var chunks=List<RegionChunk>()
+    var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {
+        var marked=List<List<u16>>()
+        for _ in 0..4 {marked.push(List<u16>())}
+        let fill=Filled {min_y:0,height:64,states:[u16.wrap(stone);16384],ocean_floor:[64;256],world_surface:[64;256],marked:marked}
+        chunks.push(RegionChunk.of(f,fill))
+        biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom {chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:1,chunks:biomes}
+    var random=XoroshiroRandom.new(seed)
+    var named=random.fork_positional().from_hash_of(String("minecraft:worldgen_region_random"))
+    let r=AnyRandom.Xoroshiro(named.fork_positional().at(cx<<4,0,cz<<4))
+    return Region.around(cx,cz,chunks,zoom,seed,63,r)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let mf=mob_facts_of(reg)!
+    let lf=LivingFacts.new(f)
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let names=[
+        String("minecraft:village/desert/zombie/villagers/nitwit"),
+        String("minecraft:village/desert/zombie/villagers/unemployed"),
+        String("minecraft:village/plains/zombie/villagers/nitwit"),
+        String("minecraft:village/plains/zombie/villagers/unemployed"),
+        String("minecraft:village/savanna/zombie/villagers/nitwit"),
+        String("minecraft:village/savanna/zombie/villagers/unemployed"),
+        String("minecraft:village/snowy/zombie/villagers/nitwit"),
+        String("minecraft:village/snowy/zombie/villagers/unemployed"),
+        String("minecraft:village/taiga/zombie/villagers/nitwit"),
+        String("minecraft:village/taiga/zombie/villagers/unemployed"),
+    ]
+    var templates=Templates.new()
+    var out=List<u8>()
+    let biome=biomes.id(Identifier {namespace:"minecraft",path:"plains"})!
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    for (seed,cx,cz) in [(1i64,0,0),(47i64,-17,3),(93017i64,19,-33),(83i64,-1,-1),(551i64,4,-9),(414i64,-6,2),(639i64,9,14),(6841i64,-34,-65)] {
+        for turn in 0..4 {
+            let o=Occasion {local:LocalDifficulty.new(Difficulty.Normal,0,0,0.0f32),natural:false,structure:true}
+            var mobs=WorldgenMobs.new(lf.copy(),mf.copy(),o)
+            mobs.dimension=String("minecraft:overworld")
+            mobs.seeding=some(Seeding.new(seed))
+            var r=blank(f,biome,seed,cx,cz,stone)
+            r.mobs=some(mobs)
+            let e=Env {facts:f.copy(),ctx:GenContext {min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64}
+            var placer=WorldgenRandom.new(XoroshiroRandom.new(27))
+            let bounds=Bounds {min_x:cx<<4,min_y:1,min_z:cz<<4,max_x:(cx<<4)+15,max_y:63,max_z:(cz<<4)+15}
+            for i in 0..names.len() {
+                let at=templates.get_or_create(data,f,names[i])!
+                let t=templates.list[at].value.copy()
+                let x=(cx<<4)+2+i32.wrap(i%5)*2
+                let z=(cz<<4)+3+i32.wrap(i/5)*4
+                let placed=place_in_world(e,mut r,t,x,16,z,x,16,z,Settings {rotation:turn,bounds:some(bounds),processors:[Processor.JigsawReplacement],known_shape:true,finalize_entities:true},mut placer,18)!
+                word(mut out,if placed {1u32}else{0u32})
+            }
+            word(mut out,u32.wrap(r.random.next_int()))
+            word(mut out,u32.wrap(placer.next_int()))
+            for state in r.chunks[4].filled.states {word(mut out,u32(state))}
+            for c in r.chunks {
+                var bytes=List<u8>()
+                Tag.List(c.entities.copy()).write_any(mut bytes)!
+                word(mut out,u32.wrap(bytes.len()))
+                out.extend(bytes)
+            }
+        }
+    }
+    write(out)
+    flush()
+}

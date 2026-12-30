@@ -242,6 +242,11 @@ public final class LiveItemEntities {
         default Optional<Boolean> ordinaryNativeBodyRain(Vec3 feet,float height){return Optional.empty();}
         default Optional<Boolean> nativeSmallFireballRain(Vec3 from,Vec3 end){return Optional.empty();}
         default boolean acceptNativeFlatSlimeReads(Vec3 feet,Vec3 velocity,int size,float movementSpeed,boolean grounded,StockSlimeAi.Turn move){return false;}
+        /** Native XP orb's dry ordinary movement prefix, before Body.land's
+         * existing real receiver callback and the rain/friction suffix. */
+        default boolean acceptNativeOrbReadPrefix(calcite.game.ExperienceOrb orb,Vec3 before,Vec3 wanted,double fall){return false;}
+        default void finishNativeOrbReadFriction(calcite.game.ExperienceOrb orb){}
+
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
         /** Already selected ordinary farm travel at a missing neighbor;
          * this private source prefix must precede its actual goal pass. */
@@ -1176,6 +1181,7 @@ public final class LiveItemEntities {
         this.rawIds=Objects.requireNonNull(ids);this.ids=this::nextConstructorId;this.uuids=Objects.requireNonNull(uuids);
         this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
         this.orbs.bindPushAdmission(this::nextPushAdmission);
+        this.orbs.bindNativeReadOwnerGate(this::isolatedOrbDryReads);
         this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty,projectilePlayers);
         this.fireworks.bindOrdinaryRayGate(this::isolatedRocketRay);
         this.fireworks.bindPushAdmission(this::nextPushAdmission);
@@ -4417,6 +4423,13 @@ public final class LiveItemEntities {
             var rows=new ArrayList<>(column.keptLocal);rows.add(kept);
             column.keptLocal=List.copyOf(rows);keptLocalColumns.add(at);
         }
+    }
+    private boolean isolatedOrbDryReads(calcite.game.ExperienceOrb orb,Vec3 before,Vec3 wanted){
+        check();double half=.25;
+        var body=new Aabb(before.x()-half,before.y(),before.z()-half,before.x()+half,before.y()+.5,before.z()+half);
+        return world.headlessFrameAudienceFree()&&projectilePlayers.empty()&&orbs.residents().size()==1&&items.isEmpty()
+                &&mobs.views().isEmpty()&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()
+                &&snowballs.views().isEmpty()&&arrows.count()==0&&simpleCarryResidents(body,wanted);
     }
     private boolean isolatedSavedOrbEscape(calcite.game.ExperienceOrb orb){
         return !orb.onGround()&&simpleCarryResidents(orb.box(),new Vec3(0,0,0))&&items.isEmpty()

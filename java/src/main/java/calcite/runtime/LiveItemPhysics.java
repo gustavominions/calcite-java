@@ -1541,6 +1541,60 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return (cachedBelow==null?factors(below):cachedBelow).speedFactor();
     }
+    /** Native ExperienceOrb.tick_start/rest on an already-admitted
+     * ordinary dry body. Full neutral floor/air geometry and actual
+     * clipped endpoint certify the source cache receipt, not a new move. */
+    @Override public boolean acceptNativeOrbReadPrefix(calcite.game.ExperienceOrb orb,Vec3 before,Vec3 wanted,double fall){
+        if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)||!Double.isFinite(fall)||fall<0
+                ||!LiveItemEntities.boundedDryCarry(wanted)||wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z()>=1)return false;
+        var b=simpleDryCover(before,.5,.5,wanted);if(b==null)return false;
+        double floorY=Double.NEGATIVE_INFINITY;
+        if(!heldAirRows(b))try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++){
+                int state=reads.uniformPlane(b.x0,b.z0,b.x1,b.z1,y);
+                if(state==0)continue;
+                if(state<0||!inertEscapeCube(state)||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                        ||y+1.0>before.y())return false;
+                floorY=Math.max(floorY,y+1.0);
+            }
+        }
+        var end=orb.position();double gap=floorY-before.y(),dy=Math.max(gap,wanted.y());
+        if(orb.onGround()!=(wanted.y()<gap)||!end.equals(new Vec3(before.x()+wanted.x(),before.y()+dy,before.z()+wanted.z())))return false;
+        if(orb.onGround()&&(orb.support()==null||orb.support().y()+1.0!=floorY))return false;
+        boolean landed=orb.onGround()&&fall+Math.max(0,before.y()-end.y())>0;
+        if(landed&&(groundPost==null||!noSlimeReceivers(end)))return false;
+        var plan=residentReadPlan();
+        if(!baseBodyReads(plan,before,.5F,.5F,0,false))return false;
+        var from=new Aabb(before.x()-.25,before.y(),before.z()-.25,before.x()+.25,before.y()+.5,before.z()+.25);
+        slimeAskBox(plan,from); // native noCollision, no early solid hit
+        plan.load(readBlock(before,0)); // is_lava, even in dry air
+        if(wanted.x()!=0||wanted.y()!=0||wanted.z()!=0)slimeAskBox(plan,from.sweep(wanted.x(),wanted.y(),wanted.z()));
+        if(orb.onGround()){
+            var to=orb.box();
+            slimeAskBox(plan,new Aabb(to.minX(),to.minY()-1e-6,to.minZ(),to.maxX(),to.minY(),to.maxZ()));
+        }
+        var support=orb.support();var effect=StockLanding.onBlock(level,end,support);
+        if(support!=null&&support.y()!=floor(end.y()-(double).2F))plan.load(support);
+        plan.load(effect); // Body.collide_move
+        plan.load(readBlock(end,0)); // speed_factor_at
+        if(support!=null&&support.y()!=floor(end.y()-(double)SMALL_BODY_BELOW))plan.load(support);
+        plan.load(StockLanding.onBlock(level,end,support,SMALL_BODY_BELOW));
+        if(orb.onGround())plan.load(effect); // blocks_act: step_on_block
+        var fallback=residentReadPlan();
+        ResidentFallContact.acceptedInsideReads(before,.5F,.5F,wanted,
+                new Vec3(end.x()-before.x(),end.y()-before.y(),end.z()-before.z()),minY,maxY,fallback);
+        NativeInsideReads.append(level,plan,fallback,before,end,.5F,.5F,minY,maxY);
+        // Native Body.land asks its effect only for a completed positive
+        // fall. The genuine existing landing receipt owns that read and
+        // its getChunkNow event, then rain; no fabricated duplicate post.
+        return level.acceptResidentReads(plan);
+    }
+    @Override public void finishNativeOrbReadFriction(calcite.game.ExperienceOrb orb){
+        var plan=residentReadPlan();var support=orb.support();
+        if(support!=null&&support.y()!=floor(orb.position().y()-(double)SMALL_BODY_BELOW))plan.load(support);
+        plan.load(StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW));
+        level.acceptResidentReads(plan);
+    }
     @Override public float supportFriction(calcite.game.ExperienceOrb orb,BlockPos support){
         var below=StockLanding.onBlock(level,orb.position(),support,SMALL_BODY_BELOW);
         afterGroundFriction(orb.position(),.5F,below);

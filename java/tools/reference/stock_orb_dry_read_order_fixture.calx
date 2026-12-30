@@ -1,0 +1,162 @@
+// CAL-3051/CAL-3053: actual native ExperienceOrb.tick_start/rest,
+// original ChunkReads, and the pristine FULL flat Level scalar adapter.
+// No players/merge candidates; no other entity or collision authority.
+module test.stock_orb_dry_read_order_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import random.legacy.{LegacyRandom}
+import world.experience_orb.{ExperienceOrb,Follower}
+import world.body.{BodyFacts,EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit,Gateways,Rain,Acted}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import world.chunk_reads.{ChunkReads,READ_FULL,READ_BIOMES,HELD_NONE,NOT_HELD}
+import world.pos.{ChunkPos}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name:String)->Identifier{
+    if let c=name.find(":"){return Identifier{namespace:name[..c],path:name[c+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:str)->Registry{
+    var r=Registry.new(full(String(name)),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+fn facts()->Facts{return Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!}
+struct Flat {cache:ChunkReads; roof:bool; rain:bool}
+impl Flat {
+    fn state(self,y:i32)->u32{
+        return if y== -64{88u32}else if y< -61{10u32}else if y== -61{9u32}else if self.roof and y== -54{10u32}else{0u32}
+    }
+    fn peek(self,k:i64)->bool{
+        let h=self.cache.peek_full(k)
+        if h==NOT_HELD{self.cache.miss(k,READ_FULL,true,false);return true}
+        return h!=HELD_NONE
+    }
+}
+impl CollisionBlocks for Flat {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        if y< -64 or y>=320{return some(0u32)}
+        _=self.cache.get(k,READ_FULL,true,true)
+        return some(self.state(y))
+    }
+    fn swept_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.peek(ChunkPos{x:x>>4,z:z>>4}.pack())
+        return some(self.state(y))
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.roof,x,y,z);return true}
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{_=y;return self.peek(ChunkPos{x:cx,z:cz}.pack())}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{_=(self.roof,cx,cz,y0,y1);return false}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{_=y;return self.peek(ChunkPos{x:x>>4,z:z>>4}.pack())}
+    fn read_air(self,x0:i32,y0:i32,z0:i32,x1:i32,y1:i32,z1:i32)->bool{
+        if y0< -60 or y1>=320 or y0>y1 or (self.roof and y0<= -54 and y1>= -54){return false}
+        if x0>>4==x1>>4 and z0>>4==z1>>4{_=self.collision_state(x0,y0,z0);return true}
+        return self.asks_nothing(x0,z0,x1,z1)
+    }
+    fn asks_nothing(self,x0:i32,z0:i32,x1:i32,z1:i32)->bool{
+        for cz in (z0>>4)..=(z1>>4){for cx in (x0>>4)..=(x1>>4){if not self.cache.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}}}
+        return true
+    }
+}
+impl Rain for Flat {
+    fn rains_at_all(self)->bool{return self.rain}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{
+        if not self.rain or (self.roof and y<= -54){return false}
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        _=self.cache.get(k,READ_FULL,true,true)
+        _=self.cache.get(k,READ_BIOMES,true,false)
+        return true
+    }
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{return self.rains_on(x,y,z)}
+}
+impl Gateways for Flat{
+    fn powered_at(self,x:i32,y:i32,z:i32)->bool{_=(self.roof,x,y,z);return false}
+    fn gateway_open(self,x:i32,y:i32,z:i32)->bool{_=(self.roof,x,y,z);return false}
+    fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit{_=(self.roof,x,y,z);return GatewayExit.Nowhere}
+    fn gateways_allowed(self)->bool{_=self.roof;return true}
+}
+fn snapshot(cache:ChunkReads)->String{
+    let s=cache.slots()
+    var out=String("[")
+    for i in 0usize..12{if i>0{out.push_str(", ")};out.push_str("{s[i]}")}
+    out.push_str("]\tslots=[")
+    for i in 0usize..4{
+        if i>0{out.push_str(",")}
+        if let (k,st)=cache.slot(i){out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}:{st}")}else{out.push_str("none")}
+    }
+    out.push_str("] pending=[")
+    for i in 0usize..cache.pending(){if i>0{out.push_str(",")};let(k,lv)=cache.pending_at(i);out.push_str("{i32.wrap(k)}:{i32.wrap(k>>32)}@{lv}")}
+    out.push_str("]")
+    return out
+}
+fn before(cache:ChunkReads,seed:i64){
+    cache.clear();cache.taken()
+    var r=LegacyRandom.new(seed)
+    for _ in 0..r.next_int_below(7){
+        let(x,z)=(r.next_int_below(5)-2,r.next_int_below(5)-2)
+        _=cache.get(ChunkPos{x:x,z:z}.pack(),READ_FULL,true,r.next_int_below(2)==0)
+    }
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+    for (i,(x,y,z,vx,vy,vz,nog,ground,fall,roof,rain)) in [
+        (15.8,-50.0,8.5,0.07,-0.02,0.0,false,false,0.0,false,false),
+        (0.2,-50.0,0.2,-0.07,-0.02,-0.07,false,false,0.5,false,true),
+        (15.8,-50.0,15.8,0.07,0.0,0.07,true,false,1.5,false,true),
+        (-15.8,-50.0,-15.8,-0.07,0.02,-0.07,true,false,1.5,false,false),
+        (17.26,-60.0,8.5,0.0,-0.0784,0.0,false,true,0.0,false,true),
+        (15.8,-59.8,15.8,0.05,-0.2,0.05,false,false,2.0,false,true),
+        (0.2,-59.7,0.2,-0.05,-0.32,-0.05,true,false,4.25,false,false),
+        (-15.8,-60.0,-15.8,-0.01,-0.03,-0.01,false,true,0.0,false,false),
+        (15.8,-59.8,0.2,0.03,-0.05,-0.03,false,false,1.1,true,true),
+        (8.5,-50.0,8.5,0.0,0.0,0.0,true,false,2.25,false,true),
+        (15.75,-50.0,0.25,0.0,0.0,0.0,true,false,0.0,false,false),
+        (8.5,-60.0,8.5,0.0,0.0,0.0,true,true,1.25,false,true)
+    ].enumerate(){
+        let Tag.Compound(a)=parse(String(#"{id:"minecraft:experience_orb",Pos:[0.0d,0.0d,0.0d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f],Health:5s,Age:20s,Value:7s,Count:2,Fire:0s,Air:300s,fall_distance:0.0d,OnGround:0b,Invulnerable:0b,PortalCooldown:0}"#))! else panic("saved")
+        var data=a.copy()
+        data.insert(String("UUID"),uuid_tag((1785i64,84i64)))
+        data.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(z)]))
+        data.insert(String("Motion"),Tag.List([Tag.Double(vx),Tag.Double(vy),Tag.Double(vz)]))
+        data.insert(String("fall_distance"),Tag.Double(fall))
+        if nog{data.insert(String("NoGravity"),Tag.Byte(1i8))}
+        if ground{data.insert(String("OnGround"),Tag.Byte(1i8))}
+        for cold in [false,true]{
+            var seeds=Seeds{base:some(1785i64+i64.wrap(i))}
+            var lines=List<Entry>();var id=1
+            var o=ExperienceOrb.loaded(id,seeds.take(id,0u64),data,mut lines)!
+            let world=Flat{cache:ChunkReads.new(),roof:roof,rain:rain}
+            for tick in 1..=6{
+                if cold and tick==4{
+                    let Tag.Compound(saved)=o.saved() else panic("cold saved")
+                    id+=1
+                    o=ExperienceOrb.loaded(id,seeds.take(id,0u64),saved,mut lines)!
+                }
+                before(world.cache,i64.wrap(i)*100+i64(tick))
+                var sounds=List<EntitySound>()
+                o.tick_start(f,m,t,types,world,-64,false,i64(tick))
+                o.tick_rest(f,m,t,types,world,List<Follower>(),List<Follower>(),mut sounds)
+                var lands=0
+                for action in o.acted{
+                    if let Acted.GameEventBy((event,_,_,_,asked))=action{
+                        if event=="minecraft:hit_ground"{if not asked{panic("unasked land")};lands+=1}
+                    }
+                }
+                o.acted.clear();o.acted_after.clear()
+                println("{i}\t{cold}\t{tick}\t{id}\t{o.body.x.to_bits()}\t{o.body.y.to_bits()}\t{o.body.z.to_bits()}\t{o.body.vx.to_bits()}\t{o.body.vy.to_bits()}\t{o.body.vz.to_bits()}\t{o.body.fall.to_bits()}\t{o.body.on_ground}\t{o.health}\t{o.age}\t{o.body.random.raw_seed()}\t{lands}\t{snapshot(world.cache)}")
+            }
+        }
+    }
+}

@@ -23,18 +23,23 @@ final class StockTemplateEntities {
 
     static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
                       boolean finalize,boolean bastion) {
-        place(entity,region,x,y,z,turn,finalize,bastion,false);
+        place(entity,region,x,y,z,turn,finalize,bastion,false,null);
     }
 
     static void placeLoadedIgloo(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn){
-        place(entity,region,x,y,z,turn,false,false,true);
+        place(entity,region,x,y,z,turn,false,false,true,null);
+    }
+
+    static void placeVillageZombie(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
+                                   String template){
+        place(entity,region,x,y,z,turn,true,false,false,template);
     }
 
     private static void place(StockStructureTemplates.EntityAnchor entity,FeatureRegion region,int x,int y,int z,int turn,
-                              boolean finalize,boolean bastion,boolean loadedIgloo) {
+                              boolean finalize,boolean bastion,boolean loadedIgloo,String villageZombie) {
         var source=entity.data().children();
         if(!(source.get("id") instanceof StringTag id)){
-            if(loadedIgloo)throw new UnsupportedOperationException("igloo anchor has no stock entity id");
+            if(loadedIgloo||villageZombie!=null)throw new UnsupportedOperationException("stock mob anchor has no entity id");
             return;
         }
         boolean mob=StockStructureMobs.supports(id.value());
@@ -87,6 +92,11 @@ final class StockTemplateEntities {
         if(loadedIgloo){
             if(!StockStructureMobs.placeLoadedIglooMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch))
                 throw new UnsupportedOperationException("unsupported stock igloo loaded mob: "+id.value());
+            return;
+        }
+        if(villageZombie!=null){
+            if(!StockStructureMobs.placeVillageZombie(region,at,id.value(),source,rx,ry,rz,yaw,pitch,villageZombie))
+                throw new UnsupportedOperationException("unsupported stock abandoned village anchor");
             return;
         }
         if(finalize&&mob&&StockStructureMobs.placeSavedStockMob(region,at,id.value(),source,rx,ry,rz,yaw,pitch,bastion))return;
