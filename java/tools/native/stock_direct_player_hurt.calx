@@ -1,0 +1,168 @@
+/// D418/D442/CAL-164: native direct target hurt expressions, actual stock
+/// armor/reduction/cooldown/knock/combat tracker/stats/packet owners.
+module stock_direct_player_hurt
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import world.attributes.{Attributes,attribute_id_str,equip}
+import world.damage.{DamageTypes}
+import world.living.{Reductions,armor_step,resistance_step,protection_step,cooldown_rule,HIT_FULL,HIT_IGNORE,Knock,HURT_PUSH,KNOCK_HURT,knock_motion}
+import world.combat.{CombatTracker,CombatEntry}
+import world.player_status.{Status}
+import world.stats.{PlayerStats}
+import world.digging.{durability_change,with_damage}
+import world.item_tracker.{lp_vec3_bytes}
+import world.vibrations.{Carried,Vibration}
+import math.mth.{table_atan2,RAD_TO_DEG,round_float}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundPlayerCombatEnter,ClientboundPlayerCombatEnd,ClientboundDamageEvent,ClientboundHurtAnimation,ClientboundSetEntityMotion,ClientboundEntityEvent,ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+fn packet<T:Wire+Packet>(w:mut Writer,k:i32,p:T){
+    var body=Writer.new();write_packet(p,State.Play,mut body)
+    let bytes=body.into_bytes();w.i32(k);w.i32(i32.wrap(bytes.len()));w.raw(bytes)
+}
+fn item(name:str,damage:i32)->Tag?{
+    if name=="air"{return none}
+    var m=JavaHashMap<String,Tag>();m.insert(String("id"),Tag.Str("minecraft:{name}"));m.insert(String("count"),Tag.Int(1))
+    if damage>0{var patch=JavaHashMap<String,Tag>();patch.insert(String("minecraft:damage"),Tag.Int(damage));m.insert(String("components"),Tag.Compound(patch))}
+    return some(Tag.Compound(m))
+}
+fn count(stats:mut PlayerStats,name:str,amount:f32){
+    if amount>0.0f32 and amount<3.4028235e37f32{stats.award_custom(name,round_float(amount*10.0f32))}
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let items=ItemCodecs.new(Shared(regs.copy()))
+    let types=DamageTypes.vanilla()
+    let kind=types.id("player_attack")
+    for shape in 0..16{
+        for seed in [0i64,333i64,-1i64]{
+            var gear:List<Tag?>=[none,none,none,none,none,none]
+            let names:List<str>=if shape==4{["air","air","iron_chestplate","air"]}
+                else if shape==5{["iron_boots","air","air","air"]}
+                else if shape==6{["iron_boots","iron_leggings","iron_chestplate","iron_helmet"]}
+                else if shape==13{["netherite_boots","netherite_leggings","netherite_chestplate","netherite_helmet"]}
+                else{["air","air","air","air"]}
+            for i in 0usize..4{gear[i+2]=item(names[i],if shape==5 and i==0{194}else{0})}
+            var worn:List<Tag?>=[none,none,none,none,none,none]
+            var attrs=Attributes()
+            _=equip(mut attrs,mut worn,gear.copy(),items)
+            let amp=if shape==8{1}else{-1}
+            let immune=shape==10
+            let ground=shape!=14
+            let yaw=if seed==0i64{0.0f32}else if seed==333i64{83.25f32}else{-179.9f32}
+            let original=(0.08,0.23,-0.04)
+            let (xd,zd)=if seed==0i64{(1.75,0.0)}else if seed==333i64{(-2.125,0.375)}else{(0.125,-1.875)}
+            var hp=if shape==9{1.0f32}else{20.0f32}
+            var absorb=if shape==7{4.0f32}else if shape==12{3.25f32}else{0.0f32}
+            let max_absorb=if shape==7 or shape==12{4.0f32}else{0.0f32}
+            var status=Status{}
+            var stats=PlayerStats()
+            var combat=CombatTracker{}
+            var cooldown=0;var last=0.0f32;var hurt_time=0
+            var r=LegacyRandom.new(seed);var sound_seed=0i64
+            var out=Writer.new()
+            for turn in 0..if shape==2 or shape==3 or shape==11{2}else{1}{
+                let tick=if shape==11 and turn==1{301}else{0}
+                if tick==301{
+                    if combat.recheck(tick,true){packet(mut out,1,ClientboundPlayerCombatEnd{duration:combat.duration(tick)})}
+                    cooldown=0;hurt_time=0
+                }
+                let dmg=if shape==2{if turn==0{3.0f32}else{5.0f32}}
+                    else if shape==3{if turn==0{4.0f32}else{3.0f32}}
+                    else if shape==12{1.7f32}else if shape==6 or shape==13{11.25f32}else{6.0f32}
+                let (hit,next)=if immune{(HIT_IGNORE,0)}else{cooldown_rule(dmg,last,cooldown,false)}
+                let full=hit==HIT_FULL
+                var taken=0.0f32;var absorbed=0.0f32
+                var bytes=Writer.new()
+                if hit!=HIT_IGNORE{
+                    let portion=if full{dmg}else{dmg-last}
+                    last=dmg
+                    if full{cooldown=next;hurt_time=10}
+                    let wear=i32.saturate(f64((portion/4.0f32).max(1.0f32)))
+                    for i in 2usize..6{
+                        let h=gear[i].copy() else continue
+                        let change=durability_change(h.copy(),wear,items,false,mut r)
+                        if change==0{continue}
+                        let damage=items.component(h.copy(),String("minecraft:damage"))!.number_int()!+change
+                        if damage>=items.component(h.copy(),String("minecraft:max_damage"))!.number_int()!{
+                            gear[i]=none
+                            packet(mut bytes,2,ClientboundEntityEvent{entity_id:17,event:[52i8,51i8,50i8,49i8][i-2]})
+                            stats.award(String("minecraft:broken"),"minecraft:{names[i-2]}",1)
+                        }else{gear[i]=some(with_damage(h,damage,items))}
+                    }
+                    _=equip(mut attrs,mut worn,gear.copy(),items)
+                    var reduction=Reductions.of(portion,types,kind)
+                    reduction.armor=f32.nearest(attrs.value(attribute_id_str("armor")!).floor())
+                    reduction.toughness=f32.nearest(attrs.value(attribute_id_str("armor_toughness")!))
+                    reduction.resistance=amp
+                    let armored=armor_step(reduction)
+                    let (resisted,spared)=resistance_step(reduction,armored)
+                    count(mut stats,"damage_resisted",spared)
+                    let reduced=protection_step(reduction,resisted)
+                    taken=(reduced-absorb).max(0.0f32)
+                    absorbed=reduced-taken
+                    absorb=(absorb-absorbed).max(0.0f32).min(max_absorb)
+                    count(mut stats,"damage_absorbed",absorbed)
+                    if taken!=0.0f32{
+                        status.exhaust(types.exhaustion_of(kind))
+                        let (ended,entered)=combat.record(CombatEntry{kind:kind,cause:31,direct:31,damage:taken,fall_distance:0.0f32},tick,hp>0.0f32,true)
+                        if let duration=ended{packet(mut bytes,1,ClientboundPlayerCombatEnd{duration:duration})}
+                        if entered{packet(mut bytes,1,ClientboundPlayerCombatEnter{})}
+                        hp=(hp-taken).max(0.0f32)
+                        count(mut stats,"damage_taken",taken)
+                        bytes.i32(4);bytes.i32(0) // victim-source ENTITY_DAMAGE receipt
+                    }
+                    if full{
+                        packet(mut bytes,2,ClientboundDamageEvent{entity_id:17,source_type:kind,source_cause:32,source_direct:32,source_position:none})
+                        let angle=table_atan2(zd,xd)??0.0
+                        packet(mut bytes,1,ClientboundHurtAnimation{entity_id:17,yaw:f32.nearest(angle*RAD_TO_DEG-f64(yaw))})
+                        let snd=items.builtin_id("sound_event",String(if hp>0.0f32{"minecraft:entity.player.hurt"}else{"minecraft:entity.player.death"}))!
+                        sound_seed+=-7046029254386353131
+                        packet(mut bytes,3,ClientboundSound{sound:SoundHolder{id:snd+1},source:7,x:65,y:644,z:62,volume:1.0f32,pitch:1.0f32,seed:mix_stafford13(sound_seed)})
+                        let res=attrs.value(attribute_id_str("knockback_resistance")!)
+                        let k=Knock{kind:KNOCK_HURT,strength:HURT_PUSH,resistance:res,x:xd,z:zd}
+                        let v=knock_motion(k,original.0,original.1,original.2,ground)??original
+                        packet(mut bytes,1,ClientboundSetEntityMotion{entity_id:17,motion:lp_vec3_bytes(v.0,v.1,v.2)})
+                    }
+                }
+                out.i32(i32.wrap(hit));out.f32(taken);out.f32(absorbed)
+                let raw=bytes.into_bytes();out.i32(i32.wrap(raw.len()));out.raw(raw)
+            }
+            // Native recheck: no additional combat receipt before death or
+            // 301 ticks without a later damage; this profile ages the exact interval.
+            let end_tick=if hp<=0.0f32{0}else if shape==11{602}else{301}
+            if combat.recheck(end_tick,hp>0.0f32){
+                packet(mut out,1,ClientboundPlayerCombatEnd{duration:combat.duration(end_tick)})
+            }
+            out.f32(hp);out.f32(absorb);out.f32(status.exhaustion)
+            out.i32(stats.value(String("minecraft:custom"),String("minecraft:damage_taken")))
+            out.i32(stats.value(String("minecraft:custom"),String("minecraft:damage_absorbed")))
+            out.i32(stats.value(String("minecraft:custom"),String("minecraft:damage_resisted")))
+            for i in 2usize..6{
+                out.i32(if let h=gear[i].copy(){items.component(h,String("minecraft:damage"))!.number_int()!}else{-1})
+                out.i32(stats.value(String("minecraft:broken"),"minecraft:{names[i-2]}"))
+            }
+            out.i64(r.next_long());_ = hurt_time
+            let bytes=out.into_bytes()
+            println("{shape}\t{seed}\t{bytes.len()}\t{hex(sha256(bytes))}")
+            if shape==5 and seed==333i64{println("inspect\t{hex(bytes)}")}
+        }
+    }
+    var carried=Carried{}
+    let dx=8.125-14.5;let dy=80.5-80.5;let dz=7.75-10.5
+    carried.selector.add(Vibration{event:String("minecraft:entity_damage"),distance:f32.nearest((dx*dx+dy*dy+dz*dz).sqrt()),
+        x:8.125,y:80.5,z:7.75,source:some((63i64,890i64))},0)
+    var bytes=List<u8>();carried.to_tag().write_any(mut bytes)!
+    println("sensor\t{hex(bytes)}")
+}

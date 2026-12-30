@@ -171,6 +171,9 @@ public final class LiveItemEntities {
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
+        default Boolean nativeChickenStanding(Move move){return null;}
+        default boolean acceptNativeChickenMovement(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,
+                                                    boolean step,boolean landed,boolean flap){return false;}
         default boolean acceptNativeNeutralMovementEvents(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){return false;}
         default int nativeLivingSlimeLayer(Vec3 feet,Vec3 wanted){return Integer.MIN_VALUE;}
         default NativeLivingRebound nativeLivingSlimeFloor(UUID source,Vec3 feet,float width,float height,Vec3 wanted,
@@ -365,6 +368,7 @@ public final class LiveItemEntities {
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
+        default StockDryStroll.Selection nativeChickenStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         /** Current held neutral adult kin's ground-navigation target. */
         default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}
@@ -2681,6 +2685,7 @@ public final class LiveItemEntities {
     StockSheepEat.State nativeSheepEat(UUID victim){check();return mobs.nativeSheepEat(victim);}
 
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
+    StockChickenTravel nativeChickenTravel(UUID victim){check();return mobs.nativeChickenTravel(victim);}
     StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
     StockFollowParent nativeFollowParent(UUID victim){check();return mobs.nativeFollowParent(victim);}
     StockAirBreed nativeAirBreed(UUID victim){check();return mobs.nativeAirBreed(victim);}

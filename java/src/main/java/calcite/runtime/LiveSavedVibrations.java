@@ -228,6 +228,17 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock timed use lost its checked sensor");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Actual health loss by a checked ordinary player: the native event
+     * is the victim, not what attacked them. Keep the same isolated sensor. */
+    void postStockPlayerDamage(UUID player,Vec3 origin){
+        if(particle==null||!completeOrdinaryRoster||player==null||!arrowOnline.contains(player))return;
+        var at=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(at,origin,"minecraft:entity_damage",player,false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock direct victim lost its checked listener");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Only a committed actual held ordinary fluid receipt, with the
      * existing isolated sensor and verified player source. */
     void postStockBucketFluid(BlockPos at,boolean pickup,int state,UUID source){

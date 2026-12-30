@@ -887,6 +887,13 @@ public final class StockPlayInventoryOwner {
         return armorDamage(damage,commit,LiveCombatEnchantments.Source.MELEE);
     }
     float armorDamage(float damage, boolean commit,LiveCombatEnchantments.Source source) {
+        return armorDamage(damage,commit,source,null);
+    }
+    float stockDirectArmorDamage(float damage,java.util.function.Consumer<PlayerInventory.Equipment> broken){
+        return armorDamage(damage,true,LiveCombatEnchantments.Source.MELEE,java.util.Objects.requireNonNull(broken));
+    }
+    private float armorDamage(float damage,boolean commit,LiveCombatEnchantments.Source source,
+                              java.util.function.Consumer<PlayerInventory.Equipment> broken) {
         check();
         var worn = new java.util.EnumMap<PlayerInventory.Equipment, Stack>(PlayerInventory.Equipment.class);
         worn.putAll(equipment());
@@ -909,6 +916,10 @@ public final class StockPlayInventoryOwner {
             }else worn.remove(slot);
             if(commit){
                 inventory.setWorn(slot,changed);
+                if(changed==null&&broken!=null){
+                    broken.accept(slot);
+                    if(statistics!=null)statistics.award("minecraft:broken",StockItemData.name(stack.item()),1);
+                }
                 recordWear(10-slot.ordinal(),stack,changed,max.value(),damageAfter,oldDamage.value()-damageAfter);
             }
         }
@@ -1077,6 +1088,9 @@ public final class StockPlayInventoryOwner {
                     throw new IllegalStateException("bucket return changed during use");
             }
         };
+    }
+    void countDirectVictimDamage(String kind,float amount){
+        check();if(statistics!=null&&amount>0F&&amount<3.4028235e37F)statistics.awardCustom(kind,Math.round(amount*10F));
     }
     void countMeleeDamage(float dealt){
         check();if(statistics!=null)statistics.awardCustom("damage_dealt",Math.round(dealt*10F));

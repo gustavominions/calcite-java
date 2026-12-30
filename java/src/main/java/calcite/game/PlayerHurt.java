@@ -59,7 +59,7 @@ public final class PlayerHurt {
         var decision = CombatRules.cooldown(amount, lastHurt, cooldown, bypassCooldown);
         if (decision.hit() == CombatRules.Hit.IGNORE) return ignore;
         float portion = decision.hit() == CombatRules.Hit.EXCESS ? amount - lastHurt : amount;
-        return settle(amount,portion,decision,maxAbsorption,exhaustion,reduction);
+        return settle(amount,portion,decision,maxAbsorption,exhaustion,reduction,false);
     }
 
     /** A successful event can change the amount applied, not the original cooldown comparison. */
@@ -69,11 +69,23 @@ public final class PlayerHurt {
                 ||!Float.isFinite(exhaustion)||exhaustion<0)throw new IllegalArgumentException("invalid edited damage");
         if(offered==null||!offered.equals(offer(offered.incoming())))
             return new Result(CombatRules.Hit.IGNORE,0,0,false);
-        return settle(offered.incoming(),portion,offered.timing(),maxAbsorption,exhaustion,reduction);
+        return settle(offered.incoming(),portion,offered.timing(),maxAbsorption,exhaustion,reduction,false);
+    }
+
+    /** Native ordinary direct player's reduction/absorption expression order. */
+    public Result applyStockDirect(float amount,float maxAbsorption,float exhaustion,Reduction reduction){
+        Objects.requireNonNull(reduction);
+        if(!Float.isFinite(amount)||amount<0||!Float.isFinite(maxAbsorption)||maxAbsorption<0||
+                !Float.isFinite(exhaustion)||exhaustion<0)throw new IllegalArgumentException("invalid stock direct damage");
+        if(!(status.health()>0))return new Result(CombatRules.Hit.IGNORE,0,0,false);
+        var decision=CombatRules.cooldown(amount,lastHurt,cooldown,false);
+        if(decision.hit()==CombatRules.Hit.IGNORE)return new Result(CombatRules.Hit.IGNORE,0,0,false);
+        float portion=decision.hit()==CombatRules.Hit.EXCESS?amount-lastHurt:amount;
+        return settle(amount,portion,decision,maxAbsorption,exhaustion,reduction,true);
     }
 
     private Result settle(float amount,float portion,CombatRules.HitResult decision,float maxAbsorption,float exhaustion,
-                          Reduction reduction){
+                          Reduction reduction,boolean nativeAbsorption){
         float reduced = reduction.apply(portion);
         if (!Float.isFinite(reduced) || reduced < 0) throw new IllegalArgumentException("invalid reduced damage");
         lastHurt = amount;
@@ -82,9 +94,15 @@ public final class PlayerHurt {
             hurtTime = 10;
         }
         float before = status.health();
-        float absorbed = Math.min(Math.max(status.absorption(), 0), reduced);
-        status.setAbsorption(Math.clamp(status.absorption() - absorbed, 0, maxAbsorption));
-        float healthDamage = Math.max(0, reduced - absorbed);
+        float absorbed,healthDamage;
+        if(nativeAbsorption){
+            healthDamage=Math.max(reduced-status.absorption(),0F);
+            absorbed=reduced-healthDamage;
+        }else{
+            absorbed=Math.min(Math.max(status.absorption(),0),reduced);
+            healthDamage=Math.max(0,reduced-absorbed);
+        }
+        status.setAbsorption(Math.clamp(status.absorption()-absorbed,0,maxAbsorption));
         if (healthDamage != 0) {
             status.exhaust(exhaustion);
             status.setHealth(before - healthDamage, Float.MAX_VALUE);

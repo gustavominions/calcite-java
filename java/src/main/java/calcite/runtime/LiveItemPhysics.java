@@ -334,6 +334,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }finally{discardNativeResidentReads();}
     }
     private static final int STROLL_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
+    @Override public StockDryStroll.Selection nativeChickenStrollSelect(List<BlockPos> attempts,boolean land){
+        if(!captureResidentReads||!headlessFrameAudienceFree())return null;
+        return searchDryStroll(attempts,land,true);
+    }
     @Override public StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){
         // Same native ten held neutral grass/air choices as the existing
         // airborne selector, now followed by the actual grounded path
@@ -2091,6 +2095,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
                                       float height,Vec3 ask,Vec3 actual,boolean stepped,boolean landed,boolean bounced,boolean slimeStepOn){
+        return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,stepped,landed,bounced,slimeStepOn,false,false);
+    }
+    private boolean fallAndSpeedReads(NativeResidentChunkReads.Plan plan,LiveItemEntities.Move move,Vec3 feet,float width,boolean grounded,boolean travel,boolean alive,
+                                      float height,Vec3 ask,Vec3 actual,boolean stepped,boolean landed,boolean bounced,boolean slimeStepOn,boolean chickenEmit,boolean flapped){
         var end=move==null?feet:move.position();
         boolean ground=move==null?grounded:move.onGround();
         BlockPos support=move!=null&&move.supportKnown()?move.support():null;
@@ -2103,7 +2111,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // unknown living step/event path remains excluded, not invented.
             plan.load(effect);
             if(bounced)eventNowReads(plan,end);
-            if(stepped){plan.load(StockLanding.onBlock(level,end,support,1.0e-5F));eventNowReads(plan,end);}
+            if(stepped||chickenEmit)plan.load(StockLanding.onBlock(level,end,support,1.0e-5F));
+            if(stepped||flapped)eventNowReads(plan,end);
             var here=readBlock(end,0);var state=level.block(here);
             if(state.isEmpty())return false;
             plan.load(here);int type=registry.blockType(state.getAsInt());
@@ -2131,6 +2140,35 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!captured||plan==null||travel&&(move==null||geometry==null)||!grazingEdits.stablePassiveSupport())return false;
         if(travel)plan.append(geometry);
         return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,false,false)&&level.acceptResidentReads(plan);
+    }
+    /** Actual standing block of the current witnessed dry flight, not
+     * an assumed air block from the grounded flag. */
+    @Override public Boolean nativeChickenStanding(LiveItemEntities.Move move){
+        if(!captureResidentReads||move!=tracedResidentMove)return null;
+        var standing=StockLanding.onBlock(level,move.position(),move.supportKnown()?move.support():null,1.0e-5F);
+        int state=level.block(standing).orElse(-1);
+        return state<0?null:climbExitAir(state)?Boolean.TRUE:inertEscapeCube(state)?Boolean.FALSE:null;
+    }
+    @Override public boolean acceptNativeChickenMovement(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,
+                                                          boolean step,boolean landed,boolean flap){
+        var end=move.position();var air=nativeChickenStanding(move);
+        if(air==null||flap&&!air||step&&(air||!move.onGround())||landed&&!move.onGround()
+                ||!headlessFrameAudienceFree()||groundPost==null||!noSlimeReceivers(end)||!oneFootColumn(end,width))return false;
+        var support=move.supportKnown()?move.support():null;
+        var effect=StockLanding.onBlock(level,end,support);
+        int state=level.block(effect).orElse(-1);
+        if((step||landed)&&!inertEscapeCube(state)||step&&!effect.equals(StockLanding.onBlock(level,end,support,1.0e-5F)))return false;
+        var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
+        if(!captureResidentReads||plan==null||geometry==null||!readAlive||!readTravel)return false;
+        var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        plan.append(geometry);
+        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,true,height,wanted,actual,step,landed,false,false,true,flap)
+                ||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
+        discardNativeResidentReads();
+        if(flap)bodyReceipts.addLast(new GroundLanding(source,end,-1,height,"minecraft:flap"));
+        if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,height,"minecraft:step"));
+        if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,height));
+        return true;
     }
     @Override public boolean acceptNativeNeutralMovementEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){
         return acceptNeutralMovementEvents(source,move,feet,width,height,wanted,step,landed,true);

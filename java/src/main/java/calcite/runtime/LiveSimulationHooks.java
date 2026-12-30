@@ -172,6 +172,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     boolean stockSlimeReceiver(calcite.game.Vec3 origin){return vibrations.stockSlimeReceiver(origin);}
     void postStockElytraGlide(java.util.UUID player,calcite.game.Vec3 at){vibrations.postStockElytraGlide(player,at);}
     void postStockTotemUse(java.util.UUID player,calcite.game.Vec3 at,boolean careful){vibrations.postStockTotemUse(player,at,careful);}
+    void postStockPlayerDamage(java.util.UUID player,calcite.game.Vec3 at){vibrations.postStockPlayerDamage(player,at);}
     void postStockBucketFluid(BlockPos at,boolean pickup,int state,java.util.UUID player){
         vibrations.postStockBucketFluid(at,pickup,state,player);
     }

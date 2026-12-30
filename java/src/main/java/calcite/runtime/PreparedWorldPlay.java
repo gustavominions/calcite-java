@@ -868,6 +868,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
             vitals.bindEnvironmentRules(ticketWorld::stockEnvironmentalDamageRules);
+            vitals.bindOtherStockDamage(()->stockDirectCombatInterval.other(playerTicks));
             if(vitals.health()<=0){
                 var mode=motion.snapshot().profile().mode();
                 if(mode!=AuthoritativeMovement.Mode.SURVIVAL&&mode!=AuthoritativeMovement.Mode.ADVENTURE)
@@ -886,7 +887,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             playDifficulty = prepared.playDifficulty().ordinal();
             naturalRegeneration = prepared.naturalHealthRegeneration();
             combat = new LivePlayerCombat(new Fighter(), id->combatTarget==null||combatTarget.entry.join().entityId()!=id
-                    ?Optional.empty():Optional.of(combatTarget.new Fighter()));
+                    ?Optional.empty():Optional.of(combatTarget.new Fighter(true)));
             stock = stockInventory.initialContent();
             var envelope = tail.inventory();
             if (envelope.container() != 0 || envelope.carried().count() != 0
@@ -1490,6 +1491,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 .map(d->d.difficulty().ordinal()).orElse(playDifficulty);
         if(combat!=null&&play.hasActivePreparedPlay()){
             playerTicks++;
+            stockDirectCombatInterval.tick(playerTicks,vitals.health()>0,packet->sendPeer(List.of(packet)));
             combat.tick();
             if(advancementLedger!=null && stockInventory!=null) {
                 stockInventory.startInventoryReceipts(packet->play.emitPreparedPeer(List.of(packet)));
@@ -2143,6 +2145,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
             if(prepareSpawn)publishDeathEvent((byte)3);
+            stockDirectCombatInterval.tick(playerTicks,false,packet->{if(prepareSpawn)sendPeer(List.of(packet));});
             plan.completeProgress();
             deathCheckpointReady=stockInventory.pendingGuestDeath()==null;
             // This is a newly settled ordinary stock death, not the
@@ -3105,7 +3108,54 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }finally{peerHurtAnimation=null;}
     }
 
+    private final StockDirectPlayerHurt.CombatInterval stockDirectCombatInterval=new StockDirectPlayerHurt.CombatInterval();
     private final class Fighter implements LivePlayerCombat.Fighter {
+        private final boolean primaryTarget;
+        private StockDirectPlayerHurt pendingDirectHurt;
+        Fighter(){this(false);}
+        Fighter(boolean primaryTarget){this.primaryTarget=primaryTarget;}
+        private StockDirectPlayerHurt directVictim(LivePlayerCombat.Fighter source)throws ProtocolException{
+            if(!primaryTarget||!(source instanceof PreparedWorldPlay.Fighter attacker)||ticketWorld==null||
+                    ticketRegistries==null||!ticketRegistries.pristineVerifiedExport()||replayRandom!=null||stockViewAudit!=null||
+                    peerSound==null||trackedOutput==null||sleepingBed!=null||motion().profile().posture().riding()||
+                    !world.dataPacks().enabled().equals(List.of("vanilla"))||world.dataPacks().hasWorldChanges())return null;
+            var attacking=attacker.ownerWorld().stockInventory;
+            if(!StockPlayerMeleeReceipt.supports(attacking.held())||
+                    StockEquipmentSlots.attribute(attacking.equipment(),"minecraft:attack_knockback",0)!=0)return null;
+            var at=motion();var from=source.motion();
+            var equipment=stockInventory.equipment();
+            double resistance=Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:knockback_resistance",0),0,1);
+            if(!StockDirectPlayerHurt.supports(from,at,resistance,equipment))return null;
+            var state=peerState().orElse(null);if(state==null)return null;
+            LiveSimulationHooks hooks;
+            try{hooks=ticketWorld.liveHooks(state.dimension()).orElse(null);}
+            catch(IOException failure){throw new ProtocolException("stock direct victim level unavailable",failure);}
+            if(hooks==null||hooks.stockLevelSoundSeeds()==null)return null;
+            int kind=ticketRegistries.networkId("minecraft:damage_type","minecraft:player_attack").orElseThrow();
+            return new StockDirectPlayerHurt(stockInventory,vitals,hooks.stockLevelSoundSeeds(),new StockDirectPlayerHurt.Output(){
+                public void self(byte[] packet){sendPeer(List.of(packet));}
+                public void visible(byte[] packet){publishTracked(packet);sendPeer(List.of(packet));}
+                public void soundOther(byte[] packet){peerSound.accept(state,packet);}
+                public void worn(){
+                    var packets=new ArrayList<byte[]>();
+                    try{stockInventory.broadcastCommandInventory(packets::add);}
+                    catch(ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+                    if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                }
+                public void damagePost(){hooks.postStockPlayerDamage(peerId(),at.position());}
+                public void velocity(calcite.game.Vec3 v){
+                    var owner=entry.motion();var old=at.physics();
+                    owner.updatePhysics(new AuthoritativeMovement.Physics(old.position(),v,old.onGround(),old.horizontalCollision(),
+                            old.verticalCollision(),old.verticalBelow(),old.supportingBlock(),old.blockless()));
+                    try{
+                        sendPeer(List.of(calcite.wire.PlayEntityPackets.write(new calcite.wire.PlayEntityPackets.Velocity(entity(),false,
+                                new calcite.wire.PackedVelocity.Vec(v.x(),v.y(),v.z())))));
+                    }catch(ProtocolException failure){throw new java.io.UncheckedIOException(failure);}
+                    finally{owner.updatePhysics(old);}
+                }
+            },stockDirectCombatInterval,playerTicks,source.entity(),entity(),kind,from,at,resistance);
+        }
+
         public int entity(){return entry.join().entityId();}
         public AuthoritativeMovement.Snapshot motion(){return entry.motion().snapshot();}
         public boolean alive(){return vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay();}
@@ -3190,6 +3240,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     return new calcite.game.PlayerHurt.Result(calcite.game.CombatRules.Hit.IGNORE,0,0,false);
                 }
             }
+            var exact=directVictim(source);
+            if(exact!=null){
+                var result=exact.hit(damage,canHandleDeath());
+                if(result.accepted())pendingDirectHurt=exact;
+                return result;
+            }
             return hurt(damage);
         }
         public calcite.game.PlayerHurt.Result hurt(float damage)throws ProtocolException {
@@ -3208,6 +3264,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         private void damaged(LivePlayerCombat.Fighter source,calcite.game.PlayerAttack.Swing swing,
                              calcite.game.PlayerHurt.Result result,boolean sweep)throws ProtocolException {
+            if(!sweep&&pendingDirectHurt!=null){
+                var known=pendingDirectHurt;pendingDirectHurt=null;
+                known.complete(result);
+                return;
+            }
             var from=source.motion();var at=motion();
             var packets=new ArrayList<byte[]>();
             if(result.full()){

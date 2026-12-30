@@ -68,9 +68,11 @@ record ResidentRotation(float yaw,float pitch) {
 
     ListTag save() {return new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch)));}
 
-    static float direction(double y,double x){
+    static float direction(double y,double x){return (float)(radians(y,x)*57.2957763671875);}
+    /** Native table_atan2 result before the caller rounds degrees to float. */
+    static double radians(double y,double x){
         double length2=x*x+y*y;
-        if(Double.isNaN(length2))return Float.NaN;
+        if(Double.isNaN(length2))return Double.NaN;
         boolean nx=x<0,ny=y<0;
         if(nx)x=-x;
         if(ny)y=-y;
@@ -87,6 +89,6 @@ record ResidentRotation(float yaw,float pitch) {
         double angle=phi+(6+delta*delta)*delta*(1.0/6.0);
         if(steep)angle=Math.PI/2-angle;
         if(nx)angle=Math.PI-angle;
-        return (float)((ny?-angle:angle)*57.2957763671875);
+        return ny?-angle:angle;
     }
 }

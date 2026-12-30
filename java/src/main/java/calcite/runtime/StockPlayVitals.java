@@ -53,7 +53,10 @@ public final class StockPlayVitals {
     }
     /** Invoked only after the existing source/permission/cooldown owner accepted
      * an actual lethal hit. A refused death offer never spends a totem. */
+    private Runnable otherStockDamage=()->{};
+    void bindOtherStockDamage(Runnable observer){check();otherStockDamage=java.util.Objects.requireNonNull(observer);}
     private PlayerHurt.Result deathProtection(PlayerHurt.Result result){
+        if(result.accepted()&&result.healthDamage()>0)otherStockDamage.run();
         if(!result.lethal()||totem==null||!totem.recover(this))return result;
         return new PlayerHurt.Result(result.hit(),result.absorbed(),result.healthDamage(),false);
     }
@@ -162,7 +165,10 @@ public final class StockPlayVitals {
         if(!invulnerable()){
             float fed=status.foodStep(difficulty,regenerates,20F);
             if(fed>0)gameHeal(fed,20F,"eating");
-            else if(fed<0&&status.health()>1)hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
+            else if(fed<0&&status.health()>1){
+                var injured=hurt.apply(1,false,Float.MAX_VALUE,0,amount->amount);
+                if(injured.accepted()&&injured.healthDamage()>0)otherStockDamage.run();
+            }
         }
         return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
     }
@@ -260,6 +266,32 @@ public final class StockPlayVitals {
                 ||(!allowDeath&&reduce(damage,inventory,source,true,false)>=status.health()+status.absorption()))
             return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         return deathProtection(hurt.apply(damage,false,Float.MAX_VALUE,0.1F,amount->reduce(amount,inventory,source,true,true)));
+    }
+    /** Exact ordinary direct source: current armor, resistance, absorption
+     * and stat order, with its existing death eligibility. Totems are kept
+     * on their existing selected owner and never passed into this lane. */
+    PlayerHurt.Result stockDirectHit(float damage,StockPlayInventoryOwner inventory,boolean allowDeath,
+            java.util.function.Consumer<calcite.game.PlayerInventory.Equipment> broken,Runnable healthLoss,Runnable damagePost){
+        check();
+        if(invulnerable()||!Float.isFinite(damage)||damage<=0||
+                (!allowDeath&&reduce(damage,inventory,LiveCombatEnchantments.Source.MELEE,true,false)>=status.health()+status.absorption()))
+            return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        float maxAbsorption=(float)Math.clamp(StockEquipmentSlots.attribute(inventory.equipment(),"minecraft:max_absorption",0)
+                +effects.attribute(22),0,2048);
+        var result=hurt.applyStockDirect(damage,maxAbsorption,.1F,amount->{
+            float armored=inventory.stockDirectArmorDamage(amount,broken),after=resisted(armored);
+            inventory.countDirectVictimDamage("damage_resisted",armored-after);
+            return CombatRules.afterProtection(after,LiveCombatEnchantments.protection(inventory.equipment(),LiveCombatEnchantments.Source.MELEE));
+        });
+        if(result.accepted()){
+            inventory.countDirectVictimDamage("damage_absorbed",result.absorbed());
+            if(result.healthDamage()!=0F){
+                healthLoss.run();
+                inventory.countDirectVictimDamage("damage_taken",result.healthDamage());
+                damagePost.run();
+            }
+        }
+        return result;
     }
     /** A fully warded ordinary hit still runs the native zero hit cooldown
      * and HurtTime, but deals no armor wear, health loss or knockback. */

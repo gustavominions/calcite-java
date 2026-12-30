@@ -267,12 +267,14 @@ final class LiveResidentMobs {
         StockPigStroll.State pigStroll;
         StockFollowParent nativeParent;
         StockAirBreed airBreed;
+        StockChickenTravel chickenTravel;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
+            if(chickenTravel!=null){chickenTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
         }
@@ -568,6 +570,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.pigStroll!=null)return Optional.of(mob.pigStroll.voice().random());
         if(mob!=null&&mob.nativeParent!=null)return Optional.of(mob.nativeParent.stroll().voice().random());
         if(mob!=null&&mob.airBreed!=null)return Optional.of(mob.airBreed.voice().random());
+        if(mob!=null&&mob.chickenTravel!=null)return Optional.of(mob.chickenTravel.stroll().voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
@@ -993,6 +996,18 @@ final class LiveResidentMobs {
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         // Only an actual precise stock saved constructor can supply
         // the continuous voice/body stream; no resumed active AI is guessed.
+        if(ambientSounds!=null&&canonicalChickenTravel(mob)&&(world.simpleDryAir(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST)!=null
+                ||world.simpleDryFloor(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST,mob.ground)!=null)){
+            if(birth==null&&savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())birth=ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong());
+            }
+            if(birth!=null){
+                if(!f.containsKey("EggLayTime"))mob.eggTime=birth.eggTime();
+                mob.chickenTravel=StockChickenTravel.initial(birth.state());
+                add(mob);return true;
+            }
+        }
         if(ambientSounds!=null&&canonicalGroundMotion(mob)){
             if(birth!=null)mob.groundMotion=StockGroundMotion.Voice.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1132,6 +1147,20 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    private boolean canonicalChickenTravel(Mob m){
+        var fields=m.original.children();
+        return m.name.equals("minecraft:chicken")&&m.appearance!=null&&m.appearance.sound().equals("minecraft:classic")
+                &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
+                &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
+                &&stockEggVariant(m)&&m.persistent()&&!m.noAi()&&!m.baby()&&!m.jockey&&m.eggTime>1
+                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&m.growth.inLove()==0
+                &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
+                &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)&&m.equipment.isEmpty()
+                &&LiveItemEntities.boundedDryCarry(m.velocity)&&Double.isFinite(m.fallDistance)&&m.fallDistance>=0
+                &&plainLifecycle(fields)&&world.headlessFrameAudienceFree()&&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
+    }
     private boolean canonicalGroundMotion(Mob m){
         // The motion receipt starts from a real ordinary persistent adult
         // on a neutral floor. Subsequent actual body sweeps prove the
@@ -1722,6 +1751,13 @@ final class LiveResidentMobs {
                     m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.blazeAir=null;m.ambientUnproved=true;
+            }
+            if(m.chickenTravel!=null){
+                if(tickNativeChickenTravel(m,from,owner,gameTime)){
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.airBreed!=null){
                 if(tickNativeAirBreed(m,from,owner,gameTime)){
@@ -2609,6 +2645,79 @@ final class LiveResidentMobs {
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}
     }
+    StockChickenTravel nativeChickenTravel(UUID id){var m=mobs.get(id);return m==null?null:m.chickenTravel;}
+    private boolean tickNativeChickenTravel(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalChickenTravel(m)||mobs.size()!=1
+                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||m.panicTicks!=0
+                ||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
+                ||inRain(m)||m.movementEmissionLost||!owner.simpleVerticalResidents(from))return false;
+        var before=m.chickenTravel;var prior=before.stroll();
+        if(prior.fence()!=null&&!world.nativeGroundFollowCurrent(prior.fence()))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
+        try{
+            var turn=StockPigStroll.step(prior,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
+                    world::nativeChickenStrollSelect);
+            if(turn==null)return false;
+            var nav=turn.nav();var fence=turn.fence();
+            if(turn.started()&&m.ground){
+                var goal=turn.target();if(goal==null||goal.y()!=m.pos.y())return false;
+                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                nav.request(path,m.pos,1);
+            }
+            // The actual airborne selected target normalization has been
+            // checked by searchDryStroll; canUpdatePath is false in dry flight.
+            var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
+            if(waypoint!=null){
+                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                if(y==null||y!=m.pos.y()||!m.ground)return false;
+                nav.groundedWanted(y);
+            }
+            nav.controls(m.pos,.25);
+            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
+            if(control.lifted()||control.jump().moving())return false;
+            var wanted=control.wanted();
+            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+            var move=m.ground?null:world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
+            if(move==null){
+                var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
+                if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+                move=floor.move();
+            }
+            var at=move.position();
+            if(!from.equals(ChunkPos.containing(at.x(),at.z()))||!owner.noSlimeReceivers(at))return false;
+            var air=world.nativeChickenStanding(move);if(air==null)return false;
+            var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
+            var carried=new Vec3(wanted.x(),move.onGround()?0:wanted.y(),wanted.z());
+            var resolved=new Vec3(wanted.x(),move.onGround()?actual.y():wanted.y(),wanted.z());
+            var emission=before.emit(resolved,air);
+            var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,move.onGround());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean step=move.onGround()&&!air&&distance>m.nextEmissionStep;
+            var sound=step?neutralAdultStep(m,at):null;
+            if(step&&sound==null||!world.acceptNativeChickenMovement(m.uuid,move,m.pos,(float)m.width(),(float)m.height(),
+                    wanted,step,fall.landedDistance().isPresent(),emission.flap()))return false;
+            if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
+            if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
+            m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
+            m.yaw=control.yaw();var look=turn.look();
+            if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+            nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
+            var velocity=StockGroundMotion.velocity(carried,m.ground,m.noGravity);
+            // Chicken late aiStep dampens negative airborne delta only
+            // after ordinary travel gravity/drag and movement emission.
+            if(!move.onGround()&&velocity.y()<0)velocity=new Vec3(velocity.x(),velocity.y()*.6,velocity.z());
+            m.velocity=velocity;m.fallDistance=fall.pendingDistance();m.eggTime--;
+            m.chickenTravel=null;relocate(m,at);m.ground=move.onGround();
+            m.chickenTravel=new StockChickenTravel(new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence),
+                    emission.distance(),emission.nextFlap(),before.lateSpeed(m.ground));
+            if(m.nativeBodyRandom)m.aiRandom.restore(turn.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
+        }finally{world.discardNativeResidentReads();}
+    }
     StockPigStroll.State nativePigStroll(UUID id){var m=mobs.get(id);return m==null?null:m.pigStroll;}
     private boolean tickNativePigStroll(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
         if(owner==null||ambientSounds==null||m.look==null||!canonicalPigStroll(m)||mobs.size()!=1
@@ -3047,6 +3156,7 @@ final class LiveResidentMobs {
             case "minecraft:mooshroom" -> "entity.cow.step";
             case "minecraft:pig" -> "entity.pig.step";
             case "minecraft:sheep" -> "entity.sheep.step";
+            case "minecraft:chicken" -> "entity.chicken.step";
             default -> null;
         };
         if(sound==null)return null;
