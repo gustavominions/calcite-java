@@ -924,7 +924,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                 if(full.document()!=null&&(calcite.world.SavedPostProcessing.hasMarks(full.document())
                         ||calcite.world.SavedPendingBlockEntity.waiting(full.document())
                         ||calcite.world.SavedDryUpgrade.pending(full.document()))){
-                    try{chunks.postProcess(at);}catch(IOException failed){throw new java.io.UncheckedIOException(failed);}
+                    try{chunks.postProcess(at,players.isEmpty()&&privateManagedWalker==-1&&privateManagedForced.isEmpty());}catch(IOException failed){throw new java.io.UncheckedIOException(failed);}
                 }
                 blockBodies.put(key,graph.tickingDemand(key).orElseThrow());
                 // Java's body-receipt publication is independent of simulation entry.

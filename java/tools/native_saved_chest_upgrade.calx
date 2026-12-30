@@ -1,0 +1,128 @@
+/// Native UpgradeData CHEST fixer, both stock chest kinds, four facings
+/// and both across directions with actual loaded native item rows.
+module native_saved_chest_upgrade
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import nbt.tag.{Tag}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import storage.chunk.{ChunkFormat,Upgrade}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatWorld}
+import world.pos.{ChunkPos}
+import world.level_writer.{UPDATE_KNOWN_SHAPE,UPDATE_SKIP_ON_PLACE}
+import world.upgrade_data.{upgrade_chunk}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}}
+fn named(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn prop(f: Facts,s: u32,k: str,v: str) -> u32 {return f.with_name(s,String(k),String(v))!}
+fn put(level: mut Level,x: i32,y: i32,z: i32,s: u32) {
+    if not level.set_block(x,y,z,s,UPDATE_KNOWN_SHAPE|UPDATE_SKIP_ON_PLACE) {panic("fixture placement {x} {y} {z}")}
+}
+fn index(x: i32,y: i32,z: i32) -> i32 {return ((y&15)<<8)|(z<<4)|x}
+fn snapshot(level: Level,out: mut List<u8>) {
+    for cz in -1..2 {for cx in -1..2 {for y in -64..320 {for z in 0..16 {for x in 0..16 {
+        word(mut out,level.spawn_state(cx*16+x,y,cz*16+z))
+    }}}}}
+}
+fn item(slot: i8,name: str,count: i32) -> Tag {
+    var row=JavaHashMap<String,Tag>()
+    row.insert(String("Slot"),Tag.Byte(slot))
+    row.insert(String("id"),Tag.Str(String(name)))
+    row.insert(String("count"),Tag.Int(count))
+    return Tag.Compound(row)
+}
+fn inventory(level: mut Level,items: Shared<ItemCodecs>,x: i32,y: i32,z: i32,rows: List<Tag>) {
+    _=level.found_block_entity(x,y,z)!
+    var input=JavaHashMap<String,Tag>()
+    input.insert(String("Items"),Tag.List(rows.copy()))
+    var problems=List<String>()
+    _=level.load_block_entity_input(x,y,z,input,some(items.copy()),false,mut problems)!
+    if not problems.is_empty() {panic("typed chest row {problems}")}
+}
+fn saved_row(level: Level,out: mut List<u8>,x: i32,y: i32,z: i32) {
+    word(mut out,u32.wrap(x));word(mut out,u32.wrap(y));word(mut out,u32.wrap(z))
+    var raw=List<u8>()
+    level.saved_block_entity(x,y,z)!.write_unnamed(mut raw)
+    word(mut out,u32.wrap(raw.len()))
+    for b in raw {out.push(b)}
+}
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let items=Shared(ItemCodecs.new(Shared(reg.copy())))
+    let context=ChunkContext {format:ChunkFormat.new(reg)!,table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    let plains=u32.wrap(biomes.id_named(String("minecraft:plains"))!)
+    let air=f.ids.air_state
+    var ground=FlatWorld.new(FlatBlocks {bedrock:air,dirt:air,grass_block:air,biome:plains},table)
+    var level=Level.new(10,10)
+    level.ground(ground.take_chunk()!)
+    level.open(none,context,none)
+    let center=ChunkPos {x:0,z:0}
+    level.load_spawn(center)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {for z in -reach..reach+1 {
+        if not level.read_chunk(ChunkPos {x:x,z:z},[],Loaded.Generate,[]) {panic("native level did not admit stock column")}
+    }}
+    if not level.full_around(center,SPAWN_RADIUS) {panic("native stock halo not full")}
+    level.add_player(center,1)
+    level.pump()
+    level.set_env(env.copy())
+    level.shared_items=some(items.copy())
+    var marks=List<List<i32>?>()
+    for _ in 0..24 {marks.push(none)}
+    var pairs=List<(i32,i32,i32,i32,i32)>()
+    var i=0
+    for kind in ["chest","trapped_chest"] {
+        for (facing,dx,dz) in [("north",1,0),("south",-1,0),("west",0,-1),("east",0,1)] {
+            for sign in [-1,1] {
+                let x=6
+                let z=6
+                let y=48+3*i
+                let nx=x+dx*sign
+                let nz=z+dz*sign
+                let state=prop(f,named(f,kind),"facing",facing)
+                put(mut level,x,y,z,state)
+                put(mut level,nx,y,nz,state)
+                inventory(mut level,items,x,y,z,[item(0i8,"minecraft:stone",i+1)])
+                inventory(mut level,items,nx,y,nz,[item(3i8,"minecraft:oak_planks",i+2),item(26i8,"minecraft:diamond",i+1)])
+                pairs.push((x,y,z,nx,nz))
+                let section=usize.wrap((y+64)>>4)
+                var entries=marks[section].copy()??List<i32>()
+                entries.push(index(x,y,z));entries.push(index(nx,y,nz));entries.push(index(x,y,z))
+                marks[section]=some(entries)
+                i+=1
+            }
+        }
+    }
+    var out=List<u8>()
+    word(mut out,0x43485550u32);word(mut out,u32.wrap(pairs.len()))
+    for entries in marks {let values=entries.copy()??List<i32>();word(mut out,u32.wrap(values.len()));for c in values {word(mut out,u32.wrap(c))}}
+    // Real native saved NBT of each loaded chest before and after, preserving Items identities.
+    snapshot(level,mut out)
+    for (x,y,z,nx,nz) in pairs {saved_row(level,mut out,x,y,z);saved_row(level,mut out,nx,y,nz)}
+    let upgrade=Upgrade {indices:marks,sides:0u8,neighbor_block_ticks:[],neighbor_fluid_ticks:[]}
+    _=level.take_changes()
+    match upgrade_chunk(env,mut level,0,0,-64,384,upgrade) {ok=>{},err(thrown)=>panic(thrown.message)}
+    snapshot(level,mut out)
+    for (x,y,z,nx,nz) in pairs {saved_row(level,mut out,x,y,z);saved_row(level,mut out,nx,y,nz)}
+    write(out)
+    flush()
+}

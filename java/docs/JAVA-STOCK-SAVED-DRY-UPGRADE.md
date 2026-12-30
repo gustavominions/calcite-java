@@ -76,3 +76,6 @@ neighbor comparisons are byte-identical. Unsupported neighbor ticks,
 waterlogged and chest fixer controls refuse preparation. This is the
 whole ordered dry cut, not full live UpgradeData drops/chests/ticks,
 not official-client or server-wide parity.
+The subsequent specific same-center player-free chest proof is in
+`JAVA-STOCK-SAVED-CHEST-UPGRADE.md`; cross-column and unsupported inventory
+work remains fenced.

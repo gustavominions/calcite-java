@@ -778,12 +778,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             private void pollStockCheckpoint()throws IOException{
-                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false))metadataCheckpoint.ownersAccepted(metadataLane);}
+                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false)&&save.collectStockPoiCheckpoint(false))metadataCheckpoint.ownersAccepted(metadataLane);}
                 catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
                 metadataCheckpoint.poll();
             }
             private void drainStockCheckpoint()throws IOException{
-                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);metadataCheckpoint.ownersAccepted(metadataLane);}
+                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);save.collectStockPoiCheckpoint(true);metadataCheckpoint.ownersAccepted(metadataLane);}
                 catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
                 metadataCheckpoint.drain();
             }
@@ -822,10 +822,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     if(!entityHanded)world.checkpointEntities();
                     if(!savedDataHanded)save.checkpointStockMapFrames();
                     world.checkpointTickets();
-                    save.checkpointStockPois();
+                    boolean poisHanded=deferredEntities&&!savedDataHanded&&!entityHanded
+                            &&save.beginStockPoiCheckpoint(metadataLane);
+                    if(!poisHanded)save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
-                    if(entityHanded||savedDataHanded)metadataCheckpoint.waitForOwners(checkpoint);
+                    if(entityHanded||savedDataHanded||poisHanded)metadataCheckpoint.waitForOwners(checkpoint);
                     else metadataCheckpoint.publish(checkpoint,metadataLane);
             }
             public void close() throws IOException {

@@ -181,6 +181,28 @@ public final class LiveChunkEditor {
         if(!cloneContainerState(state)||row==null||!at(row,pos)||
                 !new StringTag(countedId(state)).equals(row.children().get("id"))||
                 !Set.of("id","x","y","z","Items").containsAll(row.children().keySet()))return Optional.empty();
+        return scalarContainerItems(row);
+    }
+    /** Native saved upgrade's dry single stock chest identity. Not a
+     * claim that trapped/paired chests can be cloned, opened or retired. */
+    static boolean upgradeChestState(int state){
+        String kind=countedId(state);
+        if(!"minecraft:chest".equals(kind)&&!"minecraft:trapped_chest".equals(kind))return false;
+        String text=VanillaWorldRegistries.v26_4_1().commandText(state);
+        return text.contains("type=single")&&!text.contains("waterlogged=true");
+    }
+    static boolean upgradeChestRow(BlockPos pos,CompoundTag row){
+        if(row==null||!at(row,pos)||!(row.children().get("id") instanceof StringTag id)||
+                !Set.of("minecraft:chest","minecraft:trapped_chest").contains(id.value())||
+                !Set.of("id","x","y","z","Items","components").containsAll(row.children().keySet())||
+                row.children().containsKey("components")&&!(row.children().get("components") instanceof CompoundTag c&&c.children().isEmpty()))return false;
+        var items=scalarContainerItems(row);
+        return items.isPresent()&&(!row.children().containsKey("Items")||items.get().equals(row.children().get("Items")));
+    }
+    static boolean upgradeChestItems(int state,BlockPos pos,CompoundTag row){
+        return upgradeChestState(state)&&upgradeChestRow(pos,row)&&new StringTag(countedId(state)).equals(row.children().get("id"));
+    }
+    private static Optional<ListTag> scalarContainerItems(CompoundTag row){
         Tag raw=row.children().get("Items");
         if(raw==null)return Optional.of(new ListTag(0,List.of()));
         if(!(raw instanceof ListTag list)||!list.elements().isEmpty()&&list.elementType()!=10)return Optional.empty();

@@ -30,13 +30,28 @@ public final class SavedDryUpgrade {
     }
     public static boolean pending(ChunkNbtDocument doc){return doc.tag().children().containsKey("UpgradeData");}
     private static boolean empty(Tag tag){return tag==null||tag instanceof ListTag list&&list.elements().isEmpty();}
-    public static boolean source(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+    public static boolean source(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){return source(doc,dim,false);}
+    public static boolean source(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean chestCenter){
         var f=doc.tag().children();
         return new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))&&
                 doc.status().filter(s->s.equals("full")||s.equals("minecraft:full")).isPresent()&&
                 new IntTag(dim.minSection()).equals(f.get("yPos"))&&new ByteTag((byte)1).equals(f.get("isLightOn"))&&
                 !f.containsKey("retrogen")&&!f.containsKey("below_zero_retrogen")&&!f.containsKey("calcite:provider_biomes")&&
-                empty(f.get("block_entities"))&&!SavedPostProcessing.hasMarks(doc)&&!SavedPendingBlockEntity.waiting(doc);
+                (empty(f.get("block_entities"))||chestCenter&&chestRows(doc,dim)!=null)&&
+                !SavedPostProcessing.hasMarks(doc)&&!SavedPendingBlockEntity.waiting(doc);
+    }
+    private static Map<BlockPos,CompoundTag> chestRows(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        var rows=new LinkedHashMap<BlockPos,CompoundTag>();
+        var raw=doc.tag().children().get("block_entities");if(empty(raw))return rows;
+        if(!(raw instanceof ListTag list)||list.elementType()!=10||list.elements().size()>1024)return null;
+        for(var item:list.elements()){
+            if(!(item instanceof CompoundTag row)||!(row.children().get("x") instanceof IntTag x)||
+                    !(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z))return null;
+            var at=new BlockPos(x.value(),y.value(),z.value());
+            if(!at.chunk().equals(doc.position())||at.y()<dim.minY()||at.y()>=dim.maxY()||
+                    !LiveChunkEditor.upgradeChestRow(at,row)||rows.putIfAbsent(at,row)!=null)return null;
+        }
+        return rows;
     }
     private record Marks(List<int[]> indices,int sides){}
     private static Marks marks(ChunkNbtDocument doc,int sections){
@@ -62,24 +77,32 @@ public final class SavedDryUpgrade {
         return new Marks(rows,Byte.toUnsignedInt(sides.value()));
     }
     public record Change(BlockPos position,int before,int after){}
-    public record Pass(List<Change> changes){public Pass{changes=List.copyOf(changes);}}
-    private record Reads(ChunkPos center,SavedChunkFeed.Dimension dim,Map<ChunkPos,WorldChunk> worlds,Map<BlockPos,Integer> written){
+    public record Pass(List<Change> changes,ListTag chestRows){public Pass{changes=List.copyOf(changes);}}
+    private record Reads(ChunkPos center,SavedChunkFeed.Dimension dim,Map<ChunkPos,WorldChunk> worlds,
+                         Map<BlockPos,Integer> written,Map<BlockPos,CompoundTag> chests){
         int state(BlockPos at){
             if(at.y()<dim.minY()||at.y()>=dim.maxY())return 0;
             var old=written.get(at);if(old!=null)return old;
             var world=worlds.get(at.chunk());
             return world==null?-1:world.block(at.x()&15,at.y(),at.z()&15);
         }
-        int neighbor(BlockPos at,int d){
+        BlockPos beside(BlockPos at,int d){
             var p=FeaturePredicates.step(new FeatureRegion.Pos(at.x(),at.y(),at.z()),d);
-            return state(new BlockPos(p.x(),p.y(),p.z()));
+            return new BlockPos(p.x(),p.y(),p.z());
+        }
+        int neighbor(BlockPos at,int d){return state(beside(at,d));}
+        void change(BlockPos at,int before,int after,List<Change> changes){
+            written.put(at,after);changes.add(new Change(at,before,after));
         }
     }
     /** The caller supplies only already-held exact physical stock FULLs.
      * This builds the entire sequential plan before any mutation, and
      * reads changed earlier cells through a detached overlay. */
     public static Optional<Pass> prepare(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,Map<ChunkPos,WorldChunk> worlds){
-        if(!source(doc,dim)||worlds.size()!=9)return Optional.empty();
+        return prepare(doc,dim,worlds,false);
+    }
+    public static Optional<Pass> prepare(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,Map<ChunkPos,WorldChunk> worlds,boolean chestCenter){
+        if(!source(doc,dim,chestCenter)||worlds.size()!=9)return Optional.empty();
         var center=doc.position();
         if(center.x()<=-1_875_000||center.x()>=1_874_999||center.z()<=-1_875_000||center.z()>=1_874_999)return Optional.empty();
         for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
@@ -87,7 +110,9 @@ public final class SavedDryUpgrade {
             if(w==null||w.minY()!=dim.minY()||w.maxYExclusive()!=dim.maxY())return Optional.empty();
         }
         var marks=marks(doc,dim.sections());if(marks==null)return Optional.empty();
-        var reads=new Reads(center,dim,worlds,new HashMap<>());
+        var chests=chestRows(doc,dim);if(chests==null||!chestCenter&&!chests.isEmpty())return Optional.empty();
+        var reads=new Reads(center,dim,worlds,new HashMap<>(),chests);
+        for(var row:chests.entrySet())if(!LiveChunkEditor.upgradeChestItems(reads.state(row.getKey()),row.getKey(),row.getValue()))return Optional.empty();
         var changes=new ArrayList<Change>();int x=center.x()<<4,z=center.z()<<4;
         for(int section=0;section<dim.sections();section++){
             var row=marks.indices().get(section);if(row==null)continue;
@@ -100,13 +125,14 @@ public final class SavedDryUpgrade {
             for(int dz=b[2];dz<=b[3];dz++)for(int y=dim.minY();y<dim.maxY();y++)for(int dx=b[0];dx<=b[1];dx++)
                 if(!update(reads,new BlockPos(x+dx,y,z+dz),changes))return Optional.empty();
         }
-        return Optional.of(new Pass(changes));
+        return Optional.of(new Pass(changes,chests.isEmpty()?null:new ListTag(10,new ArrayList<>(chests.values()))));
     }
     private static int defaultState(String name){return R.blockStates().decode(new StringTag("minecraft:"+name));}
     private static boolean update(Reads reads,BlockPos at,List<Change> changes){
         int before=reads.state(at),now=before;
-        if(before<0||before>=R.blockStates().size()||BlockEntityStates.hasBlockEntity(before))return false;
+        if(before<0||before>=R.blockStates().size())return false;
         String name=FeatureFacts.block(before);
+        if(BlockEntityStates.hasBlockEntity(before))return chest(reads,at,before,changes);
         // Native blacklist takes precedence even over the ordinary shape family.
         if(KEPT.contains(name))return true;
         if(SavedPostProcessing.inert(before))return true;
@@ -143,12 +169,50 @@ public final class SavedDryUpgrade {
             }
         }else return false;
         if(now<0||now==0||BlockEntityStates.hasBlockEntity(now))return false;
-        if(now!=before){reads.written().put(at,now);changes.add(new Change(at,before,now));}
+        if(now!=before)reads.change(at,before,now,changes);
         return true;
     }
-    /** Remove this one source field only after the complete pass is known. */
-    public static ChunkNbtDocument clear(ChunkNbtDocument doc){
+    private static int clockwise(int d){return switch(d){case 2->5;case 5->3;case 3->4;case 4->2;default->-1;};}
+    private static ListTag items(CompoundTag row){return (ListTag)row.children().getOrDefault("Items",new ListTag(0,List.of()));}
+    private static CompoundTag replaceItems(CompoundTag row,ListTag items){
+        var fields=new LinkedHashMap<>(row.children());fields.put("Items",items);return new CompoundTag(fields);
+    }
+    /** Same-center native CHEST fixer only. An actual already linked state
+     * in the overlay is the earlier operation's result, not a new pair. */
+    private static boolean chest(Reads reads,BlockPos at,int state,List<Change> changes){
+        var row=reads.chests().get(at);if(row==null)return false;
+        if(FeatureFacts.property(state,"type","single")!=state)return reads.written().containsKey(at);
+        if(!LiveChunkEditor.upgradeChestItems(state,at,row))return false;
+        int facing=FeaturePredicates.facing(state);if(facing<2)return false;
+        for(int d:DIRECTIONS){
+            var other=reads.beside(at,d);int neighbor=reads.state(other);if(neighbor<0)return false;
+            if(d<2||FeatureFacts.blockId(neighbor)!=FeatureFacts.blockId(state)||
+                    FeatureFacts.property(neighbor,"type","single")!=neighbor||
+                    (d>=4)==(facing>=4)||FeaturePredicates.facing(neighbor)!=facing)continue;
+            // Native writes the other half first. No cross-column pair or
+            // unverifiable row is allowed to begin even a partial upgrade.
+            if(!other.chunk().equals(reads.center()))return false;
+            var otherRow=reads.chests().get(other);
+            if(!LiveChunkEditor.upgradeChestItems(neighbor,other,otherRow))return false;
+            boolean left=d==clockwise(facing);
+            int nextOther=FeatureFacts.property(neighbor,"type",left?"right":"left");
+            int next=FeatureFacts.property(state,"type",left?"left":"right");
+            if(nextOther<0||next<0)return false;
+            reads.change(other,neighbor,nextOther,changes);
+            if(facing==2||facing==5){
+                reads.chests().put(at,replaceItems(row,items(otherRow)));
+                reads.chests().put(other,replaceItems(otherRow,items(row)));
+            }
+            reads.change(at,state,next,changes);
+            return true;
+        }
+        return true;
+    }
+    /** Remove this one source field, and any proved same-center paired
+     * Items rows, only in the final actual center receipt. */
+    public static ChunkNbtDocument clear(ChunkNbtDocument doc,Pass pass){
         var fields=new LinkedHashMap<>(doc.tag().children());fields.remove("UpgradeData");
+        if(pass.chestRows()!=null)fields.put("block_entities",pass.chestRows());
         return doc.withTag(new CompoundTag(fields));
     }
 }

@@ -132,7 +132,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** Cannot assume unkeyed structure placement for custom or protected worlds. */
         default boolean stockLocateUnkeyed()throws IOException{return false;}
         /** Revalidate the complete already-held ordinary stock upgrade read cut. No generation or source loading. */
-        default boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source)throws IOException{return false;}
+        default boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{return false;}
         /** Native StructureCheck's saved-start scan, distinct from loading the pieces for geometry. */
         default StockLocateStarts locateStarts(ChunkPos at)throws IOException{return StockLocateStarts.unknown(at);}
         /** Read only a saved start index; never promote a proto or publish a generated column. */
@@ -1779,7 +1779,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     /** Shape edits use the existing light owner. Clear the marks only after its writes succeed. */
-    void postProcess(ChunkPos at)throws IOException {
+    void postProcess(ChunkPos at,boolean chestCenter)throws IOException {
         finishInhabited();
         check();
         if(!lightWrites.isEmpty())flushLighting();
@@ -1801,16 +1801,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         var after=calcite.world.SavedPendingBlockEntity.afterMarks(doc,world).orElse(doc);
         if(after!=full.document())save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),after));
-        applyDryUpgrade(at);
+        applyDryUpgrade(at,chestCenter);
     }
 
     /** Native stock dry upgrade: one center writes, the exact held 3x3 is
-     * read-only. Unknown input stays pending; no drops, chest swaps, ticks,
+     * read-only. Unknown input stays pending; only the player-free proved
+     * same-center chest pair may swap canonical Items. No drops, ticks,
      * provider or replay authority. Flags 18 publish only after durability. */
-    private void applyDryUpgrade(ChunkPos at)throws IOException{
+    private void applyDryUpgrade(ChunkPos at,boolean chestCenter)throws IOException{
         var full=full(at).orElseThrow();var doc=full.document();
         if(!calcite.world.SavedDryUpgrade.pending(doc)||stockReadyTape!=null||
-                !calcite.world.SavedDryUpgrade.source(doc,dimension))return;
+                !calcite.world.SavedDryUpgrade.source(doc,dimension,chestCenter))return;
         var sources=new java.util.ArrayList<ChunkNbtDocument>(9);
         var worlds=new LinkedHashMap<ChunkPos,calcite.world.WorldChunk>();
         var holders=new LinkedHashMap<ChunkPos,SavedChunkFeed.LoadedChunk>();
@@ -1819,16 +1820,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var held=editable(pos);var body=full(pos);
             if(held.isEmpty()||body.isEmpty()||body.get().document()==null||
                     held.get().originalDocument()!=body.get().document()||pos.equals(at)&&body.get().document()!=doc||
-                    !calcite.world.SavedDryUpgrade.source(body.get().document(),dimension))return;
+                    !calcite.world.SavedDryUpgrade.source(body.get().document(),dimension,chestCenter&&pos.equals(at)))return;
             sources.add(body.get().document());worlds.put(pos,held.get().world());holders.put(pos,held.get());
         }
-        var pass=calcite.world.SavedDryUpgrade.prepare(doc,dimension,worlds);
+        var pass=calcite.world.SavedDryUpgrade.prepare(doc,dimension,worlds,chestCenter);
         if(pass.isEmpty())return;
         var changes=pass.get().changes();var center=holders.get(at);
         for(var change:changes)if(!LiveChunkEditor.canReplace(center,change.position(),change.after()))return;
-        if(!storage.proveDryUpgrade(at,sources))return;
+        boolean pairedSource=pass.get().chestRows()!=null;
+        if(!sameUpgradeChestProjection(full.packet(),pass.get(),at)||!storage.proveDryUpgrade(at,sources,pairedSource))return;
         if(changes.isEmpty()){
-            save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),calcite.world.SavedDryUpgrade.clear(doc)));
+            save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),calcite.world.SavedDryUpgrade.clear(doc,pass.get())));
             return;
         }
         for(var change:changes)if(lighting.editBlock(change.position(),change.after())!=change.before())
@@ -1837,12 +1839,26 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         // Accept the marker removal in the same physical center write as
         // its changed terrain. No intermediate marked changed center save.
         var updated=lightWrites.get(at);
-        if(updated==null)throw new IOException("dry upgrade lost its center light write");
+        if(updated==null||!sameUpgradeChestProjection(updated.packet(),pass.get(),at))
+            throw new IOException("dry upgrade lost its center light write/projection");
         lightWrites.put(at,new FreshStockLighting.Full(updated.packet(),updated.ticks(),
-                calcite.world.SavedDryUpgrade.clear(updated.document())));
+                calcite.world.SavedDryUpgrade.clear(updated.document(),pass.get())));
         flushLighting();
         for(var change:changes)lightPublished.accept(new LiveChunkEditor.Edit(
                 new calcite.wire.PlayBlockActionPackets.Update(change.position().pack(),change.after()),List.of()));
+    }
+
+    /** Native chest's client tag has no Items. A pair never publishes an
+     * invented inventory packet, changes row identity or gains a menu. */
+    private static boolean sameUpgradeChestProjection(ChunkPacket packet,calcite.world.SavedDryUpgrade.Pass pass,ChunkPos at){
+        if(pass.chestRows()==null)return true;
+        var projected=new java.util.ArrayList<ChunkPacket.BlockEntity>();
+        for(var raw:pass.chestRows().elements()){
+            if(!(raw instanceof CompoundTag row))return false;
+            var item=FreshStockLighting.project(at,row);if(item.isEmpty())return false;
+            projected.add(item.get());
+        }
+        return projected.equals(packet.blockEntities());
     }
 
     /** Publish an edited document and packet after the storage comparison succeeds. */
