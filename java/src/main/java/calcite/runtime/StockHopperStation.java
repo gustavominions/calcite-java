@@ -23,6 +23,7 @@ final class StockHopperStation {
     private static final Set<String> BREW=Set.of("id","x","y","z","Items","BrewTime","Fuel","total_brew_time","total_fuel","speed_multiplier");
     private static final int[] ALL={0,1,2,3,4},TOP={0},SIDE={1},OUT={2,1},REAGENT={3},BOTTLES_FUEL={0,1,2,4},BOTTLES_REAGENT={0,1,2,3};
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    static boolean heater(String kind){return heat(kind)!=null;}
     static boolean station(String kind){return heat(kind)!=null||kind.equals("brewing_stand");}
     private static Heat heat(String kind){return switch(kind){case "furnace"->Heat.SMELTING;case "blast_furnace"->Heat.BLASTING;case "smoker"->Heat.SMOKING;default->null;};}
     static boolean plainHolder(String kind){return kind.equals("barrel")||kind.equals("chest")||kind.equals("trapped_chest");}
@@ -85,23 +86,23 @@ final class StockHopperStation {
         if(kind.equals("brewing_stand"))return slot==4?fuel(s,Component.BREWING_FUEL):slot==3?recipes.acceptsReagent(s):old==null&&recipes.acceptsBottle(s);
         return true;
     }
-    private static CompoundTag updated(CompoundTag row,List<Stack> slots,StockStationRecipes recipes,String kind,boolean reset)throws IOException{
+    private static CompoundTag updated(CompoundTag row,List<Stack> slots,StockStationRecipes.Cook recipe,boolean reset)throws IOException{
         var fields=new LinkedHashMap<>(row.children());fields.put("Items",StockCrafterGrid.pack(slots));
-        if(reset){var recipe=recipes.cooking(heat(kind),slots.getFirst());var speed=((FloatTag)fields.get("speed_multiplier")).value();
+        if(reset){var speed=((FloatTag)fields.get("speed_multiplier")).value();
             fields.put("cooking_time_spent",new IntTag(0));fields.put("cooking_total_time",new IntTag(recipe==null?200:StockStationMenu.totalCookTime(recipe.time(),speed)));}
         return new CompoundTag(fields);
     }
-    record Plan(CompoundTag source,CompoundTag target){}
-    static Plan plan(StockStationRecipes recipes,BlockPos from,String fk,CompoundTag a,Direction fromSide,BlockPos into,String ik,CompoundTag b,Direction intoSide)throws IOException{
+    record Plan(CompoundTag source,CompoundTag target,StockStationRecipes.Cook inputHint){}
+    static Plan plan(StockStationRecipes recipes,BlockPos from,String fk,CompoundTag a,Direction fromSide,BlockPos into,String ik,CompoundTag b,Direction intoSide,StockStationMenu targetHeater)throws IOException{
         // A real hopper transfer, not a general capability to edit stations.
         if(!(fk.equals("hopper")&&station(ik)||ik.equals("hopper")&&station(fk)))return null;
-        return planPair(recipes,from,fk,a,fromSide,into,ik,b,intoSide,-1);
+        return planPair(recipes,from,fk,a,fromSide,into,ik,b,intoSide,-1,targetHeater);
     }
     static Plan planPlain(StockStationRecipes recipes,BlockPos from,String fk,CompoundTag a,Direction fromSide,BlockPos into,String ik,CompoundTag b,Direction intoSide,int receiveCooldown)throws IOException{
         if(!(fk.equals("hopper")&&(ik.equals("hopper")||plainHolder(ik))||ik.equals("hopper")&&plainHolder(fk)))return null;
-        return planPair(recipes,from,fk,a,fromSide,into,ik,b,intoSide,receiveCooldown);
+        return planPair(recipes,from,fk,a,fromSide,into,ik,b,intoSide,receiveCooldown,null);
     }
-    private static Plan planPair(StockStationRecipes recipes,BlockPos from,String fk,CompoundTag a,Direction fromSide,BlockPos into,String ik,CompoundTag b,Direction intoSide,int receiveCooldown)throws IOException{
+    private static Plan planPair(StockStationRecipes recipes,BlockPos from,String fk,CompoundTag a,Direction fromSide,BlockPos into,String ik,CompoundTag b,Direction intoSide,int receiveCooldown,StockStationMenu targetHeater)throws IOException{
         if(!from.chunk().equals(into.chunk()))return null;
         var source=read(from,fk,a);var target=read(into,ik,b);if(source==null||target==null)return null;
         for(int i:slots(fk,fromSide)){
@@ -109,11 +110,13 @@ final class StockHopperStation {
             for(int j:slots(ik,intoSide)){
                 var prior=target.get(j);if(!place(recipes,ik,j,stack,prior)||prior!=null&&(!same(prior,stack)||prior.count()>=maximum(stack)))continue;
                 source.set(i,count(stack,stack.count()-1));target.set(j,count(stack,prior==null?1:prior.count()+1));
-                var dest=updated(b,target,recipes,ik,heat(ik)!=null&&j==0&&prior==null);
+                boolean reset=heat(ik)!=null&&j==0&&prior==null;
+                var hint=reset?(targetHeater==null?recipes.cooking(heat(ik),target.getFirst()):targetHeater.cookingCandidate(target.getFirst())):null;
+                var dest=updated(b,target,hint,reset);
                 if(receiveCooldown>=0&&ik.equals("hopper")){
                     var fields=new LinkedHashMap<>(dest.children());fields.put("TransferCooldown",new IntTag(receiveCooldown));dest=new CompoundTag(fields);
                 }
-                return new Plan(updated(a,source,recipes,fk,false),dest);
+                return new Plan(updated(a,source,null,false),dest,hint);
             }
         }
         return null;

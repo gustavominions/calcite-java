@@ -19,6 +19,8 @@ final class LiveHoppers {
     private enum Timing { SCHEDULED, ORDINARY_ROW, MANAGED_ROW }
     void bindOrdinaryRows(){if(ordinaryRows||managedRows||stations==null||!readyAt.isEmpty())throw new IllegalStateException("hopper row owner already admitted");ordinaryRows=true;}
     private StockStationRecipes stations;
+    private LiveStockStations stationOwner;
+    void stationOwner(LiveStockStations owner){stationOwner=Objects.requireNonNull(owner);}
     void bindStations(StockStationRecipes recipes){if(stations!=null)throw new IllegalStateException("hopper station recipes already bound");stations=Objects.requireNonNull(recipes);}
     void bindManagedRows(){if(managedRows||ordinaryRows||!readyAt.isEmpty())throw new IllegalStateException("hopper owner already admitted");managedRows=true;}
     LiveHoppers(LivePlayWorld world,LiveBlockUpdates blocks) { this.world=world;this.blocks=blocks; }
@@ -80,8 +82,10 @@ final class LiveHoppers {
                     blocks.hasStockOutputComparator(from.pos)||blocks.hasStockOutputComparator(into.pos))return false;
             var a=world.blockEntity(from.pos).orElse(null);var b=world.blockEntity(into.pos).orElse(null);
             int as=world.state(from.pos).orElse(-1),bs=world.state(into.pos).orElse(-1);
-            var plan=StockHopperStation.plan(stations,from.pos,from.kind,a,fromSide,into.pos,into.kind,b,intoSide);
+            var heater=stationOwner!=null&&StockHopperStation.heater(into.kind)?stationOwner.hopperHeater(into.pos):null;
+            var plan=StockHopperStation.plan(stations,from.pos,from.kind,a,fromSide,into.pos,into.kind,b,intoSide,heater);
             if(plan==null||!world.completeStockHopperPair(from.pos,as,a,into.pos,bs,b,plan))return false;
+            if(heater!=null&&plan.inputHint()!=null)stationOwner.acceptHopperCookingHint(into.pos,heater,plan.inputHint());
             // These checked pairs publish one physical image. The next pull in
             // this same hopper turn reads the actual inventory, not an old plan.
             blocks.analogChanged(into.pos);blocks.analogChanged(from.pos);return true;

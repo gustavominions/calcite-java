@@ -216,6 +216,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(trialSpawners!=null)throw new IllegalStateException("trial spawners already bound");
         trialSpawners=new LiveStockTrialSpawners(world,level,blocks,fluids,enabled,out,dimension);
     }
+    void bindStockTrialDisplay(LiveItemEntities items){
+        if(trialSpawners!=null)trialSpawners.display(items::stockTrialDisplayReady,items::reserveStockTrialDisplay);
+    }
     /** Binding is only for the existing ordinary stock factory after the
      * verified named loot owner and dimension generation seed are captured. */
     public void bindStockTrialDispensing(StockBlockLoot loot,java.util.function.LongSupplier seed){

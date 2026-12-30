@@ -1,0 +1,8 @@
+// CAL-3028's original six keys as the native saved compound actually iterates them.
+module stock_heater_award_order_fixture
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+pub fn main(){
+    let Tag.Compound(used)=parse(String(#"{"minecraft:oak_planks":2,"minecraft:iron_ingot_from_smelting_raw_iron":10,"minecraft:stick":1,"minecraft:gold_ingot_from_smelting_raw_gold":3,"minecraft:crafting_table":4,"minecraft:gold_ingot_from_blasting_raw_gold":17}"#))! else panic("compound")
+    for (id,times) in used{println("{id}\t{times.number_int()??0}")}
+}

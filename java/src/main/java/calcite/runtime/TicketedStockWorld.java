@@ -1657,8 +1657,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
-        if(constructors!=null&&hooks instanceof LiveSimulationHooks){
+        if(constructors!=null&&hooks instanceof LiveSimulationHooks live){
             items.bindNativeSavedConstructorReservations(constructors);
+            live.bindStockTrialDisplay(items);
             // Existing ordinary exclusive vanilla nonrecording factory gate.
             items.bindEmptySelectorFull(level);
             if(level.rankedFullWaves())items.bindRankedFullRetirement(level,this::flushItems);

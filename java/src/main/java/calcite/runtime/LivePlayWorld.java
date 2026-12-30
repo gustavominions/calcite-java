@@ -1111,8 +1111,13 @@ public final class LivePlayWorld {
         if(next==before){
             var full=level.full(center).orElseThrow();
             var change=trialRow(center,full.packet(),full.document(),pos,row,updated,next);
-            // lead_block_entity_values alone has no setChanged/publication.
+            // lead_block_entity_values alone has no notification; the
+            // native next-spawn selection explicitly marks the row updated.
             level.save(center,new FreshStockLighting.Full(change.packet(),full.ticks(),change.document()));
+            if(turn.markUpdated()){
+                if(beforePublication!=null)beforePublication.run();
+                if(afterPublication!=null)afterPublication.run();
+            }
             return true;
         }
         var edit=level.lighting().replace(position(pos),next);if(edit.isEmpty())return false;

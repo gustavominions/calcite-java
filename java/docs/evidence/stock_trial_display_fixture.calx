@@ -1,0 +1,70 @@
+/// Native authored stock TrialConfig/TrialData, level selection, and the
+/// identical constructor ID/seed source consumed by trial_display_entity
+/// for its single valid stock non-passenger type.
+module stock_trial_display_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import server.counters.{IdBlock,Seeds}
+import world.trial_spawner.{TrialConfig,TrialData,names_entity}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+fn row(id:i32, normal:String, omen:String, start:JavaHashMap<String,Tag>?) -> JavaHashMap<String,Tag>{
+    var m=JavaHashMap<String,Tag>()
+    if let data=start{m.insert(String("spawn_data"),Tag.Compound(data.copy()))}
+    m.insert(String("id"),Tag.Str(String("minecraft:trial_spawner")))
+    m.insert(String("x"),Tag.Int(1+(id%8)*2))
+    m.insert(String("y"),Tag.Int(5))
+    m.insert(String("z"),Tag.Int(1+(id/8)*2))
+    m.insert(String("keepPacked"),Tag.Byte(0i8))
+    m.insert(String("normal_config"),Tag.Str(normal.copy()))
+    m.insert(String("ominous_config"),Tag.Str(omen.copy()))
+    return m
+}
+fn lead(old:JavaHashMap<String,Tag>,d:TrialData)->Tag{
+    var out=JavaHashMap<String,Tag>();var names=List<String>()
+    for (key,value) in d.saved(){names.push(String(key));if let v=value{out.insert(String(key),v.copy())}}
+    for (key,value) in old{if not names.contains(key.copy()){out.insert(key.copy(),value.copy())}}
+    return Tag.Compound(out)
+}
+fn digest(t:Tag)->String{
+    var raw=List<u8>();t.write_any(mut raw)!
+    return hex(sha256(raw))
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let reg=regs.reloadable[regs.find_reloadable(String("trial_spawner"))!].copy()
+    var rng=LegacyRandom.new(9123)
+    var ids=IdBlock.alone(0);var seeds=Seeds()
+    for phase in 0..2{
+        for n in 0..reg.entries.len(){
+            let name=reg.entries[n].to_string()
+            let ominous=name.ends_with("/ominous")
+            let base=if ominous{name[..name.len()-8]}else{name[..name.len()-7]}
+            let normal="{base}/normal";let omen="{base}/ominous"
+            let config=TrialConfig.of(some(reg.server_tag(n)!))
+            let id=i32.wrap(n)+phase*28
+            let provided=phase==0 and i32.wrap(n)%2==1
+            let start=if provided{some(config.potential_at(0))}else{none}
+            let old=row(id,normal,omen,start)
+            var data=TrialData.of(old)
+            if data.spawn_data==none{
+                assert(config.potentials_weight()>0)
+                data.spawn_data=some(config.potential_at(rng.next_int_below(config.potentials_weight())))
+            }
+            let chosen=data.copy().spawn_data!
+            assert(names_entity(chosen))
+            if phase==0{_=seeds.take(ids.take(),1234u64)}
+            println("P\t{phase}\t{id}\t{name}\t{provided}\t{digest(Tag.Compound(chosen))}\t{digest(lead(old,data))}\t{rng.raw_seed()}\t{ids.last()!}\t{seeds.next}")
+        }
+    }
+    let tail=ids.take();let seed=seeds.take(tail,1234u64)
+    println("F\t{tail}\t{seed}\t{seeds.next}")
+}

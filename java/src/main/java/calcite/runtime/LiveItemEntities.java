@@ -1212,6 +1212,15 @@ public final class LiveItemEntities {
         var seed=constructorReservations.selected(lastConstructor,id);
         lastConstructor=null;return seed;
     }
+    /** Authored stock trial display creation consumes the same entity ID
+     * and constructor seed as native loadEntityRecursive. It is only a
+     * display: never add a resident, UUID, entity-sidecar row or packet. */
+    boolean stockTrialDisplayReady(){check();return constructorReservations!=null&&constructorReservations.precise();}
+    java.util.OptionalLong reserveStockTrialDisplay(){
+        check();if(!stockTrialDisplayReady())return java.util.OptionalLong.empty();
+        int id=nextConstructorId();
+        return takeSelectedConstructor(id);
+    }
     boolean generationFarmEnabled(){check();return constructorReservations!=null&&constructorReservations.precise()&&spawnMobs.getAsBoolean();}
     List<CompoundTag> generateFarmRows(List<StockGenerationFarm.Animal> plan)throws IOException{
         check();if(!generationFarmEnabled())return List.of();

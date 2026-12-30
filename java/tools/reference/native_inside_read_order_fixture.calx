@@ -1,0 +1,78 @@
+// CAL-3242 quick_ticks.inside_in_order: actual inside_told_for and ChunkReads.
+// The pristine flat spawn fixture is FULL in all touched columns (-2..0);
+// priming a destination changes geometric rows, not the vanilla read slots.
+// This scalar Level adapter is required by the standalone compiler (the
+// current Level module imports a newer std.sqlite backup ABI).
+module test.native_inside_read_order_fixture
+
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import worldgen.facts.{Facts}
+import world.collision.{CollisionBlocks}
+import world.inside.{InsideFacts,Movement,inside_told_for}
+
+fn key(name: String) -> Identifier {return Identifier{namespace:"minecraft",path:name.copy()}}
+fn registry(index: usize,name: str)->Registry{
+    var r=Registry.new(key(String(name)),false)
+    for e in builtin_entries(index){r.add(key(e),none)}
+    return r
+}
+struct Air {reads:ChunkReads}
+impl CollisionBlocks for Air {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        if (x>>4)< -2 or (x>>4)>0 or (z>>4)< -2 or (z>>4)>0 or y< -64 or y>=320 {panic("unexpected flat extent")}
+        _=self.reads.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        return some(0u32)
+    }
+    // Exact df40030e Level.read_air semantics. The checked flat spawn
+    // fixture guarantees these rows physically FULL and all air.
+    fn read_air(self,x0:i32,y0:i32,z0:i32,x1:i32,y1:i32,z1:i32)->bool{
+        if y0< -60 or y1>=320 or y0>y1 or (x0>>4)< -2 or (x1>>4)>0 or (z0>>4)< -2 or (z1>>4)>0{return false}
+        if x0>>4==x1>>4 and z0>>4==z1>>4{_=self.collision_state(x0,y0,z0);return true}
+        for cz in (z0>>4)..=(z1>>4){for cx in (x0>>4)..=(x1>>4){if not self.reads.hit(ChunkPos{x:cx,z:cz}.pack(),READ_FULL,true){return false}}}
+        return true
+    }
+}
+fn some_way(random:mut LegacyRandom)->f64{return random.next_double()*3.0-1.5}
+pub fn main(){
+    let f=match Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1)){ok(v)=>v,err(e)=>panic(e)}
+    let facts=InsideFacts.new(f)
+    var random=LegacyRandom.new(3242i64)
+    let world=Air{reads:ChunkReads.new()}
+    var loads=0
+    for round in 0i64..20000{
+        let from=(some_way(mut random),-50.0+some_way(mut random),some_way(mut random))
+        let down=random.next_int_below(2)==0
+        let step=(if down{0.0}else{some_way(mut random)},some_way(mut random),if down{0.0}else{some_way(mut random)})
+        let to=(from.0+step.0,from.1+step.1,from.2+step.2)
+        let moves:List<Movement>=[Movement{from:from,to:to,asked:if random.next_int_below(4)==0{none}else{some(step)}}]
+        let width=[0.25f32,0.98f32,2.04f32][usize.wrap(random.next_int_below(3))]
+        var lines=List<String>()
+        for by_block in [true,false]{
+            world.reads.clear();world.reads.taken()
+            var asks=LegacyRandom.new(round)
+            for _ in 0..4{_=world.collision_state(asks.next_int_below(3)*16-32,-60,asks.next_int_below(3)*16-32)}
+            world.reads.taken()
+            let (inside,_)=inside_told_for(f,facts,world,moves,width,width,0.0,by_block)
+            if not inside.is_empty(){panic("inside contact in air")}
+            var row=String("")
+            for i in 0usize..4{
+                if let (k,status)=world.reads.slot(i){row.push_str(" {k}:{status}")}else{row.push_str(" -")}
+            }
+            let count=world.reads.pending()
+            row.push_str(" |")
+            for n in 0usize..count{let (k,rank)=world.reads.pending_at(n);row.push_str(" {k}:{rank}")}
+            lines.push(row)
+        }
+        if lines[0]!=lines[1]{panic("round {round}: {lines[0]} != {lines[1]}")}
+        if world.reads.pending()>0{loads+=1}
+        println("{round}{lines[0]}")
+    }
+    if loads<=2000{panic("only {loads} native load turns")}
+}

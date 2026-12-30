@@ -1950,8 +1950,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             ResidentFallContact.acceptedInsideReads(before,.25F,.25F,ask,
                     new Vec3(at.x()-before.x(),at.y()-before.y(),at.z()-before.z()),minY,maxY,fallback);
             if(missingEdge)normal.append(fallback);
-            else normal.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
-                    floor(Math.max(from.maxX(),to.maxX())),floor(Math.max(from.maxZ(),to.maxZ())),fallback);
+            else NativeInsideReads.append(level,normal,fallback,before,at,.25F,.25F,minY,maxY);
             if(!level.acceptResidentReads(normal))return LiveItemEntities.NativeItemReads.NONE;
         }
         acceptNativeSlimeRain(at,.25F,true);
@@ -2076,8 +2075,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var fallback=residentReadPlan();
         var moved=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
         ResidentFallContact.acceptedInsideReads(feet,width,width,went,moved,minY,maxY,fallback);
-        exact.insideAir(floor(Math.min(from.minX(),to.minX())),floor(Math.min(from.minZ(),to.minZ())),
-                floor(Math.max(from.maxX(),to.maxX())),floor(Math.max(from.maxZ(),to.maxZ())),fallback);
+        NativeInsideReads.append(level,exact,fallback,feet,end,width,width,minY,maxY);
         exact.load(here);
         return level.acceptFlatSlimeReads(about,exact);
     }
@@ -3399,10 +3397,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // (not the living axis legs). The two-block bound precludes the
         // native 16-step inside budget. Here every met block/fluid is
         // actually air or absent, so only its ordered load reads remain.
-        var direct=calcite.game.InsideTraversal.intersected(from,to,box(to).deflate((double)1.0e-5F));
-        for(var met:direct.met()){
-            var at=met.position();if(at.y()>=minY&&at.y()<maxY)plan.load(at);
-        }
+        NativeInsideReads.direct(plan,from,to,.25F,.25F,minY,maxY);
         dryItemFluidReads(plan,to);
         if(!level.acceptResidentReads(plan))return none;
         // Keep an already-existing seeded fluid continuation only where

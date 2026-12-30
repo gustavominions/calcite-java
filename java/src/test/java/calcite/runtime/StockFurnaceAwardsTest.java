@@ -21,7 +21,8 @@ public final class StockFurnaceAwardsTest {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
     private static final PlayContainerPackets.Bounds BOUNDS=new PlayContainerPackets.Bounds(ITEMS.itemCount(),ITEMS.componentCount());
-    // The native CAL-3028 fixture, six saved keys in their read order.
+    // The native CAL-3028 fixture's six textual saved keys. The native
+    // compound traverses by JavaHashMap order, captured independently below.
     private static final List<String> KEYS=List.of("minecraft:oak_planks","minecraft:iron_ingot_from_smelting_raw_iron",
             "minecraft:stick","minecraft:gold_ingot_from_smelting_raw_gold","minecraft:crafting_table",
             "minecraft:gold_ingot_from_blasting_raw_gold");
@@ -122,21 +123,28 @@ public final class StockFurnaceAwardsTest {
                 assert grant.changed().equals(keys);packets.addAll(grant.packets());
             });
         });
+        var nativeUsed=new LinkedHashMap<String,Integer>();
+        try(var in=Objects.requireNonNull(StockFurnaceAwardsTest.class.getResourceAsStream("/calcite/runtime/stock-heater-award-order-native.tsv"))){
+            for(var line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).lines().toList()){
+                var pair=line.split("\t");nativeUsed.put(pair[0],Integer.parseInt(pair[1]));
+            }
+        }
+        var nativeKeys=List.copyOf(nativeUsed.keySet());
         var furnace=stations.menu(FURNACE).orElseThrow();
-        assert List.copyOf(furnace.recipesUsed().keySet()).equals(KEYS);
+        assert furnace.recipesUsed().equals(nativeUsed)&&List.copyOf(furnace.recipesUsed().keySet()).equals(nativeKeys);
         int state=open(stock,stations,FURNACE,packets);
         packets.clear();click(stock,1,state,1,packets);
-        assert receipts.size()==1&&List.copyOf(receipts.getFirst().recipes().keySet()).equals(KEYS);
-        assert receipts.getFirst().experience().equals(List.of(7,3,17)):receipts;
+        assert receipts.size()==1&&List.copyOf(receipts.getFirst().recipes().keySet()).equals(nativeKeys);
+        assert receipts.getFirst().experience().equals(List.of(3,7,17)):receipts;
         assert random.i==0:"integral cooking XP drew randomness";
         assert furnace.slot(2).equals(stack("iron_ingot",4))&&furnace.recipesUsed().isEmpty();
         assert stats.value("minecraft:crafted","minecraft:iron_ingot")==4;
-        assert items.orbViews().stream().map(LiveExperienceOrbs.View::value).toList().equals(List.of(7,3,17));
+        assert items.orbViews().stream().map(LiveExperienceOrbs.View::value).toList().equals(List.of(3,7,17));
         assert items.orbViews().stream().allMatch(o->o.position().equals(FEET));
         int add=idx(packets,"recipe_book_add"),update=idx(packets,"container_set_slot");
         assert add>0&&update>add&&idx(packets,"add_entity")<add&&idx(packets,"set_experience")==-1;
         var learned=PlayRecipeBookPackets.readAdd(packets.get(add));
-        assert learned.entries().stream().map(PlayRecipeBookPackets.Entry::displayId).toList().equals(List.of(0,1,2,3,4,5));
+        assert learned.entries().stream().map(PlayRecipeBookPackets.Entry::displayId).toList().equals(nativeKeys.stream().map(KEYS::indexOf).toList());
         for(String key:KEYS)assert book.knows(key)&&book.highlighted(key);
         assert ((CompoundTag)live.world().blockEntity(FURNACE).orElseThrow().children().get("RecipesUsed")).children().isEmpty();
         state=PlayContainerPackets.readSlot(packets.get(update),ITEMS.stockMapCodec()).state();
@@ -149,7 +157,7 @@ public final class StockFurnaceAwardsTest {
         packets.clear();click(stock,2,state,0,packets);
         assert receipts.size()==2&&receipts.get(1).experience().equals(List.of(1))&&random.i==1;
         assert book.knows("minecraft:glass")&&stats.value("minecraft:crafted","minecraft:glass")==5;
-        assert items.orbViews().stream().map(LiveExperienceOrbs.View::value).toList().equals(List.of(7,3,17,1));
+        assert items.orbViews().stream().map(LiveExperienceOrbs.View::value).toList().equals(List.of(3,7,17,1));
         assert stations.menu(GLASS).orElseThrow().recipesUsed().isEmpty();
         // The strict fraction boundary is rejected, even though the recipe is still awarded.
         var probe=new StockStationMenu(StockStationMenu.Kind.FURNACE,owner.crafting().orElseThrow().stations());
@@ -196,7 +204,7 @@ public final class StockFurnaceAwardsTest {
             saves.save(PLAYER,new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"recipeBook",book.pack())));
             var loaded=PlayerRecipeBook.fromSaved(catalog,saves.load(PLAYER).orElseThrow().data()).orElseThrow();
             for(String key:ALL)assert loaded.knows(key)&&loaded.highlighted(key);
-            System.out.println("CAL-3028 furnace: six ordinary recipe grants, per-recipe 7/3/17 XP, exact fractional glass draw, real owner orb pairing before book/slot, repeat take and saved receipt/orb/book continuity");
+            System.out.println("CAL-3028 furnace: six ordinary recipe grants, native-map per-recipe 3/7/17 XP, exact fractional glass draw, real owner orb pairing before book/slot, repeat take and saved receipt/orb/book continuity");
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

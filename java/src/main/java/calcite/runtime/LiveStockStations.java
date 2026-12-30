@@ -39,7 +39,7 @@ public final class LiveStockStations {
 
     LiveStockStations(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,StockStationRecipes recipes) {
         this.world=world;this.level=level;this.blocks=blocks;this.recipes=recipes;
-        if(blocks!=null)blocks.stationLifecycle(active::remove,chunk->active.keySet().removeIf(pos->pos.chunk().equals(chunk)));
+        if(blocks!=null)blocks.stationLifecycle(this,active::remove,chunk->active.keySet().removeIf(pos->pos.chunk().equals(chunk)));
     }
     void bindNativeBrewingSpills(LiveItemEntities items){
         if(blocks!=null&&blocks.stationLevelRandom() instanceof StockLevelRandom random){
@@ -285,7 +285,7 @@ public final class LiveStockStations {
             if(read.status()!=StockItemData.Read.DecodedStatus.OK||read.stack()==null)return false;
             stacks[slot]=read.stack();
         }
-        for(int i=0;i<stacks.length;i++)entry.menu.setSlot(i,stacks[i]);
+        for(int i=0;i<stacks.length;i++)entry.menu.restoreHeldSlot(i,stacks[i]);
         float speed=savedSpeed(fields.get("speed_multiplier"));
         var used=new LinkedHashMap<String,Integer>();
         if(fields.get("RecipesUsed") instanceof CompoundTag c)
@@ -312,6 +312,13 @@ public final class LiveStockStations {
         if(!tag.equals(entry.saved)&&!restore(entry,tag)) { active.remove(pos);return Optional.empty(); }
         active.put(pos,entry);
         return Optional.of(entry.menu);
+    }
+    /** Existing warm heater quickCheck shared with an accepted hopper input_set. */
+    StockStationMenu hopperHeater(BlockPos pos){return menu(pos).filter(m->m.kind().furnace()).orElse(null);}
+    void acceptHopperCookingHint(BlockPos pos,StockStationMenu owner,StockStationRecipes.Cook hint)throws IOException{
+        var entry=active.get(pos);
+        if(entry==null||entry.menu!=owner||!valid(pos,owner.kind()))throw new IOException("hopper heater hint lost its current station");
+        owner.rememberCookingHint(hint);
     }
     /** Use the same resolved cached station object as the open menus and ticking owner. */
     Optional<StockStationMenu> commandMenu(BlockPos pos,StockStationMenu.Kind kind){
@@ -340,6 +347,7 @@ public final class LiveStockStations {
         if(current.isEmpty()||!current.get().equals(entry.saved)||current.get().children().containsKey("LootTable"))return false;
         var before=entry.saved;
         float savedSpeed=savedSpeed(before.children().get("speed_multiplier"));
+        var heater=expected.kind().furnace()?expected.heatRuntime():null;
         boolean touch=expected.commandSetSlot(slot,stack,savedSpeed);
         try {
             var slots=new ArrayList<Stack>(expected.size());
@@ -353,7 +361,7 @@ public final class LiveStockStations {
             }
             world.blockEntityFields(pos,changes);
         } catch(IOException failure){
-            restore(entry,before);throw failure;
+            restore(entry,before);if(heater!=null)expected.restoreHeatRuntime(heater);throw failure;
         }
         entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("station lost its block entity"));
         if(touch&&notify)blocks.analogChanged(pos);
@@ -392,8 +400,27 @@ public final class LiveStockStations {
         if(notifyInventory&&inventoryChanged&&changed)blocks.analogChanged(pos);
         return true;
     }
+    /** Native furnace_tick keeps clocks, inventory and recipe-use writes
+     * independent. A steady burn row does not re-encode its item stacks. */
+    private boolean saveFurnaceTurn(BlockPos pos,Entry entry,StockStationMenu.HeatTurn turn)throws IOException{
+        if(active.get(pos)!=entry||!valid(pos,entry.menu.kind())||!world.uniqueBlockEntity(pos,entry.saved))return false;
+        if(!turn.clocks()&&!turn.stacks()&&!turn.used())return true;
+        var changes=new LinkedHashMap<String,Tag>();var menu=entry.menu;
+        if(turn.clocks()){
+            var data=menu.data();changes.put("cooking_time_spent",new IntTag(data[2]));changes.put("cooking_total_time",new IntTag(data[3]));
+            changes.put("lit_time_remaining",new IntTag(data[0]));changes.put("lit_total_time",new IntTag(data[1]));changes.put("speed_multiplier",new FloatTag(menu.speed()));
+        }
+        if(turn.stacks()){
+            var stacks=new ArrayList<Stack>(3);for(int i=0;i<3;i++)stacks.add(menu.slot(i));changes.put("Items",StockCrafterGrid.pack(stacks));
+        }
+        if(turn.used()){
+            var used=new LinkedHashMap<String,Tag>();menu.recipesUsed().forEach((key,value)->used.put(key,new IntTag(value)));changes.put("RecipesUsed",new CompoundTag(used));
+        }
+        world.blockEntityFields(pos,changes);entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("heater lost its actual row"));return true;
+    }
     private void visual(BlockPos pos,Entry entry) throws IOException {
         var menu=entry.menu;int bottleMask=-1;
+        if(menu.kind().furnace()&&!menu.heatTurn().litEdge())return;
         if(menu.kind()==StockStationMenu.Kind.BREWING_STAND){
             bottleMask=0;for(int i=0;i<3;i++)if(menu.slot(i)!=null)bottleMask|=1<<i;
             if(bottleMask==entry.shownBottles)return;
@@ -411,7 +438,7 @@ public final class LiveStockStations {
         }
         boolean changed=false;
         if(menu.kind().furnace()&&props.containsKey("lit")) {
-            var value=new StringTag(Boolean.toString(menu.data()[0]>0));
+            var value=new StringTag(Boolean.toString(menu.heatTurn().lit()));
             changed=!value.equals(props.put("lit",value));
         } else if(menu.kind()==StockStationMenu.Kind.BREWING_STAND) {
             for(int i=0;i<3;i++) {
@@ -434,27 +461,28 @@ public final class LiveStockStations {
         if(live.isEmpty()){if(strict)throw new IOException("managed stock station owner disappeared");return;}
         var entry=active.get(pos);var menu=live.orElseThrow();var before=entry.saved;
         boolean brew=menu.kind()==StockStationMenu.Kind.BREWING_STAND;
-        var kept=brew?menu.brewingRuntime():null;
+        var kept=brew?menu.brewingRuntime():null;var heatKept=brew?null:menu.heatRuntime();
         var remainders=menu.tick(StockStationMenu.stockFuel(menu.kind()));
-        var turn=menu.brewingTurn();
+        var turn=menu.brewingTurn();var heat=menu.heatTurn();
         Runnable commit;
         try{commit=remainders.isEmpty()?()->{}:strict?null:(brew?brewingDrops:drops).reserve(pos,remainders);}
-        catch(IOException failure){restoreFailedTick(entry,before,kept);throw failure;}
-        if(commit==null){restoreFailedTick(entry,before,kept);if(strict)throw new IOException("private station cannot publish drops");return;}
+        catch(IOException failure){restoreFailedTick(entry,before,kept,heatKept);throw failure;}
+        if(commit==null){restoreFailedTick(entry,before,kept,heatKept);if(strict)throw new IOException("private station cannot publish drops");return;}
         try{
             // A brewing completion's spill and event precede its comparator
             // notification and bottle state. Never publish before the actual
             // checked station row has accepted the result.
-            if(!save(pos,!brew||strict)){
-                if(strict)throw new IOException("managed station row lost saved source");restoreFailedTick(entry,before,kept);return;
+            if(!(brew?save(pos,strict):saveFurnaceTurn(pos,entry,heat))){
+                if(strict)throw new IOException("managed station row lost saved source");restoreFailedTick(entry,before,kept,heatKept);return;
             }
-        }catch(IOException failure){restoreFailedTick(entry,before,kept);throw failure;}
+        }catch(IOException failure){restoreFailedTick(entry,before,kept,heatKept);throw failure;}
         commit.run();
         if(brew&&!strict){if(turn.completed())blocks.brewingFinished(pos);if(turn.changed())blocks.analogChanged(pos);}
         visual(pos,entry);
+        if(!brew&&heat.touched())blocks.analogChanged(pos);
     }
-    private void restoreFailedTick(Entry entry,CompoundTag before,StockStationMenu.BrewRuntime kept){
-        restore(entry,before);if(kept!=null)entry.menu.restoreBrewingRuntime(kept);
+    private void restoreFailedTick(Entry entry,CompoundTag before,StockStationMenu.BrewRuntime kept,StockStationMenu.HeatRuntime heat){
+        restore(entry,before);if(kept!=null)entry.menu.restoreBrewingRuntime(kept);if(heat!=null)entry.menu.restoreHeatRuntime(heat);
     }
     void tickManagedStation(BlockPos pos,CompoundTag row)throws IOException{
         if(!calcite.world.ManagedHeatStation.canonicalStation(row)||!world.uniqueBlockEntity(pos,row)||kind(row)==null||!kind(row).furnace()&&kind(row)!=StockStationMenu.Kind.BREWING_STAND)

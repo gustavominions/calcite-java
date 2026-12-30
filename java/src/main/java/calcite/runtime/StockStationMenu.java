@@ -83,9 +83,38 @@ public final class StockStationMenu {
     private final StockStationRecipes recipes;
     private final StockMapScaling maps;
     private final Stack[] slots;
-    private final LinkedHashMap<String,Integer> used=new LinkedHashMap<>();
+    // RecipesUsed is the native JavaHashMap, not recipe completion order.
+    // Its traversal orders the saved keys and eventual XP/recipe receipts.
+    private java.util.HashMap<String,Integer> used=new java.util.HashMap<>(16);
     private int selected, burn, burnTotal, progress, total=200, brewFuel, totalBrew=400, totalFuel=20;
     private float speed=1;
+    private StockStationRecipes.Cook cookingHint;
+    record HeatTurn(boolean clocks,boolean stacks,boolean used,boolean litEdge,boolean lit){
+        boolean touched(){return stacks||litEdge;}
+    }
+    private static final HeatTurn[] HEAT_TURNS=heatTurns();
+    private static HeatTurn[] heatTurns(){
+        var out=new HeatTurn[32];for(int i=0;i<out.length;i++)out[i]=new HeatTurn((i&1)!=0,(i&2)!=0,(i&4)!=0,(i&8)!=0,(i&16)!=0);return out;
+    }
+    private HeatTurn heatTurn=HEAT_TURNS[0];
+    record HeatRuntime(StockStationRecipes.Cook hint,HeatTurn turn){}
+    HeatRuntime heatRuntime(){return new HeatRuntime(cookingHint,heatTurn);}
+    void restoreHeatRuntime(HeatRuntime kept){cookingHint=kept.hint();heatTurn=kept.turn();}
+    HeatTurn heatTurn(){return heatTurn;}
+    String cookingHintId(){return cookingHint==null?null:cookingHint.id();}
+    StockStationRecipes.Cook cookingCandidate(Stack stack){
+        if(!kind.furnace()||stack==null||stack.count()<=0)return null;
+        var first=recipes.cooking(kind.heat,stack);
+        if(cookingHint==first||cookingHint==null)return first;
+        if(cookingHint.heat()==kind.heat&&cookingHint.input().matches(stack))return cookingHint;
+        return first;
+    }
+    void rememberCookingHint(StockStationRecipes.Cook recipe){
+        if(recipe==null)return;
+        if(!kind.furnace()||recipe.heat()!=kind.heat)throw new IllegalArgumentException("foreign heater hint");
+        cookingHint=recipe;
+    }
+    private StockStationRecipes.Cook cachedCooking(Stack stack){var result=cookingCandidate(stack);rememberCookingHint(result);return result;}
     private String brewingItem;
     private StockStationRecipes.Brew brewingHint;
     record BrewTurn(boolean changed,boolean completed){}
@@ -165,13 +194,15 @@ public final class StockStationMenu {
         return List.copyOf(targets);
     }
     /** Mutations of inputs refresh virtual results. Result removal is completed by onTake. */
+    /** Hydration is not input_set: only an actual slot mutation owns that retained hint. */
+    void restoreHeldSlot(int n,Stack stack){if(kind.virtual())throw new IllegalStateException("not a held station");slots[n]=stack;}
     public void setSlot(int n,Stack stack) {
         if(n<0||n>=size())throw new IndexOutOfBoundsException(n);
         Stack old=slots[n];
         // Native input_set reads the prior effective component patch and
         // current saved speed, not merely the item ID or nominal recipe time.
         if(kind.furnace()&&n==0&&(stack==null||!sameSavedComponents(old,stack))) {
-            var cook=recipes.cooking(kind.heat,stack);
+            var cook=cachedCooking(stack);
             total=cook==null?200:totalCookTime(cook.time(),speed);
             progress=0;
         }
@@ -196,7 +227,7 @@ public final class StockStationMenu {
         boolean touch=n==0&&(stack==null||!sameCommandInput(slots[n],stack));
         slots[n]=stack;
         if(touch){
-            var recipe=recipes.cooking(kind.heat,stack);
+            var recipe=cachedCooking(stack);
             total=recipe==null?200:totalCookTime(recipe.time(),savedSpeed);
             progress=0;
         }
@@ -328,7 +359,7 @@ public final class StockStationMenu {
             if(fraction!=0&&random.nextFloat()<fraction)amount++;
             if(amount>0)experience.add(amount);
         }
-        var receipt=new Cooked(awarded,experience);used.clear();return receipt;
+        var receipt=new Cooked(awarded,experience);used=new java.util.HashMap<>(16);return receipt;
     }
     /** One server tick. Returned stacks are crafting remainders that must be dropped by the world. */
     public List<Stack> tick(FuelResolver resolver) {
@@ -345,41 +376,46 @@ public final class StockStationMenu {
     private static final int WET_SPONGE=StockItemData.id("minecraft:wet_sponge"),
             BUCKET=StockItemData.id("minecraft:bucket"),WATER_BUCKET=StockItemData.id("minecraft:water_bucket");
     private void furnaceTick(FuelResolver resolver,List<Stack> drops) {
-        if(burn>0)burn--;
+        int oldBurn=burn,oldBurnTotal=burnTotal,oldProgress=progress,oldTotal=total,oldSpeed=Float.floatToRawIntBits(speed);
+        boolean wasLit=burn>0,stacksChanged=false,usedChanged=false;
+        if(wasLit)burn--;
         boolean lit=burn>0;
-        // Native outer branch: no fuel AND unlit is cooldown; unlit with
-        // both slots populated still tries the recipe and fuel value.
+        // Native quickCheck retains its last successful recipe even on a
+        // subsequent miss; blocked results still update the recipe hint.
         if(lit||slots[0]!=null&&slots[1]!=null) {
-            if(slots[0]==null){progress=0;return;}
-            var recipe=recipes.cooking(kind.heat,slots[0]);
-            // A miss in quickCheck leaves the timer as it is. A matched
-            // recipe whose result cannot fit resets it.
-            if(recipe==null)return;
-            if(!fitsOutput(recipe.result(),slots[2])){progress=0;return;}
-            if(!lit){
-                var f=fuel(slots[1],Component.COOKING_FUEL);
-                var resolved=f==null?new Fuel(0,1):resolver.resolve(f);
-                burn=burnTotal=resolved.amount();
-                speed=resolved.speed();
-                if(total>0&&progress<total){
-                    float ratio=(float)progress/total;
-                    total=totalCookTime(recipe.time(),speed);
-                    progress=(int)Math.ceil(ratio*(float)total);
+            if(slots[0]==null)progress=0;
+            else{
+                var recipe=cachedCooking(slots[0]);
+                if(recipe!=null){
+                    if(!fitsOutput(recipe.result(),slots[2]))progress=0;
+                    else{
+                        if(!lit){
+                            var f=fuel(slots[1],Component.COOKING_FUEL);
+                            var resolved=f==null?new Fuel(0,1):resolver.resolve(f);
+                            burn=burnTotal=resolved.amount();speed=resolved.speed();
+                            if(total>0&&progress<total){
+                                float ratio=(float)progress/total;
+                                total=totalCookTime(recipe.time(),speed);
+                                progress=(int)Math.ceil(ratio*(float)total);
+                            }
+                            if(burn>0){consume(1,drops);lit=true;stacksChanged=true;}
+                        }
+                        if(!lit)progress=0;
+                        else if(++progress>=total){
+                            progress=0;total=totalCookTime(recipe.time(),speed);
+                            Stack out=recipe.result(),old=slots[2];
+                            slots[2]=old==null?out:new Stack(old.item(),old.count()+out.count(),old.patch());
+                            // Native burn fills a bucket before consuming the sponge.
+                            if(slots[0].item()==WET_SPONGE&&slots[1]!=null&&slots[1].item()==BUCKET)
+                                slots[1]=new Stack(WATER_BUCKET,1,List.of());
+                            slots[0]=shrink(slots[0],1);used.merge(recipe.id(),1,Integer::sum);stacksChanged=true;usedChanged=true;
+                        }
+                    }
                 }
-                if(burn>0){consume(1,drops);lit=true;}
-            }
-            if(!lit){progress=0;return;}
-            if(++progress>=total){
-                progress=0;total=totalCookTime(recipe.time(),speed);
-                Stack out=recipe.result(),old=slots[2];
-                slots[2]=old==null?out:new Stack(old.item(),old.count()+out.count(),old.patch());
-                // Native burn fills the bucket already in the fuel slot
-                // before the wet sponge is consumed.
-                if(slots[0].item()==WET_SPONGE&&slots[1]!=null&&slots[1].item()==BUCKET)
-                    slots[1]=new Stack(WATER_BUCKET,1,List.of());
-                slots[0]=shrink(slots[0],1);used.merge(recipe.id(),1,Integer::sum);
             }
         }else if(progress>0)progress=Math.min(Math.max(0,progress-2),Math.max(0,total));
+        boolean clocks=oldBurn!=burn||oldBurnTotal!=burnTotal||oldProgress!=progress||oldTotal!=total||oldSpeed!=Float.floatToRawIntBits(speed);
+        heatTurn=HEAT_TURNS[(clocks?1:0)|(stacksChanged?2:0)|(usedChanged?4:0)|(wasLit!=lit?8:0)|(lit?16:0)];
     }
     private boolean fitsOutput(Stack out,Stack old) {
         if(old==null)return true;
@@ -434,12 +470,13 @@ public final class StockStationMenu {
     void restoreData(int[] data,float speed,Map<String,Integer> recipesUsed,boolean first) {
         if(kind.furnace()&&data.length==4) {
             burn=data[0];burnTotal=data[1];progress=data[2];total=data[3];
+            if(first){cookingHint=null;heatTurn=HEAT_TURNS[burn>0?16:0];}
         } else if(kind==Kind.BREWING_STAND&&data.length==2) {
             progress=data[0];brewFuel=data[1];
             if(first){brewingItem=progress>0&&slots[3]!=null?StockItemData.name(slots[3].item()):null;brewingHint=null;brewTurn=NO_BREW;}
         } else if(data.length!=0)throw new IllegalArgumentException("invalid station data");
         this.speed=speed;
-        used.clear();used.putAll(recipesUsed);
+        if(first||!used.equals(recipesUsed)){used=new java.util.HashMap<>(16);used.putAll(recipesUsed);}
     }
     public float speed() { return speed; }
     public int totalBrew() { return totalBrew; }

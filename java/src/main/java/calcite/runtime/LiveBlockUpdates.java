@@ -34,8 +34,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LiveWaterBlocks waterBlocks;
     private java.util.function.Consumer<BlockPos> stationRetired=p->{};
     private java.util.function.Consumer<BlockPos.ChunkPos> stationUnloaded=p->{};
-    void stationLifecycle(java.util.function.Consumer<BlockPos> retired,java.util.function.Consumer<BlockPos.ChunkPos> unloaded){
-        stationRetired=Objects.requireNonNull(retired);stationUnloaded=Objects.requireNonNull(unloaded);
+    void stationLifecycle(LiveStockStations owner,java.util.function.Consumer<BlockPos> retired,java.util.function.Consumer<BlockPos.ChunkPos> unloaded){
+        stationRetired=Objects.requireNonNull(retired);stationUnloaded=Objects.requireNonNull(unloaded);hoppers.stationOwner(owner);
     }
     java.util.random.RandomGenerator stationLevelRandom(){return fluids.random();}
     void brewingFinished(BlockPos pos){fluids.eventFrom(pos,1035,0,-1);}

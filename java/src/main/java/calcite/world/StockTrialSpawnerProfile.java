@@ -13,9 +13,18 @@ public final class StockTrialSpawnerProfile {
         var f=saved.children();
         if(!(f.get("normal_config") instanceof StringTag n)||!(f.get("ominous_config") instanceof StringTag o)
                 ||!n.value().endsWith("/normal")||!o.value().equals(n.value().substring(0,n.value().length()-6)+"ominous"))return null;
-        var rows=StockTrialSpawnerData.stock().rows();
-        var a=rows.get(n.value());var b=rows.get(o.value());
-        return a==null||b==null?null:new StockTrialSpawnerProfile(a,b);
+        return Pinned.profiles.get(n.value());
+    }
+    private static final class Pinned {
+        static final java.util.Map<String,StockTrialSpawnerProfile> profiles=build();
+        private static java.util.Map<String,StockTrialSpawnerProfile> build(){
+            var rows=StockTrialSpawnerData.stock().rows();var out=new java.util.HashMap<String,StockTrialSpawnerProfile>();
+            for(var e:rows.entrySet())if(e.getKey().endsWith("/normal")){
+                var omen=rows.get(e.getKey().substring(0,e.getKey().length()-6)+"ominous");
+                if(omen!=null)out.put(e.getKey(),new StockTrialSpawnerProfile(e.getValue(),omen));
+            }
+            return java.util.Map.copyOf(out);
+        }
     }
     public boolean exactSpawn(Tag value){
         return value instanceof CompoundTag&&
@@ -33,6 +42,16 @@ public final class StockTrialSpawnerProfile {
     public int targetTotal(boolean omen,int additional){
         var c=omen?ominous:normal;
         return (int)Math.floor(c.totalMobs()+c.totalAdded()*(float)additional);
+    }
+    /** Only the weighted authored holder list, never supplied SpawnData. */
+    public int spawnWeight(boolean omen){
+        int total=0;for(var entry:(omen?ominous:normal).spawns())total=Math.addExact(total,entry.weight());
+        return total;
+    }
+    public CompoundTag spawnAt(boolean omen,int selection){
+        if(selection<0)return null;
+        for(var entry:(omen?ominous:normal).spawns())if((selection-=entry.weight())<0)return entry.data();
+        return null;
     }
     public boolean hasSpawn(boolean omen){
         return (omen?ominous:normal).spawns().stream().anyMatch(s->s.weight()>0);

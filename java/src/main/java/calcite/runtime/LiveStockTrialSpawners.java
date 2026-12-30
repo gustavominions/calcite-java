@@ -31,6 +31,15 @@ final class LiveStockTrialSpawners {
     private StockBlockLoot dispensingLoot;
     private java.util.function.LongSupplier dimensionSeed;
     private final Map<BlockPos,List<StockTrialDispensing.Weighted>> dispensing=new HashMap<>();
+    private final Set<BlockPos> displays=new HashSet<>();
+    private BooleanSupplier displayReady;
+    private java.util.function.Supplier<java.util.OptionalLong> reserveDisplay;
+    void display(BooleanSupplier ready,java.util.function.Supplier<java.util.OptionalLong> reserve){
+        if(displayReady!=null)throw new IllegalStateException("trial display already bound");
+        displayReady=Objects.requireNonNull(ready);reserveDisplay=Objects.requireNonNull(reserve);
+    }
+    boolean hasDisplay(BlockPos pos){return displays.contains(pos);}
+
     void dispensing(StockBlockLoot loot,java.util.function.LongSupplier seed){
         if(dispensingLoot!=null)throw new IllegalStateException("trial dispensing already bound");
         if(loot.stockTrialDispensingReady()){dispensingLoot=loot;dimensionSeed=Objects.requireNonNull(seed);}
@@ -38,11 +47,14 @@ final class LiveStockTrialSpawners {
     /** The transient native block-entity-lifetime cache, not persisted data
      * or a client/guest item inventory. */
     List<StockTrialDispensing.Weighted> cachedDispensing(BlockPos pos){return dispensing.getOrDefault(pos,List.of());}
-    void unload(BlockPos.ChunkPos column){dispensing.keySet().removeIf(pos->pos.chunk().equals(column));}
+    void unload(BlockPos.ChunkPos column){
+        dispensing.keySet().removeIf(pos->pos.chunk().equals(column));displays.removeIf(pos->pos.chunk().equals(column));
+    }
     void changed(calcite.world.LiveChunkEditor.Edit edit,int previous){
-        if(dispensing.isEmpty()||edit.block()==null)return;
-        if(!trialState(previous)||!trialState(edit.block().stateId()))
-            dispensing.remove(BlockPos.unpack(edit.block().packedPosition()));
+        if(dispensing.isEmpty()&&displays.isEmpty()||edit.block()==null)return;
+        if(!trialState(previous)||!trialState(edit.block().stateId())){
+            var at=BlockPos.unpack(edit.block().packedPosition());dispensing.remove(at);displays.remove(at);
+        }
     }
     private void drawDispensing(BlockPos pos){
         var items=dispensing.get(pos);
@@ -105,7 +117,30 @@ final class LiveStockTrialSpawners {
         // in its serialized bucket order. Other live bucket histories fenced.
         return new ArrayList<>(uuids).equals(input)?input.size():-1;
     }
-    record Turn(int state,CompoundTag row,String sound,int intermediate,boolean dispense){}
+    record SpawnDraw(calcite.world.WorldgenRandom.Legacy.State before,
+                     calcite.world.WorldgenRandom.Legacy.State after,int bound,int selection,CompoundTag data){}
+    record Turn(int state,CompoundTag row,String sound,int intermediate,boolean dispense,
+                SpawnDraw spawn,boolean makeDisplay){
+        boolean markUpdated(){return spawn!=null;}
+    }
+    private SpawnDraw planSpawn(StockTrialSpawnerProfile profile,boolean omen){
+        if(!(fluids.random() instanceof StockLevelRandom source))return null;
+        int weight=profile.spawnWeight(omen);if(weight<=0)return null;
+        var start=source.snapshot();var detached=calcite.world.WorldgenRandom.Legacy.fromState(start);
+        int selected=detached.nextInt(weight);var data=profile.spawnAt(omen,selected);
+        return data==null?null:new SpawnDraw(start,detached.snapshot(),weight,selected,data);
+    }
+    private void commitSpawn(BlockPos pos,Turn turn){
+        if(turn.spawn()!=null){
+            var draw=turn.spawn();var random=(StockLevelRandom)fluids.random();
+            if(!random.snapshot().equals(draw.before())||random.nextInt(draw.bound())!=draw.selection()||
+                    !random.snapshot().equals(draw.after()))throw new IllegalStateException("stock trial level draw lost its held receipt");
+        }
+        if(turn.makeDisplay()){
+            if(reserveDisplay.get().isEmpty())throw new IllegalStateException("stock trial display lost its constructor receipt");
+            displays.add(pos);
+        }
+    }
     private static void resetStatistics(Map<String,Tag> data){
         data.remove("registered_players");data.remove("total_mobs_spawned");
         data.remove("next_mob_spawns_at");data.remove("cooldown_ends_at");
@@ -130,7 +165,7 @@ final class LiveStockTrialSpawners {
         var profile=StockTrialSpawnerProfile.named(row);
         if(!trialState(state)||!valid(pos,row,profile))return null;
         var before=blocks.prop(state,STATE);boolean omen="true".equals(blocks.prop(state,"ominous"));
-        int next=state,intermediate=-1;String sound=null;boolean dispense=false;
+        int next=state,intermediate=-1;String sound=null;boolean dispense=false,makeDisplay=false;SpawnDraw spawn=null;
         var data=new LinkedHashMap<>(row.children());data.remove("current_mobs");
         if(canonicalEmpty(data.get("registered_players")))data.remove("registered_players");
         long end=time(data,"cooldown_ends_at");
@@ -144,17 +179,35 @@ final class LiveStockTrialSpawners {
         // detection can occur. An existing roster is not treated as invisible.
         boolean detectorQuiet=(pos.pack()+now)%20!=0||!level.hasRegisteredPlayers();
         switch(before){
-            case INACTIVE -> {return null;} // needs display constructor and possible weighted draw
+            case INACTIVE -> {
+                // Native display initialization is independent of canSpawnInLevel.
+                // It does not add an entity to the level, but its actual
+                // constructor consumes one ID and seed for the authored type.
+                if(!displays.contains(pos)){
+                    if(displayReady==null||!displayReady.getAsBoolean())return null;
+                    if(!data.containsKey("spawn_data")){
+                        spawn=planSpawn(profile,omen);if(spawn==null)return null;
+                        data.put("spawn_data",spawn.data());
+                    }
+                    if(!profile.exactSpawn(data.get("spawn_data")))return null;
+                    makeDisplay=true;
+                }
+                next=blocks.with(state,STATE,WAIT);
+            }
             case WAIT,ACTIVE -> {
                 if(!enabled){
                     resetStatistics(data);
                     if(ACTIVE.equals(before))next=blocks.with(state,STATE,WAIT);
                 }else{
-                    if(!data.containsKey("spawn_data")||!profile.hasSpawn(omen))return null;
-                    if(!detectorQuiet||ACTIVE.equals(before)&&registered==0)return null;
+                    if(!profile.hasSpawn(omen)||!detectorQuiet||ACTIVE.equals(before)&&registered==0)return null;
                     if(WAIT.equals(before)){
+                        if(!data.containsKey("spawn_data")){
+                            spawn=planSpawn(profile,omen);if(spawn==null)return null;
+                            data.put("spawn_data",spawn.data());
+                        }
                         if(registered>0)next=blocks.with(state,STATE,ACTIVE);
                     }else{
+                        if(!data.containsKey("spawn_data"))return null;
                         int target=profile.targetTotal(omen,Math.max(0,registered-1));
                         // The normal mob spawn owner is still unavailable.
                         // Never spend any trial RNG on the unsupported turn.
@@ -205,7 +258,7 @@ final class LiveStockTrialSpawners {
             }
             default -> {return null;}
         }
-        return new Turn(next,lead(row,data),sound,intermediate,dispense);
+        return new Turn(next,lead(row,data),sound,intermediate,dispense,spawn,makeDisplay);
     }
 
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
@@ -213,29 +266,44 @@ final class LiveStockTrialSpawners {
         var f=row.children();
         if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return true;
         var pos=new BlockPos(x.value(),y.value(),z.value());
-        if(!pos.chunk().equals(column)||!world.uniqueBlockEntity(pos,row))return true;
+        if(!pos.chunk().equals(column))return true;
         int state=world.state(pos).orElse(-1);
         var turn=turn(pos,state,row,world.gameTime());
         if(turn==null)return true;
-        if(state==turn.state()&&exactRow(row,turn.row())){
+        boolean same=state==turn.state()&&exactRow(row,turn.row());
+        // No owner traversal for an unchanged quiet row. The plan has only
+        // used a detached RNG, all committed draws/edits still require the
+        // exact unique physically held source.
+        if(same&&!turn.dispense()&&!turn.markUpdated()&&!turn.makeDisplay())return true;
+        if(!world.uniqueBlockEntity(pos,row))return true;
+        if(same){
             if(turn.dispense())drawDispensing(pos);
             return true;
         }
         if(state==turn.state()){
             // Pure Packed normalization has no native outward notification.
             // Draw only after that held physical receipt is accepted.
-            if(world.commitStockTrialTurn(pos,state,row,turn,null,null)&&turn.dispense())drawDispensing(pos);
+            boolean saved=world.commitStockTrialTurn(pos,state,row,turn,turn.markUpdated()?()->{
+                commitSpawn(pos,turn);blocks.analogChanged(pos);
+            }:null,turn.markUpdated()?()->output.stockTrialSpawner(dimension,pos,turn.state(),turn.row()):null);
+            if(saved&&turn.dispense())drawDispensing(pos);
             return true;
         }
         // Native state changes call setChanged then setBlockAndUpdate. Run
         // the existing physical CAS replacement; no sound/packet before save.
         if(turn.intermediate()!=-1){
-            var plain=new Turn(turn.intermediate(),row,null,-1,false);
+            var plain=new Turn(turn.intermediate(),row,null,-1,false,null,false);
             if(!world.commitStockTrialTurn(pos,state,row,plain,null,
                     ()->output.stockTrialSpawner(dimension,pos,plain.state(),row)))return true;
             state=plain.state();
         }
+        int prior=state;
         if(!world.commitStockTrialTurn(pos,state,row,turn,()->{
+            commitSpawn(pos,turn);
+            if(turn.markUpdated()){
+                blocks.analogChanged(pos);
+                output.stockTrialSpawner(dimension,pos,prior,turn.row());
+            }
             // Native item selection precedes its state change callbacks.
             // Put its draw on this exact physical commit receipt so a
             // refused/retried save cannot spend the level sequence twice.
