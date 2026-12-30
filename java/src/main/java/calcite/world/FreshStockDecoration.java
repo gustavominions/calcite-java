@@ -77,7 +77,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
-    private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs;
+    private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs, ordinaryVillageFullInputs;
     private final boolean strictFullHalo,positiveGap;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
@@ -321,16 +321,26 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         decorationPlan=FeatureDependencyPlan.passes(centers,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
         // The native center still owns exactly its independent 17x17
-        // start/ref proof. A rank-expanded terrain cut can additionally
-        // read already FULL imposters, never regenerate their terrain or
-        // acquire their start maps/placement/decorations.
+        // start/ref proof. The terrain cut reads existing FULL imposters,
+        // including ordinary native FULL bodies without noise_biomes.
+        // Existing saved legacy inputs with both palettes keep their path;
+        // beyond the original start radius only genuine current FULL
+        // inputs may participate.
+        var villageFull=new java.util.HashSet<ChunkPos>();
         if(positiveGap){
             var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,true);
-            for(var pos:required)if(Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8){
-                if(!LegacyProtoCompletion.outerVillageGapDependency(saved.get(pos),bounds))
-                    throw new UnsupportedOperationException("village gap needs a complete outer physical FULL dependency at "+pos);
+            for(var pos:required)if(!pos.equals(center)){
+                var doc=saved.get(pos);
+                boolean outer=Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8;
+                boolean finalized=doc!=null&&SavedTerrainColumns.full(doc)
+                        &&doc.sections().stream().noneMatch(sec->sec.tag().children().containsKey("noise_biomes"));
+                if(!outer&&!finalized)continue;
+                if(!LegacyProtoCompletion.ordinaryVillageGapFullDependency(doc,bounds))
+                    throw new UnsupportedOperationException("village gap needs a complete "+(outer?"outer ":"")+"physical FULL dependency at "+pos);
+                villageFull.add(pos);
             }
         }
+        ordinaryVillageFullInputs=Set.copyOf(villageFull);
         for(var pos:required){
             var doc=saved.get(pos);
             if(doc!=null&&LegacyProtoCompletion.preTerrainStage(doc)
@@ -467,8 +477,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=new FeatureRegion.Chunk(base);
-                if(positiveGap&&(Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8))
-                    body.restoreOuterVillageFull(document);
+                if(ordinaryVillageFullInputs.contains(pos))
+                    body.restoreVillageFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
                 else if(strictFullHalo&&!pos.equals(center))body.restoreSaved(document,true);
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);

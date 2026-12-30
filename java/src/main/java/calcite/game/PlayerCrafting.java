@@ -305,7 +305,9 @@ public final class PlayerCrafting<S> {
             var receipt = match.special()
                     ? match.specialRecipe() == null ? null : stacks.specialReceipt(match.specialRecipe())
                     : stacks.recipeReceipt(match.ordinary());
-            List<S> usedGrid = receipt == null ? List.of()
+            boolean observe=world.watchesCommittedCrafts();
+            S shown=result;
+            List<S> usedGrid = receipt == null&&!observe ? List.of()
                     : Collections.unmodifiableList(new ArrayList<>(next.subList(1, 1 + layout.cells())));
             List<S> grid = match.special() ? new ArrayList<>(next.subList(1, 1 + layout.cells())) : List.of();
             for (int i = 0; i < layout.cells(); i++) if ((match.used()&(1<<i))!=0) {
@@ -353,6 +355,7 @@ public final class PlayerCrafting<S> {
             if (!world.sameStack(world.carried(), cursor)) world.setCarried(cursor);
             world.crafted(result,counted);
             if (receipt != null) receipt.accept(usedGrid);
+            if(observe)world.committedCraft(match.ordinary(),match.specialRecipe(),usedGrid,shown);
             refresh();
             if (throwing) world.craftingThrown(result);
             if (input != Input.QUICK_MOVE && !(throwing && button == 1)) break;

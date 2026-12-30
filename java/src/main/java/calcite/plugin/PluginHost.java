@@ -60,7 +60,10 @@ public final class PluginHost implements AutoCloseable {
     private final int faultLimit;
     private final calcite.config.LocalStorageBudgetSettings storageBudgets;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
-    private final Set<String> databaseBackups=new java.util.HashSet<>();
+    // A copy remains held until the actual SQLite backend has closed and
+    // its owned physical staging directory has been cleaned.
+    private final Map<String,Thread> databaseBackups=new HashMap<>();
+    private IOException backupShutdownFailure;
     private PluginDatabaseQueries databaseQueries;
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
     private PluginPermissions permissions = new PluginPermissions();
@@ -75,7 +78,8 @@ public final class PluginHost implements AutoCloseable {
     private long lastTick = -1;
     private long nextTask = 1;
     private int nextPlugin = 0;
-    private volatile boolean closed;
+    private volatile boolean closed,closing;
+    private Thread closingThread;
     private boolean retiringLocalMenus;
     private boolean callingPlugin;
     private final ArrayDeque<LocalMail> localMail=new ArrayDeque<>(), lateMail=new ArrayDeque<>();
@@ -277,7 +281,7 @@ public final class PluginHost implements AutoCloseable {
         private final Loaded incarnation;
         private LocalOwnerReceipt(Loaded incarnation){this.incarnation=incarnation;}
         // Lock-free incarnation read prevents view-lock/host-lock inversion during old-owner retirement.
-        @Override public boolean getAsBoolean(){return !closed&&incarnation.enabled&&incarnation.admitted;}
+        @Override public boolean getAsBoolean(){return !closed&&!closing&&incarnation.enabled&&incarnation.admitted;}
         /** Only the already admitted local menu owner supplies the exact close transaction. */
         public LocalMenuLease holdMenu(Object menu,LocalMenuClose close)throws IOException{synchronized(PluginHost.this){
             if(!getAsBoolean()||incarnation.retiringMenus||incarnation.localMenus.size()>=1024
@@ -482,11 +486,12 @@ public final class PluginHost implements AutoCloseable {
         synchronized(this){
             requireOpen();admitted=plugins.get(id);
             if(admitted==null||!admitted.enabled||!trusted.contains(id))throw new IOException("plugin database is not owned by an enabled trusted plugin");
-            if(!databaseBackups.add(key))throw new IOException("plugin database backup already pending");
+            if(databaseBackups.putIfAbsent(key,Thread.currentThread())!=null)
+                throw new IOException("plugin database backup already pending");
         }
         try{
             java.util.function.BooleanSupplier stopped=()->{
-                synchronized(this){return closed||plugins.get(id)!=admitted||!admitted.enabled;}
+                synchronized(this){return closed||closing||plugins.get(id)!=admitted||!admitted.enabled;}
             };
             return PluginDatabaseBackup.copy(dataRoot.resolve(id),name,engine,stopped,action->{
                 synchronized(this){
@@ -494,7 +499,12 @@ public final class PluginHost implements AutoCloseable {
                     action.run();
                 }
             });
-        }finally{synchronized(this){databaseBackups.remove(key);}}
+        }catch(PluginDatabaseBackup.CleanupFailure failure){
+            synchronized(this){if(closing)backupShutdownFailure=add(backupShutdownFailure,failure);}
+            throw failure;
+        }finally{
+            synchronized(this){databaseBackups.remove(key,Thread.currentThread());notifyAll();}
+        }
     }
 
     /** Explicit trusted local integration only; never opens a guest SQL capability. The host chooses
@@ -513,7 +523,7 @@ public final class PluginHost implements AutoCloseable {
         }
         // Bound the request and copy data outside the tick/callback monitor.
         return lane.query(dataRoot.resolve(id),admitted,sql,params,maxBytes,engine,()->{
-            synchronized(this){return closed||plugins.get(id)!=admitted||!admitted.enabled;}
+            synchronized(this){return closed||closing||plugins.get(id)!=admitted||!admitted.enabled;}
         });
     }
 
@@ -521,7 +531,7 @@ public final class PluginHost implements AutoCloseable {
      * method on this loan. Plugin code is the same trusted JVM SPI as its existing load. */
     /** Current exact local storage SPI admission; this neither opens a provider nor grants an ABI feature. */
     public synchronized boolean hasTrustedLocalStorage(String id){
-        if(closed)return false;var loaded=plugins.get(id);
+        if(closed||closing)return false;var loaded=plugins.get(id);
         return loaded!=null&&loaded.enabled&&trusted.contains(id)&&loaded.entry instanceof LocalStorageProvider;
     }
     public interface ManagedStorageRead {
@@ -728,23 +738,47 @@ public final class PluginHost implements AutoCloseable {
 
     @Override
     public synchronized void close() throws IOException {
-        if (closed) return;
-        requireOpen();
-        if(plugins.values().stream().anyMatch(p->p.localStorageInUse))throw new IOException("cannot close while local storage is held");
-        var ordered = new ArrayList<>(plugins.values());
-        Collections.reverse(ordered);retireLocalMenus(ordered);
-        if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
-        IOException first = null;
-        for (Loaded p : ordered) {
-            first = dispose(p, first);
+        if(databaseBackups.containsValue(Thread.currentThread()))
+            throw new IOException("cannot close the host from its held database backup");
+        boolean interrupted=false,awaited=false;
+        try{
+            // Concurrent close callers wait for the same terminal owner;
+            // none can mistake a cancellation request for a completed copy.
+            while(closing&&!closed){
+                if(closingThread==Thread.currentThread())throw new IOException("plugin host shutdown already owned by caller");
+                awaited=true;
+                try{wait();}catch(InterruptedException waiting){interrupted=true;}
+            }
+            if(closed){
+                if(awaited&&backupShutdownFailure!=null)
+                    throw new IOException("plugin backup cleanup failed during shutdown",backupShutdownFailure);
+                return;
+            }
+            requireOpen();
+            if(plugins.values().stream().anyMatch(p->p.localStorageInUse))
+                throw new IOException("cannot close while local storage is held");
+            var ordered = new ArrayList<>(plugins.values());
+            Collections.reverse(ordered);retireLocalMenus(ordered);
+            closing=true;closingThread=Thread.currentThread();
+            if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
+            // Native db_copy.Copier.stop: stop requests forbid further
+            // publication, but wait releases the host monitor so the actual
+            // backend can finish, close its connection and clean the stage.
+            while(!databaseBackups.isEmpty())try{wait();}
+            catch(InterruptedException waiting){interrupted=true;}
+            IOException first=backupShutdownFailure;
+            for (Loaded p : ordered)first=dispose(p,first);
+            plugins.clear();
+            listeners.clear();
+            tasks.clear();
+            queue.clear();
+            localMail.clear();lateMail.clear();localMailBytes=lateMailBytes=0;
+            closed=true;
+            if(first!=null)throw first;
+        }finally{
+            if(closingThread==Thread.currentThread()){closing=false;closingThread=null;notifyAll();}
+            if(interrupted)Thread.currentThread().interrupt();
         }
-        plugins.clear();
-        listeners.clear();
-        tasks.clear();
-        queue.clear();
-        localMail.clear();lateMail.clear();localMailBytes=lateMailBytes=0;
-        closed = true;
-        if (first != null) throw first;
     }
 
     private Call invoke(Loaded p, PluginContext.Phase phase, PluginEvent.Scope scope,
@@ -825,7 +859,7 @@ public final class PluginHost implements AutoCloseable {
     }
 
     private void requireOpen() {
-        if (closed) throw new IllegalStateException("plugin host closed");
+        if (closed||closing) throw new IllegalStateException("plugin host closed or shutting down");
         if (callingPlugin||localMailRunning||retiringLocalMenus) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
     }
 

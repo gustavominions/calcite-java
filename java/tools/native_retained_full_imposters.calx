@@ -1,0 +1,79 @@
+/// Genuine ordinary FULL stock save bytes and native read-only RegionChunk imposter.
+module native_retained_full_imposters
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import protocol.play.{LightLayer}
+import storage.chunk.{ChunkData,ChunkFormat,ChunkRest,LoadCache}
+import world.chunk.{BlockStates,Chunk,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import world.flat.{flat_light}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+import worldgen.blending.{chunk_biomes}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn per_section(bits: List<u8>,given: List<LightLayer>,count: usize) -> List<List<u8>?> {
+    var out=List<List<u8>?>()
+    var n=0usize
+    for i in 0..count {
+        let b=i/8
+        if b<bits.len() and ((u32(bits[b])>>u32.wrap(i%8))&1)!=0 and n<given.len() {
+            out.push(some(given[n].data.copy()));n+=1
+        }else{out.push(none)}
+    }
+    return out
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids,table.copy())!
+    let format=ChunkFormat.new(reg)!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let void_biome=u32.wrap(biomes.id_named(String("minecraft:the_void"))!)
+    var out=List<u8>()
+    for name in ["minecraft:plains","minecraft:desert","minecraft:savanna","minecraft:snowy_plains","minecraft:taiga"] {
+        let biome=u32.wrap(biomes.id_named(String(name))!)
+        var chunk=Chunk.new(table,-64,24,biome)
+        // Same impermeable geometry as the guarded legacy fixture, but
+        // stock FULL native saved biomes, final heights and actual light.
+        for y in -64..320 {for z in 0..16 {for x in 0..16 {
+            _=chunk.set_block(table,x,y,z,bedrock)
+        }}}
+        var mixed=List<u32>()
+        for q in 0..64 {mixed.push(if q%7==0 {void_biome}else{biome})}
+        chunk.replace_section_biomes(23,mixed,u32.wrap(biomes.entries.len()))
+        chunk.prime_heightmaps(table,[WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES])
+        let light=flat_light(chunk.copy())
+        var bytes=List<u8>()
+        ChunkData.lit_for_save(format,ChunkPos {x:9,z:11},chunk,ChunkRest.empty(24),
+                per_section(light.sky_mask,light.sky,26),per_section(light.block_mask,light.block,26)).write_bytes(format,mut bytes)!
+        word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        var cache=LoadCache.new()
+        let data=ChunkData.parse_bytes(format,-4,24,bytes,mut cache)!
+        if not format.is_full(data.status) or not data.light_correct {panic("not native lit FULL")}
+        for section in data.sections {if section.noise_biomes!=none {panic("FULL transient biome retained")}}
+        let quarts=chunk_biomes(format,data,-4,24)
+        let imposter=RegionChunk.imposter_of(f,data,-64,384)
+        if not imposter.imposter {panic("not read only")}
+        for i in 0..98304usize {word(mut out,imposter.filled.state_at(i))}
+        for n in quarts {word(mut out,u32.wrap(n))}
+        for n in imposter.filled.world_surface {word(mut out,u32.wrap(n))}
+        for n in imposter.filled.ocean_floor {word(mut out,u32.wrap(n))}
+    }
+    write(out)
+    flush()
+}

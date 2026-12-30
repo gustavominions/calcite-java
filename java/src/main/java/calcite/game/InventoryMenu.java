@@ -116,6 +116,9 @@ public final class InventoryMenu<S> {
         default void taken(int n, S stack) {}
         /** ResultSlot's item count, only after the complete craft has committed. */
         default void crafted(S result,int counted) {}
+        /** Optional read-only receipt from the real crafting result owner. */
+        default boolean watchesCommittedCrafts(){return false;}
+        default void committedCraft(PlayerCrafting.Recipe<S> recipe,String special,List<S> grid,S shown){}
         default int craftingSelectedHotbar() { return -1; }
         default S craftingTableOffhand() { return null; }
         default void setCraftingTableOffhand(S stack) {}

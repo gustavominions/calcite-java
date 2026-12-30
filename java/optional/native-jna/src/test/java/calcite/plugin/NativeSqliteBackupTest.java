@@ -84,13 +84,19 @@ public final class NativeSqliteBackupTest {
                     try{if(!release.await(5,TimeUnit.SECONDS))throw new AssertionError("stop fixture was not released");}
                     catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
                 });
+                var live=host.localOwner("ridge");
                 var stopped=workers.submit(()->host.backupDatabase("ridge","stopped",stoppedEngine));
+                Future<?> closing=null;
                 try{
                     check(copyEntered.await(5,TimeUnit.SECONDS),"second copy did not start");
-                    host.close();
+                    closing=workers.submit(()->{host.close();return null;});
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                    while(live.getAsBoolean()&&System.nanoTime()-deadline<0)Thread.sleep(1);
+                    check(!live.getAsBoolean()&&!closing.isDone(),"host returned before the real SQLite backup closed");
                 }finally{release.countDown();}
                 try{stopped.get(5,TimeUnit.SECONDS);throw new AssertionError("stopped backup published");}
                 catch(ExecutionException failure){check(failure.getCause() instanceof IOException,"wrong failure");}
+                closing.get(5,TimeUnit.SECONDS);
                 try(var files=Files.list(owned.resolve("backups"))){check(files.toList().equals(List.of(backup.getParent())),"partial output leaked");}
             }
             System.out.println("ok");

@@ -11,6 +11,9 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Exact local trusted owner's new SQLite snapshot, not a generic filesystem copier. */
 final class PluginDatabaseBackup {
     private PluginDatabaseBackup(){}
+    static final class CleanupFailure extends IOException{
+        CleanupFailure(Throwable cause){super("owned plugin database backup cleanup failed",cause);}
+    }
     @FunctionalInterface interface Publish {void run(Checked action)throws IOException;}
     @FunctionalInterface interface Checked {void run()throws IOException;}
     static void checkName(String name)throws IOException{
@@ -40,6 +43,7 @@ final class PluginDatabaseBackup {
         var ownerKey=directory(owner);
         Path database=owner.resolve("plugin.sqlite");
         var identity=source(database);
+        cancelled(cancelled);
         Path backups=owner.resolve("backups");
         try{Files.createDirectory(backups);}
         catch(FileAlreadyExistsException exists){}
@@ -51,6 +55,7 @@ final class PluginDatabaseBackup {
         var stageKey=directory(stage);
         Path image=stage.resolve("plugin.sqlite");
         boolean published=false;
+        Throwable original=null;
         try{
             Files.createFile(image);
             cancelled(cancelled);
@@ -75,13 +80,26 @@ final class PluginDatabaseBackup {
             });
             published=true;
             return target.resolve("plugin.sqlite");
-        }finally{
-            if(!published&&Files.isDirectory(stage,NOFOLLOW_LINKS)&&Objects.equals(stageKey,directory(stage))){
-                // Only the temporary directory created by this operation is removed.
-                for(String suffix:java.util.List.of("-journal","-wal","-shm","")){
-                    Files.deleteIfExists(stage.resolve("plugin.sqlite"+suffix));
+        }catch(IOException|RuntimeException|Error failure){original=failure;throw failure;}
+        finally{
+            if(!published)try{
+                if(!Files.notExists(stage,NOFOLLOW_LINKS)){
+                    // Never clean through a substituted name or delete
+                    // arbitrary files introduced into the owned directory.
+                    if(!Objects.equals(ownerKey,directory(owner))||!Objects.equals(backupsKey,directory(backups))
+                            ||!Objects.equals(stageKey,directory(stage)))
+                        throw new IOException("plugin backup stage physical owner changed");
+                    for(String suffix:java.util.List.of("-journal","-wal","-shm",""))
+                        Files.deleteIfExists(stage.resolve("plugin.sqlite"+suffix));
+                    Files.delete(stage);
+                    if(!Objects.equals(backupsKey,directory(backups)))
+                        throw new IOException("plugin backup directory changed during cleanup");
+                    PluginRecordTombstone.forceDirectory(backups);
                 }
-                Files.deleteIfExists(stage);
+            }catch(IOException|RuntimeException failure){
+                var cleanup=new CleanupFailure(failure);
+                if(original!=null)cleanup.addSuppressed(original);
+                throw cleanup;
             }
         }
     }

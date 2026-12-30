@@ -204,6 +204,36 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
     @Override public boolean listensForStockMenuDrop(){return next.listensForStockMenuDrop();}
     @Override public PreparedCohortService.StockMenuDropDecision stockMenuDrop(PreparedCohortService.StockMenuDrop event)throws IOException{return next.stockMenuDrop(event);}
+    @Override public boolean listensForStockCrafted(){return plugins.listens("player_crafted")||next.listensForStockCrafted();}
+    @Override public void stockCrafted(PreparedCohortService.StockCrafted event)throws IOException{
+        var player=event.player();var connection=player.connection();
+        if(noticeWorld!=null&&connection!=null&&connection.peer()!=null&&connection.state()!=null&&connection.state().live()
+                &&connection.protocolState()==CalciteV1AdmissionView.PLAY&&player.selectorJoined()>0&&plugins.listens("player_crafted")){
+            // The current SPI's existing 1 MiB event cap and saved stock
+            // codec remain authoritative; a notice must never veto the click.
+            try {
+                var fields=new java.util.LinkedHashMap<String,byte[]>();
+                var grid=new java.util.LinkedHashMap<String,calcite.wire.NbtCodec.Tag>();
+                for(int i=0;i<event.grid().size();i++){
+                    var part=calcite.world.StockItemData.toSavedPlay(event.grid().get(i));
+                    if(part!=null)grid.put(Integer.toString(i),part);
+                }
+                var product=calcite.world.StockItemData.toSavedPlay(event.result());
+                if(product!=null){
+                    fields.put("player",uuid(player.id()));
+                    fields.put("recipe",event.recipe().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    fields.put("result",calcite.wire.NbtCodec.writeNetwork(product));
+                    fields.put("grid",calcite.wire.NbtCodec.writeNetwork(new calcite.wire.NbtCodec.CompoundTag(grid)));
+                    fields.put("width",integer(event.width()));fields.put("batch",integer(event.batch()));fields.put("batches",integer(event.batches()));
+                    fields.put("button",integer(event.button()));fields.put("action",integer(event.action()));
+                    long bytes=fields.values().stream().mapToLong(value->value.length).sum();
+                    if(bytes<=PluginEvent.MAX_EVENT_BYTES)
+                        plugins.dispatch(new PluginEvent("player_crafted",PluginEvent.Scope.REGION,false,fields,Set.of()));
+                }
+            }catch(IOException unsupported){/* no widened stock encoding authority */}
+        }
+        next.stockCrafted(event);
+    }
     @Override public boolean listensForInventoryClick(){return next.listensForInventoryClick();}
     @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
         return next.inventoryClick(event);

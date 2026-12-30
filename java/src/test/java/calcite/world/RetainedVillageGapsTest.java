@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.runtime.TicketedStockChunks;
+import calcite.game.ChunkDistanceManager;
+import calcite.game.ChunkTickets.*;
+import java.util.concurrent.*;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import java.io.*;
@@ -106,7 +109,7 @@ public final class RetainedVillageGapsTest {
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
             maps.put(kind.name(),new LongArrayTag(body.heightWords(kind)));
         doc=with(doc,"Heightmaps",new CompoundTag(maps));
-        check(LegacyProtoCompletion.outerVillageGapDependency(doc,BOUNDS),"actual canonical outer FULL fixture");
+        check(LegacyProtoCompletion.ordinaryVillageGapFullDependency(doc,BOUNDS),"actual canonical outer FULL fixture");
         return doc;
     }
     /** Independent legacy control supplies its normal required transient
@@ -116,8 +119,10 @@ public final class RetainedVillageGapsTest {
         var quarts=SavedTerrainColumns.quarts(doc,LEVEL);
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         var sections=new ArrayList<Tag>();
-        for(var sec:doc.sections())sections.add(sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,
-                registry,quarts.get(sec.y()-(LEVEL.minY()>>4))).tag());
+        for(var sec:doc.sections()){
+            int i=sec.y()-(LEVEL.minY()>>4);
+            sections.add(i<0||i>=quarts.size()?sec.tag():sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,registry,quarts.get(i)).tag());
+        }
         return with(doc,"sections",new ListTag(10,sections));
     }
     private static ChunkNbtDocument at(ChunkNbtDocument full,ChunkPos pos){
@@ -253,8 +258,74 @@ public final class RetainedVillageGapsTest {
         return physical;
     }
 
+    /** The genuine native serializer supplied this complete current FULL
+     * body and independently decoded it through RegionChunk.imposter_of. */
+    private static ChunkNbtDocument nativeFull(ByteBuffer ref,Case spec)throws Exception{
+        byte[] raw=new byte[ref.getInt()];ref.get(raw);
+        var doc=ChunkNbtDocument.read(raw);
+        check(LegacyProtoCompletion.ordinaryVillageGapFullDependency(doc,BOUNDS),"native ordinary FULL source");
+        var body=new FeatureRegion.Chunk(SavedTerrainColumns.terrain(doc,LEVEL));
+        body.restoreVillageFullImposter(doc);
+        check(body.imposter&&body.savedBiomes.size()==24,"native read-only imposter");
+        for(int block:body.blocks)check(block==ref.getInt(),"native imposter state");
+        var reg=VanillaWorldRegistries.v26_4_1().biomes();
+        int biome=reg.decode(new StringTag(spec.biome)),variant=reg.decode(new StringTag("minecraft:the_void"));
+        var quarts=SavedTerrainColumns.quarts(doc,LEVEL);
+        boolean mixed=false;
+        for(int i=0;i<24;i++)for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++){
+            int expected=ref.getInt();
+            check(quarts.get(i).get(x,y,z)==expected&&body.savedBiomes.get(i).get(x*4+2,y*4+2,z*4+2)==expected,
+                    "native FULL actual biome quart");
+            check(expected==biome||i==23&&expected==variant,"native stock biome row");
+            mixed|=expected==variant;
+        }
+        check(mixed,"native nonuniform final palette");
+        for(int height:body.baseSurface)check(height==ref.getInt(),"native final surface WG");
+        for(int height:body.baseFloor)check(height==ref.getInt(),"native final floor WG");
+        return doc;
+    }
+
+    private static void refuseInner(Path root,Path folder,ChunkPos at,ChunkNbtDocument original,
+                                    SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets)throws Exception{
+        var edge=new ChunkPos(at.x()+1,at.z());
+        var good=ChunkNbtDocument.read(read(folder,edge));
+        var fields=new ArrayList<Tag>();
+        boolean removed=false;
+        for(var section:good.sections()){
+            if(!removed&&section.y()==-4){
+                var row=new LinkedHashMap<>(section.tag().children());row.remove("biomes");
+                fields.add(new CompoundTag(row));removed=true;
+            }else fields.add(section.tag());
+        }
+        check(removed,"native FULL missing-section fixture");
+        var badRows=List.of(with(good,"isLightOn",new ByteTag((byte)0)),
+                with(good,"calcite:provider_biomes",new ListTag(0,List.of())),
+                with(good,"retrogen",new CompoundTag(Map.of())),
+                with(good,"sections",new ListTag(10,fields)),
+                with(good,"DataVersion",new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1-1)));
+        for(var bad:badRows){
+            write(folder,bad);
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+                try{disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("invalid inner current FULL admitted");}
+                catch(UnsupportedOperationException|IOException refused){check(refused.getMessage().contains("physical FULL dependency")||refused.getMessage().contains("current physical slot"),
+                        refused.toString());}
+            }
+            check(Arrays.equals(read(folder,at),original.bytes())&&Arrays.equals(read(folder,edge),bad.bytes()),"invalid inner source changed");
+            write(folder,good);
+        }
+        clear(folder,edge);
+        try(var owner=SavedWorldStart.open(root)){
+            owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            try{disk(owner,gen).readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("missing inner current FULL admitted");}
+            catch(UnsupportedOperationException refused){check(refused.getMessage().contains("physical 17x17 slot"),refused.toString());}
+        }
+        write(folder,good);
+        check(Arrays.equals(read(folder,at),original.bytes()),"missing inner source changed");
+    }
+
     private static int runCase(Case spec,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets,
-                               ByteBuffer ref,ByteArrayOutputStream out)throws Exception{
+                               ByteBuffer ref,ByteArrayOutputStream out,ChunkNbtDocument nativeFull)throws Exception{
         var at=new ChunkPos(spec.x,spec.z);var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome",spec.biome));
         var oldWorld=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
         var raw=(CompoundTag)oldWorld.savedStarts(START).children().get(spec.id);
@@ -265,7 +336,7 @@ public final class RetainedVillageGapsTest {
         try{
             SavedWorldStartTest.setUp(root);settings(root,SEED,spec.biome);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
-            var ownerDoc=oldGapSource(START,false,spec.biome,ownerStruct);
+            var ownerDoc=nativeFull==null?oldGapSource(START,false,spec.biome,ownerStruct):with(at(nativeFull,START),"structures",ownerStruct);
             SavedTemplateGeometry geom;
             try(var owner=SavedWorldStart.open(root)){
                 geom=new SavedTemplateGeometry(assets.assets(),owner.dataPacks(),root.resolve("generated"));
@@ -290,10 +361,10 @@ public final class RetainedVillageGapsTest {
             int pieces=((ListTag)start.children().get("Children")).elements().size();
             // The existing plains physical baseline has already been proved;
             // this independent native witness also covers its actual gap.
-            if(spec.id.equals("minecraft:village_plains"))return pieces;
+            if(nativeFull==null&&spec.id.equals("minecraft:village_plains"))return pieces;
             settings(root,current,spec.biome);
             var outside=outerSlots(at);
-            var outsideFull=outside.isEmpty()?null:outerFullTemplate(at,spec.biome);
+            var outsideFull=outside.isEmpty()?null:nativeFull!=null?nativeFull:outerFullTemplate(at,spec.biome);
             for(boolean parked:new boolean[]{false,true}){
                 var original=oldGapSource(at,true,spec.biome,receipt.structures());
                 if(parked)original=markOldGapTerrain(original);
@@ -301,13 +372,13 @@ public final class RetainedVillageGapsTest {
                         :LegacyProtoCompletion.structuredGapPreTerrainSource(original,-64,24),"variant physical source stage");
                 var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
                 for(var p:allPhysical(at)){
-                    var doc=p.equals(at)?original:p.equals(START)?ownerDoc:outside.contains(p)?at(outsideFull,p):
-                            oldGapSource(p,false,spec.biome,EMPTY_STRUCTURE);
+                    var doc=p.equals(at)?original:p.equals(START)?ownerDoc:nativeFull!=null?at(nativeFull,p):
+                            outside.contains(p)?at(outsideFull,p):oldGapSource(p,false,spec.biome,EMPTY_STRUCTURE);
                     write(folder,doc);
-                    controls.add(with(outside.contains(p)?controlQuarts(doc):doc,"structures",EMPTY_STRUCTURE));
+                    controls.add(with(!p.equals(at)&&(nativeFull!=null||outside.contains(p))?controlQuarts(doc):doc,"structures",EMPTY_STRUCTURE));
                     if(!p.equals(at))halo.put(p,doc.bytes());
                 }
-                if(!parked){
+                if(!parked&&nativeFull==null){
                     try(var owner=SavedWorldStart.open(root)){
                         var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
                         try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unbound variant old geometry admitted");}
@@ -316,7 +387,7 @@ public final class RetainedVillageGapsTest {
                         check(Arrays.equals(read(folder,at),original.bytes()),"unbound old geometry changed source");
                     }
                 }
-                if(!parked&&!outside.isEmpty()){
+                if(nativeFull==null&&!parked&&!outside.isEmpty()){
                     var edge=outside.getFirst();var valid=ChunkNbtDocument.read(halo.get(edge));
                     var badRows=List.of(with(valid,"status",new StringTag("minecraft:terrain")),
                             with(valid,"DataVersion",new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1-1)),
@@ -357,6 +428,8 @@ public final class RetainedVillageGapsTest {
                     }
                     write(folder,valid);
                 }
+                if(nativeFull!=null&&!parked&&spec.id.equals("minecraft:village_snowy"))
+                    refuseInner(root,folder,at,original,surfaces,carvers,facts,assets);
                 byte[] expectedBytes,packet;
                 try(var owner=SavedWorldStart.open(root)){
                     owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
@@ -398,7 +471,13 @@ public final class RetainedVillageGapsTest {
                     check(Arrays.equals(cold.document().bytes(),expectedBytes)&&Arrays.equals(cold.packet().encode(),packet),"variant gap cold exact");
                 }
                 for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"variant gap wrote neighbor");
+                if(nativeFull!=null&&!parked&&spec.id.equals("minecraft:village_snowy")){
+                    write(folder,original);
+                    borderCycle(root,folder,at,original,expectedBytes,packet,surfaces,carvers,facts,assets);
+                    for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"native FULL halo border wrote neighbor");
+                }
             }
+            if(nativeFull!=null)return pieces;
             // Find an actual intersecting old village piece, not a forged
             // receipt, with no new fresh below-zero placement at its center.
             ChunkPos crossing=null;FreshWorldTerrain.StructureProof crossed=null;
@@ -433,6 +512,103 @@ public final class RetainedVillageGapsTest {
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
+    private static final class BorderJobs extends AbstractExecutorService{
+        final ArrayDeque<Runnable> pending=new ArrayDeque<>();
+        void drain(){while(!pending.isEmpty())pending.removeFirst().run();}
+        public void execute(Runnable task){pending.addLast(task);}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+    /** Real ticket owner still schedules all work; this wrapper observes
+     * the issued opaque proof, actual feature turns, parks and FULL receipt. */
+    private static final class BorderWitness{
+        int proofs,litProofs,columns,features,parks,promotes,resumes,loads;
+        TicketedStockChunks.Storage observe(TicketedStockChunks.Storage storage){
+            return (TicketedStockChunks.Storage)java.lang.reflect.Proxy.newProxyInstance(TicketedStockChunks.Storage.class.getClassLoader(),
+                    new Class<?>[]{TicketedStockChunks.Storage.class},(proxy,method,args)->{
+                try{
+                    var value=method.invoke(storage,args);
+                    if(method.getName().equals("resumePositiveStructureBorder")&&value instanceof Optional<?> found&&found.isPresent()){
+                        var positive=(StockWorldGeneration.PositiveBorderResume)found.orElseThrow();proofs++;
+                        if(positive instanceof StockWorldGeneration.PositiveBorderLit){litProofs++;return value;}
+                        var original=((StockWorldGeneration.PositiveBorderDecoration)positive).cohort();
+                        var observed=new StockWorldGeneration.Cohort(){
+                            public ChunkPos nextDecoration(){return original.nextDecoration();}
+                            public boolean advance(){if(original.nextDecoration()!=null)features++;boolean more=original.advance();if(more)columns++;return more;}
+                            public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return original.take();}
+                            public List<StockWorldGeneration.LateDecoration> lateDecorations(){return original.lateDecorations();}
+                        };
+                        return Optional.of(new StockWorldGeneration.PositiveBorderDecoration(observed,positive.receipt()));
+                    }
+                    if(method.getName().equals("parkResumedBorder")&&Boolean.TRUE.equals(value))parks++;
+                    if(method.getName().equals("readForTicket")){
+                        if(value instanceof TicketedStockChunks.SavedRead.Promote)promotes++;
+                        if(value instanceof TicketedStockChunks.SavedRead.Resume)resumes++;
+                        if(value instanceof TicketedStockChunks.SavedRead.Loaded loaded&&loaded.body().isPresent())loads++;
+                    }
+                    return value;
+                }catch(java.lang.reflect.InvocationTargetException error){throw error.getCause();}
+            });
+        }
+    }
+    private static void addBorder(ChunkDistanceManager graph,ChunkPos at){
+        graph.addTicket(at.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
+    }
+    private static void dropBorder(ChunkDistanceManager graph,ChunkPos at,TicketedStockChunks chunks){
+        graph.removeTicket(at.pack(),Type.PREGEN,34);while(graph.update()){}chunks.reap();
+    }
+    private static void heldBorder(ChunkDistanceManager graph,ChunkPos at,TicketedStockChunks chunks,BorderJobs jobs)throws Exception{
+        addBorder(graph,at);chunks.advance(at);jobs.drain();chunks.advance(at);
+        check(chunks.ready(at).isEmpty(),"level34 unexpectedly FULL");
+    }
+    private static FreshStockLighting.Full triggerFull(ChunkDistanceManager graph,ChunkPos at,TicketedStockChunks chunks,BorderJobs jobs)throws Exception{
+        graph.addTicket(at.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+        chunks.advance(at);jobs.drain();chunks.advance(at);
+        return chunks.full(at).orElseThrow();
+    }
+    private static void borderCycle(Path root,Path folder,ChunkPos at,ChunkNbtDocument original,byte[] expected,byte[] packet,
+                                    SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets)throws Exception{
+        var parkWitness=new BorderWitness();
+        try(var owner=SavedWorldStart.open(root)){
+            owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var storage=parkWitness.observe(disk(owner,gen));var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+            try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                heldBorder(graph,at,chunks,jobs);
+                check(Arrays.equals(read(folder,at),original.bytes()),"native FULL halo unaccepted border wrote center");
+                dropBorder(graph,at,chunks);jobs.drain();
+            }
+        }
+        var parked=ChunkNbtDocument.read(read(folder,at));
+        check(parkWitness.proofs==1&&parkWitness.features==1&&parkWitness.parks==1
+                &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(parked,-64,24)
+                &&parked.status().orElse("").equals("minecraft:initialize_light"),"native FULL halo physical decorated park");
+        var renew=new BorderWitness();
+        try(var owner=SavedWorldStart.open(root)){
+            owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var storage=renew.observe(disk(owner,gen));var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+            try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                heldBorder(graph,at,chunks,jobs);
+                check(Arrays.equals(read(folder,at),parked.bytes()),"native FULL halo cold rehold changed source");
+                dropBorder(graph,at,chunks);jobs.drain();
+                check(Arrays.equals(read(folder,at),parked.bytes()),"native FULL halo repark rewrote source");
+                heldBorder(graph,at,chunks,jobs);
+                var got=triggerFull(graph,at,chunks,jobs);
+                check(Arrays.equals(got.document().bytes(),expected)&&Arrays.equals(got.packet().encode(),packet),"native FULL halo rehold FULL differs");
+            }
+        }
+        check(renew.features==0&&renew.proofs==2&&renew.parks==0&&renew.promotes==1&&renew.resumes==0,
+                "native FULL halo cold rehold did not reuse light-only holder");
+        try(var owner=SavedWorldStart.open(root)){
+            owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
+            var got=disk(owner,gen).load(at).orElseThrow();
+            check(Arrays.equals(got.document().bytes(),expected)&&Arrays.equals(got.packet().encode(),packet),"native FULL halo reheld cold differs");
+        }
+        System.out.println("native rank6 FULL halo level34 park, cold rehold/repark and held promotion exact");
+    }
+
     public static void main(String[] args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -440,10 +616,17 @@ public final class RetainedVillageGapsTest {
         var surfaces=SurfaceAssets.open(Path.of(System.getenv(keys[0])));var carvers=CarverAssets.open(Path.of(System.getenv(keys[1])));
         var facts=Path.of(System.getenv(keys[2]));var verified=VerifiedVanillaBundle.open(Path.of(System.getenv(keys[4])));
         var assets=new StockWorldGeneration.Structures(StructureAssets.open(Path.of(System.getenv(keys[3])),verified),JigsawPools.openStock(verified),StockStructureTemplates.open(verified));
-        ByteBuffer ref=args.length==1?ByteBuffer.wrap(Files.readAllBytes(Path.of(args[0]))).order(ByteOrder.LITTLE_ENDIAN):null;
+        ByteBuffer ref=args.length>=1?ByteBuffer.wrap(Files.readAllBytes(Path.of(args[0]))).order(ByteOrder.LITTLE_ENDIAN):null;
+        ByteBuffer full=null;
+        if(args.length==2){
+            byte[] rows=Files.readAllBytes(Path.of(args[1]));
+            check(sha(rows).equals("10195e6b2352f57cc0a1ee0c6cf194ceab32fb7692eb7f598685fd86d86bdae1"),"pinned native FULL imposter source");
+            full=ByteBuffer.wrap(rows).order(ByteOrder.LITTLE_ENDIAN);
+        }
         var out=new ByteArrayOutputStream();int n=0;
-        for(var spec:CASES)n+=runCase(spec,surfaces,carvers,facts,assets,ref,out);
+        for(var spec:CASES)n+=runCase(spec,surfaces,carvers,facts,assets,ref,out,full==null?null:nativeFull(full,spec));
         if(ref!=null)check(!ref.hasRemaining(),"trailing native village gap data");
+        if(full!=null)check(!full.hasRemaining(),"trailing native FULL imposter data");
         String digest=sha(out.toByteArray());
         check(n==419&&out.size()==2_192_523&&digest.equals("54b36d5d4c2d40f8ffa76f75bcb32977aff1943a310ce976c32a9c9e735ed7bb"),
                 "pinned native retained village gap transcript");

@@ -133,13 +133,14 @@ final class LegacyProtoCompletion {
                 &&stockVillageGapReferences(((CompoundTag)structures.children().get("References")).children().keySet());
     }
 
-    /** The conservative rank-ordered terrain cut sometimes reaches one
-     * chunk beyond the center's native start-reference radius. It is not
-     * a second start proof: only a current ordinary complete lit FULL
-     * read-only imposter, with no sidecars or old metadata, can fill it. */
-    static boolean outerVillageGapDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+    /** Exactly current ordinary native FULL read-only imposters can fill
+     * the active terrain cut. The rank-expanded cut is not extra start
+     * authority. No legacy or provider-owned biome source is substituted
+     * for the actual native block biome palette. */
+    static boolean ordinaryVillageGapFullDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
         return doc!=null&&SavedTerrainColumns.full(doc)
-                &&List.of("retrogen","blending_data","UpgradeData").stream().noneMatch(doc.tag().children()::containsKey)
+                &&List.of("retrogen","blending_data","UpgradeData","calcite:provider_biomes")
+                    .stream().noneMatch(doc.tag().children()::containsKey)
                 &&structuredTerminalLightingDependency(doc,dim);
     }
 

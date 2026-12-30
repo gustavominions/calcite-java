@@ -144,3 +144,19 @@ Scoped Java A/B measured independently on CPU6, three fresh JVM forks and 21 mat
 ## Native climate column cache
 
 - Native named stock graph-proved Y-gradient + retained exact f32 XZ offset and low-depth leaf proof; preserves raw direct, written and wide searches and native last/tie order. 56 native stock chunks across all seven presets,54,272 source quarts,896 post-chunk points/leaf identities and native f32 depths,29,184 bitwise raw depth checks. Ten complete native surface/carver/decorate frames (24 operations),1,006,272 bytes exact. CPU6 actual36-column quartPalettes,55,296 quarts/sample,3 fresh forks15/15 pairs both wall/CPU wins; pooled elapsed222.994→42.577ms andCPU152.811→28.591ms, paired median5.013× elapsed/5.418× CPU. Complete six fresh stock Overworld/Amplified columns raw exact, pooled664.983→600.345ms andCPU444.269→410.445, 10/15 wall wins and12/15CPU, paired1.074×/1.076× (mixed). No general server or Calx timing claim. See [stock climate columns](../JAVA-STOCK-CLIMATE-COLUMNS.md).
+
+## #1735 — trusted local SQLite backup terminal lifecycle
+
+- Native stop/cancel semantics on the existing fixed authorized local plugin.sqlite backup owner: host closing blocks new admissions/publications and waits outside the host monitor until actual physical copy thread closes and known owned stage is cleaned, no early receipt; self-close refused and concurrent/interrupted wait preserves terminal ownership. Physical installed SQLite3.55 via explicit test-only Python backend: two healthy 256-row/1,048,576-byte copies, two held real backup cancellations, exact source/cold, obstructed cleanup reported and foreign file untouched. Optional real production JNA suite updated but not executed (dependency unavailable); broad native updater/Windows/corrupt/provider lifecycle remains incomplete. See [local SQLite backup stop](../JAVA-LOCAL-SQLITE-BACKUP-STOP.md).
+
+## #1785 — native grounded stock cow locomotion
+
+- Real native Mob.loaded/Entities.tick + MoveControl/held neutral travel for existing stock cow/mooshroom: 576 native rows × both real constructor seed owners (1,152 physical frames). Exact f64 feet/delta/fall, f32 yaw/pitch/headYaw, grounded path/target, next body RNG/ambient,64 actual native STEP events (56 audible;16 ambient). Baseline first movement x8.6 vs native8.5625. Cold physical Anvil and peer/withheld event refusal; no crossing/jump or broad active goals beyond tested stock geometry. See [ground cow movement](../JAVA-STOCK-GROUND-COW-MOTION.md).
+
+## Trusted stock player crafted observer
+
+- Native actual Menu.craft_step committed batch and pre-take grid receipt, delivered through existing settled trusted Java observer priority with immutable fields. Eight exact native accepted batches and16 ordered Normal/Observe deliveries, actual encrypted two-peer ordinary 2×2 and physical3×3 menus, blocked cursor/inventory veto no receipt and independent cold inventories. ABI1.1 guest numeric event69, precommit changes, station/ghost and permission gates unchanged. See [trusted player crafted](../JAVA-TRUSTED-PLAYER-CRAFTED.md).
+
+## Native current finalized village halo imposters
+
+- #1769 native ChunkData.lit_for_save → parse_bytes → RegionChunk.imposter_of actual five ordinary complete stock FULL rows without transient noise_biomes, nonuniform block biome palette,491,520 raw states/7,680 quarts/2,560 WG heights; raw 2,040,564 bytes exact. All five active no-placement village gap owners now accept only authenticated current finalized lit FULL throughout existing required non-center cut (including specific exact prior rank6 outer slots). Ten actual FULL/packet+ten cold pairs,2,940 unchanged physical neighbors, actual rank6 level34 park/drop/cold rehold/repark/held promotion plus303 unchanged records, six malformed inner/provider metadata refusals. Original start authority and no active structure placement/unknown input remain unchanged.

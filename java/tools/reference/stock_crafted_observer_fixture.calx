@@ -1,0 +1,110 @@
+// Native observer-only craft_click branch using actual stock menu, recipes,
+// Effect.Crafted pre-take grids, bundle_unmarked, and exact craft_fields.
+module stock_crafted_observer_fixture
+import nbt.tag.{Tag}
+import registry.components.{ItemCodecs}
+import registry.streams.{Streams}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import std.env.{args}
+import std.bytes.{hex}
+import protocol.wire.{Writer}
+import world.loot.{Loot}
+import world.inventory.{Inventory}
+import world.recipes.{Recipes}
+import world.menu.{Menu,Slots,Clicker,Effect,CRAFTING_MENU,PICKUP,QUICK_MOVE,SWAP,stack_in,bundle_unmarked}
+
+fn craft_fields(recipe: String, result: Tag, grid: own JavaHashMap<String, Tag>, width: i32, button: i32, input: i32, batch: i32) -> JavaHashMap<String, Tag> {
+    var fields = JavaHashMap<String, Tag>()
+    fields.insert(String("recipe"), Tag.Str(recipe.copy()))
+    fields.insert(String("result"), result.copy())
+    fields.insert(String("grid"), Tag.Compound(grid))
+    fields.insert(String("width"), Tag.Int(width))
+    fields.insert(String("batch"), Tag.Int(batch))
+    fields.insert(String("button"), Tag.Int(button))
+    fields.insert(String("action"), Tag.Int(input))
+    return fields
+}
+fn taken_recipe(fx: List<Effect>) -> (usize, String)? {
+    for i in 0..fx.len() {
+        if let Effect.Crafted(used, _) = fx[i] { return some((i, used.id.copy())) }
+    }
+    return none
+}
+fn stack(name:String,count:i32)->Tag?{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("id",Tag.Str("minecraft:{name}"))
+    fields.insert("count",Tag.Int(count))
+    return some(Tag.Compound(fields))
+}
+fn grid_put(menu:mut Menu,s:mut Slots,items:ItemCodecs,who:Clicker,n:i32,item:Tag){
+    menu.carried=some(item.copy())
+    var fx=List<Effect>()
+    assert(menu.click(mut s,items,who,n,0,PICKUP,mut fx))
+    assert(menu.carried==none)
+}
+fn field_hex(t:Tag)->String{
+    var w=Writer.new()
+    w.nbt(t)
+    assert(w.problem()==none)
+    return hex(w.into_bytes())
+}
+fn row(label:String,recipes:Shared<Recipes>,items:ItemCodecs,width:i32,cell:i32,ingredient:String,count:i32,button:i32,input:i32,blocked:bool){
+    var s=Slots { inv:Inventory.empty(),recipes:some(recipes.copy()) }
+    if width==3{
+        s.kind=CRAFTING_MENU
+        for _ in 0..10 {s.container.push(none)}
+    }
+    var menu=Menu.of(s.count())
+    let who=Clicker { selected:0 }
+    grid_put(mut menu,mut s,items,who,cell,stack(ingredient,count)!)
+    if blocked{
+        menu.carried=stack(String("stone"),1)
+    }
+    var receipts=List<(usize,Tag)>()
+    var effects=List<Effect>()
+    loop{
+        var next=s.copy()
+        var cursor=menu.copy()
+        var fx=List<Effect>()
+        let step=cursor.craft_step(mut next,items,who,button,input,none,mut fx)
+        if let (at,_) = taken_recipe(fx) {
+            assert(step.0)
+            receipts.push((effects.len()+at,stack_in(s,0)!))
+        }
+        s=next
+        menu=cursor
+        effects.extend(fx)
+        assert(step.0)
+        if not step.1 {break}
+    }
+    for i in 0..receipts.len(){
+        let (at,result)=receipts[i]
+        let Effect.Crafted(used,parts)=effects[at] else panic("receipt kind")
+        var grid=JavaHashMap<String,Tag>()
+        for j in 0..parts.len(){
+            if let part=parts[j]{
+                let (actual,_)=bundle_unmarked(part)
+                grid.insert("{j}",actual)
+            }
+        }
+        let (product,_)=bundle_unmarked(result)
+        var fields=craft_fields(used.id,product,grid,width,button,input,i32.wrap(i+1))
+        fields.insert(String("batches"),Tag.Int(i32.wrap(receipts.len())))
+        println("{label}\t{fields["recipe"].to_snbt()}\t{width}\t{button}\t{input}\t{i+1}\t{receipts.len()}\t{field_hex(fields["result"])}\t{field_hex(fields["grid"])}")
+    }
+    if receipts.is_empty(){println("{label}\t-")}
+}
+pub fn main(){
+    let a=args()
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs)??panic("registries")
+    let recipes=Shared(Recipes.of(regs,Streams.new(),mut logs))
+    let items=Loot.new(Shared(regs)).items
+    row(String("player-shift"),recipes,items,2,3,String("cherry_log"),3,0,QUICK_MOVE,false)
+    row(String("player-pick"),recipes,items,2,2,String("birch_log"),2,1,PICKUP,false)
+    row(String("table-shift"),recipes,items,3,8,String("oak_log"),3,0,QUICK_MOVE,false)
+    row(String("table-swap"),recipes,items,3,4,String("spruce_log"),1,2,SWAP,false)
+    row(String("blocked"),recipes,items,2,3,String("cherry_log"),1,0,PICKUP,true)
+}

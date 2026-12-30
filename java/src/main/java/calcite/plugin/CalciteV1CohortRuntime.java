@@ -682,6 +682,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return next.stockMenuDrop(new PreparedCohortService.StockMenuDrop(event.player(),item,cancelled));
     }
 
+    @Override public boolean listensForStockCrafted(){return next.listensForStockCrafted();}
+    @Override public void stockCrafted(PreparedCohortService.StockCrafted event)throws IOException{next.stockCrafted(event);}
     @Override public boolean listensForInventoryClick(){
         return host!=null&&host.listensForInventoryClick()||next.listensForInventoryClick();
     }

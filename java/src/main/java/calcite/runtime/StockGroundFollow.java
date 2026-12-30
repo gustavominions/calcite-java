@@ -45,6 +45,8 @@ final class StockGroundFollow {
     List<BlockPos> remaining(){return path==null?List.of():path.nodes().subList(next,path.nodes().size()).stream()
             .map(MobPathSearch.Node::pos).toList();}
     BlockPos target(){return target;}
+    Vec3 wanted(){return wanted;}
+    float moveSpeed(){return moveSpeed;}
     void publishRemaining(ArrayDeque<BlockPos> out){
         int size=path==null?0:path.nodes().size()-next;
         if(out.size()==size){

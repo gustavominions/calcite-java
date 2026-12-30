@@ -67,3 +67,43 @@ This is a bounded old-save/no-placement stock source closure. It does not
 establish general active old-structure placement, arbitrary jigsaw
 families, modded generation, actual native/JVM region-file layout equality,
 or broad live saved-chunk admission.
+
+## Ordinary finalized native FULL halo
+
+The prior proof retained both palettes inside the 17×17 start window, but
+native `ChunkData.lit_for_save` saves the final block biome palette without
+`noise_biomes`. Within the exact active terrain cut, such a neighbor now
+uses the same ordinary verified FULL imposter contract as the outer
+rank-expanded slots. The existing legacy two-palette path, old center
+source and 17×17 start proof are unchanged. Provider-owned biome rows
+(`calcite:provider_biomes`) are expressly refused by the ordinary contract.
+
+The native `native_retained_full_imposters.calx` witness constructs five
+stock impermeable columns using the actual native chunk, heightmap and
+light owners, emits their real `ChunkData.lit_for_save` raw NBT, reparses
+it with the native current-version reader, and obtains
+`RegionChunk.imposter_of` plus `chunk_biomes`. The last section has an
+actual mixed stock block biome palette. The five rows are real native
+serializer outputs for fixtures, not claims of naturally generated
+terrain or of regional file encoding equality. Java compares 491,520
+state words, 7,680 quart values and 2,560 final WG height values,
+all exact. Raw native data: 2,040,564 bytes, SHA-256
+`10195e6b2352f57cc0a1ee0c6cf194ceab32fb7692eb7f598685fd86d86bdae1`.
+
+With the native village witness as the first argument and the new FULL
+imposter witness as the second, `RetainedVillageGapsTest` puts the
+genuine native FULL rows at every non-center physical slot (coordinates
+and, at the genuine old start, structure metadata are assigned to the
+fixture). Every one of the five villages runs the real preterrain and
+parked TERRAIN path, producing ten exact FULL/packet pairs against the
+independent legacy terrain/light control, ten exact cold reopens and
+2,940 unchanged neighbor records. In the rank-6 snowy village, a real
+level-34 ticket parks the center at INITIALIZE_LIGHT, cold rehold and
+repark perform no further feature work or write, and held promotion plus
+the next cold reopen equal the direct FULL/packet result; 303 additional
+neighbor records are unchanged. Invalid inner light flag, provider
+biome metadata, old retrogen metadata, missing final palette, obsolete
+raw DataVersion and missing physical slot all refuse without publishing
+the center. The actual retained structure geometry and no-placement
+constraints still match the original five native village rows and
+491,520 raw float32 densities.

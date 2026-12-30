@@ -2628,6 +2628,7 @@ public final class LiveItemEntities {
     }
     UUID mobGoalTarget(UUID victim){check();return mobs.goalTarget(victim);}
     StockZombieMeleeGoal.View airborneMeleeView(UUID victim){check();return mobs.airborneMeleeView(victim);}
+    boolean nativeGroundMotion(UUID victim){check();return mobs.nativeGroundMotion(victim);}
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}

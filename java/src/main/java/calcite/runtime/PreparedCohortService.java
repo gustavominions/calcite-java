@@ -188,6 +188,11 @@ public final class PreparedCohortService {
     public record StockMenuDropDecision(calcite.wire.ScalarItemStacks.Stack stack,boolean cancelled){
         public StockMenuDropDecision{Objects.requireNonNull(stack);}
     }
+    /** Only an actual accepted ordinary stock crafting click supplies these batches. */
+    public record StockCrafted(Player player,String recipe,calcite.wire.ScalarItemStacks.Stack result,
+            List<calcite.wire.ScalarItemStacks.Stack> grid,int width,int button,int action,int batch,int batches){
+        public StockCrafted{grid=java.util.Collections.unmodifiableList(new ArrayList<>(grid));}
+    }
     public record InventoryClick(Player player,calcite.wire.PlayContainerPackets.Header header,
             List<calcite.wire.ScalarItemStacks.Stack> visible,calcite.wire.ScalarItemStacks.Stack carried,
             boolean cancelled){
@@ -459,6 +464,8 @@ public final class PreparedCohortService {
         default Optional<LocalStockMenu> localStockMenu(long tick,Player player){return Optional.empty();}
         default boolean listensForStockMenuDrop(){return false;}
         default StockMenuDropDecision stockMenuDrop(StockMenuDrop event)throws IOException{return new StockMenuDropDecision(event.stack(),event.cancelled());}
+        default boolean listensForStockCrafted(){return false;}
+        default void stockCrafted(StockCrafted event)throws IOException{}
         default boolean listensForInventoryClick(){return false;}
         default boolean inventoryClick(InventoryClick event)throws IOException{return event.cancelled();}
         default BreakDecision blockBreak(BlockBreak event)throws IOException {
@@ -1175,6 +1182,18 @@ public final class PreparedCohortService {
                                     if(source==null)return new PlacementDecision(state,true);
                                     return afterTick.blockPlacement(new BlockPlacement(player(source),pos,against,state,false));
                                 });
+                                if(worldFactory!=null&&tape==null)
+                                    owner.withCohortCommittedCrafts(afterTick::listensForStockCrafted,(header,width,batches)->{
+                                        for(int i=0;i<batches.size();i++){
+                                            if(slot.closed||slot.finished||slot.owner!=owner||!afterTick.listensForStockCrafted())break;
+                                            var source=owner.peerState().orElse(null);
+                                            if(source==null)break;
+                                            var batch=batches.get(i);
+                                            try{afterTick.stockCrafted(new StockCrafted(selectorPlayer(source,owner),batch.recipe(),batch.result(),
+                                                    batch.grid(),width,header.button(),header.input().ordinal(),i+1,batches.size()));}
+                                            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                                        }
+                                    });
                                 owner.withCohortInventoryClick(afterTick::listensForInventoryClick,(header,slots,cursor)->{
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return true;

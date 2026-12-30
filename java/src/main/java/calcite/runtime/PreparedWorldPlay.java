@@ -102,6 +102,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         configurationChannels=Objects.requireNonNull(listener);
     }
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
+    private java.util.function.BooleanSupplier listensCrafts;
+    private StockPlayInventoryOwner.CraftObserver craftObserver;
+    void withCohortCommittedCrafts(java.util.function.BooleanSupplier listens,StockPlayInventoryOwner.CraftObserver observer){
+        if(peerUsed.get()||craftObserver!=null)throw new IllegalStateException("craft observer already bound");
+        listensCrafts=Objects.requireNonNull(listens);craftObserver=Objects.requireNonNull(observer);
+    }
     private LoginConfigurationSession.ResourcePackObserver registryPackStatus;
     private AuthoritativeMovement.MoveGate cohortMovement;
     private calcite.plugin.CalciteV1AdmissionView.Net cohortConnection;
@@ -1020,6 +1026,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
                     mobDamage.bindPlayer(peerId());
                     session.withTicketedStock(stockInventory);
+                    if(craftObserver!=null&&finalized.get()!=null&&ticketWorld.crafting().isPresent()
+                            &&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges())
+                        stockInventory.bindCommittedCrafts(listensCrafts,craftObserver);
                     if(heldSelection!=null)session.withTicketedHeldSelection((oldSlot,requested)->
                             heldSelection.allow(peerState().orElseThrow(),oldSlot,requested));
                     punch=new LivePlayerPunch(joined.entityId(),stockInventory,vitals,combat,this::publishSwing);

@@ -66,6 +66,24 @@ public final class StockPlayInventoryOwner {
     private int selected;
     private PlayerStatistics statistics;
     private Consumer<CraftReceipt> craftReceipts;
+    record CommittedCraft(String recipe,List<Stack> grid,Stack result){}
+    @FunctionalInterface interface CraftObserver {
+        void completed(PlayContainerPackets.Header header,int width,List<CommittedCraft> batches);
+    }
+    private BooleanSupplier listensCrafts;
+    private CraftObserver craftObserver;
+    private ArrayList<CommittedCraft> craftClick;
+    void bindCommittedCrafts(BooleanSupplier listens,CraftObserver observer){
+        check();
+        if(catalog==null||craftObserver!=null)throw new IllegalStateException("stock craft observer unavailable");
+        listensCrafts=Objects.requireNonNull(listens);craftObserver=Objects.requireNonNull(observer);
+    }
+    private void rememberCraft(PlayerCrafting.Recipe<Stack> recipe,String special,List<Stack> grid,Stack shown){
+        if(craftClick==null)return;
+        String key=recipe==null?special:catalog.recipeId(recipe);
+        // The receiver needs the actual registry's recipe ID, not a guessed result key.
+        if(key!=null)craftClick.add(new CommittedCraft(key,grid,shown));
+    }
     private boolean verifiedStockTrim;
     void enableVerifiedStockTrim(){
         check();
@@ -2090,6 +2108,22 @@ public final class StockPlayInventoryOwner {
             return;
         }
         if(id==PlayContainerPackets.CLICK_ID&&interceptClick(body,output))return;
+        // Native completed_crafts runs only after the entire ordinary
+        // result click and its inventory broadcast, never after preview,
+        // station, speculative guest menu or a vetoed ingress.
+        if(id==PlayContainerPackets.CLICK_ID&&craftObserver!=null&&listensCrafts.getAsBoolean()
+                &&station==null&&storage==null){
+            var header=PlayContainerPackets.readHeader(body).header();
+            if(header.slot()==0&&header.container()==(table==null?0:table.id)){
+                if(craftClick!=null)throw new IllegalStateException("nested craft observation");
+                int width=table==null?2:3;
+                var batches=new ArrayList<CommittedCraft>();craftClick=batches;
+                try{if(table==null)ingress.receive(id,body,output);else receiveTable(id,body,output);}
+                finally{craftClick=null;}
+                if(!batches.isEmpty())craftObserver.completed(header,width,List.copyOf(batches));
+                return;
+            }
+        }
         if(tableOpen())receiveTable(id,body,output);
         else ingress.receive(id,body,output);
     }
@@ -2552,6 +2586,10 @@ public final class StockPlayInventoryOwner {
                 savedExplorerTargets.add(made);
             countCraft(result,counted);
         }
+        @Override public boolean watchesCommittedCrafts(){return craftClick!=null;}
+        @Override public void committedCraft(PlayerCrafting.Recipe<Stack> recipe,String special,List<Stack> grid,Stack shown){
+            rememberCraft(recipe,special,grid,shown);
+        }
         @Override public int craftingSelectedHotbar() { return selected; }
         @Override public Stack craftingTableOffhand() { return inventory.menuSlot(45); }
         @Override public void setCraftingTableOffhand(Stack stack) { inventory.setMenuSlot(45,stack); }
@@ -2691,6 +2729,10 @@ public final class StockPlayInventoryOwner {
         }
         @Override public void acted() {}
         @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
+        @Override public boolean watchesCommittedCrafts(){return craftClick!=null;}
+        @Override public void committedCraft(PlayerCrafting.Recipe<Stack> recipe,String special,List<Stack> grid,Stack shown){
+            rememberCraft(recipe,special,grid,shown);
+        }
         @Override public int craftingSelectedHotbar() { return selected; }
         @Override public void inventoryChanged(int n,Stack stack){
             if(inventoryReceiptsStarted)inventoryReceipt(stack,ingress::emitAdvancement);

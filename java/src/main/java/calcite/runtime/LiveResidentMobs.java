@@ -288,6 +288,8 @@ final class LiveResidentMobs {
         boolean stockEntityPath,nativeGroundEntityPath;
         StockGroundFollow groundFollow;
         StockGroundFollow.Fence groundFollowFence;
+        StockGroundMotion.Voice groundMotion;
+        float groundMotionEntryYaw;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
@@ -552,7 +554,8 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());if(mob!=null&&mob.id==target.entity())mob.retireSavedAmbient();
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
-        var mob=mobs.get(uuid);if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
+        var mob=mobs.get(uuid);if(mob!=null&&mob.groundMotion!=null)return Optional.of(mob.groundMotion.random());
+        if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
@@ -975,6 +978,18 @@ final class LiveResidentMobs {
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
+        // Only an actual precise stock saved constructor can supply
+        // the continuous voice/body stream; no resumed active AI is guessed.
+        if(ambientSounds!=null&&canonicalGroundMotion(mob)){
+            if(birth!=null)mob.groundMotion=StockGroundMotion.Voice.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.groundMotion=StockGroundMotion.Voice.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.groundMotion==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         // A continuous exact seeded stock Blaze can take the full
         // private dry-air selector only from this actual saved constructor.
         if(canonicalBlazeAir(mob)&&ambientSounds!=null){
@@ -1064,6 +1079,27 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    private boolean canonicalGroundMotion(Mob m){
+        // The motion receipt starts from a real ordinary persistent adult
+        // on a neutral floor. Subsequent actual body sweeps prove the
+        // held floor; no jumping, other goal or damage RNG is inferred.
+        if(!m.name.equals("minecraft:cow")&&!m.name.equals("minecraft:mooshroom"))return false;
+        var fields=m.original.children();
+        if(m.appearance!=null){
+            if(!m.appearance.sound().equals("minecraft:classic"))return false;
+            if(fields.containsKey("variant")&&(!(fields.get("variant") instanceof StringTag)
+                    ||!m.appearance.variant().equals(Appearance.key(fields.get("variant"),""))))return false;
+            if(fields.containsKey("sound_variant")&&(!(fields.get("sound_variant") instanceof StringTag)
+                    ||!m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),""))))return false;
+        }else if(fields.containsKey("variant")||fields.containsKey("sound_variant")
+                ||fields.containsKey("Type")&&(!(fields.get("Type") instanceof StringTag type)
+                ||!Set.of("red","brown").contains(type.value())))return false;
+        return groundFollowBody(m)&&m.persistent()&&m.ground&&!m.noGravity
+                &&Double.doubleToRawLongBits(m.fallDistance)==0&&m.hurtTime==0&&m.death==0&&m.damageCooldown==0
+                &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0&&!m.growth.locked()
+                &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<=0
+                &&ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound())!=null;
+    }
     private boolean canonicalBlazeAir(Mob m){
         return m.blaze!=null&&!m.noAi()&&!m.ground&&m.health==m.type.health()&&m.home==null&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.death==0&&m.hurtTime==0&&m.damageCooldown==0
@@ -1597,7 +1633,7 @@ final class LiveResidentMobs {
             else if(m.voidRandom!=null){
                 var sound=m.voidAmbient.tick(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
                 if(sound!=null)ambientSounds.accept(sound);
-            }else tickIdleAmbient(m,owner,sunDue);
+            }else if(m.groundMotion==null)tickIdleAmbient(m,owner,sunDue);
             // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
@@ -1719,6 +1755,13 @@ final class LiveResidentMobs {
                 m.endTurn();m.age++;dirty.add(from);
                 if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
                 continue;
+            }
+            if(m.groundMotion!=null){
+                if(pursuing&&!eating&&m.groundFollow!=null&&tickNativeGroundMotion(m,from,owner)){
+                    tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                retireGroundMotion(m);
             }
             if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
             if(m.motionEffects!=null&&!m.motionEffectsLost){
@@ -2020,10 +2063,54 @@ final class LiveResidentMobs {
             return true;
         }finally{world.discardNativeResidentReads();}
     }
+    boolean nativeGroundMotion(UUID id){var m=mobs.get(id);return m!=null&&m.groundMotion!=null;}
+    private boolean tickNativeGroundMotion(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!groundFollowBody(m)||m.movementEmissionLost
+                ||m.noGravity||Double.doubleToRawLongBits(m.fallDistance)!=0||m.velocity.y()>0||inRain(m)||m.tempt.player()==null
+                ||m.hurtTime!=0||m.damageCooldown!=0||m.growth.locked()
+                ||m.growth.forcedAgeTimer()!=0||m.growth.lockParticleTicks()!=0)return false;
+        var control=StockGroundMotion.control(m.pos,m.velocity,m.groundMotionEntryYaw,m.ground,
+                m.groundFollow.wanted(),m.groundFollow.moveSpeed());
+        if(control==null)return false;
+        var wanted=control.wanted();
+        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+        if(voice==null)return false;
+        var ambient=StockGroundMotion.ambient(m.groundMotion,voice,m.pos,m.presentation.silent());
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
+        try{
+            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
+            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+            var moved=floor.move();var at=moved.position();
+            if(at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean step=moved.onGround()&&distance>m.nextEmissionStep;
+            ResidentIdleAmbient.Sound sound=step?neutralAdultStep(m,at):null;
+            if(step){
+                if(sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
+                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
+            }else if(!world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            // All physical movement and the existing step/read authority
+            // are established before modifying the actual resident body.
+            if(ambient.sound()!=null)ambientSounds.accept(ambient.sound());
+            if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
+            m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
+            m.yaw=control.yaw();m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
+            m.look.body(m.pos,at,m.yaw);
+            m.velocity=StockGroundMotion.velocity(wanted,m.ground,moved.onGround(),m.noGravity);
+            relocate(m,at);m.ground=moved.onGround();m.groundMotion=ambient.next();
+            if(m.nativeBodyRandom)m.aiRandom.restore(m.groundMotion.random());
+            return true;
+        }finally{world.discardNativeResidentReads();}
+    }
     StockGroundFollow.View nativeGroundFollow(UUID id){
         var m=mobs.get(id);return m==null||m.groundFollow==null?null:m.groundFollow.view();
     }
-    private static void retireGroundFollow(Mob m){m.groundFollow=null;m.groundFollowFence=null;}
+    private static void retireGroundMotion(Mob m){
+        if(m.groundMotion!=null){m.groundMotion=null;m.ambientUnproved=true;}
+    }
+    private static void retireGroundFollow(Mob m){m.groundFollow=null;m.groundFollowFence=null;retireGroundMotion(m);}
     private boolean groundFollowBody(Mob m){
         return (m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom"))
                 &&m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0&&m.panicTicks==0
@@ -2074,6 +2161,7 @@ final class LiveResidentMobs {
         candidate.controls(m.pos,.2);m.groundFollow=candidate;
         candidate.publishRemaining(m.path);m.pathTarget=candidate.target();
         m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+        m.groundMotionEntryYaw=m.yaw;
         if(wanted==null){m.dx=m.dz=0;return true;}
         double dx=wanted.x()-m.pos.x(),dz=wanted.z()-m.pos.z(),length=Math.hypot(dx,dz);
         m.dx=length<1e-6?0:dx/length*.10;m.dz=length<1e-6?0:dz/length*.10;
