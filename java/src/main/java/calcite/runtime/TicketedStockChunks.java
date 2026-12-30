@@ -225,6 +225,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default boolean groupsOrdinaryRegion(){return false;}
         default boolean groupsPeriodicQueueRegion(){return false;}
         default boolean savePeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return false;}
+        default Optional<RegionSave> beginPeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
         default boolean pipelinesOrdinaryLightRegion(){return false;}
@@ -2040,6 +2041,70 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return prepareOwned(at,new FreshStockLighting.Full(before.packet(),row.queues(),
                 before.document().withTag(new CompoundTag(tags))),time);
     }
+    private static int queueRunEnd(List<TicketedStockSimulation.QueueSnapshot> snapshots,int from){
+        var first=snapshots.get(from).position();int end=from+1;
+        while(end<snapshots.size()&&end-from<Storage.REGION_PASS_LIMIT){
+            var next=snapshots.get(end).position();
+            if((first.x()>>5)!=(next.x()>>5)||(first.z()>>5)!=(next.z()>>5))break;
+            end++;
+        }
+        return end;
+    }
+    private List<OwnedSave> captureQueueRun(List<TicketedStockSimulation.QueueSnapshot> snapshots,int from,int end,
+            long time,SavedChunkTicks codec)throws IOException{
+        var captures=new java.util.ArrayList<OwnedSave>(end-from);
+        for(int i=from;i<end;i++)captures.add(captureQueue(snapshots.get(i),time,codec));
+        return List.copyOf(captures);
+    }
+    private void acceptQueueRun(List<OwnedSave> captures,java.util.function.Consumer<ChunkPos> invalidate,
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        for(var capture:captures)requireOwned(capture,false);
+        for(var capture:captures){
+            acceptOwned(capture);invalidate.accept(capture.position);
+            accepted.accept(new calcite.game.BlockPos.ChunkPos(capture.position.x(),capture.position.z()));
+        }
+    }
+    private static long queueRegion(TicketedStockSimulation.QueueSnapshot snapshot){
+        var at=snapshot.position();return ((long)(at.x()>>5)<<32)|((at.z()>>5)&0xffffffffL);
+    }
+
+    /** Like native D2679, hand bounded disjoint runs before the first wait.
+     * A later read can now follow its earlier region and precede the next.
+     * The original periodic gate and contiguous dirty order are unchanged.
+     * A clean refused queued predecessor with durable successors cannot be
+     * retried out of source order; retire every actual accepted receipt and
+     * report the refusal, leaving the failed live queue for its next cut. */
+    private int pipelineQueues(List<TicketedStockSimulation.QueueSnapshot> snapshots,int from,int firstEnd,
+            long time,SavedChunkTicks codec,java.util.function.Consumer<ChunkPos> invalidate,
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        if(firstEnd-from<2||firstEnd>=snapshots.size()||queueRunEnd(snapshots,firstEnd)-firstEnd<2
+                ||queueRegion(snapshots.get(from))==queueRegion(snapshots.get(firstEnd)))return from;
+        var passes=new java.util.ArrayList<QueuedRegionPass>();
+        var regions=new java.util.HashSet<Long>();
+        int cursor=from;Throwable stageFailure=null;
+        while(cursor<snapshots.size()&&passes.size()<ORDINARY_REGION_QUEUE_LIMIT)try{
+            int end=cursor==from?firstEnd:queueRunEnd(snapshots,cursor);
+            if(end-cursor<2||!regions.add(queueRegion(snapshots.get(cursor))))break;
+            var captures=captureQueueRun(snapshots,cursor,end,time,codec);
+            var receipt=storage.beginPeriodicQueueRegion(captures.stream().map(OwnedSave::request).toList()).orElse(null);
+            if(receipt==null)break;
+            passes.add(new QueuedRegionPass(captures,receipt));cursor=end;
+        }catch(IOException|RuntimeException|Error refused){stageFailure=refused;break;}
+        Throwable failure=null;
+        for(var pass:passes)try{
+            if(!pass.receipt.await()){
+                if(passes.size()==1&&stageFailure==null)return from;
+                throw new IOException("stock periodic queue region superseded in ordered queue");
+            }
+            acceptQueueRun(pass.captures,invalidate,accepted);
+        }catch(IOException|RuntimeException|Error refused){failure=receiptFailure(failure,refused);}
+        failure=receiptFailure(failure,stageFailure);
+        if(failure instanceof IOException e)throw e;
+        if(failure instanceof RuntimeException e)throw e;
+        if(failure instanceof Error e)throw e;
+        return cursor;
+    }
+
     /** Preserve native scheduled container order, then let the existing
      * inhabited pass handle the uncaptured dirty tail. A queue-bearing save
      * includes that holder's exact current inhabited delta, as before. */
@@ -2048,25 +2113,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
         check();finishInhabited();
         for(int from=0;from<snapshots.size();){
-            var first=snapshots.get(from).position();int end=from+1;
-            while(end<snapshots.size()&&end-from<Storage.REGION_PASS_LIMIT){
-                var next=snapshots.get(end).position();
-                if((first.x()>>5)!=(next.x()>>5)||(first.z()>>5)!=(next.z()>>5))break;
-                end++;
+            int end=queueRunEnd(snapshots,from);
+            if(end-from>1){
+                int next=pipelineQueues(snapshots,from,end,time,codec,invalidate,accepted);
+                if(next>from){from=next;continue;}
             }
-            var captures=new java.util.ArrayList<OwnedSave>(end-from);
-            for(int i=from;i<end;i++)captures.add(captureQueue(snapshots.get(i),time,codec));
+            var captures=captureQueueRun(snapshots,from,end,time,codec);
             boolean grouped=false;
             if(captures.size()>1){
                 grouped=storage.savePeriodicQueueRegion(captures.stream().map(OwnedSave::request).toList());
             }
-            if(grouped){
-                for(var capture:captures)requireOwned(capture,false);
-                for(int i=from;i<end;i++){
-                    var capture=captures.get(i-from);acceptOwned(capture);invalidate.accept(capture.position());
-                    accepted.accept(snapshots.get(i).position());
-                }
-            }else for(int i=from;i<end;i++){
+            if(grouped)acceptQueueRun(captures,invalidate,accepted);
+            else for(int i=from;i<end;i++){
                 var capture=captures.get(i-from);var req=capture.request;
                 try{storage.save(req.position(),req.expected(),req.updated(),req.permit());acceptOwned(capture);}
                 finally{invalidate.accept(capture.position());}

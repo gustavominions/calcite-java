@@ -1,0 +1,224 @@
+// Actual native Level holder inventory, recipes and sided hopper transfer owner.
+module stock_hopper_stations_fixture
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import registry.streams.{Streams}
+import registry.load.{load_registries}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import resources.identifier.{Identifier}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatChunk,FlatWorld}
+import world.level_writer.{UPDATE_ALL}
+import world.loot.{Loot}
+import world.recipes.{Recipes}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import world.hopper.{hopper_tick,Hoppers}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.bytes.{hex}
+import std.env.{args}
+fn check(got: bool, what: str) {
+    if not got {
+        panic(what)
+    }
+}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The built-in registries, and plains as the one biome, in a world from y -64 to 320.
+fn context() -> ChunkContext {
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        builtin.push(r)
+    }
+    var biomes = Registry.new(Identifier { namespace: "minecraft", path: "worldgen/biome" }, true)
+    biomes.add(Identifier { namespace: "minecraft", path: "plains" }, some(0))
+    let made = ChunkFormat.new(Registries { synced: [biomes], builtin: builtin })!
+    return ChunkContext { format: made, table: BlockStates.new([1], [1], 1), min_section: -4, sections: 24, sky_light: true }
+}
+
+// The flat world: bedrock, two dirt and grass, by vanilla's IDs, air from y -60.
+fn flat_chunk() -> FlatChunk {
+    var world = FlatWorld.new(FlatBlocks { bedrock: 88, dirt: 10, grass_block: 9, biome: 0 }, BlockStates.new([1], [1], 1))
+    let made = world.take_chunk() else panic("the flat world has no chunk")
+    return made
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+// The block facts, from the built-in block and fluid registries (4 and 2).
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+// A flat level, its spawn's chunks full and given the facts, with a player at its middle, so
+// its chunks tick.
+fn flat_level(f: Facts) -> Level {
+    var level = Level.new(10, 10)
+    level.ground(flat_chunk())
+    level.open(none, context(), none)
+    let spawn = ChunkPos { x: 0, z: 0 }
+    level.load_spawn(spawn)
+    let reach = SPAWN_RADIUS + 1
+    for x in -reach..reach + 1 {
+        for z in -reach..reach + 1 {
+            check(level.read_chunk(ChunkPos { x: x, z: z }, [], Loaded.Generate, []), "a spawn chunk wasn't asked for")
+        }
+    }
+    check(level.full_around(spawn, SPAWN_RADIUS), "the spawn isn't full")
+    level.add_player(spawn, 1)
+    level.pump()
+    level.set_env(Env { facts: f.copy(), ctx: GenContext { min_y: -64, depth: 384, sea: -63 }, sky_light: true, gen_depth: 384 })
+    event_tagged(mut level)
+    return level
+}
+
+fn named(f: Facts, name: str) -> u32 {
+    return match f.named_block(String(name)) {
+        ok(b) => f.default_state(b),
+        err(_) => panic("no block {name}"),
+    }
+}
+
+fn with(f: Facts, name: str, prop: str, value: str) -> u32 {
+    return match f.with_name(named(f, name), String(prop), String(value)) {
+        ok(s) => s,
+        err(_) => panic("{name} has no {prop} {value}"),
+    }
+}
+
+
+fn event_tagged(level: mut Level) {
+    let vibrating: List<str> = ["block_attach", "block_change", "block_close", "block_destroy", "block_detach", "block_open", "block_place", "block_activate", "block_deactivate", "bounce", "container_close", "container_open", "drink", "eat", "elytra_glide", "entity_damage", "entity_die", "entity_dismount", "entity_interact", "entity_mount", "entity_place", "entity_action", "equip", "explode", "fluid_pickup", "fluid_place", "hit_ground", "instrument_play", "item_interact_finish", "lightning_strike", "note_block_play", "prime_fuse", "projectile_land", "projectile_shoot", "shear", "splash", "step", "swim", "teleport", "unequip", "resonate_1", "resonate_2", "resonate_3", "resonate_4", "resonate_5", "resonate_6", "resonate_7", "resonate_8", "resonate_9", "resonate_10", "resonate_11", "resonate_12", "resonate_13", "resonate_14", "resonate_15", "flap"]
+    let sneaking: List<str> = ["hit_ground", "projectile_shoot", "step", "swim", "item_interact_start", "item_interact_finish"]
+    let shrieker: List<str> = ["sculk_sensor_tendrils_clicking"]
+    var builtin = List<Registry>()
+    let names = builtin_names()
+    for i in 0..names.len() {
+        var r = Registry.new(Identifier { namespace: "minecraft", path: names[i].copy() }, false)
+        for e in builtin_entries(i) {
+            r.add(full(e), none)
+        }
+        if names[i] == "game_event" {
+            for (tag, values) in [("vibrations", vibrating.copy()), ("shrieker_can_listen", shrieker.copy()), ("ignore_vibrations_sneaking", sneaking.copy())] {
+                var ids = List<i32>()
+                for v in values {
+                    ids.push(r.id(full(String(v))) ?? panic("no game event {v}"))
+                }
+                r.tags.push(RegistryTag { name: full(String(tag)), values: ids })
+            }
+        }
+        builtin.push(r)
+    }
+    level.shared_items = some(Shared(ItemCodecs.new(Shared(Registries { synced: [], builtin: builtin }))))
+}
+
+fn item(slot:i32,name:str,count:i32)->Tag{
+    var parts=JavaHashMap<String,Tag>();parts.insert("Slot",Tag.Byte(i8.wrap(slot)))
+    parts.insert("id",Tag.Str("minecraft:{name}"));parts.insert("count",Tag.Int(count));return Tag.Compound(parts)
+}
+fn encoded(tag:Tag)->String{var raw=List<u8>();tag.write_any(mut raw)!;return hex(raw)}
+fn field(tag:Tag,key:str)->Tag{let Tag.Compound(m)=tag else panic("expected row");return m[String(key)].copy()}
+fn row(level:Level,x:i32,y:i32,z:i32)->Tag{return level.block_entity_tag(x,y,z)!}
+struct Case {
+    name:str
+    x:i32
+    y:i32
+    z:i32
+    dx:i32
+    dy:i32
+    dz:i32
+    facing:str
+    kind:str
+    hopper:List<Tag>
+    station:List<Tag>
+    progress:i32 = 0
+    total:i32 = 200
+    speed:f32 = 1.0f32
+}
+fn potion(slot:i32)->Tag{
+    let Tag.Compound(parts)=item(slot,"potion",1) else panic("item")
+    var m=parts.copy();var content=JavaHashMap<String,Tag>();content.insert("potion",Tag.Str("minecraft:water"))
+    var components=JavaHashMap<String,Tag>();components.insert("minecraft:potion_contents",Tag.Compound(content));m.insert("components",Tag.Compound(components))
+    return Tag.Compound(m)
+}
+fn show(level:Level,c:Case,phase:str){
+    let hx=c.x;let hy=c.y;let hz=c.z;let tx=hx+c.dx;let ty=hy+c.dy;let tz=hz+c.dz
+    let hs=level.spawn_state(hx,hy,hz);let ts=level.spawn_state(tx,ty,tz);let h=row(level,hx,hy,hz);let t=row(level,tx,ty,tz)
+    let cool=field(h,"TransferCooldown").number_int()??0
+    let first=if c.kind=="brewing_stand" {encoded(field(t,"BrewTime"))} else {encoded(field(t,"cooking_time_spent"))}
+    let second=if c.kind=="brewing_stand" {encoded(field(t,"total_brew_time"))} else {encoded(field(t,"cooking_total_time"))}
+    let third=if c.kind=="brewing_stand" {encoded(field(t,"Fuel"))} else {encoded(field(t,"lit_time_remaining"))}
+    let fourth=if c.kind=="brewing_stand" {encoded(field(t,"total_fuel"))} else {encoded(field(t,"lit_total_time"))}
+    println("{c.name}\t{phase}\t{hs}\t{ts}\t{cool}\t{first}\t{second}\t{third}\t{fourth}\t{encoded(field(t,"speed_multiplier"))}\t{encoded(field(h,"Items"))}\t{encoded(field(t,"Items"))}")
+}
+fn setup(level:mut Level,f:Facts,c:Case){
+    let hx=c.x;let hy=c.y;let hz=c.z;let x=hx+c.dx;let y=hy+c.dy;let z=hz+c.dz
+    assert(level.set_block(hx,hy,hz,with(f,"hopper","facing",c.facing),UPDATE_ALL))
+    assert(level.set_block(x,y,z,named(f,c.kind),UPDATE_ALL))
+    level.change_block_entity(hx,hy,hz,"Items",Tag.List(c.hopper.copy()));level.change_block_entity(hx,hy,hz,"TransferCooldown",Tag.Int(0))
+    level.change_block_entity(x,y,z,"Items",Tag.List(c.station.copy()));level.change_block_entity(x,y,z,"speed_multiplier",Tag.Float(c.speed))
+    if c.kind=="brewing_stand" {
+        level.change_block_entity(x,y,z,"BrewTime",Tag.Int(c.progress));level.change_block_entity(x,y,z,"total_brew_time",Tag.Int(c.total))
+        level.change_block_entity(x,y,z,"Fuel",Tag.Int(0));level.change_block_entity(x,y,z,"total_fuel",Tag.Int(20))
+    }else{
+        level.change_block_entity(x,y,z,"cooking_time_spent",Tag.Int(c.progress));level.change_block_entity(x,y,z,"cooking_total_time",Tag.Int(c.total))
+        level.change_block_entity(x,y,z,"lit_time_remaining",Tag.Int(0));level.change_block_entity(x,y,z,"lit_total_time",Tag.Int(0))
+    }
+}
+pub fn main(){
+    let argv=args();var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)??panic("registries")
+    let recipes=Shared(Recipes.of(regs,Streams.new(),mut logs));let loot=Shared(Loot.new(Shared(regs)))
+    let f=facts();var level=flat_level(f);level.recipes=some(recipes);level.items=some(loot.value.items.copy());level.shared_items=some(Shared(loot.value.items.copy()));level.replace_loot(some(loot))
+    let cases:List<Case>=[
+        Case{name:"furnace_top",x:4,y:5,z:4,dx:0,dy:-1,dz:0,facing:"down",kind:"furnace",hopper:[item(0,"iron_ore",3)],station:[],progress:37,total:777,speed:2.0f32},
+        Case{name:"blast_merge",x:10,y:5,z:4,dx:0,dy:-1,dz:0,facing:"down",kind:"blast_furnace",hopper:[item(0,"iron_ore",2)],station:[item(0,"iron_ore",2)],progress:7,total:50,speed:2.0f32},
+        Case{name:"smoker_miss",x:4,y:5,z:10,dx:0,dy:-1,dz:0,facing:"down",kind:"smoker",hopper:[item(0,"dirt",2)],station:[],progress:13,total:123},
+        Case{name:"furnace_fuel",x:9,y:4,z:10,dx:1,dy:0,dz:0,facing:"east",kind:"furnace",hopper:[item(0,"dirt",1),item(1,"coal",2)],station:[]},
+        Case{name:"bucket_one",x:3,y:10,z:4,dx:1,dy:0,dz:0,facing:"east",kind:"furnace",hopper:[item(0,"bucket",2)],station:[]},
+        Case{name:"output_priority",x:10,y:10,z:4,dx:0,dy:1,dz:0,facing:"east",kind:"blast_furnace",hopper:[],station:[item(1,"bucket",1),item(2,"iron_ingot",1)]},
+        Case{name:"coal_refusal",x:4,y:10,z:10,dx:0,dy:1,dz:0,facing:"east",kind:"furnace",hopper:[],station:[item(1,"coal",2)]},
+        Case{name:"water_bucket",x:10,y:10,z:10,dx:0,dy:1,dz:0,facing:"east",kind:"smoker",hopper:[],station:[item(1,"water_bucket",1)]},
+        Case{name:"brew_reagent",x:4,y:17,z:4,dx:0,dy:-1,dz:0,facing:"down",kind:"brewing_stand",hopper:[item(0,"dirt",1),item(1,"nether_wart",2)],station:[],total:400},
+        Case{name:"brew_bottle",x:9,y:16,z:4,dx:1,dy:0,dz:0,facing:"east",kind:"brewing_stand",hopper:[item(0,"glass_bottle",2)],station:[],total:400},
+        Case{name:"brew_fuel",x:3,y:16,z:10,dx:1,dy:0,dz:0,facing:"east",kind:"brewing_stand",hopper:[item(0,"blaze_powder",2)],station:[],total:400},
+        Case{name:"brew_pull",x:10,y:16,z:10,dx:0,dy:1,dz:0,facing:"east",kind:"brewing_stand",hopper:[],station:[item(0,"glass_bottle",1),item(3,"glass_bottle",1),item(4,"blaze_powder",1)],total:400},
+        Case{name:"brew_reagent_refused",x:4,y:22,z:4,dx:0,dy:1,dz:0,facing:"east",kind:"brewing_stand",hopper:[],station:[item(3,"nether_wart",2)],total:400},
+        Case{name:"brew_potion",x:9,y:22,z:4,dx:1,dy:0,dz:0,facing:"east",kind:"brewing_stand",hopper:[potion(0)],station:[],total:400},
+    ]
+    for c in cases {setup(mut level,f,c);show(level,c,"initial")}
+    var hoppers=Hoppers()
+    for tick in 1..10{
+        level.game_time+=1
+        for c in cases {let state=level.spawn_state(c.x,c.y,c.z);hopper_tick(f,mut level,state,c.x,c.y,c.z,mut hoppers)!}
+        if tick==1 or tick==9 {for c in cases{show(level,c,if tick==1{"first"}else{"second"})}}
+    }
+}

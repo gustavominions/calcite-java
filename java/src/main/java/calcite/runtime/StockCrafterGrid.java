@@ -93,7 +93,8 @@ final class StockCrafterGrid {
             var s=slots.get(at);if(s==null)continue;
             // Native slot-stack serialization inserts Slot into its Java hash
             // map, then traverses that map for the exact slotted NBT wire image.
-            var fields=new HashMap<>(StockItemData.toSavedPlay(s).children());
+            var fields=new HashMap<String,Tag>(16);
+            fields.putAll(StockItemData.toSavedPlay(s).children());
             fields.put("Slot",new ByteTag((byte)at));rows.add(new CompoundTag(fields));
         }
         return new ListTag(rows.isEmpty()?0:10,rows);

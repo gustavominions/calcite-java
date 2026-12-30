@@ -80,6 +80,7 @@ public final class StockStationRecipes {
     private final Cook[][] cookingByItem;
     private final int[] reagentOrdinal;
     private final boolean[] bottleInput;
+    private final java.util.Set<Integer> furnaceBottomTakeable;
     // Rows exist only for actual bottle items; columns are (stock potion, dense reagent).
     // Null catalog means a recipe uses a non-indexable potion predicate: preserve the scan.
     private final Brew[][] brewingByBottle;
@@ -87,11 +88,12 @@ public final class StockStationRecipes {
     private final java.util.Set<String> registered;
     private final Map<String,Float> cookingExperience;
 
-    private StockStationRecipes(List<Cut> cuts,List<Cook> cooks,List<Smith> smiths,List<Brew> brews,List<Integer> potionInputs,
+    private StockStationRecipes(List<Cut> cuts,List<Cook> cooks,List<Smith> smiths,List<Brew> brews,List<Integer> potionInputs,List<Integer> bottomTakeable,
                                 java.util.Set<String> registered) {
         this.cuts=List.copyOf(cuts); this.cooks=List.copyOf(cooks);
         this.smiths=List.copyOf(smiths); this.brews=List.copyOf(brews);
         this.registered=java.util.Set.copyOf(registered);
+        furnaceBottomTakeable=java.util.Set.copyOf(bottomTakeable);
         int itemCount=ScalarItemStacks.builtin().itemCount();
         cookingByItem=new Cook[Heat.values().length][itemCount];
         for(var recipe:this.cooks)for(int item:StockCraftingRecipes.ingredientItems(recipe.input())) {
@@ -132,6 +134,7 @@ public final class StockStationRecipes {
     }
     boolean registered(String id){return registered.contains(id);}
     Float cookingExperience(String id){return cookingExperience.get(id);}
+    boolean furnaceBottomTakeable(Stack stack){return stack!=null&&furnaceBottomTakeable.contains(stack.item());}
     public List<Cut> cuts() { return cuts; }
     public List<Cook> cooks() { return cooks; }
     public List<Smith> smiths() { return smiths; }
@@ -237,7 +240,9 @@ public final class StockStationRecipes {
         }
         if (cuts.size()!=382 || cooks.size()!=116 || smiths.size()!=30 || brews.size()!=292)
             throw new ProtocolException("incorrect stock station recipe counts");
-        return new StockStationRecipes(cuts,cooks,smiths,brews,tags.getOrDefault("minecraft:brewing_potion_inputs",List.of()),docs.keySet());
+        var bottomTakeable=tags.get("minecraft:furnace_fuel_bottom_takeable");
+        if(bottomTakeable==null||bottomTakeable.isEmpty())throw new ProtocolException("missing stock furnace bottom fuel tag");
+        return new StockStationRecipes(cuts,cooks,smiths,brews,tags.getOrDefault("minecraft:brewing_potion_inputs",List.of()),bottomTakeable,docs.keySet());
     }
     private static Ingredient<Stack> optional(Object value,Map<String,List<Integer>> tags)
             throws StockCraftingRecipes.Unsupported {

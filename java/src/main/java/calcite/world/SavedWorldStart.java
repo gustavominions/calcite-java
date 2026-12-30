@@ -4229,9 +4229,16 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             @Override public boolean savePeriodicQueueRegion(List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
-                if(!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return false;
-                var receipt=beginOrdinaryRegion(requests,true).orElse(null);
+                var receipt=beginPeriodicQueueRegion(requests).orElse(null);
                 return receipt!=null&&receipt.await();
+            }
+            /** Same private periodic admission/codec, but allow successive
+             * disjoint actual region cuts to enter the existing native-style
+             * inbox before awaiting their ordered durable receipts. */
+            @Override public Optional<TicketedStockChunks.Storage.RegionSave> beginPeriodicQueueRegion(
+                    List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
+                if(!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
+                return beginOrdinaryRegion(requests,true);
             }
 
             @Override public boolean groupsOrdinaryRegion(){return true;}

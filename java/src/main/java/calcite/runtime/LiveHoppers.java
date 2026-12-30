@@ -14,6 +14,8 @@ final class LiveHoppers {
     private final Map<BlockPos,Long> readyAt=new HashMap<>();
     private final Map<BlockPos,Long> managedTicked=new HashMap<>();
     private boolean managedRows;
+    private StockStationRecipes stations;
+    void bindStations(StockStationRecipes recipes){if(stations!=null)throw new IllegalStateException("hopper station recipes already bound");stations=Objects.requireNonNull(recipes);}
     void bindManagedRows(){if(managedRows||!readyAt.isEmpty())throw new IllegalStateException("hopper owner already admitted");managedRows=true;}
     LiveHoppers(LivePlayWorld world,LiveBlockUpdates blocks) { this.world=world;this.blocks=blocks; }
     private record Store(BlockPos pos,String kind,CompoundTag[] slots) {}
@@ -56,22 +58,30 @@ final class LiveHoppers {
     }
     private boolean mayInsert(Store target,int slot,CompoundTag item,Direction side) {
         return switch(target.kind) {
-            case "furnace","blast_furnace","smoker" -> side==Direction.UP&&slot==0;
-            // Brewing recipes require the recipe registry; ordinary containers accept all stacks.
-            case "brewing_stand" -> false;
+            case "furnace","blast_furnace","smoker","brewing_stand" -> false; // checked station owner below
             default -> !(target.kind.endsWith("shulker_box") && item.children().get("id") instanceof StringTag id
                     && id.value().endsWith("shulker_box"));
         };
     }
     private boolean mayExtract(Store source,int slot,Direction side) {
         return switch(source.kind) {
-            case "furnace","blast_furnace","smoker" -> side==Direction.DOWN && (slot==2||slot==1);
-            case "brewing_stand" -> side==Direction.DOWN && slot!=4;
+            case "furnace","blast_furnace","smoker","brewing_stand" -> false; // checked station owner below
             default -> true;
         };
     }
     private boolean transfer(Store from,Store into,Direction fromSide,Direction intoSide,boolean managed) throws IOException {
         if(from==null||into==null||from.pos.equals(into.pos))return false;
+        if(StockHopperStation.station(from.kind)||StockHopperStation.station(into.kind)){
+            if(managed||stations==null||!from.pos.chunk().equals(into.pos.chunk())||
+                    blocks.hasStockOutputComparator(from.pos)||blocks.hasStockOutputComparator(into.pos))return false;
+            var a=world.blockEntity(from.pos).orElse(null);var b=world.blockEntity(into.pos).orElse(null);
+            int as=world.state(from.pos).orElse(-1),bs=world.state(into.pos).orElse(-1);
+            var plan=StockHopperStation.plan(stations,from.pos,from.kind,a,fromSide,into.pos,into.kind,b,intoSide);
+            if(plan==null||!world.completeStockHopperStation(from.pos,as,a,into.pos,bs,b,plan))return false;
+            // These checked pairs publish one physical image. The next pull in
+            // this same hopper turn reads the actual inventory, not an old plan.
+            blocks.analogChanged(into.pos);blocks.analogChanged(from.pos);return true;
+        }
         boolean empty=Arrays.stream(into.slots).allMatch(Objects::isNull);
         for(int i=0;i<from.slots.length;i++) {
             var item=from.slots[i];if(item==null||!mayExtract(from,i,fromSide))continue;
@@ -172,6 +182,7 @@ final class LiveHoppers {
         try {
             var self=store(p);if(self==null)return;
             boolean pushed=transfer(self,store(facing.move(p)),Direction.DOWN,facing.opposite(),false);
+            if(pushed)self=store(p);
             boolean pulled=transfer(store(Direction.UP.move(p)),self,Direction.DOWN,Direction.UP,false);
             boolean changed=pushed||pulled;
             readyAt.put(p,now+(changed?8:1));

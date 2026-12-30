@@ -211,7 +211,7 @@ public final class StockStationMenu {
         try{return sameCommandInput(a,b);}
         catch(ProtocolException malformed){throw new IllegalStateException("invalid held stock furnace stack",malformed);}
     }
-    private static int totalCookTime(int time,float speed){
+    static int totalCookTime(int time,float speed){
         return speed>0?(int)Math.ceil((float)time/speed):time;
     }
     private static Integer mapId(Stack stack){

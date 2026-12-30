@@ -1082,6 +1082,20 @@ public final class LivePlayWorld {
         return new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),document.withTag(new CompoundTag(root)));
     }
 
+    /** Existing ordinary held same-column hopper/station pair. Only the
+     * typed native station transfer plan may replace these two inventory rows. */
+    boolean completeStockHopperStation(BlockPos from,int aState,CompoundTag a,BlockPos into,int bState,CompoundTag b,
+            StockHopperStation.Plan plan)throws IOException{
+        check();flush();
+        if(!from.chunk().equals(into.chunk())||from.equals(into)||state(from).orElse(-1)!=aState||state(into).orElse(-1)!=bState||
+                !uniqueBlockEntity(from,a)||!uniqueBlockEntity(into,b)||!containers.cloneIdle(from)||!containers.cloneIdle(into)||
+                !StockHopperStation.matches(from,aState,a,plan.source())||!StockHopperStation.matches(into,bState,b,plan.target()))return false;
+        var center=new ChunkPos(from.x()>>4,from.z()>>4);var held=level.editable(center);if(held.isEmpty())return false;
+        var old=level.full(center).orElseThrow();
+        var change=craftRows(center,old.packet(),old.document(),from,a,plan.source(),into,b,plan.target());
+        level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));return true;
+    }
+
     /** A checked stock crafter's scalar trigger/countdown fields share the
      * same physical state and row image before publication. */
     boolean replaceEmptyCrafter(BlockPos pos,int before,int next,CompoundTag row,String field,int value,

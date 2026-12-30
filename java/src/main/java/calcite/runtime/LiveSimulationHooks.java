@@ -206,6 +206,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindStations(StockStationRecipes recipes) {
         if(stations!=null)throw new IllegalStateException("stations already bound");
         stations=new LiveStockStations(world,level,blocks,Objects.requireNonNull(recipes));
+        blocks.bindStockHopperStations(recipes);
     }
     public void bindCookedCampfirePublications(LiveBlockPublications output,String dimension){
         stations().cookedCampfireUpdate((pos,state,data)->output.cookedCampfire(dimension,pos,state,data));

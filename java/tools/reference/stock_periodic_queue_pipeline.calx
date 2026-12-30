@@ -1,0 +1,95 @@
+// Native actual LevelTicks.pack and two consecutive RegionStorage physical
+// region turns, against the actual Java multi-region periodic queue witness.
+module stock_periodic_queue_pipeline
+import world.ticks.{LevelTicks,ChunkTicks,ScheduledTick}
+import world.pos.{ChunkPos}
+import storage.chunk.{SavedTick}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.region.{Compression}
+import server.log.{Entry}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import std.env.{args}
+import std.fs.{make_dir_all,read,temp_dir,remove_dir_all}
+import std.path.{join}
+import java.uuid.{Uuid}
+import std.hash.{sha256}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn bytes(t:Tag)->List<u8>{var out=List<u8>();t.write_unnamed(mut out);return out}
+fn root(b:List<u8>)->Tag{
+    var at:usize=0;var q=Accounter.with_quota(1048576);return read_unnamed(b,mut at,mut q)!
+}
+fn tick(kind:u32,x:i32,z:i32,trigger:i64,priority:i32,sub:i64)->ScheduledTick{
+    return ScheduledTick{kind:kind,x:x,y:64,z:z,trigger:trigger,priority:priority,sub:sub}
+}
+fn packed(rows:List<SavedTick>,fluid:bool)->Tag{
+    var list=List<Tag>()
+    for t in rows{
+        var fields=JavaHashMap<String,Tag>()
+        let name=if fluid{if t.kind==1u32{String("minecraft:water")}else{String("minecraft:lava")}}else{String("minecraft:stone")}
+        fields.insert("i",Tag.Str(name));fields.insert("x",Tag.Int(t.x));fields.insert("y",Tag.Int(t.y))
+        fields.insert("z",Tag.Int(t.z));fields.insert("t",Tag.Int(t.delay));fields.insert("p",Tag.Int(t.priority))
+        list.push(Tag.Compound(fields))
+    }
+    return Tag.List(list)
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java multi-region periodic witness")
+    let given=args()[0].copy()
+    let folder=join(temp_dir()!,"stock_periodic_queue_pipeline_{Uuid.random().to_string()}")
+    make_dir_all(folder.copy())!
+    var storage=RegionStorage.new(folder.copy(),true)
+    var blocks=LevelTicks.new();var fluids=LevelTicks.new()
+    var lines=List<Entry>()
+    var positions=List<ChunkPos>()
+    for i in 0..4{
+        let Tag.Compound(source)=root(read(join(given.copy(),"before/{i}.nbt"))!) else panic("root")
+        let Tag.Int(x)=source["xPos"] else panic("x")
+        let Tag.Int(z)=source["zPos"] else panic("z")
+        let pos=ChunkPos{x:x,z:z};positions.push(pos)
+        let k=pos.pack();let world_x=x*16;let world_z=z*16+1
+        blocks.add_container(k,ChunkTicks.new());fluids.add_container(k,ChunkTicks.new())
+        assert(blocks.schedule(tick(1,world_x+1,world_z,10000,-1,i64(i*4))),"schedule block")
+        assert(blocks.schedule(tick(1,world_x+2,world_z,10010,2,i64(i*4+1))),"schedule block")
+        assert(fluids.schedule(tick(1,world_x+3,world_z,10002,0,i64(i*4+2))),"schedule fluid")
+        assert(fluids.schedule(tick(2,world_x+4,world_z,10020,-2,i64(i*4+3))),"schedule fluid")
+        storage.write([(pos,some(encode_tag(Tag.Compound(source),Compression.Deflate)))],1,mut lines)!
+    }
+    assert(positions[0].x>>5==positions[1].x>>5 and positions[2].x>>5==positions[3].x>>5
+            and positions[0].x>>5!=positions[2].x>>5,"distinct captured physical regions")
+    var first=List<(ChunkPos,List<u8>?)>();var next=List<(ChunkPos,List<u8>?)>()
+    for i in 0..positions.len(){
+        let pos=positions[i];let k=pos.pack()
+        let Tag.Compound(loaded)=storage.read(pos,mut lines)! ?? panic("missing physical FULL") else panic("FULL root")
+        var data=loaded
+        data.insert("block_ticks",packed(blocks.pack(k,120)!,false))
+        data.insert("fluid_ticks",packed(fluids.pack(k,120)!,true))
+        data.insert("LastUpdate",Tag.Long(120))
+        if not data.contains("InhabitedTime"){data.insert("InhabitedTime",Tag.Long(0))}
+        let payload=some(encode_tag(Tag.Compound(data),Compression.Deflate))
+        if i<2 {first.push((pos,payload))} else {next.push((pos,payload))}
+    }
+    storage.write(first,2,mut lines)!
+    // The real earlier physical region is current; the following region
+    // still retains its exact old FULL while the intermediate read runs.
+    for i in 0..positions.len(){
+        let found=bytes(storage.read(positions[i],mut lines)! ?? panic("missing current FULL"))
+        let phase=if i<2 {String("after")} else {String("before")}
+        let expected=read(join(given.copy(),"{phase}/{i}.nbt"))!
+        assert(found==expected,"physical inter-region read differs {i}")
+    }
+    storage.write(next,2,mut lines)!
+    storage.close()!
+    var cold=RegionStorage.new(folder.copy(),false)
+    for i in 0..positions.len(){
+        let found=bytes(cold.read(positions[i],mut lines)! ?? panic("missing cold FULL"))
+        let expected=read(join(given.copy(),"after/{i}.nbt"))!
+        assert(found==expected,"native FULL body differs {i}")
+        println("{i}\t{found.len()}\t{hex(sha256(found))}")
+    }
+    cold.close()!
+    assert(lines.is_empty(),"native physical diagnostics")
+    remove_dir_all(folder)!
+}
