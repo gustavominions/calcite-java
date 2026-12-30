@@ -45,7 +45,9 @@ public final class PlayerEffects<S> {
     public sealed interface Event<T> permits Added, Updated, Removed, Changed, Sound, RaidOmen, RefreshAttributes, Freeze {}
     public record Added<T>(Snapshot effect) implements Event<T> {}
     public record Updated<T>(Snapshot effect) implements Event<T> {}
-    public record Removed<T>(Kind kind) implements Event<T> {}
+    public record Removed<T>(Kind kind,boolean notifyOwner) implements Event<T> {
+        public Removed(Kind kind){this(kind,true);}
+    }
     public record Changed<T>(List<Snapshot> effects, T source) implements Event<T> {
         public Changed { effects = List.copyOf(effects); }
     }
@@ -239,7 +241,10 @@ public final class PlayerEffects<S> {
         return true;
     }
 
-    public boolean removeAll(State state) {
+    public boolean removeAll(State state) {return removeAll(state,true);}
+    /** A silent player reset still preserves the existing outgoing packet
+     * receipt but is not a gameplay removal observation. */
+    public boolean removeAll(State state,boolean notifyOwner) {
         if (list.isEmpty()) return false;
         var all = List.copyOf(list);
         list.clear();
@@ -248,7 +253,7 @@ public final class PlayerEffects<S> {
         for (var e : all) modifiersOff(e.kind(), state);
         keepHealth(state);
         refreshAttributes(state);
-        for (var e : all) told.add(new Removed<>(e.kind()));
+        for (var e : all) told.add(new Removed<>(e.kind(),notifyOwner));
         changed(null);
         return true;
     }

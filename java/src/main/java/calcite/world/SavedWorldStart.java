@@ -848,14 +848,20 @@ public final class SavedWorldStart implements AutoCloseable {
         if((primary.bytes()!=null)!=damaged||previous.bytes()==null)throw new IOException("level backup cut changed");
         System.err.println("Warning: Failed to load world data from "+primary.path());
         System.err.println("Attempting to use fallback "+previous.path());
-        var savedData=compound(compound(WorldTimeFiles.document(previous).tag()).children().get("Data"));
+        var previousDocument=WorldTimeFiles.document(previous);
+        var savedData=compound(compound(previousDocument.tag()).children().get("Data"));
         LevelData.requireCurrent(savedData);var saved=LevelData.parse(savedData);
-        if(!saved.initialized()||saved.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
-            throw new IOException("previous-only startup requires initialized stock metadata");
+        if(saved.packs().filter(p->!p.enabled().equals(List.of("vanilla"))).isPresent())
+            throw new IOException("previous-only startup requires stock metadata");
         var settingsPath=root.resolve("data/minecraft/world_gen_settings.dat");
         requireDirectory(settingsPath.getParent().getParent(),true);
         requireDirectory(settingsPath.getParent(),true);
-        var settings=WorldTimeFiles.Image.capture(settingsPath);
+        // Never infer that an uninitialized backup of an already played
+        // world is a fresh level. Native CAL-3119's exact pristine first
+        // metadata-only cut is independent of the initialized fallback.
+        if(!saved.initialized()&&damaged)throw new IOException("uninitialized backup requires a missing primary");
+        var settings=saved.initialized()?WorldTimeFiles.Image.capture(settingsPath):
+                StockWorldInitializer.pristinePreviousSettings(root,previousDocument);
         var generator=readStartupGenerator(settingsPath,true);
         if(!StockWorldInitializer.stockInitialData(generator))
             throw new IOException("previous-only startup requires stock generation settings");
@@ -869,6 +875,9 @@ public final class SavedWorldStart implements AutoCloseable {
             archive=root.resolve(prefix);
             if(!Files.notExists(archive,NOFOLLOW_LINKS))archive=root.resolve(prefix+"_"+UUID.randomUUID());
         }
+        if(!saved.initialized()&&!Objects.equals(settings.digest(),
+                StockWorldInitializer.pristinePreviousSettings(root,previousDocument).digest()))
+            throw new IOException("previous-only first settings changed");
         settings.verify();primary.verify();previous.verify();
         WorldTimeFiles.publishPreviousLevel(primary,previous,archive);
         return world;

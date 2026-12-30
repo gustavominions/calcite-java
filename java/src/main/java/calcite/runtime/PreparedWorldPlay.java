@@ -242,6 +242,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
     private java.util.function.BooleanSupplier listensForPlayerHeal;
     private HealCallback cohortHeal;
+    private java.util.function.BooleanSupplier listensEffectRemoval;
+    private java.util.function.Consumer<calcite.game.MobEffects.Kind> effectRemoval;
+
     private PeerInput peerInput;
     private TrackedOutput trackedOutput;
     private java.util.function.BiConsumer<PeerState,byte[]> peerSound;
@@ -833,6 +836,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 motion.die();savedDeadPending=true;
             }
             if(cohortHeal!=null)vitals.bindGameHeal(listensForPlayerHeal,this::gameHeal);
+            if(effectRemoval!=null)vitals.effects().bindRemovalReceipt(listensEffectRemoval,effectRemoval);
             stockInventory.bindDamageRandom(()->ticketWorld.commandLootRandom(
                     currentDimension(joined.dimension())).orElseThrow(()->new IllegalStateException("durability level random unavailable")));
             stockInventory.bindStationAwards(()->ticketWorld.commandLootRandom(
@@ -1866,6 +1870,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(peer==null)return PreparedCohortService.DirectUseDecision.CANCELLED;
         try{return directItemUse.decide(peer,hand,stack,sneaking);}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
+    void withCohortEffectRemoval(java.util.function.BooleanSupplier listens,
+            java.util.function.Consumer<calcite.game.MobEffects.Kind> receipt){
+        if(peerUsed.get()||effectRemoval!=null)throw new IllegalStateException("effect removal already bound");
+        listensEffectRemoval=Objects.requireNonNull(listens);effectRemoval=Objects.requireNonNull(receipt);
+    }
+
+    /** Sample only after the cohort proves this exact peer is still listed. */
+    Optional<Boolean> stockEffectActive(calcite.game.MobEffects.Kind effect){
+        bindOwner();
+        return stopped||entry==null||vitals==null||deathSettled?Optional.empty():
+                Optional.of(vitals.effects().chain().has(effect));
     }
 
     void withCohortHeal(java.util.function.BooleanSupplier listens,HealCallback callback){

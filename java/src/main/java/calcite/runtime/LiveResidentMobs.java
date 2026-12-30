@@ -286,6 +286,8 @@ final class LiveResidentMobs {
         long parentRequests;
         BlockPos pathTarget;
         boolean stockEntityPath,nativeGroundEntityPath;
+        StockGroundFollow groundFollow;
+        StockGroundFollow.Fence groundFollowFence;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
@@ -875,7 +877,7 @@ final class LiveResidentMobs {
                 ||!owner.simpleCarryResidents(m.box(),wanted)||!isolatedDryCarry(m,wanted))return false;
         var old=m.pos;var moved=world.moveResidentByLid(source,old,m.velocity,wanted,m.width(),m.height());
         if(moved==null||!m.column().equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
-        relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
+        retireGroundFollow(m);relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
         m.pendingLid=new Vec3(m.pendingLid.x()+(m.pos.x()-old.x()),m.pendingLid.y()+(m.pos.y()-old.y()),m.pendingLid.z()+(m.pos.z()-old.z()));
         m.pendingLidMove=true;dirty.add(m.column());
         return true;
@@ -903,7 +905,7 @@ final class LiveResidentMobs {
         if(moved==null||!m.column().equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
         m.pistonTime=now;m.pistonDeltas=next;
         if(!noMove){
-            relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
+            retireGroundFollow(m);relocate(m,moved.position());m.velocity=moved.velocity();m.ground=moved.onGround();
         }
         var actual=new Vec3(m.pos.x()-old.x(),m.pos.y()-old.y(),m.pos.z()-old.z());
         // The collision scope has proved an ordinary dry inert sweep.
@@ -931,7 +933,7 @@ final class LiveResidentMobs {
             if(!mob.box().intersects(slab))continue;
             double rise=Math.min(1.0/16,top-mob.pos.y());
             if(rise<=0)continue;
-            relocate(mob,new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z()));
+            retireGroundFollow(mob);relocate(mob,new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z()));
             dirty.add(mob.column());
         }
     }
@@ -1615,6 +1617,13 @@ final class LiveResidentMobs {
                     // while their flags are idle.
                     if(followParent(m,pursuing))pursuing=true;
                 }
+                if(m.groundFollow!=null){
+                    if(m.tempt.player()==null||!groundFollowBody(m)||!tickGroundFollow(m,gameTime)){
+                        retireGroundFollow(m);
+                        var p=nearbyPlayers.get(m.tempt.player());
+                        if(p!=null)steerPath(m,p.position(),.10,false);
+                    }
+                }
                 eating=grazing(m,pursuing,activate);
                 if(!pursuing&&!eating)wanderMovement(m);
                 else m.wanderTarget=null;
@@ -2010,6 +2019,66 @@ final class LiveResidentMobs {
             world.acceptNativeSlimeRain(m.pos,(float)m.height(),false);
             return true;
         }finally{world.discardNativeResidentReads();}
+    }
+    StockGroundFollow.View nativeGroundFollow(UUID id){
+        var m=mobs.get(id);return m==null||m.groundFollow==null?null:m.groundFollow.view();
+    }
+    private static void retireGroundFollow(Mob m){m.groundFollow=null;m.groundFollowFence=null;}
+    private boolean groundFollowBody(Mob m){
+        return (m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom"))
+                &&m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0&&m.panicTicks==0
+                &&m.followRange==16&&!m.noAi()&&m.health==m.type.health()&&m.fireTicks==0
+                &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                &&!world.residentInWater(m.box())&&!world.residentInLava(m.box())
+                &&world.fluid(m.pos)==LiveItemEntities.Fluid.NONE;
+    }
+    private boolean requestGroundFollow(Mob m,Vec3 target){
+        if(m.groundFollow==null){
+            // Native lifetime clocks are not reconstructible after a
+            // partially simulated past. Begin at the actual constructor.
+            if(m.age!=0||!m.ground||!groundFollowBody(m)||!world.stockGroundFollow())return false;
+            m.groundFollowFence=world.nativeGroundFollowFence(m.pos);
+            if(m.groundFollowFence==null)return false;
+            m.groundFollow=new StockGroundFollow();
+        }
+        if(!groundFollowBody(m)){retireGroundFollow(m);return false;}
+        var nav=m.groundFollow;
+        var goal=world.groundNavigationTarget(navTarget(target));
+        if(goal==null){retireGroundFollow(m);return false;}
+        if(m.ground){
+            if(nav.needsSearch(goal)){
+                if(!world.nativeGroundFollowCurrent(m.groundFollowFence)){retireGroundFollow(m);return false;}
+                var nativePath=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                if(nativePath==null){retireGroundFollow(m);return false;}
+                var fence=world.nativeGroundFollowFence(m.pos);
+                if(fence==null){retireGroundFollow(m);return false;}
+                m.groundFollowFence=fence;nav.request(nativePath,m.pos,1.25);
+            }else nav.request(null,m.pos,1.25);
+        }
+        m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+        return true;
+    }
+    private boolean tickGroundFollow(Mob m,long gameTime){
+        if(!world.nativeGroundFollowCurrent(m.groundFollowFence))return false;
+        var candidate=m.groundFollow.copy();
+        var wanted=candidate.tick(m.pos,(float)m.width(),m.ground,gameTime);
+        if(wanted!=null){
+            Double y=world.nativeGroundFollowY(wanted,(float)m.height());if(y==null)return false;
+            candidate.groundedWanted(y);
+        }
+        // Native Cow/ordinary Mooshroom stock movement_speed base 0.2,
+        // TemptGoal modifier 1.25. Track MoveControl's logical speed for
+        // the next native stuck/timeout check. General locomotion's
+        // existing movement, collision and publication owner stays intact.
+        candidate.controls(m.pos,.2);m.groundFollow=candidate;
+        candidate.publishRemaining(m.path);m.pathTarget=candidate.target();
+        m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+        if(wanted==null){m.dx=m.dz=0;return true;}
+        double dx=wanted.x()-m.pos.x(),dz=wanted.z()-m.pos.z(),length=Math.hypot(dx,dz);
+        m.dx=length<1e-6?0:dx/length*.10;m.dz=length<1e-6?0:dz/length*.10;
+        if(length>=1e-6)m.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        return true;
     }
     List<BlockPos> nativeGroundEntityPath(UUID id){
         var m=mobs.get(id);return m==null||!m.nativeGroundEntityPath?null:List.copyOf(m.path);
@@ -3281,14 +3350,20 @@ final class LiveResidentMobs {
         // Native TemptGoal does not tick on the reduced-running-goals pass.
         if(!runsOrdinaryGoals(mob))return mob.tempt.player()!=null;
         var result=mob.tempt.full(kind->nearestTempt(mob,kind));
-        if(result.stopped()){mob.path.clear();mob.repath=0;mob.dx=mob.dz=0;}
+        if(result.stopped()){mob.path.clear();mob.repath=0;mob.dx=mob.dz=0;retireGroundFollow(mob);}
         if(result.player()==null)return false;
         if(result.changed())mob.repath=0;
         var player=nearbyPlayers.get(result.player());
         if(player==null)throw new IllegalStateException("tempt observer cut changed during selection");
         mob.look.at(player.position(),player.eyes(),95);
-        if(distanceSquared(mob.pos,player.position())<6.25){mob.dx=mob.dz=0;mob.path.clear();}
-        else navigateToAnimalTarget(mob,player.position(),.10);
+        if(distanceSquared(mob.pos,player.position())<6.25){
+            mob.dx=mob.dz=0;mob.path.clear();
+            if(mob.groundFollow==null&&mob.age==0&&mob.ground&&groundFollowBody(mob)&&world.stockGroundFollow()){
+                mob.groundFollowFence=world.nativeGroundFollowFence(mob.pos);
+                if(mob.groundFollowFence!=null)mob.groundFollow=new StockGroundFollow();
+            }
+            if(mob.groundFollow!=null)mob.groundFollow.stop();
+        }else if(!requestGroundFollow(mob,player.position()))navigateToAnimalTarget(mob,player.position(),.10);
         return true;
     }
     private UUID nearestTempt(Mob mob,ResidentTemptGoal.Kind kind){
@@ -4055,7 +4130,7 @@ final class LiveResidentMobs {
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.ambientUnproved=true;mob.retireSavedAmbient();
         if(!mob.voidStriking)mob.voidRandom=null;
-        mob.blazeAir=null;
+        mob.blazeAir=null;retireGroundFollow(mob);
         if(!mob.breathingStriking)mob.retireBreathing();
         if(!mob.cactusStriking)mob.retireCactus();
         if(!mob.freezeStriking)mob.retireFreeze();

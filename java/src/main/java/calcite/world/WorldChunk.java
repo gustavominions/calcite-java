@@ -24,6 +24,7 @@ public final class WorldChunk {
     private final BitStorage[] heights;
     private final int minY,maxY,bottomSection;
     private long nonEmptyMask;
+    private long blockVersion;
     private WorldChunk checkedFlatGround;
     private boolean checkedFlatMatch;
     // A native Body.Flat/Saved receives CF_FLAT at body installation.
@@ -116,6 +117,8 @@ public final class WorldChunk {
         return new SkySourceCut(minY,palettes);
     }
 
+    /** Owner-local geometry revision; read-only, not a holder lease. */
+    public long blockVersion(){return blockVersion;}
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }
@@ -134,6 +137,7 @@ public final class WorldChunk {
         if(s.nonEmpty==0 && properties.air(state)) return -1;
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
+        blockVersion++;
         flatHolderMaterialized=true;
         checkedFlatGround=null;
         s.forgetUniformRow(y&15);
@@ -297,7 +301,7 @@ public final class WorldChunk {
                 throw new IllegalArgumentException("wrong section biome registry");
             target.biomes = biomes;
         }
-        if (blocks != null) target.blocks = blocks;
+        if (blocks != null){target.blocks = blocks;blockVersion++;}
         checkedFlatGround=null;
         target.groups=null;
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;

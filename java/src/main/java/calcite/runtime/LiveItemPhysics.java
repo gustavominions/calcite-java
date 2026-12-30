@@ -3365,6 +3365,50 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             });
         }catch(StockGroundPath.Unproved unproved){return null;}
     }
+    @Override public boolean stockGroundFollow(){return stockGroundNavigation();}
+    @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){
+        if(!stockGroundFollow())return null;
+        var rows=new ArrayList<StockGroundFollow.Column>();
+        // Native createPath opens maxPathLength + 8 around the body.
+        // Record only current published holders and their geometry versions;
+        // absence remains absence, never a holder acquisition.
+        int bx=floor(feet.x()),bz=floor(feet.z());
+        try{
+            for(int x=(bx-24)>>4;x<=(bx+24)>>4;x++)for(int z=(bz-24)>>4;z<=(bz+24)>>4;z++){
+                var pos=new ChunkPos(x,z);long stamp=level.fullResidencyOrder(pos);
+                if(stamp==0){rows.add(new StockGroundFollow.Column(pos,0,null,0));continue;}
+                var body=level.editable(pos).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
+                if(body==null)return null;
+                rows.add(new StockGroundFollow.Column(pos,stamp,new java.lang.ref.WeakReference<>(body),body.blockVersion()));
+            }
+        }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
+        return new StockGroundFollow.Fence(List.copyOf(rows));
+    }
+    @Override public boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){
+        if(fence==null)return false;
+        try{
+            for(var row:fence.columns()){
+                if(level.fullResidencyOrder(row.pos())!=row.residency())return false;
+                if(row.residency()==0)continue;
+                var body=level.editable(row.pos()).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
+                if(body==null||body!=row.body().get()||body.blockVersion()!=row.version())return false;
+            }
+            return true;
+        }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
+    }
+    @Override public Double nativeGroundFollowY(Vec3 wanted,float height){
+        int x=floor(wanted.x()),y=floor(wanted.y()),z=floor(wanted.z());
+        if(!stockGroundNavigation()||!residentSearchAccessible(new ChunkPos(x>>4,z>>4)))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            // This retained neutral path must still have a known next
+            // node at the actual held position. No air by absence.
+            for(int at=y;at<y+(int)Math.ceil(height);at++)
+                if(!climbExitAir(reads.state(new BlockPos(x,at,z)).orElse(-1)))return null;
+            int under=reads.state(new BlockPos(x,y-1,z)).orElse(-1);
+            return under==EMBEDDED_STONE||under==GROUND_PATH_GRASS||under==GROUND_PATH_DIRT||climbExitAir(under)
+                    ?wanted.y():null;
+        }
+    }
     @Override public boolean stockGroundNavigation(){return shapes.pinnedStock();}
     @Override public BlockPos groundNavigationTarget(BlockPos at){
         // GroundPathNavigation.createPath first asks getChunkNow at min_y.

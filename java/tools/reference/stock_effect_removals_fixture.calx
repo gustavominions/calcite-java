@@ -1,0 +1,180 @@
+/// Actual native player effects removal/tick operations and the exact network
+/// notify_effect_removals method. Record only the actual Removed transport event.
+module stock_effect_removals_fixture
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Attributes}
+import world.chunk.{BlockStates}
+import world.effects.{ActiveEffect,HASTE,FIRE_RESISTANCE,NO_HURT}
+import world.entity_data.{EntityData,HEALTH,Value,player_data}
+import world.living.{LivingFacts}
+import world.player_effects.{EffectEvent,PlayerEffects}
+import world.player_status.{Status,heal}
+import worldgen.facts.{Facts}
+import plugin.abi_v1.{AbiHandle,EVENT_PLAYER_EFFECT_REMOVED,REGISTRY_MOB_EFFECT,HANDLE_REGISTRY_ENTRY}
+import plugin.registries.{entry_handle}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), registry(2, "fluid"), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+// A tick of their effects, the hurts given back each `kind:amount`.
+fn tick(e: mut PlayerEffects, lf: LivingFacts, a: mut Attributes, data: mut EntityData, status: mut Status, ticks: i32) -> String {
+    return tick_as(mut e, lf, mut a, mut data, mut status, ticks, false)
+}
+
+// `tick`, healing harming them and harming healing them where `inverted` (CAL-1338).
+fn tick_as(e: mut PlayerEffects, lf: LivingFacts, a: mut Attributes, data: mut EntityData, status: mut Status, ticks: i32, inverted: bool) -> String {
+    var hurts = String()
+    var i: usize = 0
+    while i < e.list.len() {
+        let (kept, hurt, amount) = e.act(lf, i, a, data, mut status, ticks, false, false, inverted)
+        if hurt != NO_HURT {
+            hurts.push_str("{hurt}:{amount} ")
+        } else if amount > 0.0f32 {
+            heal(mut data, amount, f32.nearest(a.value(lf.max_health)))
+        }
+        if e.end(lf, i, kept, mut a, mut data) {
+            i += 1
+        }
+    }
+    return hurts
+}
+
+
+struct Player{
+    removed:bool=false
+    effects:PlayerEffects=PlayerEffects()
+}
+struct Connection{
+    raw:u64
+    closing:bool=false
+    gone:bool=false
+    world:bool=true
+    player:Player=Player{}
+}
+struct Slot{value:Connection?=none}
+fn in_world(c:Connection)->bool{return c.world}
+fn plugin_player(c:Connection)->u64{return c.raw}
+struct Network{
+    effect_removals:List<(usize,u64,i32)>=List<(usize,u64,i32)>()
+    listening:bool=true
+    connections:List<Slot?>
+    phase:String=String()
+}
+impl Network{
+    fn plugins_listen(self,event:u32)->bool{assert(event==EVENT_PLAYER_EFFECT_REMOVED);return self.listening}
+    fn slot_event(self,slot:usize,event:u32,fields:JavaHashMap<String,Tag>)->bool{
+        assert(event==EVENT_PLAYER_EFFECT_REMOVED and fields.len()==3)
+        let Tag.Long(player)=fields["player"] else panic("player")
+        let Tag.Long(effect)=fields["effect"] else panic("registry effect")
+        let Tag.Byte(active)=fields["active_again"] else panic("active")
+        let handle=AbiHandle{raw:u64.wrap(effect)}
+        assert(handle.kind()==HANDLE_REGISTRY_ENTRY and handle.generation()==REGISTRY_MOB_EFFECT+1)
+        let con=self.connections[slot]!.value.copy()!
+        assert(player==i64.wrap(con.raw) and con.player.effects.has(i32.wrap(handle.index()))==(active==1))
+        println("{self.phase}\t{player}\t{handle.index()}\t{active}")
+        return true
+    }
+    fn capture(mut self,slot:usize,e:mut PlayerEffects){
+        if let entry=mut self.connections[slot]{
+            if let c=mut entry.value{
+                for t in e.told{
+                    if let EffectEvent.Removed(k)=t{
+                        if self.listening{self.effect_removals.push((slot,plugin_player(c),k))}
+                    }
+                }
+                e.told.clear()
+                c.player.effects=e.copy()
+                return
+            }
+        }
+        panic("no owner")
+    }
+    fn notify_effect_removals(mut self) {
+        if self.effect_removals.is_empty() { return }
+        let pending = self.effect_removals.copy()
+        self.effect_removals.clear()
+        for (slot, player, id) in pending {
+            if not self.plugins_listen(EVENT_PLAYER_EFFECT_REMOVED) { break }
+            if slot >= self.connections.len() { continue }
+            let active = {
+                let entry = self.connections[slot] else continue
+                let c = entry.value else continue
+                if c.closing or c.gone or c.player.removed or not in_world(c) or plugin_player(c) != player { continue }
+                c.player.effects.at(id) != none
+            }
+            var fields = JavaHashMap<String, Tag>()
+            let effect = entry_handle(REGISTRY_MOB_EFFECT, u32.wrap(id))
+            fields.insert(String("player"), Tag.Long(i64.wrap(player)))
+            fields.insert(String("effect"), Tag.Long(i64.wrap(effect.raw)))
+            fields.insert(String("active_again"), Tag.Byte(if active { 1 } else { 0 }))
+            _ = self.slot_event(slot, EVENT_PLAYER_EFFECT_REMOVED, fields)
+        }
+    }
+    fn barrier(mut self,name:str){self.phase=String(name);self.notify_effect_removals()}
+}
+fn main(){
+    let lf=LivingFacts.new(facts())
+    var a=Attributes()
+    a.set_base(lf.max_health,20.0)
+    a.set_base(lf.max_absorption,0.0)
+    var data=player_data()
+    data.set(HEALTH,Value.Float(20.0f32))
+    var status=Status()
+    var p=PlayerEffects()
+    var q=PlayerEffects()
+    var n=Network{connections:[some(Slot{value:some(Connection{raw:1u64})}),some(Slot{value:some(Connection{raw:2u64})})]}
+    for kind in [HASTE,FIRE_RESISTANCE,15]{
+        assert(p.add(lf,ActiveEffect.new(kind,200,0),none,mut a,mut data))
+    }
+    n.capture(0,mut p)
+    assert(p.remove_all(lf,mut a,mut data))
+    n.capture(0,mut p)
+    n.barrier("milk")
+    assert(p.add(lf,ActiveEffect.new(HASTE,200,0),none,mut a,mut data))
+    assert(p.remove(lf,HASTE,mut a,mut data))
+    n.capture(0,mut p)
+    assert(q.add(lf,ActiveEffect.new(FIRE_RESISTANCE,1,0),none,mut a,mut data))
+    _=tick(mut q,lf,mut a,mut data,mut status,1)
+    n.capture(1,mut q)
+    assert(p.add(lf,ActiveEffect.new(HASTE,200,0),none,mut a,mut data))
+    n.capture(0,mut p)
+    n.barrier("ordered")
+    // Hidden promotion is Updated, not Removed.
+    assert(p.add(lf,ActiveEffect.new(HASTE,1,1),none,mut a,mut data))
+    n.capture(0,mut p)
+    _=tick(mut p,lf,mut a,mut data,mut status,1)
+    assert(p.has(HASTE) and p.amplifier(HASTE)==0)
+    n.capture(0,mut p)
+    n.barrier("promoted")
+    // A reset's fresh effect owner contains no removal event; a stale socket
+    // cannot deliver its previously recorded gameplay notice to a reconnect.
+    p=PlayerEffects()
+    n.capture(0,mut p)
+    n.barrier("silent_reset")
+    assert(p.add(lf,ActiveEffect.new(HASTE,200,0),none,mut a,mut data))
+    assert(p.remove(lf,HASTE,mut a,mut data))
+    n.capture(0,mut p)
+    n.connections[0]=some(Slot{value:some(Connection{raw:3u64})})
+    n.barrier("stale")
+}

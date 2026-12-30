@@ -179,6 +179,30 @@ public final class StockWorldInitializer {
      * and immediately before publishing the new level marker. */
     static WorldTimeFiles.Image interruptedSettings(Path target) throws IOException {
         onlyChildren(target,Set.of(),Set.of("data","session.lock"));
+        return pristineSettingsImage(target);
+    }
+
+    /** D2685: only the previous level exists, but it is the exact
+     * metadata-only first creation, not an initialized or earlier played
+     * world. Preserve its generator rather than reapply server.properties.
+     * The empty plugin-data folder is created by the ordinary CLI before its
+     * failed bind; no plugin state, terrain, player or other data is admitted. */
+    static WorldTimeFiles.Image pristinePreviousSettings(Path target,Named backup)throws IOException{
+        onlyChildren(target,Set.of("level.dat_old","data","session.lock"),Set.of("plugin-data"));
+        Path pluginData=target.resolve("plugin-data");
+        if(!Files.notExists(pluginData,NOFOLLOW_LINKS))onlyChildren(pluginData,Set.of(),Set.of());
+        if(!backup.name().isEmpty()||!(backup.tag() instanceof CompoundTag root)
+                ||!root.children().keySet().equals(Set.of("Data"))
+                ||!(root.children().get("Data") instanceof CompoundTag data)
+                ||!(data.children().get("LastPlayed") instanceof LongTag time)||time.value()<0
+                ||!initialLevel(target,new BlockPos(0,0,0),false).write(time.value()).equals(data))
+            throw new IOException("previous-only uninitialized metadata is not the pristine stock first level");
+        var settings=pristineSettingsImage(target);
+        if(settings.bytes()==null)throw new IOException("Unable to read or access the world gen settings file! Refusing to replace the saved world's generator.");
+        return settings;
+    }
+
+    private static WorldTimeFiles.Image pristineSettingsImage(Path target)throws IOException{
         Path lock=target.resolve("session.lock");
         if(!Files.notExists(lock,NOFOLLOW_LINKS)&&!Files.isRegularFile(lock,NOFOLLOW_LINKS))
             throw existing(target);

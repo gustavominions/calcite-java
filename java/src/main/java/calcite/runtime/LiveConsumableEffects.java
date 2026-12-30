@@ -28,6 +28,12 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     private int ticks;
     private long revision;
     private final LinkedHashMap<Integer, Long> effectRevisions = new LinkedHashMap<>();
+    private java.util.function.BooleanSupplier listensRemoval;
+    private Consumer<MobEffects.Kind> removalReceipt;
+    void bindRemovalReceipt(java.util.function.BooleanSupplier listens,Consumer<MobEffects.Kind> receiver){
+        if(removalReceipt!=null)throw new IllegalStateException("effect removal owner already bound");
+        listensRemoval=java.util.Objects.requireNonNull(listens);removalReceipt=java.util.Objects.requireNonNull(receiver);
+    }
 
     record Effect(PlayerEffects.Snapshot state, long revision) {}
     record Presentation(float health, java.util.Map<Integer, Effect> effects,
@@ -123,6 +129,8 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                     effectRevisions.remove(removed.kind().id());
                     revision++;
                     send.accept(PlayMobEffectPackets.write(new PlayMobEffectPackets.Remove(entity, removed.kind().id())));
+                    if(removed.notifyOwner()&&removalReceipt!=null&&listensRemoval.getAsBoolean())
+                        removalReceipt.accept(removed.kind());
                 }
                 case PlayerEffects.Sound<Stack> sound -> sound(entity, "minecraft:" + sound.name(), null, send);
                 default -> { }
@@ -186,7 +194,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
 
     NbtCodec.CompoundTag write(NbtCodec.CompoundTag prior) { return effects.write(prior); }
     void clear() {
-        effects.removeAll(this);
+        effects.removeAll(this,false);
         ticks = 0;
     }
     public boolean canBeAffected(MobEffects.Kind kind) { return supported(kind); }

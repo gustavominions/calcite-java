@@ -395,6 +395,9 @@ public final class PreparedCohortService {
         default LoginConfigurationSession.Configuration networkConfiguration(LoginConfigurationSession.Configuration config)
                 throws IOException { return config; }
         default void beforeTick(long tick)throws IOException {}
+        /** Trusted ordinary stock observer, not a guest event registration. */
+        default boolean listensForStockEffectRemovals(){return false;}
+        default void stockEffectRemoved(Player player,calcite.game.MobEffects.Kind effect,boolean activeAgain)throws IOException{}
         default boolean listensForPlayerHeal(){return false;}
         default LiveItemEntities.HealDecision playerHeal(Player player,float amount,String reason)throws IOException {
             return new LiveItemEntities.HealDecision(false,amount);
@@ -964,6 +967,9 @@ public final class PreparedCohortService {
         if(tape!=null&&tape.mode()!=ReplayInputTape.Mode.RECORD)
             throw new IllegalArgumentException("online cohort accepts recording tapes only");
         var gates=new Gates();
+        record EffectRemoval(Slot slot,PreparedWorldPlay peer,calcite.game.MobEffects.Kind effect){}
+        var effectRemovals=new ArrayList<EffectRemoval>();
+
         var permits=new Semaphore(policy.capacity());
         var ids=new StockEntityIds();
         var selectorEntries=new java.util.concurrent.atomic.AtomicLong();
@@ -1140,6 +1146,9 @@ public final class PreparedCohortService {
                                                 new DirectItemUse(player(peer),hand,item,sneaking),DirectUseDecision.ALLOW));
                                 owner.withCohortHeal(afterTick::listensForPlayerHeal,
                                         (peer,amount,reason)->afterTick.playerHeal(player(peer),amount,reason));
+                                if(worldFactory!=null&&tape==null)
+                                    owner.withCohortEffectRemoval(afterTick::listensForStockEffectRemovals,
+                                            effect->effectRemovals.add(new EffectRemoval(slot,owner,effect)));
                                 owner.withCohortHeldSelection((peer,oldSlot,requested)->
                                         afterTick.allowHeldSelection(player(peer),oldSlot,requested));
                                 owner.withCohortMovement(new calcite.game.AuthoritativeMovement.MoveGate() {
@@ -2090,6 +2099,23 @@ public final class PreparedCohortService {
                     // Configuration replaces a listener, not the plugin-visible player session.
                     if(gates.registryPending())for(var peer:live)if(peer.refreshingStockRegistry())
                         peer.registryListedPeer().ifPresent(state->players.add(selectorPlayer(state,peer)));
+                    // Native tell_effects records the real removal packet; the
+                    // subsequent plugin barrier observes the actual final chain,
+                    // before level-change/state notifications. A retired/replaced
+                    // socket is never resolved to a different player's snapshot.
+                    if(!effectRemovals.isEmpty()){
+                        var pending=List.copyOf(effectRemovals);effectRemovals.clear();
+                        var current=new java.util.HashMap<Long,Player>();
+                        for(var p:players)if(p.connection()!=null)current.put(p.connection().liveConnection(),p);
+                        for(var notice:pending){
+                            if(!afterTick.listensForStockEffectRemovals())break;
+                            var slot=notice.slot();
+                            if(slot.closed||slot.finished||slot.owner!=notice.peer())continue;
+                            var p=current.get(slot.handle);if(p==null||!notice.peer().peerId().equals(p.id()))continue;
+                            var active=notice.peer().stockEffectActive(notice.effect());
+                            if(active.isPresent())afterTick.stockEffectRemoved(p,notice.effect(),active.get());
+                        }
+                    }
                     // Grant the local holder a single-use checkpoint of this settled cut.
                     // No owner or write can be used outside this callback or from another thread.
                     boolean keepPlaying;

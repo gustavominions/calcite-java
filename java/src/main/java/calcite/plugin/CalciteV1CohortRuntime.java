@@ -380,6 +380,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return host.entityDamage(region,view(Set.of(),loan),loan.snapshot(),source,by,baseline,tick);
     }
 
+    /** The trusted stock-only receipt is forwarded; guest event 70 is not
+     * added to the ABI 1.1 event map or dispatch table. */
+    @Override public boolean listensForStockEffectRemovals(){return next.listensForStockEffectRemovals();}
+    @Override public void stockEffectRemoved(PreparedCohortService.Player player,calcite.game.MobEffects.Kind effect,
+            boolean activeAgain)throws IOException{next.stockEffectRemoved(player,effect,activeAgain);}
+
     @Override public boolean listensForPlayerHeal(){
         return host!=null&&host.listensForEntityHeal()||next.listensForPlayerHeal();
     }

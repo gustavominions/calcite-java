@@ -67,6 +67,21 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
+    @Override public boolean listensForStockEffectRemovals(){
+        return plugins.listens("player_effect_removed")||next.listensForStockEffectRemovals();
+    }
+    @Override public void stockEffectRemoved(PreparedCohortService.Player player,calcite.game.MobEffects.Kind effect,
+            boolean activeAgain)throws IOException{
+        var connection=player.connection();
+        if(noticeWorld!=null&&connection!=null&&connection.peer()!=null&&connection.state()!=null&&connection.state().live()
+                &&connection.protocolState()==CalciteV1AdmissionView.PLAY&&player.selectorJoined()>0&&
+                plugins.listens("player_effect_removed"))
+            plugins.dispatch(new PluginEvent("player_effect_removed",PluginEvent.Scope.REGION,false,
+                    Map.of("player",uuid(player.id()),"effect",integer(effect.id()),
+                            "active_again",new byte[]{(byte)(activeAgain?1:0)}),Set.of()));
+        next.stockEffectRemoved(player,effect,activeAgain);
+    }
+
     @Override public boolean listensForDirectItemUse(){
         return plugins.listens("player_use_item")||next.listensForDirectItemUse();
     }
