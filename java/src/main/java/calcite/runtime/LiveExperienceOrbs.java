@@ -193,9 +193,12 @@ final class LiveExperienceOrbs {
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         var resident=new Resident(orb,tag,rotation.pitch());
         resident.lavaOwner=lavaCandidate&&seed.isPresent();
-        resident.waterOwner=canonical&&savedBodySeeds!=null&&seed.isPresent()&&!resident.lavaOwner&&!orb.onGround()
-                &&terrain.nativeOrbWater(p,v,true)!=null;
-        resident.nativePushCandidate=canonical&&!resident.lavaOwner&&!resident.waterOwner;
+        var water=canonical&&savedBodySeeds!=null&&seed.isPresent()&&!resident.lavaOwner&&!orb.onGround()
+                ?terrain.nativeOrbWater(p,v,true):null;
+        resident.waterOwner=water!=null;
+        // Do not revoke the already existing dry push candidate merely
+        // because this loaded dry body has a water boundary nearby.
+        resident.nativePushCandidate=canonical&&!resident.lavaOwner&&(water==null||!water.wet());
         resident.savedEscapeSeed=!resident.waterOwner&&!resident.lavaOwner&&seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
         admit(resident);return true;
     }
@@ -422,10 +425,19 @@ final class LiveExperienceOrbs {
                     if(pitch.isPresent())lavaBurnSound.accept(new ResidentIdleAmbient.Sound(LAVA_BURN,o.position(),pitch.get()));
                 }
                 if(resident.waterTurn!=null){
-                    // The proof covers only a free sweep; Body.land's water multiplier
-                    // clears even this turn's downward displacement. No splash, fire or hit.
-                    if(o.onGround()||resident.pendingLidMove)throw new IllegalStateException("changed orb water sweep");
-                    resident.fallDistance=0;resident.waterObserved=true;return;
+                    // Native ExperienceOrb does not record touched_water
+                    // during blocks_act, unlike ItemEntity and Living.
+                    // Only baseTick's entry depth clears this turn's fall,
+                    // even when the actual sweep enters or exits water.
+                    var end=new Vec3(old.x()+requested.x(),old.y()+requested.y(),old.z()+requested.z());
+                    if(o.onGround()||resident.pendingLidMove||!end.equals(o.position()))
+                        throw new IllegalStateException("changed orb water boundary sweep");
+                    if(resident.waterTurn.wet())resident.fallDistance=0;
+                    else{
+                        double dy=o.position().y()-old.y();
+                        if(dy<0)resident.fallDistance-=dy;
+                    }
+                    resident.waterObserved=true;return;
                 }
                 // Native base fluids, noCollision, move, speed and inside
                 // source reads precede the existing landing event. Proof
@@ -454,7 +466,10 @@ final class LiveExperienceOrbs {
                 // Losing the proof retires only this supplemental owner, never
                 // the already-admitted ordinary orb, its merge, or player tracking.
                 if(r.waterTurn==null)r.waterOwner=false;
-                else{r.fallDistance=0;o.setVelocity(r.waterTurn.velocity());}
+                else{
+                    if(r.waterTurn.wet()){r.fallDistance=0;r.nativePushCandidate=false;}
+                    o.setVelocity(r.waterTurn.velocity());
+                }
             }
             r.lavaTurn=false;
             if(r.lavaOwner){

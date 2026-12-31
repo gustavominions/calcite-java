@@ -1485,15 +1485,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return stockNonLavaSweep(at,v,half,height,reach,admission,true);
     }
     private Aabb stockNonLavaSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission,boolean requireWater){
+        return stockNonLavaSweep(at,v,half,height,reach,admission,requireWater,false);
+    }
+    private Aabb stockNonLavaSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission,boolean requireWater,boolean waterNearby){
         if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
                 ||!(residentFluids instanceof LiveFluidCurrents)
                 ||!Double.isFinite(at.x())||!Double.isFinite(at.y())||!Double.isFinite(at.z())
                 ||!(Math.abs(v.x())<=.25&&Math.abs(v.y())<=.25&&Math.abs(v.z())<=.25))return null;
         var column=ChunkPos.containing(at.x(),at.z());
         if(!level.fullResident(column)||!admission&&!level.blocksTicking(column))return null;
-        // The active water owner still covers ordinary water feet only.
-        // A terminal already-admitted burn may also prove actual air,
-        // without activating a dry or water movement owner.
+        // Generic item water still requires actual water feet. The
+        // separately proved orb boundary may start in air if the complete
+        // same-column neutral shell contains actual ordinary water.
         int stateAtFeet=level.block(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()))).orElse(-1);
         if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE&&(requireWater||stateAtFeet!=0))return null;
         var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);
@@ -1503,22 +1506,26 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var border=growthBorder.get();
         if(!column.equals(ChunkPos.containing(shell.minX(),shell.minZ()))||!column.equals(ChunkPos.containing(shell.maxX(),shell.maxZ()))
                 ||shell.minY()<minY||shell.maxY()>=maxY||border==null||!border.contains(sweep)||border.close(at.x(),at.z(),sweep))return null;
+        // Most ordinary dry orbs are in fluid-free sections. A held
+        // exact count rules out nearby water before any scalar shell walk.
+        if(waterNearby&&!residentFluids.hasFluidSections(column.x(),column.z(),floor(shell.minY()),floor(shell.maxY())))return null;
+        boolean sawWater=false;
         try(var proof=new HeldCollisionReads(level)){
             for(int y=floor(shell.minY());y<=floor(shell.maxY());y++)for(int z=floor(shell.minZ());z<=floor(shell.maxZ());z++)
                 for(int x=floor(shell.minX());x<=floor(shell.maxX());x++){
                     int state=proof.state(new BlockPos(x,y,z)).orElse(-1);
                     if(state<0)return null;
-                    if(state==0||registry.blockType(state)==WATER_TYPE)continue;
+                    if(state==0)continue;
+                    if(registry.blockType(state)==WATER_TYPE){sawWater=true;continue;}
                     if(!inertEscapeCube(state)||new Aabb(x,y,z,x+1,y+1,z+1).intersects(sweep))return null;
                 }
         }
-        return body;
+        return waterNearby&&!sawWater?null:body;
     }
     @Override public boolean nativeOrbBurnDeparture(Vec3 at,Vec3 v){
         // Same already-held neutral air/water sweep and body/eyes as the
-        // ordinary orb's water owner. Only this terminal observation can
-        // accept dry feet; the active water owner still requires positive
-        // ordinary water at entry and never crosses an unproved boundary.
+        // ordinary orb's boundary owner. This terminal observation needs
+        // no nearby water and never activates an ordinary fluid body.
         var body=stockNonLavaSweep(at,v,.25,.5,.30,false,false);if(body==null)return false;
         var delegate=(LiveFluidCurrents)residentFluids;
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
@@ -1531,12 +1538,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     /** ExperienceOrb.tick_start asks Body.update_fluids before eye buoyancy. The orb
      * intentionally never splashes or advances its body RNG when entering water. */
     @Override public LiveItemEntities.NativeProjectileFluid nativeOrbWater(Vec3 at,Vec3 v,boolean admission){
-        var body=stockWaterSweep(at,v,.25,.5,.30,admission);if(body==null)return null;
+        // Only an actual ordinary water neighborhood can take this seeded
+        // boundary owner. A dry free body far from water keeps its
+        // preceding dry read/escape owner unchanged.
+        var body=stockNonLavaSweep(at,v,.25,.5,.30,admission,false,true);if(body==null)return null;
         var delegate=(LiveFluidCurrents)residentFluids;
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)calcite.game.ExperienceOrb.EYES,floor(at.z())));
-        if(!reads.valid||fluid.waterDepth()<=0||fluid.lavaDepth()>0||!admission&&!level.acceptResidentReads(plan))return null;
-        return new LiveItemEntities.NativeProjectileFluid(true,fluid.waterEyes(),fluid.waterCurrent().push(.014,false,v));
+        if(!reads.valid||fluid.lavaDepth()>0||!admission&&!level.acceptResidentReads(plan))return null;
+        boolean wet=fluid.waterDepth()>0;
+        return new LiveItemEntities.NativeProjectileFluid(wet,fluid.waterEyes(),wet?fluid.waterCurrent().push(.014,false,v):v);
     }
     /** ItemEntity.tick_moving and tick_after each apply water current.
      * The held neutral shell encloses both reads and the complete one-turn
