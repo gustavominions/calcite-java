@@ -37,7 +37,9 @@ public final class StockQuietPlayerRainTest {
     public static void main(String[] args)throws Exception{
         boolean emit=args.length!=0;
         List<String> nativeRows=List.of();
-        if(args.length==2)nativeRows=Files.readAllLines(Path.of(args[1]),StandardCharsets.US_ASCII);
+        if(!emit)try(var in=Objects.requireNonNull(StockQuietPlayerRainTest.class.getResourceAsStream("stock-quiet-player-rain-source.tsv"))){
+            nativeRows=new String(in.readAllBytes(),StandardCharsets.US_ASCII).lines().toList();
+        }
         Path assets=Path.of(System.getenv("CALCITE_TEST_PLAY_ASSETS"));
         var climate=StockSpawnSettings.load(assets.resolve("server-26.4.1.jar"));
         var shapes=MovementShapeCatalog.builtin();var root=Files.createTempDirectory("player-rain-owner");

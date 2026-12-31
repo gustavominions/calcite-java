@@ -50,7 +50,7 @@ pub fn main(){
                 b.player=true;b.fire=fire
                 let seed=b.random.raw_seed()
                 if b.fire_tick(false){panic("unexpected on-fire pulse")}
-                let moves=[Movement{from:(old,75.0,8.5),to:(x,75.0,8.5)}]
+                var moves=List<Movement>(); moves.push(Movement{from:(old,75.0,8.5),to:(x,75.0,8.5)})
                 let(inside,_)=inside_told(f,w,moves,b.width,b.height,0.0,false)
                 if not inside.is_empty(){panic("not an air-only scene")}
                 let was=(b.burning(false),false,b.fire)
