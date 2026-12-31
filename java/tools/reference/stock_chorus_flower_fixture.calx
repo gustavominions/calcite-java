@@ -1,0 +1,93 @@
+/// Ordinary ChorusFlowerBlock native source, no generated features or dynamic entities.
+module test.stock_chorus_flower_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,NORTH,EAST,SOUTH,WEST,step_x,step_z}
+import worldgen.survive.{direction_property}
+import worldgen.interval.{Thrown}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+fn direction_name(d:i32)->String{return direction_property(d)}
+struct Plot{
+    plant:u32
+    flower:u32
+    air:u32
+    stone:u32
+    end:u32
+    scene:i32
+    height:i32
+    random:TapedRandom
+    edits:List<(i32,i32,i32,u32)>
+}
+impl Plot{
+    fn base(self,x:i32,y:i32,z:i32)->u32{
+        if x==8 and z==8{
+            if y==self.height{return self.flower}
+            if self.scene==1 and y==self.height+1{return self.stone}
+            if self.scene==2 and y==self.height+2{return self.stone}
+            if self.scene>=3 and self.scene<=6{
+                let n=if self.scene==3{1}else if self.scene==4{2}else if self.scene==5{4}else{5}
+                if y<self.height and y>=self.height-n{return self.plant}
+                if y==self.height-n-1{return if self.scene==6{self.stone}else{self.end}}
+            }else if self.scene!=7 and y==self.height-1{return self.end}
+        }
+        if self.scene==4 and y==self.height+1 and z==7 and x==8{return self.stone}
+        if self.scene==5 and y==self.height and z==7 and x==8{return self.stone}
+        if self.scene==7 and y==self.height-1 and z==7 and x==8{return self.stone}
+        return self.air
+    }
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32{
+        println("R\t{x}\t{y}\t{z}")
+        if not self.in_height(y){return self.air}
+        for i in (0..self.edits.len()).rev(){
+            let cell=self.edits[i]
+            if cell.0==x and cell.1==y and cell.2==z{return cell.3}
+        }
+        return self.base(x,y,z)
+    }
+    fn in_height(self,y:i32)->bool{_=self;return y>=0 and y<16}
+    fn change_refused(self,x:i32,y:i32,z:i32)->bool{
+        _=self;_=x+y+z;return false
+    }
+    fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        println("W\t{x}\t{y}\t{z}\t{state}\t{flags}")
+        self.edits.push((x,y,z,state));return true
+    }
+    fn next_int_below(mut self,bound:i32)->i32{
+        let value=self.random.next_int_below(bound)
+        println("D\t{bound}\t{value}");return value
+    }
+    fn level_event(self,id:i32,x:i32,y:i32,z:i32,data:i32){
+        _=self;println("E\t{x}\t{y}\t{z}\t{id}\t{data}")
+    }
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let plant=f.default_state(f.named_block("chorus_plant")!)
+    let flower=f.default_state(f.named_block("chorus_flower")!)
+    let end=f.default_state(f.named_block("end_stone")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    for scene in 0..9{
+        let y=if scene==8{15}else{8}
+        for age in 0..6{
+            let state=f.with_int(flower,"age",age)!
+            for index in 0..24{
+                let seed=i64(index*4093+17)
+                var level=Plot{plant:plant,flower:state,air:f.ids.air_state,stone:stone,end:end,
+                    scene:scene,height:y,random:TapedRandom.new(seed),edits:List<(i32,i32,i32,u32)>()}
+                println("C\t{scene}\t{age}\t{y}\t{seed}\t{state}")
+                grow_chorus_flower(f,mut level,state,8,y,8)!
+                println("Q\t{level.random.raw_seed_if_untaped()!}")
+            }
+        }
+    }
+}
