@@ -54,7 +54,10 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     /** Optional stock assets required when the save enables noise-world structures. */
     public record Structures(StructureAssets assets,JigsawPools pools,StockStructureTemplates templates) {
-        public Structures { Objects.requireNonNull(assets); Objects.requireNonNull(pools); Objects.requireNonNull(templates); }
+        public Structures {
+            Objects.requireNonNull(assets); Objects.requireNonNull(pools); Objects.requireNonNull(templates);
+            assets.bindSavedCampCatalog(pools);
+        }
     }
 
     private enum Kind { NOISE, FLAT, DEBUG }

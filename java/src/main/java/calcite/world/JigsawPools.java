@@ -173,6 +173,33 @@ public final class JigsawPools {
         int slash=name.indexOf('/');
         return slash>0 && families.contains(name.substring(0,slash));
     }
+    /** A detached saved-start owner needs the authored element identities
+     * and connector pool names, not the noise/placement worker or palettes.
+     * Build this from the already authenticated complete stock catalog. */
+    record SavedCampCatalog(Map<String,Set<Tag>> elements,Map<String,Set<String>> connectorPools) {
+        boolean contains(String pool,Tag element){return elements.getOrDefault(pool,Set.of()).contains(element);}
+        Set<String> connections(String template){return connectorPools.getOrDefault(template,Set.of());}
+    }
+    SavedCampCatalog savedCampCatalog(){
+        if(!completeStock())throw new IllegalArgumentException("complete stock jigsaw source required");
+        String prefix="minecraft:abandoned_camp/";
+        var authored=new HashMap<String,Set<Tag>>();
+        for(var pool:pools.values())if(pool.id().startsWith(prefix)){
+            var elements=new java.util.HashSet<Tag>();
+            for(var e:pool.weighted())elements.add(e.save());
+            authored.put(pool.id(),Set.copyOf(elements));
+        }
+        var connectors=new HashMap<String,Set<String>>();
+        for(var item:templates.entrySet())if(item.getKey().startsWith(prefix)){
+            var targets=new java.util.HashSet<String>();
+            for(var palette:item.getValue().palettes())for(var connector:palette)
+                if(connector.pool().startsWith(prefix))targets.add(connector.pool());
+            connectors.put(item.getKey(),Set.copyOf(targets));
+        }
+        if(authored.size()!=57||connectors.size()!=297)throw new IllegalStateException("incomplete stock saved camp catalog");
+        return new SavedCampCatalog(Map.copyOf(authored),Map.copyOf(connectors));
+    }
+
     boolean has(String key) { return pools.containsKey(key); }
     boolean completeStock() { return pools.size()==245 && templates.size()==1291; }
     Pool optionalPool(String key) { return pools.get(key); }

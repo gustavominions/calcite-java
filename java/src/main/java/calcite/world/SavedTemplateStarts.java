@@ -25,12 +25,12 @@ final class SavedTemplateStarts {
             if(!e.getKey().equals(SavedStructureIndex.stock(e.getKey()))
                     ||!(e.getValue() instanceof CompoundTag saved))continue;
             var next=start(e.getKey(),document.position(),saved,geometry,seed);
-            // The fifteen newly recognized camp names gain their exact
-            // current native geometry and strict saved-jigsaw receipt.
-            // This generic reload doesn't own their unbound old templates
-            // or processors; preserve any noncanonical raw camp rather
-            // than publishing inferred/missing-template geometry.
-            if(newSavedCamp(e.getKey())&&!saved.equals(next))continue;
+            // The fifteen newly recognized camp names may normalize
+            // only a BB reconstructed from their actual bound authored
+            // stock selected elements. An unbound/unknown, rewritten or
+            // mixed source stays intact; no placement is authorized.
+            if(newSavedCamp(e.getKey())&&!saved.equals(next)
+                    &&(next==null||!geometry.stockCampBounds(e.getKey(),document.position(),saved,next)))continue;
             if(next==null){
                 // Exact ordinary non-template native rejection is distinct
                 // from an unavailable/unknown piece. Leave the entire latter

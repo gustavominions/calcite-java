@@ -195,6 +195,90 @@ final class SavedTemplateGeometry {
         };
     }
 
+    /** Native saved_jigsaw_box of the actual selected stock camp elements.
+     * Only the physical BB may differ. Match exact authored tent/camp
+     * pools and, for a feature piece, an actual connector pool of the
+     * selected tent or camp template. No selected element or placement is guessed. */
+    boolean stockCampBounds(String name,ChunkPos at,CompoundTag original,CompoundTag loaded){
+        var catalog=assets.savedCampCatalog();
+        final String prefix="minecraft:abandoned_camp/";
+        if(catalog==null||packs.hasWorldChanges()||!stockJigsawStructure(name)
+                ||!name.startsWith("minecraft:abandoned_camp_"))return false;
+        String biome=name.substring("minecraft:abandoned_camp_".length());
+        var old=original.children();var next=loaded.children();
+        if(!old.keySet().equals(java.util.Set.of("ChunkX","ChunkZ","references","Children"))
+                ||!new IntTag(at.x()).equals(old.get("ChunkX"))||!new IntTag(at.z()).equals(old.get("ChunkZ"))
+                ||!(old.get("references") instanceof IntTag count)||count.value()<0
+                ||!(old.get("Children") instanceof ListTag pieces)||pieces.elementType()!=10
+                ||!(next.get("Children") instanceof ListTag corrected)||corrected.elementType()!=10
+                ||pieces.elements().size()<2||pieces.elements().size()>64
+                ||corrected.elements().size()!=pieces.elements().size())return false;
+        var sameHeader=new LinkedHashMap<>(old);sameHeader.put("Children",corrected);
+        if(!new CompoundTag(sameHeader).equals(loaded))return false;
+        String campPool=prefix+"camp/"+biome,tentPool=prefix+"tent/"+biome;
+        var treePools=new java.util.HashSet<String>();
+        for(int i=0;i<pieces.elements().size();i++){
+            if(!(pieces.elements().get(i) instanceof CompoundTag child)
+                    ||!(corrected.elements().get(i) instanceof CompoundTag after))return false;
+            var f=child.children();
+            if(!new StringTag("minecraft:jigsaw").equals(f.get("id"))
+                    ||!new IntTag(-1).equals(f.get("O"))||!new IntTag(0).equals(f.get("GD"))
+                    ||!(f.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                    ||!(after.children().get("BB") instanceof IntArrayTag nativeBox)||nativeBox.value().length!=6
+                    ||!(f.get("PosX") instanceof IntTag px)||!(f.get("PosY") instanceof IntTag py)||!(f.get("PosZ") instanceof IntTag pz)
+                    ||!(f.get("pool_element") instanceof CompoundTag element)
+                    ||!(f.get("rotation") instanceof StringTag rotation)
+                    ||!java.util.Set.of("NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90").contains(rotation.value())
+                    ||Math.abs((long)px.value()-(at.x()<<4))>128||Math.abs((long)pz.value()-(at.z()<<4))>128
+                    ||py.value()< -64||py.value()>=320)return false;
+            int[] b=bb.value();
+            if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                    ||b[0]>b[3]||b[1]>b[4]||b[2]>b[5]||b[1]<-2048||b[4]>2047)return false;
+            var same=new LinkedHashMap<>(f);same.put("BB",nativeBox);
+            if(!new CompoundTag(same).equals(after))return false; // all other data already canonical
+            var ef=element.children();String type=id(ef.get("element_type"));
+            if(type==null)return false;
+            StructureStarts.Box actual;
+            if(i<2){
+                if(!java.util.Set.of("minecraft:single_pool_element","minecraft:legacy_single_pool_element").contains(type)
+                        ||!catalog.contains(i==0?tentPool:campPool,element))return false;
+                String location=SavedStructureIndex.text(ef,"location");
+                if(!location.startsWith(prefix)||!canonicalStockPath(location.substring(10))||!assets.hasTemplate(location))return false;
+                var size=assets.size(location);
+                String resource="structure/"+location.substring(10)+".nbt";
+                if(size.x()<=0||size.y()<=0||size.z()<=0
+                        ||!noGeneratedOverride(generated.resolve("minecraft").resolve(resource))
+                        ||!packs.includesStock("minecraft",resource)||packs.resource("minecraft",resource).isPresent())return false;
+                var proc=ef.get("processors");
+                if(!SavedTemplateStarts.emptyInlineProcessors(proc)){
+                    if(!(proc instanceof StringTag processor)||!assets.stockProcessor(processor.value())
+                            ||!processor.value().startsWith("minecraft:")||!canonicalStockPath(processor.value().substring(10)))return false;
+                    String path="worldgen/processor_list/"+processor.value().substring(10)+".json";
+                    if(!packs.includesStock("minecraft",path)||packs.resource("minecraft",path).isPresent())return false;
+                }
+                if(i==0&&!catalog.connections(location).contains(campPool))return false;
+                // A tent can itself own an extra tree connector (e.g.
+                // the actual taiga tent7 pine), as can the camp body.
+                treePools.addAll(catalog.connections(location));
+                // Recompute from the authenticated stock size, not a cached
+                // generated/selected resource from some earlier inspection.
+                actual=bounds(size,px.value(),py.value(),pz.value(),turn(rotation.value()),0,0,0);
+            }else{
+                if(!type.equals("minecraft:feature_pool_element")||!(ef.get("feature") instanceof StringTag feature)
+                        ||!feature.value().startsWith("minecraft:")||!canonicalStockPath(feature.value().substring(10))
+                        ||!assets.stockPlacedFeature(feature.value()))return false;
+                boolean match=false;
+                for(String pool:treePools)if(pool.startsWith(prefix+"trees/")&&catalog.contains(pool,element)){match=true;break;}
+                if(!match)return false;
+                String path="worldgen/placed_feature/"+feature.value().substring(10)+".json";
+                if(!packs.includesStock("minecraft",path)||packs.resource("minecraft",path).isPresent())return false;
+                actual=new StructureStarts.Box(px.value(),py.value(),pz.value(),px.value(),py.value(),pz.value());
+            }
+            if(!actual.tag().equals(nativeBox))return false;
+        }
+        return true;
+    }
+
     private static boolean canonicalStockPath(String path){
         for(var part:path.split("/",-1))if(part.isEmpty()||part.equals(".")||part.equals(".."))return false;
         return true;

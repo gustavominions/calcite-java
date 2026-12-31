@@ -26,6 +26,8 @@ public final class StructureAssets {
     private final Map<?,?> classes;
     private final Map<?,?> biomeTags, templateSizes;
     private Map<String,Object> setTags=Map.of();
+    private Set<String> stockProcessors=Set.of(),stockPlacedFeatures=Set.of();
+    private volatile JigsawPools.SavedCampCatalog savedCampCatalog;
     private final List<StructurePlacements.Entry> sets;
     private final List<String> order;
 
@@ -74,9 +76,16 @@ public final class StructureAssets {
         var result=open(local);
         String prefix="data/minecraft/tags/worldgen/structure_set/";
         var tags=new HashMap<String,Object>();
+        var processors=new HashSet<String>();var features=new HashSet<String>();
+        final String processorPrefix="data/minecraft/worldgen/processor_list/",
+                featurePrefix="data/minecraft/worldgen/placed_feature/";
         try(var zip=bundle.worldEntries()){
             for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
                 String name=entry.getName();
+                if(name.endsWith(".json")){
+                    if(name.startsWith(processorPrefix))processors.add("minecraft:"+name.substring(processorPrefix.length(),name.length()-5));
+                    if(name.startsWith(featurePrefix))features.add("minecraft:"+name.substring(featurePrefix.length(),name.length()-5));
+                }
                 if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
                 byte[] raw=zip.readNBytes((1<<20)+1);
                 if(raw.length>1<<20)throw new IOException("structure-set tag exceeds limit");
@@ -85,8 +94,20 @@ public final class StructureAssets {
             }
         }
         result.setTags=Map.copyOf(tags);
+        result.stockProcessors=Set.copyOf(processors);result.stockPlacedFeatures=Set.copyOf(features);
         return result;
     }
+
+    /** Bind one detached projection of the actual verified stock pool
+     * owner, not a second jar scan or a mutable generator. An asset-only
+     * reader without the verified bundle remains unbound. */
+    synchronized void bindSavedCampCatalog(JigsawPools pools){
+        if(savedCampCatalog==null&&!stockProcessors.isEmpty()&&!stockPlacedFeatures.isEmpty()&&pools.completeStock())
+            savedCampCatalog=pools.savedCampCatalog();
+    }
+    JigsawPools.SavedCampCatalog savedCampCatalog(){return savedCampCatalog;}
+    boolean stockProcessor(String id){return stockProcessors.contains(id);}
+    boolean stockPlacedFeature(String id){return stockPlacedFeatures.contains(id);}
 
     List<String> setTag(String name) {
         var out=new java.util.LinkedHashSet<String>();
