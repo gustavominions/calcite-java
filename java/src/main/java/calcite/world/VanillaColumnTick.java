@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
@@ -13,10 +14,21 @@ import java.util.random.RandomGenerator;
 public final class VanillaColumnTick {
     public record Edit(BlockPos pos, int state, int flags) {}
     private static final Holder HOLDER = new Holder();
+    private static final int[][] SIDES={{0,-1},{1,0},{0,1},{-1,0}};
     private static final class Holder {
         final ChunkSectionNbt.Registry registry = VanillaWorldRegistries.v26_4_1().blockStates();
         final int air = id("air"), caveAir = id("cave_air"), voidAir = id("void_air"), flower = id("cactus_flower");
         final int[] cane = ages("sugar_cane"), cactus = ages("cactus");
+        final VanillaWorldRegistries blocks=VanillaWorldRegistries.v26_4_1();
+        final int cactusType=blocks.blockTypeId("minecraft:cactus"),caneType=blocks.blockTypeId("minecraft:sugar_cane");
+        final int sand=blocks.blockTypeId("minecraft:sand"),redSand=blocks.blockTypeId("minecraft:red_sand"),
+                suspiciousSand=blocks.blockTypeId("minecraft:suspicious_sand");
+        final byte[] age=ageIndex();
+        private byte[] ageIndex(){
+            var index=new byte[registry.size()];Arrays.fill(index,(byte)-1);
+            for(int i=0;i<16;i++){index[cane[i]]=(byte)i;index[cactus[i]]=(byte)i;}
+            return index;
+        }
         int id(String name) { return registry.decode(new StringTag("minecraft:" + name)); }
         int[] ages(String name) {
             int[] result = new int[16];
@@ -35,9 +47,30 @@ public final class VanillaColumnTick {
         return new BlockPos(p.x() + x, p.y() + y, p.z() + z);
     }
 
-    private static int age(int state, int[] stages) {
-        for (int i = 0; i < stages.length; i++) if (stages[i] == state) return i;
-        return -1;
+    private static int age(int state) {
+        return state>=0&&state<HOLDER.age.length?HOLDER.age[state]:-1;
+    }
+    private static int type(int state) {
+        return state>=0&&state<HOLDER.age.length?FeatureFacts.blockId(state):-1;
+    }
+    private static boolean air(int state) {
+        return state==HOLDER.air||state==HOLDER.caveAir||state==HOLDER.voidAir;
+    }
+    /** An exact flags260 age increment/reset, never an ordinary placement
+     * or a change to any other stock state. */
+    public static boolean hiddenAgeTransition(int before,int after){
+        int age=age(before);if(age<0)return false;
+        int[] stages=type(before)==HOLDER.cactusType?HOLDER.cactus:HOLDER.cane;
+        return after==stages[(age+1)&15];
+    }
+    /** Native reference support for a cactus, including the read below it
+     * after N/E/S/W checks and the liquid exclusion above. */
+    public static boolean cactusSurvives(BlockPos pos,ToIntFunction<BlockPos> blocks,
+            IntPredicate solidOrLava,IntPredicate liquidBlock){
+        for(var d:SIDES)if(solidOrLava.test(blocks.applyAsInt(at(pos,d[0],0,d[1]))))return false;
+        int below=type(blocks.applyAsInt(at(pos,0,-1,0)));
+        return (below==HOLDER.cactusType||below==HOLDER.sand||below==HOLDER.redSand||below==HOLDER.suspiciousSand)
+                &&!liquidBlock.test(blocks.applyAsInt(at(pos,0,1,0)));
     }
 
     /** solidOrLava tests the horizontal neighbors for cactus survival. */
@@ -50,39 +83,24 @@ public final class VanillaColumnTick {
     }
     public static List<Edit> tick(int state,BlockPos pos,ToIntFunction<BlockPos> blocks,
                                   IntPredicate solidOrLava,IntPredicate liquidBlock,RandomGenerator random) {
-        int age = age(state, HOLDER.cane);
-        boolean cactus = age < 0;
-        int[] stages = cactus ? HOLDER.cactus : HOLDER.cane;
-        if (cactus) age = age(state, stages);
-        if (age < 0) return List.of();
-        int aboveState = blocks.applyAsInt(at(pos, 0, 1, 0));
-        if (aboveState != HOLDER.air && aboveState != HOLDER.caveAir && aboveState != HOLDER.voidAir) return List.of();
-        int height = 1;
-        int type = stages[0];
-        var registry = VanillaWorldRegistries.v26_4_1();
-        int blockType = registry.blockType(type);
-        while (registry.blockType(blocks.applyAsInt(at(pos, 0, -height, 0))) == blockType) {
+        int age=age(state);
+        if(age<0||!air(blocks.applyAsInt(at(pos,0,1,0))))return List.of();
+        int blockType=type(state);boolean cactus=blockType==HOLDER.cactusType;
+        int[] stages=cactus?HOLDER.cactus:HOLDER.cane;
+        int height=1;
+        while(type(blocks.applyAsInt(at(pos,0,-height,0)))==blockType){
             height++;
-            if (cactus && height == 3 && age == 15) return List.of();
-            if (!cactus && height >= 3) return List.of();
+            if(cactus&&height==3&&age==15)return List.of();
         }
-        var edits = new ArrayList<Edit>(2);
-        BlockPos above = at(pos, 0, 1, 0);
-        if (cactus && age == 8) {
-            boolean canGrow = true;
-            for (BlockPos side : List.of(at(above, 1, 0, 0), at(above, -1, 0, 0),
-                    at(above, 0, 0, 1), at(above, 0, 0, -1)))
-                if (solidOrLava.test(blocks.applyAsInt(side))) { canGrow = false; break; }
-            // canSurvive of the would-be cactus at the flower's position also
-            // excludes liquid one more block above it, before the chance draw.
-            if (canGrow && !liquidBlock.test(blocks.applyAsInt(at(above,0,1,0)))
-                    && random.nextDouble() <= (height >= 3 ? 0.25 : 0.1))
-                edits.add(new Edit(above, HOLDER.flower, 3));
-        } else if (age == 15 && height < 3) {
-            edits.add(new Edit(above, stages[0], 3));
-            edits.add(new Edit(pos, stages[0], 0));
+        if(!cactus&&height>=3)return List.of();
+        var edits=new ArrayList<Edit>(2);var above=at(pos,0,1,0);
+        if(cactus&&age==8&&cactusSurvives(above,blocks,solidOrLava,liquidBlock)){
+            if(random.nextDouble()<=(height>=3?0.25:0.1))edits.add(new Edit(above,HOLDER.flower,3));
+        }else if(age==15&&height<3){
+            edits.add(new Edit(above,stages[0],3));
+            edits.add(new Edit(pos,stages[0],260));
         }
-        if (age < 15) edits.add(new Edit(pos, stages[age + 1], 0));
+        if(age<15)edits.add(new Edit(pos,stages[age+1],260));
         return List.copyOf(edits);
     }
 }

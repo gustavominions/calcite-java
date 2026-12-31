@@ -1,0 +1,85 @@
+/// Pinned local cactus/cane growth, hidden ages and ordered support reads.
+module test.stock_column_plant_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,horizontal,step_x,step_z}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import worldgen.interval.{Thrown}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+const UPDATE_ALL:i32=3
+pub struct Plot{
+    before:u32
+    plant:u32
+    soil:u32
+    height:i32
+    scene:i32
+    air:u32
+    stone:u32
+    water:u32
+    lava:u32
+    slab:u32
+    random:TapedRandom
+}
+impl Plot{
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32{
+        println("R\t{x}\t{y}\t{z}")
+        if x==8 and z==8{
+            if y==8{return self.before}
+            if y<8 and y>8-self.height{return self.plant}
+            if y==8-self.height{return self.soil}
+            if y==9 and self.scene==1{return self.stone}
+            if y==10 and self.scene==3{return self.water}
+        }
+        if y==9{
+            if self.scene==2 and x==7 and z==8{return self.stone}
+            if self.scene==4 and ((x==8 and z==7) or (x==7 and z==8)){return self.stone}
+            if self.scene==5 and x==9 and z==8{return self.lava}
+            if self.scene==6 and x==8 and z==9{return self.slab}
+        }
+        return self.air
+    }
+    fn state(self,f:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{_=f;return self.spawn_state(x,y,z)}
+    fn set_block(self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        _=self;println("W\t{x}\t{y}\t{z}\t{state}\t{flags}");return true
+    }
+    fn next_double(mut self)->f64{return self.random.next_double()}
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:16,sea:0},sky_light:true,gen_depth:16}
+    let stone=f.default_state(f.named_block("stone")!)
+    let water=f.default_state(f.named_block("water")!)
+    let lava=f.default_state(f.named_block("lava")!)
+    let slab=f.default_state(f.named_block("stone_slab")!)
+    for kind in 0..2{
+        let cactus=kind==0
+        let plant=f.default_state(f.named_block(if cactus{"cactus"}else{"sugar_cane"})!)
+        let soil=f.default_state(f.named_block(if cactus{"sand"}else{"dirt"})!)
+        for age in 0..16{
+            let before=f.with_int(plant,"age",age)!
+            for height in 1..6{
+                for scene in 0..(if cactus{7}else{2}){
+                    for index in 0..(if cactus and age==8{24}else{1}){
+                        let seed=i64(index*4093+17)
+                        var level=Plot{before:before,plant:plant,soil:soil,height:height,scene:scene,air:f.ids.air_state,stone:stone,water:water,lava:lava,slab:slab,random:TapedRandom.new(seed)}
+                        println("S\t{kind}\t{age}\t{height}\t{scene}\t{seed}\t{before}")
+                        if cactus{grow_cactus(e,mut level,before,8,8,8)!}
+                        else{grow_cane(f,level,before,8,8,8)!}
+                        println("Q\t{level.random.raw_seed_if_untaped()!}")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1422,6 +1422,19 @@ public final class LivePlayWorld {
                 &&LiveChunkEditor.canReplace(held.get(),position(pos),next);
     }
 
+    /** Native hidden cactus/cane age increment or reset. Keep the
+     * ordinary replace flags gate unchanged: only our current held
+     * same-block stock age transition may publish flags260 here. */
+    boolean advanceStockColumnAge(BlockPos pos,int before,int after)throws IOException{
+        check();flush();
+        if(!calcite.world.VanillaColumnTick.hiddenAgeTransition(before,after)||
+                level.block(pos).orElse(-1)!=before||!stockPlantCell(pos,after))return false;
+        var edit=level.lighting().replace(position(pos),after);
+        if(edit.isEmpty())return false;
+        finishReplacement(edit.get(),before,260);
+        return true;
+    }
+
     /** Exact ordinary soil transformer: a held expected state, durable
      * state first, loot/wear before outward flags11, then sound/event. */
     boolean replaceStockSoilTool(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{

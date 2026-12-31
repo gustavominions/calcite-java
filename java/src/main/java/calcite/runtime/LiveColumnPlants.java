@@ -13,7 +13,6 @@ final class LiveColumnPlants {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final int CACTUS=R.blockTypeId("minecraft:cactus"),CANE=R.blockTypeId("minecraft:sugar_cane"),
             FROSTED=R.blockTypeId("minecraft:frosted_ice");
-    private static final Set<Integer> CACTUS_SOIL=types("sand","red_sand","suspicious_sand");
     private static final Set<Integer> CANE_SOIL=types("coarse_dirt","dirt","grass_block","moss_block","mud",
             "muddy_mangrove_roots","mycelium","pale_moss_block","podzol","red_sand","rooted_dirt","sand","suspicious_sand");
     private static final Direction[] SIDES={Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST};
@@ -34,13 +33,9 @@ final class LiveColumnPlants {
         int type=R.blockType(state);
         try {
             if(type==CACTUS){
-                for(var dir:SIDES){
-                    int n=known(blocks.applyAsInt(dir.move(at)));
-                    if(fluids.solid(n)||fluids.liquid(n).id()==fluids.lavaFluid())return 0;
-                }
-                int soil=R.blockType(known(blocks.applyAsInt(at.offset(0,-1,0))));
-                return (soil==CACTUS||CACTUS_SOIL.contains(soil))
-                        &&!fluids.liquidBlock(known(blocks.applyAsInt(at.offset(0,1,0))))?1:0;
+                var pos=new calcite.world.BlockPos(at.x(),at.y(),at.z());
+                return VanillaColumnTick.cactusSurvives(pos,p->known(blocks.applyAsInt(new BlockPos(p.x(),p.y(),p.z()))),
+                        s->fluids.solid(s)||fluids.liquid(s).id()==fluids.lavaFluid(),fluids::liquidBlock)?1:0;
             }
             var below=at.offset(0,-1,0);
             int support=R.blockType(known(blocks.applyAsInt(below)));
@@ -65,7 +60,10 @@ final class LiveColumnPlants {
                     s->fluids.solid(s)||fluids.liquid(s).id()==fluids.lavaFluid(),fluids::liquidBlock,random);
             for(var edit:body){
                 var p=edit.pos();
-                if(world.replace(new BlockPos(p.x(),p.y(),p.z()),edit.state(),edit.flags()).isEmpty())break;
+                var target=new BlockPos(p.x(),p.y(),p.z());
+                if(edit.flags()==260){
+                    if(!target.equals(at)||!world.advanceStockColumnAge(at,state,edit.state()))break;
+                }else if(world.replace(target,edit.state(),edit.flags()).isEmpty())break;
             }
         }catch(Missing unavailable){/* retry on a later random tick */}
         return true;
