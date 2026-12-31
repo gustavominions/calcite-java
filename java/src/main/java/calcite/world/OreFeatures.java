@@ -31,6 +31,7 @@ final class OreFeatures {
     private final int size;
     private final float discard;
     private final boolean allPure,anyAirTarget;
+    private final StockDiscardOreColumns stockDiscard;
 
     OreFeatures(Map<?,?> config,FeatureFacts facts) {
         var parsed=new ArrayList<Target>();
@@ -58,6 +59,7 @@ final class OreFeatures {
         size=config.containsKey("size")?SurfaceAssets.i(config.get("size")):0;
         discard=config.containsKey("discard_chance_on_air_exposure")?(float)SurfaceAssets.number(config.get("discard_chance_on_air_exposure")):0f;
         if(size<0||size>64||discard<0f||discard>1f) throw new IllegalArgumentException("invalid ore configuration");
+        stockDiscard=StockDiscardOreColumns.read(config,facts,discard);
     }
 
     private static Rule read(Object raw,FeatureFacts facts,int depth) {
@@ -139,7 +141,8 @@ final class OreFeatures {
             spheres[index+2]=z0+age*(z1-z0); spheres[index+3]=radius;
             max=Math.max(max,radius);
         }
-        long bounds=occupiedBounds(w,bx,bz,side,y0,y1,max);
+        boolean stockInterval=stockDiscard!=null&&stockDiscard.eligible(w,r,p,bx,bz,side);
+        long bounds=occupiedBounds(w,bx,bz,side,y0,y1,max,stockInterval);
         int lowY=(int)(bounds>>32),highY=(int)bounds;
         if(lowY>highY)return false;
         double dx=x1-x0,dy=y1-y0,dz=z1-z0,step=Math.sqrt(dx*dx+dy*dy+dz*dz)/size;
@@ -183,14 +186,16 @@ final class OreFeatures {
         }
         if(allPure&&discard<=0f)
             return placePureColumns(w,r,bx,bz,side,firstX,lastX,firstZ,lastZ,lower,upper);
+        if(stockInterval)
+            return placeStockDiscardColumns(w,r,bx,bz,side,firstX,lastX,firstZ,lastZ,lower,upper);
         return placeColumns(w,r,bx,bz,side,firstX,lastX,firstZ,lastZ,lower,upper);
     }
 
     /** Native can reject or tighten empty bands only after every sphere
-     * radius draw and only when an air state cannot match a pure rule. */
-    private long occupiedBounds(FeatureRegion w,int bx,int bz,int side,double y0,double y1,double max){
+     * radius draw and when stock no-air target ownership is proven. */
+    private long occupiedBounds(FeatureRegion w,int bx,int bz,int side,double y0,double y1,double max,boolean stockInterval){
         int lowY=w.level().minY(),highY=w.level().topExclusive()-1;
-        if(allPure&&!anyAirTarget&&w.level().height()<=1024){
+        if((allPure&&!anyAirTarget||stockInterval)&&w.level().height()<=1024){
             int vyLo=Math.max(lowY,(int)Math.floor(Math.min(y0,y1)-max));
             int vyHi=Math.min(highY,(int)Math.floor(Math.max(y0,y1)+max)+1);
             if(vyLo>vyHi)return ((long)vyLo<<32)|(vyHi&0xffffffffL);
@@ -213,6 +218,24 @@ final class OreFeatures {
             if(lower[i]==Integer.MAX_VALUE)continue;
             for(int y=lower[i];y<=upper[i];y++){
                 var site=new Pos(bx+x,y,bz+z);
+                if(w.canWrite(site)&&at(w,r,site,true))placed=true;
+            }
+        }
+        return placed;
+    }
+
+    /** Actual native non-pure authored height/tag + air-discard intervals. */
+    private boolean placeStockDiscardColumns(FeatureRegion w,WorldgenRandom r,int bx,int bz,int side,
+                                             int firstX,int lastX,int firstZ,int lastZ,int[] lower,int[] upper){
+        boolean placed=false;
+        for(int x=firstX;x<=lastX;x++)for(int z=firstZ;z<=lastZ;z++){
+            int i=x*side+z;
+            if(lower[i]==Integer.MAX_VALUE)continue;
+            int wx=bx+x,wz=bz+z;
+            int count=stockDiscard.placeColumn(w,r,wx,wz,lower[i],upper[i],discard);
+            if(count>=0){placed|=count>0;continue;}
+            for(int y=lower[i];y<=upper[i];y++){
+                var site=new Pos(wx,y,wz);
                 if(w.canWrite(site)&&at(w,r,site,true))placed=true;
             }
         }

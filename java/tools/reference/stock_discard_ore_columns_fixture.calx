@@ -1,0 +1,128 @@
+/// Actual non-pure ordinary authored discarded ores, ordered generic interval/read/air RNG.
+module test.stock_discard_ore_columns_fixture
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,Feature,place_placed}
+import worldgen.generator.{GenSetup}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.scheduler.{Generator}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{air_filled}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn physical(folder:String,raw:List<u8>,at:ChunkPos,logs:mut List<Entry>){
+    make_dir_all(folder.copy())!;write(join(folder.copy(),"raw.nbt"),raw.copy())!
+    let path=join(folder,"region");make_dir_all(path.copy())!
+    var files=RegionStorage.new(path.copy(),true)
+    files.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    files.close()!
+    var cold=RegionStorage.new(path,true)
+    let body=cold.read_stored(at,mut logs)! ?? panic("native cold full")
+    assert((unpack(at,body,mut logs)! ?? panic("native full raw"))==raw,"native ore cold FULL bytes")
+    cold.close()!
+}
+pub fn main(){
+    assert(args().len()==2,"pinned vanilla jar and output folder")
+    let folder=args()[1].copy();var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy()}
+    let format=ChunkFormat.new(regs)!;let data=Data.of_zip(jar.copy())
+    let forest=biomes.id(Identifier{namespace:"minecraft",path:"forest"})!
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    let deep=f.default_state(f.named_block(String("deepslate"))!)
+    let tuff=f.default_state(f.named_block(String("tuff"))!)
+    let water=f.default_state(f.named_block(String("water"))!)
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let cave=f.default_state(f.named_block(String("cave_air"))!)
+    for name in ["ore_coal_buried","ore_diamond_buried","ore_diamond_large","ore_diamond_medium","ore_diamond_small","ore_gold_buried","ore_lapis_buried"]{
+        var cat=Catalog.new()
+        let feature=cat.read_placed(data,f,rd,parse("\{\"feature\":\"minecraft:{name}\",\"placement\":[]\}")!)!
+        let fi=cat.placed[feature].feature
+        let info=match cat.features[fi]{Feature.Ore{info,..}=>info,_=>panic("expected actual authored ore"),}
+        assert(not info.all_pure and not info.any_air_target and info.nt==4usize,"native nonpure no-air stock four rows")
+        let gen=Gen.new(Env{facts:f.copy(),ctx:GenContext{min_y:-32,depth:128,sea:63},sky_light:true,gen_depth:128},cat,Decoration.empty(),Temperatures.read(data,biomes,[forest])!)
+        for mode in 0..4{
+            let seed=i64(mode)*-77051+42
+            let cx=if mode%2==0{-3}else{2};let cz=if mode%3==0{-4}else{5}
+            var chunks=List<RegionChunk>();var zoomed=List<Shared<List<i32>>>();var initial=List<u8>()
+            for ci in 0..9{
+                let bx=(cx-1+ci%3)*16;let bz=(cz-1+ci/3)*16
+                var filled=air_filled(-32,128)
+                for i in 0..32768usize{
+                    let x=bx+i32.wrap(i%16usize);let y=i32.wrap(i/256usize)-32;let z=bz+i32.wrap(i/16usize%16usize)
+                    let p=(x*7+z*3+y)&15
+                    let s=if mode==3 or (mode==2 and y>=-16 and y<80){if p==0{cave}else{f.ids.air_state}}
+                        else if mode==1 and p<=4{if p==0{cave}else if p==1{water}else{f.ids.air_state}}
+                        else if p==5{stone}else if p==6{deep}else if p==7{bedrock}else{tuff}
+                    if s!=f.ids.air_state{filled.set_state(i,s)}
+                    word(mut initial,s)
+                }
+                filled.ocean_floor=[96;256];filled.world_surface=[96;256]
+                chunks.push(RegionChunk.of(f,filled));zoomed.push(Shared([forest;512]))
+            }
+            var r=Region.around(cx,cz,chunks,Zoom{chunk_x:cx,chunk_z:cz,min_y:-32,height:128,seed:seed,chunks:zoomed},seed,0,AnyRandom.of(true,seed))
+            assert(r.chunk_reach==1,"actual native reach-one ore")
+            var turn=0
+            for y in [-28,-1,3,4,15,16,32,60,94]{
+                let x=cx*16+if turn%2==0{0}else{15}
+                let z=cz*16+if turn%3==0{0}else{15}
+                let rng_seed=seed+i64(turn)*81251
+                var random=WorldgenRandom.new(XoroshiroRandom.new(rng_seed))
+                let placed=place_placed(gen,mut r,mut random,feature,x,y,z,false)!
+                println("ore|{name}|{mode}|{turn}|{rng_seed}|{cx}|{cz}|{x}|{y}|{z}|{if placed{1}else{0}}|{random.next_long()}")
+                turn+=1
+            }
+            var states=List<u8>();var marks=List<u8>();var counts=List<u8>();var changed=0
+            for c in r.chunks{
+                for i in 0..32768usize{
+                    let s=if i<c.filled.state_len(){c.filled.state_at(i)}else{f.ids.air_state}
+                    let off=states.len();word(mut states,s)
+                    if states[off]!=initial[off] or states[off+1usize]!=initial[off+1usize] or states[off+2usize]!=initial[off+2usize] or states[off+3usize]!=initial[off+3usize]{changed+=1}
+                }
+                for count in c.non_air{num(mut counts,count)}
+                for marked in c.filled.marked{word(mut marks,u32.wrap(marked.len()));for m in marked{word(mut marks,u32(m))}}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()]{word(mut marks,u32.wrap(ticks.len()));for t in ticks{word(mut marks,t.kind);num(mut marks,t.x);num(mut marks,t.y);num(mut marks,t.z);num(mut marks,t.priority)}}
+            }
+            println("end|{name}|{mode}|{changed}|{hex(sha256(states))}|{hex(sha256(counts))}|{hex(sha256(marks))}")
+        }
+    }
+    let setup=GenSetup{settings:String("minecraft:overworld"),blocks:blocks.copy(),fluids:fluids,biomes:biomes,table:table,uncarvable:blocks.tag_values(String("uncarvable")),seed:42,structures:false}
+    var generator=Generator.new(data,setup)!
+    let at=ChunkPos{x:0,z:1};let (chunk,rest)=generator.full(at.x,at.z)!
+    var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut raw)!
+    physical(join(folder,"ores"),raw.copy(),at,mut logs)
+    println("full|{at.x}|{at.z}|{raw.len()}|{hex(sha256(raw))}")
+}
