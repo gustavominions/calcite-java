@@ -144,6 +144,49 @@ public final class ClimateBiomeSource {
             return List.copyOf(out);
         }
 
+        /** Native ordinary worker biome block job: an aligned 4x4 chunk
+         * block, Z-major chunks and section/X/Y/Z within each chunk, with
+         * one stateful last leaf carried across all sixteen bodies.
+         * Written sources, contextful samplers, blending and nonstock
+         * graphs deliberately retain their existing scalar owner. */
+        boolean stockBlockEligible(){
+            return kind==Kind.MULTI_NOISE&&namedClimatePreset&&tree.boxes!=null
+                    &&biomeRegistry==VanillaWorldRegistries.v26_4_1().biomes()
+                    &&cacheDepth&&climate.stockClimateBlockEligible();
+        }
+
+        java.util.Optional<List<List<RuntimePalette>>> quartBlock4x4(ChunkPos block,int minY,int height){
+            if(!stockBlockEligible())return java.util.Optional.empty();
+            // Limit this ordinary stock lane to the admitted world bounds
+            // and complete sections, never wrap chunk/block coordinates.
+            if((minY&15)!=0||(height&15)!=0||height<16||height>384||minY< -64
+                    ||(long)minY+height>320)return java.util.Optional.empty();
+            long cx=4L*block.x(),cz=4L*block.z();
+            final int limit=30_000_000>>4;
+            if(cx< -limit||cz< -limit||cx+3>=limit||cz+3>=limit)return java.util.Optional.empty();
+            int qx=(int)cx<<2,qz=(int)cz<<2,qy=minY>>2;
+            var values=climate.stockClimateBlock(context,qx,qy,qz);
+            var chunks=new ArrayList<List<RuntimePalette>>(16);
+            int n=height>>4;
+            for(int czOff=0;czOff<4;czOff++)for(int cxOff=0;cxOff<4;cxOff++){
+                var columns=new LowColumns(); // native column proof resets at each chunk
+                var sections=new ArrayList<RuntimePalette>(n);
+                for(int s=0;s<n;s++){
+                    RuntimePalette section=null;
+                    for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++){
+                        int gx=(cxOff<<2)+x,gz=(czOff<<2)+z,col=(gz<<4)|gx;
+                        String found=columns.choose((z<<2)|x,values.at(col,qy+(s<<2)+y));
+                        int id=biomeRegistry.decode(new StringTag(found));
+                        if(section==null)section=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,biomeRegistry.size(),id);
+                        section.set(x,y,z,id);
+                    }
+                    sections.add(section);
+                }
+                chunks.add(List.copyOf(sections));
+            }
+            return java.util.Optional.of(List.copyOf(chunks));
+        }
+
         private final class LowColumns{
             private final Node[] same=new Node[16],low=new Node[16];
             private final long[] sameDepth=new long[16],lowDepth=new long[16];

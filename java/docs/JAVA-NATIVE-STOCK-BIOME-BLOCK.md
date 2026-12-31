@@ -1,0 +1,82 @@
+# native ordinary biome block job
+
+The pinned native `Generator.biomes` first tries
+`SourceBiomes.block_4x4` / `BiomeSource.block_4x4_in` for an
+unblended, aligned 4x4 chunk job. The previous Java resolver only
+provided independent chunk and point paths.
+
+The new ordinary Java batch is admitted for the named, packed stock
+multi-noise source and the three pinned point-pure Overworld climate
+graphs (ordinary, amplified, large biomes). The five horizontal
+channels have one quantized 16x16 quart plane. The depth root has the
+proved ordinary f32 offset and Y gradient: preserve the original
+gradient/add/quantize order for every Y sample. No value survives the
+batch or is shared across seeds, graph instances or callers. Use the
+native Z-major chunk order, then section/X/Y/Z. The low-depth and
+same-leaf proofs reset at every chunk, while the resolver's actual
+last leaf is retained across the sixteen chunks and subsequent
+point requests. Return independent ordinary noise-biome palettes.
+The point and per-chunk owners, written sources, contextful graphs,
+fixed and Nether sources, blending and outside/unaligned geometry
+remain unchanged.
+
+## exact native receipt
+
+`java/tools/native_stock_biome_block.calx` executes the actual
+native block method, not a Java-authored approximation. Build as a
+sibling module in the pinned Calx d41d6e119a66 checkout using its
+verified stock 26.4.1 bundle. Two seeds and three signed block cuts,
+including the exact world-edge aligned block and one partial Y
+range, exercise the real job plus previous/following point requests:
+
+- 18 native blocks, 288 complete chunk quart bodies, 319,488 exact
+  biome IDs against actual native and the existing ordered Java
+  per-chunk resolver.
+- 192 post-block point/last-leaf pairs, six native Nether declines.
+  The previous leaf is also checked before the first batch for
+  each source.
+- Overflow, section, depth and fixed-source refusals retain state.
+- 1,280,992 raw native bytes; SHA-256
+  `5cdfe14c0e195d6cc4bf7238fc6cb80d376c600492663d39bf4c02efbc8c610e`.
+
+Run `NativeStockBiomeBlockTest` against the sealed compressed
+fixture, or pass newly generated raw native bytes. No GPU, device,
+provider, custom world generation, blended source, whole-server
+performance or new runtime authority is implied.
+
+## scoped owner cost (no default switch)
+
+`java/tools/BenchmarkStockBiomeBlock.java` compares exactly the same
+sixteen ordinary packed quart bodies in native order, with separate
+fresh JVMs A/B/B/A/A/B, CPU 5, JDK 21, 384 MiB, 30 warm and 24
+measured jobs per process. Each measured sweep had the same raw
+ID digest `c32798e5e7eb61d3`. Median-of-process medians:
+
+| same ordinary biome job | independent chunks | candidate batch |
+| --- | ---: | ---: |
+| wall ms | 26.668 | 57.489 |
+| thread CPU ms | 14.404 | 14.625 |
+| allocated bytes | 2,707,120 | 2,072,088 |
+
+The shared-machine wall timings are noisy, the CPU time is not
+better, and only the allocation reduction (about 23.5%) is shown.
+Do not make this a default optimization or infer a whole-server
+speedup.
+
+The explicit `FreshStockDecoration.withStockBiomeBlocks` owner only
+dispatches whole aligned 4x4 jobs already contained in its ordinary
+fresh structure-free dependency closure. It does not prefetch extra
+positions, change terrain/decoration order, or admit saved, provider,
+shared or structured cohorts. Edge chunks retain the single-chunk
+path. Each job's output is handed directly to the existing cohort
+quart owner and cannot replace an existing palette.
+
+`NativeStockBiomeBlockCohortTest` ran the actual fixture at seed 0,
+center (3,1): nine aligned jobs (144 existing chunk quart bodies),
+225 terrain jobs, 94 decoration passes, nine output columns. The
+independently native FULL center remained byte-identical (47,684
+bytes); the nine actual FULL/INIT_LIGHT body digest remained
+`bd5b62bf9b26307872101f4c0f313422af2d1da8bd3cfd2ed0d61dcbdd006208`.
+No default change. The existing 56 native climate chunk receipts
+(54,272 quarts, 896 post-point/last leaves), 90,426 climate-cache
+comparisons and 49,152 packed-tree choices also pass.

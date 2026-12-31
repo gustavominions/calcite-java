@@ -267,6 +267,45 @@ public final class ClimateRouter {
         return depthColumn.gradient.sample(0,qy<<2,0)+offset;
     }
 
+    /** Native block_4x4_in's point-pure stock climate graph cut. The
+     * only eligible graphs here are the ordinary pinned Overworld variants,
+     * with the proved flat five channels and split raw depth add. */
+    boolean stockClimateBlockEligible(){
+        return data==BuiltIn.DATA&&!legacy&&depthColumn!=null&&horizontalClimateRoots()
+                &&(setting.equals("minecraft:overworld")||setting.equals("minecraft:amplified")
+                    ||setting.equals("minecraft:large_biomes"));
+    }
+
+    /** Each batch is one bounded private 16x16 quart-plane owner. The five
+     * horizontal results are quantized once; keep the raw f32 depth offset
+     * and original gradient/add/quantize order for every vertical sample.
+     * No lookup table survives this source job or is used by point queries. */
+    final class StockClimateBlock {
+        private final long[] horizontal=new long[256*5];
+        private final float[] depthOffsets=new float[256];
+        private StockClimateBlock(Context context,int qx0,int qy,int qz0){
+            for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                int col=(z<<4)|x,i=col*5;
+                var t=atQuart(context,qx0+x,qy,qz0+z);
+                horizontal[i]=t.temperature();horizontal[i+1]=t.humidity();
+                horizontal[i+2]=t.continentalness();horizontal[i+3]=t.erosion();horizontal[i+4]=t.weirdness();
+                depthOffsets[col]=climateDepthOffset(context,qx0+x,qy,qz0+z);
+            }
+        }
+        Target at(int col,int qy){
+            int i=col*5;
+            return new Target(horizontal[i],horizontal[i+1],horizontal[i+2],horizontal[i+3],
+                    quantize(climateDepthFromOffset(depthOffsets[col],qy)),horizontal[i+4]);
+        }
+    }
+
+    StockClimateBlock stockClimateBlock(Context context,int qx0,int qy,int qz0){
+        if(!stockClimateBlockEligible()||context.router!=this||context.blendAccess!=null
+                ||context.isVolume||context.bulk!=null)
+            throw new IllegalArgumentException("unproved stock biome block graph owner");
+        return new StockClimateBlock(context,qx0,qy,qz0);
+    }
+
     long climateDepthAtQuart(Context context,int qx,int qy,int qz) {
         begin(context);
         return quantize(context.call(fields[4],qx<<2,qy<<2,qz<<2));

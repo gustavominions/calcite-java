@@ -1,0 +1,54 @@
+/// Actual native four-by-four ordinary stock climate job and its last leaf.
+module native_stock_biome_block
+import json.tree.{Json,Member,get,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import std.io.{write,flush}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn object(j:Json)->List<Member>{match j{Json.Object(m)=>return m.copy(),_=>panic("expected object")}}
+pub fn main(){
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>()
+    for preset in ["overworld","amplified","large_biomes","nether"]{
+        for seed in [42i64,-47i64]{
+            let members=object(data_json(data,"minecraft:{preset}",String("noise_settings"))!)
+            let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+            var functions=Functions.new(legacy,seed)
+            let text=if preset=="nether" {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#)} else {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)}
+            let source=read_source(data,biomes,parse(text)!)!
+            let climate=climate_of(mut functions,data,object(get(members,"noise_router")!))!
+            var sb=SourceBiomes.new(source,climate,seed)
+            // Initial real point exercises the prior retained last leaf.
+            word(mut out,u32.wrap(sb.at(functions.program,17,-3,-20)!))
+            word(mut out,u32.wrap(sb.last))
+            for turn in 0..3{
+                let (bx,bz,low,height)=if turn==0{(-1,1,-64,384)}else if turn==1{(21,-12,-64,384)}
+                    else{(-468750,468749,-48,64)}
+                var chunks=List<List<i32>>()
+                let eligible=sb.block_4x4(functions.program,bx,bz,low,height,mut chunks)!
+                word(mut out,if eligible{1u32}else{0u32})
+                word(mut out,u32.wrap(chunks.len()))
+                for q in chunks{
+                    word(mut out,u32.wrap(q.len()))
+                    for b in q{word(mut out,u32.wrap(b))}
+                }
+                word(mut out,u32.wrap(sb.last))
+                for i in 0..8{
+                    let x=(bx<<4)+i*2
+                    let z=(bz<<4)+15-i*2
+                    let y=(low>>2)+i*5
+                    word(mut out,u32.wrap(sb.at(functions.program,x,y,z)!));word(mut out,u32.wrap(sb.last))
+                }
+            }
+        }
+    }
+    write(out);flush()
+}
