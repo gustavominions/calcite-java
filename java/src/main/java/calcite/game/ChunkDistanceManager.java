@@ -349,6 +349,11 @@ public final class ChunkDistanceManager {
         return Optional.of(new Demand(holder.serial, holder.blockEpoch));
     }
 
+    /** Existing actual table, detached terminal data only. */
+    public Optional<ChunkTickets.ClosingPersistentSnapshot> ordinaryClosingPersistentSnapshot(){
+        return tickets.ordinaryClosingPersistentSnapshot();
+    }
+
     public Map<Long,Long> portalTicketTimers() {
         var out=new LinkedHashMap<Long,Long>();
         for(long key:tickets.chunks(false))for(var ticket:tickets.tickets(key,false)){

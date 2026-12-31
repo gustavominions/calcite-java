@@ -1,0 +1,86 @@
+// Native actual TicketStorage.parse/activate/purge/deactivate/pack
+// of previously saved canonical FORCED/PORTAL rows, no live level change.
+module test.stock_closing_ticket_fixture
+import resources.identifier.{Identifier}
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import storage.saved.{SavedFiles}
+import storage.players.{PlayerFiles}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+import world.tickets.{Holders,NoListener,TicketStorage,saved_id}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+struct ReadyCenter{}
+impl Holders for ReadyCenter{
+    fn ready_for_saving(self,chunk:i64)->bool{return chunk==0}
+}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn load(world:String)->TicketStorage{
+    let files=SavedFiles.at(join(world,"dimensions/minecraft/overworld/data"))
+    var lines=List<Entry>()
+    let root=files.load(saved_id(),mut lines)!
+    let storage=TicketStorage.parse(root,mut lines)!
+    assert(lines.is_empty(),"native canonical closing ticket source diagnostics")
+    return storage
+}
+fn checkpoint(saving:mut Saving,storage:mut TicketStorage,world:String,logs:String,witness:String,phase:String,tick:u64){
+    assert(storage.dirty,"native terminal deactivation must mark the bank dirty")
+    storage.dirty=false;let packed=storage.pack()
+    saving.tick=tick
+    saving.save(Save.DimensionData(Identifier{namespace:"minecraft",path:"overworld"},saved_id(),packed))
+    saving.wait()
+    let done=saving.take_done();assert(done.len()==1 and done[0].is_empty(),"native terminal ticket physical save")
+    let key=String("dimensions/minecraft/overworld/data/minecraft/chunk_tickets.dat")
+    let physical=read(join(world,key.copy()))!
+    let raw=decompress(physical.copy(),Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(raw==java,"exact native terminal ticket envelope differs {phase}")
+    let files=journal_files(logs,String("journal"))
+    assert(files.len()==1,"native terminal ticket journal absent")
+    let journal=read_journal(read(files[0].1.copy())!)
+    assert(journal.problem==none and journal.torn==0 and journal.batches.len()==1,"native terminal ticket complete frame")
+    let batch=journal.batches[0].copy()
+    assert(batch.tick==tick and batch.records.len()==1,"native exact terminal ticket tick")
+    let row=batch.records[0].copy()
+    assert(row.key==key and row.tick==tick and row.payload==physical,"native terminal ticket journal and physical bytes differ")
+    println("{phase}\t{raw.len()}\t{hex(sha256(raw))}")
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java physical terminal ticket witness")
+    let witness=args()[0].copy()
+    let world=join(temp_dir()!,"stock_closing_ticket_{Uuid.random().to_string()}")
+    let logs=join(world.copy(),"rescue")
+    let players=join(world.copy(),"players/data")
+    let folder=join(world.copy(),"dimensions/minecraft/overworld/data/minecraft")
+    make_dir_all(logs.copy())!;make_dir_all(players.copy())!;make_dir_all(folder.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    write(join(folder,"chunk_tickets.dat"),read(join(witness.copy(),"before.dat"))!)!
+    var storage=load(world.copy());var quiet=NoListener{}
+    storage.activate_all_deactivated(mut quiet)
+    storage.purge_stale(ReadyCenter{},mut quiet)
+    storage.deactivate_on_closing(mut quiet)
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("closing-tickets"),started_ms:1,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native terminal journal open")}
+    checkpoint(mut saving,mut storage,world.copy(),logs.copy(),witness.copy(),"closing",20)
+    saving.clean();saving.wait()
+    for lines in saving.take_done(){assert(lines.is_empty(),"native terminal journal retirement")}
+    storage=load(world.copy())
+    storage.activate_all_deactivated(mut quiet)
+    storage.deactivate_on_closing(mut quiet)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("cold-closing-tickets"),started_ms:2,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native cold terminal journal open")}
+    checkpoint(mut saving,mut storage,world.copy(),logs.copy(),witness.copy(),"cold",40)
+    remove_dir_all(world)!
+}

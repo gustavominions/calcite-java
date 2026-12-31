@@ -2632,6 +2632,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
 
+        private boolean ordinaryClosingTicketOrder;
+        /** Same ordinary local owner: terminal save ordering only. */
+        public void bindOrdinaryClosingTicketOrder(){
+            check();ordinaryClosingTicketOrder=true;
+        }
         private SavedWorldStart.StockInitialScoreboardSave ordinaryInitialScoreboard;
         public void restoreOrdinaryInitialScoreboard()throws IOException{
             check();if(ordinaryInitialScoreboard!=null)throw new IllegalStateException("initial scoreboard already bound");
@@ -3242,6 +3247,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             retireInitialScoreboardOnUnsupportedRoster();
             retirePlainBossOnUnsupportedRoster();
+            if(ordinaryClosingTicketOrder&&!ordinaryTraderRoster())ordinaryClosingTicketOrder=false;
             var overworld=dimensions.get("minecraft:overworld");
             boolean normal=overworld.spec.runsNormally().getAsBoolean();
             for(var entry:dimensions.entrySet()){
@@ -3287,7 +3293,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(failure instanceof RuntimeException runtime)throw runtime;
         }
         @Override public void close()throws IOException {
-            check();closed=true;Exception failure=null;
+            check();
+            if(ordinaryClosingTicketOrder&&ordinaryTraderRoster())for(var world:dimensions.values())world.ordinaryClosingTicketOrder=true;
+            closed=true;Exception failure=null;
             if(pregen!=null)try{pregen.close();}catch(IOException error){failure=error;}
             for(var handle:List.copyOf(managed.values()))try{handle.close();}catch(IOException|RuntimeException error){
                 if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
@@ -3311,6 +3319,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     }
 
     private SavedWorldStart.StockTicketSave portalSave;
+    private boolean ordinaryClosingTicketOrder;
 
     @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){
         String phase=shutdownPhase;
@@ -3371,6 +3380,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();
         boolean interrupted=false;
         var portalTimers=portalSave==null?null:level.portalTicketTimers();
+        var closingTickets=portalSave!=null&&ordinaryClosingTicketOrder?level.ordinaryClosingPersistentSnapshot().orElse(null):null;
         StopAction stores=()->drainStores(()->{shutdownPhase="chunk simulation checkpoint";simulation.close();},
                 ()->{shutdownPhase="entity chunks";flushItems();},
                 ()->{shutdownPhase="chunk storage close";level.close();});
@@ -3390,7 +3400,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         if(portalSave!=null){
             shutdownPhase="saved chunk tickets";
-            try{portalSave.checkpoint(portalTimers);}finally{shutdownPhase="";}
+            try{
+                if(closingTickets!=null)portalSave.checkpointClosing(portalTimers,closingTickets);
+                else portalSave.checkpoint(portalTimers);
+            }finally{shutdownPhase="";}
         }
     }
 

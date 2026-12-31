@@ -2654,6 +2654,56 @@ public final class SavedWorldStart implements AutoCloseable {
         private StockTicketSave(String dimension,WorldTimeFiles.Image image,CompoundTag payload){
             this.dimension=dimension;this.image=image;this.payload=payload;
         }
+        private WorldTimeFiles.StagedWitness closingWitness;
+        void observeClosingStage(WorldTimeFiles.StagedWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(closingWitness!=null||!ordinaryEmptyTraderScope())throw new IOException("closing ticket witness is not owned");
+                closingWitness=Objects.requireNonNull(witness);
+            }
+        }
+
+        private WorldTimeFiles.OrdinaryClosingTicketSource prepareClosingSource(Map<Long,Long> timers,
+                calcite.game.ChunkTickets.ClosingPersistentSnapshot snapshot){
+            if(snapshot==null||!ordinaryEmptyTraderScope()||!stockStorageOpened.contains(dimension))return null;
+            try{
+                var old=StockClosingTicketData.rows(payload);
+                var next=snapshot.packed();var packed=StockClosingTicketData.rows(next);
+                // No newly created anchor/timer or forced change can
+                // receive this order-only terminal owner. Existing
+                // scalar behavior covers rows outside the proof.
+                if(!old.forced().equals(packed.forced())||!packed.portals().equals(timers)
+                        ||!old.portals().keySet().containsAll(packed.portals().keySet())
+                        ||next.equals(stockPortalSnapshot(payload,timers)))return null;
+                var source=WorldTimeFiles.OrdinaryClosingTicketSource.capture(root,dimension);
+                if(source==null||!source.image().path().equals(image.path())
+                        ||!Arrays.equals(source.image().bytes(),image.bytes())
+                        ||!StockClosingTicketData.canonical(source.image()).equals(payload))return null;
+                source.verify();return source;
+            }catch(IOException|IllegalArgumentException unsuitable){return null;}
+        }
+
+        /** Existing healthy terminal publication only; the actual graph
+         * supplied a detached deactivated table, not a writable ticket. */
+        public void checkpointClosing(Map<Long,Long> timers,calcite.game.ChunkTickets.ClosingPersistentSnapshot snapshot)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                var source=prepareClosingSource(timers,snapshot);
+                if(source==null){checkpoint(timers);return;}
+                var next=snapshot.packed();var publication=new SavePublication();
+                try{
+                    var written=WorldTimeFiles.writeOrdinaryClosingTicketData(source,next,(stage,exact)->{
+                        publication.part=SaveWriteUncertain.Part.CHUNK_TICKETS;
+                        if(rescue!=null)rescue.ordinaryClosingTickets(dimension,stage,exact);
+                        if(closingWitness!=null)closingWitness.staged(List.of(stage));
+                    });
+                    image=written.image();payload=next;
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+
         public boolean pending(Map<Long,Long> timers)throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();

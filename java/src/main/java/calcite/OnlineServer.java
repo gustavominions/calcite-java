@@ -478,6 +478,7 @@ final class OnlineServer {
         factory.ordinaryRaidCheckpoints(ordinaryLocal);
         factory.ordinaryPlainBossCheckpoints(ordinaryLocal);
         factory.ordinaryInitialScoreCheckpoint(ordinaryLocal);
+        factory.ordinaryClosingTicketOrder(ordinaryLocal);
         // Existing local PREGEN may also belong to the supervised holder;
         // this policy changes only its saved cadence, not task admission.
         factory.ordinaryPregenCadence(opts.rescueJournal==null&&opts.recordReplay==null

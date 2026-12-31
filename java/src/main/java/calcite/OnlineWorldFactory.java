@@ -69,6 +69,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         if(runtimeSeedsIssued)throw new IllegalStateException("pregen checkpoint policy after world open");
         ordinaryPregenCadence=enabled;
     }
+    private boolean ordinaryClosingTicketOrder;
+    void ordinaryClosingTicketOrder(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("closing ticket policy after world open");
+        ordinaryClosingTicketOrder=enabled;
+    }
     private boolean ordinaryInitialScoreCheckpoint;
     void ordinaryInitialScoreCheckpoint(boolean enabled){
         if(runtimeSeedsIssued)throw new IllegalStateException("initial scoreboard policy after world open");
@@ -383,6 +388,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 world.restoreOrdinaryPlainBossData();
             if(ordinaryInitialScoreCheckpoint&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
                 world.restoreOrdinaryInitialScoreboard();
+            if(ordinaryClosingTicketOrder&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
+                world.bindOrdinaryClosingTicketOrder();
         }catch(IOException|RuntimeException failure){
             if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}

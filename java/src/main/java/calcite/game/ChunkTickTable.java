@@ -19,6 +19,12 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
         if(capacity<2 || (capacity & (capacity-1))!=0)throw new IllegalArgumentException("power-of-two capacity required");
         n=minimum=capacity;keys=new long[n+1];values=new long[n+1];
     }
+    /** Detached copy preserves the exact table and iterator backshifts,
+     * rather than reinserting keys into a different physical order. */
+    ChunkTickTable(ChunkTickTable prior){
+        minimum=prior.minimum;n=prior.n;count=prior.count;zero=prior.zero;
+        keys=prior.keys.clone();values=prior.values.clone();
+    }
     @Override public void clear(){Arrays.fill(keys,0);zero=false;count=0;}
     private boolean zero;
     private static int mix(long k){long h=k*0x9E3779B97F4A7C15L;h^=h>>>32;return (int)(h^(h>>>16));}

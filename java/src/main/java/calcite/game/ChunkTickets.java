@@ -26,19 +26,31 @@ public final class ChunkTickets {
         final ChunkTickTable index;
         final Map<Long,ArrayList<Ticket>> values=new HashMap<>();
         Table(int capacity){index=new ChunkTickTable(capacity);}
+        Table(Table prior){
+            index=new ChunkTickTable(prior.index);
+            prior.values.forEach((key,list)->values.put(key,new ArrayList<>(list)));
+        }
         ArrayList<Ticket> ensure(long key){
             var list=values.get(key);if(list==null){index.put(key,0L);values.put(key,list=new ArrayList<>());}return list;
         }
         void remove(long key){index.remove(key);values.remove(key);}
         void clear(){index.clear();values.clear();}
     }
-    private final Table active=new Table(8), inactive=new Table(32);
-    private ChunkTickTable forced=new ChunkTickTable();
+    private final Table active,inactive;
+    private ChunkTickTable forced;
     private boolean dirty;
     private int activePregen;
     public boolean hasActivePregen(){return activePregen!=0;}
     private final Listener listener;
-    public ChunkTickets(Listener listener){this.listener=Objects.requireNonNull(listener);}
+    public ChunkTickets(Listener listener){
+        this.listener=Objects.requireNonNull(listener);
+        active=new Table(8);inactive=new Table(32);forced=new ChunkTickTable();
+    }
+    private ChunkTickets(ChunkTickets prior){
+        listener=(simulation,chunk,level,decreased)->{};
+        active=new Table(prior.active);inactive=new Table(prior.inactive);forced=new ChunkTickTable(prior.forced);
+        dirty=prior.dirty;activePregen=prior.activePregen;
+    }
     public boolean dirty(){return dirty;}
     public void markSaved(){dirty=false;}
     public boolean hasTickets(){return !active.index.isEmpty();}
@@ -133,6 +145,30 @@ public final class ChunkTickets {
         }
         return RegionLayout.normalize(out);
     }
+    /** Opaque detached receipt of the actual active table's
+     * ordinary terminal serialization. No listener, holder or live ticket
+     * is deactivated. All other ticket kinds, including Unknown shadows,
+     * remain on the pre-existing scalar terminal path. */
+    public static final class ClosingPersistentSnapshot{
+        private final NbtCodec.CompoundTag packed;
+        private ClosingPersistentSnapshot(NbtCodec.CompoundTag packed){this.packed=packed;}
+        public NbtCodec.CompoundTag packed(){return packed;}
+    }
+    public Optional<ClosingPersistentSnapshot> ordinaryClosingPersistentSnapshot(){
+        if(active.index.isEmpty()||active.index.size()>16||!inactive.index.isEmpty())return Optional.empty();
+        for(var list:active.values.values()){
+            boolean forcedSeen=false,portalSeen=false;
+            for(var t:list){
+                if(t.type==Type.FORCED&&t.level==31&&t.ticksLeft==0&&!forcedSeen)forcedSeen=true;
+                else if(t.type==Type.PORTAL&&t.level==30&&t.ticksLeft>=0&&t.ticksLeft<=300&&!portalSeen)portalSeen=true;
+                else return Optional.empty();
+            }
+        }
+        var detached=new ChunkTickets(this);
+        detached.deactivate();
+        return Optional.of(new ClosingPersistentSnapshot(detached.pack()));
+    }
+
     public NbtCodec.CompoundTag pack(){
         var entries=new ArrayList<NbtCodec.Tag>();
         for(var table:List.of(active,inactive))for(long k:table.index.keySet())for(var t:table.values.get(k)){

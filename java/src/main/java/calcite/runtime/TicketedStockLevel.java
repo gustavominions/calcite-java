@@ -1324,6 +1324,9 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
 
     Map<Long,Long> portalTicketTimers(){check();return graph.portalTicketTimers();}
+    Optional<calcite.game.ChunkTickets.ClosingPersistentSnapshot> ordinaryClosingPersistentSnapshot(){
+        check();return graph.ordinaryClosingPersistentSnapshot();
+    }
 
     void ageTickets(boolean runsNormally){
         check();takeResidentReads();
