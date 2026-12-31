@@ -136,8 +136,9 @@ for the existing level retry. If any sidecar is uncertain or an
 inode/source proof differs, keep the durable journal and the prior
 failure fence. No change to a failure after a primary move or to
 ordinary nonpending publication. Weather, border, missing/unknown
-sidecars, initial multi-file refusal, unnamed held large base,
-external providers and arbitrary saved-data names remain outside.
+sidecars, unnamed held large base, external providers and arbitrary
+saved-data names remain outside. The initial grouped refusal is
+limited to the additional named case below.
 
 `StockPendingLevelClockRulesTest` uses two actual successive named
 metadata families on the ordinary exclusive saved owner. Their two
@@ -166,3 +167,54 @@ verified by the physical Java tests. The existing level pending
 retry/held-base/metadata phase tests remain separate, as do
 all-file native async save and prune semantics. #1745/#1748 remain
 partial.
+
+## Initial named current clock/rule group
+
+The retry proof can now start at the *first* actual grouped ordinary
+autosave (level, existing current root world clocks, and/or game
+rules), rather than requiring an artificially level-only refused
+predecessor. This uses the same exact level pair, typed existing
+sidecar images and physical inodes as the previous named continuation
+case. The normal initial metadata batch is first synced by the existing
+journal owner. Only if its receipt has no held base and all its exact
+latest typed rows prove present in the actual named journal can it
+obtain pending custody. Recheck that proof before either physical
+level publication or independent sidecar publication. If known
+identities or a named receipt are unavailable, retain the existing
+strict publication path; an actual drift or failed source proof fences
+as before. This avoids introducing any new unnamed-base or
+partial-sidecar retry authority.
+
+An ordinary known refusal before the primary level move publishes the
+already journaled independent clock/rule sidecars and retains the
+newest exact level pair. Their live baselines become accepted only
+after their actual publication. Further handed metadata snapshots and
+the final level retry use the previously proved ordinary owner. Initial
+groups containing weather/borders, missing/noncanonical/unknown
+sidecars, an unnamed held base, a possibly moved primary, failed
+sidecars, providers, and failed journal batches remain outside this
+pending custody.
+
+`StockInitialLevelClockRulesPendingTest` proves initial grouped
+refusal, new grouped handoff during backoff and eventual exact cold
+metadata in the actual local owner. The baseline previous-only group
+could not retain the initial refusal; the candidate preserves the
+physical previous/primary while the two exact sidecars are on disk.
+The observed latest witness is 357 level bytes, 788 rule bytes and
+139 clock bytes, with the 361-byte exact previous level. The direct
+native companion from the preceding section was rerun against
+these six newly exported actual grouped documents: all six decoded
+native journal rows and the independently published sidecars, prior
+level and latest level match the witness after true physical backup
+obstruction and retry.
+
+Actual `OnlineWorldFactory` first grouped live autosave with a changed
+global clock, rule and level difficulty now retains the known level
+refusal, publishes clock/rule files on the existing metadata lane,
+and completes forced retry and cold reopen. Direct postseal
+same-byte replaced sidecar inode and CRC-valid changed journal frame
+both refuse before any target publication. An actual >8 MiB ordinary
+initial grouped metadata save still uses its original strict unnamed
+base and never obtains the named retry custody. Prior actual named
+continuation, metadata phase and large-base suites pass. This is not
+general concurrent autosave or arbitrary file retry.

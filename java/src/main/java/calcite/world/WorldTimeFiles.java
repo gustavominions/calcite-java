@@ -267,18 +267,24 @@ final class WorldTimeFiles {
                 staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
                 staged.add(Stage.gzip(source.global.level.path,rawLevel));
             }
-            if(rules!=null&&rules!=publishedRules) {
+            // The initial named-cut candidate must not force exact sidecar
+            // staging on a filesystem lacking the level/parent identities.
+            boolean dirtyRules=rules!=null&&rules!=publishedRules;
+            boolean dirtyClock=clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global());
+            boolean exactClockRules=namedPendingClockRules&&levelBefore!=null&&(dirtyRules||dirtyClock)&&
+                    RandomSequenceParents.capture(levelBefore.directory)!=null;
+            if(dirtyRules) {
                 String name="";
                 CompoundTag root;
                 if(source.rules.bytes()!=null) {
                     var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
                 } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
                 root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-                stageSaved(staged,source.rules,encode(name,root),namedPendingClockRules);
+                stageSaved(staged,source.rules,encode(name,root),exactClockRules);
             }
             // Every native clock step dirties a bank, even when the readings didn't change.
             // Only skip a snapshot we've actually published, not a fresh one with equal readings.
-            if(clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global())) {
+            if(dirtyClock) {
                 CompoundTag envelope;
                 String name="";
                 if(source.global.clocks.bytes!=null) {
@@ -286,7 +292,7 @@ final class WorldTimeFiles {
                     envelope=(CompoundTag)doc.tag();name=doc.name();
                 }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
                 var data=clockPayload(child(envelope,"data"),clocks.global());
-                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)),namedPendingClockRules);
+                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)),exactClockRules);
             }
             // Border documents can contain both clock and weather overrides. Compose all
             // changes against the same captured document and publish each target once.
@@ -372,7 +378,7 @@ final class WorldTimeFiles {
                 stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
             }
             var expected=source.withStages(staged);
-            return new StockPlan(source,expected,staged,levelBefore,namedPendingClockRules);
+            return new StockPlan(source,expected,staged,levelBefore,exactClockRules);
         }catch(IOException|RuntimeException failure) {
             try{closeStages(staged);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
             throw failure;
@@ -1178,7 +1184,8 @@ final class WorldTimeFiles {
             byte[] bytes=AnvilCompression.GZIP.compress(raw);
             source.verifyWritable();
             if(Arrays.equals(source.bytes(),bytes))return null;
-            return stage(source.path(),bytes,false,source,bytes,exact&&source.bytes()!=null);
+            boolean owned=exact&&source.bytes()!=null&&Files.readAttributes(source.path(),BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey()!=null;
+            return stage(source.path(),bytes,false,source,bytes,owned);
         }
 
         Image image()throws IOException {

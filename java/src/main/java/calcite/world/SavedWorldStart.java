@@ -5410,7 +5410,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 long savedTick=capturedRescueTick();
                 var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
                         capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope(),
-                        pendingLevel!=null&&pendingLevelBase==null);
+                        levelRetryEnabled&&!drained&&ordinaryLevelRetryScope()&&pendingLevelBase==null);
                 final var predecessor=pendingLevel;boolean[] newestJournalAttempt={false};
                 try{
                     if(predecessor!=null){
@@ -5418,20 +5418,33 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!plan.matchesPending(predecessor))throw fenceLevelRetry(new IOException("pending level pair source changed before newest capture"));
                     }
                     RescueJournalRotation.MetadataBase[] base={null};
+                    boolean[] namedClockRules={false};
                     plan.seal(ignored->{
                         if(rescue!=null){
-                            if(predecessor==null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick,plan.levelRetryEligible());
-                            else{
+                            if(predecessor==null){
+                                var images=plan.journalImages();
+                                base[0]=rescue.metadataImages(images,savedTick,plan.levelRetryEligible());
+                                if(plan.pendingClockRulesEligible()&&base[0]==null){
+                                    // The initial group was synced by the ordinary
+                                    // writer, so it too must prove the complete
+                                    // latest named journal before any retry custody.
+                                    newestJournalAttempt[0]=true;
+                                    // An unnamed source is the strict existing
+                                    // publication path, never a new pending cut.
+                                    namedClockRules[0]=rescue.verifyPendingClockRuleImages(images);
+                                }
+                            }else{
                                 newestJournalAttempt[0]=true;base[0]=pendingLevelBase;
                                 if(plan.pendingClockRulesEligible()){
                                     if(base[0]!=null)throw new IOException("pending clock/rule cut cannot cross held base");
                                     rescue.pendingClockRuleImages(predecessor.intended(),plan.journalImages(),savedTick);
+                                    namedClockRules[0]=true;
                                 }else rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
                             }
                         }
                     });
                     var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
-                            levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||predecessor!=null&&plan.pendingClockRulesEligible()&&base[0]==null)
+                            levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||namedClockRules[0])
                             &&(base[0]==null||base[0].canKeepLevel()));
                     inFlight=next;
                     return next;
@@ -5481,8 +5494,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         try(plan){
                             active();requireKnownSave();
                             if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||
-                                    !(plan.pendingClockRulesEligible()?rescue.verifyPendingClockRuleImages(plan.journalImages()):rescue.verifyPendingLevel(base,plan.levelImage()))))
+                                    (plan.pendingClockRulesEligible()?base!=null:!rescue.verifyPendingLevel(base,plan.levelImage()))))
                                 throw new IOException("newest pending level journal/owner changed");
+                            if(plan.pendingClockRulesEligible()&&mayDeferLevel&&base==null&&(rescue==null||!rescue.verifyPendingClockRuleImages(plan.journalImages())))
+                                throw new IOException("named clock/rule metadata journal changed");
                             if(predecessor!=null&&now-levelRetryAt<0){
                                 deferred=predecessor.newer(plan.levelImage());
                                 if(plan.pendingClockRulesEligible())
