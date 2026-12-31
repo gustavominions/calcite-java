@@ -1,0 +1,60 @@
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.loot.{Loot,LootEntity,LootParams,roll_table,random_sequence}
+import world.random_sequences.{RandomSequences}
+import world.chunk.{BlockStates}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+/* MAIN */
+const TABLE:str="minecraft:gameplay/chicken_lay"
+fn digest(t:Tag)->String{var out=List<u8>();t.write_any(mut out)!;return hex(sha256(out))}
+fn roll(loot:Loot,f:Facts,bank:mut RandomSequences,seed:i64,variant:str)->Tag{
+    // Network.shown_laid's made_sequence, then actual authored GIFT roll.
+    let made=bank.lend(String(TABLE),seed,none)
+    bank.give_back(String(TABLE),made)
+    let this=LootEntity{kind:String("minecraft:chicken"),variant:some((String("minecraft:chicken/variant"),String(variant)))}
+    let params=LootParams{origin:some((8.5,64.0,8.5)),this_entity:true,this:some(this)}
+    let key=random_sequence(loot,String(TABLE))!
+    assert(key==TABLE)
+    var seq=bank.lend(key.copy(),seed,none)
+    var missing=List<String>()
+    let stacks=roll_table(loot,f,EmptyLevel{},mut seq,params,String(TABLE),mut missing)
+    assert(missing.is_empty() and stacks.len()==1 and not seq.drew)
+    bank.give_back(key,seq)
+    return stacks[0].copy()!
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    for seed in [0i64,42i64,-3099i64]{for salt in [0,-17]{for w in [false,true]{for named in [false,true]{for initial in 0..3{
+        var bank=RandomSequences.fresh()
+        bank.set_seed_defaults(salt,w,named)
+        if initial==1{bank.dirty=false}
+        if initial==2{
+            _=bank.draw_float(String(TABLE),seed,none)
+            bank.dirty=false
+        }
+        for variant in ["minecraft:temperate","minecraft:warm","minecraft:cold"]{
+            let item=roll(loot,f,mut bank,seed,variant)
+            let Tag.Compound(m)=item else panic("gift stack")
+            let Tag.Str(name)=m["id"] else panic("gift item")
+            let Tag.Int(count)=m["count"] else panic("gift count")
+            let(lo,hi)=bank.sequences[TABLE].seeds()
+            println("{seed} {salt} {w} {named} {initial} {variant} {name} {count} {lo} {hi} {bank.dirty} {digest(bank.pack())}")
+        }
+        // Actual saved-data codec reload and continued zero-draw loan.
+        var root=JavaHashMap<String,Tag>();root.insert(String("data"),bank.pack())
+        var lines=List<Entry>();var cold=RandomSequences.load(root,mut lines)
+        assert(lines.is_empty() and not cold.dirty)
+        _=roll(loot,f,mut cold,seed,"minecraft:temperate")
+        let(lo,hi)=cold.sequences[TABLE].seeds()
+        assert(digest(cold.pack())==digest(bank.pack()) and not cold.dirty)
+        println("cold {seed} {salt} {w} {named} {initial} {lo} {hi} {digest(cold.pack())}")
+    }}}}}
+}

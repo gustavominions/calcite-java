@@ -714,6 +714,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 bindResidentConstructors(world,save,ids,ownerMillis,replaySeeds==null);finishEntityBinding();
             }
             private void finishEntityBinding(){
+                if(stockSelectorOwner)world.bindStockChickenGiftLoot(liveLoot);
                 world.bindSheepColors(crafting);
                 world.spawnSettings(spawnSettings);
                 if(replaySeeds==null){

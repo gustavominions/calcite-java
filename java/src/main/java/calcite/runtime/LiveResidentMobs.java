@@ -261,6 +261,7 @@ final class LiveResidentMobs {
         // saved idle baseTick. Never use it for AI, growth, death, shearing
         // or any of the existing unproved legacy body random consumers.
         WorldgenRandom.Legacy savedAmbientRandom;
+        Vec3 stockChickenGiftAt;
         WorldgenRandom.Legacy.State terminalFarmDeathRandom;
         StockFloatGoal.State floatGoal;
         StockDryStroll.State dryStroll;
@@ -1741,6 +1742,7 @@ final class LiveResidentMobs {
         for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
             m.growthParticles=List.of();
             m.eggSound=null;
+            m.stockChickenGiftAt=null;
             var from=m.column();
             if(!ticking.contains(from)){
                 if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
@@ -3609,6 +3611,15 @@ final class LiveResidentMobs {
                 &&(m.chickenEgg==null||m.eggTime>1||m.eggTime==1&&stockEggVariant(m))
                 &&(m.blaze!=null||!m.name.equals("minecraft:zombie")||sunBurning!=null&&!sunDue)
                 &&knownCarryPeer(m)&&plainLifecycle(f);
+        // The first exact saved timer can establish a zero-draw named
+        // GIFT-data receipt independently of the ambient RNG. In particular
+        // the existing private saved body still retires its ambient clock
+        // on the due turn; do not re-enable sound, travel or constructors.
+        if(plain&&m.chickenEgg!=null&&m.eggTime==1&&f.get("EggLayTime") instanceof IntTag due
+                &&m.age==due.value()-1&&canonicalSavedAmbient(m,false)&&stockEggVariant(m)
+                &&owner!=null&&owner.stockChickenGiftReady(m.pos,m.appearance.variant(),m.chickenEgg)
+                &&owner.simpleCarryResidents(m.box(),zero)&&isolatedDryCarry(m,zero)
+                &&world.simpleDryAir(m.pos,m.width(),m.height(),zero)!=null)m.stockChickenGiftAt=m.pos;
         if(!plain||privateSaved&&(m.ground||!m.growth.persistent()||m.growth.locked()||m.chickenEgg!=null&&m.eggTime<=1)
                 ||owner==null||!owner.simpleCarryResidents(m.box(),zero)||!isolatedDryCarry(m,zero)
                 ||(m.ground?world.simpleDryFloor(m.pos,m.width(),m.height(),zero,true):
@@ -4167,7 +4178,9 @@ final class LiveResidentMobs {
         // witnessed common sound sequence. Native shown_laid runs after
         // baseTick, with its body pitch drawn after the egg is made.
         boolean sequenced=mob.ambient!=null&&!mob.ambientUnproved;
-        boolean dropped=owner.layEgg(mob.pos,mob.chickenEgg);
+        var gift=mob.stockChickenGiftAt!=null&&mob.stockChickenGiftAt.equals(mob.pos)&&mob.fireTicks==0
+                &&mob.fallDistance==0&&canonicalSavedAmbient(mob,false)?mob.appearance.variant():null;
+        boolean dropped=owner.layEgg(mob.pos,mob.chickenEgg,gift);
         if(!dropped){
             // A failed owner admission is not evidence of an empty native
             // gift roll. Retain the old path, and never restart a partial

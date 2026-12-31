@@ -77,6 +77,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private StockNaturalAudit naturalAudit;
     private StockScoreboardCommands mobTeamConversions;
     private StockBlockLoot slimeDeathLoot;
+    private StockBlockLoot chickenGiftLoot;
     private SavedWorldStart itemSave;
     private calcite.world.ManagedRuntimeLease privateManagedItems;
     private StockEntityIds privateManagedIds;
@@ -1677,6 +1678,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         items.bindResidentTeams(save.stockScoreboard());
         if(mobTeamConversions!=null)items.bindStockMobTeamConversions(mobTeamConversions,timeline.mobTeamNotices::addAll);
         if(slimeDeathLoot!=null)items.bindStockSlimeDeathLoot(slimeDeathLoot,simulation::drawSlimeOrbPick);
+        if(chickenGiftLoot!=null)items.bindStockChickenGiftLoot(chickenGiftLoot);
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
             live.world().lids.bodyPush(items::pushNativeLid);
@@ -2778,6 +2780,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var world:dimensions.values())world.bindItems(save,ids,constructors);
         }
         public void handedConstructorMillis(long ownerMillis){check();if(constructors!=null)constructors.handed(ownerMillis);}
+        public void bindStockChickenGiftLoot(StockBlockLoot loot){
+            check();if(!loot.stockChickenGiftReady())return;
+            for(var world:dimensions.values()){
+                if(world.chickenGiftLoot!=null)throw new IllegalStateException("chicken gift already bound");
+                world.chickenGiftLoot=loot;
+                if(world.items!=null)world.items.bindStockChickenGiftLoot(loot);
+            }
+        }
         public void bindStockSlimeDeathLoot(StockBlockLoot loot){
             check();
             if(!loot.stockSlimeDeathReady())return;

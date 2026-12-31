@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath, trialDispensing, trialReward, soilRoots, pumpkinCarve;
+    private final boolean sheepShearing, slimeDeath, trialDispensing, trialReward, soilRoots, pumpkinCarve, chickenGift;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -87,6 +87,7 @@ public final class StockBlockLoot {
         this.stockPredicatePlans=Map.copyOf(named);
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
+        chickenGift=StockChickenLayLoot.verified(this.documents);
         trialDispensing=StockTrialDispensing.verified(this.documents);
         trialReward=StockTrialRewards.verified(this.documents);
         soilRoots=StockSoilTool.verifiedLoot(this.documents);
@@ -154,7 +155,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;trialReward=base.trialReward;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;chickenGift=base.chickenGift;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;trialReward=base.trialReward;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -616,6 +617,16 @@ public final class StockBlockLoot {
         // Neither the single positive candidate nor plain non-looting modifier draws.
         return sequences.get().withSequence("minecraft:entities/"+species.substring(10),
                 r->StockFarmDeathLoot.roll(species,burning,color,sheared,r));
+    }
+    boolean stockChickenGiftReady(){return chickenGift&&sequences!=null;}
+    String stockChickenGiftItem(String variant){return stockChickenGiftReady()?StockChickenLayLoot.item(variant):null;}
+    String stockChickenGift(String variant){
+        var item=stockChickenGiftItem(variant);
+        if(item==null)throw new IllegalStateException("unverified stock chicken gift");
+        // Network.made_sequence plus the single eligible pool entry: the
+        // named owner is created if absent, but draws and dirty state do
+        // not change. Keep the ordinary saved-data checkpoint policy.
+        return sequences.get().withSequence(StockChickenLayLoot.SEQUENCE,random->item);
     }
     OptionalInt sheepShearingCount(){
         if(!sheepShearing||sequences==null)return OptionalInt.empty();

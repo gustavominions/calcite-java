@@ -1838,12 +1838,26 @@ public final class LiveItemEntities {
         }
         return item;
     }
-    boolean layEgg(Vec3 at,String name)throws IOException{
+    private StockBlockLoot chickenGiftLoot;
+    void bindStockChickenGiftLoot(StockBlockLoot loot){
+        check();if(chickenGiftLoot!=null||!columns.isEmpty())throw new IllegalStateException("chicken gift after admission");
+        if(loot.stockChickenGiftReady())chickenGiftLoot=loot;
+    }
+    boolean stockChickenGiftReady(Vec3 at,String variant,String name){
+        check();var column=columnOf(at);
+        return chickenGiftLoot!=null&&nativeSavedRootSource()&&world.headlessFrameAudienceFree()
+                &&columns.containsKey(column)&&world.available(column)&&name.equals(chickenGiftLoot.stockChickenGiftItem(variant));
+    }
+    boolean layEgg(Vec3 at,String name)throws IOException{return layEgg(at,name,null);}
+    boolean layEgg(Vec3 at,String name,String giftVariant)throws IOException{
         check();
         var column=columnOf(at);if(!world.available(column))return false;
         var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id(name),1,List.of()));
         if(saved==null)return false;
         activate(column);
+        if(giftVariant!=null&&stockChickenGiftReady(at,giftVariant,name)
+                &&!name.equals(chickenGiftLoot.stockChickenGift(giftVariant)))
+            throw new IllegalStateException("proved stock chicken gift changed");
         var egg=createItem(null,null,saved,at,new Vec3(0,0,0),10,true);
         if(egg.bodyRandom==null){
             var random=new WorldgenRandom.Legacy(egg.uuid.getLeastSignificantBits());
