@@ -133,6 +133,9 @@ public final class SurfaceTerrain {
     private boolean oreRule;
 
     public SurfaceTerrain(SurfaceAssets assets,String name,long seed,ClimateBiomeSource source,Object custom) {
+        this(assets,name,seed,source,custom,null);
+    }
+    SurfaceTerrain(SurfaceAssets assets,String name,long seed,ClimateBiomeSource source,Object custom,NoiseTerrain.FillScratch scratch) {
         this.assets=java.util.Objects.requireNonNull(assets,"verified surface assets");
         settings=assets.readSettings(name);
         defaultBlock=switch(settings.name()) {
@@ -141,7 +144,7 @@ public final class SurfaceTerrain {
             default -> STONE;
         };
         this.seed=seed;
-        terrain=new NoiseTerrain(name,seed);
+        terrain=new NoiseTerrain(name,seed,null,scratch);
         density=new ClimateRouter(name,seed,true);
         climate=source.resolver(new ClimateRouter(name,seed));
         zoom=BiomeZoom.forSeed(seed);

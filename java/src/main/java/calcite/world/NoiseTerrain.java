@@ -116,12 +116,41 @@ public final class NoiseTerrain {
     private final TerrainDensity density;
     private final long seed;
     private final int fluid, solid;
+    private static final int PART_HEIGHT=192;
+    private final FillScratch owned;
+
+    /** Native SurfaceLevels.fn_density/fn_part: two bounded work buffers, not saved samples.
+     * Only the single-writer fresh cohort supplies this; share neither context nor output with another owner. */
+    static final class FillScratch {
+        private final float[][] part=new float[2][];
+        private TerrainDensity fields;
+        private ClimateRouter.Context context;
+
+        ClimateRouter.Context begin(TerrainDensity density) {
+            if(fields==null){fields=density;context=density.context();}
+            else if(fields!=density)throw new IllegalArgumentException("scratch belongs to another density graph");
+            // Invalidates the sampler epoch and drops the previous column's short sky proof.
+            context.blendAccess(null);
+            return context;
+        }
+        float[] buffer(int i,int words){
+            if(i<0||i>=part.length||words<=0||words>16*PART_HEIGHT*16)
+                throw new IllegalArgumentException("outside stock density scratch");
+            if(part[i]==null||part[i].length<words)part[i]=new float[words];
+            return part[i];
+        }
+    }
 
     public NoiseTerrain(String noiseSettings,long seed) {
         this(noiseSettings,seed,null);
     }
 
     NoiseTerrain(String noiseSettings,long seed,Boolean legacyOverride) {
+        this(noiseSettings,seed,legacyOverride,null);
+    }
+
+    NoiseTerrain(String noiseSettings,long seed,Boolean legacyOverride,FillScratch owned) {
+        this.owned=owned;
         settings=Setting.from(noiseSettings);
         this.seed=seed;
         density=legacyOverride==null?new TerrainDensity(settings.id,seed):new TerrainDensity(settings.id,seed,legacyOverride);
@@ -289,19 +318,22 @@ public final class NoiseTerrain {
         for(int i=0;i<level.height>>4;i++) marks.add(new ArrayList<>());
         if (high>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
-            final int segmentHeight=192; // keep the public volume bound; split only at full interpolation cells
-            var context=density.context();
-            context.blendAccess(blend);
+            final int segmentHeight=PART_HEIGHT; // keep the public volume bound; split only at full interpolation cells
+            var scratch=adjustment==null&&blend==null&&given==null?owned:null;
+            var context=scratch==null?density.context():scratch.begin(density);
+            if(scratch==null)context.blendAccess(blend);
             // Native pre_sky_top: global air above the aquifer and proven
             // negative final density. Never change the given, beard or
             // blended owner, or the raw public density-volume contract.
             if(aquatic!=null&&adjustment==null&&blend==null&&given==null)
                 high=density.stockSkyTop(context,bx,bz,low,high,aquatic.skyAbove());
             int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
-            float[][] samples=new float[parts][];
+            float[][] samples=scratch==null?new float[parts][]:scratch.part;
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
-                samples[part]=density.densityForBaseTerrain(context,new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1),given);
+                var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
+                if(scratch==null)samples[part]=density.densityForBaseTerrain(context,volume,given);
+                else density.writeBaseTerrain(context,volume,scratch.buffer(part,volume.size()));
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);

@@ -37,11 +37,15 @@ public final class CarverTerrain {
 
     public CarverTerrain(SurfaceAssets surfaces,CarverAssets assets,String settings,long seed,ClimateBiomeSource source,
                          Object rule,Object custom) {
+        this(surfaces,assets,settings,seed,source,rule,custom,null);
+    }
+    CarverTerrain(SurfaceAssets surfaces,CarverAssets assets,String settings,long seed,ClimateBiomeSource source,
+                  Object rule,Object custom,NoiseTerrain.FillScratch scratch) {
         this.seed=seed; this.assets=assets;
         var shape=surfaces.readSettings(settings);
         bounds=new CarverProviders.Bounds(shape.minY(),shape.height(),shape.sea());
         climate=source.resolver(new ClimateRouter(settings,seed));
-        try { surface=new SurfaceTerrain(surfaces,settings,seed,source,rule); }
+        try { surface=new SurfaceTerrain(surfaces,settings,seed,source,rule,scratch); }
         catch(IllegalArgumentException bad) { throw new Invalid("rule",bad); }
         try { fixed=custom==null?null:assets.list(custom,references); }
         catch(IllegalArgumentException bad) { throw new Invalid("carvers",bad); }

@@ -105,6 +105,12 @@ public final class TerrainDensity {
         return out;
     }
 
+    /** Write just the active prefix. Stock bulk samplers use the logical box, never the capacity. */
+    void writeBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v,float[] out) {
+        if(out.length<v.size())throw new IllegalArgumentException("density destination too small");
+        graph.terrainBulkVolume(context,FINAL,v,out);
+    }
+
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         if(field==FINAL) {

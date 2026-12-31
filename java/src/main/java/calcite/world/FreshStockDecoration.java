@@ -96,6 +96,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return new FreshStockDecoration(center,settings,seed,level,source,surfaces,carvers,FeatureFacts.open(featureFacts),null,templates);
     }
 
+    /** Comparison lane: independently owned scratch for the ordinary fresh dependency closure.
+     * Cold cohort timings do not justify switching the public default. */
+    static FreshStockDecoration withOwnedDensityScratch(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException {
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,templates,List.of(),List.of(center),null,Map.of(),false,null,false,new NoiseTerrain.FillScratch());
+    }
+
     /** Enable stock structure checks and decline the cohort if any required column has a structure. */
     public static FreshStockDecoration withStructuresIfAbsent(ChunkPos center,String settings,long seed,
             NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,
@@ -200,7 +208,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             Collection<ChunkNbtDocument> documents,boolean strictLegacyBorder)throws IOException{
         return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
-                null,null,documents,List.of(center),null,Map.of(),strictLegacyBorder,null,true);
+                null,null,documents,List.of(center),null,Map.of(),strictLegacyBorder,null,true,null);
     }
 
     static FreshStockDecoration strictLegacyBorder(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
@@ -279,14 +287,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
             FreshWorldTerrain.StructureProof structureReceipt) {
         this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,sharedBasis,suppliedBases,
-                strictLegacyBorder,structureReceipt,false);
+                strictLegacyBorder,structureReceipt,false,null);
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
             List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
-            FreshWorldTerrain.StructureProof structureReceipt,boolean finalizedPlainRetrogen) {
+            FreshWorldTerrain.StructureProof structureReceipt,boolean finalizedPlainRetrogen,NoiseTerrain.FillScratch scratch) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()>1;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -344,7 +352,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         settings=surfaces.readSettings(name);
         var router=new ClimateRouter(name,seed);
         biomes=Objects.requireNonNull(source).resolver(router);
-        terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null);
+        terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null,scratch);
         decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()),templates);
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(centers,1);
