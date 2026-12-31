@@ -142,16 +142,12 @@ final class StockPoiUpdates {
             // Keep the native table capacity even when the terrain contains
             // fewer points now; previous remains the record lookup witness.
             var refreshed=previous==null?new PoiChunkData.Slots():previous.emptyAtCapacity();
-            boolean hasPoints=palette!=null&&palette.counts().stream().anyMatch(c->StockPoiStates.type(c.value())>=0);
-            // Native Section.may_have_pois is also true for a registry
-            // palette even when none of its cells are currently a POI.
-            // Such an empty valid section is held and included on a later
-            // dirty chunk write, but does not alone make the chunk dirty.
-            boolean may=hasPoints||palette!=null&&palette.bits()>8;
-            if(hasPoints)for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++){
-                int type=StockPoiStates.type(palette.get(x,localY,z));
-                if(type<0)continue;
-                var next=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
+            var scanned=StockPoiScan.scan(palette,pos,y);
+            // Native may=true for an empty global section does not alone
+            // make a chunk dirty. Prior slots and their capacity stay owned
+            // by the existing refresh, not the read-only scan.
+            boolean may=scanned.may();
+            for(var next:scanned.points()){
                 var prior=previous==null?null:previous.get(next.key());
                 refreshed.putNew(prior==null?next:prior);
                 if(previous==null)dirty=true;
@@ -221,12 +217,8 @@ final class StockPoiUpdates {
             var palette=palette(section);
             if(palette==null)continue;
             if(palette.bits()>8)records.put(y,new PoiChunkData.Slots());
-            for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++) {
-                int type=StockPoiStates.type(palette.get(x,localY,z));
-                if(type<0)continue;
-                var record=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
+            for(var record:StockPoiScan.scan(palette,pos,y).points())
                 records.computeIfAbsent(y,k->new PoiChunkData.Slots()).putNew(record);
-            }
         }
         for(var change:changes) {
             var at=change.pos;

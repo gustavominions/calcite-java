@@ -321,6 +321,51 @@ public final class RuntimePalette {
         }
     }
 
+    @FunctionalInterface interface PoiVisitor{void add(int index,int type);}
+    /** Map the existing stock local palette slots once for native poi.scan.
+     * A stale named POI is only a conservative possibility. Emit actual
+     * occupied cells in Z/Y/X order, not the underlying Y/Z/X storage order.
+     * The global body has no local palette and must still be read. */
+    void forEachStockPoi(PoiVisitor visit){
+        if(kind!=Kind.BLOCK_STATES)throw new IllegalStateException("expected block palette");
+        if(values==null){
+            int type=StockPoiStates.type(palette.getFirst());if(type<0)return;
+            for(int z=0;z<16;z++)for(int y=0;y<16;y++){
+                int at=(y<<8)|(z<<4);
+                for(int x=0;x<16;x++)visit.add(at+x,type);
+            }
+            return;
+        }
+        if(global){
+            for(int z=0;z<16;z++)for(int y=0;y<16;y++){
+                int at=(y<<8)|(z<<4);
+                for(int x=0;x<16;x++){int type=StockPoiStates.type(values.get(at+x));if(type>=0)visit.add(at+x,type);}
+            }
+            return;
+        }
+        int n=palette.size();boolean possible=false;
+        for(int i=0;i<n;i++)if(StockPoiStates.type(palette.get(i))>=0){possible=true;break;}
+        if(!possible)return;
+        byte[] types=new byte[n];
+        for(int i=0;i<n;i++)types[i]=(byte)StockPoiStates.type(palette.get(i));
+        if(values.bits()==4){
+            // A nibble word is one complete X row; visit its actual slots.
+            for(int z=0;z<16;z++)for(int y=0;y<16;y++){
+                int at=(y<<8)|(z<<4);long word=values.wordAt(at>>4);
+                for(int x=0;x<16;x++,word>>>=4){int type=types[(int)(word&15)];if(type>=0)visit.add(at+x,type);}
+            }
+        }else{
+            boolean narrow=sub4();
+            for(int z=0;z<16;z++)for(int y=0;y<16;y++){
+                int at=(y<<8)|(z<<4);
+                for(int x=0;x<16;x++){
+                    int i=at+x,type=types[narrow?values.getSub4(i):values.get(i)];
+                    if(type>=0)visit.add(i,type);
+                }
+            }
+        }
+    }
+
     public List<Count> counts() {
         if (values == null) return List.of(new Count(palette.getFirst(), entries));
         List<Count> counts = new ArrayList<>();

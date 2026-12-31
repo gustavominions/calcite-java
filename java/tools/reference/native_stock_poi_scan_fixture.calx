@@ -1,0 +1,148 @@
+/// Actual native poi.scan and Pois.load/check over real stock Chunk bodies.
+/// The same source scans feed the actual repaired sidecar writer.
+module test.native_stock_poi_scan
+import std.palette.{PalettedContainer}
+import std.io.{write,flush}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.registry.{Registry,Tag as RegistryTag}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.poi.{PoiChunk,PoiFormat}
+import world.poi.{Pois,scan}
+import world.chunk.{BlockStates,Chunk,Section}
+import world.biome_palette.{BiomeContainer}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+import worldgen.facts.{Facts}
+import world.pos.{BlockPos,ChunkPos}
+
+fn full(name:String)->Identifier{
+    if let i=name.find(":"){return Identifier{namespace:name[..i],path:name[i+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn registry(index:usize,name:String)->Registry{
+    var r=Registry.new(full(name),false)
+    for e in builtin_entries(index){r.add(full(e),none)}
+    return r
+}
+fn facts()->Facts{
+    var blocks=registry(5,String("block"))
+    let names=path_block_tag_names();let ids=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:ids[i].copy()})}
+    var fluids=registry(2,String("fluid"))
+    let fnames=path_fluid_tag_names();let fids=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fids[i].copy()})}
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],68))!
+}
+fn format()->PoiFormat{
+    var b=List<Registry>();let names=builtin_names()
+    for i in 0..names.len(){b.push(registry(i,names[i].copy()))}
+    return PoiFormat.new(Registries{synced:[],builtin:b})!
+}
+fn word(out:mut List<u8>,v:i32){for i in 0..4u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn blob(out:mut List<u8>,data:List<u8>){word(mut out,i32.wrap(data.len()));out.extend(data)}
+fn bytes(tag:Tag)->List<u8>{var b=List<u8>();tag.write_unnamed(mut b);return b}
+fn record(fmt:PoiFormat,pos:BlockPos,kind:i32,free:i32)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("pos",Tag.IntArray([pos.x,pos.y,pos.z]))
+    fields.insert("type",fmt.types.encode(u32.wrap(kind)))
+    if free!=0{fields.insert("free_tickets",Tag.Int(free))}
+    return Tag.Compound(fields)
+}
+fn saved_section(rows:List<Tag>,valid:bool)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    if valid{fields.insert("Valid",Tag.Byte(1))}
+    fields.insert("Records",Tag.List(rows.copy()))
+    return Tag.Compound(fields)
+}
+fn raw(fmt:PoiFormat,id:i32,pos:ChunkPos,bottom:i32)->JavaHashMap<String,Tag>{
+    var sections=JavaHashMap<String,Tag>()
+    if id==2{
+        sections.insert("0",saved_section([record(fmt,BlockPos{x:pos.x*16,y:0,z:pos.z*16},0,0)],false))
+        sections.insert("1",saved_section([record(fmt,BlockPos{x:pos.x*16+1,y:17,z:pos.z*16+1},13,0)],true))
+    }
+    if id==3{
+        sections.insert("{(bottom>>4)+5}",saved_section([],false))
+    }
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("Sections",Tag.Compound(sections))
+    fields.insert("DataVersion",Tag.Int(5141))
+    return fields
+}
+fn dark_value(dark:List<u32>,count:i32,i:i32,section:i32)->u32{
+    let slot=if i<count{i}else{(i*17+(i>>3)*9+section)%count}
+    return dark[usize.wrap(slot)]
+}
+fn cell(id:i32,s:i32,i:i32,poi:List<u32>,dark:List<u32>)->u32{
+    let counts=[1,2,17,33,65,129,255,300]
+    if id==0{return dark_value(dark,counts[usize.wrap(s%8)],i,s)}
+    if id==1{
+        if s==0{return poi[18]}
+        if s==1{return if i%193==0{poi[usize.wrap((i/193)%21)]}else{dark_value(dark,17,i,s)}}
+        if s==2{return if i==0{poi[13]}else{dark[1]}}
+        return dark_value(dark,300,i,s)
+    }
+    if id==2{
+        if s==0 and i==0{return poi[0]}
+        if s==1 and i==0{return poi[13]}
+        return if i%257==0{poi[usize.wrap((i/257+s)%21)]}else{dark_value(dark,counts[usize.wrap(s%8)],i,s)}
+    }
+    if id==3{
+        if s==5{return if i==0{poi[13]}else{dark[1]}}
+        if s==6{return dark_value(dark,300,i,s)}
+        if s==7{return if i%271==0{poi[usize.wrap((i/271)%21)]}else{dark[1]}}
+        return dark_value(dark,if s%3==0{2}else{1},i,s)
+    }
+    if id==4{
+        if s==0 or s==64 or s==253{return if i%521==0{poi[usize.wrap((i/521+s)%21)]}else{dark_value(dark,33,i,s)}}
+        if s==128{return dark_value(dark,300,i,s)}
+        return dark_value(dark,1,i,s)
+    }
+    return if i%31==0{poi[usize.wrap((i/31+s)%21)]}else{dark_value(dark,[2,17,65,255][usize.wrap(s)],i,s)}
+}
+pub fn main(){
+    let f=facts();let fmt=format()
+    let table=BlockStates.new([1],[1],68)
+    var poi:List<u32>=[u32.MAX;21];var dark=List<u32>()
+    for state in 0u32..table.len(){
+        let kind=f.poi(state)
+        if kind<0{if dark.len()<600usize{dark.push(state)}}
+        else if poi[usize.wrap(kind)]==u32.MAX{poi[usize.wrap(kind)]=state}
+    }
+    for v in poi{assert(v!=u32.MAX)}
+    var out=List<u8>();word(mut out,6)
+    var id=0
+    for (bottom,sections) in [(-64,24),(-16,4),(0,16),(-64,24),(-2032,254),(-64,4)]{
+        let pos=ChunkPos{x:-33+id,z:31-id}
+        var parts=List<Section>()
+        for s in 0..sections{
+            var values=List<u32>()
+            for i in 0..4096{values.push(cell(id,s,i,poi,dark))}
+            let p=PalettedContainer.from_values(values[0],table.block_strategy(),values)
+            parts.push(Section.from(table,p,BiomeContainer.new(42u32,68u32)))
+        }
+        var chunk=Chunk.of(bottom,parts)
+        if id==1{_ = chunk.set_block(table,0,bottom+32,0,dark[1])}
+        if id==3{_ = chunk.set_block(table,0,bottom+5*16,0,dark[1])}
+        let scanned=scan(f,chunk,pos)
+        word(mut out,id);word(mut out,bottom);word(mut out,sections);word(mut out,pos.x);word(mut out,pos.z)
+        for s in scanned{
+            word(mut out,s.y);word(mut out,if s.may{1}else{0});word(mut out,i32.wrap(s.points.len()))
+            for r in s.points{word(mut out,r.pos.x);word(mut out,r.pos.y);word(mut out,r.pos.z);word(mut out,i32.wrap(r.kind));word(mut out,r.free_tickets)}
+        }
+        var logs=List<Entry>()
+        let has=id==2 or id==3
+        let prior=raw(fmt,id,pos,bottom)
+        if has{blob(mut out,bytes(Tag.Compound(prior.copy())))}else{word(mut out,0)}
+        var manager=Pois.new(bottom>>4,sections)
+        let decoded=if has{some(PoiChunk.read(fmt,bottom>>4,sections,prior,mut logs))}else{none}
+        manager.load(pos,decoded)
+        manager.check(pos,scanned,mut logs)
+        let dirty=manager.take_dirty()
+        if dirty.is_empty(){word(mut out,0)}
+        else{assert(dirty==[pos]);blob(mut out,bytes(manager.chunk(pos).write(fmt)))}
+        id+=1
+    }
+    write(out);flush()
+}
