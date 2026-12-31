@@ -550,6 +550,19 @@ final class FeatureRegion {
 
     boolean canWrite(Pos p) { return writableY(p.y)&&!outside(p.y)&&chunk(p.x,p.z)!=null; }
 
+    /** A raw FlatPred read is only a borrowed, fresh stock column in
+     * the explicit comparison lane. Any different owner resumes scalar
+     * reads (including out-of-neighborhood and retained/imposter sources). */
+    boolean stockPredicateEligible() {
+        if(!nativePlacementPlan()||sharedReadOnly||belowZeroWrites||level.height()>1024)return false;
+        for(var c:chunks)if(c.imposter||c.savedInput||c.wide||c.properties!=PROPERTIES)return false;
+        return true;
+    }
+    Chunk stockPredicateColumn(int x,int z) {
+        var c=chunk(x,z);
+        return c!=null&&!c.imposter&&!c.savedInput&&!c.wide&&c.properties==PROPERTIES?c:null;
+    }
+
     /** The stock native narrow ore kernel borrows only already-held fresh
      * columns. Do not bypass the existing shared, saved/imposter or
      * below-zero owner paths, or a declared numerical registry. */

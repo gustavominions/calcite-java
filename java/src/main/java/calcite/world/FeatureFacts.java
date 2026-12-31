@@ -169,6 +169,14 @@ final class FeatureFacts {
         return state->mask.get(blockId(state));
     }
 
+    /** Native BlockSet's fixed stock-registry word span, copied out of
+     * the tag cache: the compiled predicate owns its immutable words. */
+    long[] stockBlockWords(Object holder){
+        var mask=holder instanceof String id&&id.startsWith("#")
+                ?requiredBlockTag(id.substring(1)):blockMask(resolve("block",holder));
+        return java.util.Arrays.copyOf(mask.toLongArray(),(REGISTRY.blockTypeCount()+63)>>>6);
+    }
+
     boolean inBlockTag(int state,String name){
         var mask=blockTagMasks.get(ClimateRouter.qualified(name));
         return mask!=null&&mask.get(blockId(state));

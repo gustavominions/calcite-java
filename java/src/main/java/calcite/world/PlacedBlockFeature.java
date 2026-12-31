@@ -650,7 +650,8 @@ final class PlacedBlockFeature {
             }
             case "minecraft:block_predicate_filter" -> {
                 var condition=predicates.read(m.get("predicate"));
-                yield op(flatPredicate(m.get("predicate"))?FILTER:0,condition,(w,r,p,y)->{ if(condition.at(w,p)) y.visit(p); });
+                var program=catalog==null?null:StockPredicateProgram.compile(facts,bounds,m.get("predicate"));
+                yield op(program!=null?FILTER:0,new Predicate(program,condition),(w,r,p,y)->{ if(condition.at(w,p)) y.visit(p); });
             }
             case "minecraft:rarity_filter" -> {
                 int chance=SurfaceAssets.i(m.get("chance"));
@@ -696,8 +697,10 @@ final class PlacedBlockFeature {
                 FeaturePredicates.Test allowed=m.containsKey("allowed_search_condition")?predicates.read(m.get("allowed_search_condition")):FeaturePredicates.TRUE;
                 int count=SurfaceAssets.i(m.get("max_steps"));
                 if(count<1||count>32) throw new IllegalArgumentException("feature scan step limit");
-                yield op(flatPredicate(m.get("target_condition"))&&flatPredicate(m.get("allowed_search_condition"))?SCAN:0,
-                        new Scan(direction,count,target,allowed),(w,r,p,next)->{
+                var targetPlan=catalog==null?null:StockPredicateProgram.compile(facts,bounds,m.get("target_condition"));
+                var allowedPlan=catalog==null?null:StockPredicateProgram.compile(facts,bounds,m.get("allowed_search_condition"));
+                yield op(targetPlan!=null&&allowedPlan!=null?SCAN:0,
+                        new Scan(direction,count,new Predicate(targetPlan,target),new Predicate(allowedPlan,allowed)),(w,r,p,next)->{
                     var match=FeaturePredicates.scan(w,p,direction,count,target,allowed);
                     if(match!=null)next.visit(match);
                 });

@@ -19,7 +19,19 @@ final class StockPlacementPlan {
     record Deltas(int x,int y,int z){}
     record Offset(CarverProviders.IntDraw x,CarverProviders.IntDraw y,CarverProviders.IntDraw z){}
     record Relative(WorldChunk.Heightmap kind,int min,int max){}
-    record Scan(int direction,int max,FeaturePredicates.Test target,FeaturePredicates.Test allowed){}
+    record Predicate(StockPredicateProgram flat,FeaturePredicates.Test scalar){
+        boolean at(FeatureRegion w,int x,int y,int z,Pos position){
+            int result=flat.test(w,x,y,z);
+            return result<0?scalar.at(w,position==null?new Pos(x,y,z):position):result>0;
+        }
+    }
+    record Scan(int direction,int max,Predicate target,Predicate allowed){
+        Pos at(FeatureRegion w,int x,int y,int z,Pos position){
+            var result=StockPredicateProgram.scan(w,x,y,z,direction,max,target.flat,allowed.flat);
+            return result.status()<0?FeaturePredicates.scan(w,position==null?new Pos(x,y,z):position,
+                    direction,max,target.scalar,allowed.scalar):result.match();
+        }
+    }
     record NoiseCount(int ratio,double factor,double offset){}
     record NoiseThreshold(double level,int below,int above){}
 
@@ -54,26 +66,6 @@ final class StockPlacementPlan {
         return null;
     }
     byte[] opcodes(){return ops.clone();}
-
-    // Native compile_pred_rec supports exactly these predicate shapes.
-    // The existing predicate owner still executes them, with no unchecked
-    // pointers, palette assumptions, or change to read/write authority.
-    static boolean flatPredicate(Object raw){
-        if(raw==null)return true;
-        var m=SurfaceAssets.map(raw);
-        return switch(ClimateRouter.qualified(SurfaceAssets.text(m.get("type")))){
-            case "minecraft:true","minecraft:unobstructed","minecraft:matching_blocks","minecraft:matching_block_tag",
-                    "minecraft:matching_fluids","minecraft:replaceable","minecraft:solid","minecraft:inside_world_bounds",
-                    "minecraft:height_range","minecraft:below_heightmap" -> true;
-            case "minecraft:not" -> flatPredicate(m.get("predicate"));
-            case "minecraft:all_of","minecraft:any_of" -> {
-                boolean all=true;for(var item:ClimateRouter.list(m.get("predicates")))if(!flatPredicate(item)){all=false;break;}
-                yield all;
-            }
-            case "minecraft:volume_match" -> flatPredicate(m.get("match"));
-            default -> false;
-        };
-    }
 
     boolean place(FeatureRegion w,WorldgenRandom random,Pos origin,Builder builder){
         return walk(w,random,builder,origin.x(),origin.y(),origin.z(),0);
@@ -116,8 +108,7 @@ final class StockPlacementPlan {
                         if(!w.allowsBiome(position))break branch;
                     }
                     case FILTER -> {
-                        if(position==null)position=new Pos(x,y,z);
-                        if(!((FeaturePredicates.Test)arg).at(w,position))break branch;
+                        if(!((Predicate)arg).at(w,x,y,z,position))break branch;
                     }
                     case RARITY,CHANCE -> {if(!(r.nextFloat()<(Float)arg))break branch;}
                     case HEIGHTMAP -> {
@@ -143,7 +134,7 @@ final class StockPlacementPlan {
                     case COUNT -> repeat=((CarverProviders.IntDraw)arg).draw(r);
                     case SCAN -> {
                         var scan=(Scan)arg;
-                        var at=FeaturePredicates.scan(w,position==null?new Pos(x,y,z):position,scan.direction,scan.max,scan.target,scan.allowed);
+                        var at=scan.at(w,x,y,z,position);
                         if(at==null)break branch;
                         x=at.x();y=at.y();z=at.z();position=at;
                     }

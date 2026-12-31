@@ -1,0 +1,225 @@
+/// Actual authored predicate sources read by native FlatPred; comparison
+/// includes the exact postorder columns, words, tri-state and scalar outputs.
+module test.stock_flat_predicate_program
+import java.number.{parse_int}
+import json.tree.{Json,Member,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import random.any.{AnyRandom}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.density.{data_json}
+import worldgen.facts.{Facts}
+import worldgen.predicates.{Readers,Pred,compile_pred,test_flat_region,test_region,read_pred,read_state}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.terrain.{Filled}
+
+fn member(m:List<Member>,key:String)->Json{
+    for entry in m {if entry.key==key{return entry.value.copy()}}
+    panic("missing predicate path")
+}
+fn lookup(value:Json,path:str)->Json{
+    var current=value.copy()
+    for part in path.split("/"){
+        if part==""{continue}
+        current=match current{
+            Json.Object(m)=>member(m,part),
+            Json.Array(a)=>a[usize.wrap(parse_int(part,10)!)].copy(),
+            _=>panic("predicate path")
+        }
+    }
+    return current
+}
+struct Cells { air:u32, cave:u32, void_air:u32, bedrock:u32,stone:u32,grass:u32,leaves:u32,water:u32,flow:u32,lava:u32,wet:u32,slab:u32 }
+fn terrain(t:Cells,rel:i32,x:i32,z:i32)->u32{
+    if rel==0{return t.bedrock}
+    if rel<=4{return t.stone}
+    let pattern=(x*3+z*5)&7
+    if rel==5{return match pattern{0=>t.water,1=>t.flow,2=>t.lava,3=>t.wet,4=>t.grass,5=>t.slab,6=>t.leaves,_=>t.air}}
+    if rel==6 and pattern==1{return t.cave}
+    if rel==21 and pattern==0{return t.cave}
+    if rel==22 and pattern==1{return t.void_air}
+    if rel==40 and pattern==2{return t.stone}
+    return t.air
+}
+fn blank(f:Facts,t:Cells)->Region {
+    var bodies=List<RegionChunk>()
+    var bios=List<Shared<List<i32>>>()
+    for _ in 0..9{
+        var marks=List<List<u16>>()
+        for _ in 0..4{marks.push(List<u16>())}
+        var states=List<u16>()
+        for y in 0..64{for z in 0..16{for x in 0..16{states.push(u16.wrap(terrain(t,y,x,z)))}}}
+        bodies.push(RegionChunk.live(f,Filled{min_y:-16,height:64,states:states,ocean_floor:[-16;256],world_surface:[-16;256],marked:marks}))
+        bios.push(Shared([0;256]))
+    }
+    return Region.around(0,0,bodies,Zoom{chunk_x:0,chunk_z:0,min_y:-16,height:64,seed:1,chunks:bios},1,0,AnyRandom.of(true,99))
+}
+fn witness(p:Pred,e:Env,r:Region){
+    let compiled=compile_pred(p)
+    if let fp=compiled {
+        let v=fp.value.copy()
+        println("ir|{v.root}|{v.ops.len()}|{v.kids.len()}|{v.sets.len()}")
+        for i in 0usize..v.ops.len(){println("node|{v.ops[i]}|{v.dxs[i]}|{v.dys[i]}|{v.dzs[i]}|{v.as_v[i]}|{v.bs_v[i]}|{v.cs_v[i]}|{v.ds_v[i]}")}
+        println("kids|{v.kids.map(|n|"{n}").join(",")}")
+        for set in v.sets {
+            var words=List<String>()
+            for i in 0usize..set.words_len(){
+                let word=unsafe{set.words_ptr().read_at(i)}
+                words.push("{word}")
+            }
+            println("set|{words.join(",")}")
+        }
+        for (x,y,z) in [(0,-17,0),(0,-16,0),(0,-12,0),(0,-11,0),(1,-11,0),(2,-11,0),(3,-11,0),(4,-11,0),(5,-11,0),(6,-11,0),(7,-11,0),
+            (0,-10,0),(1,-10,0),(0,5,0),(1,6,0),(6,24,0),(0,25,0),(0,47,0),(0,48,0),
+            (-16,-11,-16),(31,-11,31),(-17,-11,0),(32,-11,0),(15,-11,15),(16,-11,16),(0,0,0)]{
+            let value=test_flat_region(e,r,fp.value,x,y,z)
+            let scalar=test_region(e,r,p,x,y,z)!
+            println("test|{x}|{y}|{z}|{value}|{if scalar {1}else{0}}")
+        }
+    }else{println("none")}
+    println("end")
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data=Data.of_zip(zip.copy())
+    let reg=load_registries(vanilla_only(zip),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let states=Cells{air:f.ids.air_state,cave:f.ids.cave_air_state,void_air:f.ids.void_air_state,
+        bedrock:f.default_state(f.ids.bedrock),stone:f.default_state(f.named_block(String("stone"))!),
+        grass:f.default_state(f.named_block(String("grass_block"))!),leaves:f.default_state(f.named_block(String("oak_leaves"))!),
+        water:f.default_state(f.ids.water),flow:read_state(f,parse(String(#"{"id":"minecraft:water","properties":{"level":"3"}}"#))!)!,
+        lava:f.default_state(f.ids.lava),wet:read_state(f,parse(String(#"{"id":"minecraft:oak_slab","properties":{"type":"bottom","waterlogged":"true"}}"#))!)!,
+        slab:f.default_state(f.named_block(String("oak_slab"))!)}
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:-16,depth:64,sea:0},sky_light:false,gen_depth:64}
+    let region=blank(f,states)
+    if not region.c_fast9{panic("native predicate region not flat")}
+    let sources=[
+        ("placed_feature","acacia","placement/0/predicate"),
+        ("placed_feature","bamboo_in_structure","placement/0/predicate"),
+        ("placed_feature","basalt_pillar","placement/3/predicate"),
+        ("placed_feature","birch_bees_0002","placement/0/predicate"),
+        ("placed_feature","brown_mushroom_dappled_forest","placement/6/predicate"),
+        ("placed_feature","cave_vines","placement/3/target_condition"),
+        ("placed_feature","cherry_bees_005","placement/0/predicate"),
+        ("placed_feature","crimson_forest_vegetation","placement/2/predicate"),
+        ("placed_feature","dark_oak_checked","placement/0/predicate"),
+        ("placed_feature","desert_well","placement/4/predicate"),
+        ("placed_feature","disk_clay","placement/2/predicate"),
+        ("placed_feature","disk_grass","placement/4/predicate"),
+        ("placed_feature","fallen_jungle_tree","placement/0/predicate"),
+        ("placed_feature","fallen_oak_tree","placement/0/predicate"),
+        ("placed_feature","fallen_poplar_tree","placement/0/predicate"),
+        ("placed_feature","fallen_spruce_tree","placement/0/predicate"),
+        ("placed_feature","glowstone","placement/3/predicate"),
+        ("placed_feature","ice_crevasse","placement/3/target_condition"),
+        ("placed_feature","ice_crystals","placement/5/target_condition"),
+        ("placed_feature","ice_patch","placement/4/predicate"),
+        ("placed_feature","kelp_cold","placement/3/predicate"),
+        ("placed_feature","lake_lava_underground","placement/3/target_condition"),
+        ("placed_feature","lush_caves_ceiling_vegetation","placement/3/target_condition"),
+        ("placed_feature","mangrove_checked","placement/0/predicate"),
+        ("placed_feature","pale_oak_checked","placement/0/predicate"),
+        ("placed_feature","patch_berry_bush","placement/2/predicate"),
+        ("placed_feature","patch_cactus","placement/2/predicate"),
+        ("placed_feature","patch_fire","placement/6/predicate"),
+        ("placed_feature","patch_firefly_bush_near_water","placement/4/predicate"),
+        ("placed_feature","patch_grass_jungle","placement/6/predicate"),
+        ("placed_feature","patch_melon","placement/6/predicate"),
+        ("placed_feature","patch_soul_fire","placement/6/predicate"),
+        ("placed_feature","patch_sugar_cane","placement/6/predicate"),
+        ("placed_feature","pine_on_snow","placement/0/target_condition"),
+        ("placed_feature","pine_on_snow","placement/1/predicate"),
+        ("placed_feature","sea_pickle","placement/5/predicate"),
+        ("placed_feature","sulfur_pool","placement/6/predicate"),
+        ("placed_feature","twisting_vines","placement/4/predicate"),
+        ("placed_feature","twisting_vines","placement/8/target_condition"),
+        ("placed_feature","weeping_vines","placement/4/predicate"),
+        ("feature","basalt_pillar","features/0/feature/cap_feature/feature/features/0/feature/block/rules/0/if_true"),
+        ("feature","crimson_fungus","replaceable_blocks"),
+        ("feature","disk_clay","target"),
+        ("feature","disk_grass","state_provider/rules/0/if_true"),
+        ("feature","disk_grass","target"),
+        ("feature","disk_gravel","target"),
+        ("feature","disk_sand","state_provider/rules/0/if_true"),
+        ("feature","dripleaf","features/1/feature/allowed_placement"),
+        ("feature","forest_rock","can_place_on"),
+        ("feature","huge_brown_mushroom","can_place_on"),
+        ("feature","huge_red_mushroom","can_place_on"),
+        ("feature","ice_crevasse","acceptable_barrier"),
+        ("feature","ice_patch","target"),
+        ("feature","ice_spike","can_replace"),
+        ("feature","kelp","allowed_placement"),
+        ("feature","lake_lava","can_place_feature"),
+        ("feature","lake_lava","can_replace_with_air_or_fluid"),
+        ("feature","lake_lava","can_replace_with_barrier"),
+        ("feature","large_basalt_columns","features/0/data/feature/can_replace"),
+        ("feature","large_basalt_columns","features/0/data/feature/continue_through"),
+        ("feature","nylium_bonemeal","features/0/placement/0/predicate"),
+        ("feature","nylium_bonemeal","features/1/placement/0/predicate"),
+        ("feature","rooted_azalea_tree","allowed_tree_position"),
+        ("feature","sculk_patch_ancient_city","features/1/feature/features/0/placement/1/predicate"),
+        ("feature","sculk_patch_ancient_city","features/1/feature/features/1/placement/2/predicate"),
+        ("feature","seagrass_mid","features/0/data/placement/0/predicate"),
+        ("feature","sulfur_pool","features/0/feature/can_place_feature"),
+        ("feature","sulfur_pool","features/1/placement/0/target_condition"),
+        ("feature","warm_ocean_vegetation","features/0/feature/feature/placement/0/predicate"),
+        ("block_state_provider","podzol_beneath_tree","rules/0/if_true"),
+        ("block_state_provider","soil_beneath_tree","rules/0/if_true")
+    ]
+    for (kind,name,path) in sources{
+        let raw=lookup(data_json(data,String(name),String(kind))!,path)
+        let pred=read_pred(f,rd,raw)!
+        println("source|{kind}|{name}|{path}")
+        witness(pred,e,region)
+    }
+    let controls=[
+        #"{"type":"minecraft:true"}"#,
+        #"{"type":"minecraft:unobstructed"}"#,
+        #"{"type":"minecraft:matching_blocks","blocks":[]}"#,
+        #"{"type":"minecraft:matching_blocks","blocks":["minecraft:stone","minecraft:bedrock","minecraft:water","minecraft:oak_leaves"],"offset":[-1,0,1]}"#,
+        #"{"type":"minecraft:matching_block_tag","tag":"minecraft:air","offset":[0,1,0]}"#,
+        #"{"type":"minecraft:replaceable","offset":[1,-1,0]}"#,
+        #"{"type":"minecraft:solid","offset":[-1,0,-1]}"#,
+        #"{"type":"minecraft:inside_world_bounds","offset":[16,-2,16]}"#,
+        #"{"type":"minecraft:height_range","min_inclusive":{"above_bottom":1},"max_inclusive":{"below_top":5}}"#,
+        #"{"type":"minecraft:height_range","min_inclusive":{"relative_to_sea_level":-1},"max_inclusive":{"absolute":20}}"#,
+        #"{"type":"minecraft:not","predicate":{"type":"minecraft:matching_blocks","blocks":"minecraft:stone"}}"#,
+        #"{"type":"minecraft:all_of","predicates":[]}"#,
+        #"{"type":"minecraft:any_of","predicates":[]}"#,
+        #"{"type":"minecraft:all_of","predicates":[{"type":"minecraft:true"},{"type":"minecraft:any_of","predicates":[{"type":"minecraft:matching_blocks","blocks":"minecraft:stone"},{"type":"minecraft:not","predicate":{"type":"minecraft:solid"}}]},{"type":"minecraft:inside_world_bounds"}]}"#,
+        #"{"type":"minecraft:volume_match","min":[-1,-1,-1],"max":[1,1,1],"match":{"type":"minecraft:matching_block_tag","tag":"minecraft:air"}}"#,
+        #"{"type":"minecraft:volume_match","min":[0,0,0],"max":[0,2,0],"match":{"type":"minecraft:all_of","predicates":[{"type":"minecraft:inside_world_bounds"},{"type":"minecraft:not","predicate":{"type":"minecraft:solid"}}]}}"#,
+        #"{"type":"minecraft:below_heightmap","heightmap":"WORLD_SURFACE_WG"}"#,
+        #"{"type":"minecraft:below_heightmap","heightmap":"OCEAN_FLOOR_WG"}"#,
+        #"{"type":"minecraft:below_heightmap","heightmap":"WORLD_SURFACE"}"#,
+        #"{"type":"minecraft:below_heightmap","heightmap":"MOTION_BLOCKING"}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water"}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"source":"true"}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"source":"false","level":{"min":"2","max":"7"}}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":["minecraft:water","minecraft:lava"],"state":{"level":{"max":"8"}}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:empty","state":{"source":"false"}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"source":{"min":"true","max":"false"}}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"level":{"min":"8","max":"1"}}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"not_a_fluid_property":"6"}}"#,
+        #"{"type":"minecraft:matching_fluids","fluids":"minecraft:water","state":{"level":"9"}}"#,
+        #"{"type":"minecraft:not","predicate":{"type":"minecraft:would_survive","state":{"id":"minecraft:oak_sapling"}}}"#,
+        #"{"type":"minecraft:any_of","predicates":[{"type":"minecraft:true"},{"type":"minecraft:matching_biomes","biomes":"minecraft:plains"}]}"#
+    ]
+    for raw in controls{
+        println("control|{raw}")
+        witness(read_pred(f,rd,parse(String(raw))!)!,e,region)
+    }
+}
