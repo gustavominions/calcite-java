@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
+import calcite.world.StockStatueWeathering;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.Arrays;
@@ -15,8 +16,8 @@ final class LiveCopperWeathering {
     private static final String[] FAMILIES={"copper_block","cut_copper","chiseled_copper","cut_copper_stairs",
             "cut_copper_slab","copper_bars","copper_chain","copper_lantern","copper_trapdoor","copper_grate",
             "copper_bulb","lightning_rod",
-            // Door has its checked pair owner; chest/statue remain
-            // neighboring age sources without a mutation owner here.
+            // Door and passive dry statue have separate checked owners;
+            // chests remain neighboring age sources without an owner.
             "copper_door","copper_chest","copper_golem_statue"};
     private static final String[] PREFIX={"","exposed_","weathered_","oxidized_"};
     private static final int SINGLE_BLOCK_FAMILIES=12;
@@ -64,7 +65,7 @@ final class LiveCopperWeathering {
     static int doorNext(int state){return state>=0&&state<DOOR_NEXT.length?DOOR_NEXT[state]:-1;}
     static boolean lowerDoor(int state){return state>=0&&LOWER_DOOR.get(state);}
     static boolean tick(int state,BlockPos pos,TicketedStockLevel level,LivePlayWorld world,
-                        RandomGenerator random,LiveBlockUpdates doors)throws IOException {
+                        RandomGenerator random,LiveBlockUpdates doors,boolean stockStatues)throws IOException {
         int mine=age(state);
         if(mine<0)return false;
         int next=next(state);
@@ -74,6 +75,11 @@ final class LiveCopperWeathering {
             // Only the lower half is native-random-ticked. The actual
             // held, ordinary, neutral pair must exist before admission.
             if(doors==null||!doors.weatherCopperDoorReady(pos,state,next))return true;
+        }
+        int statueNext=stockStatues?StockStatueWeathering.next(state):-1;
+        if(statueNext>=0){
+            next=statueNext;
+            if(!world.stockWeatheredStatueReady(pos,state,next))return true;
         }
         if(next<0)return true; // Upper, terminal or other deferred owner.
 
@@ -101,6 +107,7 @@ final class LiveCopperWeathering {
         float modifier=mine==0?0.75f:1.0f;
         if(random.nextFloat()<chance*chance*modifier){
             if(door)doors.weatherCopperDoor(pos,state,next);
+            else if(statueNext>=0)world.replaceStockWeatheredStatue(pos,state,next);
             else world.replace(pos,next,3);
         }
         return true;

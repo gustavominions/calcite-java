@@ -776,6 +776,24 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** The only cross-type transition here is a native passive, dry, adjacent
+     * statue age. Retain the exact current block entity and ordinary lighting. */
+    boolean stockWeatheredStatueReady(BlockPos pos,int expected,int state)throws IOException{
+        check();
+        if(!stablePassiveSupport()||level.block(pos).orElse(-1)!=expected||
+                level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4)).isEmpty())return false;
+        var row=blockEntity(pos).orElse(null);
+        return row!=null&&uniqueBlockEntity(pos,row)&&level.lighting().canWeatherStockStatue(position(pos),expected,state,row);
+    }
+    boolean replaceStockWeatheredStatue(BlockPos pos,int expected,int state)throws IOException{
+        check();flush();
+        if(!stockWeatheredStatueReady(pos,expected,state))return false;
+        var row=blockEntity(pos).orElseThrow();
+        var edit=level.lighting().weatherStockStatue(position(pos),expected,state,row);
+        if(edit.isEmpty())return false;
+        finishReplacement(edit.orElseThrow(),expected,3);return true;
+    }
+
     /** Manual AbstractCandleBlock extinguish: flags 11 then the registered
      * block sound, after the actual state is committed. */
     boolean replaceManualCandle(BlockPos pos,int expected,int state,Runnable sound)throws IOException{

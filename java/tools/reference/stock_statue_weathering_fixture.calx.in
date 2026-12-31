@@ -1,0 +1,88 @@
+/// Pinned native WeatheringCopperGolemStatueBlock random tick and
+/// keeps_block_entity predicates. Static, no actor or user path.
+module test.stock_statue_weathering_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.copper.{age as copper_age,next as copper_next,weathers}
+import world.block_flags.{RANDOMLY_TICKING}
+import world.level_writer.{UPDATE_ALL}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+
+pub interface RandomSource { fn next_float(mut self) -> f32 }
+pub interface BlockAccess { fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown }
+pub interface BlockLevel { fn ordinary(self)->bool }
+pub interface LevelWriter { fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool }
+/* KEEP_SOURCE */
+struct Local{
+    f:Facts
+    random:LegacyRandom
+    current:u32
+    nearby:u32
+    writes:i32=0
+    flags:i32=0
+}
+impl RandomSource for Local{fn next_float(mut self)->f32{return self.random.next_float()}}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        println("R\t{x}\t{y}\t{z}")
+        if x==4 and y==8 and z==8{return self.nearby}
+        return AIR_STATE
+    }
+}
+impl BlockLevel for Local{fn ordinary(self)->bool{return true}}
+impl LevelWriter for Local{
+    fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        assert(x==8 and y==8 and z==8 and flags==UPDATE_ALL)
+        assert(keeps_block_entity(self.f,self.current,state))
+        assert(self.f.state_entity_kind(self.current)==self.f.state_entity_kind(state))
+        self.current=state;self.writes+=1;self.flags=flags
+        return true
+    }
+}
+/* WEATHER_SOURCE */
+fn tick(f:Facts,level:mut Local,state:u32,x:i32,y:i32,z:i32) ! Thrown {
+    assert(level.ordinary())
+    if f.flags(state)&RANDOMLY_TICKING != 0 {
+        assert(f.random_tick_class(f.block(state))=="WeatheringCopperGolemStatueBlock")
+/* COPPER_SOURCE */
+    }
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let names:List<str>=["minecraft:copper_golem_statue","minecraft:exposed_copper_golem_statue","minecraft:weathered_copper_golem_statue","minecraft:oxidized_copper_golem_statue",
+        "minecraft:waxed_copper_golem_statue","minecraft:waxed_exposed_copper_golem_statue","minecraft:waxed_weathered_copper_golem_statue","minecraft:waxed_oxidized_copper_golem_statue"]
+    let dirs:List<str>=["north","east","south","west"]
+    let poses:List<str>=["standing","sitting","running","star"]
+    let neighbors:List<str>=["minecraft:copper_block","minecraft:exposed_copper","minecraft:weathered_copper","minecraft:oxidized_copper"]
+    let seeds:List<i64>=[0,4609,4617,4608,4617,4611,4617,4617]
+    for stage in 0usize..8 {for direction in 0usize..4{for pose in 0usize..4{for wet in 0usize..2{
+        var state=named(f,names[stage])
+        state=f.with_name(state,"facing",dirs[direction])!
+        state=f.with_name(state,"copper_golem_pose",poses[pose])!
+        state=f.with_bool(state,"waterlogged",wet==1)!
+        assert(keeps_block_entity(f,state,state))
+        for scene in 0usize..8 {
+            let age=(stage%4)
+            let neighbor=if scene==3 or scene==4{named(f,neighbors[age])}
+                else if scene==5{named(f,neighbors[(age+1).min(3)])}
+                else if scene==6{named(f,neighbors[if age==0{0}else{age-1}])}
+                else if scene==7{named(f,"minecraft:waxed_copper_block")}else{AIR_STATE}
+            var level=Local{f:f.copy(),random:LegacyRandom.new(seeds[scene]),current:state,nearby:neighbor}
+            println("C\t{stage}\t{direction}\t{pose}\t{wet}\t{scene}\t{state}\t{neighbor}\t{seeds[scene]}")
+            tick(f,mut level,state,8,8,8)!
+            println("Q\t{level.current}\t{level.random.raw_seed()}\t{level.writes}\t{level.flags}")
+        }
+    }}}}
+}

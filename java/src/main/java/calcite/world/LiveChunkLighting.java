@@ -321,11 +321,27 @@ public final class LiveChunkLighting {
                 !LiveChunkEditor.canReplace(c, pos, state)) {
             throw new IllegalArgumentException("block entity edits require the gameplay owner");
         }
+        queueBlockEdit(pos,state);
+        return old;
+    }
+
+    private void queueBlockEdit(BlockPos pos,int state){
         batch.addTask(() -> {
             if (lighting.editBlock(pos, state) < 0) throw new IllegalStateException("live block edit failed");
             blockSections.computeIfAbsent(pos.chunk(), ignored -> new TreeSet<>()).add(pos.sectionY());
         });
-        return old;
+    }
+
+    /** Already held canonical passive dry statue only. Ordinary cross-block
+     * entity edits remain rejected by the normal editor. */
+    public boolean canWeatherStockStatue(BlockPos pos,int before,int after,calcite.wire.NbtCodec.CompoundTag expected){
+        check();return StockStatueWeathering.held(columns.get(pos.chunk()),pos,before,after,expected);
+    }
+    public Optional<LiveChunkEditor.Edit> weatherStockStatue(BlockPos pos,int before,int after,calcite.wire.NbtCodec.CompoundTag expected){
+        if(!canWeatherStockStatue(pos,before,after,expected))return Optional.empty();
+        queueBlockEdit(pos,after);
+        var step=finishStep(); // same typed BE and exact saved/projected data; no lifecycle replacement
+        return Optional.of(new LiveChunkEditor.Edit(new PlayBlockActionPackets.Update(pos.pack(),after),step.changes(),step.lights()));
     }
 
     // A FULL column can be lit only after its entire surrounding 3x3 is initialized.

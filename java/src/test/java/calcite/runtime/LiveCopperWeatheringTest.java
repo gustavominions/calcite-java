@@ -172,8 +172,11 @@ public final class LiveCopperWeatheringTest {
         for(int i=0;i<DEFERRED.size();i++){
             var neighbor=OTHERS.get(i);var p=neighbor.offset(-4,0,0);
             tick(live,p,EXPOSED,0);
-            // Their own transitions are deliberately not admitted yet.
-            var prior=world.blockEntity(neighbor);tick(live,neighbor,state(DEFERRED.get(i)));
+            // The invalid door and copper chest remain deferred. A canonical
+            // dry statue now has its own natural owner; reject its first draw.
+            var prior=world.blockEntity(neighbor);
+            if(i==2)tick(live,neighbor,state(DEFERRED.get(i)),GATE);
+            else tick(live,neighbor,state(DEFERRED.get(i)));
             assert world.blockEntity(neighbor).equals(prior);
         }
         // Void outside the world height is not missing terrain.
