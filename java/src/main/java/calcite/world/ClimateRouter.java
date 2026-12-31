@@ -410,6 +410,9 @@ public final class ClimateRouter {
         terrainBulkVolume(context,field,box,out,null);
     }
     void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out,NativeTerrainCorners given) {
+        terrainBulkVolume(context,field,box,out,given,null);
+    }
+    void terrainBulkVolume(Context context,int field,TerrainNoise.Volume box,float[] out,NativeTerrainCorners given,StockCornerFaces faces) {
         if(given!=null){
             if(field!=6||bulkFinal==null||context.blendAccess!=null)
                 throw new IllegalArgumentException("stock given corners require unblended final density");
@@ -432,8 +435,13 @@ public final class ClimateRouter {
                     context.bulk=null;
                     context.fiveGridCorners=true;
                     StockFiveGrid.Corner source=context::asVolume;
-                    if(box.width()==16)StockFiveGrid.sample(fiveGrid,box,source,out);
-                    else StockFiveGrid.sampleColumn(fiveGrid,box,source,out);
+                    if(box.width()==16){
+                        // Only the authenticated pure stock graph, no supplied or
+                        // blended corners. Singleton and general raw owners stay unchanged.
+                        var kept=data.stockTerrain&&!legacy?faces:null;
+                        if(kept!=null)kept.bind(this,fiveGrid);
+                        StockFiveGrid.sample(fiveGrid,box,source,out,kept);
+                    }else StockFiveGrid.sampleColumn(fiveGrid,box,source,out);
                     return;
                 }
                 context.bulk=box;

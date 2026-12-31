@@ -122,7 +122,11 @@ public final class NoiseTerrain {
     /** Native SurfaceLevels.fn_density/fn_part: two bounded work buffers, not saved samples.
      * Only the single-writer fresh cohort supplies this; share neither context nor output with another owner. */
     static final class FillScratch {
-        private final float[][] part=new float[2][];
+        private final float[][] part;
+        private final StockCornerFaces faces;
+        FillScratch(){part=new float[2][];faces=null;}
+        private FillScratch(StockCornerFaces faces){part=null;this.faces=Objects.requireNonNull(faces);}
+        static FillScratch faces(StockCornerFaces faces){return new FillScratch(faces);}
         private TerrainDensity fields;
         private ClimateRouter.Context context;
 
@@ -337,19 +341,20 @@ public final class NoiseTerrain {
             if(handoff)retained=new CutCarveFluids(chunkX,chunkZ,low,high,new CarveFluids(aquatic));
             final int segmentHeight=PART_HEIGHT; // keep the public volume bound; split only at full interpolation cells
             var scratch=adjustment==null&&blend==null&&given==null?owned:null;
-            var context=scratch==null?density.context():scratch.begin(density);
-            if(scratch==null)context.blendAccess(blend);
+            var context=scratch==null||scratch.part==null?density.context():scratch.begin(density);
+            if(scratch==null||scratch.part==null)context.blendAccess(blend);
             // Native pre_sky_top: global air above the aquifer and proven
             // negative final density. Never change the given, beard or
             // blended owner, or the raw public density-volume contract.
             if(aquatic!=null&&adjustment==null&&blend==null&&given==null)
                 high=density.stockSkyTop(context,bx,bz,low,high,aquatic.skyAbove());
             int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
-            float[][] samples=scratch==null?new float[parts][]:scratch.part;
+            float[][] samples=scratch==null||scratch.part==null?new float[parts][]:scratch.part;
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
                 var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
                 if(scratch==null)samples[part]=density.densityForBaseTerrain(context,volume,given);
+                else if(scratch.faces!=null)samples[part]=density.densityWithFaces(context,volume,scratch.faces);
                 else density.writeBaseTerrain(context,volume,scratch.buffer(part,volume.size()));
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {

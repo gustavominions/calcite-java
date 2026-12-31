@@ -63,11 +63,14 @@ final class StockFiveGrid {
     }
 
     static void sample(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out) {
-        var main=new Lattice(v,plan.main(),sample);
-        var trigger=new Lattice(v,plan.trigger(),sample);
-        var gap=new Lattice(v,plan.gap(),sample);
-        var a=new Lattice(v,plan.a(),sample);
-        var b=new Lattice(v,plan.b(),sample);
+        sample(plan,v,sample,out,null);
+    }
+    static void sample(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out,StockCornerFaces faces) {
+        var main=new Lattice(v,plan.main(),sample,faces);
+        var trigger=new Lattice(v,plan.trigger(),sample,faces);
+        var gap=new Lattice(v,plan.gap(),sample,faces);
+        var a=new Lattice(v,plan.a(),sample,faces);
+        var b=new Lattice(v,plan.b(),sample,faces);
         int at=0;
         for(int x=0;x<16;x++)for(int z=0;z<16;z++) {
             int base=((x>>2)*5+(z>>2))*main.planes;
@@ -100,6 +103,7 @@ final class StockFiveGrid {
                 m0=m1;t0=t1;
             }
         }
+        if(faces!=null){main.retain(v);trigger.retain(v);gap.retain(v);a.retain(v);b.retain(v);}
     }
 
     static boolean columnEligible(TerrainNoise.Volume v) {
@@ -175,12 +179,16 @@ final class StockFiveGrid {
         final Corner sample;
         final float[] values;
         final boolean[] present;
-        Lattice(TerrainNoise.Volume v,int node,Corner sample) {
+        final StockCornerFaces.Table face;
+        Lattice(TerrainNoise.Volume v,int node,Corner sample,StockCornerFaces faces) {
             planes=(v.height()>>3)+1;
             bx=v.x();by=v.y();bz=v.z();
             this.node=node;this.sample=sample;
             values=new float[25*planes];present=new boolean[25*planes];
+            face=faces==null?null:faces.table(node);
+            if(face!=null)face.read(v,values,present);
         }
+        void retain(TerrainNoise.Volume v){face.write(v,values,present);}
 
         float plane(int p,float fx,float fz) {
             float a=(1f-fx)*corner(p)+fx*corner(p+5*planes);

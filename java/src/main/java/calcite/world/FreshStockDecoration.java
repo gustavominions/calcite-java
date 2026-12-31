@@ -104,6 +104,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 null,templates,List.of(),List.of(center),null,Map.of(),false,null,false,new NoiseTerrain.FillScratch());
     }
 
+    /** Same ordinary structure-free dependency closure, with a locally
+     * retained stock CPU CornerFaces owner. No buffer-reuse change. */
+    static FreshStockDecoration withOwnedCornerFaces(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates,StockCornerFaces faces)throws IOException {
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,templates,List.of(),List.of(center),null,Map.of(),false,null,false,NoiseTerrain.FillScratch.faces(faces));
+    }
+
     /** Enable stock structure checks and decline the cohort if any required column has a structure. */
     public static FreshStockDecoration withStructuresIfAbsent(ChunkPos center,String settings,long seed,
             NoiseTerrain.Level level,ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,

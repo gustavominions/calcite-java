@@ -111,6 +111,12 @@ public final class TerrainDensity {
         graph.terrainBulkVolume(context,FINAL,v,out);
     }
 
+    float[] densityWithFaces(ClimateRouter.Context context,TerrainNoise.Volume v,StockCornerFaces faces) {
+        float[] out=new float[v.size()];
+        graph.terrainBulkVolume(context,FINAL,v,out,null,faces);
+        return out;
+    }
+
     private float[] volumeUnchecked(ClimateRouter.Context context,TerrainNoise.Volume v,int field) {
         float[] out=new float[v.size()];
         if(field==FINAL) {
