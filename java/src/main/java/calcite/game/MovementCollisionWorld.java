@@ -40,6 +40,25 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
 
     private final Geometry level;
 
+    /** Native Living/Body.make_stuck's four ordinary stock multipliers.
+     * An installed receipt is transient and one-shot, owned by this player's
+     * collision owner, not a packet-supplied velocity or position. A future
+     * actual block owner must also reset its fall distance and preserve
+     * native server-travel ordering before issuing the receipt. */
+    protected enum NativeStuck {
+        WEB(.25,(double).05F,.25), WEAVING_WEB(.5,.25,.5),
+        BERRY((double).8F,.75,(double).8F),
+        POWDER_SNOW((double).9F,1.5,(double).9F);
+        final double x,y,z;
+        NativeStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
+        Vec3 scale(Vec3 v){return new Vec3(v.x()*x,v.y()*y,v.z()*z);}
+    }
+    private NativeStuck nextStuck;
+    /** Restricted to the owner subclass; the ordinary packet ingress does
+     * not call this. No arbitrary multipliers or extra movement are admitted. */
+    protected final void nativeStuck(NativeStuck source){nextStuck=Objects.requireNonNull(source);}
+    protected final boolean nativeStuckPending(){return nextStuck!=null;}
+
     public MovementCollisionWorld(Geometry level) { this.level = Objects.requireNonNull(level); }
 
     @Override
@@ -55,13 +74,23 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
         var expanded = new Aabb(mine.minX(), mine.minY() - step - EPS, mine.minZ(), mine.maxX(), mine.maxY() + step, mine.maxZ())
                 .sweep(requested.x(), requested.y(), requested.z()).inflate(EPS, EPS, EPS);
         List<Aabb> near = state.profile().mode() == Mode.SPECTATOR ? List.of() : level.entities(state, expanded);
-        Vec3 delta = body.noPhysics() ? requested : backOff(state, requested, near);
+        // Native client_move collects nearby colliders for the original
+        // requested leg. Living.move_self then consumes unstuck_move before
+        // edge backoff and collision. No-physics and not-ready branches do
+        // not consume; rejected packets which reached simulation do.
+        boolean unstuck=!body.noPhysics()&&nextStuck!=null;
+        Vec3 slowed=requested;
+        if(unstuck){slowed=nextStuck.scale(requested);nextStuck=null;}
+        Vec3 delta = body.noPhysics() ? requested : backOff(state, slowed, near);
         var contacts = contacts(state);
         var motion = BodyKinematics.resolve(contacts, near, mine, state.position(), delta, body.stepHeight(),
                 prior.onGround(), true, body.noPhysics(), prior.blockless(), prior.verticalCollision(), prior.verticalBelow(),
                 prior.supportingBlock());
         Vec3 location = motion.updatePosition() ? AuthoritativeMovement.add(prior.position(), motion.displacement()) : prior.position();
         Vec3 velocity = prior.onGround() && !clientGround && requested.y() > 0 ? level.jump(state) : prior.velocity();
+        // Native jump precedes unstuck_move; any previously kept or drawn
+        // motion, including the jump, is zero before bounce and speed factor.
+        if(unstuck)velocity=new Vec3(0.0,0.0,0.0);
         if (!body.noPhysics()) {
             boolean hit = motion.hitX() || motion.hitZ() || (delta.y() != 0 && motion.verticalCollision());
             if (hit) {

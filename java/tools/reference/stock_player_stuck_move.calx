@@ -1,0 +1,95 @@
+// Calx 0a957126/d41d6e11. Actual Living.move_self, Body.make_stuck
+// and original native collision predicates used by Network.client_move.
+// Held ordinary terrain only, never a claim for full server travel.
+module test.stock_player_stuck_move
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks,Aabb}
+import world.body.{BodyFacts,EntitySound}
+import world.living.{Living,LivingFacts}
+import world.entity_data.{player_data}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates,Mover,WHO_PLAYER}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{stone:u32}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        return some(if y<=63 or (x==10 and z==8 and (y==75 or y==76)){self.stone}else{0u32})
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+}
+fn source(b:mut Living,kind:i32){
+    if kind==0{b.body.web()}
+    else if kind==1{b.body.make_stuck(0.5,0.25,0.5)} // Living.web with the stock WEAVING effect
+    else if kind==2{b.berry_bush()}
+    else{_=b.body.powder_snow()}
+}
+fn bits(x:f64)->u64{return x.to_bits()}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let w=Terrain{stone:f.default_state(f.block_named(String("minecraft:stone"))!)}
+    for sticky in 0..4{
+        for (scene,(initial,initial_y,dx,dy,dz)) in [
+            (4.5,75.0,0.125,0.0,0.0),(4.5,75.0,0.25,0.125,-0.25),(4.5,75.0,0.0,-0.25,0.0),
+            (4.5,75.0,0.0,0.0,0.0),(4.5,75.0,0.0,0.0,0.125),(4.5,75.0,1.5,0.0,0.0),
+            (8.5,75.0,2.0,0.0,0.0),(4.5,64.0,0.0,0.25,0.0)
+        ].enumerate(){
+            for no_physics in [false,true]{for cold in [false,true]{
+                if cold and not no_physics{continue}
+                var b=Living.player_body(kind,1,player_data())
+                b.body.x=initial;b.body.y=initial_y;b.body.z=8.5;b.body.on_ground=scene==7
+                b.body.vx=0.125;b.body.vy=-0.125;b.body.vz=0.25;b.body.fall=3.0
+                if sticky==3{source(mut b,0)}
+                source(mut b,sticky)
+                if b.body.fall!=0.0{panic("source did not reset fall")}
+                for turn in 1..=2{
+                    if turn==2 and cold{
+                        let(x,y,z)=(b.body.x,b.body.y,b.body.z)
+                        b=Living.player_body(kind,1,player_data())
+                        b.body.x=x;b.body.y=y;b.body.z=z
+                        // Fresh player body and the ordinary absolute join
+                        // teleport have no transient stuck or kept velocity.
+                    }
+                    b.body.no_physics=no_physics and turn==1
+                    let (a,y,z)=(b.body.x,b.body.y,b.body.z)
+                    let (px,py,pz)=if turn==1{(dx,dy,dz)}else{(-0.125,0.0,-0.125)}
+                    let (tx,ty,tz)=(a+px,y+py,z+pz)
+                    let old=b.body.bounding_box()
+                    var sounds=List<EntitySound>()
+                    if b.body.on_ground and py>0.0{b.jump_from_ground(lf,f,m,t,w)}
+                    b.body.predicting=true
+                    b.move_self(lf,f,m,t,w,tx-a,ty-y,tz-z,false,mut sounds)
+                    b.body.predicting=false
+                    let vx=b.body.vx;let vy=b.body.vy;let vz=b.body.vz
+                    let wx=tx-b.body.x;let wz=tz-b.body.z
+                    let wrong=wx*wx+wz*wz>0.0625
+                    let mover=Mover{y:b.body.y,fall:b.body.fall,who:WHO_PLAYER}
+                    let now=b.body.bounding_box()
+                    let (ax,ay,az)=(tx-b.body.x,ty-b.body.y,tz-b.body.z)
+                    let there=Aabb{min_x:now.min_x+ax,min_y:now.min_y+ay,min_z:now.min_z+az,max_x:now.max_x+ax,max_y:now.max_y+ay,max_z:now.max_z+az}
+                    let deflated=there.deflate(f64(1.0e-5f32))
+                    let placed=Mover{y:old.min_y,fall:b.body.fall,who:WHO_PLAYER,placement:true}
+                    let blocked=not b.body.no_physics and ((wrong and not m.has_collider(f,w,old,mover)) or m.collides_anew(f,w,deflated,placed,old.deflate(f64(1.0e-5f32))))
+                    let pending=b.body.stuck!=(0.0,0.0,0.0)
+                    print("{sticky}\t{scene}\t{no_physics}\t{cold}\t{turn}\t{bits(b.body.x)}\t{bits(b.body.y)}\t{bits(b.body.z)}\t{bits(vx)}\t{bits(vy)}\t{bits(vz)}\t{b.body.horizontal_collision}\t{b.body.vertical_collision}\t{b.body.vertical_below}\t{pending}\t{blocked}\t")
+                    // A straight Network packet sets the client's final
+                    // target or reject_move's absolute teleport. No plugins,
+                    // actors, border or travel tick interleaves this cut.
+                    if blocked{b.body.x=a;b.body.y=y;b.body.z=z;b.body.vx=0.0;b.body.vy=0.0;b.body.vz=0.0}
+                    else{b.body.x=tx;b.body.y=ty;b.body.z=tz;b.body.on_ground=false}
+                    println("{bits(b.body.x)}\t{bits(b.body.y)}\t{bits(b.body.z)}")
+                }
+            }}
+        }
+    }
+}
