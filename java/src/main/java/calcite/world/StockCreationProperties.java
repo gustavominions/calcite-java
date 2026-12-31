@@ -15,7 +15,12 @@ record StockCreationProperties(long seed,boolean flat,CompoundTag settings) {
         if(seedText.isEmpty())seed=new java.security.SecureRandom().nextLong();
         else try{seed=Long.parseLong(seedText);}catch(NumberFormatException text){seed=seedText.hashCode();}
         String type=Objects.toString(p.get("level-type"),"minecraft:normal");
-        var parsed=BlockEntitySaveOracle.parseId(type);
+        // ServerProperties.from lowercases level-type before resolving the
+        // seven stock presets. Keep the existing unsupported/pack policy
+        // for names that are not one of those authenticated built-ins.
+        var normalized=BlockEntitySaveOracle.parseId(type.toLowerCase(Locale.ROOT));
+        var parsed=normalized.error()==null&&StockWorldInitializer.STOCK_PRESETS.contains(normalized.id())
+                ?normalized:BlockEntitySaveOracle.parseId(type);
         String preset=parsed.error()==null?parsed.id():null;
         if(preset!=null&&!preset.startsWith("minecraft:"))
             throw new IOException("unsupported pack creation preset: "+type);

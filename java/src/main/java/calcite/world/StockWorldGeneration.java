@@ -227,6 +227,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return Optional.of(p);
     }
 
+    /** Native Worker.origin reads the selected noise settings' targets;
+     * flat/debug and noise settings without targets keep (0,0). */
+    public ChunkPos initialOrigin(){
+        return kind==Kind.NOISE?StockWorldSpawn.origin(noise,seed):new ChunkPos(0,0);
+    }
+
     public Optional<BlockPos> uniformInitialSpawn() {
         return kind == Kind.FLAT && !flat.varies(structures)
                 ? Optional.of(StockWorldSpawn.uniformFlat(flat, level)) : Optional.empty();

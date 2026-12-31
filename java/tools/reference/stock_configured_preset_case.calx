@@ -1,0 +1,42 @@
+/// Native current ServerProperties.from, parse_seed and seven ordinary world
+/// presets, with real decoded configured text and deterministic seeds.
+module test.stock_configured_preset_case
+
+import java.properties.{Properties}
+import resources.identifier.{Identifier}
+import server.play.{parse_seed}
+import server.properties.{ServerProperties}
+import storage.world_gen.{WorldGenSettings}
+
+fn hex(bytes: List<u8>) -> String {
+    let digits = "0123456789abcdef"
+    var out = String()
+    for b in bytes {
+        out.push(rune(digits.byte_at(usize(u32(b) >> 4))))
+        out.push(rune(digits.byte_at(usize(b & 15))))
+    }
+    return out
+}
+
+pub fn main() {
+    let presets = ["normal", "flat", "large_biomes", "amplified", "single_biome_surface", "debug_all_block_states", "flat_all_dimensions"]
+    let seeds = ["-9223372036854775808", "+1234", "9223372036854775807", "9223372036854775808", "terra café 世界", "-١٢３", "  calcite 😀  "]
+    for i in 0..presets.len() {
+        let name = String(presets[i])
+        for j in 0usize..4 {
+            let style = if j == 0 { "minecraft:{name}" } else if j == 1 { "MINECRAFT:{name.to_upper_root()}" } else if j == 2 { name.to_upper_root() } else { ":{name.to_upper_root()}" }
+            let given_seed = String(seeds[(i + j) % seeds.len()])
+            let structures = if j == 1 or j == 3 { "false" } else if j == 0 { "TRUE" } else { "true" }
+            let text = "level-type={style}\nlevel-seed={given_seed}\ngenerate-structures={structures}\ngenerator-settings=\{\}\n"
+            let props = ServerProperties.from(Properties.parse(text)!)
+            let seed = parse_seed(props.level_seed) else panic("missing deterministic seed")
+            let preset = Identifier.parse(props.level_type)!.to_string()
+            if not WorldGenSettings.builds(preset.copy()) { panic("not stock: {preset}") }
+            var settings = WorldGenSettings.new_world(seed, props.generate_structures, preset)
+            settings.bonus_chest = j == 2
+            var bytes = List<u8>()
+            settings.write().write_unnamed(mut bytes)
+            println("{i}\t{j}\t{hex(text.to_bytes())}\t{props.level_type}\t{seed}\t{if j == 2 { 1 } else { 0 }}\t{hex(bytes)}")
+        }
+    }
+}

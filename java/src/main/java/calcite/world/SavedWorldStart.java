@@ -2280,7 +2280,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             var storage=openStockChunkStorage(OVERWORLD,generator.settings(),ticks,FreshStockLighting::project);
             var permit=new java.util.concurrent.atomic.AtomicBoolean(true);
-            var origin=realm.flat()?new ChunkPos(0,0):StockWorldSpawn.origin(OVERWORLD,commandSeed());
+            var origin=generator.initialOrigin();
             StockInitialBonusChest.Load load=at->{
                 var full=storage.load(at,permit,generator);
                 if(full.isEmpty()) {

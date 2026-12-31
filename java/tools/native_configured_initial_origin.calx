@@ -1,0 +1,57 @@
+/// Actual native Worker.origin with the pinned stock generator's own
+/// named noise settings, source and bounds. No terrain placement.
+module native_configured_initial_origin
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.generator.{GenSetup,Worker}
+import worldgen.flat_gen.{FlatGen}
+import worldgen.facts.{Facts}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let dirt=f.default_state(f.named_block(String("dirt"))!)
+    let grass=f.default_state(f.named_block(String("grass_block"))!)
+    let sandstone=f.default_state(f.named_block(String("sandstone"))!)
+    for (preset,noise,source,mode,min_y,height,sky) in [
+        ("normal","overworld",#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#,0,-64,384,true),
+        ("large_biomes","large_biomes",#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#,0,-64,384,true),
+        ("amplified","amplified",#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#,0,-64,384,true),
+        ("single_biome_surface","overworld",#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#,0,-64,384,true),
+        ("flat","overworld",#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#,1,-64,384,true),
+        ("debug_all_block_states","overworld",#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#,2,-64,384,true),
+        ("flat_all_dimensions","overworld",#"{"type":"minecraft:fixed","biome":"minecraft:desert"}"#,3,-64,384,true),
+        ("nether","nether",#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#,0,0,256,false),
+        ("end","end",#"{"type":"minecraft:the_end"}"#,0,0,256,true)] {
+        let seeds:List<i64>=if mode==0 and noise!="nether" and noise!="end" {[0,42,1234,-1,-43,i64.MIN]}else{[42,-43]}
+        for seed in seeds {
+            var setup=GenSetup{settings:"minecraft:{noise}",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),
+                table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,structures:false,
+                source:some(parse(String(source))!),min_y:min_y,height:height,sky_light:sky}
+            if mode==1 {setup.flat=some(FlatGen{layers:[bedrock,dirt,dirt,grass]})}
+            if mode==2 {setup.debug=true}
+            if mode==3 {
+                var layers: List<u32> = [bedrock]
+                for _ in 0..67 {layers.push(sandstone)}
+                setup.flat=some(FlatGen{layers:layers})
+            }
+            let worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+            let (x,z)=worker.origin()!
+            println("{preset}\t{seed}\t{x}\t{z}")
+        }
+    }
+}

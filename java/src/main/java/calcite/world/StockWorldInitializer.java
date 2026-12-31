@@ -117,7 +117,7 @@ public final class StockWorldInitializer {
             Path settingsFile = stage.resolve("data/minecraft/world_gen_settings.dat");
             WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(settingsFile), settings, ignored -> {});
             Path region = Files.createDirectories(stage.resolve("dimensions/minecraft/overworld/region"));
-            var origin = flatWorld ? new ChunkPos(0, 0) : StockWorldSpawn.origin(OVERWORLD, seed);
+            var origin = generator.initialOrigin();
             BlockPos spawn = generator.initialSpawn(origin, at -> generate(generator, at).get(at).terrain().column());
             int radius = 10;
             int area = calcite.runtime.PlayerPlacement.SPAWN_RADIUS;
