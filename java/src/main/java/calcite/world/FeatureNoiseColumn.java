@@ -22,6 +22,18 @@ final class FeatureNoiseColumn {
     void read(int x,int y0,int dy,int z,float scale,boolean f32,int n,float[] out){
         if(n<1||n>32||out.length<n)throw new IllegalArgumentException("feature noise column length");
         java.util.Arrays.fill(out,0,n,0f);
+        readColumn(x,y0,dy,z,scale,f32,n,out,0);
+    }
+    /** Native eval_vol_unmasked: unsmeared X/Y/Z gradients and Z/X/Y volume layout. */
+    void box(int x0,int y0,int z0,int nx,int ny,int nz,float[] out){
+        long size=(long)nx*ny*nz;
+        if(nx<1||ny<1||nz<1||nx>64||ny>64||nz>64||size>98304||out.length!=size)
+            throw new IllegalArgumentException("feature noise volume length");
+        java.util.Arrays.fill(out,0f);
+        for(int z=0;z<nz;z++)for(int x=0;x<nx;x++)
+            readColumn(x0+x,y0,1,z0+z,1f,false,ny,out,(z*nx+x)*ny);
+    }
+    private void readColumn(int x,int y0,int dy,int z,float scale,boolean f32,int n,float[] out,int at){
         double xs=f32?(double)((float)x*scale):x*(double)scale;
         double zs=f32?(double)((float)z*scale):z*(double)scale;
         for(var l:layers()){
@@ -70,7 +82,7 @@ final class FeatureNoiseColumn {
                 float v111=(x111+y111*ry1)+z111;
                 float first=lerp(ay,lerp(ax,v000,v100),lerp(ax,v010,v110));
                 float last=lerp(ay,lerp(ax,v001,v101),lerp(ax,v011,v111));
-                out[i]+=l.amp()*lerp(az,first,last);
+                out[at+i]+=l.amp()*lerp(az,first,last);
             }
         }
     }

@@ -500,6 +500,8 @@ final class FeatureRegion {
         if(width<=0||depth<=0||width>placementBudget/depth)throw new IllegalArgumentException("feature region expansion budget exhausted");
     }
 
+    boolean canFitPlacementSteps(int count){ return count>=0&&placementBudget>=count; }
+
     void placementStep() {
         if(--placementBudget<0) throw new IllegalArgumentException("feature region expansion budget exhausted");
     }

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Scalar noise shells, cracks, and oriented crystal buds for a detached geode. */
+/** Noise shells, cracks, and oriented crystal buds for a detached geode. */
 final class GeodeDecoration {
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final int WATER=FeatureFacts.blockId(SurfaceAssets.state("minecraft:water"));
@@ -17,8 +17,10 @@ final class GeodeDecoration {
     private final boolean requireAlternate;
     private final CarverProviders.IntegerRange wall,distribution,offset;
     private final int crackOffset,min,max,invalidLimit;
+    private final FeatureFacts stockFacts;
 
     GeodeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts) {
+        stockFacts=raw==facts.findDefinition("feature","minecraft:amethyst_geode")?facts:null;
         var blocks=SurfaceAssets.map(raw.get("blocks"));
         var layers=SurfaceAssets.map(raw.get("layers"));
         var crack=SurfaceAssets.map(raw.get("crack"));
@@ -75,31 +77,32 @@ final class GeodeDecoration {
         }
         var box=shellBounds(p,min,max,points,rest,noise.range(),noiseAmount,outerThreshold);
         var budding=new ArrayList<Pos>();
-        for(int z=min;z<=max;z++) for(int y=min;y<=max;y++) for(int x=min;x<=max;x++) {
-            world.placementStep();
-            if(box!=null&&!box.contains(x,y,z))continue;
-            var at=p.move(x,y,z);
-            double noisy=(double)noise.sample(at.x(),at.y(),at.z())*noiseAmount,shell=0;
-            for(int i=0;i<points.size();i++) shell+=inverse(distance2(at,points.get(i),rest.get(i)))+noisy;
-            if(shell<outerThreshold) continue;
-            if(shell>=fillThreshold) {
-                safe(world,at,filling.get(world,random,at));
-                continue;
+        int side=max-min+1,total=side*side*side;
+        GeodeVolume.Plan plan=volumeOwner(world,p,side,total)?
+                GeodeVolume.plan(p,min,max,box,points,rest,noise,noiseAmount,outerThreshold,middleThreshold,innerThreshold,fillThreshold):null;
+        if(plan!=null){
+            var bounds=plan.bounds();var active=plan.active();
+            int nx=bounds.x1-bounds.x0+1,ny=bounds.y1-bounds.y0+1;
+            int cursor=0;
+            for(int i=0;i<active.ranks().length;i++){
+                int rank=active.ranks()[i],x=bounds.x0+rank%nx,y=bounds.y0+rank/nx%ny,z=bounds.z0+rank/nx/ny;
+                int fullRank=((z-min)*side+y-min)*side+x-min;
+                // Keep every original expansion fence, including skipped cells.
+                while(cursor<=fullRank){world.placementStep();cursor++;}
+                applyLayer(world,random,p.move(x,y,z),active.kinds()[i],active.offsets()[i],crackPoints,cracked,crackThreshold,budding);
             }
-            double gap=0;
-            for(var site:crackPoints) gap+=inverse(distance2(at,site,crackOffset))+noisy;
-            if(cracked&&gap>=crackThreshold) {
-                safe(world,at,FeatureRegion.AIR);
-                for(var dir:NetherDecoration.SIDES) {
-                    var near=NetherDecoration.moved(at,dir); int fluid=world.facts().fluid(world.state(near));
-                    if(fluid!=0) world.schedule(true,fluid,near,0);
-                }
-            } else if(shell>=innerThreshold) {
-                boolean choose=(double)random.nextFloat()<alternateChance;
-                safe(world,at,(choose?alternate:inner).get(world,random,at));
-                if((!requireAlternate||choose)&&(double)random.nextFloat()<chance) budding.add(at);
-            } else if(shell>=middleThreshold) safe(world,at,middle.get(world,random,at));
-            else safe(world,at,outer.get(world,random,at));
+            while(cursor<total){world.placementStep();cursor++;}
+        }else{
+            for(int z=min;z<=max;z++) for(int y=min;y<=max;y++) for(int x=min;x<=max;x++) {
+                world.placementStep();
+                if(box!=null&&!box.contains(x,y,z))continue;
+                var at=p.move(x,y,z);
+                double noisy=(double)noise.sample(at.x(),at.y(),at.z())*noiseAmount,shell=0;
+                for(int i=0;i<points.size();i++) shell+=inverse(distance2(at,points.get(i),rest.get(i)))+noisy;
+                if(shell<outerThreshold) continue;
+                int kind=shell>=fillThreshold?1:shell>=innerThreshold?3:shell>=middleThreshold?4:5;
+                applyLayer(world,random,at,kind,noisy,crackPoints,cracked,crackThreshold,budding);
+            }
         }
         for(var site:budding) {
             int bud=crystals[random.nextInt(crystals.length)];
@@ -116,6 +119,38 @@ final class GeodeDecoration {
             }
         }
         return true;
+    }
+
+    boolean volumeOwner(FeatureRegion world,Pos p,int side,int total){
+        // Only the verified named stock definition and detached held bodies.
+        // Leave unusual coordinates and a potentially exhausted budget on the
+        // old point owner, where partial mutations/failures keep their order.
+        return stockFacts!=null&&world.facts()==stockFacts&&world.stockDetachedFeatureBodies()
+                &&world.level().height()<=1024&&side>0&&side<=64&&world.canFitPlacementSteps(total)
+                &&Math.abs((long)p.x())<=30_000_000&&Math.abs((long)p.z())<=30_000_000
+                &&Math.abs((long)p.y())<=1024;
+    }
+
+    private void applyLayer(FeatureRegion world,WorldgenRandom random,Pos at,int kind,double noisy,List<Pos> crackPoints,
+                            boolean cracked,double crackThreshold,List<Pos> budding){
+        if(kind==1){
+            safe(world,at,filling.get(world,random,at));
+            return;
+        }
+        double gap=0;
+        for(var site:crackPoints)gap+=inverse(distance2(at,site,crackOffset))+noisy;
+        if(cracked&&gap>=crackThreshold){
+            safe(world,at,FeatureRegion.AIR);
+            for(var dir:NetherDecoration.SIDES){
+                var near=NetherDecoration.moved(at,dir);int fluid=world.facts().fluid(world.state(near));
+                if(fluid!=0)world.schedule(true,fluid,near,0);
+            }
+        }else if(kind==3){
+            boolean choose=(double)random.nextFloat()<alternateChance;
+            safe(world,at,(choose?alternate:inner).get(world,random,at));
+            if((!requireAlternate||choose)&&(double)random.nextFloat()<chance)budding.add(at);
+        }else if(kind==4)safe(world,at,middle.get(world,random,at));
+        else safe(world,at,outer.get(world,random,at));
     }
 
     record Bounds(int x0,int y0,int z0,int x1,int y1,int z1) {

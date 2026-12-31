@@ -1,0 +1,144 @@
+/// Actual native ordinary authored amethyst geode and its pure volume/ordered active owner.
+module test.stock_geode_volume_fixture
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.generator.{GenSetup}
+import worldgen.normal.{parity}
+import worldgen.caves_fast.{geode_classify_box_direct,geode_pack_active}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.scheduler.{Generator}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{air_filled}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn wide(out:mut List<u8>,v:u64){for i in 0..8u64{out.push(u8.wrap(v>>(i*8)))}}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn physical(folder:String,raw:List<u8>,at:ChunkPos,logs:mut List<Entry>){
+    make_dir_all(folder.copy())!;write(join(folder.copy(),"raw.nbt"),raw.copy())!
+    let path=join(folder,"region");make_dir_all(path.copy())!
+    var files=RegionStorage.new(path.copy(),true)
+    files.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    files.close()!
+    var cold=RegionStorage.new(path,true)
+    let body=cold.read_stored(at,mut logs)! ?? panic("native cold full")
+    assert((unpack(at,body,mut logs)! ?? panic("native full raw"))==raw,"native geode cold FULL bytes")
+    cold.close()!
+}
+fn volume(){
+    for scene in 0..8{
+        let seed=i64(scene)*-77051+42
+        let x=scene * -233+8;let y=scene*7-42;let z=scene*17+12
+        let nx=17+scene;let ny=23+scene*2;let nz=19+scene
+        let count=if scene%2==0{3usize}else{4usize}
+        let adjust=f64.nearest(count)/6.0
+        let inner_air=1.0/1.7f64.sqrt();let innermost=1.0/(2.2+adjust).sqrt()
+        let inner_crust=1.0/(3.2+adjust).sqrt();let outer_crust=1.0/(4.2+adjust).sqrt()
+        let px=[x+5,x+4,x+8,x+6];let py=[y+6,y+6,y+7,y+8];let pz=[z+6,z+7,z+5,z+7]
+        let off=[1.0,2.0,1.0,2.0]
+        var seeded=AnyRandom.Legacy(LegacyRandom.new(seed));let stack=parity(-4,[1.0]).create(mut seeded)
+        let total=usize.wrap(nx*ny*nz);var noise=List<f32>();noise.reserve(total)
+        var kinds=List<u8>();kinds.reserve(total)
+        unsafe{noise.as_mut_ptr().zero(total);noise.set_len(total);kinds.set_len(total)}
+        stack.eval_vol_unmasked(x,y,z,nx,ny,nz,1.0,mut noise)
+        var counts=[0,0,0,0];var bounds=[0,0,0,0,0,0]
+        let n=usize.wrap(unsafe{geode_classify_box_direct(x,y,z,nx,ny,nz,px.as_ptr(),py.as_ptr(),pz.as_ptr(),off.as_ptr(),count,0.05,outer_crust,inner_crust,innermost,inner_air,noise.as_ptr(),kinds.as_mut_ptr(),counts.as_mut_ptr(),bounds.as_mut_ptr())})
+        var ax=List<i32>();var ay=List<i32>();var az=List<i32>();var ak=List<u8>();var an=List<f64>()
+        ax.reserve(n);ay.reserve(n);az.reserve(n);ak.reserve(n);an.reserve(n)
+        unsafe{ax.set_len(n);ay.set_len(n);az.set_len(n);ak.set_len(n);an.set_len(n)
+            geode_pack_active(x,y,z,nx,ny,bounds.as_ptr(),kinds.as_ptr(),noise.as_ptr(),0.05,ax.as_mut_ptr(),ay.as_mut_ptr(),az.as_mut_ptr(),ak.as_mut_ptr(),an.as_mut_ptr())}
+        var raw=List<u8>();for v in noise{word(mut raw,v.to_bits())}
+        var active=List<u8>();for i in 0..n{num(mut active,ax[i]);num(mut active,ay[i]);num(mut active,az[i]);active.push(ak[i]);wide(mut active,an[i].to_bits())}
+        println("volume|{scene}|{seed}|{x}|{y}|{z}|{nx}|{ny}|{nz}|{count}|{n}|{hex(sha256(raw))}|{hex(sha256(kinds))}|{hex(sha256(active))}")
+    }
+}
+pub fn main(){
+    assert(args().len()==2,"pinned vanilla jar and output folder")
+    volume()
+    let folder=args()[1].copy();var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy()}
+    let format=ChunkFormat.new(regs)!;let data=Data.of_zip(jar.copy())
+    let forest=biomes.id(Identifier{namespace:"minecraft",path:"forest"})!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    let water=f.default_state(f.named_block(String("water"))!)
+    var cat=Catalog.new()
+    let feature=cat.read_placed(data,f,rd,parse(String(#"{"feature":"minecraft:amethyst_geode","placement":[]}"#))!)!
+    let gen=Gen.new(Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:64,sea:0},sky_light:true,gen_depth:64},cat,Decoration.empty(),Temperatures.read(data,biomes,[forest])!)
+    for scene in 0..12{
+        let seed=i64(scene)*-77051+42
+        let cx=if scene%2==0{-3}else{2};let cz=if scene%3==0{-4}else{5}
+        let x=cx*16+if scene%2==0{0}else{15};let z=cz*16+if scene%2==0{15}else{0};let y=24
+        var chunks=List<RegionChunk>();var zoomed=List<Shared<List<i32>>>()
+        for ci in 0..9{
+            let bx=(cx-1+ci%3)*16;let bz=(cz-1+ci/3)*16
+            var filled=air_filled(0,64)
+            for i in 0..16384usize{
+                let px=bx+i32.wrap(i%16usize);let py=i32.wrap(i/256usize);let pz=bz+i32.wrap(i/16usize%16usize)
+                if scene%4==3 and py>y{continue}
+                var s=stone
+                if scene%4==2 and (px-x)%5==0{s=water}
+                if scene%4==1 and (pz-z)%7==0{s=bedrock}
+                filled.set_state(i,s)
+            }
+            filled.ocean_floor=[64;256];filled.world_surface=[64;256]
+            chunks.push(RegionChunk.of(f,filled));zoomed.push(Shared([forest;256]))
+        }
+        var r=Region.around(cx,cz,chunks,Zoom{chunk_x:cx,chunk_z:cz,min_y:0,height:64,seed:seed,chunks:zoomed},seed,0,AnyRandom.of(true,seed))
+        var random=WorldgenRandom.new(XoroshiroRandom.new(seed))
+        let made=place_placed(gen,mut r,mut random,feature,x,y,z,false)!
+        let tail=random.next_long()
+        var states=List<u8>();var marks=List<u8>();var buds=0;var scheduled=0
+        let budding=f.named_block(String("budding_amethyst"))!
+        for c in r.chunks{
+            for i in 0..16384usize{
+                let s=if i<c.filled.state_len(){c.filled.state_at(i)}else{f.ids.air_state}
+                word(mut states,s);if f.block(s)==budding{buds+=1}
+            }
+            for marked in c.filled.marked{word(mut marks,u32.wrap(marked.len()));for m in marked{word(mut marks,u32(m))}}
+            for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()]{word(mut marks,u32.wrap(ticks.len()));for t in ticks{word(mut marks,t.kind);num(mut marks,t.x);num(mut marks,t.y);num(mut marks,t.z);num(mut marks,t.priority)}}
+            scheduled+=i32.wrap(c.fluid_ticks.len())
+        }
+        println("placement|{scene}|{seed}|{cx}|{cz}|{x}|{y}|{z}|{if made{1}else{0}}|{tail}|{buds}|{scheduled}|{hex(sha256(states))}|{hex(sha256(marks))}")
+    }
+    let setup=GenSetup{settings:String("minecraft:overworld"),blocks:blocks.copy(),fluids:fluids,biomes:biomes,table:table,uncarvable:blocks.tag_values(String("uncarvable")),seed:42,structures:false}
+    var generator=Generator.new(data,setup)!
+    let at=ChunkPos{x:5,z:-1};let (chunk,rest)=generator.full(at.x,at.z)!
+    var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut raw)!
+    physical(join(folder,"geode"),raw.copy(),at,mut logs)
+    println("full|{at.x}|{at.z}|{raw.len()}|{hex(sha256(raw))}")
+}
