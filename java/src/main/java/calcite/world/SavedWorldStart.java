@@ -1028,6 +1028,21 @@ public final class SavedWorldStart implements AutoCloseable {
         active();return players.stockInventory();
     }
 
+    enum OrdinaryMapFencePhase { JOURNALED, PUBLISHED }
+    @FunctionalInterface interface OrdinaryMapFenceWitness {
+        void observe(OrdinaryMapFencePhase phase,Path target)throws IOException;
+    }
+    private OrdinaryMapFenceWitness ordinaryMapFenceWitness;
+    synchronized void observeOrdinaryMapFence(OrdinaryMapFenceWitness witness)throws IOException{
+        active();
+        if(!coalesceOrdinaryRegionSync||rescue==null||stockMapStore!=null||ordinaryMapFenceWitness!=null)
+            throw new IOException("ordinary map witness must precede the actual owned map store");
+        ordinaryMapFenceWitness=Objects.requireNonNull(witness);
+    }
+    private void witnessOrdinaryMapFence(OrdinaryMapFencePhase phase,Path target)throws IOException{
+        if(ordinaryMapFenceWitness!=null)ordinaryMapFenceWitness.observe(phase,target);
+    }
+
     public synchronized calcite.runtime.StockMapScaling stockMapScaling() {
         active();
         if(lock.isShared())throw new IllegalStateException("map storage requires an exclusive world lease");
@@ -1141,7 +1156,24 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw new IOException("stock map checkpoint still awaits owner acceptance");
                     if(dirtyFrames.isEmpty())return;
                     active();requireKnownSave();
-                    for(var it=dirtyFrames.entrySet().iterator();it.hasNext();){
+                    while(!dirtyFrames.isEmpty()){
+                        var group=ordinaryJournaledMapPrefix();
+                        if(group.size()>1){
+                            var publication=new SavePublication();
+                            try{
+                                WorldTimeFiles.writeOrdinaryMapCut(group,()->publication.part=SaveWriteUncertain.Part.MAP_DATA,images->{
+                                    rescue.ordinaryMapBatch(images);
+                                    witnessOrdinaryMapFence(OrdinaryMapFencePhase.JOURNALED,null);
+                                },target->witnessOrdinaryMapFence(OrdinaryMapFencePhase.PUBLISHED,target));
+                                for(var cut:group){frameSources.put(cut.id,cut.saved);dirtyFrames.remove(cut.id);}
+                            }catch(IOException|RuntimeException failure){
+                                if(publication.part==null)throw failure;
+                                var uncertain=new SaveWriteUncertain(publication.part,failure);
+                                uncertainSave=uncertain;throw uncertain;
+                            }
+                            continue;
+                        }
+                        var it=dirtyFrames.entrySet().iterator();
                         var entry=it.next();int id=entry.getKey();var next=entry.getValue();
                         var publication=new SavePublication();
                         try{
@@ -1159,6 +1191,47 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                 }
             }
+            private boolean ordinaryMapPayload(calcite.runtime.StockMapScaling.MapData value){
+                return value!=null&&(value.dryRasterSource()||value.replaceableFrameSource()||value.literalBannerToggleSource());
+            }
+
+            /** A bounded canonical existing dirty prefix, in its existing
+             * owner order. Anything outside this exact physical map source
+             * keeps the original scalar writer and new-map family. */
+            private List<StockMapCheckpointCut> ordinaryJournaledMapPrefix(){
+                if(dirtyFrames.size()<2||rescue==null||!coalesceOrdinaryRegionSync||editableContinuity||lock.isShared()
+                        ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null
+                        ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+                    return List.of();
+                var cuts=new ArrayList<StockMapCheckpointCut>();
+                try{
+                    Path dir=directory("data/minecraft/maps",true);
+                    var parents=StockMapCheckpointCut.Parents.capture(root,dir);
+                    if(parents==null)return List.of();
+                    for(var entry:dirtyFrames.entrySet()){
+                        if(cuts.size()>=32)break;
+                        int id=entry.getKey();var target=entry.getValue();var source=frameSources.get(id);
+                        if(id<0||source==null||source.bytes()==null||source.bytes().length>120*1024
+                                ||!source.path().equals(dir.resolve(id+".dat"))
+                                ||maps.getOrDefault(id,Optional.empty()).orElse(null)!=target||!ordinaryMapPayload(target))break;
+                        // Unknown extensions and noncanonical envelopes must
+                        // keep the previous one-file owner without normalization.
+                        var raw=WorldTimeFiles.document(source);
+                        if(!raw.name().isEmpty()||!(raw.tag() instanceof CompoundTag envelope)
+                                ||!envelope.children().keySet().equals(Set.of("DataVersion","data"))
+                                ||SavedDataMigration.version(envelope)!=MinecraftProtocol.DATA_VERSION
+                                ||!(envelope.children().get("data") instanceof CompoundTag data))break;
+                        var prior=calcite.runtime.StockMapScaling.MapData.read(data);
+                        if(!ordinaryMapPayload(prior)||!prior.packedData().equals(data)
+                                ||NbtCodec.writeNamed(new NbtCodec.Named("",target.packedData())).length>120*1024)break;
+                        var cut=StockMapCheckpointCut.capture(id,target,source,parents);
+                        if(cut==null)break;
+                        cut.verifySource();cuts.add(cut);
+                    }
+                }catch(IOException|IllegalArgumentException unavailable){/* retain the proved preceding prefix */}
+                return List.copyOf(cuts);
+            }
+
             @Override public int create(calcite.runtime.StockMapScaling.MapData data) {
                 synchronized(SavedWorldStart.this) {
                     active();

@@ -97,32 +97,37 @@ final class StockMapCheckpointCut {
 
     boolean publishing(){return staged!=null;}
 
-    void write()throws IOException{
-        parents.verify();before.verify();parents.verify();
-        var image=WorldTimeFiles.writeOwnedMapData(before.image,data.packedData(),files->{
-            if(files.size()!=1||!files.getFirst().target().equals(before.image.path()))
-                throw new IOException("map checkpoint staged unexpected target");
-            Path temporary=files.getFirst().temporary();
-            if(!temporary.getParent().equals(before.image.path().getParent()))
-                throw new IOException("map checkpoint staged outside held directory");
-            parents.verify();before.verify();
-            var identity=Identity.file(temporary);
-            if(identity==null)throw new IOException("map checkpoint stage lacks exclusive physical identity");
-            var bytes=WorldTimeFiles.Image.capture(temporary);
-            if(!identity.equals(Identity.file(temporary)))throw new IOException("map checkpoint stage changed");
-            parents.verify();
-            staged=new Physical(new WorldTimeFiles.Image(before.image.path(),bytes.bytes(),bytes.digest()),
-                    new Identity(before.image.path(),identity.key()));
-        },files->{
-            if(files.size()!=1||!files.getFirst().target().equals(before.image.path()))
-                throw new IOException("map checkpoint move target changed");
-            Path temporary=files.getFirst().temporary();
-            parents.verify();before.verify();
-            var exact=staged;
-            var candidate=new Physical(new WorldTimeFiles.Image(temporary,exact.image.bytes(),exact.image.digest()),
-                    new Identity(temporary,exact.identity.key()));
-            candidate.verify();parents.verify();
-        });
+    WorldTimeFiles.Image source(){return before.image;}
+    void verifySource()throws IOException{parents.verify();before.verify();parents.verify();}
+
+    void prepared(WorldTimeFiles.Staged stage)throws IOException{
+        if(!stage.target().equals(before.image.path()))
+            throw new IOException("map checkpoint staged unexpected target");
+        Path temporary=stage.temporary();
+        if(!temporary.getParent().equals(before.image.path().getParent()))
+            throw new IOException("map checkpoint staged outside held directory");
+        parents.verify();before.verify();
+        var identity=Identity.file(temporary);
+        if(identity==null)throw new IOException("map checkpoint stage lacks exclusive physical identity");
+        var bytes=WorldTimeFiles.Image.capture(temporary);
+        if(!identity.equals(Identity.file(temporary)))throw new IOException("map checkpoint stage changed");
+        parents.verify();
+        staged=new Physical(new WorldTimeFiles.Image(before.image.path(),bytes.bytes(),bytes.digest()),
+                new Identity(before.image.path(),identity.key()));
+    }
+
+    void beforeMove(WorldTimeFiles.Staged stage)throws IOException{
+        if(!stage.target().equals(before.image.path()))
+            throw new IOException("map checkpoint move target changed");
+        Path temporary=stage.temporary();
+        parents.verify();before.verify();
+        var exact=staged;
+        var candidate=new Physical(new WorldTimeFiles.Image(temporary,exact.image.bytes(),exact.image.digest()),
+                new Identity(temporary,exact.identity.key()));
+        candidate.verify();parents.verify();
+    }
+
+    void accepted(WorldTimeFiles.Image image)throws IOException{
         parents.verify();
         var exact=staged;
         if(exact==null)before.verify();
@@ -131,5 +136,17 @@ final class StockMapCheckpointCut {
             exact.verify();
         }
         parents.verify();saved=image;
+    }
+
+    void write()throws IOException{
+        verifySource();
+        var image=WorldTimeFiles.writeOwnedMapData(before.image,data.packedData(),files->{
+            if(files.size()!=1)throw new IOException("map checkpoint staged unexpected target");
+            prepared(files.getFirst());
+        },files->{
+            if(files.size()!=1)throw new IOException("map checkpoint move target changed");
+            beforeMove(files.getFirst());
+        });
+        accepted(image);
     }
 }

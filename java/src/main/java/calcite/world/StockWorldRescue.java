@@ -408,6 +408,28 @@ final class StockWorldRescue implements AutoCloseable {
                 new RescueJournalFrames.Record(1,tick,spatial(folder+"/entities",pos),compressed(entityDeflate))));
     }
 
+    /** Exact ordinary already-owned canonical map files, not allocation,
+     * provider records or a generic saved-data path. The actual forced stage
+     * images of the whole captured dirty prefix are the durable intent. */
+    synchronized void ordinaryMapBatch(List<WorldTimeFiles.Image> images)throws IOException{
+        if(images.isEmpty()||images.size()>32)throw new IOException("invalid ordinary stock map journal family");
+        var directory=world.resolve("data/minecraft/maps");var keys=new java.util.HashSet<String>();
+        var entries=new ArrayList<RescueJournalRotation.Entry>(images.size());long bytes=0;
+        for(var image:images){
+            if(!directory.equals(image.path().getParent())||image.bytes()==null
+                    ||!image.path().getFileName().toString().matches("(0|[1-9][0-9]{0,9})\\.dat")
+                    ||(bytes+=image.bytes().length)>(8L<<20))throw new IOException("invalid ordinary stock map journal row");
+            String name=image.path().getFileName().toString();
+            try{Integer.parseInt(name.substring(0,name.length()-4));}
+            catch(NumberFormatException invalid){throw new IOException("ordinary stock map ID outside range",invalid);}
+            String key="data/minecraft/maps/"+name;
+            if(!keys.add(key))throw new IOException("duplicate ordinary stock map journal row");
+            RescueJournalPlan.validateCheckpointRecord(1,key,image.bytes());
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,image.bytes()),generation,true));
+        }
+        if(!rotation.append(tick,entries))throw new IOException("ordinary map durable journal receipt missing");
+    }
+
     /** Native Save.Poi: the actual bounded ordinary validated repair cut
      * hands its exact already packed spatial rows before any region write. */
     synchronized void ordinaryPoiBatch(String folder,List<AnvilRegionFile.EncodedChunk> rows)throws IOException{

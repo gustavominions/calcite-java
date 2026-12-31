@@ -60,3 +60,96 @@ NBT bytes equal byte for byte. The pinned per-image lengths and digests
 are asserted by the two Java tests. The passive fixture does not allow
 editing locked/marked maps in the live Java world; their existing read-only
 source/authorization behavior is unchanged.
+
+## ordinary journaled existing-map cut
+
+The native Maps.take_saves map records are independent
+typed Save.Data images. Saving.hold / release can
+take them as one complete rescue journal batch before
+writing any target. The previous ordinary Java rescue
+map owner wrote one journal intent and one file at a
+time, despite already owning exact current dirty maps.
+
+The actual synchronous SavedWorldStart.checkpointStockMapFrames
+now selects a bounded existing canonical dirty prefix
+under the already opted-in ordinary local rescue
+(sync-chunk-writes=false) policy. The setting only
+selects this ordinary grouped source; individual
+map temporary-file and directory durability fences
+are **not** removed. The prefix uses the original
+Java dirty-map order, no new index/allocation owner,
+no new map edits or authority. At most 32 maps /
+8 MiB of held compressed data (source compressed
+and target data each at most 120 KiB), with current
+exact canonical complete envelopes and already-authorized
+stock raster/frame/banner shapes. No new file,
+alias, externally changed or unknown envelope,
+managed/provider, custom map, or unsupported physical
+identity is admitted to this cut. Such a following
+row ends the prefix and retains the previous scalar
+behavior. A no-op identical complete file does not
+create a new staged intent.
+
+Every selected changed map has the same original
+regular single-link target/directory identities and
+private forced stage inode checks as the existing
+periodic map owner. The actual complete compressed
+stage images are journaled in one ordered durable
+frame before any target name moves. This scoped cut
+requires a returned complete append receipt rather
+than a checksum-only duplicate decision. Each held
+stage and original source is checked again immediately
+before its own atomic rename and directory sync;
+the physical receipts are all verified before the
+dirty cut is retired. A source append or later
+uncertain move fences the existing MAP_DATA owner.
+Any already committed intent stays available for
+ordinary cold recovery; a later physical refusal
+retains the full appended source. The original
+new-map index+record family and no-rescue async
+periodic lane are unchanged.
+
+StockJournaledMapCheckpointTest exercises the real
+existing map owner with eight canonical varied maps,
+including known scale, tracking, banners and frames,
+then three younger raster edits (11 dirty source
+rows in two cuts). It observes exact unchanged target
+files plus actual private forced stage bytes in the
+complete journal before the first physical rename;
+each ordered target then matches those exact bytes.
+Default scalar versus grouped JDK21 JFR journal-file
+metadata forces: **11→2 (−81.82%)**. This changes the
+number of complete journal appends, not the target-file
+fences or measured TPS. Both cuts' Java compressed
+files, independent index/neighbor, and cold loaded
+maps are byte-identical. The healthy final stop
+barrier retires its exact already-drained source;
+two actual halted JVMs (journaled before first
+move, first map published) cold-recover the entire
+cut from its retained frame. An actual identical-byte
+substituted target inode after the first publication
+is refused by the held identity guard, leaving later
+maps unchanged and fencing clean retirement until
+cold recovery. An unknown envelope and aliased source
+keep their independent old scalar intents; the alias
+and opaque envelope are not normalized.
+
+Pinned java/tools/reference/stock_journaled_map_checkpoint.calx
+uses actual native Maps.take_saves, Saving.open_journal,
+Saving.hold / release, and Save.Data for both
+cuts; its two native complete journal frames contain
+11 map payloads whose decoded NBT bytes match the
+actual Java source (181,809 bytes). Sixteen complete
+physical output images across the two cuts match
+byte for byte (264,632 raw NBT bytes). Native hash-map
+iteration produces a different independent-map row
+order from the existing Java dirty queue (observed
+native first: 9,10,13,14,11,7,12,8; second: 9,7,8).
+This port preserves Java's previous owner order;
+it verifies independent map family/payload parity,
+not cross-runtime hash-table iteration equivalence.
+Existing new-map allocation recovery and actual
+no-rescue online periodic map checkpoint regressions
+remain exact. No hot-adoption, unowned map data,
+arbitrary saved-data route or general retirement
+behavior is claimed.

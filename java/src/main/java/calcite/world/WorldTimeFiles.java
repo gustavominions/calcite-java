@@ -827,6 +827,71 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer,beforeMove);
     }
 
+    @FunctionalInterface interface OrdinaryMapJournal {void durable(List<Image> exact)throws IOException;}
+    private record OwnedMapStage(StockMapCheckpointCut cut,Stage stage,Image image){
+        Staged witness(){return new Staged(stage.target(),stage.temporary());}
+        void verify()throws IOException{
+            verifyOwnedName();
+            cut.beforeMove(witness());stage.image();
+            verifyOwnedName();
+        }
+        private void verifyOwnedName()throws IOException{
+            var identity=Files.readAttributes(stage.temporary(),BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(stage.heldKey()==null||!identity.isRegularFile()||!stage.heldKey().equals(identity.fileKey()))
+                throw new IOException("ordinary map stage no longer has its original held identity");
+        }
+    }
+    private static final class OwnedMapStages implements AutoCloseable{
+        final List<OwnedMapStage> rows=new ArrayList<>();
+        @Override public void close()throws IOException{
+            IOException failure=null;
+            for(var row:rows)try{row.stage.close();}
+            catch(IOException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
+            if(failure!=null)throw failure;
+        }
+    }
+
+    /** The synchronous ordinary journaled existing-map cut lends the same
+     * physical before/stage witnesses as the periodic map owner. Force and
+     * attest every changed private source before its single durable intent;
+     * only then may any actual map name be replaced. */
+    static void writeOrdinaryMapCut(List<StockMapCheckpointCut> cuts,Runnable begins,
+            OrdinaryMapJournal journal,Witness published)throws IOException{
+        if(cuts.isEmpty()||cuts.size()>32)throw new IOException("ordinary map cut outside bounded owner");
+        try(var held=new OwnedMapStages()){
+            long bytes=0;
+            for(var cut:cuts){
+                cut.verifySource();
+                var image=cut.source();
+                var stage=Stage.saved(image,savedDataBytes(image,cut.data.packedData()),true);
+                if(stage==null){cut.accepted(image);continue;}
+                // Record the owned name immediately, even if its prepared
+                // physical witness is rejected before the durable callback.
+                final Image staged;
+                try{staged=stage.image();}
+                catch(IOException|RuntimeException|Error rejected){
+                    try{stage.close();}catch(IOException cleanup){rejected.addSuppressed(cleanup);}
+                    throw rejected;
+                }
+                var row=new OwnedMapStage(cut,stage,staged);
+                held.rows.add(row);
+                if((bytes+=image.bytes().length+(long)row.image.bytes().length)>(8L<<20))
+                    throw new IOException("ordinary map cut exceeds held-byte budget");
+                cut.prepared(row.witness());
+            }
+            if(held.rows.isEmpty())return;
+            for(var row:held.rows)row.verify();
+            begins.run();journal.durable(held.rows.stream().map(OwnedMapStage::image).toList());
+            for(var row:held.rows){
+                row.verify();row.stage.publish(ignored->{});row.cut.accepted(row.image);
+                published.published(row.image.path());
+            }
+            // The whole captured cut owns the final receipts. A later rename
+            // cannot accept an earlier substituted physical map name.
+            for(var cut:cuts)cut.accepted(cut.saved);
+        }
+    }
+
     /** Exactly the three preexisting typed ordinary saved-data files.
      * No arbitrary saved-data destination or provider is admitted here. */
     enum RetrySavedKind {
