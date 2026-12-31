@@ -2505,46 +2505,73 @@ final class LiveResidentMobs {
     StockGroundZombieChase.View nativeGroundZombie(UUID id){
         var m=mobs.get(id);return m==null||m.groundZombie==null?null:StockGroundZombieChase.view(m.groundZombie);
     }
-    /** Native mob push checks actual current occupied bounds. Retain the
-     * existing complete held/opaque body shell proof. Only the single
-     * selected, ordinary current player may be inside that padded shell,
-     * provided its authoritative standing body cannot meet the mob sweep. */
-    private boolean isolatedGroundZombieChase(Mob m,UUID who,Player target,Vec3 wanted,LiveItemEntities owner){
-        var body=m.box();
-        if(!owner.simpleCarryResidents(body,wanted))return false;
-        if(isolatedDryCarry(m,wanted))return true;
-        if(mobs.size()!=1||nearbyPlayers.size()!=1||naturalPlayers.size()!=1||uncertainCarryPeers!=0)return false;
+    /** Native ordinary player Follower with an actual current, standing
+     * peer in both published rosters. Unknown postures and extra unknown
+     * presence are not a reason to skip a collision or target candidate. */
+    private boolean knownGroundZombiePlayer(UUID who,Player player){
         var nearby=nearbyPlayers.get(who);var present=naturalPlayers.get(who);
-        if(nearby==null||present==null||!target.equals(nearby)||!nearby.inLevel()
-                ||present.entity()!=target.entity()||!present.position().equals(target.position())||!present.box().equals(target.box()))return false;
-        var p=target.position();double r=(double).6F/2.0;
+        if(nearby==null||present==null||!player.equals(nearby)||!nearby.inLevel()
+                ||present.entity()!=player.entity()||!present.position().equals(player.position())||!present.box().equals(player.box())
+                ||!player.sight().equals(ResidentHostileSight.PLAIN))return false;
+        var p=player.position();double r=(double).6F/2.0;
         var standing=new Aabb(p.x()-r,p.y(),p.z()-r,p.x()+r,p.y()+(double)1.8F,p.z()+r);
-        if(!standing.equals(target.box())||target.eyes()!=1.62F)return false;
-        // These are actual known bodies, not missing-as-air geometry.
-        // Keep every overlap/push with any peer outside the exact lane.
-        return !body.sweep(wanted.x(),wanted.y(),wanted.z()).inflate(1e-7,1e-7,1e-7).intersects(standing);
+        return standing.equals(player.box())&&player.eyes()==1.62F;
+    }
+    /** Native mob push checks the current occupied body itself. The complete
+     * held/opaque body shell proof is unchanged; all explicitly witnessed
+     * ordinary standing players must remain disjoint from its sweep. */
+    private boolean isolatedGroundZombieChase(Mob m,Vec3 wanted,LiveItemEntities owner){
+        var body=m.box();
+        if(!owner.simpleCarryResidents(body,wanted)||!LiveItemEntities.boundedDryCarry(wanted))return false;
+        if(isolatedDryCarry(m,wanted))return true;
+        if(mobs.size()!=1||uncertainCarryPeers!=0)return false;
+        var sweep=body.sweep(wanted.x(),wanted.y(),wanted.z()).inflate(1e-7,1e-7,1e-7);
+        for(var player:players.values())if(sweep.intersects(player.box()))return false;
+        return true;
     }
     private boolean tickNativeGroundZombie(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime,int difficulty)throws IOException{
         if(owner==null||ambientSounds==null||!canonicalGroundZombie(m)||m.movementEmissionLost||inRain(m)
-                ||sunBurning==null||world.mobGriefing()||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
+                ||sunBurning==null||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
                 ||!Objects.equals(m.target,m.groundZombie.target())||!world.residentSearchAccessible(from)
                 ||world.residentInWater(m.box())||world.residentInLava(m.box())
-                ||world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE||players.size()!=1||mobs.size()!=1)return false;
-        // Current ordinary permitted player from the existing roster.
-        // The native first Nearest player success excludes other target
-        // selectors. Any new profile/identity retires this private state.
+                ||world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE||players.isEmpty()||mobs.size()!=1
+                ||players.size()!=nearbyPlayers.size()||players.size()!=naturalPlayers.size())return false;
+        for(var entry:players.entrySet())if(!knownGroundZombiePlayer(entry.getKey(),entry.getValue()))return false;
         teams.refresh();
-        var e=players.entrySet().iterator().next();var who=e.getKey();var player=e.getValue();
-        if(!mayTarget(m,who,player)||!player.sight().equals(ResidentHostileSight.PLAIN)
-                ||!Double.isFinite(player.sight().score(false,m.pos,m.pos.y()+m.eyeHeight(),player.position(),m.followRange)))return false;
         var eye=new Vec3(m.pos.x(),m.pos.y()+m.eyeHeight(),m.pos.z());
-        Boolean visible=world.stockSlimeSight(eye,new Vec3(player.position().x(),player.position().y()+player.eyes(),player.position().z()));
-        if(visible==null)return false;
+        UUID chosen=m.target;Player target=players.get(chosen);Boolean visible=null;
+        if(chosen==null){
+            // Same nearest_enemy source comparison: feet range first,
+            // then squared distance from our eye to their feet; among
+            // visible candidates choose a strict minimum. We do not
+            // synthesize native players_in_order for equal scores.
+            double best=Double.POSITIVE_INFINITY;boolean tied=false;
+            for(var entry:players.entrySet()){
+                var p=entry.getValue();if(!mayTarget(m,entry.getKey(),p))continue;
+                double score=p.sight().score(false,m.pos,eye.y(),p.position(),m.followRange);
+                if(!Double.isFinite(score)||score>best)continue;
+                Boolean seen=world.stockSlimeSight(eye,new Vec3(p.position().x(),p.position().y()+p.eyes(),p.position().z()));
+                if(seen==null)return false;
+                if(!seen)continue;
+                if(score==best){tied=true;continue;}
+                best=score;chosen=entry.getKey();target=p;visible=true;tied=false;
+            }
+            if(tied||chosen==null)return false;
+        }else{
+            // An active native TargetGoal retains its actual current
+            // target even if a new, closer player enters the roster.
+            // Range continuation is consulted only by its full turn.
+            if(target==null||!mayTarget(m,chosen,target))return false;
+            visible=world.stockSlimeSight(eye,new Vec3(target.position().x(),target.position().y()+target.eyes(),target.position().z()));
+            if(visible==null)return false;
+        }
+        final UUID who=chosen;final Player player=target;
         // Native Mob.getMaxFallDistance with its selected target, stock max
         // health and the world's actual difficulty (not the farm's 3).
         int maxFall=3+Math.max(0,(int)(m.health-m.type.health()*.33F)-(3-difficulty)*4);
         var step=StockGroundZombieChase.tick(m.groundZombie,m.id,m.age+1,gameTime,m.pos,(float)m.width(),m.ground,who,
-                player.position(),visible,m.meleeReach.meets(m.box(),player.box()),m.presentation.silent(),new StockGroundZombieChase.Search(){
+                player.position(),visible,m.meleeReach.meets(m.box(),player.box()),m.presentation.silent(),world.mobGriefing(),new StockGroundZombieChase.Search(){
+                    public boolean noRemovableEgg(){return world.nativeGroundZombieNoEgg(m.pos);}
                     public BlockPos goal(Vec3 at){return world.groundNavigationTarget(navTarget(at));}
                     public calcite.game.MobPathSearch.Path find(BlockPos at){return world.nativeGroundZombiePath(m.pos,at,(float)m.width(),(float)m.height(),maxFall);}
                     public StockGroundFollow.Fence fence(){return world.nativeGroundZombieFence(m.pos);}
@@ -2556,7 +2583,7 @@ final class LiveResidentMobs {
         var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,path.wanted(),path.moveSpeed(),StockGroundMotion.Jump.REST);
         if(control.lifted())return false;
         var wanted=control.wanted();
-        if(!isolatedGroundZombieChase(m,who,player,wanted,owner))return false;
+        if(!isolatedGroundZombieChase(m,wanted,owner))return false;
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
         try{
             var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);

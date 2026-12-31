@@ -73,3 +73,8 @@ Reproduce source rows: copy the fixture into the pinned native
 contiguous prefix while column 9 is true (goal running) and the last
 column is false (no body overlap). Reference TSV SHA-256
 `f1adec7dd9a18a5d8540a472531003ddcf302bc791fb9bb52e6147d53ef1fe5a`.
+
+The later [ordinary target-selection owner](JAVA-STOCK-GROUND-ZOMBIE-SELECTION.md)
+extends the previously sole-selected-player lane to distinct nearest
+current ordinary players and the default rule after a proved negative
+egg search. It retains the existing attack and body-overlap authorities.

@@ -12,15 +12,15 @@ import java.util.UUID;
 final class StockGroundZombieChase {
     static final double BASE=(double).23F;
     record State(WorldgenRandom.Legacy.State random,int quiet,UUID target,int unseen,
-                 long lastCheck,int recalc,int untilAttack,int arms,Vec3 pathed,
+                 long lastCheck,int recalc,int untilAttack,int arms,int removeBlockDelay,Vec3 pathed,
                  StockGroundFollow nav,StockGroundFollow.Fence fence) {
         static State initial(WorldgenRandom.Legacy.State random){
-            return new State(random,0,null,0,0,0,0,0,new Vec3(0,0,0),new StockGroundFollow(),null);
+            return new State(random,0,null,0,0,0,0,0,0,new Vec3(0,0,0),new StockGroundFollow(),null);
         }
     }
-    record View(long lastCheck,int recalc,int untilAttack,int arms,boolean aggressive,int unseen,StockGroundFollow.View navigation){}
+    record View(long lastCheck,int recalc,int untilAttack,int arms,boolean aggressive,int unseen,StockGroundFollow.View navigation,int removeBlockDelay){}
     static View view(State n){
-        return new View(n.lastCheck(),n.recalc(),n.untilAttack(),n.arms(),n.arms()>=5&&n.untilAttack()<10,n.unseen(),n.nav().view());
+        return new View(n.lastCheck(),n.recalc(),n.untilAttack(),n.arms(),n.arms()>=5&&n.untilAttack()<10,n.unseen(),n.nav().view(),n.removeBlockDelay());
     }
     interface Search {
         BlockPos goal(Vec3 target);
@@ -28,19 +28,30 @@ final class StockGroundZombieChase {
         StockGroundFollow.Fence fence();
         boolean current(StockGroundFollow.Fence fence);
         Double groundY(Vec3 next);
+        // Only an all-held negative RemoveBlockGoal search is represented.
+        boolean noRemovableEgg();
     }
     record Turn(State next,ResidentIdleAmbient.Sound ambient,boolean strike){}
     static Turn tick(State before,int entity,int tick,long time,Vec3 feet,float width,boolean grounded,
-                     UUID who,Vec3 target,boolean seen,boolean reaches,boolean silent,Search search){
+                     UUID who,Vec3 target,boolean seen,boolean reaches,boolean silent,boolean griefing,Search search){
         var ambient=StockGroundMotion.ambient(new StockGroundMotion.Voice(before.random(),before.quiet()),
                 ResidentIdleAmbient.stock("minecraft:zombie","minecraft:classic"),feet,silent);
         var random=WorldgenRandom.Legacy.fromState(ambient.next().random());
         var nav=before.nav().copy();var fence=before.fence();
-        long lastCheck=before.lastCheck();int recalc=before.recalc(),attack=before.untilAttack(),arms=before.arms(),unseen=before.unseen();
+        long lastCheck=before.lastCheck();int recalc=before.recalc(),attack=before.untilAttack(),arms=before.arms(),unseen=before.unseen(),removeDelay=before.removeBlockDelay();
         Vec3 pathed=before.pathed();boolean full=tick<=1||((tick+entity)&1)==0;
         if(!grounded)return null;
         if(before.target()==null){
             if(tick!=1||!full||time-lastCheck<20||!seen||random.nextInt(5)!=0)return null;
+            // RemoveBlock has priority four but is registered earlier than
+            // melee. An all-negative held search consumes its failed
+            // nextStartTick draw before either registered LOOK trial.
+            // Once melee owns MOVE, the lower priority RemoveBlock is
+            // never tried; its clock remains unchanged.
+            if(griefing){
+                if(!search.noRemovableEgg())return null;
+                removeDelay=(200+random.nextInt(200)+1)/2;
+            }
             // Nearest(Player) succeeds before the other target goals can
             // draw or examine a nonplayer target. On the initial start
             // pass the zombie registered its two LOOK goals *before*
@@ -56,6 +67,7 @@ final class StockGroundZombieChase {
         }else{
             if(!who.equals(before.target())||!search.current(fence))return null;
             if(full){
+                if(squared(feet,target)>35.0*35.0)return null;
                 if(seen)unseen=0;else if(++unseen>30)return null;
                 // After the path completes, unrelated lower-priority goals
                 // may consume their own random sequence. Stop before that.
@@ -84,7 +96,7 @@ final class StockGroundZombieChase {
             nav.groundedWanted(y);
         }
         nav.controls(feet,BASE);
-        return new Turn(new State(random.snapshot(),ambient.next().quiet(),who,unseen,lastCheck,recalc,attack,arms,pathed,nav,fence),
+        return new Turn(new State(random.snapshot(),ambient.next().quiet(),who,unseen,lastCheck,recalc,attack,arms,removeDelay,pathed,nav,fence),
                 ambient.sound(),strike);
     }
     private static double squared(Vec3 a,Vec3 b){

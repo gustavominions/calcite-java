@@ -390,6 +390,8 @@ public final class LiveItemEntities {
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height,int maxFall){return null;}
         default StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return null;}
+        /** Negative native RemoveBlockGoal sweep, only over current FULL holders. */
+        default boolean nativeGroundZombieNoEgg(Vec3 feet){return false;}
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
         default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land,String species,

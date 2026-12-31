@@ -3813,6 +3813,44 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             },range,reach,floats,maxFall);
         }catch(StockGroundPath.Unproved unproved){return null;}
     }
+    private static final int TURTLE_EGG_BLOCK=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:turtle_egg");
+    @Override public boolean nativeGroundZombieNoEgg(Vec3 feet){
+        // Rings(range=24, first=0, last=3) visits the inclusive 47x47
+        // square on seven alternating layers centered one below the mob.
+        // Native nearest_block may first prove the sections lack its target.
+        // Here uniform row summaries avoid scalar reads on negative rows;
+        // mixed rows inspect every actual candidate. An absent holder is
+        // not evidence of an empty section and cannot establish this lane.
+        if(!stockGroundNavigation())return false;
+        int bx=floor(feet.x()),by=floor(feet.y()),bz=floor(feet.z());
+        if(by-4<minY||by+4>=maxY)return false;
+        long x0=(long)bx-23,x1=(long)bx+23,z0=(long)bz-23,z1=(long)bz+23;
+        if(x0<Integer.MIN_VALUE||x1>Integer.MAX_VALUE||z0<Integer.MIN_VALUE||z1>Integer.MAX_VALUE)return false;
+        try{
+            for(int cx=(int)(x0>>4);cx<=(int)(x1>>4);cx++)for(int cz=(int)(z0>>4);cz<=(int)(z1>>4);cz++){
+                var column=new ChunkPos(cx,cz);
+                if(level.fullResidencyOrder(column)==0)return false;
+                var body=level.editable(column).orElse(null);
+                if(body==null)return false;
+                var terrain=body.world();
+                if(terrain.minY()!=minY||terrain.maxYExclusive()!=maxY)return false;
+                int loX=(int)Math.max(0,x0-((long)cx<<4)),hiX=(int)Math.min(15,x1-((long)cx<<4));
+                int loZ=(int)Math.max(0,z0-((long)cz<<4)),hiZ=(int)Math.min(15,z1-((long)cz<<4));
+                // All-negative is independent of traversal order. No
+                // positive candidate is published, even if it is the very
+                // first native ring hit. Adjacent cells stay in this holder.
+                for(int y=by-4;y<=by+2;y++){
+                    int row=terrain.stockUniformRow(y);
+                    if(row>=0&&registry.blockType(row)!=TURTLE_EGG_BLOCK)continue;
+                    for(int x=loX;x<=hiX;x++)for(int z=loZ;z<=hiZ;z++){
+                        if(registry.blockType(terrain.block(x,y,z))!=TURTLE_EGG_BLOCK)continue;
+                        if(climbExitAir(terrain.block(x,y+1,z))&&climbExitAir(terrain.block(x,y+2,z)))return false;
+                    }
+                }
+            }
+            return true;
+        }catch(IOException e){throw new IllegalStateException("could not read held stock egg search region",e);}
+    }
     @Override public boolean stockGroundFollow(){return stockGroundNavigation();}
     @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return groundFence(feet,24);}
     @Override public StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return groundFence(feet,43);}
