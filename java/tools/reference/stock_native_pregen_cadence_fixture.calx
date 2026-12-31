@@ -1,0 +1,96 @@
+// Actual native Task.saved / saved_data and ordinary physical saver.
+// Fixture readiness represents the Java physical held columns; cadence
+// is the exact pregen_step_opt/Save.Data 30s/command/stop boundary.
+module test.stock_native_pregen_cadence_fixture
+import server.pregen.{Holds,Task,Run,saved_tasks,saved_data,saved_id}
+import world.pos.{ChunkPos}
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import nbt.tag.{Tag}
+import storage.players.{PlayerFiles}
+import storage.saved.{SavedFiles}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+
+struct FixtureHolds {
+    restored: bool = false
+    held: Set<i64> = Set<i64>()
+}
+impl Holds for FixtureHolds {
+    fn hold(mut self,pos:ChunkPos){self.held.insert(pos.pack())}
+    fn done(self,pos:ChunkPos)->bool{
+        return self.held.contains(pos.pack()) and (self.restored or pos.x<113 or pos.x>115)
+    }
+    fn unhold(mut self,pos:ChunkPos){self.held.remove(pos.pack())}
+}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn load(world:String)->Task{
+    let files=SavedFiles.at(join(world,"data"))
+    var lines=List<Entry>()
+    let root=files.load(saved_id(),mut lines)!
+    assert(lines.is_empty(),"native current pregen descriptor diagnostics")
+    let Tag.Compound(data)=root["data"] else panic("expected actual pregen data")
+    var tasks=saved_tasks(data.copy())
+    assert(tasks.len()==1,"native exact one descriptor")
+    let (id,t)=tasks.remove(0);assert(id=="minecraft:the_nether","native exact saved dimension")
+    return t
+}
+fn step(task:mut Task,level:mut FixtureHolds,ns:u64){
+    task.step_with(mut level,ns,false,8,4)
+}
+fn save_cut(saving:mut Saving,task:Task,world:String,witness:String,phase:String,terminal:bool=false){
+    let packed=if terminal {saved_data(List<Run>())}else{
+        saved_data([Run{dim:2,id:String("minecraft:the_nether"),task:task.copy(),starter:none}])
+    }
+    saving.save(Save.Data(saved_id(),packed))
+    saving.wait()
+    let done=saving.take_done();assert(done.len()==1 and done[0].is_empty(),"native ordinary pregen physical write")
+    let raw=decompress(read(join(world,"data/calcite/pregen.dat"))!,Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(raw==java,"native complete pregen descriptor differs {phase}")
+    println("{phase}\t{task.passed}\t{task.spent/1000000}\t{raw.len()}\t{hex(sha256(raw))}")
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java physical pregen descriptor witness")
+    let witness=args()[0].copy()
+    let root=join(temp_dir()!,"stock_pregen_cadence_{Uuid.random().to_string()}")
+    let players=join(root.copy(),"players/data")
+    make_dir_all(players.copy())!;make_dir_all(join(root.copy(),"data/calcite"))!
+    write(join(root.copy(),"data/calcite/pregen.dat"),read(join(witness.copy(),"before.dat"))!)!
+    var task=load(root.copy())
+    var hold=FixtureHolds()
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},root.copy(),net.waker()!)
+    step(mut task,mut hold,500000)
+    for i in 1..513 {step(mut task,mut hold,u64.wrap(i)*1000000+500000)}
+    assert(task.passed==2 and task.done==15,"native durable two-column prefix and later ready slots")
+    step(mut task,mut hold,29999999999)
+    step(mut task,mut hold,30000000000)
+    save_cut(mut saving,task,root.copy(),witness.copy(),"periodic")
+    task.set_paused(true)
+    save_cut(mut saving,task,root.copy(),witness.copy(),"pause")
+    step(mut task,mut hold,30001000000)
+    task.set_paused(false)
+    save_cut(mut saving,task,root.copy(),witness.copy(),"continue")
+    step(mut task,mut hold,31000875000)
+    step(mut task,mut hold,31001500000)
+    save_cut(mut saving,task,root.copy(),witness.copy(),"autosave")
+    step(mut task,mut hold,31003000000)
+    save_cut(mut saving,task,root.copy(),witness.copy(),"stop")
+    task=load(root.copy());hold=FixtureHolds{restored:true}
+    for i in 0..1024 {
+        if task.finished(){break}
+        step(mut task,mut hold,u64.wrap(i)*1000000)
+    }
+    assert(task.finished() and task.passed==18,"native cold durable rewalk terminal")
+    save_cut(mut saving,task,root.copy(),witness.copy(),"terminal",true)
+    remove_dir_all(root)!
+}

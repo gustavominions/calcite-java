@@ -2731,15 +2731,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public List<String> localStockPregen(String command)throws IOException{
             check();if(pregen==null||!managed.isEmpty())return List.of("Local stock pregen unavailable");
             var spawn=save.metadata().spawn().pos();
-            return pregen.local(command,spawn.x(),spawn.z());
+            return pregen.localAtNanos(command,spawn.x(),spawn.z(),System.nanoTime());
         }
         @Override public boolean stockPregenPending(){check();return pregen!=null&&pregen.pending();}
-        public void restoreStockPregen()throws IOException{
+        public void checkpointNativeStockPregenAutosave()throws IOException{
+            check();if(pregen!=null)pregen.autosaveNative(System.nanoTime(),!emptyPregenRoster()||!managed.isEmpty());
+        }
+        public void restoreStockPregen()throws IOException{restoreStockPregen(false);}
+        public void restoreStockPregen(boolean ordinaryNativeCadence)throws IOException{
             check();var source=save.stockPregenSave();
             if(source.isEmpty())return;
             var levels=new LinkedHashMap<String,TicketedStockLevel>();
             dimensions.forEach((name,world)->levels.put(name,world.level));
-            pregen=new StockPregenTasks(source.orElseThrow(),levels);
+            pregen=new StockPregenTasks(source.orElseThrow(),levels,System.nanoTime(),ordinaryNativeCadence);
         }
         private StockConstructorReservations constructors;
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
@@ -3234,7 +3238,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.tickAt(runs);
             }
             for(var handle:managed.values())handle.world.tickAt(false);
-            if(pregen!=null)pregen.step(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()),!emptyPregenRoster());
+            if(pregen!=null){
+                boolean peerPresent=!emptyPregenRoster();
+                pregen.stepNanos(System.nanoTime(),peerPresent,!peerPresent&&managed.isEmpty());
+            }
         }
         private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("dimension owner scope");}
         /** Existing ordinary no-peer owner only; dynamic realms, active

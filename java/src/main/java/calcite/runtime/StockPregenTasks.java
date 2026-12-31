@@ -10,6 +10,9 @@ import java.util.*;
  * Only a durable contiguous prefix is checkpointed; later ready chunks cannot skip a hole. */
 final class StockPregenTasks {
     private static final int MAX_HELD = 8, WINDOW = MAX_HELD * 2, STARTS = 4;
+    private static final long NS_PER_MS=1_000_000L,NATIVE_SAVE_NS=30_000_000_000L;
+    private static final Set<String> STOCK_DIMENSIONS=Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end");
+    private static final Set<String> TASK_FIELDS=Set.of("dimension","shape","pattern","center_x","center_z","radius","radius_z","passed","spent","paused");
     private final SavedWorldStart.StockPregenSave save;
     private final List<Task> tasks = new ArrayList<>();
     private final Map<String,TicketedStockLevel> levels;
@@ -17,6 +20,8 @@ final class StockPregenTasks {
     private String dimension="minecraft:overworld";
     private long logEvery=5_000,lastSave=Long.MIN_VALUE;
     private boolean silent;
+    private boolean nativeCadence,touched;
+    private long nativeSavedAt=Long.MIN_VALUE,lastStepNs=Long.MIN_VALUE;
 
     record Selection(String shape,String pattern,double x,double z,double rx,double rz) {
         Area area() throws IOException { return new Area(this); }
@@ -181,8 +186,9 @@ final class StockPregenTasks {
     }
     private static final class Task {
         final CompoundTag original;final String dimension;final TicketedStockLevel level;
-        final Walk walk;final long total;boolean paused;
+        final Walk walk;final long total;boolean paused,nativeWalkEnded;
         long passed,next,spent,last=Long.MIN_VALUE,lastLog=Long.MIN_VALUE;int active;
+        long remainderNs,lastPrecise=Long.MIN_VALUE;
         boolean givingWay;ChunkPos at;
         record Mark(long now,long done){}
         final ArrayDeque<Mark> marks=new ArrayDeque<>();
@@ -197,12 +203,49 @@ final class StockPregenTasks {
             passed=next=Math.min(total,Math.max(0,integer(row,"passed",0)));
             walk.skip(passed);
             spent=Math.max(0,integer(row,"spent",0));paused=integer(row,"paused",0)!=0;
+            nativeWalkEnded=area.empty();
         }
-        CompoundTag row(){
-            var next=new LinkedHashMap<>(original.children());next.put("passed",new LongTag(passed));next.put("spent",new LongTag(spent));next.put("paused",new ByteTag((byte)(paused?1:0)));return new CompoundTag(next);
+        boolean canonical(){
+            var f=original.children();
+            if(!STOCK_DIMENSIONS.contains(dimension)||!f.keySet().equals(TASK_FIELDS)
+                    ||!(f.get("passed") instanceof LongTag p)||p.value()<0||p.value()>total
+                    ||!(f.get("spent") instanceof LongTag t)||t.value()<0||t.value()>Long.MAX_VALUE/NS_PER_MS
+                    ||!(f.get("paused") instanceof ByteTag b)||(b.value()!=0&&b.value()!=1))return false;
+            for(String field:List.of("center_x","center_z","radius","radius_z"))
+                if(!(f.get(field) instanceof DoubleTag d)||!Double.isFinite(d.value())
+                        ||field.startsWith("radius")&&d.value()<0)return false;
+            return true;
         }
-        boolean step(long now,boolean giveWay)throws IOException{
-            if(last!=Long.MIN_VALUE&&now>last)spent=Math.addExact(spent,now-last);
+        CompoundTag row(boolean nativeOrder){
+            if(!nativeOrder){
+                var next=new LinkedHashMap<>(original.children());
+                next.put("passed",new LongTag(passed));next.put("spent",new LongTag(spent));next.put("paused",new ByteTag((byte)(paused?1:0)));
+                return new CompoundTag(next);
+            }
+            var selection=walk.a.choice;
+            // Actual native Task.saved insertion, not persisted source or
+            // Map.of's process-dependent iteration. Integer ms are emitted
+            // only here; the live native interval retains its remainder.
+            var next=new HashMap<String,Tag>();
+            next.put("dimension",new StringTag(dimension));next.put("shape",new StringTag(selection.shape));
+            next.put("pattern",new StringTag(selection.pattern));next.put("center_x",new DoubleTag(selection.x));
+            next.put("center_z",new DoubleTag(selection.z));next.put("radius",new DoubleTag(selection.rx));next.put("radius_z",new DoubleTag(selection.rz));
+            next.put("passed",new LongTag(passed));next.put("spent",new LongTag(spent));next.put("paused",new ByteTag((byte)(paused?1:0)));
+            return new CompoundTag(next);
+        }
+        boolean step(long now,long nowNs,boolean giveWay,boolean exact)throws IOException{
+            if(exact){
+                if(lastPrecise!=Long.MIN_VALUE&&nowNs>lastPrecise){
+                    long elapsed=nowNs-lastPrecise;
+                    spent=Math.addExact(spent,elapsed/NS_PER_MS);
+                    remainderNs+=elapsed%NS_PER_MS;
+                    if(remainderNs>=NS_PER_MS){spent=Math.addExact(spent,1);remainderNs-=NS_PER_MS;}
+                }
+                lastPrecise=paused?Long.MIN_VALUE:nowNs;
+            }else{
+                if(last!=Long.MIN_VALUE&&now>last)spent=Math.addExact(spent,now-last);
+                lastPrecise=Long.MIN_VALUE;remainderNs=0;
+            }
             last=paused?Long.MIN_VALUE:now;
             long before=passed;
             for(var entry:held.entrySet())if(!entry.getValue().done()&&level.fullResident(entry.getValue().pos())){
@@ -214,7 +257,17 @@ final class StockPregenTasks {
             while(held.containsKey(passed)&&held.get(passed).done())held.remove(passed++);
             givingWay=giveWay&&!paused;
             if(!paused&&!giveWay){
-                for(int starts=0;starts<STARTS&&active<MAX_HELD&&held.size()<WINDOW&&next<total;starts++){
+                for(int starts=0;starts<STARTS&&active<MAX_HELD&&held.size()<WINDOW;starts++){
+                    if(next>=total){
+                        // Native Walk.next must actually observe the end;
+                        // a paused last held slot doesn't finish a walk
+                        // whose final start filled the per-turn window.
+                        if(exact){
+                            if(walk.peek()!=null)throw new IOException("pregen count disagrees with native terminal walk");
+                            nativeWalkEnded=true;
+                        }
+                        break;
+                    }
                     ChunkPos at=walk.peek();if(at==null)throw new IOException("pregen count disagrees with walk");
                     if(!level.holdPregen(at))break;
                     walk.take();held.put(next++,new Held(at,false));active++;this.at=at;
@@ -233,30 +286,69 @@ final class StockPregenTasks {
         }
     }
     StockPregenTasks(SavedWorldStart.StockPregenSave save,Map<String,TicketedStockLevel> levels)throws IOException{
-        this.save=save;this.levels=Map.copyOf(levels);
+        this(save,levels,Long.MIN_VALUE,false);
+    }
+    StockPregenTasks(SavedWorldStart.StockPregenSave save,Map<String,TicketedStockLevel> levels,long startedAtNs,boolean ordinaryNative)throws IOException{
+        this.save=save;this.levels=Map.copyOf(levels);nativeSavedAt=startedAtNs;
         if(!(save.payload().children().get("tasks") instanceof ListTag rows)||rows.elements().size()>levels.size())throw new IOException("invalid pregen task list");
+        nativeCadence=ordinaryNative&&save.canonicalNativeEnvelope()&&save.payload().children().keySet().equals(Set.of("tasks"))
+                &&(rows.elementType()==10||rows.elementType()==0&&rows.elements().isEmpty());
         var seen=new HashSet<String>();
         for(var raw:rows.elements()){
             if(!(raw instanceof CompoundTag row))throw new IOException("invalid pregen task");
-            var task=new Task(row,levels);if(!seen.add(task.dimension))throw new IOException("duplicate pregen dimension");tasks.add(task);
+            var task=new Task(row,levels);if(!seen.add(task.dimension))throw new IOException("duplicate pregen dimension");
+            nativeCadence&=task.canonical();tasks.add(task);
         }
+        touched=!tasks.isEmpty();
     }
     /** Paused work remains a native pregen task until cancel or completion. */
     boolean pending(){return !tasks.isEmpty();}
-    void step(long now,boolean giveWay)throws IOException{
-        boolean changed=false;for(var task:tasks)changed|=task.step(now,giveWay);
-        var finished=tasks.stream().filter(task->task.passed==task.total).toList();
-        if(!finished.isEmpty()){tasks.removeAll(finished);changed=true;}
-        if(lastSave==Long.MIN_VALUE)lastSave=now;
-        if(changed||!tasks.isEmpty()&&now-lastSave>=30_000){checkpoint();lastSave=now;}
-        for(var task:finished)System.out.println(doneLine(task));
+    void step(long now,boolean giveWay)throws IOException{stepNanos(Math.multiplyExact(now,NS_PER_MS),giveWay);}
+    void stepNanos(long nowNs,boolean giveWay)throws IOException{stepNanos(nowNs,giveWay,!giveWay);}
+    void stepNanos(long nowNs,boolean giveWay,boolean ordinaryRoster)throws IOException{
+        lastStepNs=nowNs;long now=nowNs/NS_PER_MS;
+        // Existing older/unknown source or any observed peers retain
+        // the previous per-prefix scalar save path. Publish a deferred
+        // prefix at this transition, never carry it into a new roster.
+        boolean retireNative=nativeCadence&&!ordinaryRoster;
+        if(retireNative)nativeCadence=false;
+        if(nativeCadence){
+            if(nativeSavedAt==Long.MIN_VALUE)nativeSavedAt=nowNs;
+            // Native pregen_step_opt removes and saves each completed
+            // task in level order before stepping the following task.
+            for(int i=0;i<tasks.size();){
+                var task=tasks.get(i);task.step(now,nowNs,false,true);
+                if(task.passed==task.total&&task.nativeWalkEnded){
+                    tasks.remove(i);checkpoint(nowNs);System.out.println(doneLine(task));
+                }else i++;
+            }
+            if(!tasks.isEmpty()&&nowNs-nativeSavedAt>=NATIVE_SAVE_NS)checkpoint(nowNs);
+        }else{
+            boolean changed=false;for(var task:tasks)changed|=task.step(now,nowNs,giveWay,false);
+            var finished=tasks.stream().filter(task->task.passed==task.total).toList();
+            if(!finished.isEmpty()){tasks.removeAll(finished);changed=true;}
+            if(lastSave==Long.MIN_VALUE)lastSave=now;
+            if(changed||retireNative&&touched||!tasks.isEmpty()&&now-lastSave>=30_000){checkpoint(nowNs);lastSave=now;}
+            for(var task:finished)System.out.println(doneLine(task));
+        }
         if(!silent)for(var task:tasks)if(!task.paused&&(task.lastLog==Long.MIN_VALUE||now-task.lastLog>=logEvery)){
             task.lastLog=now;System.out.println(line(task));
         }
     }
+    /** Native autosave only after actual local task source has been
+     * touched. No new save hook for legacy or peer-held descriptors. */
+    void autosaveNative(long nowNs,boolean peerPresent)throws IOException{
+        if(nativeCadence&&peerPresent){
+            nativeCadence=false;if(touched)checkpoint(nowNs);return;
+        }
+        if(nativeCadence&&touched)checkpoint(nowNs);
+    }
     /** Only the verified local holder calls this direct owner method. No
      * guest, remote command, function, macro, or command-block dispatch. */
     List<String> local(String command,int spawnX,int spawnZ)throws IOException{
+        return localAtNanos(command,spawnX,spawnZ,lastStepNs==Long.MIN_VALUE?0:lastStepNs);
+    }
+    List<String> localAtNanos(String command,int spawnX,int spawnZ,long nowNs)throws IOException{
         String[] w=command.split(" +",-1);
         if(w.length<2||!w[0].equals("pregen"))return List.of("Unknown pregen command");
         String action=w[1];Selection old=choice;
@@ -266,14 +358,16 @@ final class StockPregenTasks {
                     exact(w,2);if(tasks.stream().anyMatch(t->t.dimension.equals(dimension)))yield List.of("Pregen is already running in "+dimension+": cancel it first");
                     var task=new Task(choiceRow(),levels);
                     if(task.total==0)yield List.of("The selection holds no chunks: a chunk's in it where its middle is");
-                    tasks.add(task);try{checkpoint();}catch(IOException|RuntimeException e){tasks.remove(task);throw e;}
+                    boolean oldCadence=nativeCadence;nativeCadence&=task.canonical();
+                    tasks.add(task);try{checkpoint(nowNs);}catch(IOException|RuntimeException e){tasks.remove(task);nativeCadence=oldCadence;throw e;}
+                    touched=true;
                     yield List.of("Pregenerating "+task.total+" chunks in "+dimension+": "+describe(choice));
                 }
                 case "pause","continue"->{
                     exact(w,2);boolean pause=action.equals("pause");var changed=tasks.stream().filter(t->t.paused!=pause).toList();
                     if(changed.isEmpty())yield List.of(pause?"No pregen is running":"No pregen is paused");
                     changed.forEach(t->t.paused=pause);
-                    try{checkpoint();}catch(IOException|RuntimeException e){changed.forEach(t->t.paused=!pause);throw e;}
+                    try{checkpoint(nowNs);}catch(IOException|RuntimeException e){changed.forEach(t->t.paused=!pause);throw e;}
                     // The next step charges the elapsed part of the previous running turn.
 
                     if(!pause)changed.forEach(t->t.marks.clear());
@@ -282,7 +376,7 @@ final class StockPregenTasks {
                 case "cancel"->{
                     exact(w,2);if(tasks.isEmpty())yield List.of("No pregen is running");
                     var removed=List.copyOf(tasks);tasks.clear();
-                    try{checkpoint();}catch(IOException|RuntimeException e){tasks.addAll(removed);throw e;}
+                    try{checkpoint(nowNs);}catch(IOException|RuntimeException e){tasks.addAll(removed);throw e;}
                     for(var task:removed)task.close();
                     yield List.of("Cancelled pregen in "+names(removed));
                 }
@@ -364,14 +458,15 @@ final class StockPregenTasks {
         return "a "+s.shape+" around "+blocks(s.x)+", "+blocks(s.z)+", radius "+blocks(s.rx)+
                 (s.shape.equals("rectangle")||s.shape.equals("ellipse")?" by "+blocks(s.rz):"")+", "+pattern;
     }
-    private void checkpoint()throws IOException{
+    private void checkpoint(long nowNs)throws IOException{
         var next=new LinkedHashMap<>(save.payload().children());
-        next.put("tasks",new ListTag(10,tasks.stream().map(t->(Tag)t.row()).toList()));
-        save.checkpoint(new CompoundTag(next));
+        next.put("tasks",new ListTag(nativeCadence&&tasks.isEmpty()?0:10,tasks.stream().map(t->(Tag)t.row(nativeCadence)).toList()));
+        if(nativeCadence){save.checkpointNative(new CompoundTag(next));nativeSavedAt=nowNs;}
+        else save.checkpoint(new CompoundTag(next));
     }
     void close()throws IOException{
         IOException failure=null;
-        try{if(!tasks.isEmpty())checkpoint();}catch(IOException e){failure=e;}
+        try{if(!tasks.isEmpty()||nativeCadence&&touched)checkpoint(lastStepNs==Long.MIN_VALUE?nativeSavedAt:lastStepNs);}catch(IOException e){failure=e;}
         for(var task:tasks)try{task.close();}catch(IOException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
         if(failure!=null)throw failure;
     }

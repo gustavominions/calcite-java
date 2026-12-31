@@ -19,27 +19,38 @@ public final class OnlineStockPregenTaskTest {
         try{
             var root=tmp.resolve("world");StockWorldInitializer.createFlat(root,assets,42);
             var file=Files.createDirectories(root.resolve("data/calcite")).resolve("pregen.dat");
-            var row=new CompoundTag(Map.of("dimension",new StringTag("minecraft:overworld"),"shape",new StringTag("square"),"pattern",new StringTag("region"),
-                "center_x",new DoubleTag(8),"center_z",new DoubleTag(8),"radius",new DoubleTag(0),"radius_z",new DoubleTag(0),
-                "passed",new LongTag(0),"spent",new LongTag(0),"paused",new ByteTag((byte)0)));
+            var rowFields=new LinkedHashMap<String,Tag>();
+            rowFields.put("paused",new ByteTag((byte)1));rowFields.put("spent",new LongTag(125));rowFields.put("passed",new LongTag(0));
+            rowFields.put("radius_z",new DoubleTag(0));rowFields.put("radius",new DoubleTag(0));rowFields.put("center_z",new DoubleTag(8));
+            rowFields.put("center_x",new DoubleTag(8));rowFields.put("pattern",new StringTag("region"));
+            rowFields.put("shape",new StringTag("square"));rowFields.put("dimension",new StringTag("minecraft:overworld"));
+            var row=new CompoundTag(rowFields);
             var payload=new CompoundTag(Map.of("tasks",new ListTag(10,List.of(row))));
-            Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
-                    "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",payload))))));
+            var envelope=new HashMap<String,Tag>();envelope.put("data",payload);envelope.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+            Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(envelope)))));
             try(var save=SavedWorldStart.open(root)){
                 var factory=new OnlineWorldFactory(assets,registry,new LiveBlockPublications(),(where,edit)->{},()->false,true,false,dim->501L);
+                factory.ordinaryPregenCadence(true);
                 try(var owner=factory.open(save)){
                     owner.bindEntityIds(StockProductionConstructorFixture.allocator(),12345L);owner.bindFunctionRunner(ignored->{});
+                    byte[] original=Files.readAllBytes(file);
+                    owner.bringAutosaveForward(1);check(owner.completedTick(6000),"actual autosave absent");
+                    check(!Arrays.equals(original,Files.readAllBytes(file)),"real autosave did not persist touched paused task");
+                    check(read(file).equals(payload),"actual autosave changed canonical paused source values");
+                    var lines=owner.localStockPregen("pregen continue");
+                    check(lines.getFirst().startsWith("Carrying on with pregen"),"existing local continue unavailable");
                     for(int turn=0;turn<300&&!((ListTag)read(file).children().get("tasks")).elements().isEmpty();turn++){
                         owner.settleBeforeGlobalPhase();owner.tick();Thread.sleep(5);
                     }
-                    check(((ListTag)read(file).children().get("tasks")).elements().isEmpty(),"real online factory did not run persisted task");
+                    var terminal=(ListTag)read(file).children().get("tasks");
+                    check(terminal.elements().isEmpty()&&terminal.elementType()==0,"real online factory did not publish native terminal task");
                 }
             }
             var region=root.resolve("dimensions/minecraft/overworld/region");
             try(var mca=AnvilRegionFile.open(region,0,0,false)){
                 check(mca.hasChunk(new ChunkPos(0,0)),"task no cold physical FULL");
             }
-            System.out.println("actual OnlineWorldFactory persisted PREGEN restored, ticked, removed descriptor after real FULL");
+            System.out.println("actual OnlineWorldFactory persisted paused PREGEN: native autosave, existing continue, terminal descriptor after real FULL");
         }finally{try(var files=Files.walk(tmp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
 }

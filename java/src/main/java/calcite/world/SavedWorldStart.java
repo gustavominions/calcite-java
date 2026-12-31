@@ -2521,19 +2521,46 @@ public final class SavedWorldStart implements AutoCloseable {
         // and the ordinary construction boundary have both settled.
         var read=startupPregenRead==null?captureStockPregen():startupPregenRead;
         read.image().verify();startupPregenRead=null;stockPregenClaimed=true;
-        return Optional.of(new StockPregenSave(read.image(),read.value()));
+        return Optional.of(new StockPregenSave(read.image(),read.value(),canonicalPregenEnvelope(read.image())));
+    }
+    // Only source images already in the native two-field root order enter
+    // the exact periodic descriptor owner. Legacy and unknown envelopes
+    // retain their preexisting scalar writer and no authority changes.
+    private static boolean canonicalPregenEnvelope(WorldTimeFiles.Image image){
+        if(image.bytes()==null)return true;
+        try{
+            var doc=WorldTimeFiles.document(image);
+            if(!doc.name().isEmpty()||!(doc.tag() instanceof CompoundTag root)
+                    ||!root.children().keySet().equals(Set.of("data","DataVersion"))
+                    ||!new IntTag(MinecraftProtocol.DATA_VERSION).equals(root.children().get("DataVersion")))return false;
+            var fields=new HashMap<String,Tag>();fields.put("data",root.children().get("data"));fields.put("DataVersion",root.children().get("DataVersion"));
+            if(!new ArrayList<>(fields.keySet()).equals(new ArrayList<>(root.children().keySet())))return false;
+            byte[] raw=image.bytes();
+            if(raw.length>=2&&(raw[0]&255)==31&&(raw[1]&255)==139)raw=AnvilCompression.GZIP.decompress(raw);
+            return raw.length<=64*1024&&Arrays.equals(raw,NbtCodec.writeNamed(doc));
+        }catch(IOException|RuntimeException invalid){return false;}
     }
     public final class StockPregenSave {
         private WorldTimeFiles.Image image;
         private CompoundTag payload;
-        private StockPregenSave(WorldTimeFiles.Image image,CompoundTag payload){this.image=image;this.payload=payload;}
+        private final boolean canonicalEnvelope;
+        private StockPregenSave(WorldTimeFiles.Image image,CompoundTag payload,boolean canonicalEnvelope){this.image=image;this.payload=payload;this.canonicalEnvelope=canonicalEnvelope;}
         public CompoundTag payload(){return payload;}
-        public void checkpoint(CompoundTag next)throws IOException{
+        public boolean canonicalNativeEnvelope(){return canonicalEnvelope;}
+        public void checkpoint(CompoundTag next)throws IOException{checkpoint(next,false);}
+        /** Same exclusive local descriptor, but the native saved_data
+         * writer compares physical ordered bytes even for equal tags. */
+        public void checkpointNative(CompoundTag next)throws IOException{checkpoint(next,true);}
+        private void checkpoint(CompoundTag next,boolean exactNative)throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(lock.isShared()||rescue!=null||coalesceOrdinaryRegionSync||!image.path().equals(directory("data/calcite",false).resolve("pregen.dat")))
                     throw new IOException("stock pregen descriptor owner changed");
-                if(next.equals(payload))return;
+                if(exactNative&&(!canonicalEnvelope||!next.children().keySet().equals(Set.of("tasks"))))
+                    throw new IOException("unproved native pregen descriptor");
+                if(!exactNative&&next.equals(payload))return;
+                // Never manufacture an untouched empty descriptor.
+                if(image.bytes()==null&&next.equals(payload)&&next.children().get("tasks") instanceof ListTag rows&&rows.elements().isEmpty())return;
                 image.verify();
                 if(image.bytes()==null)ensureStockDirectory("data/calcite");
                 var publication=new SavePublication();

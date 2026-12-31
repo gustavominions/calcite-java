@@ -64,6 +64,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         if(runtimeSeedsIssued)throw new IllegalStateException("entity checkpoint policy after world open");
         ordinaryEntityCheckpoints=enabled;
     }
+    private boolean ordinaryPregenCadence;
+    void ordinaryPregenCadence(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("pregen checkpoint policy after world open");
+        ordinaryPregenCadence=enabled;
+    }
     private boolean ordinaryPlainBossCheckpoints;
     void ordinaryPlainBossCheckpoints(boolean enabled){
         if(runtimeSeedsIssued)throw new IllegalStateException("plaintext boss policy after world open");
@@ -354,7 +359,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);
         try{
-            world.restoreSavedTickets(save);if(replaySeeds==null)world.restoreStockPregen();
+            world.restoreSavedTickets(save);if(replaySeeds==null)world.restoreStockPregen(ordinaryPregenCadence&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null);
             if(ordinaryTraderCheckpoints&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
                 // Native level_random_seed(base,trader_id) or the same
                 // independent eight-byte entropy provider as each realm.
@@ -839,6 +844,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     boolean ordinary=stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null;
                     boolean deferred=ordinary&&ordinaryEntityCheckpoints;
                     checkpointStock(nowNanos,deferred,ordinary&&(ordinaryEntityCheckpoints||save.journaledOrdinaryQueueCheckpoint()));
+                    world.checkpointNativeStockPregenAutosave();
                 }else if(deferredSequences)metadataCheckpoint.retryLevelDue(clockSave,nowNanos,metadataLane);
                 return due;
             }

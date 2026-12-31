@@ -477,6 +477,11 @@ final class OnlineServer {
         factory.ordinaryTraderCheckpoints(ordinaryLocal);
         factory.ordinaryRaidCheckpoints(ordinaryLocal);
         factory.ordinaryPlainBossCheckpoints(ordinaryLocal);
+        // Existing local PREGEN may also belong to the supervised holder;
+        // this policy changes only its saved cadence, not task admission.
+        factory.ordinaryPregenCadence(opts.rescueJournal==null&&opts.recordReplay==null
+                &&opts.holdFailedFunction==null&&!opts.recoverFunctionCrashes&&Set.of("127.0.0.1","::1").contains(opts.host)
+                &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&localPack==null);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());
