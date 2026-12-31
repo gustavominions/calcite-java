@@ -1,0 +1,85 @@
+// Calx 0a957126, compiler d41d6e11. Actual native inside_told/Collector,
+// Body.fire_tick/in_rain/after_inside and next dry fall multiplier.
+module test.stock_quiet_player_water
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{Movement,Rain,inside_told,Collector,fluid_effects,BlockEffect,EXTINGUISH}
+import world.body.{Body,EntitySound}
+import worldgen.facts.{Facts}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.pos.{ChunkPos}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain {cache:ChunkReads, lower:u32, upper:u32}
+impl CollisionBlocks for Terrain {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if z==8 and (x==0 or x==8){
+            if y==75{return some(self.lower)}
+            if y==76{return some(self.upper)}
+        }
+        return some(0u32)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.lower,x,y,z);return true}
+}
+impl Rain for Terrain {
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.lower,x,y,z);panic("clear weather must not read rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.lower,x,y,z);panic("unexpected precipitation")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let water=f.default_state(f.block_named(String("minecraft:water"))!)
+    for lv in 0..16{
+        for stacked in [false,true]{
+            let lower=f.with_int(water,String("level"),lv)!
+            for (leg,(old,x,y)) in [(8.5,8.5,75.5),(8.5,8.5,75.95),(-1.5,1.5,75.5),(1.5,-1.5,75.95)].enumerate(){
+                for fire in [-20,-5,0,1]{
+                    let w=Terrain{cache:ChunkReads.new(),lower:lower,upper:if stacked{water}else{0u32}}
+                    var b=Body.made(1,3053i64,x,y,8.5,0.6f32,1.8f32,1.62f32,0.08)
+                    b.player=true;b.fire=fire;b.fall=2.0
+                    let seed=b.random.raw_seed()
+                    if b.fire_tick(false){panic("unexpected pulse")}
+                    var moves=List<Movement>(); moves.push(Movement{from:(old,y,8.5),to:(x,y,8.5)})
+                    let(inside,_)=inside_told(f,w,moves,b.width,b.height,b.fall,false)
+                    let was=(b.burning(false),false,b.fire)
+                    var c=Collector()
+                    for i in inside{
+                        if i.block{c.advance(i.step)}
+                        if i.fluid{
+                            c.advance(i.step)
+                            if not f.is_water(i.state){panic("not plain water")}
+                            b.touched_water=true
+                            fluid_effects(f,i,mut c)
+                        }
+                    }
+                    for e in c.finish(){
+                        match e{
+                            BlockEffect.Apply(kind) if kind==EXTINGUISH => b.put_out(),
+                            _=>panic("unexpected stock fluid effect")
+                        }
+                    }
+                    var sounds=List<EntitySound>()
+                    let rained=b.in_rain(w)
+                    b.after_inside(false,was,false,rained,mut sounds)
+                    if not sounds.is_empty() or b.random.raw_seed()!=seed{panic("unexpected hiss or RNG")}
+                    print("{lv}\t{stacked}\t{leg}\t{fire}\t{b.fire}\t")
+                    if leg>=2{b.accumulate_fall(-0.125);print("{b.fall.to_bits()}")}else{print("-")}
+                    print("\t")
+                    for j in 0usize..4{if let (k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                    print("\t")
+                    for j in 0usize..w.cache.pending(){let(k,l)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{l}")}
+                    println("")
+                }
+            }
+        }
+    }
+}

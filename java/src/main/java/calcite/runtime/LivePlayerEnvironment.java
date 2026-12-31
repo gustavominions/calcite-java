@@ -42,54 +42,79 @@ final class LivePlayerEnvironment {
     private double fall;
     private calcite.game.Vec3 previousPosition,fallStart;
     private TicketedStockLevel previousLevel;
-    // The ordinary air-only phase proves at most one accepted axial leg. A discontinuity
+    // The ordinary air/water phase proves at most one accepted axial leg. A discontinuity
     // (including server movement after the last packet) is not a new weather owner.
-    private calcite.game.Vec3 rainTickFeet,rainFrom,rainTo;
-    private TicketedStockLevel rainLevel;
-    private boolean rainInvalid;
-    private static boolean ordinaryRain(AuthoritativeMovement.Snapshot motion){
+    private calcite.game.Vec3 insideTickFeet,insideFrom,insideTo;
+    private TicketedStockLevel insideLevel;
+    private boolean insideInvalid;
+    private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){
         var p=motion.profile();var b=p.body();var posture=p.posture();
         return (p.mode()==AuthoritativeMovement.Mode.SURVIVAL||p.mode()==AuthoritativeMovement.Mode.ADVENTURE)&&
                 b.alive()&&!b.noPhysics()&&!b.gliding()&&!b.spinning()&&!p.abilities().flying()&&
                 !posture.riding()&&!posture.sleeping()&&!posture.changingDimension()&&!posture.credits()&&!posture.waitingForRespawn()&&
                 b.scale()==1F&&(b.pose()==calcite.game.PlayerPose.STANDING||b.pose()==calcite.game.PlayerPose.CROUCHING);
     }
-    private void recordRainMove(AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 from,TicketedStockLevel level){
+    private void recordInsideMove(AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 from,TicketedStockLevel level){
         if(!level.quietPlayerWeather())return;
         var to=motion.position();double x=to.x()-from.x(),y=to.y()-from.y(),z=to.z()-from.z();
-        if(rainFrom!=null||rainLevel!=null&&rainLevel!=level||rainTickFeet!=null&&!rainTickFeet.equals(from)||
-                !ordinaryRain(motion)||(x!=0?1:0)+(y!=0?1:0)+(z!=0?1:0)>1||!(Math.abs(x)+Math.abs(y)+Math.abs(z)<=8)||
-                from.x()+x!=to.x()||from.y()+y!=to.y()||from.z()+z!=to.z())rainInvalid=true;
-        rainFrom=from;rainTo=to;rainLevel=level;
+        if(insideFrom!=null||insideLevel!=null&&insideLevel!=level||insideTickFeet!=null&&!insideTickFeet.equals(from)||
+                !ordinaryInside(motion)||(x!=0?1:0)+(y!=0?1:0)+(z!=0?1:0)>1||!(Math.abs(x)+Math.abs(y)+Math.abs(z)<=8)||
+                from.x()+x!=to.x()||from.y()+y!=to.y()||from.z()+z!=to.z())insideInvalid=true;
+        insideFrom=from;insideTo=to;insideLevel=level;
     }
-    private void quietRain(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,int initialFire)
+    private static final int STOCK_WATER=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:water");
+    private static boolean plainWater(int state){
+        return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
+    }
+    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,int initialFire)
             throws IOException{
         var to=motion.position();
         try{
-            if(!level.quietPlayerWeather()||rainInvalid||initialFire>1||fire>0||vitals.health()<=0||vitals.status().frozen()!=0||
-                    !ordinaryRain(motion)||rainLevel!=null&&rainLevel!=level||
-                    rainTo!=null&&!rainTo.equals(to)||rainTo==null&&rainTickFeet!=null&&!rainTickFeet.equals(to))return;
-            var from=rainFrom==null?to:rainFrom;
-            if(Math.abs(to.x())>=29_999_990||Math.abs(to.z())>=29_999_990||Math.abs(to.y())>=20_000_000)return;
+            if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||vitals.status().frozen()!=0||
+                    !ordinaryInside(motion)||insideLevel!=null&&insideLevel!=level||
+                    insideTo!=null&&!insideTo.equals(to)||insideTo==null&&insideTickFeet!=null&&!insideTickFeet.equals(to))return false;
+            var from=insideFrom==null?to:insideFrom;
+            if(Math.abs(to.x())>=29_999_990||Math.abs(to.z())>=29_999_990||Math.abs(to.y())>=20_000_000)return false;
             var chunk=level.editable(calcite.world.ChunkPos.containing(to.x(),to.z()));
-            if(chunk.isEmpty())return;
+            if(chunk.isEmpty())return false;
             var column=chunk.get().world();var box=motion.box().deflate((double)1.0e-5F);
             var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
             var walk=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
-            for(var met:calcite.game.InsideTraversal.intersected(from,to,box).met()){
-                var at=met.position();
-                // Air is certified by the physical palette, not by treating absent cells as air.
-                if(level.block(at).orElse(-1)!=0)return;
-                walk.load(at);
-            }
             var pose=motion.profile().body().pose();
-            NativeInsideReads.append(level,plan,walk,from,to,pose.width(1F),pose.height(1F),column.minY(),column.maxYExclusive());
+            calcite.game.Aabb start=null;
+            calcite.game.Vec3 delta=null;
+            boolean waterBlock=false,wet=false;
+            for(var met:calcite.game.InsideTraversal.intersected(from,to,box).met()){
+                var at=met.position();int state=level.block(at).orElse(-1);
+                // Absent, waterlogged, bubble, lava or any other contact does not
+                // have this all-air/plain-water owner's effects or read proof.
+                if(state!=0&&!plainWater(state))return false;
+                walk.load(at);
+                if(state==0)continue;
+                if(!waterBlock){
+                    start=pose.box(from,1F);
+                    delta=new calcite.game.Vec3(to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+                    waterBlock=true;
+                }
+                // Native fluid_met reads the actual fluid above before its shape
+                // test, even if an earlier cell already extinguished the body.
+                var upper=at.offset(0,1,0);int above=level.block(upper).orElse(-1);
+                if(above!=0&&!plainWater(above))return false;
+                walk.load(upper);
+                float height=above==0?cell(state).height():1F;
+                wet|=calcite.game.InsideContactGeometry.sweptInto(start,delta,List.of(
+                        new calcite.game.Aabb(0,0,0,1,height,1)),at);
+            }
+            if(waterBlock)plan.append(walk); // native read_air must fail in this case
+            else NativeInsideReads.append(level,plan,walk,from,to,pose.width(1F),pose.height(1F),column.minY(),column.maxYExclusive());
             var feet=new BlockPos(floor(to.x()),floor(to.y()),floor(to.z()));
             level.appendPlayerRain(feet,floor(to.y()+pose.height(1F)),plan);
-            // fire_tick leaves nonpositive fire alone (1 becomes 0), so fire_before and
-            // after_inside can never hiss/draw RNG on this branch. Preserve every other lane.
-            if(level.acceptResidentReads(plan))fire=-20;
-        }finally{rainTickFeet=to;rainLevel=level;rainFrom=null;rainTo=null;rainInvalid=false;}
+            // Native plain Water FluidState.entityInside contributes only EXTINGUISH.
+            // With nonpositive fire after fire_tick this neither hisses nor draws;
+            // after_inside sets the player's immunity wait even on a missed fluid shape.
+            if(level.acceptResidentReads(plan)){fire=-20;return wet;}
+            return false;
+        }finally{insideTickFeet=to;insideLevel=level;insideFrom=null;insideTo=null;insideInvalid=false;}
     }
     private boolean touchedWater,inLava;
     private StockEnteredWater enteredWater;
@@ -210,7 +235,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){rainTickFeet=rainFrom=rainTo=null;rainLevel=null;rainInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
+    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -257,7 +282,7 @@ final class LivePlayerEnvironment {
         // A lethal vitals effect can run before the movement profile's death settles.
         // Native player_inside uses current player_alive, not an earlier body snapshot.
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0))return List.of();
-        recordRainMove(motion,previous,level);
+        recordInsideMove(motion,previous,level);
         if(enteredWater!=null)enteredWater.accepted(motion,previous,level);
         var hit=move(motion,level,previous,inWater,inLava,cells,rules,vitals,inventory);
         if(hit==null||!hit.accepted())return List.of();
@@ -339,7 +364,7 @@ final class LivePlayerEnvironment {
                 hurt|=hit.accepted();full|=hit.full();
             }
         }
-        quietRain(motion,level,vitals,initialFire);
+        boolean touchedInside=quietInside(motion,level,vitals,initialFire);
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
         double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
@@ -377,7 +402,10 @@ final class LivePlayerEnvironment {
                 if(hit!=null){hurt|=hit.accepted();full|=hit.full();}
             }
         }
-        previousPosition=feet;previousLevel=level;touchedWater=false;
+        previousPosition=feet;previousLevel=level;
+        // Native player_fluids at the next base tick clears this latch, not
+        // the end of player_inside. The next accepted fall still sees it.
+        touchedWater=touchedInside;
         if(fall>0&&fallStart==null)fallStart=feet;
         if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
