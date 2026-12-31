@@ -535,7 +535,7 @@ public final class LiveItemEntities {
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed, nativeWaterCandidate,nativeWebCandidate,nativeHoneyCandidate,nativeCactusCandidate,webStuck;
         boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
-        boolean nativeFireCandidate,fireWritten;
+        boolean nativeFireCandidate,fireWritten,stockTrialRewardBody;
         int fire;
         long pistonTime=Long.MIN_VALUE;
         Vec3 pistonDeltas=new Vec3(0,0,0);
@@ -580,7 +580,7 @@ public final class LiveItemEntities {
             if (noGravity) fields.put("NoGravity", new ByteTag((byte)1));
             fields.remove("Owner"); fields.remove("Thrower"); fields.remove("Item");
             data.saveFields(fields);
-            return new CompoundTag(fields);
+            return stockTrialRewardBody?StockTrialRewards.orderedBody(fields):new CompoundTag(fields);
         }
     }
     private static final class Column {
@@ -1908,6 +1908,66 @@ public final class LiveItemEntities {
             staged.add(item);
         }
         return Optional.of(new BlockDrops(column,staged));
+    }
+
+    /** Native TrialSpawner.ejectReward/throw_up: reserve no ID, seed, body
+     * or sidecar before the held trial row accepts its reward. This is a
+     * preview of one exact new stock reward in an already listed dry
+     * receiving column, not a general entity construction entrypoint. */
+    record TrialRewardDrop(Stack stack,CompoundTag saved,StockTrialRewards.Toss toss,
+                           StockConstructorReservations.Reserved constructor,UUID uuid){}
+    private boolean stockTrialRewardColumn(StockTrialRewards.Toss toss){
+        var at=toss.position();var column=columnOf(at);
+        if(constructorReservations==null||!constructorReservations.precise()||!(rawIds instanceof StockEntityIds)
+                ||!finite(at)||!finite(toss.velocity())||items.size()>=64
+                ||!columns.containsKey(column)||!world.residentSearchAccessible(column))return false;
+        // throw_up constructs the body above the actual spawner, not a
+        // resident travel shell. The native spawner itself is necessarily
+        // in that inflated shell; prove only the centered receiving cell
+        // and the stricter stationary box under the existing spawn-shape
+        // reader (which also checks neighboring projecting shapes).
+        var cell=new BlockPos((int)Math.floor(at.x()),(int)Math.floor(at.y()),(int)Math.floor(at.z()));
+        double offset=at.y()-cell.y();
+        return at.x()==cell.x()+.5&&at.z()==cell.z()+.5&&offset>=0&&offset+.25<=1
+                &&world.drySpawnCell(cell.x(),cell.y(),cell.z())&&world.canSpawnBody(cell,.25,.25+offset);
+    }
+    Optional<TrialRewardDrop> previewStockTrialReward(Stack stack,StockTrialRewards.Toss toss){
+        check();
+        if(!StockTrialRewards.authenticStack(stack)||!stockTrialRewardColumn(toss))return Optional.empty();
+        var next=((StockEntityIds)rawIds).previewNextStockTrial();
+        if(next.isEmpty())return Optional.empty();
+        var constructor=constructorReservations.previewStockTrial(next.getAsInt());
+        if(constructor==null)return Optional.empty();
+        var birth=ItemBodyRandom.made(constructor.seed(),true);
+        var column=columnOf(toss.position());
+        if(!slimeBirthIdentity(birth.uuid(),column))return Optional.empty();
+        try{
+            var saved=StockItemData.toSavedPlay(stack);
+            return saved==null?Optional.empty():Optional.of(new TrialRewardDrop(stack,saved,toss,constructor,birth.uuid()));
+        }catch(calcite.wire.ProtocolException rejected){return Optional.empty();}
+    }
+    boolean currentStockTrialReward(TrialRewardDrop plan){
+        check();
+        if(plan==null||!stockTrialRewardColumn(plan.toss)||!StockTrialRewards.authenticStack(plan.stack))return false;
+        var next=((StockEntityIds)rawIds).previewNextStockTrial();
+        return next.isPresent()&&next.getAsInt()==plan.constructor.id()
+                &&plan.constructor.equals(constructorReservations.previewStockTrial(next.getAsInt()))
+                &&slimeBirthIdentity(plan.uuid,columnOf(plan.toss.position()));
+    }
+    void commitStockTrialReward(TrialRewardDrop plan){
+        check();if(!currentStockTrialReward(plan))throw new IllegalStateException("held trial reward lost exact item constructor");
+        int id=nextConstructorId();long seed=savedRootSeed(id);
+        if(id!=plan.constructor.id()||seed!=plan.constructor.seed())throw new IllegalStateException("trial reward constructor changed");
+        var birth=ItemBodyRandom.made(seed,true);
+        if(!birth.uuid().equals(plan.uuid))throw new IllegalStateException("trial reward body changed");
+        var initial=new LinkedHashMap<String,Tag>();
+        initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+        initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
+        initial.put("fall_distance",new DoubleTag(0));
+        var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(plan.saved,5,0,0,null,null),
+                plan.toss.position(),plan.toss.velocity(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+        item.savedEscapeSeed=itemBodySeeds==null;item.stockTrialRewardBody=true;
+        admit(item);dirty.add(item.column());pendingTransfers=true;
     }
 
     /** Exact Containers.dropItemStack for the managed stock campfire's

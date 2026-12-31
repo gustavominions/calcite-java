@@ -161,6 +161,63 @@ public final class SavedRandomSequences {
         try{return use.apply(loan);}
         finally{loan.active=false;}
     }
+    /** A narrow private preview used by the already-held stock trial
+     * reward CAS. No sequence is inserted, advanced or dirtied until the
+     * source row is accepted. Replay the same computation on the original
+     * generator to retain its actual cached state and dirty semantics. */
+    public final class StockTrialPreview<T> {
+        private final String name;
+        private final WorldgenRandom.Xoroshiro original;
+        private final long lo,hi,afterLo,afterHi;
+        private final int originalSalt=salt;
+        private final boolean world=includeWorldSeed,named=includeSequenceId;
+        private final Function<RandomGenerator,T> roll;
+        private final T result;
+        private boolean committed;
+        private StockTrialPreview(String name,Function<RandomGenerator,T> roll){
+            this.name=name;this.roll=roll;original=values.get(name);
+            var start=original==null?made(name,salt,includeWorldSeed,includeSequenceId):original;
+            lo=start.lowState();hi=start.highState();
+            var detached=WorldgenRandom.Xoroshiro.of(lo,hi);
+            var loan=new StockTrialDetachedLoan(detached);
+            try{result=roll.apply(loan);}finally{loan.active=false;}
+            afterLo=detached.lowState();afterHi=detached.highState();
+        }
+        public T result(){return result;}
+        public boolean current(){
+            if(committed||originalSalt!=salt||world!=includeWorldSeed||named!=includeSequenceId||values.get(name)!=original)return false;
+            return original==null||original.lowState()==lo&&original.highState()==hi;
+        }
+        public void commit(){
+            if(!current())throw new IllegalStateException("stock trial reward sequence lost its source");
+            T actual=withSequence(name,roll);var finalSource=values.get(name);
+            if(!java.util.Objects.equals(result,actual)||finalSource.lowState()!=afterLo||finalSource.highState()!=afterHi)
+                throw new IllegalStateException("stock trial reward sequence replay differs");
+            committed=true;
+        }
+    }
+    private static final class StockTrialDetachedLoan implements RandomGenerator {
+        private final WorldgenRandom.Xoroshiro source;
+        private boolean active=true;
+        private StockTrialDetachedLoan(WorldgenRandom.Xoroshiro source){this.source=source;}
+        private WorldgenRandom.Xoroshiro drawing(){
+            if(!active)throw new IllegalStateException("stock trial preview ended");
+            return source;
+        }
+        @Override public long nextLong(){return drawing().nextLong();}
+        @Override public int nextInt(){return drawing().nextInt();}
+        @Override public int nextInt(int bound){return drawing().nextInt(bound);}
+        @Override public float nextFloat(){return drawing().nextFloat();}
+        @Override public double nextDouble(){return drawing().nextDouble();}
+        @Override public boolean nextBoolean(){return drawing().nextBoolean();}
+        @Override public double nextGaussian(){return drawing().nextGaussian();}
+    }
+    public <T> StockTrialPreview<T> previewStockTrialReward(String table,Function<RandomGenerator,T> roll){
+        if(!java.util.Set.of("minecraft:spawners/trial_chamber/key","minecraft:spawners/trial_chamber/consumables",
+                "minecraft:spawners/ominous/trial_chamber/key","minecraft:spawners/ominous/trial_chamber/consumables").contains(table))
+            throw new IllegalArgumentException("unverified stock trial reward sequence");
+        return new StockTrialPreview<>(table,java.util.Objects.requireNonNull(roll));
+    }
     private final class SequenceLoan implements RandomGenerator {
         private final WorldgenRandom.Xoroshiro source;
         private boolean active=true;

@@ -225,7 +225,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(trialSpawners!=null)trialSpawners.tracked(uuid->items.trackedTrialZombie(uuid,level::entitiesListed));
     }
     void bindStockTrialDisplay(LiveItemEntities items){
-        if(trialSpawners!=null)trialSpawners.display(items::stockTrialDisplayReady,items::reserveStockTrialDisplay);
+        if(trialSpawners!=null){
+            trialSpawners.display(items::stockTrialDisplayReady,items::reserveStockTrialDisplay);
+            trialSpawners.rewardItems(items);
+        }
     }
     /** Binding is only for the existing ordinary stock factory after the
      * verified named loot owner and dimension generation seed are captured. */

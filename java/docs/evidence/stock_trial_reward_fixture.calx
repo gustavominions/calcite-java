@@ -1,0 +1,133 @@
+/// Actual authored trial reward tables and native Packed/sequence/body
+/// witnesses for saved ordinary EJECTING_REWARD turns. No fake Network or
+/// player discovery; the fixture uses native TrialConfig, Loot, ItemEntity,
+/// RandomSequences and shared IdBlock/Seeds owners.
+module stock_trial_reward_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.loot.{Loot,LootParams,roll_table}
+import worldgen.facts.{Facts}
+import world.chunk.{BlockStates}
+import world.trial_spawner.{TrialConfig,TrialData}
+import world.random_sequences.{sequence_of,RandomSequences}
+import world.item_entity.{ItemEntity}
+import world.uuids.{uuid_tag}
+import random.legacy.{LegacyRandom}
+import random.source.{RandomSource}
+import server.counters.{IdBlock,Seeds}
+import std.env.{args}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+const N: str = "minecraft:trial_chamber/melee/zombie/normal"
+const O: str = "minecraft:trial_chamber/melee/zombie/ominous"
+const NORMAL_KEY:str="minecraft:spawners/trial_chamber/key"
+const NORMAL_FOOD:str="minecraft:spawners/trial_chamber/consumables"
+const OMEN_KEY:str="minecraft:spawners/ominous/trial_chamber/key"
+const OMEN_FOOD:str="minecraft:spawners/ominous/trial_chamber/consumables"
+fn raw(t:Tag)->List<u8>{var out=List<u8>();t.write_any(mut out)!;return out}
+fn digest(t:Tag)->String{return hex(sha256(raw(t)))}
+fn roll<R:RandomSource>(loot:Loot,f:Facts,r:mut R,table:String)->Tag{
+    var missing=List<String>()
+    let rows=roll_table(loot,f,EmptyLevel{},mut r,LootParams{},table.copy(),mut missing)
+    assert(missing.is_empty(),"{missing}")
+    assert(rows.len()==1)
+    return rows[0].copy()!
+}
+fn row(id:i32,spawn:JavaHashMap<String,Tag>,cached:String?)->JavaHashMap<String,Tag>{
+    var m=JavaHashMap<String,Tag>()
+    m.insert(String("registered_players"),Tag.List([uuid_tag((0i64,1i64)),uuid_tag((0i64,2i64))]))
+    m.insert(String("cooldown_ends_at"),Tag.Long(37000))
+    m.insert(String("spawn_data"),Tag.Compound(spawn.copy()))
+    if let table=cached{m.insert(String("ejecting_loot_table"),Tag.Str(table.copy()))}
+    m.insert(String("id"),Tag.Str(String("minecraft:trial_spawner")))
+    m.insert(String("x"),Tag.Int(3+(id%3)*4))
+    m.insert(String("y"),Tag.Int(5))
+    m.insert(String("z"),Tag.Int(3+(id/3)*4))
+    m.insert(String("keepPacked"),Tag.Byte(0i8))
+    m.insert(String("normal_config"),Tag.Str(String(N)))
+    m.insert(String("ominous_config"),Tag.Str(String(O)))
+    return m
+}
+fn lead(old:JavaHashMap<String,Tag>,d:TrialData)->Tag{
+    var out=JavaHashMap<String,Tag>();var names=List<String>()
+    for (key,value) in d.saved(){names.push(String(key));if let v=value{out.insert(String(key),v.copy())}}
+    for (key,value) in old{if not names.contains(key.copy()){out.insert(key.copy(),value.copy())}}
+    return Tag.Compound(out)
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    for table in [NORMAL_KEY,NORMAL_FOOD,OMEN_KEY,OMEN_FOOD]{
+        // Actual authored weighted loot and potion/count modifier rolls.
+        for i in 0..64{
+            let seed=i64(i)*971713-10922
+            var r=sequence_of(seed,some(String(table)))
+            let item=roll(loot,f,mut r,String(table))
+            let (a,b)=r.seeds()
+            println("roll|{table}|{seed}|{digest(item)}|{a}|{b}")
+        }
+    }
+    let reg=regs.reloadable[regs.find_reloadable(String("trial_spawner"))!].copy()
+    var normal=TrialConfig()
+    var omened=TrialConfig()
+    for i in 0..reg.entries.len(){
+        let name=reg.entries[i].to_string()
+        if name==N{normal=TrialConfig.of(some(reg.server_tag(i)!))}
+        if name==O{omened=TrialConfig.of(some(reg.server_tag(i)!))}
+    }
+    let cached:List<String?>=[none,some(String(NORMAL_KEY)),some(String(NORMAL_FOOD)),
+        none,some(String(OMEN_KEY)),some(String(OMEN_FOOD))]
+    var rows=List<JavaHashMap<String,Tag>>()
+    for id in 0..6{
+        let config=if id<3{normal.copy()}else{omened.copy()}
+        rows.push(row(id,config.potential_at(0),cached[usize.wrap(id)].copy()))
+    }
+    var level=LegacyRandom.new(9123)
+    var bank=RandomSequences.fresh()
+    var ids=IdBlock.alone(0);var seeds=Seeds()
+    for time in [1000i64,1030i64]{
+        for id in 0..6{
+            let old=rows[usize.wrap(id)].copy()
+            let ominous=id>=3
+            let config=if ominous{omened.copy()}else{normal.copy()}
+            var data=TrialData.of(old)
+            assert(data.ready_to_eject(time) and not data.players.is_empty())
+            if data.ejecting==none{
+                let total=config.loot_weight()
+                data.ejecting=some(config.loot_at(level.next_int_below(total)))
+            }
+            let table=data.ejecting.copy()!
+            var seq=bank.lend(table.copy(),42i64,none)
+            let stack=roll(loot,f,mut seq,table.copy())
+            bank.give_back(table.copy(),seq)
+            // Native throw_up: consume power, then level triangles.
+            _=level.next_double()
+            let spread=0.0172275*2.0
+            let vx=level.triangle(0.0,spread);let vy=level.triangle(0.2,spread);let vz=level.triangle(0.0,spread)
+            let x=f64(3+(id%3)*4)+0.5;let y=5.0+1.2-0.125;let z=f64(3+(id/3)*4)+0.5
+            let item_id=ids.take();let seed=seeds.take(item_id,1234u64)
+            var item=ItemEntity.new(item_id,seed,x,y,z,stack.copy())
+            item.body.vx=vx;item.body.vy=vy;item.body.vz=vz
+            _=data.players.remove(0)
+            let body=lead(old,data)
+            let Tag.Compound(m)=body else panic("trial row")
+            rows[usize.wrap(id)]=m.copy()
+            let seq_now=bank.sequences[table];let(a,b)=seq_now.seeds()
+            println("eject|{time}|{id}|{table}|{digest(body)}|{digest(stack)}|{item_id}|{seed}|{digest(item.saved())}|{level.raw_seed()}|{a}|{b}|{data.players.len()}|{hex(raw(item.saved()))}")
+        }
+    }
+    for table in [NORMAL_KEY,NORMAL_FOOD,OMEN_KEY,OMEN_FOOD]{
+        if let seq=bank.sequences.get(String(table)){
+            let (a,b)=seq.seeds();println("sequence|{table}|{a}|{b}")
+        }
+    }
+    println("end|{level.raw_seed()}|{ids.last()!}|{seeds.next}")
+}

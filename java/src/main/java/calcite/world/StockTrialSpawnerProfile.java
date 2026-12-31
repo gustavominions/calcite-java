@@ -64,6 +64,15 @@ public final class StockTrialSpawnerProfile {
         for(var entry:(omen?ominous:normal).spawns())if((selection-=entry.weight())<0)return entry.data();
         return null;
     }
+    public int rewardWeight(boolean omen){
+        int total=0;for(var entry:(omen?ominous:normal).loot())total=Math.addExact(total,entry.weight());
+        return total;
+    }
+    public String rewardAt(boolean omen,int selection){
+        if(selection<0)return null;
+        for(var entry:(omen?ominous:normal).loot())if((selection-=entry.weight())<0)return entry.id();
+        return null;
+    }
     public boolean hasSpawn(boolean omen){
         return (omen?ominous:normal).spawns().stream().anyMatch(s->s.weight()>0);
     }

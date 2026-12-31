@@ -1239,9 +1239,11 @@ public final class LivePlayWorld {
             // lead_block_entity_values alone has no notification; the
             // native next-spawn selection explicitly marks the row updated.
             level.save(center,new FreshStockLighting.Full(change.packet(),full.ticks(),change.document()));
-            if(turn.markUpdated()){
+            // A same-state reward changes Packed and emits one actual
+            // item/event, not a markUpdated comparator or BE packet.
+            if(turn.markUpdated()||turn.reward()!=null){
                 if(beforePublication!=null)beforePublication.run();
-                if(afterPublication!=null)afterPublication.run();
+                if(turn.markUpdated()&&afterPublication!=null)afterPublication.run();
             }
             return true;
         }

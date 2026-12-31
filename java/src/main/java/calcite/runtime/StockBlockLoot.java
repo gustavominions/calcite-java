@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath, trialDispensing, soilRoots, pumpkinCarve;
+    private final boolean sheepShearing, slimeDeath, trialDispensing, trialReward, soilRoots, pumpkinCarve;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -88,6 +88,7 @@ public final class StockBlockLoot {
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         trialDispensing=StockTrialDispensing.verified(this.documents);
+        trialReward=StockTrialRewards.verified(this.documents);
         soilRoots=StockSoilTool.verifiedLoot(this.documents);
         pumpkinCarve=StockShearsBlock.verifiedLoot(this.documents);
         slimeDeath=StockSlimeDeathLoot.matches(this.documents);
@@ -153,7 +154,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;trialReward=base.trialReward;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -582,6 +583,11 @@ public final class StockBlockLoot {
         // sequence entirely; exactly zero borrows the server's sequence.
         if(seed!=0)return StockTrialDispensing.roll(new calcite.world.WorldgenRandom.Legacy(seed));
         return sequences.get().withSequence(StockTrialDispensing.TABLE,StockTrialDispensing::roll);
+    }
+    boolean stockTrialRewardReady(){return trialReward&&sequences!=null&&selectedLenses==null&&selectedModifiers==null;}
+    SavedRandomSequences.StockTrialPreview<Stack> previewStockTrialReward(String table){
+        if(!stockTrialRewardReady()||!StockTrialRewards.TABLES.contains(table))throw bad("authenticated trial reward tables required");
+        return sequences.get().previewStockTrialReward(table,r->StockTrialRewards.roll(table,r));
     }
     boolean stockSoilRootsReady(){return soilRoots&&sequences!=null&&selectedLenses==null&&selectedModifiers==null;}
     Stack stockSoilRoots(){

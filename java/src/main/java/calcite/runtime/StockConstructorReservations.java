@@ -23,6 +23,11 @@ final class StockConstructorReservations {
         long seed; synchronized(seeds){seed=seeds.take(id,now);}
         last=id;return new Reserved(id,seed,precise);
     }
+    Reserved previewStockTrial(int id){
+        check();if(!precise||id<=last)return null;
+        long seed;synchronized(seeds){seed=RegionCounters.Seeds.fromState(seeds.snapshot()).take(id,now);}
+        return new Reserved(id,seed,true);
+    }
     /** An unresolved saved constructor is not authorization to guess
      * its ID, seed or passengers. Previously initialized private streams
      * remain theirs, but do not begin another exact saved-root lane. */

@@ -17,6 +17,11 @@ final class StockEntityIds implements IntSupplier {
         if(failed)throw new IllegalStateException("entity allocation failed before regional return");
         return last=Math.incrementExact(last);
     }
+    /** A single held trial reward may preview one exact next constructor
+     * without borrowing or consuming the cohort counter. */
+    synchronized java.util.OptionalInt previewNextStockTrial(){
+        return failed||pending!=null||last==Integer.MAX_VALUE?java.util.OptionalInt.empty():java.util.OptionalInt.of(last+1);
+    }
     synchronized Reservation reserve(){
         if(failed||pending!=null)throw new IllegalStateException("entity counter already reserved or failed");
         return pending=new Reservation(last);
