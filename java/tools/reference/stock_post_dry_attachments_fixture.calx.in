@@ -1,0 +1,239 @@
+/// Ordinary dry saved generation postProcessGeneration, without scheduled work or wet/foreign geometry.
+module native_saved_post_dry_attachments
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.level_writer.{UPDATE_LIMIT}
+import random.source.{RandomSource}
+import worldgen.access.{BlockAccess}
+import worldgen.shapes.{update_from_neighbours}
+import worldgen.interval.{Thrown}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import worldgen.facts.{Facts,DOWN,UP,CENTER,EMPTY_FLUID,direction_name,step_x,step_y,step_z,opposite,
+    SHAPE_SNOWY,SHAPE_SHELF_MUSHROOM,SHAPE_MOSSY_CARPET,SHAPE_COCOA,SHAPE_SPORE_BLOSSOM,
+    SHAPE_BIG_DRIPLEAF,SHAPE_BAMBOO_SAPLING,SHAPE_CLUSTER,SHAPE_LANTERN,SHAPE_BASE_CORAL_PLANT,
+    SHAPE_BASE_CORAL_WALL_FAN,SHAPE_SEA_PICKLE}
+import world.blocks.{STATE_COUNT}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.io.{write,flush}
+
+fn word(out: mut List<u8>,v: u32) {for j in 0..4u32 {out.push(u8.wrap(v>>(j*8)))}}
+fn named(f: Facts,name: str) -> u32 {return f.default_state(f.named_block(String(name))!)}
+fn prop(f: Facts,s: u32,k: str,v: str) -> u32 {return f.with_name(s,String(k),String(v))!}
+// The actual native generic shape/survival source runs over a local dry
+// block owner. Every unowned tick, RNG, BE, fluid or dynamic callback traps.
+// The original post_process and liquid_of bodies are inserted by the checked extractor.
+pub interface BlockLevel {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+}
+pub struct Liquid {
+    pub fluid:u32
+    pub amount:i32
+    pub source:bool
+}
+fn tick_fluid<L:BlockAccess+BlockLevel+RandomSource>(e:Env,level:mut L,fluid:u32,x:i32,y:i32,z:i32)!Thrown {
+    _=(e.facts.ids.air_state,fluid,x,y,z)
+    level.schedule_fluid(fluid,x,y,z);panic("wet post shape")
+}
+fn liquid_tick<L:BlockAccess+BlockLevel+RandomSource>(f:Facts,level:mut L,state:u32,x:i32,y:i32,z:i32)!Thrown {
+    _=(f.ids.air_state,state,x,y,z)
+    level.schedule_block(f.block(state),x,y,z,0,0);panic("liquid block")
+}
+/* EXACT_POST_PROCESS_SOURCE */
+struct Local {cells:List<u32>; facts:Facts}
+fn index(x:i32,y:i32,z:i32)->usize {
+    if x< -16 or x>=32 or z< -16 or z>=32 or y< -64 or y>=320 {panic("unheld coordinate")}
+    return usize.wrap((((z>>4)+1)*3+(x>>4)+1)*98304+(y+64)*256+(z&15)*16+(x&15))
+}
+impl BlockAccess for Local {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown {_=facts.ids.air_state;return self.cells[index(x,y,z)]}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=(self.facts.ids.air_state,block,x,y,z,delay,priority);panic("scheduled block")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,state,x,y,z);panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(self.facts.ids.air_state,fluid,x,y,z);panic("scheduled fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,block,x,y,z);panic("tick read")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,x,y,z);panic("BE read")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=(self.facts.ids.air_state,x,y,z);panic("BE tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,sky_light,x,y,z);panic("light read")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=(self.facts.ids.air_state,record.copy());panic("song")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=(self.facts.ids.air_state,x,y,z,dir);panic("frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("detector")}
+    fn shulker_lid_open(self,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,x,y,z);panic("dynamic lid")}
+    fn moving_pieces_at(self,x:i32,y:i32,z:i32)->List<(u32,f64,f64,f64)>?{_=(self.facts.ids.air_state,x,y,z);panic("dynamic piston")}
+}
+impl RandomSource for Local {
+    fn set_seed(mut self,seed:i64){_=(self.facts.ids.air_state,seed);panic("RNG")}
+    fn next_int(mut self)->i32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_int_below(mut self,bound:i32)->i32{_=(self.facts.ids.air_state,bound);panic("RNG")}
+    fn next_long(mut self)->i64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_boolean(mut self)->bool{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_float(mut self)->f32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_double(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_gaussian(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+}
+impl BlockLevel for Local {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool {
+        assert(flags==276 and limit==UPDATE_LIMIT and x>=0 and x<16 and z>=0 and z<16)
+        let i=index(x,y,z)
+        assert(not self.facts.has_block_entity(self.cells[i]) and not self.facts.has_block_entity(state))
+        self.cells[i]=state;return true
+    }
+}
+fn put(level:mut Local,x:i32,y:i32,z:i32,s:u32) {level.cells[index(x,y,z)]=s}
+fn snapshot(level:Local,out:mut List<u8>) {for state in level.cells {word(mut out,state)}}
+struct Mark {x:i32,y:i32,z:i32}
+fn pos(i:i32) -> (i32,i32,i32) {
+    let columns=[2,6,10,13]
+    return (columns[usize.wrap(i%4)],48+4*(i/16),columns[usize.wrap((i/4)%4)])
+}
+fn dry(f: Facts,s:u32) -> u32 {return if f.state_waterlogged(s) {prop(f,s,"waterlogged","false")}else{s}}
+fn kind(shape:u8) -> u8 {
+    if shape==SHAPE_SNOWY {return 1}
+    if shape==SHAPE_SHELF_MUSHROOM or shape==SHAPE_CLUSTER or shape==SHAPE_BASE_CORAL_WALL_FAN {return 2}
+    if shape==SHAPE_COCOA {return 3}
+    if shape==SHAPE_SPORE_BLOSSOM {return 4}
+    if shape==SHAPE_BIG_DRIPLEAF {return 5}
+    if shape==SHAPE_BAMBOO_SAPLING {return 6}
+    if shape==SHAPE_MOSSY_CARPET {return 7}
+    if shape==SHAPE_LANTERN {return 8}
+    if shape==SHAPE_BASE_CORAL_PLANT {return 9}
+    if shape==SHAPE_SEA_PICKLE {return 10}
+    return 0
+}
+fn sample(level:mut Local,marks:mut List<Mark>,n:mut i32,state:u32,dir:i32,support:u32) {
+    let (x,y,z)=pos(n);n+=1
+    put(mut level,x+step_x(dir),y+step_y(dir),z+step_z(dir),support)
+    put(mut level,x,y,z,state)
+    marks.push(Mark{x:x,y:y,z:z})
+}
+fn pair(level:mut Local,marks:mut List<Mark>,n:mut i32,state:u32,below:u32,above:u32) {
+    let (x,y,z)=pos(n);n+=1
+    put(mut level,x,y-1,z,below)
+    put(mut level,x,y+1,z,above)
+    put(mut level,x,y,z,state)
+    marks.push(Mark{x:x,y:y,z:z})
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let count=u32.wrap(blocks.entries.len())
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let air=f.ids.air_state
+    let stone=named(f,"stone")
+    let slab=named(f,"stone_slab")
+    let dirt=named(f,"dirt")
+    let clay=named(f,"clay")
+    let jungle=named(f,"jungle_log")
+    let oak=named(f,"oak_log")
+    let bamboo=named(f,"bamboo")
+    var level=Local {cells:[air;9usize*98304],facts:f.copy()}
+    // The physical Java light owner must not write halo light just because
+    // a lantern or glowing crystal disappears in this dry shape witness.
+    // An opaque perimeter leaves every marked body's six local reads free.
+    let boundary=named(f,"bedrock")
+    for y in -64..320 {for z in 0..16 {for x in 0..16 {
+        if x==0 or x==15 or z==0 or z==15 {put(mut level,x,y,z,boundary)}
+    }}}
+    var owners=List<(u32,u8)>()
+    for block in 0u32..count {
+        let k=kind(f.shape_kind(block))
+        if k==0 {continue}
+        let s=dry(f,f.default_state(block))
+        if f.fluid(s)!=0 {continue}
+        owners.push((block,k))
+    }
+    var marks=List<Mark>()
+    var n=0
+    for (owner,k) in owners {
+        let s=dry(f,f.default_state(owner))
+        if k==1 {
+            for cover in [named(f,"snow"),named(f,"snow_block"),named(f,"powder_snow"),air] {
+                sample(mut level,mut marks,mut n,prop(f,s,"snowy",if cover==air {"true"}else{"false"}),UP,cover)
+            }
+        } else if k==2 or k==3 {
+            for d in 0..6 {
+                let facing=direction_name(d)
+                let orient=f.try_name(s,String("facing"),facing.copy())
+                if f.get_name(orient,"facing")!=some(facing) {continue}
+                if k==2 {
+                    for support in [stone,slab,air] {sample(mut level,mut marks,mut n,orient,opposite(d),support)}
+                }else{
+                    for support in [jungle,oak,air] {sample(mut level,mut marks,mut n,orient,d,support)}
+                }
+            }
+        } else if k==4 {
+            for support in [stone,prop(f,slab,"type","top"),slab,air] {sample(mut level,mut marks,mut n,s,UP,support)}
+        } else if k==5 {
+            pair(mut level,mut marks,mut n,s,clay,air)
+            pair(mut level,mut marks,mut n,s,air,air)
+            pair(mut level,mut marks,mut n,s,clay,s)
+        } else if k==6 {
+            pair(mut level,mut marks,mut n,s,dirt,air)
+            pair(mut level,mut marks,mut n,s,air,air)
+            pair(mut level,mut marks,mut n,s,dirt,bamboo)
+        } else if k==7 {
+            let base=prop(f,s,"bottom","true")
+            let topper=prop(f,s,"bottom","false")
+            for mode in 0..7 {
+                let (x,y,z)=pos(n);n+=1
+                let lower=if mode<=2 {base}else{prop(f,topper,"east",if mode==5 {"tall"}else{"low"})}
+                put(mut level,x,y,z,lower)
+                if mode==0 or mode==2 {put(mut level,x,y-1,z,stone)}
+                if mode==2 {put(mut level,x,y+1,z,prop(f,topper,"east","low"))}
+                if mode==3 or mode==5 or mode==6 {put(mut level,x,y-1,z,prop(f,base,"east","low"))}
+                if mode==4 {put(mut level,x,y-1,z,base)}
+                if mode!=6 {put(mut level,x+1,y,z,stone)}
+                marks.push(Mark {x:x,y:y,z:z})
+            }
+        }else if k==8 {
+            for hang in [false,true] {
+                let orient=prop(f,s,"hanging",if hang {"true"}else{"false"})
+                for support in [stone,slab,prop(f,slab,"type","top"),air] {
+                    sample(mut level,mut marks,mut n,orient,if hang {UP}else{DOWN},support)
+                }
+            }
+        }else{
+            for support in [stone,slab,prop(f,slab,"type","top"),air] {
+                sample(mut level,mut marks,mut n,s,DOWN,support)
+            }
+        }
+    }
+    var out=List<u8>()
+    word(mut out,0x50444154u32);word(mut out,count);word(mut out,STATE_COUNT);word(mut out,u32.wrap(owners.len()))
+    for (owner,k) in owners {word(mut out,owner);word(mut out,u32(k))}
+    // Pure pinned stock facts not contained in the existing FULL/center-up and attachment masks.
+    for st in 0u32..STATE_COUNT {
+        var bits=0u8
+        if f.in_snow_tag(st) {bits|=1u8}
+        if f.in_supports_cocoa(st) {bits|=2u8}
+        if f.in_supports_big_dripleaf(st) {bits|=4u8}
+        if f.in_supports_bamboo(st) {bits|=8u8}
+        if f.sturdy(st,DOWN,CENTER) and not f.in_unstable_bottom_center(st) {bits|=16u8}
+        if f.collision_top_any(st) {bits|=32u8}
+        out.push(bits)
+    }
+    word(mut out,u32.wrap(marks.len()))
+    for mark in marks {word(mut out,u32.wrap(mark.x));word(mut out,u32.wrap(mark.y));word(mut out,u32.wrap(mark.z))}
+    snapshot(level,mut out)
+    for mark in marks {
+        let before=level.state(f,mark.x,mark.y,mark.z)!
+        if f.fluid(before)!=0 {panic("dry source unexpectedly fluid")}
+        post_process(env,mut level,mark.x,mark.y,mark.z)!
+    }
+    snapshot(level,mut out)
+    write(out);flush()
+}
