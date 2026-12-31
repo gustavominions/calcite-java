@@ -1,0 +1,104 @@
+/// Original held gateway ticker/cooldown, with local trace-only BlockAccess/BlockLevel.
+module stock_gateway_timer_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import world.pos.{BlockPos}
+import nbt.tag.{Tag}
+import std.env.{args}
+
+interface BlockAccess {
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?
+}
+interface BlockLevel {
+    fn gateway_cooldown(self,x:i32,y:i32,z:i32)->i32
+    fn set_gateway_cooldown(mut self,x:i32,y:i32,z:i32,ticks:i32)
+    fn cursor_block_event(mut self,at:(i32,i32,i32),end:(i32,i32,i32),block:u32,b0:i32,b1:i32)
+    fn touch_block_entity(mut self,x:i32,y:i32,z:i32)
+    fn set_block_entity_value(mut self,x:i32,y:i32,z:i32,key:own String,value:own Tag)
+    fn keep_block_entity_value(mut self,x:i32,y:i32,z:i32,key:own String,value:own Tag)
+    fn comparator_trace(mut self,x:i32,y:i32,z:i32)
+}
+fn update_output_signal<L:BlockAccess+BlockLevel>(f:Facts,level:mut L,source:u32,x:i32,y:i32,z:i32)! Thrown {
+    _=f;_=source;level.comparator_trace(x,y,z)
+}
+@NATIVE_GATEWAY_CONSTANTS@
+@NATIVE_GATEWAY_FUNCTIONS@
+struct Event { x:i32; y:i32; z:i32; block:u32; b0:i32; b1:i32 }
+struct Fixture {
+    rows:Map<i64,Tag>=Map<i64,Tag>()
+    gateway_cooldowns:Map<i64,i32>=Map<i64,i32>()
+    mob_view_meta_rev:i64=0
+    events:List<Event>=List<Event>()
+    notices:List<String>=List<String>()
+}
+fn cell_key(x:i32,y:i32,z:i32)->i64{return BlockPos{x:x,y:y,z:z}.pack()}
+fn age_of(tags:JavaHashMap<String,Tag>)->i64{
+    if not tags.contains("Age"){return 0}
+    return tags["Age"].number_long()??0
+}
+impl BlockAccess for Fixture {
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{let row=self.rows.find(cell_key(x,y,z)) else return none;return some(row.copy())}
+}
+impl BlockLevel for Fixture {
+    fn gateway_cooldown(self,x:i32,y:i32,z:i32)->i32{return self.gateway_cooldowns.get(cell_key(x,y,z))??0}
+    fn set_gateway_cooldown(mut self,x:i32,y:i32,z:i32,ticks:i32){self.gateway_cooldowns.insert(cell_key(x,y,z),ticks)}
+    fn cursor_block_event(mut self,at:(i32,i32,i32),end:(i32,i32,i32),block:u32,b0:i32,b1:i32){
+        assert(at==end);let(x,y,z)=at;assert(b0==1 and b1==0)
+        self.events.push(Event{x:x,y:y,z:z,block:block,b0:b0,b1:b1})
+        self.notices.push("Q:{age_of(tags_at(self,x,y,z))}")
+    }
+    fn touch_block_entity(mut self,x:i32,y:i32,z:i32){self.notices.push("T:{age_of(tags_at(self,x,y,z))}")}
+    fn set_block_entity_value(mut self,x:i32,y:i32,z:i32,key:own String,value:own Tag){
+        let Tag.Compound(row)=mut self.rows[BlockPos{x:x,y:y,z:z}.pack()] else panic("gateway row")
+        row.insert(key,value);self.notices.push("S:{age_of(row)}")
+    }
+    fn keep_block_entity_value(mut self,x:i32,y:i32,z:i32,key:own String,value:own Tag){
+        let Tag.Compound(row)=mut self.rows[BlockPos{x:x,y:y,z:z}.pack()] else panic("gateway row")
+        row.insert(key,value);self.notices.push("K:{age_of(row)}")
+    }
+    fn comparator_trace(mut self,x:i32,y:i32,z:i32){self.notices.push("A:{age_of(tags_at(self,x,y,z))}")}
+}
+impl Fixture {
+    fn trigger_event(mut self,ev:Event)->bool {
+        let entity=String("minecraft:end_gateway")
+@NATIVE_GATEWAY_EVENT@
+        panic("non-gateway event")
+    }
+}
+fn plan(poses:List<(i32,i32,i32)>)->Fixture{
+    let ages:List<i64>=[198,2398,2399,0,9223372036854775806i64,-1,2300]
+    var fixture=Fixture()
+    for i in 0..poses.len(){let(x,y,z)=poses[i];var m=JavaHashMap<String,Tag>();if i!=3usize{m.insert("Age",Tag.Long(ages[i]))};fixture.rows.insert(cell_key(x,y,z),Tag.Compound(m))}
+    return fixture
+}
+fn turns(level:mut Fixture,f:Facts,state:u32,poses:List<(i32,i32,i32)>,scenario:str,start:i32,end:i32)! Thrown {
+    for t in start..end{
+        let queued=level.events.copy();level.events.clear()
+        for ev in queued{
+            assert(level.trigger_event(ev))
+            println("event|{scenario}|{t}|{ev.x}|{ev.y}|{ev.z}|{ev.block}|{ev.b0}|{ev.b1}|{level.gateway_cooldown(ev.x,ev.y,ev.z)}")
+        }
+        for i in 0..poses.len(){
+            let(x,y,z)=poses[i];level.notices.clear()
+            try gateway_tick(f,mut level,state,x,y,z)
+            println("turn|{scenario}|{t}|{i}|{age_of(tags_at(level,x,y,z))}|{level.gateway_cooldown(x,y,z)}|{level.notices.join(",")}")
+        }
+    }
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let block=f.named_block(String("end_gateway"))!;let state=f.default_state(block)
+    println("facts|{state}|{block}")
+    let poses:List<(i32,i32,i32)>=[(8,20,8),(9,22,8),(-16,23,24),(-15,26,24),(24,25,8),(25,28,8),(40,20,8)]
+    var warm=plan(poses);turns(mut warm,f,state,poses,"warm",1,47)!
+    var before=plan(poses);turns(mut before,f,state,poses,"before",1,16)!
+    var cold=Fixture{rows:before.rows.copy()};turns(mut cold,f,state,poses,"cold",16,19)!
+}

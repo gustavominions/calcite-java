@@ -575,6 +575,12 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean deferStockHiveTurn(BlockPos pos,calcite.wire.NbtCodec.CompoundTag expected)throws IOException{
         check();return players.isEmpty()&&chunks.deferStockHiveTurn(pos,expected);
     }
+    boolean canStockGatewayTurn(BlockPos pos,calcite.wire.NbtCodec.CompoundTag expected)throws IOException{
+        check();return players.isEmpty()&&chunks.canStockGatewayTurn(pos,expected);
+    }
+    boolean deferStockGatewayTurn(BlockPos pos,calcite.wire.NbtCodec.CompoundTag expected)throws IOException{
+        check();return players.isEmpty()&&chunks.deferStockGatewayTurn(pos,expected);
+    }
     public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
         check();try{chunks.save(at,updated);}finally{locateEpoch++;locatedStarts.remove(at);}
     }

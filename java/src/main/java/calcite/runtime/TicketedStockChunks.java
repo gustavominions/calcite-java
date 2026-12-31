@@ -364,7 +364,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     // Native Level.blended is metadata retained with a holder, NOT a dirty mark.
     private record HeldBlending(CompoundTag original,CompoundTag packed){}
-    private record HiveChange(CompoundTag before,CompoundTag after){}
+    private record PassiveTimerChange(CompoundTag before,CompoundTag after,boolean gateway){}
     private static final class Work {
         ChunkDistanceManager.Demand demand;
         final AtomicBoolean permitted=new AtomicBoolean(true);
@@ -379,10 +379,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         int haloRetryWait,haloBackoff=1;
         long readyOrder;
         long inhabitedDelta;
-        // Local, canonical hive turns are live immediately, but join the
+        // Local, canonical timer turns are live immediately, but join the
         // same durable column cut as queues/inhabited time.
-        Map<calcite.game.BlockPos,HiveChange> hives=Map.of();
-        FreshStockLighting.Full hiveView;
+        Map<calcite.game.BlockPos,PassiveTimerChange> passiveTimers=Map.of();
+        FreshStockLighting.Full passiveTimerView;
         boolean beenFull;
         boolean returningFull;
         Boolean generated = false;
@@ -1392,7 +1392,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     @Override public Optional<ChunkPacket> ready(ChunkPos position){
         check();var current=sendable(position);
-        return current==null?Optional.empty():Optional.of(current.full.packet());
+        return current==null?Optional.empty():Optional.of(livePassiveTimerPacket(current));
     }
 
     /** The actual published image at the same existing FULL permit;
@@ -1402,7 +1402,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(stopping||stockReadyTape!=null||!lightWrites.isEmpty()||!lightPublications.isEmpty()
                 ||!lighting.settledForResend(position))return Optional.empty();
         var current=sendable(position);
-        return current==null||!current.permitted.get()?Optional.empty():Optional.of(current.full.packet());
+        return current==null||!current.permitted.get()?Optional.empty():Optional.of(livePassiveTimerPacket(current));
     }
 
     private Work sendable(ChunkPos position){
@@ -1415,7 +1415,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();try{drainPeriodicAt(position);drainInhabitedAt(position);}catch(IOException failure){throw new UncheckedIOException(failure);}
         var current=work.get(position);
         return current==null||current.full==null||current.readyOrder==0||(!current.pinned&&ready(position).isEmpty())
-                ?Optional.empty():Optional.of(liveHiveView(current));
+                ?Optional.empty():Optional.of(livePassiveTimerView(current));
     }
 
     /** The actual block-entity tick scan may skip an empty row list
@@ -2021,54 +2021,110 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     private static long inhabited(ChunkNbtDocument doc){return doc.inhabitedTime();}
-    private static ChunkNbtDocument hiveView(ChunkNbtDocument doc,Map<calcite.game.BlockPos,HiveChange> hives,boolean removed)throws IOException{
-        if(hives.isEmpty())return doc;
+    private static ChunkNbtDocument passiveTimerView(ChunkNbtDocument doc,Map<calcite.game.BlockPos,PassiveTimerChange> passiveTimers,boolean removed)throws IOException{
+        if(passiveTimers.isEmpty())return doc;
         var rows=doc.tag().children().get("block_entities");
         if(!(rows instanceof ListTag list)){
             if(removed&&rows==null)return doc;
-            throw new IOException("held hive lost its row list");
+            throw new IOException("held timer lost its row list");
         }
         var changes=new java.util.ArrayList<Tag>(list.elements());boolean changed=false;
         var seen=new java.util.HashSet<calcite.game.BlockPos>();
         for(int i=0;i<changes.size();i++)if(changes.get(i) instanceof CompoundTag row){
             var f=row.children();
             if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))continue;
-            var p=new calcite.game.BlockPos(x.value(),y.value(),z.value());var h=hives.get(p);if(h==null)continue;
-            if(!seen.add(p))throw new IOException("duplicate held hive row");
+            var p=new calcite.game.BlockPos(x.value(),y.value(),z.value());var h=passiveTimers.get(p);if(h==null)continue;
+            if(!seen.add(p))throw new IOException("duplicate held timer row");
             if(row.equals(h.before())){changes.set(i,h.after());changed=true;}
-            else if(!row.equals(h.after()))throw new IOException("held hive row changed outside its timer owner");
+            else if(!row.equals(h.after()))throw new IOException("held timer row changed outside its timer owner");
         }
-        if(!removed&&seen.size()!=hives.size())throw new IOException("held hive row missing");
+        if(!removed&&seen.size()!=passiveTimers.size())throw new IOException("held timer row missing");
         if(!changed)return doc;
         var fields=new LinkedHashMap<>(doc.tag().children());fields.put("block_entities",new ListTag(10,changes));
         return doc.withTag(new CompoundTag(fields));
     }
-    private static FreshStockLighting.Full liveHiveView(Work current){
-        if(current.hives.isEmpty())return current.full;
-        if(current.hiveView==null)try{
-            current.hiveView=new FreshStockLighting.Full(current.full.packet(),current.full.ticks(),hiveView(current.full.document(),current.hives,false),current.full.handoff());
-        }catch(IOException failure){throw new UncheckedIOException(failure);}
-        return current.hiveView;
+    /** Gateway Age is part of its existing stock chunk projection. Hive
+     * clocks are not sent in the update tag. No new packet or recipient. */
+    private static ChunkPacket passiveTimerPacket(ChunkPacket packet,ChunkNbtDocument document,
+            Map<calcite.game.BlockPos,PassiveTimerChange> timers)throws IOException{
+        List<ChunkPacket.BlockEntity> projected=null;
+        for(var entry:timers.entrySet()){
+            var change=entry.getValue();if(!change.gateway())continue;var p=entry.getKey();
+            CompoundTag row=null;
+            if(document.tag().children().get("block_entities") instanceof ListTag list)
+                for(var raw:list.elements())if(raw instanceof CompoundTag r&&LiveStockHiveTimers.at(p,r)){row=r;break;}
+            var prior=FreshStockLighting.project(packet.position(),change.before()).orElseThrow();
+            var desired=row==null?null:FreshStockLighting.project(packet.position(),row).orElseThrow();
+            var values=projected==null?packet.blockEntities():projected;int found=-1;
+            for(int i=0;i<values.size();i++){
+                var be=values.get(i);if(be.packedXz()!=prior.packedXz()||be.y()!=prior.y())continue;
+                if(found!=-1)throw new IOException("duplicate passive timer packet row");found=i;
+            }
+            if(desired==null){
+                if(found!=-1)throw new IOException("removed gateway retained its packet row");continue;
+            }
+            if(found==-1)throw new IOException("gateway lost its existing packet row");
+            var old=values.get(found);
+            if(old.equals(desired))continue;
+            if(!old.equals(prior))throw new IOException("gateway packet row changed outside its timer owner");
+            if(projected==null)projected=new java.util.ArrayList<>(values);
+            projected.set(found,desired);
+        }
+        return projected==null?packet:new ChunkPacket(packet.position(),packet.heightmaps(),packet.sections(),projected,packet.light());
     }
-    /** Only native canonical below-release hive clocks. No general dirty
-     * block-entity mutator; actual physical before-image remains separate. */
+    private static ChunkPacket livePassiveTimerPacket(Work current){
+        // With only hive clocks, the ordinary ready packet is unchanged.
+        for(var change:current.passiveTimers.values())if(change.gateway())return livePassiveTimerView(current).packet();
+        return current.full.packet();
+    }
+    private static FreshStockLighting.Full livePassiveTimerView(Work current){
+        if(current.passiveTimers.isEmpty())return current.full;
+        if(current.passiveTimerView==null)try{
+            var doc=passiveTimerView(current.full.document(),current.passiveTimers,false);
+            var packet=passiveTimerPacket(current.full.packet(),doc,current.passiveTimers);
+            current.passiveTimerView=new FreshStockLighting.Full(packet,current.full.ticks(),doc,current.full.handoff());
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        return current.passiveTimerView;
+    }
     boolean deferStockHiveTurn(calcite.game.BlockPos pos,CompoundTag expected)throws IOException{
+        return passiveTimerTurn(pos,expected,false,true);
+    }
+    boolean canStockGatewayTurn(calcite.game.BlockPos pos,CompoundTag expected)throws IOException{
+        return passiveTimerTurn(pos,expected,true,false);
+    }
+    boolean deferStockGatewayTurn(calcite.game.BlockPos pos,CompoundTag expected)throws IOException{
+        return passiveTimerTurn(pos,expected,true,true);
+    }
+    /** Only native canonical hive clocks and passive gateway Age. No general
+     * dirty block-entity mutator; actual physical before-image remains separate. */
+    private boolean passiveTimerTurn(calcite.game.BlockPos pos,CompoundTag expected,boolean gateway,boolean apply)throws IOException{
         check();var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
         // Active station row reads drain any overlapping immutable physical cut.
         var full=full(at).orElse(null);var current=work.get(at);
         if(full==null||current==null||!current.pinned||!current.permitted.get()||current.editable==null)return false;
         var terrain=current.editable.world();
-        if(pos.y()<terrain.minY()||pos.y()>=terrain.maxYExclusive()||
-                !LiveStockHiveTimers.isHive(terrain.block(pos.x()&15,pos.y(),pos.z()&15)))return false;
-        var next=LiveStockHiveTimers.advance(pos,expected);if(next==null)return false;
+        if(pos.y()<terrain.minY()||pos.y()>=terrain.maxYExclusive())return false;
+        int state=terrain.block(pos.x()&15,pos.y(),pos.z()&15);
+        if(gateway?!LiveStockGatewayTimers.isGateway(state):!LiveStockHiveTimers.isHive(state))return false;
+        var next=gateway?LiveStockGatewayTimers.advance(pos,expected):LiveStockHiveTimers.advance(pos,expected);
+        if(next==null)return false;
         if(!(full.document().tag().children().get("block_entities") instanceof ListTag list))return false;
         int found=0;for(Tag raw:list.elements())if(raw instanceof CompoundTag row&&LiveStockHiveTimers.at(pos,row)){
             if(!expected.equals(row))return false;found++;
         }
-        if(found!=1||!FreshStockLighting.project(at,expected).equals(FreshStockLighting.project(at,next)))return false;
-        var before=current.hives.get(pos);if(before!=null&&!before.after().equals(expected))return false;
-        var changes=new LinkedHashMap<>(current.hives);changes.put(pos,new HiveChange(before==null?expected:before.before(),next));
-        current.hives=Map.copyOf(changes);current.hiveView=null;
+        if(found!=1)return false;
+        var originalProjection=FreshStockLighting.project(at,expected);
+        if(gateway){
+            var original=originalProjection.orElse(null);if(original==null)return false;
+            int matching=0;for(var packet:full.packet().blockEntities())if(packet.packedXz()==original.packedXz()&&packet.y()==original.y()){
+                if(!packet.equals(original))return false;matching++;
+            }
+            if(matching!=1)return false;
+        }else if(!originalProjection.equals(FreshStockLighting.project(at,next)))return false;
+        var before=current.passiveTimers.get(pos);if(before!=null&&(before.gateway()!=gateway||!before.after().equals(expected)))return false;
+        if(!apply)return true;
+        var changes=new LinkedHashMap<>(current.passiveTimers);changes.put(pos,new PassiveTimerChange(before==null?expected:before.before(),next,gateway));
+        current.passiveTimers=Map.copyOf(changes);current.passiveTimerView=null;
         inhabitedDirty.add(at);
         if(pendingInhabited!=null)pendingInhabited.nextDirty.add(at);
         if(pendingTerrain!=null)pendingTerrain.nextDirty.add(at);
@@ -2089,7 +2145,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private ChunkNbtDocument withLiveInhabited(ChunkPos at,ChunkNbtDocument snapshot){
         if(snapshot==null||!inhabitedDirty.contains(at))return snapshot;
         var body=work.get(at);
-        try{snapshot=hiveView(snapshot,body.hives,false);}catch(IOException failure){throw new UncheckedIOException(failure);}
+        try{snapshot=passiveTimerView(snapshot,body.passiveTimers,false);}catch(IOException failure){throw new UncheckedIOException(failure);}
         if(body.inhabitedDelta==0)return snapshot;
         var fields=new LinkedHashMap<>(snapshot.tag().children());
         fields.put("InhabitedTime",new LongTag(inhabited(body.full.document())+body.inhabitedDelta));
@@ -2105,7 +2161,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private record OwnedSave(ChunkPos position,Work current,FreshStockLighting.Full before,
             FreshStockLighting.Full updated,boolean dirty,long delta,SavedChunkFeed.LoadedChunk decoded,
-            Storage.SaveRequest request,HeldBlending blending,Map<calcite.game.BlockPos,HiveChange> hives) {}
+            Storage.SaveRequest request,HeldBlending blending,Map<calcite.game.BlockPos,PassiveTimerChange> passiveTimers) {}
 
     private OwnedSave prepareOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException{
         var current=work.get(position);
@@ -2115,12 +2171,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throw new IOException("edited stock chunk lacks a matching document");
         if(!current.permitted.get())throw new IOException("stock save permit withdrawn");
         boolean dirty=inhabitedDirty.contains(position);
-        var hives=current.hives;
-        if(!hives.isEmpty()){
-            // An ordinary terrain replacement may have removed the hive.
+        var passiveTimers=current.passiveTimers;
+        if(!passiveTimers.isEmpty()){
+            // An ordinary terrain replacement may have removed the source.
             // Never reinsert that row or silently overwrite a different row.
-            var withHives=hiveView(after,hives,true);
-            if(withHives!=after){after=withHives;updated=new FreshStockLighting.Full(updated.packet(),updated.ticks(),after,updated.handoff());}
+            var withTimers=passiveTimerView(after,passiveTimers,true);
+            var projected=passiveTimerPacket(updated.packet(),withTimers,passiveTimers);
+            if(withTimers!=after||projected!=updated.packet()){
+                after=withTimers;updated=new FreshStockLighting.Full(projected,updated.ticks(),after,updated.handoff());
+            }
         }
         // Native Level's saved Whole always supplies its game time and
         // current inhabited value, not the possibly stale/raw NBT tags that
@@ -2141,26 +2200,29 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }else blend=null;
         SavedChunkFeed.LoadedChunk decoded=null;
         if(current.editable!=null)decoded=SavedChunkFeed.decodeStock(after,dimension);
-        if(!hives.isEmpty()){
-            // A missing hive row is acceptable only alongside a physical
-            // non-hive replacement, never a lost timer in an unchanged hive.
-            if(decoded==null)throw new IOException("held hive lost its editable source");
+        if(!passiveTimers.isEmpty()){
+            // A missing timer row is acceptable only alongside a physical
+            // source replacement, never a lost timer in an unchanged block.
+            if(decoded==null)throw new IOException("held timer lost its editable source");
             var rows=after.tag().children().get("block_entities");
-            for(var pos:hives.keySet()){
+            for(var pos:passiveTimers.keySet()){
                 boolean found=false;
                 if(rows instanceof ListTag list)for(var raw:list.elements())if(raw instanceof CompoundTag r&&LiveStockHiveTimers.at(pos,r)){found=true;break;}
-                if(!found&&LiveStockHiveTimers.isHive(decoded.world().block(pos.x()&15,pos.y(),pos.z()&15)))
-                    throw new IOException("held hive timer omitted from unchanged hive");
+                if(!found){
+                    int state=decoded.world().block(pos.x()&15,pos.y(),pos.z()&15);
+                    if(passiveTimers.get(pos).gateway()?LiveStockGatewayTimers.isGateway(state):LiveStockHiveTimers.isHive(state))
+                        throw new IOException("held passive timer omitted from its unchanged block");
+                }
             }
         }
         return new OwnedSave(position,current,current.full,updated,dirty,current.inhabitedDelta,decoded,
-                new Storage.SaveRequest(position,before,after,current.permitted),blend,hives);
+                new Storage.SaveRequest(position,before,after,current.permitted),blend,passiveTimers);
     }
 
     private void requireOwned(OwnedSave ready,boolean accrued)throws IOException{
         var position=ready.position;var current=ready.current;
         if(work.get(position)!=current||current.full!=ready.before||(!accrued&&current.inhabitedDelta!=ready.delta)
-                ||inhabitedDirty.contains(position)!=ready.dirty||!current.hives.equals(ready.hives)||!current.permitted.get())
+                ||inhabitedDirty.contains(position)!=ready.dirty||!current.passiveTimers.equals(ready.passiveTimers)||!current.permitted.get())
             throw new IOException("stock save owner changed during commit");
     }
 
@@ -2169,7 +2231,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
         requireOwned(ready,accrued);
         recordWrite(position);
-        current.full=updated;current.hives=Map.of();current.hiveView=null;
+        current.full=updated;current.passiveTimers=Map.of();current.passiveTimerView=null;
         if(ready.blending()!=null&&current.blending==ready.blending())current.blending=null;
         if(ready.dirty){
             current.inhabitedDelta-=ready.delta;
@@ -2324,14 +2386,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private void requirePeriodic(OwnedSave row)throws IOException{
         var current=row.current;
         if(work.get(row.position)!=current||current.full!=row.before||!current.permitted.get()||
-                current.inhabitedDelta<row.delta||!current.hives.equals(row.hives)||row.dirty&&!inhabitedDirty.contains(row.position))
+                current.inhabitedDelta<row.delta||!current.passiveTimers.equals(row.passiveTimers)||row.dirty&&!inhabitedDirty.contains(row.position))
             throw new IOException("periodic terrain receipt lost its live holder");
     }
     private void acceptPeriodic(OwnedSave row)throws IOException{
         requirePeriodic(row);
         // A formerly clean captured queue row can become inhabited while
         // the earlier physical immutable cut is outstanding.
-        recordWrite(row.position);var current=row.current;current.full=row.updated;current.hives=Map.of();current.hiveView=null;
+        recordWrite(row.position);var current=row.current;current.full=row.updated;current.passiveTimers=Map.of();current.passiveTimerView=null;
         if(row.dirty){
             current.inhabitedDelta-=row.delta;
             if(current.inhabitedDelta==0)inhabitedDirty.remove(row.position);

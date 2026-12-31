@@ -36,6 +36,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private LiveStockBeacons stockBeacons;
     private LiveStockConduits stockConduits;
     private LiveStockHiveTimers stockHiveTimers;
+    private LiveStockGatewayTimers stockGatewayTimers;
     private LiveDaylightDetectors daylight;
     private final LiveCatalystCursors catalysts;
     private final LiveSavedVibrations vibrations;
@@ -94,6 +95,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(trialSpawners!=null)trialSpawners.changed(edit,world.previousState());
         if(stockBeacons!=null)stockBeacons.changed(edit,world.previousState());
         if(stockConduits!=null)stockConduits.changed(edit,world.previousState());
+        if(stockGatewayTimers!=null)stockGatewayTimers.changed(edit,world.previousState());
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
         stockLevelSoundSeeds=Objects.requireNonNull(seeds);
@@ -225,6 +227,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(stockBeacons!=null||!facts.stockBeaconFactsReady())throw new IllegalStateException("stock beacon facts absent or already bound");
         stockBeacons=new LiveStockBeacons(world,level,facts,out,dimension);
     }
+    public void bindStockGatewayTimers(LiveBlockPublications output,String dimension){
+        if(stockGatewayTimers!=null)throw new IllegalStateException("stock gateway timer already bound");
+        stockGatewayTimers=new LiveStockGatewayTimers(world,level,blocks::analogChanged,output,dimension);
+    }
+    void stockGatewayEvents(java.util.Set<BlockPos.ChunkPos> ticking){if(stockGatewayTimers!=null)stockGatewayTimers.runEvents(ticking);}
     public void bindStockHiveTimers(LiveBlockPublications output,String dimension){
         if(stockHiveTimers!=null||!(fluids.random() instanceof StockLevelRandom rng))throw new IllegalStateException("stock hive timer source");
         stockHiveTimers=new LiveStockHiveTimers(world,level,rng,output,dimension);
@@ -273,6 +280,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindStockShelfChains(){world.bindStockShelfChains();}
     public void bindStockPlainRails(){world.bindStockPlainRails();}
     public void bindStockDrySulfur(){blocks.bindStockDrySulfur();}
+    public void bindStockPortalShape(){blocks.bindStockPortalShape(level);}
     public LiveBlockUpdates blocks() { return blocks; }
     public calcite.game.FluidCurrents.Blocks currents() { return currents; }
 
@@ -359,7 +367,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners,stockBeacons,stockConduits,stockHiveTimers);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners,stockBeacons,stockConduits,stockHiveTimers,stockGatewayTimers);
         else {
             blocks.bells.tick(columns);blocks.crafters.tick(columns);
             if(daylight!=null)daylight.tick(columns,world.gameTime());
@@ -381,5 +389,5 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);
     }
-    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);if(trialSpawners!=null)trialSpawners.unload(chunk);if(stockBeacons!=null)stockBeacons.unload(chunk);if(stockConduits!=null)stockConduits.unload(chunk);}
+    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);if(trialSpawners!=null)trialSpawners.unload(chunk);if(stockBeacons!=null)stockBeacons.unload(chunk);if(stockConduits!=null)stockConduits.unload(chunk);if(stockGatewayTimers!=null)stockGatewayTimers.unload(chunk);}
 }

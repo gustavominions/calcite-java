@@ -127,6 +127,10 @@ public final class LiveBlockPublications {
 
     private static Vec3 center(BlockPos pos){return new Vec3(pos.x()+.5,pos.y()+.5,pos.z()+.5);}
 
+    /** The existing native cooldown BlockEvent at the held gateway, no contact path. */
+    void stockGatewayCooldownEvent(String dimension,calcite.game.BlockPos pos,int block){
+        shulkerEvent(dimension,pos,block,0);
+    }
     void shulkerEvent(String dimension,calcite.game.BlockPos pos,int block,int count){
         checkOwner();
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
