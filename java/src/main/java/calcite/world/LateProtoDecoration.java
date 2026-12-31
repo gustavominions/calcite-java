@@ -84,12 +84,17 @@ final class LateProtoDecoration {
         boolean marked=before.tag().children().containsKey("retrogen");
         boolean reached=marked&&LegacyProtoCompletion.markedLateReachedNewest(before,newest,dimension);
         boolean initialLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(before);
-        boolean latestLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(newest);
+        boolean hasLatestLight=LegacyProtoCompletion.hasMarkedLateLight(newest);
+        // Ordinary generation has already supplied a valid no-light late
+        // delta; only the latest server-owned opaque SavedLight is new.
+        // Do not relax lateWritable or allow generation to consume it.
+        boolean ordinaryLight=!marked&&hasLatestLight&&ordinaryLatestLight(before,after,newest,dimension);
+        boolean latestLight=hasLatestLight&&(marked||ordinaryLight);
         boolean rebaseLight=initialLight||latestLight;
         if(!before.position().equals(newest.position())||!retainsMetadata(before,after)
                 ||marked&&change.marked()==null
-                ||!reached&&!(rebaseLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
-                    :LegacyProtoCompletion.lateWritable(newest,dimension)))return Optional.empty();
+                ||!reached&&!(ordinaryLight||(rebaseLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
+                    :LegacyProtoCompletion.lateWritable(newest,dimension))))return Optional.empty();
         // A later unloaded decorated save can be INITIALIZE_LIGHT, but never
         // move a snapshot backwards or overwrite a lit/full body.
         if(stage(before).equals("initialize_light")&&!stage(newest).equals("initialize_light"))return Optional.empty();
@@ -148,7 +153,8 @@ final class LateProtoDecoration {
             lightSource.section(dimension.minSection()+dimension.sections()).ifPresent(s->sections.add(s.tag()));
             fields.put("sections",new ListTag(10,sections));
         }
-        for(String key:rebaseLight?List.of("Heightmaps"):List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
+        for(String key:rebaseLight?(marked?List.of("Heightmaps"):List.of("Heightmaps","PostProcessing","block_ticks","fluid_ticks"))
+                :List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
             var old=before.tag().children().get(key);var replacement=after.tag().children().get(key);
             if(java.util.Objects.equals(old,replacement))continue;
             if(replacement==null)fields.remove(key);else fields.put(key,replacement);
@@ -162,6 +168,40 @@ final class LateProtoDecoration {
             plain.add(new CompoundTag(withoutLight(rebased.section(y).orElseThrow())));
         var validation=new LinkedHashMap<>(rebased.tag().children());validation.put("sections",new ListTag(10,plain));
         return retainsMetadata(newest,rebased.withTag(new CompoundTag(validation)))?Optional.of(rebased):Optional.empty();
+    }
+
+    /** Current native ordinary latest partial write only. Validate the
+     * complete saved light cut independently, then apply the unchanged
+     * late-source gate to exactly the same interior sans these light tags. */
+    private static boolean ordinaryLatestLight(ChunkNbtDocument before,ChunkNbtDocument after,
+            ChunkNbtDocument newest,SavedChunkFeed.Dimension dim){
+        if(!(dim.minY()==-64&&dim.sections()==24&&dim.hasSky()
+                ||dim.minY()==0&&dim.sections()==16))return false;
+        if(before.sourceDataVersion()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||after.sourceDataVersion()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||newest.sourceDataVersion()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||!LegacyProtoCompletion.lateWritable(before,dim)||!LegacyProtoCompletion.lateWritable(after,dim)
+                ||newest.tag().children().containsKey("retrogen"))return false;
+        try{
+            int min=dim.minSection(),max=min+dim.sections(),last=min-2;
+            var plain=new ArrayList<Tag>(dim.sections());
+            for(var section:newest.sections()){
+                int y=section.y();if(y<=last||y<min-1||y>max)return false;last=y;
+                var fields=section.tag().children();
+                var block=fields.get("BlockLight");var sky=fields.get("SkyLight");
+                if(block!=null&&(!(block instanceof ByteArrayTag b)||b.length()!=2048))return false;
+                if(sky!=null&&(!dim.hasSky()||!(sky instanceof ByteArrayTag b)||b.length()!=2048))return false;
+                if(y<min||y>=max){
+                    if(block==null&&sky==null||!java.util.Set.of("Y","BlockLight","SkyLight").containsAll(fields.keySet()))return false;
+                    continue;
+                }
+                if(y!=min+plain.size())return false;
+                plain.add(new CompoundTag(withoutLight(section)));
+            }
+            if(plain.size()!=dim.sections())return false;
+            var fields=new LinkedHashMap<>(newest.tag().children());fields.put("sections",new ListTag(10,plain));
+            return LegacyProtoCompletion.lateWritable(newest.withTag(new CompoundTag(fields)),dim);
+        }catch(IllegalArgumentException|java.util.NoSuchElementException invalid){return false;}
     }
 
     private static LinkedHashMap<String,Tag> withoutLight(ChunkSectionNbt section){

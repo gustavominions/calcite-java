@@ -18,7 +18,8 @@ public final class LateProtoDecorationTest {
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static final int OBSIDIAN=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:obsidian"));
 
-    public static void main(String[] args)throws Exception {
+    public static void main(String[] args)throws Exception {run(false,null);}
+    static void run(boolean light,Path capture)throws Exception {
         String facts=System.getenv("CALCITE_TEST_FEATURE_FACTS"),surfaces=System.getenv("CALCITE_TEST_SURFACE_ASSETS"),
                 carvers=System.getenv("CALCITE_TEST_CARVER_ASSETS");
         if(facts==null||surfaces==null||carvers==null)StandaloneSkip.missing("stock generation assets");
@@ -27,7 +28,7 @@ public final class LateProtoDecorationTest {
             SavedWorldStartTest.setUp(root);
             configure(root.resolve("data/minecraft/world_gen_settings.dat"));
             var dir=Files.createDirectories(root.resolve("dimensions/minecraft/the_end/region"));
-            var old=proto();
+            var old=proto(light);
             write(dir,old);
             try(var world=SavedWorldStart.open(root)){
                 var generation=world.stockGeneration(END,SurfaceAssets.open(Path.of(surfaces)),CarverAssets.open(Path.of(carvers)),Path.of(facts),null);
@@ -74,7 +75,13 @@ public final class LateProtoDecorationTest {
                 latestFields.put("LastUpdate",new LongTag(101));
                 latestFields.put("InhabitedTime",new LongTag(103));
                 latestFields.put("isLightOn",new ByteTag((byte)0));
-                var latest=old.withTag(new CompoundTag(latestFields));
+                var ordinaryLatest=old.withTag(new CompoundTag(latestFields));
+                var latest=light?OrdinaryLateLightPhysicalTest.withLight(ordinaryLatest):ordinaryLatest;
+                if(light&&capture!=null){
+                    Files.createDirectories(capture);
+                    Files.write(capture.resolve("ordinary-late-newest.nbt"),latest.bytes());
+                    Files.write(capture.resolve("ordinary-late-after.nbt"),after.bytes());
+                }
                 var published=new AtomicBoolean();
                 var gate=new TicketedStockChunks.Storage(){
                     public Optional<FreshStockLighting.Full> load(ChunkPos p)throws java.io.IOException{
@@ -120,6 +127,11 @@ public final class LateProtoDecorationTest {
                         "newest server-owned stage or time lost");
                 check(border.section(3).orElseThrow().tag().children().get("extension").equals(new StringTag("retain")),
                         "lost section extension");
+                if(light){
+                    OrdinaryLateLightPhysicalTest.assertLight(border);
+                    if(capture!=null)Files.write(capture.resolve("ordinary-late-physical.nbt"),border.bytes());
+                    else OrdinaryLateLightPhysicalTest.compareNative(border);
+                }
             }
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
@@ -142,7 +154,7 @@ public final class LateProtoDecorationTest {
     private static Named readSettings(Path file)throws Exception{
         try(var in=new GZIPInputStream(Files.newInputStream(file))){return NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS);}
     }
-    private static ChunkNbtDocument proto(){
+    private static ChunkNbtDocument proto(boolean light){
         var doc=ChunkNbtDocument.createFull(BORDER,0);
         var registry=VanillaWorldRegistries.v26_4_1();
         int biome=registry.biomes().decode(new StringTag(END));
@@ -153,11 +165,18 @@ public final class LateProtoDecorationTest {
                     new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,registry.biomes().size(),biome))
                     .withPalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates(),new RuntimePalette(
                             RuntimePalette.Kind.BLOCK_STATES,registry.blockStates().size(),0));
+            if(light)section=section.withPalette(RuntimePalette.Kind.BIOMES,registry.biomes(),
+                    new RuntimePalette(RuntimePalette.Kind.BIOMES,registry.biomes().size(),biome));
             doc=doc.withSection(section);
         }
         var fields=new LinkedHashMap<>(doc.tag().children());
         fields.put("status",new StringTag("minecraft:features"));fields.put("LastUpdate",new LongTag(89));
         fields.put("InhabitedTime",new LongTag(93));fields.put("custom_extension",new IntTag(27));
+        if(light){
+            var heights=new LinkedHashMap<String,Tag>();
+            for(var kind:WorldChunk.Heightmap.values())heights.put(kind.name(),new LongArrayTag(new BitStorage(9,256).words()));
+            fields.put("Heightmaps",new CompoundTag(heights));
+        }
         return doc.withTag(new CompoundTag(fields));
     }
     private static void write(Path dir,ChunkNbtDocument doc)throws java.io.IOException{
