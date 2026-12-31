@@ -36,6 +36,7 @@ public final class RuntimePalette {
     private List<Integer> palette = new ArrayList<>();
     private Map<Integer, Integer> reverse = new HashMap<>();
     private BitStorage values;
+    private int[] compactKeys; // native small block palette, only while in Sub4
     private boolean global;
     // Set only by a generator that assigned slots on first encounter and
     // emitted a minimal disk-width word array. Never inferred from unpack().
@@ -53,10 +54,20 @@ public final class RuntimePalette {
     /** Only the stock generator's checked direct packer supplies these
      * freshly constructed first-cell keys and already packed words. */
     static RuntimePalette generatedBlocks(int registry,int[] keys,int count,int bits,long[] words){
+        return generatedBlocks(registry,keys,count,bits,words,false);
+    }
+    /** Explicit controlled reference path only. Default fresh generation
+     * stays on the scalar nibble body because the measured CPU tradeoff
+     * is unfavorable. No boot/provider/loading behavior is changed. */
+    static RuntimePalette generatedBlocks(int registry,int[] keys,int count,int bits,long[] words,boolean sub4){
         if(count<2||count>255||bits<4||bits>8||count>(1<<bits))throw new IllegalArgumentException("invalid generated narrow palette");
         var p=new RuntimePalette(Kind.BLOCK_STATES,registry,keys[0]);
         for(int i=1;i<count;i++){p.checkValue(keys[i]);p.add(keys[i]);}
-        p.values=new BitStorage(bits,4096,words);
+        if(sub4&&bits==4&&count<=8){
+            p.values=Sub4BlockWords.narrow(count,words);
+            if(p.values!=null){p.compactKeys=new int[8];System.arraycopy(keys,0,p.compactKeys,0,count);}
+        }
+        if(p.values==null)p.values=new BitStorage(bits,4096,words);
         p.generatedCompact=bits==diskBits(Kind.BLOCK_STATES,count);
         return p;
     }
@@ -101,24 +112,36 @@ public final class RuntimePalette {
         result.values=values==null?null:new BitStorage(values.bits(),entries,values.words());
         result.global=global;
         result.generatedCompact=generatedCompact;
+        result.compactKeys=compactKeys==null?null:compactKeys.clone();
         return result;
     }
 
     boolean sameExact(RuntimePalette other){
-        return kind==other.kind&&registry==other.registry&&global==other.global&&palette.equals(other.palette)
-                &&(values==null?other.values==null:values.sameWords(other.values));
+        if(kind!=other.kind||registry!=other.registry||global!=other.global||!palette.equals(other.palette))return false;
+        if(values==null||other.values==null)return values==other.values;
+        if(values.bits()==other.values.bits())return values.sameWords(other.values);
+        // A compact generated section and its ordinary reloaded nibble body
+        // have the same exact live slots if their expanded words agree.
+        return kind==Kind.BLOCK_STATES&&!global&&bits()==4&&other.bits()==4&&
+                java.util.Arrays.equals(packedWords(),other.packedWords());
     }
 
     public Kind kind() { return kind; }
     public int registrySize() { return registry; }
     public int entries() { return entries; }
-    public int bits() { return values == null ? 0 : values.bits(); }
+    /** Exposed ordinary palette width (wire/NBT minimum is unchanged). */
+    public int bits() { return values==null?0:Math.max(kind.minBits,values.bits()); }
+    int storageBits(){return values==null?0:values.bits();}
+    int storageWords(){int n=storageBits();return n==0?0:(entries+64/n-1)/(64/n);}
+    private boolean sub4(){return compactKeys!=null;}
+    private long[] packedWords(){return sub4()?Sub4BlockWords.words4(values):values.words();}
     public int get(int x, int y, int z) { return get(index(x, y, z)); }
     public void set(int x, int y, int z, int value) { set(index(x, y, z), value); }
     public int get(int index) {
         Objects.checkIndex(index, entries);
-        int id = values == null ? 0 : values.get(index);
-        return global ? id : palette.get(id);
+        if(sub4())return compactKeys[values.getSub4(index)];
+        int id=values==null?0:values.get(index);
+        return global?id:palette.get(id);
     }
     public void set(int index, int value) { getAndSet(index, value); }
     public int getAndSet(int index, int value) {
@@ -134,10 +157,15 @@ public final class RuntimePalette {
         }
         Integer id = reverse.get(value);
         if (id == null) {
-            if (palette.size() == 1 << bits()) resize();
+            if(sub4()&&palette.size()==1<<values.bits()){
+                values=Sub4BlockWords.widen(values);
+                if(values.bits()==4)compactKeys=null;
+            }
+            else if (palette.size() == 1 << bits()) resize();
             id = global ? value : add(value);
         }
-        if (values != null) values.set(index, id);
+        if(sub4())values.setSub4(index,id);
+        else if(values!=null)values.set(index,id);
         return before;
     }
 
@@ -161,7 +189,8 @@ public final class RuntimePalette {
                 BitStorage widened = new BitStorage(8, entries);
                 for (int i = 0; i < entries; i++) widened.set(i, values.get(i));
                 for (long word : widened.words()) out.writeLong(word);
-            } else if (values != null) {
+            } else if(sub4()) Sub4BlockWords.write4(values,out);
+            else if (values != null) {
                 for (long word : values.words()) out.writeLong(word);
             }
             return bytes.toByteArray();
@@ -176,7 +205,7 @@ public final class RuntimePalette {
             // Native pack_direct: the words already encode the disk palette.
             int[] keys = new int[palette.size()];
             for (int i = 0; i < keys.length; i++) keys[i] = palette.get(i);
-            return new DiskData(keys, values.words());
+            return new DiskData(keys,packedWords());
         }
         if(!global)return packLocal();
         Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
@@ -195,7 +224,7 @@ public final class RuntimePalette {
         int[] remapped=new int[entries];
         int count=0;
         for(int i=0;i<entries;i++){
-            int old=values.get(i);
+            int old=sub4()?values.getSub4(i):values.get(i);
             int mapped=oldToNew[old];
             if(mapped<0){
                 int value=palette.get(old);
@@ -259,7 +288,7 @@ public final class RuntimePalette {
             tally.forEach((id, count) -> counts.add(new Count(id, count)));
         } else {
             int[] tally = new int[palette.size()];
-            for (int i = 0; i < entries; i++) tally[values.get(i)]++;
+            for(int i=0;i<entries;i++)tally[sub4()?values.getSub4(i):values.get(i)]++;
             for (int i = 0; i < tally.length; i++) if (tally[i] > 0) counts.add(new Count(palette.get(i), tally[i]));
         }
         counts.sort(Comparator.comparingInt(Count::value).thenComparingInt(Count::count));
@@ -277,6 +306,7 @@ public final class RuntimePalette {
     private int add(int value) {
         int id = palette.size();
         palette.add(value);
+        if(compactKeys!=null)compactKeys[id]=value;
         reverse.putIfAbsent(value, id);
         return id;
     }

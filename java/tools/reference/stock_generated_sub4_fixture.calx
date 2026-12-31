@@ -1,0 +1,54 @@
+/// Direct actual native compact generated block storage, exact wire/disk and promotion.
+module test.stock_generated_sub4_fixture
+import std.palette.{Strategy}
+import std.io.{write,flush}
+import world.block_palette.{BlockContainer}
+import world.blocks.{STATE_COUNT}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn blob(out:mut List<u8>,bytes:List<u8>){word(mut out,u32.wrap(bytes.len()));out.extend(bytes)}
+fn snapshot(out:mut List<u8>,c:BlockContainer){
+    word(mut out,u32.wrap(c.bits()));var wire=List<u8>();var aligned=List<u8>();
+    c.write(mut wire);c.write_aligned(mut aligned);blob(mut out,wire);blob(mut out,aligned)
+    let packed=c.pack_direct();word(mut out,u32.wrap(packed.palette.len()));for k in packed.palette{word(mut out,k)}
+    if let words=packed.data{word(mut out,u32.wrap(words.len()));for w in words{wide(mut out,w)}}else{word(mut out,0u32)}
+    var values=List<u32>();c.values_into(mut values);assert(values.len()==4096)
+    // Complete value stream independent of word/slot codec.
+    for value in values{word(mut out,value)}
+}
+fn mutate(out:mut List<u8>,c:mut BlockContainer,i:i32,state:u32){
+    let old=c.get_and_set(i&15,(i>>8)&15,(i>>4)&15,state)
+    word(mut out,u32.wrap(i));word(mut out,state);word(mut out,old);snapshot(mut out,c)
+}
+fn main(){
+    let strategy=Strategy.block_states(STATE_COUNT)
+    let ids:List<u32>=[1,10,15,121,661,33216,33217,33218,33219,0,2,3,4,5,6,7,8,11]
+    var out=List<u8>();word(mut out,28u32)
+    for count in 2usize..9{for style in 0usize..4{
+        var pal:[u16;16]=[0u16;16];for i in 0usize..count{pal[i]=u16.wrap(ids[i])}
+        var nibbles:List<i64>=[0i64;256]
+        for i in 0usize..4096{
+            let idx=if i<count{i}else if style==0{i%count}else if style==1{(i>>5)%count}
+                else if style==2{(i*17+(i>>2)*13+(i>>8))%count}else if i%257==0{(i/257)%count}else{0usize}
+            let w=i>>4;nibbles[w]=i64.wrap(u64.wrap(nibbles[w])|(u64(idx)<<((i&15usize)<<2)))
+        }
+        var c=unsafe {BlockContainer.from_4bit_direct(pal,count,nibbles.as_ptr(),strategy)}
+        assert(c.bits()==if count<=2{1}else if count<=4{2}else{3})
+        word(mut out,u32.wrap(count));word(mut out,u32.wrap(style));snapshot(mut out,c)
+        // Same real compact copy preserves all wire slots independently.
+        let copy=c.copy_compact()!;snapshot(mut out,copy)
+        let boundary:List<i32>=[0,15,16,20,21,31,32,63,64,4095]
+        word(mut out,u32.wrap(boundary.len()+18usize-count+1usize))
+        for i in boundary{
+            let old=c.get_at(usize.wrap(i));let next=if i==0{old}else{ids[(usize.wrap(i)+1usize)%count]}
+            mutate(mut out,mut c,i,next)
+        }
+        for k in count..18usize{
+            let i=4094-i32.wrap(k)*17
+            mutate(mut out,mut c,i,ids[k])
+        }
+        // The last slot becomes unused; disk packing still relists in first cell order.
+        mutate(mut out,mut c,4094-17*17,ids[0])
+    }}
+    write(out);flush()
+}
