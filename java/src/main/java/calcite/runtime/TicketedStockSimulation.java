@@ -401,7 +401,127 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;
     }
+    // Exact native tick-bit ownership follows the actual selected weather
+    // body, not a speculative regional proposal or coordinate-only cache.
+    private java.util.IdentityHashMap<calcite.world.WorldChunk,Boolean> stockTickOwners,stockTickNow;
+    private void endStockTickOwners(){
+        for(var previous:stockTickOwners.keySet())if(!stockTickNow.containsKey(previous))previous.releaseStockTickBits();
+        stockTickOwners.clear();
+        var prior=stockTickOwners;stockTickOwners=stockTickNow;stockTickNow=prior;
+    }
+    private void clearStockTickOwners(){
+        if(stockTickOwners==null)return;
+        for(var world:stockTickOwners.keySet())world.releaseStockTickBits();
+        for(var world:stockTickNow.keySet())world.releaseStockTickBits();
+        stockTickOwners.clear();stockTickNow.clear();
+    }
+    /** Measured native exact bit lane. A regional proposal still uses the
+     * original conservative group receipt, not these owner-local bits. */
+    private void randomTicksExactSparse(calcite.world.WorldChunk world,ChunkPos column,int section,int speed,
+            calcite.world.ChunkProperties properties,RegionalWeatherSelections.Selection selection){
+        var bits=world.stockTickBits(section);
+        int roll=0;
+        if(selection!=null){
+            long mask=world.randomTickMask(section);
+            if(blockRandom==selection.section().start()&&mask==selection.section().mask()){
+                long hits=selection.rolls();int index=0;boolean stale=false;
+                while(hits!=0){
+                    roll=Long.numberOfTrailingZeros(hits)+1;
+                    blockRandom=selection.states()[index++];hits&=hits-1;
+                    if(bits.mayTick(blockRandom>>2)&&selectedTick(world,column,section,properties)){
+                        bits=world.stockTickBits(section);
+                        if(world.randomTickMask(section)!=mask){stale=true;break;}
+                    }
+                }
+                if(!stale){blockRandom=selection.section().end();roll=speed;}
+            }
+        }
+        for(;roll<speed;roll++){
+            blockRandom=blockRandom*3+1013904223;
+            if(bits.mayTick(blockRandom>>2)&&selectedTick(world,column,section,properties))
+                // Callback may change any cells or restore this section.
+                bits=world.stockTickBits(section);
+        }
+    }
+
+    /** Explicit parity/performance reference only; the default keeps the
+     * prior original group selector untouched. */
+    private void randomTicksWithStockBits(Iterable<ChunkPos> columns)throws IOException {
+        int speed=randomTickSpeed.getAsInt();
+        // Only the measured sparse speed-50 stock regime uses the native
+        // exact bits. The default speed3 and dense/unmeasured cases retain
+        // their previous selector and never construct this per-cell cache.
+        boolean exactSpeed=speed==50;
+        if(exactSpeed&&stockTickOwners==null){
+            stockTickOwners=new java.util.IdentityHashMap<>();stockTickNow=new java.util.IdentityHashMap<>();
+        }
+        if(!exactSpeed&&stockTickOwners!=null&&!stockTickOwners.isEmpty())clearStockTickOwners();
+        if(speed<=0)return;
+        var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+        RegionalWeatherSelections proposed=null;
+        if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed<=64&&
+                Runtime.getRuntime().availableProcessors()>1&&columns instanceof java.util.Collection<?> held&&
+                held.size()>=8&&held.size()<=512){
+            var random=levelRandom instanceof StockLevelRandom stock?stock.snapshot():
+                    levelRandom instanceof calcite.world.WorldgenRandom.Legacy legacy?legacy.snapshot():null;
+            if(random!=null){
+                var cut=new java.util.ArrayList<ChunkPos>(held.size());
+                for(var column:columns)cut.add(column);
+                proposed=RegionalWeatherSelections.prepare(regionCut,regionDimension,cut,level,speed,blockRandom,random,regionWorkers);
+            }
+        }
+        try{
+        for(var column:columns){
+            var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
+            if(chunk.isEmpty())continue;
+            var world=chunk.orElseThrow().world();
+            boolean exactBody=exactSpeed&&world.supportsStockTickBits(),ownsBits=false;
+            // Native precipitation rolls precede section selection, including empty columns.
+            for(int roll=0;roll<speed;roll++)if(levelRandom.nextInt(48)==0){
+                blockRandom=blockRandom*3+1013904223;
+                int bits=blockRandom>>2;
+                hooks.precipitate((column.x()<<4)+(bits&15),(column.z()<<4)+((bits>>8)&15),levelRandom);
+            }
+            for(int section=0;section<world.sectionCount();section++){
+                var counts=world.counts(section);
+                if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
+                var selection=proposed==null?null:proposed.get(column,section);
+                if(exactBody&&counts.ticking()+counts.tickingFluid()<=128){
+                    if(!ownsBits){stockTickNow.put(world,Boolean.TRUE);ownsBits=true;}
+                    randomTicksExactSparse(world,column,section,speed,properties,selection);
+                    continue;
+                }
+                long mask=world.randomTickMask(section);
+                int roll=0;
+                if(selection!=null&&blockRandom==selection.section().start()&&mask==selection.section().mask()){
+                    long hits=selection.rolls();int index=0;boolean stale=false;
+                    while(hits!=0){
+                        roll=Long.numberOfTrailingZeros(hits)+1;
+                        blockRandom=selection.states()[index++];hits&=hits-1;
+                        if(selectedTick(world,column,section,properties)){
+                            // A callback can change the next selection even inside this section.
+                            // Discard the remainder unless the live mask is still identical.
+                            if(world.randomTickMask(section)!=mask){stale=true;break;}
+                        }
+                    }
+                    if(!stale){blockRandom=selection.section().end();roll=speed;}
+                    else mask=world.randomTickMask(section);
+                }
+                for(;roll<speed;roll++){
+                    blockRandom=blockRandom*3+1013904223;
+                    int bits=blockRandom>>2;
+                    int localY=(bits>>16)&15,z=(bits>>8)&15;
+                    if((mask&(1L<<((localY<<2)|(z>>2))))!=0&&selectedTick(world,column,section,properties))
+                        mask=world.randomTickMask(section);
+                }
+            }
+        }
+        }finally{if(exactSpeed)endStockTickOwners();}
+    }
     private void randomTicks(Iterable<ChunkPos> columns)throws IOException {
+        if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled()){
+            randomTicksWithStockBits(columns);return;
+        }
         int speed=randomTickSpeed.getAsInt();
         if(speed<=0)return;
         var properties=calcite.world.ChunkProperties.vanilla26_4_1();
@@ -532,6 +652,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         check();if(!canDrainHandedFault())throw new IllegalStateException("fault during busy simulation part");
         if(pendingTurn!=null){pendingTurn.work=null;pendingTurn=null;}
         // No release()/save() from a possibly fault-mutated timer queue.
+        if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled())clearStockTickOwners();
         registered.clear();level.unbindScheduledWake(scheduledWake);closed=true;
     }
     @Override public void close()throws IOException{
@@ -546,6 +667,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:List.copyOf(registered))try{release(at,time);}catch(IOException|RuntimeException error){
             if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
         }
+        if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled())clearStockTickOwners();
         level.unbindScheduledWake(scheduledWake);
         closed=true;
         if(failure instanceof IOException io)throw io;

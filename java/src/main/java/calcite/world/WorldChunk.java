@@ -21,6 +21,8 @@ public final class WorldChunk {
     private static final int LIVE_HEIGHT_MASK=(1<<4)|(1<<5)|(1<<3)|(1<<1);
     // Scratch belongs to the executing owner thread, never a shared chunk.
     private static final ThreadLocal<int[]> PRIME_PENDING=ThreadLocal.withInitial(()->new int[256]);
+    private static final boolean STOCK_TICK_BITS_REFERENCE=Boolean.getBoolean("calcite.referenceStockTickBits");
+    private StockTickBits[] stockTickBits;
     private final Section[] sections;
     private final BitStorage[] heights;
     private final int minY,maxY,bottomSection;
@@ -162,6 +164,10 @@ public final class WorldChunk {
         s.count(old,-1); s.count(state,1);
         s.changedRow(y&15,!properties.air(old),!properties.air(state),wasEmpty);
         if(s.groups!=null)s.groups.put(x,y,z,state);
+        if(STOCK_TICK_BITS_REFERENCE&&stockTickBits!=null){
+            var bits=stockTickBits[(y>>4)-bottomSection];
+            if(bits!=null)bits.put(x,y,z,properties.ticking(state)||properties.tickingFluid(state));
+        }
         updateOccupancy((y>>4)-bottomSection,s);
         if(groupedHeights)updateStockLiveHeightmaps(x,y,z,col,old,state);
         else for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
@@ -335,7 +341,9 @@ public final class WorldChunk {
             target.biomes=biomes;
         }
         if(blocks!=null)target.blocks=blocks;
-        checkedFlatGround=null;target.groups=null;return target;
+        checkedFlatGround=null;target.groups=null;
+        if(STOCK_TICK_BITS_REFERENCE&&stockTickBits!=null)stockTickBits[(y>>4)-bottomSection]=null;
+        return target;
     }
     ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
                                       ChunkSectionNbt.Registry biomes) {
@@ -563,6 +571,54 @@ public final class WorldChunk {
         return s.ticking==0&&s.tickingFluid==0?0:s.groups().ticking;
     }
 
+    /** Native TickBits of one actual stock section, retained only by the
+     * block-ticking owner. 64 words, x then the low two z bits, four groups
+     * per y. No mutable word array escapes this owner-local hint. */
+    public static final class StockTickBits {
+        private final long[] words=new long[64];
+        public boolean mayTick(int positionBits){
+            int group=(((positionBits>>16)&15)<<2)|(((positionBits>>8)&15)>>2);
+            int bit=(((positionBits>>8)&3)<<4)|(positionBits&15);
+            return (words[group]&(1L<<bit))!=0;
+        }
+        private void put(int x,int y,int z,boolean ticking){
+            int group=((y&15)<<2)|(z>>2),bit=(z&3)<<4|x;
+            if(ticking)words[group]|=1L<<bit;else words[group]&=~(1L<<bit);
+        }
+    }
+    private static final StockTickBits NO_STOCK_TICKS=STOCK_TICK_BITS_REFERENCE?new StockTickBits():null;
+    /** Same scope as native's 64-section TickBits mask. Custom and taller
+     * bodies retain their original conservative group selector. */
+    public static boolean stockTickBitsReferenceEnabled(){return STOCK_TICK_BITS_REFERENCE;}
+    public boolean supportsStockTickBits(){
+        return STOCK_TICK_BITS_REFERENCE&&properties==ChunkProperties.vanilla26_4_1()&&sections.length<=64;
+    }
+    /** Positive owner read. A cleared final ticking cell is still followed
+     * by the remaining position RNG steps of this section's current wave. */
+    public StockTickBits stockTickBits(int section){
+        if(!supportsStockTickBits())return null;
+        var s=sections[section];
+        if(s.ticking==0&&s.tickingFluid==0)return NO_STOCK_TICKS;
+        if(stockTickBits==null)stockTickBits=new StockTickBits[sections.length];
+        if(stockTickBits[section]==null){
+            var bits=new StockTickBits();
+            if(s.blocks.bits()==0)Arrays.fill(bits.words,-1L);
+            else for(int word=0;word<64;word++){
+                long ticks=0;
+                for(int i=0;i<64;i++){
+                    int state=s.blocks.get((word<<6)+i);
+                    if(properties.ticking(state)||properties.tickingFluid(state))ticks|=1L<<i;
+                }
+                bits.words[word]=ticks;
+            }
+            stockTickBits[section]=bits;
+        }
+        return stockTickBits[section];
+    }
+    /** The ticking owner dropped this body from its actual weather cut.
+     * No cache follows read-only snapshots, saving or a replacement body. */
+    public void releaseStockTickBits(){stockTickBits=null;}
+
     /** 1: conducts, 0: clear, -1: read the actual state (unproved/invalidated, dynamic or custom). */
     public int knownConductor(int x,int y,int z) {
         column(x,z);
@@ -618,6 +674,7 @@ public final class WorldChunk {
 
     public void recount() {
         checkedFlatGround=null;
+        if(STOCK_TICK_BITS_REFERENCE)stockTickBits=null;
         for(int i=0;i<sections.length;i++) {
             Section s=sections[i];
             s.groups=null;

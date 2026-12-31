@@ -1,0 +1,51 @@
+/// Actual native TickBits ownership after section edits and read-only copy.
+module native_stock_tick_bits
+import world.chunk.{BlockStates,Chunk,Section}
+import std.palette.{PalettedContainer}
+import world.biome_palette.{BiomeContainer}
+import world.block_flags.{RANDOMLY_TICKING,FLUID_RANDOMLY_TICKING}
+fn uniform(table:BlockStates,state:u32)->Section{return Section.from(table,PalettedContainer.new(state,table.block_strategy()),BiomeContainer.new(0u32,table.biome_count()))}
+fn state_at(table:BlockStates,chunk:mut Chunk,sec:i32,pos:i32,state:u32){_=chunk.set_block(table,pos&15,-64+sec*16+(pos>>8),(pos>>4)&15,state)}
+fn emit(_table:BlockStates,chunk:Chunk,cut:i32){
+    let bits=chunk.tick_bits_held()!
+    for sec in 0..4 {
+        var row=String()
+        for g in 0..64 {
+            var word=0u64
+            for i in 0..64 {
+                let pos=(g<<6)+i
+                if bits.bit(usize.wrap(sec),pos&15,pos>>8,(pos>>4)&15) ?? false{word|=1u64<<u64.wrap(i)}
+            }
+            row.push_str("|{word}")
+        }
+        println("{cut}|{sec}{row}")
+    }
+}
+pub fn main(){
+    let table=BlockStates.new([1],[1],1)
+    var plant=0u32;var lava=0u32
+    for state in 0u32..table.len(){let flags=table.flags(state)
+        if plant==0 and flags&RANDOMLY_TICKING!=0 and flags&FLUID_RANDOMLY_TICKING==0{plant=state}
+        if lava==0 and flags&RANDOMLY_TICKING!=0 and flags&FLUID_RANDOMLY_TICKING!=0{lava=state}
+    }
+    println("states|{plant}|{lava}")
+    var sections=List<Section>()
+    for sec in 0..24 {sections.push(uniform(table,if sec==1{plant}else{1u32}))}
+    var chunk=Chunk.of(-64,sections)
+    for p in 0..4096{if p%97==0{state_at(table,mut chunk,0,p,plant)}else if p%211==0{state_at(table,mut chunk,0,p,lava)}}
+    state_at(table,mut chunk,3,4095,lava)
+    chunk.share();let initial=chunk.tick_bits_now(table);chunk.hold_tick_bits(initial);emit(table,chunk,0)
+    for i in 0..32{state_at(table,mut chunk,0,i*97,1u32)}
+    state_at(table,mut chunk,1,0,1u32)
+    state_at(table,mut chunk,2,2057,lava)
+    state_at(table,mut chunk,3,4095,1u32)
+    emit(table,chunk,1)
+    chunk.share_own()
+    var newer=chunk.copy_to_read()
+    _=newer.take_tick_bits(mut chunk)
+    let rest=newer.tick_bits_now(table);newer.hold_tick_bits(rest)
+    emit(table,newer,2)
+    var cold=newer.copy_to_read()
+    let rebuilt=cold.tick_bits_now(table);cold.hold_tick_bits(rebuilt)
+    emit(table,cold,3)
+}
