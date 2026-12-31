@@ -6307,6 +6307,40 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
+    /** Read the existing stock End fight saved-data source without
+     * initializing a live encounter, claiming a dragon or writing a file.
+     * The detached gateway order uses the exact configured stock generator
+     * seed of this owned saved world, never a global/runtime random stream. */
+    public synchronized Optional<StockDragonFightData.Snapshot> stockEndDragonFightSnapshot()throws IOException{
+        active();requireKnownSave();
+        if(managedRuntime!=null||declaredRegistryPresent||declaredBlockStorage!=null||voidFrontier!=null
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges()
+                ||realm(END).filter(r->r.type().equals(END)&&!r.flat()).isEmpty())return Optional.empty();
+        var generator=WorldTimeFiles.Image.capture(directory("data/minecraft",true).resolve("world_gen_settings.dat"));
+        var rootData=compound(WorldTimeFiles.document(generator).tag());
+        if(SavedDataMigration.version(rootData)!=MinecraftProtocol.DATA_VERSION)
+            throw new IOException("End fight saved generator is not current");
+        var settings=compound(rootData.children().get("data"));
+        var stem=compound(compound(settings.children().get("dimensions")).children().get(END));
+        var configured=compound(stem.children().get("generator"));
+        if(!identifier(text(stem.children().get("type"))).equals(END)
+                ||!identifier(text(configured.children().get("type"))).equals("minecraft:noise")
+                ||!identifier(text(configured.children().get("settings"))).equals("minecraft:end"))return Optional.empty();
+        var number=settings.children().get("seed");
+        if(!(number instanceof LongTag)&&!(number instanceof IntTag))throw new IOException("unsupported stock End generator seed");
+        long seed=longValue(number,true);
+        var image=WorldTimeFiles.Image.capture(directory(dimensionPath(END)+"/data/minecraft",false).resolve("ender_dragon_fight.dat"));
+        NbtCodec.Named original=null;
+        if(image.bytes()!=null){
+            original=WorldTimeFiles.document(image);
+            if(SavedDataMigration.version(compound(original.tag()))!=MinecraftProtocol.DATA_VERSION)
+                throw new IOException("End fight saved data is not current");
+        }
+        var snapshot=StockDragonFightData.read(seed,original,image.bytes());
+        generator.verify();image.verify();
+        return Optional.of(snapshot);
+    }
+
     /** Native CAL-170's ordinary level saved-data owner. */
     private boolean ordinaryEmptyTraderScope(){
         if(lock.isShared()||editableContinuity||!ticketedBootstrap||!stockStorageOpened.contains(OVERWORLD)

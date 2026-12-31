@@ -1,0 +1,113 @@
+// Actual native detached End fight saved-data load/peek/take, saved file
+// writer and seed-only gateway initialization. No server or live encounter.
+module test.stock_dragon_fight_saved_fixture
+import java.uuid.{Uuid}
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import protocol.ids.{DATA_VERSION}
+import server.log.{Entry}
+import storage.saved.{SavedFiles}
+import storage.world.{write_compressed}
+import std.fs.{make_dir_all,read,temp_dir,remove_dir_all}
+import std.path.{join}
+import world.dragon_fight.{DragonFight,saved_id}
+
+fn bytes(t:Tag)->List<u8>{var out=List<u8>();t.write_unnamed(mut out);return out}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+fn csv(values:List<i32>)->String{
+    var out=String()
+    for n in values{
+        if not out.is_empty(){out.push(',')}
+        out.push_str("{n}")
+    }
+    return out
+}
+fn root(data:Tag?)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert(String("DataVersion"),Tag.Int(DATA_VERSION))
+    fields.insert(String("fixture:root"),Tag.Str(String("opaque enclosing data")))
+    if let t=data{fields.insert(String("data"),t.copy())}
+    return Tag.Compound(fields)
+}
+fn run(dir:String,label:String,seed:i64,source:Tag?){
+    let files=SavedFiles.at(join(dir.copy(),"{label}/original"))
+    var lines=List<Entry>()
+    var raw=String("-")
+    var fight=DragonFight()
+    if let input=source{
+        let path=files.file(saved_id())!
+        make_dir_all(join(dir.copy(),"{label}/original/minecraft"))!
+        write_compressed(input,path.copy())!
+        let actual=read(path.copy())!
+        raw=hex(actual.copy())
+        let loaded=files.load(saved_id(),mut lines) else panic("native actual current source not read")
+        assert(lines.is_empty(),"native physical input load failed")
+        fight=DragonFight.load(loaded,mut lines)
+        assert(read(path)! == actual,"native detached decode modified original")
+    }else{
+        assert(files.load(saved_id(),mut lines)==none and lines.is_empty(),"native absent saved fight")
+    }
+    assert(not fight.dirty and fight.peek_save()==none,"native loaded fight must be clean")
+    let over=fight.over()
+    fight.dirty=true // isolated detached serialization witness, not a live encounter
+    let packed=fight.peek_save() ?? panic("native detached packed projection")
+    assert(fight.take_save()==some(packed.copy()) and not fight.dirty and fight.peek_save()==none,"exact native take/peek")
+    let output=SavedFiles.at(join(dir.copy(),"{label}/projection"))
+    var writeLines=List<Entry>()
+    output.save(saved_id(),packed.copy(),mut writeLines)!
+    let projected=output.load(saved_id(),mut writeLines) else panic("native physical projection")
+    assert(writeLines.is_empty() and bytes(projected["data"].copy())==bytes(packed.copy()),"native physical projection differs")
+    var cold=DragonFight.load(projected,mut writeLines)
+    assert(writeLines.is_empty(),"native cold projected read diagnostic")
+    cold.dirty=true
+    assert(cold.peek_save()==some(packed.copy()),"native cold projected state differs")
+    let wasEmpty=fight.gateways.is_empty()
+    let previous=fight.gateways.copy()
+    fight.init(Uuid.from_ints([0,1,2,3]),seed)
+    assert(fight.dirty==wasEmpty and (if wasEmpty { fight.gateways.len()==20 } else { fight.gateways==previous }),"native gateway initialization")
+    let diag=if lines.is_empty(){String("-")}else{
+        assert(lines.len()==1,"native parse error count")
+        hex(lines[0].message.to_bytes())
+    }
+    println("case\t{label}\t{seed}\t{raw}\t{hex(bytes(packed))}\t{diag}\t{over}\t{csv(fight.gateways)}")
+}
+fn s(text:str)->Tag{return parse(String(text))!}
+pub fn main(){
+    let dir=join(temp_dir()!,"stock_dragon_fight_{Uuid.random().to_string()}")
+    make_dir_all(dir.copy())!
+    run(dir.copy(),String("absent"),0,none)
+    run(dir.copy(),String("no_data"),42,some(root(none)))
+    run(dir.copy(),String("non_map"),-42,some(root(some(Tag.Str(String("opaque"))))))
+    run(dir.copy(),String("defaults"),1,some(root(some(s(#"{}"#)))))
+    run(dir.copy(),String("full"),991,some(root(some(s(#"{needs_state_scanning:0b,dragon_killed:1b,previously_killed:1b,respawn_stage:"start",respawn_time:7,dragon_uuid:[I;1,-2,3,-4],exit_portal_location:[I;-17,64,91],gateways:[19,0,5,2],respawn_crystals:[[I;1,2,3,4],[I;-1,-2,-3,-4]],"fixture:unknown":{a:7b,tag:"untouched"}}"#)))))
+    run(dir.copy(),String("preparing"),-11,some(root(some(s(#"{respawn_stage:"preparing_to_summon_pillars",respawn_time:99L,gateways:[I;19,1,4]}"#)))))
+    run(dir.copy(),String("pillars"),-123456789,some(root(some(s(#"{respawn_stage:"summoning_pillars",respawn_time:-7.8d,gateways:[B;-1b,0b,19b]}"#)))))
+    run(dir.copy(),String("dragon"),123456789,some(root(some(s(#"{respawn_stage:"summoning_dragon",respawn_time:2147483648L,gateways:[L;4294967297L,-4294967297L,5L]}"#)))))
+    run(dir.copy(),String("end"),9999999,some(root(some(s(#"{needs_state_scanning:0b,dragon_killed:1b,respawn_stage:"end",respawn_time:3.9f}"#)))))
+    run(dir.copy(),String("over"),-9999999,some(root(some(s(#"{needs_state_scanning:0.0f,dragon_killed:0.5f,previously_killed:-1b,respawn_crystals:[]}"#)))))
+    run(dir.copy(),String("flags_stage_time"),5,some(root(some(s(#"{needs_state_scanning:"bad",dragon_killed:[],previously_killed:{},respawn_stage:"unknown_stage",respawn_time:"NaN",dragon_uuid:[I;1,2,3],exit_portal_location:[I;1,2],gateways:"opaque",respawn_crystals:"bad-list"}"#)))))
+    run(dir.copy(),String("lenient_partial"),6,some(root(some(s(#"{respawn_stage:4,dragon_uuid:[I;1,2,3,4,5],exit_portal_location:[I;1,2,3,4],gateways:["opaque"],respawn_time:9}"#)))))
+    let Tag.Compound(partial)=s(#"{dragon_uuid:[I;9,8,7,6],exit_portal_location:[I;1,2,3],respawn_stage:"start"}"#) else panic("partial source")
+    var fields=partial
+    fields.insert(String("respawn_crystals"),Tag.List([Tag.IntArray([1,2,3,4,5]),Tag.IntArray([5,6,7]),Tag.Str(String("bad")),Tag.IntArray([-8,7,6,5]),Tag.IntArray([-8,7,6,5])]))
+    run(dir.copy(),String("crystal_partial"),7,some(root(some(Tag.Compound(fields)))))
+    run(dir.copy(),String("crystal_array"),8,some(root(some(s(#"{respawn_crystals:[B;1b,2b,3b],gateways:[I;2,9,2]}"#)))))
+    run(dir.copy(),String("numeric_stream"),9,some(root(some(s(#"{dragon_uuid:[L;4294967296L,4294967297L,-4294967297L,4294967298L],exit_portal_location:[1.9d,-2.9d,3.8d],gateways:[1.9d,-2.9d,5.2d],respawn_crystals:[[L;1L,2L,3L,4L]],respawn_time:-3.9d}"#)))))
+    run(dir.copy(),String("empty_gateways"),-1,some(root(some(s(#"{gateways:[],respawn_stage:"start",respawn_crystals:[],respawn_time:0}"#)))))
+    for i in 0..64{
+        let seed=i64(i)*1000000007i64-13000003000i64
+        var fight=DragonFight()
+        fight.init(Uuid.from_ints([0,1,2,3]),seed)
+        println("seed\t{seed}\t{csv(fight.gateways)}")
+    }
+    for seed in [-9223372036854775808i64,9223372036854775807i64,0i64,-1i64,1i64]{
+        var fight=DragonFight()
+        fight.init(Uuid.from_ints([0,1,2,3]),seed)
+        println("seed\t{seed}\t{csv(fight.gateways)}")
+    }
+    remove_dir_all(dir)!
+}
