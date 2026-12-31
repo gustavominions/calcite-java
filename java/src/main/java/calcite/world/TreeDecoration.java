@@ -3,6 +3,7 @@ package calcite.world;
 import calcite.world.FeatureRegion.Pos;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +23,7 @@ final class TreeDecoration {
     private final Set<String> replaces,logs,leavesTag;
     private final Set<String> trunkThrough;
     private final int base,randA,randB,height,spreadAttempts,limit,upperLimit,lower,upper,middle,clipped;
-    private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three;
+    private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three,authoredStock;
     private final String trunkType,leafType;
     private final Map<?,?> trunkConfig,leafConfig;
     private final MangroveRoots roots;
@@ -30,6 +31,7 @@ final class TreeDecoration {
     private final List<TreeDecorators.Plan> decorators;
 
     TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts,Supplier<PlacedBlockFeature.Builder> readMossPatch) {
+        authoredStock=facts.ownsStockConfiguredFeature(raw);
         var tr=SurfaceAssets.map(raw.get("trunk_placer"));
         var fo=SurfaceAssets.map(raw.get("foliage_placer"));
         var size=SurfaceAssets.map(raw.get("minimum_size"));
@@ -116,7 +118,11 @@ final class TreeDecoration {
         }
     }
 
-    boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {
+    record RecordedGrowth(boolean lists,List<Pos> trunks,List<Pos> foliage){}
+    boolean place(FeatureRegion world,WorldgenRandom random,Pos p){return place(world,random,p,null);}
+    /** In-process source witness. The ordinary path supplies no observer and
+     * never copies the tracking data; an observer receives immutable rows. */
+    boolean place(FeatureRegion world,WorldgenRandom random,Pos p,java.util.function.Consumer<RecordedGrowth> observer) {
         int wanted=base+random.nextInt(randA+1)+random.nextInt(randB+1);
         int crown=spruce?Math.max(4,wanted-canopyHeight.draw(random)):canopyHeight!=null?canopyHeight.draw(random):
                 leafType.equals("minecraft:dark_oak_foliage_placer")?4:height;
@@ -130,7 +136,12 @@ final class TreeDecoration {
         Set<Pos> rootBlocks=roots==null?Set.of():new HashSet<>();
         if(roots!=null&&!roots.place(world,random,p,trunkOrigin,replaces,rootBlocks))return false;
         p=trunkOrigin;
-        var trunks=new HashSet<Pos>(); var leaves=new HashSet<Pos>();
+        // Native Grow.use_lists is chosen before the first trunk/foliage
+        // write, only where no decorator or hanging-Cherry lookup needs sets.
+        boolean lists=authoredStock&&roots==null&&decorators.isEmpty()&&!leafType.equals("minecraft:cherry_foliage_placer")
+                &&world.stockDetachedTreeTracking();
+        Collection<Pos> trunks=lists?new TreeGrowPositions.Trunks():new HashSet<>();
+        Collection<Pos> leaves=lists?new ArrayList<>():new HashSet<>();
         Set<Pos> decorations=decorators.isEmpty()?Set.of():new HashSet<>();
         var ground=p.move(0,-1,0);
         if(!trunkType.equals("minecraft:bending_trunk_placer")&&!trunkType.equals("minecraft:upwards_branching_trunk_placer"))
@@ -150,6 +161,7 @@ final class TreeDecoration {
         }
         for(var attachment:attachments)
             crown(world,random,attachment.anchor,leaves,attachment,spread,offset.draw(random),crown);
+        if(observer!=null)observer.accept(new RecordedGrowth(lists,List.copyOf(trunks),List.copyOf(leaves)));
         if(trunks.isEmpty()&&leaves.isEmpty()) return false;
         if(!decorators.isEmpty()) {
             List<Pos> logs=byHeight(trunks),foliage=byHeight(leaves),roots=byHeight(rootBlocks);
@@ -160,7 +172,8 @@ final class TreeDecoration {
         return true;
     }
 
-    static List<Pos> byHeight(Set<Pos> positions) {
+    static List<Pos> byHeight(Set<Pos> positions) {return byHeight((Collection<Pos>)positions);}
+    private static List<Pos> byHeight(Collection<Pos> positions) {
         if(positions.size()<2)return List.copyOf(positions);
         int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
         for(var p:positions){low=Math.min(low,p.y());high=Math.max(high,p.y());}
@@ -181,7 +194,7 @@ final class TreeDecoration {
         return java.util.Arrays.asList(sorted);
     }
 
-    private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves) {
+    private boolean leafAt(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves) {
         int old=w.state(p);
         if(value(old,"persistent","true")||!valid(old))return false;
         int result=leaf.state(w,r,p);
@@ -189,7 +202,7 @@ final class TreeDecoration {
         set(w,leaves,p,wet>=0?wet:result);
         return true;
     }
-    private void row(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
+    private void row(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice) {
         int extra=twice?1:0;
         for(int x=-radius;x<=radius+extra;x++)for(int z=-radius;z<=radius+extra;z++) {
             int dx=twice?Math.min(Math.abs(x),Math.abs(x-1)):Math.abs(x);
@@ -217,7 +230,7 @@ final class TreeDecoration {
             if(!skip)leafAt(w,r,p.move(x,y,z),leaves);
         }
     }
-    private void crown(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,Crown a,int radius,int offset,int height) {
+    private void crown(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,Crown a,int radius,int offset,int height) {
         int rad=radius+a.extra;boolean twice=a.doubleTrunk;
         switch(leafType) {
             case "minecraft:jungle_foliage_placer" -> {
@@ -300,7 +313,7 @@ final class TreeDecoration {
             }
         }
     }
-    private void hangingRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice) {
+    private void hangingRow(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice) {
         row(w,r,p,leaves,radius,y,twice);
         float chance=TreeDecorators.chance(leafConfig,"hanging_leaves_chance"),
                 extension=TreeDecorators.chance(leafConfig,"hanging_leaves_extension_chance");
@@ -316,7 +329,7 @@ final class TreeDecoration {
             }
         }
     }
-    private boolean extension(FeatureRegion w,WorldgenRandom r,Pos center,Pos p,float chance,Set<Pos> leaves) {
+    private boolean extension(FeatureRegion w,WorldgenRandom r,Pos center,Pos p,float chance,Collection<Pos> leaves) {
         if(Math.abs(center.x()-p.x())+Math.abs(center.y()-1-p.y())+Math.abs(center.z()-p.z())>=7||r.nextFloat()>chance)return false;
         return leafAt(w,r,p,leaves);
     }
@@ -324,7 +337,7 @@ final class TreeDecoration {
         boolean small=flip?(x>0&&z>0||z<0&&x<0):(x>0&&z<0||z>0&&x<0);
         return small?radius-1:partial?radius+1:radius;
     }
-    private void poplarRow(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice,int height,boolean flip) {
+    private void poplarRow(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice,int height,boolean flip) {
         boolean partial=y==height-1||y==height-2;
         float hole=TreeDecorators.chance(leafConfig,"side_hole_chance");
         for(int x=-radius;x<=radius+(twice?1:0);x++)for(int z=-radius;z<=radius+(twice?1:0);z++) {
@@ -334,7 +347,7 @@ final class TreeDecoration {
             if(ax+az<=radius*2-cut-removal)leafAt(w,r,p.move(x,y,z),leaves);
         }
     }
-    private void poplarLogs(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> leaves,int radius,int y,boolean twice,int height,boolean flip) {
+    private void poplarLogs(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice,int height,boolean flip) {
         boolean partial=y==height-1||y==height-2;
         for(int x=-radius;x<=radius+(twice?1:0);x++)for(int z=-radius;z<=radius+(twice?1:0);z++) {
             int ax=Math.abs(x),az=Math.abs(z),cut=rhombusCut(x,z,radius,partial,flip);
@@ -361,11 +374,11 @@ final class TreeDecoration {
     private static int draw(Map<?,?> m,String key,int min,int max,WorldgenRandom r) {
         return CarverProviders.integer(m.get(key),min,max).sample().draw(r);
     }
-    private boolean log(FeatureRegion w,WorldgenRandom r,Pos p,Set<Pos> trunks,String axis) {
+    private boolean log(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> trunks,String axis) {
         if(!validTrunk(w.state(p)))return false;
         putLog(w,r,p,trunks,axis);return true;
     }
-    private List<Crown> otherTrunk(FeatureRegion w,WorldgenRandom r,Pos p,int h,Set<Pos> trunks) {
+    private List<Crown> otherTrunk(FeatureRegion w,WorldgenRandom r,Pos p,int h,Collection<Pos> trunks) {
         var out=new ArrayList<Crown>();
         if(trunkType.equals("minecraft:giant_trunk_placer")||trunkType.equals("minecraft:mega_jungle_trunk_placer")) {
             for(int y=0;y<h;y++) {
@@ -465,7 +478,7 @@ final class TreeDecoration {
         }
         return out;
     }
-    private Crown cherryBranch(FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,Set<Pos> logs) {
+    private Crown cherryBranch(FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,Collection<Pos> logs) {
         int end=h-1+draw(trunkConfig,"branch_end_offset_from_top",-16,16,r);
         boolean away=continues||end<start;
         int distance=draw(trunkConfig,"branch_horizontal_length",2,16,r)+(away?1:0);
@@ -481,7 +494,7 @@ final class TreeDecoration {
         }
         return new Crown(target.move(0,1,0),0);
     }
-    private List<Crown> fork(FeatureRegion world,WorldgenRandom random,Pos origin,int height,Set<Pos> trunks) {
+    private List<Crown> fork(FeatureRegion world,WorldgenRandom random,Pos origin,int height,Collection<Pos> trunks) {
         var crowns=new ArrayList<Crown>();
         int lean=HORIZONTAL[random.nextInt(4)],leanHeight=height-random.nextInt(4)-1,bends=3-random.nextInt(3);
         int[] step=NetherDecoration.SIDES[lean];
@@ -512,7 +525,7 @@ final class TreeDecoration {
         return crowns;
     }
 
-    private List<Pos> fancy(FeatureRegion world,WorldgenRandom random,Pos p,int clipped,Set<Pos> trunks) {
+    private List<Pos> fancy(FeatureRegion world,WorldgenRandom random,Pos p,int clipped,Collection<Pos> trunks) {
         int computed=clipped+2,trunkHeight=(int)Math.floor((double)computed*.618),trunkTop=p.y()+trunkHeight;
         double ratio=(double)computed/13.0;
         int clusters=Math.min(1,(int)Math.floor(1.382+ratio*ratio));
@@ -545,7 +558,7 @@ final class TreeDecoration {
         return finished;
     }
 
-    private boolean limb(FeatureRegion world,WorldgenRandom random,Pos a,Pos end,Set<Pos> trunks,boolean place) {
+    private boolean limb(FeatureRegion world,WorldgenRandom random,Pos a,Pos end,Collection<Pos> trunks,boolean place) {
         if(!place&&a.equals(end)) return true;
         int dx=end.x()-a.x(),dy=end.y()-a.y(),dz=end.z()-a.z();
         int steps=Math.max(Math.abs(dx),Math.max(Math.abs(dy),Math.abs(dz)));
@@ -572,7 +585,7 @@ final class TreeDecoration {
         return (float)Math.sqrt(radius*radius-adjacent*adjacent)*.5f;
     }
 
-    private void putLog(FeatureRegion world,WorldgenRandom random,Pos at,Set<Pos> positions,String axis) {
+    private void putLog(FeatureRegion world,WorldgenRandom random,Pos at,Collection<Pos> positions,String axis) {
         if(!validTrunk(world.state(at))) return;
         int result=trunk.state(world,random,at);
         int change=axis==null?-1:FeatureFacts.property(result,"axis",axis);
@@ -612,9 +625,9 @@ final class TreeDecoration {
         }
     }
 
-    private void finish(FeatureRegion world,Set<Pos> trunks,Set<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
+    private void finish(FeatureRegion world,Collection<Pos> trunks,Collection<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
         var shape=TreeVoxelShape.bounded(List.of(trunks,leaves,roots,decorations));
-        if(shape==null){world.sparseLiveTree();finishSparse(world,trunks,leaves,roots,decorations);return;}
+        if(shape==null){world.sparseLiveTree();finishSparse(world,TreeGrowPositions.legacySet(trunks),TreeGrowPositions.legacySet(leaves),roots,decorations);return;}
         // Native TreeFeature.finish starts with trunks, decorations and
         // roots full, but leaves are not full until distance propagation.
         for(var p:trunks)shape.fill(p);

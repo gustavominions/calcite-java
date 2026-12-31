@@ -221,6 +221,13 @@ final class FeatureFacts {
         return SurfaceAssets.map(tags.get(type)).get(ClimateRouter.qualified(name));
     }
 
+    /** Identity of the pinned authored configured feature, not an equal
+     * inline or selected-pack definition. */
+    boolean ownsStockConfiguredFeature(Object raw){
+        for(Object value:SurfaceAssets.map(tags.get("feature")).values())if(value==raw)return true;
+        return false;
+    }
+
     Object definition(String type,String name) {
         var result=findDefinition(type,name);
         if(result==null) throw new IllegalArgumentException("no "+type+" named "+name);

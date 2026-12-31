@@ -1,0 +1,128 @@
+/// Actual native detached Grow.use_lists and its ordered finish input/output.
+module test.stock_tree_grow_lists_fixture
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import math.mth.{SinTable}
+import random.any.{AnyRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import random.worldgen.{WorldgenRandom}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{Zoom}
+import worldgen.codec.{map_of}
+import worldgen.density.{data_json}
+import worldgen.facts.{Facts}
+import worldgen.generator.{Parked,GenSetup,decorated_chunk}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.scheduler.{Generator}
+import worldgen.state_providers.{Providers}
+import worldgen.survive.{Env}
+import worldgen.terrain.{air_filled}
+import worldgen.trees.{Grow,Pos,read_tree,grow,finish}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn track(out:mut List<u8>,rows:List<Pos>){word(mut out,u32.wrap(rows.len()));for p in rows{num(mut out,p.x);num(mut out,p.y);num(mut out,p.z)}}
+fn physical(folder:String,raw:List<u8>,at:ChunkPos,logs:mut List<Entry>){
+    make_dir_all(folder.copy())!
+    write(join(folder.copy(),"raw.nbt"),raw.copy())!
+    let path=join(folder,"region");make_dir_all(path.copy())!
+    var files=RegionStorage.new(path.copy(),true)
+    files.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    files.close()!
+    var cold=RegionStorage.new(path,true)
+    let body=cold.read_stored(at,mut logs)! ?? panic("native cold full")
+    let got=unpack(at,body,mut logs)! ?? panic("native full raw")
+    assert(got==raw,"native cold tree FULL bytes")
+    cold.close()!
+}
+pub fn main(){
+    assert(args().len()==2,"pinned vanilla jar and output folder")
+    let folder=args()[1].copy()
+    var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy()}
+    let format=ChunkFormat.new(regs)!
+    let data=Data.of_zip(jar.copy());let sin=SinTable.new()
+    let forest=biomes.id(Identifier{namespace:"minecraft",path:"forest"})!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let dirt=f.default_state(f.named_block(String("dirt"))!)
+    let grass=f.default_state(f.named_block(String("grass_block"))!)
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:64,sea:0},sky_light:true,gen_depth:64}
+    for name in ["acacia","azalea_tree","birch","dark_oak","fancy_oak","jungle_bush","jungle_tree_no_vine","oak","pine","spruce"]{
+        let id="minecraft:{name}"
+        var providers=Providers.new()
+        let tree=read_tree(mut providers,data,f,rd,map_of(data_json(data,id.copy(),String("feature"))!)!)!
+        assert(tree.decorators.is_empty(),"native ordinary undecorated authoring")
+        let blocked=name=="oak" or name=="acacia" or name=="dark_oak"
+        for scene in 0..(if blocked{3}else{2}){
+            let seed=if scene==0{42i64}else if scene==1{-47i64}else{81251i64}
+            let x=if scene==1{15}else{8};let z=if scene==1{0}else{8}
+            var chunks=List<RegionChunk>();var zoomed=List<Shared<List<i32>>>()
+            for ci in 0..9{
+                var filled=air_filled(0,64)
+                for i in 0..256usize{filled.set_state(i,bedrock);for y in 1..8usize{filled.set_state(y*256+i,dirt)};filled.set_state(8*256+i,grass)}
+                filled.ocean_floor=[9;256];filled.world_surface=[9;256]
+                if scene==2 and ci==4{filled.set_state(10*256+8*16+8,stone)}
+                chunks.push(RegionChunk.of(f,filled));zoomed.push(Shared([forest;256]))
+            }
+            var r=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:64,seed:seed,chunks:zoomed},seed,0,AnyRandom.of(true,seed))
+            var random=WorldgenRandom.new(XoroshiroRandom.new(seed));var grown=Grow.new()
+            let made=grow(e,providers,sin,mut r,mut random,tree,mut grown,x,9,z)!
+            assert(grown.use_lists,"actual native detached list owner")
+            var tracking=List<u8>();track(mut tracking,grown.trunks_list);track(mut tracking,grown.foliage_list)
+            let trunks=grown.trunks_list.len();let leaves=grown.foliage_list.len()
+            var distinct=Set<Pos>();for p in grown.foliage_list{distinct.insert(p)}
+            let duplicates=leaves-distinct.len()
+            let placed=made and not grown.is_empty() and finish(e,mut r,mut random,tree,grown)!
+            let tail=random.next_long()
+            var states=List<u8>();var marks=List<u8>()
+            for c in r.chunks{
+                for i in 0..16384usize{word(mut states,if i<c.filled.state_len(){c.filled.state_at(i)}else{f.ids.air_state})}
+                for marked in c.filled.marked{word(mut marks,u32.wrap(marked.len()));for m in marked{word(mut marks,u32(m))}}
+                for ticks in [c.block_ticks.copy(),c.fluid_ticks.copy()]{word(mut marks,u32.wrap(ticks.len()));for t in ticks{word(mut marks,t.kind);num(mut marks,t.x);num(mut marks,t.y);num(mut marks,t.z);num(mut marks,t.priority)}}
+            }
+            println("tree|{name}|{scene}|{seed}|{if placed{1}else{0}}|{tail}|{trunks}|{leaves}|{duplicates}|{hex(sha256(tracking))}|{hex(sha256(states))}|{hex(sha256(marks))}")
+            if placed and scene==0 and (name=="oak" or name=="dark_oak" or name=="fancy_oak"){
+                var structures=JavaHashMap<String,Tag>();structures.insert("starts",Tag.Compound(JavaHashMap<String,Tag>()));structures.insert("References",Tag.Compound(JavaHashMap<String,Tag>()))
+                let parked=Parked{x:0,z:0,made:r.chunks[4].copy(),biomes:[forest;256],structures:Tag.Compound(structures),decorated:true}
+                let (chunk,rest)=decorated_chunk(table,parked)
+                let at=ChunkPos{x:0,z:0};var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut raw)!
+                physical(join(folder.copy(),"{name}"),raw.copy(),at,mut logs)
+                println("physical|{name}|{raw.len()}|{hex(sha256(raw))}")
+            }
+        }
+    }
+    // Actual ordinary taiga generator (not an explicitly configured/tree-only scene).
+    let setup=GenSetup{settings:String("minecraft:overworld"),blocks:blocks.copy(),fluids:fluids,biomes:biomes,table:table,uncarvable:blocks.tag_values(String("uncarvable")),seed:-47,structures:false}
+    var generator=Generator.new(data,setup)!
+    let at=ChunkPos{x:8,z:-18};let (chunk,rest)=generator.full(at.x,at.z)!
+    var actual=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut actual)!
+    physical(join(folder,"taiga"),actual.copy(),at,mut logs)
+    println("full|{at.x}|{at.z}|{actual.len()}|{hex(sha256(actual))}")
+}
