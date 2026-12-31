@@ -3792,6 +3792,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int GROUND_PATH_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
     private static final int GROUND_PATH_DIRT=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
     @Override public calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,BlockPos goal,float width,float height){
+        return neutralGroundPath(feet,goal,width,height,16,1,true,3);
+    }
+    @Override public calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,BlockPos goal,float width,float height,int maxFall){
+        return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall);
+    }
+    private calcite.game.MobPathSearch.Path neutralGroundPath(Vec3 feet,BlockPos goal,float width,float height,int range,int reach,boolean floats,int maxFall){
         if(!stockGroundNavigation()||width<=0||width>=1||height<=0||height>2
                 ||feet.y()<minY+4||feet.y()>=maxY-4||goal.y()<minY+4||goal.y()>=maxY-4
                 ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z()))
@@ -3804,11 +3810,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 int state=reads.state(at).orElse(-1);
                 if(state!=EMBEDDED_STONE&&state!=GROUND_PATH_GRASS&&state!=GROUND_PATH_DIRT&&!climbExitAir(state))throw StockGroundPath.Unproved.INSTANCE;
                 return state;
-            });
+            },range,reach,floats,maxFall);
         }catch(StockGroundPath.Unproved unproved){return null;}
     }
     @Override public boolean stockGroundFollow(){return stockGroundNavigation();}
-    @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){
+    @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return groundFence(feet,24);}
+    @Override public StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return groundFence(feet,43);}
+    private StockGroundFollow.Fence groundFence(Vec3 feet,int radius){
         if(!stockGroundFollow())return null;
         var rows=new ArrayList<StockGroundFollow.Column>();
         // Native createPath opens maxPathLength + 8 around the body.
@@ -3816,7 +3824,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // absence remains absence, never a holder acquisition.
         int bx=floor(feet.x()),bz=floor(feet.z());
         try{
-            for(int x=(bx-24)>>4;x<=(bx+24)>>4;x++)for(int z=(bz-24)>>4;z<=(bz+24)>>4;z++){
+            for(int x=(bx-radius)>>4;x<=(bx+radius)>>4;x++)for(int z=(bz-radius)>>4;z<=(bz+radius)>>4;z++){
                 var pos=new ChunkPos(x,z);long stamp=level.fullResidencyOrder(pos);
                 if(stamp==0){rows.add(new StockGroundFollow.Column(pos,0,null,0));continue;}
                 var body=level.editable(pos).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);

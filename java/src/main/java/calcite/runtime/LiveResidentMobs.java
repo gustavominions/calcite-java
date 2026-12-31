@@ -272,6 +272,10 @@ final class LiveResidentMobs {
         StockChickenTravel chickenTravel;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
+            if(groundZombie!=null){
+                attackDelay=Math.max(attackDelay,groundZombie.untilAttack()+1);groundZombie=null;
+                ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;
+            }
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(sheepTravel!=null){sheepTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
@@ -289,6 +293,7 @@ final class LiveResidentMobs {
         int repath,attackDelay;
         StockZombieMeleeGoal airborneMelee;
         boolean airborneMeleeLost;
+        StockGroundZombieChase.State groundZombie;
         final LiveBlazeBehavior blaze;
         StockBlazeAir.State blazeAir;
         boolean blazeRunning;
@@ -433,7 +438,7 @@ final class LiveResidentMobs {
             }
             return bounds;
         }
-        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
+        View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,(byte)(flags|(groundZombie!=null&&groundZombie.arms()>=5&&groundZombie.untilAttack()<10?4:0)),
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
                 hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks);}
@@ -576,6 +581,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.airBreed!=null)return Optional.of(mob.airBreed.voice().random());
         if(mob!=null&&mob.chickenTravel!=null)return Optional.of(mob.chickenTravel.stroll().voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
+        if(mob!=null&&mob.groundZombie!=null)return Optional.of(mob.groundZombie.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
         if(mob!=null&&mob.cactusRandom!=null)return Optional.of(mob.cactusRandom.snapshot());
@@ -1096,6 +1102,15 @@ final class LiveResidentMobs {
             if(mob.blazeAir==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
+        if(canonicalGroundZombie(mob)&&ambientSounds!=null){
+            if(birth!=null)mob.groundZombie=StockGroundZombieChase.State.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.groundZombie=StockGroundZombieChase.State.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.groundZombie!=null){add(mob);return true;}
+        }
         // The no-travel, below-world ordinary body has the complete
         // base/voice/death owner independent of the dry terrain witness.
         if(canonicalSavedVoid(mob)&&!world.mobDrops()&&ambientSounds!=null){
@@ -1292,6 +1307,14 @@ final class LiveResidentMobs {
                 &&m.velocity.x()==0&&m.velocity.z()==0&&m.velocity.y()<0&&m.velocity.y()>=-.2
                 &&Double.doubleToRawLongBits(m.fallDistance)==0
                 &&world.nativeSheepFood(m.pos)!=null;
+    }
+    private boolean canonicalGroundZombie(Mob m){
+        return m.name.equals("minecraft:zombie")&&!m.noAi()&&!m.baby()&&m.ground&&!m.noGravity&&m.persistent()
+                &&m.health==m.type.health()&&m.home==null&&m.fireTicks==0&&m.followRange==35
+                &&m.air==300&&m.frozenTicks==0&&m.death==0&&m.hurtTime==0&&m.damageCooldown==0
+                &&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.fallDistance==0&&LiveItemEntities.boundedDryCarry(m.velocity)&&knownCarryPeer(m)&&m.equipment.isEmpty()
+                &&plainLifecycle(m.original.children())&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE;
     }
     private boolean canonicalBlazeAir(Mob m){
         return m.blaze!=null&&!m.noAi()&&!m.ground&&m.health==m.type.health()&&m.home==null&&m.fireTicks==0
@@ -1783,6 +1806,17 @@ final class LiveResidentMobs {
             }else if(m.blaze!=null){
                 // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
                 brightIdle(m);
+            }
+            if(m.groundZombie!=null){
+                if(!sunDue&&tickNativeGroundZombie(m,from,owner,gameTime,difficulty)){
+                    finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();
+                    m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                // An unproved turn may run other goals. Do not restart a
+                // partial navigation or deliver a duplicate goal strike.
+                m.attackDelay=Math.max(m.attackDelay,m.groundZombie.untilAttack()+1);
+                m.groundZombie=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.blazeAir!=null){
                 if(tickNativeBlazeAir(m,from,owner,blazeWet)){
@@ -2466,6 +2500,74 @@ final class LiveResidentMobs {
     }
     LiveBlazeBehavior.View blazeAirView(UUID id){
         var m=mobs.get(id);return m==null||m.blazeAir==null?null:m.blaze.view(m.blazeAir.attacking());
+    }
+    StockGroundZombieChase.View nativeGroundZombie(UUID id){
+        var m=mobs.get(id);return m==null||m.groundZombie==null?null:StockGroundZombieChase.view(m.groundZombie);
+    }
+    private boolean tickNativeGroundZombie(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime,int difficulty)throws IOException{
+        if(owner==null||ambientSounds==null||!canonicalGroundZombie(m)||m.movementEmissionLost||inRain(m)
+                ||sunBurning==null||world.mobGriefing()||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
+                ||!Objects.equals(m.target,m.groundZombie.target())||!world.residentSearchAccessible(from)
+                ||world.residentInWater(m.box())||world.residentInLava(m.box())
+                ||world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE||players.size()!=1||mobs.size()!=1)return false;
+        // Current ordinary permitted player from the existing roster.
+        // The native first Nearest player success excludes other target
+        // selectors. Any new profile/identity retires this private state.
+        teams.refresh();
+        var e=players.entrySet().iterator().next();var who=e.getKey();var player=e.getValue();
+        if(!mayTarget(m,who,player)||!player.sight().equals(ResidentHostileSight.PLAIN)
+                ||!Double.isFinite(player.sight().score(false,m.pos,m.pos.y()+m.eyeHeight(),player.position(),m.followRange)))return false;
+        var eye=new Vec3(m.pos.x(),m.pos.y()+m.eyeHeight(),m.pos.z());
+        Boolean visible=world.stockSlimeSight(eye,new Vec3(player.position().x(),player.position().y()+player.eyes(),player.position().z()));
+        if(visible==null)return false;
+        // Native Mob.getMaxFallDistance with its selected target, stock max
+        // health and the world's actual difficulty (not the farm's 3).
+        int maxFall=3+Math.max(0,(int)(m.health-m.type.health()*.33F)-(3-difficulty)*4);
+        var step=StockGroundZombieChase.tick(m.groundZombie,m.id,m.age+1,gameTime,m.pos,(float)m.width(),m.ground,who,
+                player.position(),visible,m.meleeReach.meets(m.box(),player.box()),m.presentation.silent(),new StockGroundZombieChase.Search(){
+                    public BlockPos goal(Vec3 at){return world.groundNavigationTarget(navTarget(at));}
+                    public calcite.game.MobPathSearch.Path find(BlockPos at){return world.nativeGroundZombiePath(m.pos,at,(float)m.width(),(float)m.height(),maxFall);}
+                    public StockGroundFollow.Fence fence(){return world.nativeGroundZombieFence(m.pos);}
+                    public boolean current(StockGroundFollow.Fence held){return world.nativeGroundFollowCurrent(held);}
+                    public Double groundY(Vec3 wanted){return world.nativeGroundFollowY(wanted,(float)m.height());}
+                });
+        // The ordinary contact/damage lane is independent. Do not
+        // assume a reach strike can be committed through the isolated mover.
+        if(step==null||step.strike())return false;
+        var path=step.next().nav();
+        var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,path.wanted(),path.moveSpeed(),StockGroundMotion.Jump.REST);
+        if(control.lifted())return false;
+        var wanted=control.wanted();
+        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        try{
+            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
+            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F||!floor.move().onGround())return false;
+            var moved=floor.move();var at=moved.position();
+            if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean audible=distance>m.nextEmissionStep;
+            if(audible){
+                if(!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
+                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
+            }else if(!world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            // Whole candidate physical sweep, held terrain and the
+            // current peer have been checked. Only then publish its clocks.
+            if(step.ambient()!=null)ambientSounds.accept(step.ambient());
+            if(audible&&!m.presentation.silent())ambientSounds.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                    "minecraft:entity.zombie.step",calcite.wire.PlaySoundPackets.Source.HOSTILE,.15F,0),at,1F));
+            m.moveEmissionDistance=distance;if(audible)m.nextEmissionStep=(float)((int)distance+1L);
+            m.noAction++;m.target=who;m.nearestPlayerGoal=true;m.unseen=step.next().unseen();m.dx=m.dz=0;
+            path.publishRemaining(m.path);m.pathTarget=path.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+            if(m.look==null)m.look=new ResidentLookControl(m.yaw);
+            m.look.at(player.position(),player.eyes(),30F,30F);
+            m.yaw=control.yaw();m.pitch=m.look.tick(m.pos,m.eyeHeight(),!path.done());m.look.body(m.pos,at,m.yaw);
+            var c=moved.velocity();m.velocity=StockGroundMotion.velocity(new Vec3(c.x(),0,c.z()),true,false);
+            m.fallDistance=0;m.groundZombie=null;relocate(m,at);m.ground=true;m.groundZombie=step.next();
+            if(m.nativeBodyRandom)m.aiRandom.restore(m.groundZombie.random());
+            return true;
+        }finally{world.discardNativeResidentReads();}
     }
     private boolean tickNativeBlazeAir(Mob m,ChunkPos from,LiveItemEntities owner,boolean wet)throws IOException{
         if(owner==null||ambientSounds==null||wet||inRain(m)||!canonicalBlazeAir(m)

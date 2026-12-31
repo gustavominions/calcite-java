@@ -103,11 +103,16 @@ final class LiveResidentMobTracker {
                     fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
                 }else if(ordinaryMeta||old.health()!=mob.health())out.add(metadata(mob,false));
+                // Slot 15 is independently dirty when an ordinary zombie's
+                // actual attack goal raises or lowers its arms. Explicitly
+                // write zero on withdrawal, not just nondefault pairing rows.
+                boolean mobFlagsChanged=old.flags()!=mob.flags()
+                        &&(mob.flags()==0||!ordinaryMeta&&old.health()==mob.health());
                 boolean flagsChanged=old.sharedFlags()!=mob.sharedFlags();
                 boolean nameChanged=!Objects.equals(old.presentation().name(),mob.presentation().name());
                 boolean particlesChanged=!old.effects().particles().equals(mob.effects().particles());
                 boolean ambienceChanged=old.effects().ambient()!=mob.effects().ambient();
-                if(flagsChanged||airChanged||frozenChanged||nameChanged||particlesChanged||ambienceChanged){
+                if(flagsChanged||mobFlagsChanged||airChanged||frozenChanged||nameChanged||particlesChanged||ambienceChanged){
                     var fields=new ArrayList<PlayEntityMetadata.Field>(4);
                     if(flagsChanged)fields.add(sharedFlags(mob));
                     if(airChanged)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,mob.air())));
@@ -115,6 +120,7 @@ final class LiveResidentMobTracker {
                     if(frozenChanged)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,mob.frozenTicks())));
                     if(particlesChanged)fields.add(effectParticles(mob));
                     if(ambienceChanged)fields.add(effectAmbience(mob));
+                    if(mobFlagsChanged)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
                     out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
                 }
                 if(!sync&&angle(old.headYaw())!=angle(mob.headYaw()))

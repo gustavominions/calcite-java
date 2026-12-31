@@ -388,6 +388,8 @@ public final class LiveItemEntities {
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
+        default calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height,int maxFall){return null;}
+        default StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return null;}
         default boolean stockGroundFollow(){return false;}
         /** Native Stroll's ten actual held local land/default choices. */
         default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land,String species,
@@ -2878,6 +2880,7 @@ public final class LiveItemEntities {
     StockSheepTravel nativeSheepTravel(UUID victim){check();return mobs.nativeSheepTravel(victim);}
 
     StockGroundFollow.View nativeGroundFollow(UUID victim){check();return mobs.nativeGroundFollow(victim);}
+    StockGroundZombieChase.View nativeGroundZombie(UUID victim){check();return mobs.nativeGroundZombie(victim);}
     StockChickenTravel nativeChickenTravel(UUID victim){check();return mobs.nativeChickenTravel(victim);}
     StockPigStroll.State nativePigStroll(UUID victim){check();return mobs.nativePigStroll(victim);}
     StockPigStroll.State nativeFarmStroll(UUID victim){check();return mobs.nativeFarmStroll(victim);}
