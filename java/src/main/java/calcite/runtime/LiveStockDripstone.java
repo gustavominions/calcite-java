@@ -15,6 +15,8 @@ final class LiveStockDripstone {
             EMPTY=R.blockStates().decode(new StringTag("minecraft:cauldron")),WATER_CAULDRON=R.blockTypeId("minecraft:water_cauldron"),
             POINTED=R.blockTypeId("minecraft:pointed_dripstone"),
             WATER_BLOCK=R.blockTypeId("minecraft:water"),LAVA_BLOCK=R.blockTypeId("minecraft:lava");
+    private LiveColdIcicle coldIcicles;
+    void bindColdIcicles(){coldIcicles=new LiveColdIcicle(world,fluids,kind);}
     private final LivePlayWorld world;
     private final LiveFluidWorld fluids;
     private final IntUnaryOperator kind;
@@ -45,6 +47,7 @@ final class LiveStockDripstone {
      * stone-rooted geometry terminates transfer; growth stops at stone. */
     private static boolean noTransfer(RandomGenerator random){random.nextFloat();random.nextFloat();return true;}
     boolean tick(int state,BlockPos at,RandomGenerator random){
+        if(coldIcicles!=null&&LiveColdIcicle.handles(state))return coldIcicles.tick(state,at,random);
         // Same-type downward dry chain, top rooted under ordinary stone. Native
         // growth immediately rejects this exact support before any further draw.
         if(!dryDownPointed(state)||world.state(at).orElse(-1)!=state||world.state(at.offset(0,1,0)).orElse(-1)!=STONE)return false;

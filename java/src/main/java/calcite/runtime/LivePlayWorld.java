@@ -1093,6 +1093,37 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Native cold icicle's new hanging tip and vertical thickness shape
+     * updates share one held physical step. Publish creation flags3, then
+     * the lower-to-upper native shape-following flags2 changes. */
+    boolean canCommitColdIcicle(LiveColdIcicle.Growth plan,LiveFluidWorld fluids)throws IOException{
+        check();
+        if(!LiveColdIcicle.valid(plan)||!fluids.air(plan.target())||!stablePassiveSupport())return false;
+        var root=plan.root();var at=new ChunkPos(root.x()>>4,root.z()>>4);var held=level.editable(at);
+        if(held.isEmpty())return false;
+        for(int i=0;i<plan.chain().size();i++)
+            if(level.block(root.offset(0,-i,0)).orElse(-1)!=plan.chain().get(i))return false;
+        for(var change:plan.changes())
+            if(level.block(change.pos()).orElse(-1)!=change.before()||
+                    !LiveChunkEditor.canReplace(held.get(),position(change.pos()),change.after()))return false;
+        return true;
+    }
+    boolean commitColdIcicle(LiveColdIcicle.Growth plan,LiveFluidWorld fluids)throws IOException{
+        check();flush();
+        if(!canCommitColdIcicle(plan,fluids))return false;
+        var lighting=level.lighting();
+        for(var change:plan.changes())
+            if(lighting.editBlock(position(change.pos()),change.after())!=change.before())
+                throw new IllegalStateException("cold icicle source changed after preflight");
+        var step=lighting.finishStep();boolean first=true;
+        for(var change:plan.changes()){
+            var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(change.pos().pack(),change.after()),
+                    first?step.changes():List.of(),first?step.lights():List.of());
+            queueReplacement(edit,change.before(),change.flags());first=false;
+        }
+        flush();return true;
+    }
+
     /** A stock bulb receiver's rising feedback precedes the flags-3
      * outward block publication, once that exact edit is durable. */
     boolean replaceCopperBulbPower(BlockPos pos,int expected,int state,Runnable sound)throws IOException{

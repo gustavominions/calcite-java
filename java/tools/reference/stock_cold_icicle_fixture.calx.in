@@ -1,0 +1,163 @@
+// Native source-body witness for known dry cold local icicle growth.
+// Source extractor inserts the original growth and thickness functions.
+// No native Level, hot falling effects, drop, plugin or network owner.
+module test.stock_cold_icicle
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.level_writer.{UPDATE_LIMIT}
+import worldgen.facts.{Facts,UP,DOWN,EMPTY_FLUID,WATER_FLUID,opposite,step_y}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+pub interface BlockAccess{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32)
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32)
+}
+pub interface BlockLevel{
+    fn water_evaporates(self,x:i32,y:i32,z:i32)->bool
+    fn block_light(self,x:i32,y:i32,z:i32)->i32
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+}
+pub interface RandomSource{
+    fn next_float(mut self)->f32
+    fn next_int_below(mut self,bound:i32)->i32
+}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn ident(name:str)->Identifier{return Identifier{namespace:"minecraft",path:String(name)}}
+fn make_facts()->Facts{
+    var blocks=registry(5,"block")
+    blocks.tags.push(Tag{name:ident("speleothems"),values:[
+        blocks.id_named(String("icicle"))!,blocks.id_named(String("pointed_dripstone"))!,blocks.id_named(String("sulfur_spike"))!]})
+    blocks.tags.push(Tag{name:ident("melts_icicle_above"),values:[blocks.id_named(String("magma_block"))!]})
+    return Facts.new(blocks,with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+}
+fn named(f:Facts,name:str)->u32{
+    return f.default_state(f.block_named(String(name))!)
+}
+fn icicle(f:Facts,attached:bool,thickness:str,down:bool)->u32{
+    var s=named(f,"minecraft:icicle")
+    s=f.with_bool(s,String("attached"),attached)!
+    s=f.with_name(s,String("thickness"),String(thickness))!
+    s=f.with_name(s,String("vertical_direction"),if down{String("down")}else{String("up")})!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+fn thick(n:usize,i:usize)->str{
+    if i==n-1{return "tip"}
+    if i==n-2{return "frustum"}
+    if i==0{return "base"}
+    return "middle"
+}
+// Falling, destruction, wet or scheduled callbacks must be unreachable.
+fn spawn_falling_stalactite<L:BlockAccess+BlockLevel>(f:Facts,level:mut L,state:u32,x:i32,y:i32,z:i32) ! Thrown{
+    _=(f.ids.air_state,try level.state(f,x,y,z),state)
+    level.schedule_block(f.block(state),x,y,z,0,0)
+    panic("unadmitted falling")
+}
+fn destroy_block<L:BlockAccess+BlockLevel>(e:Env,level:mut L,x:i32,y:i32,z:i32,drop:bool,breaker:i32?,limit:i32)->bool ! Thrown{
+    _=(try level.state(e.facts,x,y,z),drop,breaker,limit)
+    level.schedule_block(e.facts.ids.air,x,y,z,0,0)
+    panic("unadmitted destruction")
+}
+fn can_survive<L:BlockAccess>(e:Env,level:L,state:u32,x:i32,y:i32,z:i32)->bool ! Thrown{
+    // Actual adapter geometry: packed ice or another dry same-block
+    // icicle above a downwards shape. No other support branch is supplied.
+    let above=try level.state(e.facts,x,y+1,z)
+    return above==named(e.facts,"minecraft:packed_ice") or e.facts.block(above)==e.facts.block(state)
+}
+struct Local{
+    f:Facts
+    random:LegacyRandom
+    ceiling:u32
+    cells:List<u32>
+    notices:List<(i32,u32,i32)>=List<(i32,u32,i32)>()
+}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts.ids.air_state
+        if x!=8 or z!=8{return AIR_STATE}
+        if y==65{return self.ceiling}
+        let i=64-y
+        if i>=0 and usize.wrap(i)<self.cells.len(){return self.cells[usize.wrap(i)]}
+        return AIR_STATE
+    }
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(fluid,x,y,z);panic("wet branch")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.ceiling,block,x,y,z);return false}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){
+        _=(block,x,y,z,delay,priority);panic("unsupported support branch")
+    }
+}
+impl BlockLevel for Local{
+    fn water_evaporates(self,x:i32,y:i32,z:i32)->bool{_=(self.ceiling,x,y,z);return false}
+    fn block_light(self,x:i32,y:i32,z:i32)->i32{_=(self.ceiling,x,y,z);return 0}
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert(x==8 and z==8 and flags==3 and limit==UPDATE_LIMIT)
+        let index=usize.wrap(64-y)
+        assert(index>0 and index<self.cells.len() and self.cells[index]==AIR_STATE)
+        self.cells[index]=state;self.notices.push((y,state,flags))
+        // Propagate only the exact upward same-chain shape callbacks.
+        // This supported local fixture has no side effects in its air shell.
+        let env=Env{facts:self.f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+        var i=index
+        while i>0{
+            i-=1
+            let now=self.cells[i]
+            let changed=speleothem_updated(env,mut self,now,x,64-i32.wrap(i),z,DOWN)!
+            if now==changed{break}
+            self.cells[i]=changed
+            self.notices.push((64-i32.wrap(i),changed,2))
+        }
+        return true
+    }
+}
+impl RandomSource for Local{
+    fn next_float(mut self)->f32{return self.random.next_float()}
+    fn next_int_below(mut self,bound:i32)->i32{return self.random.next_int_below(bound)}
+}
+/* ICICLE_SOURCE */
+/* THICKNESS_SOURCE */
+fn values(rows:List<u32>)->String{
+    var out=String()
+    for i in 0..rows.len(){
+        if i>0{out.push_str(", ")}
+        out.push_str("{rows[i]}")
+    }
+    return out
+}
+fn notices(rows:List<(i32,u32,i32)>)->String{
+    if rows.is_empty(){return String("-")}
+    var out=String()
+    for (i,(y,state,flag)) in rows.enumerate(){
+        if i>0{out.push_str(";")}
+        out.push_str("{y}:{state}:{flag}")
+    }
+    return out
+}
+pub fn main(){
+    let f=make_facts()
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    for n in 1usize..6{
+        for scene in 0usize..6{
+            var before:List<u32>=[0u32,0u32,0u32,0u32,0u32,0u32,0u32]
+            for i in 0..n{before[i]=icicle(f,i==0,thick(n,i),true)}
+            if scene==2{before[n]=named(f,"minecraft:stone")}
+            if scene==3{before[n]=icicle(f,false,"tip",false)}
+            let ceiling=named(f,if scene==4{"minecraft:stone"}else{"minecraft:packed_ice"})
+            let seed=if scene==0{0i64}else{5120i64}
+            let chosen=if scene==5 and n>1{1usize}else{0usize}
+            var local=Local{f:f.copy(),random:LegacyRandom.new(seed),ceiling:ceiling,cells:before.copy()}
+            icicle_random(env,mut local,before[chosen],8,64-i32.wrap(chosen),8)!
+            println("{n}\t{scene}\t{chosen}\t{ceiling}\t{values(before)}\t{values(local.cells)}\t{local.random.raw_seed()}\t{notices(local.notices)}")
+        }
+    }
+}

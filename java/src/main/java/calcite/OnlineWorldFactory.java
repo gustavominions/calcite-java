@@ -294,6 +294,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 }
                 live.bindNaturalLeafDecay(owner,liveLoot);
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));
+                if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()
+                        &&dimension.equals("minecraft:overworld")&&realm.type().equals(dimension))
+                    live.bindStockColdIcicles();
                 live.bindEyeblossomFeedback(publications,dimension);
                 return live;
             }, 2, 2, workerCount, 8,

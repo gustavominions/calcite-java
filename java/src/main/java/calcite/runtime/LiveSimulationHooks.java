@@ -22,6 +22,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final LiveBlockUpdates blocks;
     private final LiveFluidCurrents currents;
     private final LiveRandomBlockTicks randomBlocks;
+    private LiveStockDripstone stockDripstone;
     private final LiveEyeblossoms eyeblossoms;
     private final LiveDriedGhast driedGhast;
     private final LiveTurtleEggs turtleEggs;
@@ -166,7 +167,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.dripleafVibrations(vibrations::dripleafChanged);
         blocks.projectileDripleafVibrations(vibrations::projectileDripleafCandidate);
-        randomBlocks.stockDripstone(new LiveStockDripstone(world,fluids,blocks::blockKind));
+        stockDripstone=new LiveStockDripstone(world,fluids,blocks::blockKind);randomBlocks.stockDripstone(stockDripstone);
     }
     void arrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){
         vibrations.arrowSources(items,online);
@@ -242,6 +243,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindStockMatureSaplings(calcite.world.StockLiveTreePlan planner){
         var owner=new LiveMatureSapling(world,blocks,planner);randomBlocks.bindStockMatureSaplings(owner);blocks.bindStockTreeMeal(owner);
     }
+    public void bindStockColdIcicles(){if(stockDripstone!=null)stockDripstone.bindColdIcicles();}
     public void bindStockCompost(){blocks.bindStockCompost();}
     public void bindStockFlowerPots(){blocks.bindStockFlowerPots();}
     public void bindStockCakeCandles(){blocks.bindStockCakeCandles();}
