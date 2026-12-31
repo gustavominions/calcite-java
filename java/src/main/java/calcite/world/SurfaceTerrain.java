@@ -201,20 +201,23 @@ public final class SurfaceTerrain {
         SurfaceBiomeEdge.verify(climate,cx,cz,biomeLevel);
         int lo=Math.max(level.minY(),settings.minY());
         int hi=Math.min(level.topExclusive(),settings.minY()+settings.height());
-        NoiseTerrain.GivenFill given=null;
+        NoiseTerrain.FluidLookup retained=null;
         NoiseTerrain.Chunk from;
         if(reference && hi>lo) {
             if(adjustment!=null) from=terrain.chunkWithCpuCorners(cx,cz,level,adjustment);
             else {
-                given=terrain.consumeCpuFill(terrain.cpuFillReference(cx,cz,level),cx,cz,level);
-                from=given.chunk();
+                var given=terrain.consumeCpuFill(terrain.cpuFillReference(cx,cz,level),cx,cz,level);
+                from=given.chunk();retained=given.fluids();
             }
+        } else if(carve!=null&&blender==null&&NoiseTerrain.ordinaryCarveCut(cx,cz)){
+            var filled=terrain.fillForCarving(cx,cz,level,adjustment);
+            from=filled.chunk();retained=filled.fluids();
         } else from=terrain.chunk(cx,cz,level,adjustment,blender);
         if(hi<=lo) return from;
         CarvePlan plan=carve==null?null:carve.get();
         if(plan!=null&&plan.mask.size()==0) plan=null;
         NoiseTerrain.FluidLookup carvedFluids=plan==null?null:
-                given==null?terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender):given.fluids();
+                retained==null?terrain.carveFluids(cx<<4,lo,cz<<4,hi,blender):retained;
         if(missingRuleNoise!=null) throw new IllegalStateException(
                 "Missing element ResourceKey[minecraft:worldgen/noise / "+missingRuleNoise+"]");
         int n=level.height()*256;

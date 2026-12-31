@@ -178,7 +178,7 @@ public final class NoiseTerrain {
     }
 
     private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend) {
-        return fill(chunkX,chunkZ,level,adjustment,defaultSolid,blend,null);
+        return fill(chunkX,chunkZ,level,adjustment,defaultSolid,blend,null,false).chunk();
     }
     /** Real unblended stock fill from the CPU-produced D2619 corner receipt.
      * Optional reference lane, never the default or an advertised GPU engine. */
@@ -189,7 +189,7 @@ public final class NoiseTerrain {
     Chunk chunkWithCpuCorners(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment){
         int low=Math.max(level.minY,settings.minY),high=Math.min(level.topExclusive(),settings.minY+settings.height);
         var given=high>low?density.cpuCornerReference(chunkX,chunkZ,low,high-low):null;
-        return fill(chunkX,chunkZ,level,adjustment,solid,null,given);
+        return fill(chunkX,chunkZ,level,adjustment,solid,null,given,false).chunk();
     }
     NativeNoiseLayers.Inventory nativeNoiseLayers(){return density.nativeNoiseLayers(settings.localAquifer);}
     NativeStockCornerText.Generated nativeCornerText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Mapping bound){
@@ -281,16 +281,17 @@ public final class NoiseTerrain {
         boolean marks();
     }
 
-    record GivenFill(Chunk chunk,GivenCarveFluids fluids) {}
-    /** A preseeded cell bank is only valid within its original chunk and clamped Y cut. */
-    static final class GivenCarveFluids implements FluidLookup {
-        private final NativeTerrainCorners.Layout cut;
+    record GivenFill(Chunk chunk,FluidLookup fluids) {}
+    /** Both learned CPU and preseeded cell banks belong only to the
+     * original chunk and clamped Y cut, including all its proven sky. */
+    private static final class CutCarveFluids implements FluidLookup {
+        private final int cx,cz,low,high;
         private final CarveFluids delegate;
-        private GivenCarveFluids(NativeTerrainCorners.Layout cut,CarveFluids delegate) {
-            this.cut=cut;this.delegate=delegate;
+        private CutCarveFluids(int cx,int cz,int low,int high,CarveFluids delegate) {
+            this.cx=cx;this.cz=cz;this.low=low;this.high=high;this.delegate=delegate;
         }
         public int at(int x,int y,int z) {
-            if((x>>4)!=cut.chunkX() || (z>>4)!=cut.chunkZ() || y<cut.low() || y>=cut.low()+cut.height())
+            if((x>>4)!=cx||(z>>4)!=cz||y<low||y>=high)
                 throw new IllegalArgumentException("carving outside filled cut");
             return delegate.at(x,y,z);
         }
@@ -302,11 +303,23 @@ public final class NoiseTerrain {
         int bx=cx<<4,bz=cz<<4;
         var aq=settings.localAquifer?new TerrainAquifer(density,seed,settings.sea,AIR,fluid,LAVA,STONE,
                 bx,cp.low(),bz,bx+15,cp.low()+cp.height()-1,bz+15,null,given):null;
-        return new GivenFill(given.decode(),new GivenCarveFluids(cp,new CarveFluids(aq)));
+        return new GivenFill(given.decode(),new CutCarveFluids(cx,cz,cp.low(),cp.low()+cp.height(),new CarveFluids(aq)));
     }
 
-    private Chunk fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend,
-                       NativeTerrainCorners given) {
+    /** Native Terrain.make gives the actual CPU fill's learned aquifer to
+     * build_surface_fused_program. Neither a second aquifer nor an external
+     * filled receipt is needed. Only a same-cut local caller can retain it. */
+    record CpuFill(Chunk chunk,FluidLookup fluids) {}
+    static boolean ordinaryCarveCut(int cx,int cz){
+        final int extent=30_000_000>>4;
+        return cx>=-extent&&cx<extent&&cz>=-extent&&cz<extent;
+    }
+    CpuFill fillForCarving(int cx,int cz,Level level,DensityAdjustment adjustment) {
+        if(!ordinaryCarveCut(cx,cz))throw new IllegalArgumentException("outside ordinary terrain cut");
+        return fill(cx,cz,level,adjustment,solid,null,null,true);
+    }
+    private CpuFill fill(int chunkX,int chunkZ,Level level,DensityAdjustment adjustment,int defaultSolid,ClimateRouter.BlendAccess blend,
+                         NativeTerrainCorners given,boolean handoff) {
         int bx=chunkX<<4, bz=chunkZ<<4;
         int[] blocks=new int[level.height*256];
         if (AIR!=0) Arrays.fill(blocks,AIR);
@@ -316,8 +329,12 @@ public final class NoiseTerrain {
         int high=Math.min(level.topExclusive(),settings.minY+settings.height);
         List<List<Integer>> marks=new ArrayList<>();
         for(int i=0;i<level.height>>4;i++) marks.add(new ArrayList<>());
+        FluidLookup retained=null;
         if (high>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(bx,low,bz,bx+15,high-1,bz+15,blend):null;
+            // The legal carving cut is the original clamped extent,
+            // not the later sky-pruned density-volume ceiling.
+            if(handoff)retained=new CutCarveFluids(chunkX,chunkZ,low,high,new CarveFluids(aquatic));
             final int segmentHeight=PART_HEIGHT; // keep the public volume bound; split only at full interpolation cells
             var scratch=adjustment==null&&blend==null&&given==null?owned:null;
             var context=scratch==null?density.context():scratch.begin(density);
@@ -351,7 +368,7 @@ public final class NoiseTerrain {
                 }
             }
         }
-        return new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList());
+        return new CpuFill(new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList()),retained);
     }
 
     /** Native StructureWorld.base_height_program, distinct from the
