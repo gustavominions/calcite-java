@@ -1,0 +1,96 @@
+/// Native multi-noise horizontal reservoir and complete stronghold ring
+/// source, using actual 26.4.1 settings/registry and existing Worker.
+module native_stock_horizontal_biome
+import json.tree.{Json,Member,get,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import worldgen.generator.{GenSetup,Worker,Job,Made}
+import worldgen.structures.{Rings}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.io.{write,flush}
+fn object(j:Json)->List<Member>{match j{Json.Object(m)=>return m.copy(),_=>panic("expected object")}}
+fn word(out:mut List<u8>,v:i32){for i in 0..4u32{out.push(u8.wrap(u32.wrap(v)>>(8*i)))}}
+pub fn main(){
+    let argv=args();assert(argv.len()==1)
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let data=Data.of_zip(jar.copy())
+    let preferred=biomes.tag_ids(Identifier {namespace:"minecraft",path:"stronghold_biased_to"})
+    if argv[0]=="search" {
+        var all=List<i32>()
+        for i in 0..biomes.entries.len(){all.push(i32.wrap(i))}
+        let void_biome=biomes.id_named(String("minecraft:the_void"))!
+        for preset in ["overworld","amplified","large_biomes","nether"]{
+            for seed in [42i64,-47i64]{
+                let members=object(data_json(data,"minecraft:{preset}",String("noise_settings"))!)
+                let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+                var functions=Functions.new(legacy,seed)
+                let text=if preset=="nether" {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#)} else {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)}
+                let source=read_source(data,biomes,parse(text)!)!
+                let climate=climate_of(mut functions,data,object(get(members,"noise_router")!))!
+                var sb=SourceBiomes.new(source,climate,seed)
+                let initial=sb.at(functions.program,17,-3,-20)!
+                println("initial\t{preset}\t{seed}\t{initial}\t{sb.last}")
+                let cases=[(17,0,-20,112,0),(-1952,-32,3104,112,0),(64,68,-88,4,1),(0,0,0,112,2),
+                    (-80,16,102,112,3),(29_999_000,0,-29_999_000,112,0),(0,0,0,0,0),(1,0,-1,512,1)]
+                for turn in 0..cases.len(){
+                    let (x,y,z,r,mode)=cases[turn]
+                    let allowed=if mode==0{preferred.copy()}else if mode==1{all.copy()}else if mode==2{List<i32>()}else{[void_biome]}
+                    var random=LegacyRandom.new(seed+i64.wrap(turn)*37)
+                    let prior=sb.last
+                    let (handled,found)=sb.source.find_horizontal_multi(functions.program,sb.climate,x,y,z,r,allowed,mut sb.last,mut random)!
+                    let (fx,fz)=found ?? (i32.MIN,i32.MIN)
+                    let leaf=sb.last
+                    let next=random.next_long()
+                    let follow=sb.at(functions.program,18+i32.wrap(turn),-2,-18-i32.wrap(turn))!
+                    println("search\t{preset}\t{seed}\t{turn}\t{x}\t{y}\t{z}\t{r}\t{mode}\t{if handled {1}else{0}}\t{fx}\t{fz}\t{prior}\t{leaf}\t{next}\t{follow}\t{sb.last}")
+                }
+            }
+        }
+        return
+    }
+    assert(argv[0]=="rings")
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    var out=List<u8>()
+    for preset in ["overworld","large_biomes"] {
+        let seed=42i64
+        let setup=GenSetup {settings:"minecraft:{preset}",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),
+            table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,
+            source:some(parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#))!)}
+        var worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+        let searches=worker.ring_searches()
+        assert(searches.len()==128)
+        let set=searches[0].set
+        var rings=List<(i32,i32)>()
+        word(mut out,i32.wrap(searches.len()))
+        for search in searches {
+            assert(search.set==set)
+            let result=worker.run(Job.Ring(search.copy()))
+            let Made.Ring(set_id,index,x,z,problems)=result else panic("actual ring")
+            assert(set_id==set and index==rings.len() and problems.is_empty())
+            rings.push((x,z));word(mut out,x);word(mut out,z)
+        }
+        let (cx,cz)=rings[0]
+        let (starts,problems)=worker.starts_one(cx,cz,Rings{sets:[set],lists:[rings]},false)
+        assert(problems.is_empty())
+        let start=starts.find(|s|s.id=="minecraft:stronghold") else panic("actual stronghold start")
+        var tag=List<u8>()
+        start.tag(false).write_unnamed(mut tag)
+        word(mut out,i32.wrap(tag.len()));out.extend(tag)
+    }
+    write(out);flush()
+}

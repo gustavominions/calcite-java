@@ -22,6 +22,7 @@ public final class StructurePlacements {
     private final ClimateBiomeSource source;
     private final ClimateRouter climate;
     private final ClimateBiomeSource.Resolver biomes;
+    private StockHorizontalBiome horizontal;
     private final ChunkPos origin;
     private final List<Entry> eligible;
     private final Map<String,Entry> byName=new HashMap<>();
@@ -47,6 +48,13 @@ public final class StructurePlacements {
                     candidate.members.stream().anyMatch(m->m.biomes.stream().anyMatch(possibilities::contains))) allowed.add(candidate);
         }
         eligible=List.copyOf(allowed);
+    }
+
+    /** Explicit native source comparison lane; the default scalar owner
+     * remains selected until a reproducible measured gain is established. */
+    StructurePlacements withNativeHorizontalPlane(){
+        if(!ringLocations.isEmpty())throw new IllegalStateException("stronghold rings already computed");
+        horizontal=new StockHorizontalBiome(climate);return this;
     }
 
     List<Entry> eligible() { return eligible; }
@@ -152,7 +160,13 @@ public final class StructurePlacements {
             if(!choices.contains(source.possibleBiomes().getFirst())) return fallback;
             return new ChunkPos((bx-NEAR+random.nextInt(NEAR*2+1))>>4,(bz-NEAR+random.nextInt(NEAR*2+1))>>4);
         }
-        // Scan the block source's quarts in original Z/X order and reservoir-sample matches.
+        if(horizontal!=null){
+            var batch=horizontal.pick(biomes,bx,0,bz,NEAR,choices,random);
+            if(batch.handled()){
+                var selected=batch.point();return selected==null?fallback:new ChunkPos(selected.x()>>4,selected.z()>>4);
+            }
+        }
+        // Existing scalar owner remains unchanged beyond the stock plane cut.
         int cx=bx>>2,cz=bz>>2,r=NEAR>>2,matches=0;
         ChunkPos selected=fallback;
         for(int dz=-r;dz<=r;dz++) for(int dx=-r;dx<=r;dx++) {

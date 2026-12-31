@@ -306,6 +306,24 @@ public final class ClimateRouter {
         return new StockClimateBlock(context,qx0,qy,qz0);
     }
 
+    /** Native find_horizontal_multi samples six point-pure stock climate
+     * channels into a private plane before any last-leaf/RNG selection.
+     * Preserve the compiled point bits and shared per-cell shift reads;
+     * the original native volume admits those exact same point bits.
+     * The job owner consumes only its freshly filled bounded prefix. */
+    void stockHorizontalPlane(Context context,int qx0,int qy,int qz0,int side,float[] plane){
+        if(!stockClimateBlockEligible()||context.router!=this||context.blendAccess!=null
+                ||context.isVolume||context.bulk!=null||side<3||side>255
+                ||(side&1)==0||plane.length<side*side*6)
+            throw new IllegalArgumentException("unproved stock horizontal plane");
+        int at=0,y=qy<<2;
+        for(int z=0;z<side;z++)for(int x=0;x<side;x++){
+            begin(context);
+            int bx=(qx0+x)<<2,bz=(qz0+z)<<2;
+            for(int field=0;field<6;field++)plane[at++]=context.call(fields[field],bx,y,bz);
+        }
+    }
+
     long climateDepthAtQuart(Context context,int qx,int qy,int qz) {
         begin(context);
         return quantize(context.call(fields[4],qx<<2,qy<<2,qz<<2));

@@ -156,6 +156,9 @@ public final class ClimateBiomeSource {
                     &&cacheDepth&&climate.stockClimateBlockEligible();
         }
 
+        /** The plane owner must be this resolver's own verified context. */
+        boolean stockHorizontalOwner(ClimateRouter candidate){return climate==candidate&&stockBlockEligible();}
+
         java.util.Optional<List<List<RuntimePalette>>> quartBlock4x4(ChunkPos block,int minY,int height){
             if(!stockBlockEligible())return java.util.Optional.empty();
             // Limit this ordinary stock lane to the admitted world bounds
