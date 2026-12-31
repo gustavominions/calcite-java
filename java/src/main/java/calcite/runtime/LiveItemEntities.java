@@ -2892,6 +2892,7 @@ public final class LiveItemEntities {
     StockPigStroll.State nativeFarmStroll(UUID victim){check();return mobs.nativeFarmStroll(victim);}
     StockFollowParent nativeFollowParent(UUID victim){check();return mobs.nativeFollowParent(victim);}
     StockAirBreed nativeAirBreed(UUID victim){check();return mobs.nativeAirBreed(victim);}
+    StockGroundBreed nativeGroundBreed(UUID victim){check();return mobs.nativeGroundBreed(victim);}
 
 
 

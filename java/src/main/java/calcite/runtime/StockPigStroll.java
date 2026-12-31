@@ -37,7 +37,9 @@ final class StockPigStroll {
     /** A higher-priority actual source goal evaluated on the same full
      * selector pass and body stream before any lower canUse draw. */
     interface Priority { PriorityTurn select(WorldgenRandom.Legacy random); }
-    record PriorityTurn(boolean blocked,boolean preempt){}
+    record PriorityTurn(boolean blocked,boolean preempt,boolean stopNavigation){
+        PriorityTurn(boolean blocked,boolean preempt){this(blocked,preempt,preempt);}
+    }
     static Turn step(State before,int id,int tick,int noAction,ResidentIdleAmbient.Kind voice,Vec3 at,boolean silent,
                      float pitchBase,StockDryStroll.Search search,Priority priority){
         return step(before,id,tick,noAction,voice,at,silent,pitchBase,search,priority,null);
@@ -60,7 +62,10 @@ final class StockPigStroll {
             if(priority!=null){
                 var upper=priority.select(random);if(upper==null)return null;
                 blocked=upper.blocked();
-                if(upper.preempt()){running=false;nav.stop();fence=null;look=null;playerLook=null;}
+                if(upper.preempt()){
+                    if(upper.stopNavigation()){nav.stop();fence=null;}
+                    running=false;look=null;playerLook=null;
+                }
             }
             if(!blocked&&!running&&noAction<100&&random.nextInt(60)==0){
                 boolean land=random.nextFloat()>=.001F;

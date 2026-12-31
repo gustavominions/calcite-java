@@ -270,6 +270,7 @@ final class LiveResidentMobs {
         FarmLookRoster farmLookRoster;
         StockFollowParent nativeParent;
         StockAirBreed airBreed;
+        StockGroundBreed groundBreed;
         StockChickenTravel chickenTravel;
         void retireSavedAmbient(){
             floatGoal=null;dryStroll=null;
@@ -282,6 +283,7 @@ final class LiveResidentMobs {
             if(pigStroll!=null){pigStroll=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
+            if(groundBreed!=null){groundBreed=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(chickenTravel!=null){chickenTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
@@ -588,6 +590,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.pigStroll!=null)return Optional.of(mob.pigStroll.voice().random());
         if(mob!=null&&mob.nativeParent!=null)return Optional.of(mob.nativeParent.stroll().voice().random());
         if(mob!=null&&mob.airBreed!=null)return Optional.of(mob.airBreed.voice().random());
+        if(mob!=null&&mob.groundBreed!=null)return Optional.of(mob.groundBreed.stroll().voice().random());
         if(mob!=null&&mob.chickenTravel!=null)return Optional.of(mob.chickenTravel.stroll().voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
         if(mob!=null&&mob.groundZombie!=null)return Optional.of(mob.groundZombie.random());
@@ -1041,6 +1044,16 @@ final class LiveResidentMobs {
                 add(mob);return true;
             }
         }
+        if(ambientSounds!=null&&canonicalGroundBreed(mob)&&mob.growth.inLove()>0){
+            if(birth!=null)mob.groundBreed=StockGroundBreed.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.groundBreed=StockGroundBreed.initial(
+                        ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.groundBreed==null)mob.ambientUnproved=true;
+            add(mob);return true;
+        }
         if(ambientSounds!=null&&canonicalGroundMotion(mob)){
             if(birth!=null)mob.groundMotion=StockGroundMotion.Voice.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1302,7 +1315,14 @@ final class LiveResidentMobs {
                 &&(!fields.containsKey("Color")||fields.get("Color") instanceof ByteTag color&&color.value()>=0&&color.value()<16)
                 &&savedAmbientBoolean(fields.get("Sheared"))&&canonicalOrdinaryFarmTravel(m);
     }
-    private boolean canonicalOrdinaryFarmTravel(Mob m){
+    private boolean canonicalGroundBreed(Mob m){
+        return m.name.equals("minecraft:cow")&&m.ground&&!m.noGravity&&canonicalOrdinaryFarmTravel(m,true)
+                &&m.growth.saved().loveCause()==null&&plainLifecycle(m.original.children())&&m.equipment.isEmpty()
+                &&Double.doubleToRawLongBits(m.fallDistance)==0&&m.panicTicks==0
+                &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<0&&m.velocity.y()>=-.2;
+    }
+    private boolean canonicalOrdinaryFarmTravel(Mob m){return canonicalOrdinaryFarmTravel(m,false);}
+    private boolean canonicalOrdinaryFarmTravel(Mob m,boolean allowLove){
         var fields=m.original.children();
         if(m.appearance!=null){
             if(!m.appearance.sound().equals("minecraft:classic")
@@ -1315,7 +1335,7 @@ final class LiveResidentMobs {
                 ||!Set.of("red","brown").contains(type.value())))return false;
         return !fields.containsKey("Saddle")&&!fields.containsKey("saddle")&&!fields.containsKey("saddle_item")
                 &&m.persistent()&&!m.noAi()&&m.followRange==16
-                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&m.growth.inLove()==0
+                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&(allowLove||m.growth.inLove()==0)
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                 &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
@@ -1872,6 +1892,13 @@ final class LiveResidentMobs {
                     world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.airBreed=null;m.ambientUnproved=true;
+            }
+            if(m.groundBreed!=null){
+                if(tickNativeGroundBreed(m,from,owner,gameTime)){
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.groundBreed=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.nativeParent!=null){
                 if(tickNativeFollowParent(m,from,owner,gameTime)){
@@ -2826,6 +2853,108 @@ final class LiveResidentMobs {
             m.airBreed=new StockAirBreed(new StockGroundMotion.Voice(random.snapshot(),ambient.next().quiet()),partner,loveTime,idleLook,
                     before.terminalTick(),before.baby());
             if(m.nativeBodyRandom)m.aiRandom.restore(m.airBreed.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
+        }finally{world.discardNativeResidentReads();}
+    }
+    StockGroundBreed nativeGroundBreed(UUID id){var m=mobs.get(id);return m==null?null:m.groundBreed;}
+    /** Native grounded BreedGoal, only already held ordinary disjoint cows.
+     * The current birth owner remains separate: no new admission or near-peer
+     * collision authority is implied by a retained courting path. */
+    private boolean tickNativeGroundBreed(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalGroundBreed(m)||mobs.size()>2
+                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||!owner.noSlimeReceivers(m.pos)
+                ||m.target!=null||m.parent!=null||m.tempt.player()!=null||m.wanderTarget!=null
+                ||inRain(m)||m.movementEmissionLost)return false;
+        for(var other:mobs.values())if(other!=m&&(other.groundBreed==null||!canonicalGroundBreed(other)
+                ||!other.column().equals(from)||other.pos.y()!=m.pos.y()||!world.residentSearchAccessible(other.column())))return false;
+        var before=m.groundBreed;var lower=before.stroll();
+        if(lower.fence()!=null&&!world.nativeGroundFollowCurrent(lower.fence()))return false;
+        var partner=before.partner();int loveTime=before.loveTime();var peer=mobs.get(partner);
+        boolean full=runsOrdinaryGoals(m),preempt=false;
+        if(full){
+            // CONTINUE reads the retained actual kin, not whether the
+            // current body remains in love. STOP leaves navigation alone.
+            if(partner!=null&&(peer==null||peer.health<=0||peer.growth.inLove()==0||peer.panicTicks>0||loveTime>=60)){
+                partner=null;peer=null;loveTime=0;
+            }
+            if(partner==null&&m.growth.inLove()>0){
+                peer=nearestKin(m,true);
+                if(peer!=null){partner=peer.uuid;preempt=true;}
+            }
+        }
+        boolean toward=full&&partner!=null;
+        if(toward&&++loveTime>=30&&distanceSquared(m.pos,peer.pos)<9)return false;
+        var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        boolean active=partner!=null,started=preempt;
+        // Only a displaced running Stroll STOP cancels navigation.
+        // Native Breed START itself does not stop a retained old path.
+        StockPigStroll.Priority priority=random->new StockPigStroll.PriorityTurn(active,started,started&&lower.running());
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        try{
+            var turn=StockPigStroll.step(lower,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
+                    1F,nativeFarmSearch(m),priority);
+            if(turn==null)return false;
+            var nav=turn.nav();var fence=turn.fence();
+            if(turn.started()){
+                var goal=turn.target();
+                if(goal==null||goal.y()!=m.pos.y())return false;
+                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                nav.request(path,m.pos,1);
+            }
+            if(toward){
+                var goal=world.nativeParentTarget(peer.pos,(float)m.height());
+                if(goal==null||goal.y()!=m.pos.y())return false;
+                if(nav.needsSearch(goal)){
+                    var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                    if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                    fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                    nav.request(path,m.pos,1);
+                }else nav.request(null,m.pos,1);
+            }
+            var waypoint=nav.tick(m.pos,(float)m.width(),true,gameTime);
+            if(waypoint!=null){
+                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                if(y==null||y!=m.pos.y())return false;
+                nav.groundedWanted(y);
+            }
+            nav.controls(m.pos,groundTemptBase(m));
+            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
+            if(control.lifted()||control.jump().moving())return false;
+            var wanted=control.wanted();
+            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
+            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+            var move=floor.move();var at=move.position();
+            if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean step=distance>m.nextEmissionStep;var sound=step?neutralAdultStep(m,at):null;
+            if(step){
+                if(sound==null||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
+                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
+            }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            // Commit movement and the same native late Animal/love RNG only
+            // after the complete current held path and collider proof.
+            if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
+            if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
+            m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
+            m.yaw=control.yaw();
+            var look=turn.look();
+            if(toward)m.look.at(peer.pos,peer.eyeHeight(),10F);
+            else if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+            nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
+            m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),0,wanted.z()),true,false);
+            var random=WorldgenRandom.Legacy.fromState(turn.voice().random());
+            m.groundBreed=null;relocate(m,at);
+            var growth=m.growth.tick(m.health>0,m.pos,(float)m.width(),(float)m.height(),random);
+            m.growthParticles=growth.particles();if(!m.growthParticles.isEmpty())m.growthSequence++;
+            m.mate=partner;m.mateTicks=loveTime;
+            var nextVoice=new StockGroundMotion.Voice(random.snapshot(),turn.voice().quiet());
+            m.groundBreed=new StockGroundBreed(new StockPigStroll.State(nextVoice,look,turn.running(),turn.target(),nav,fence),partner,loveTime);
+            if(m.nativeBodyRandom)m.aiRandom.restore(nextVoice.random());
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}
     }
