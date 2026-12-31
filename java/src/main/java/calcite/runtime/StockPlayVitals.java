@@ -181,7 +181,7 @@ public final class StockPlayVitals {
         if(includeScore||status.score()!=0)fields.add(scoreField());
         var attributes=new java.util.ArrayList<>(base.attributes());
         if(environment.hasFrostSpeed())attributes.add(environment.frostAttribute(effectEquipment.get()));
-        return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,attributes);
+        return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,attributes,environment.frostSpeedRevision());
     }
     java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
             TicketedStockLevel level,StockPlayInventoryOwner inventory,java.util.function.Consumer<byte[]> tracked){

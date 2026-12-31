@@ -1,0 +1,156 @@
+// Calx 0a957126/d41d6e11. Actual ordinary powder-side player_inside + Living.ai_end.
+// Actual native entity-data dirty and attribute packet serializers, no detached
+// formula used for the movement penalty.
+module test.stock_quiet_player_powder
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{Movement,Rain,inside_told,Collector,Touched,BlockEffect,FREEZE,EXTINGUISH}
+import world.body.{BodyFacts,EntitySound}
+import world.living.{Living,LivingFacts}
+import world.entity_data.{player_data,TICKS_FROZEN,Value}
+import worldgen.facts.{Facts}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.pos.{ChunkPos}
+import protocol.play.{ClientboundUpdateAttributes,ClientboundSetEntityData,SentAttribute,SentModifier}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.attributes.{Snapshot,attribute_id,unworn}
+import world.damage.{Damage,DamageRules}
+import nbt.tag.{Tag}
+import std.bytes.{hex}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain {cache:ChunkReads, powder:u32}
+impl CollisionBlocks for Terrain {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        let snow=(x==-1 and y==75 and z==4) or
+            (y==76 and z==8 and (x==8 or x==15 or x==16)) or
+            (y==76 and z==12 and x>=-1 and x<=1)
+        return some(if snow{self.powder}else{0u32})
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.powder,x,y,z);return true}
+}
+impl Rain for Terrain {
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.powder,x,y,z);panic("not raining")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.powder,x,y,z);panic("unexpected precipitation")}
+}
+fn attr_wire(entity:i32,snapshots:List<Snapshot>)->String{
+    if snapshots.is_empty(){return String("-")}
+    var sent=List<SentAttribute>()
+    for s in snapshots{
+        var modifiers=List<SentModifier>()
+        for m in s.modifiers{modifiers.push(SentModifier{id:m.id.copy(),amount:m.amount,operation:m.operation})}
+        sent.push(SentAttribute{attribute:i32.wrap(s.attribute),base:s.base,modifiers:modifiers})
+    }
+    var w=Writer.new()
+    write_packet(ClientboundUpdateAttributes{entity_id:entity,attributes:sent},State.Play,mut w)
+    return hex(w.into_bytes())
+}
+fn loaded(kind:u32,frozen:i32,fire:i32,x:f64,y:f64,z:f64,fall:f64,immune:bool)->Living{
+    var b=Living.player_body(kind,1,player_data())
+    b.body.x=x;b.body.y=y;b.body.z=z;b.body.fire=fire;b.body.fall=fall
+    b.equipment=unworn()
+    if immune{
+        var boots=JavaHashMap<String,Tag>()
+        boots.insert(String("id"),Tag.Str(String("minecraft:leather_boots")))
+        boots.insert(String("count"),Tag.Int(1))
+        b.equipment[2]=some(Tag.Compound(boots))
+    }
+    b.data.set(TICKS_FROZEN,Value.Number(frozen))
+    _=b.data.pack_dirty()
+    _=b.attributes.instance(attribute_id(String("movement_speed"))!)
+    _=b.attributes.take_synced();_=b.attributes.take_updated()
+    return b
+}
+fn path(f:Facts,t:BodyFacts,lf:LivingFacts,kind:u32,powder:u32,initial:i32,mode:i32,immune:bool,turns:i32,cold:i32){
+    let w=Terrain{cache:ChunkReads.new(),powder:powder}
+    let speed=attribute_id(String("movement_speed"))!
+    let rules=DamageRules{freeze:false}
+    let (start,end,y,z,fall)=[
+      (8.5,8.5,75.0,8.5,0.0),
+      (0.125,0.125,75.875,4.5,3.0),
+      (0.125,0.125,75.95,4.5,3.0),
+      (-2.5,2.5,75.0,12.5,0.0),
+      (2.5,-2.5,75.0,12.5,0.0),
+      (15.9,15.9,75.0,8.5,0.0)
+    ][usize.wrap(mode)]
+    var b=loaded(kind,initial,-5,start,y,z,fall,immune)
+    for turn in 1..=turns{
+        if turn==cold{b=loaded(kind,b.data.number(TICKS_FROZEN),b.body.fire,b.body.x,y,z,b.body.fall,immune)}
+        w.cache.clear();w.cache.taken()
+        let from=b.body.x
+        if start!=end{b.body.x=if from==start{end}else{start}}
+        let rng=b.body.random.raw_seed()
+        b.body.powder_snow_tick()
+        if b.body.fire_tick(false){panic("unexpected fire damage")}
+        var moves=List<Movement>();moves.push(Movement{from:(from,y,z),to:(b.body.x,y,z)})
+        let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+        let was=b.fire_before()
+        var c=Collector();var hits=0
+        for i in inside{
+            if i.fluid{panic("unexpected liquid")}
+            if i.block{
+                c.advance(i.step)
+                match b.touch(f,t.inside,i,mut c){
+                    Touched.PowderSnow(_)=>{hits+=1},
+                    _=>panic("unexpected inside block")
+                }
+            }
+        }
+        // Network.player_powder_snow: callbacks run after all inside reads.
+        for _ in 0..hits{
+            let (x,py,pz)=b.body.block()
+            if (w.collision_state(x,py,pz)??0u32)==powder{panic("feet must stay out of powder snow")}
+        }
+        for e in c.finish(){
+            match e{
+                BlockEffect.Apply(k) if k==FREEZE => b.freeze(lf),
+                BlockEffect.Apply(k) if k==EXTINGUISH => b.body.put_out(),
+                BlockEffect.Melted(_)=>{if b.body.fire>0{panic("unexpected melt")}},
+                _=>panic("unexpected collector effect")
+            }
+        }
+        let rain=b.body.in_rain(w);var sounds=List<EntitySound>()
+        b.after_inside(was,rain,mut sounds)
+        b.body.tick_count=turn
+        if b.data.number(TICKS_FROZEN)!=0{
+            if b.ai_end(lf,f,t,w){
+                if not rules.spare(lf.damage,Damage.of(lf.damage,"freeze").kind){panic("damage rule was not disabled")}
+            }
+        }else{b.attributes.take_off_minecraft(speed,"powder_snow")}
+        if not sounds.is_empty() or b.body.random.raw_seed()!=rng{panic("quiet snow RNG/hiss")}
+        let frozen=b.data.number(TICKS_FROZEN)
+        var wdata=Writer.new()
+        if let dirty=b.data.pack_dirty(){write_packet(ClientboundSetEntityData{entity_id:1,items:dirty},State.Play,mut wdata)}
+        let wire=wdata.into_bytes()
+        let metadata=if wire.is_empty(){String("-")}else{hex(wire)}
+        let attr=attr_wire(1,b.attributes.take_synced())
+        print("{initial}\t{mode}\t{immune}\t{cold}\t{turn}\t{frozen}\t{b.body.fire}\t{b.body.fall.to_bits()}\t{b.attributes.value(speed).to_bits()}\t{metadata}\t{attr}\t")
+        for j in 0usize..4{if let (k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+        print("\t")
+        for j in 0usize..w.cache.pending(){let(k,l)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{l}")}
+        println("")
+    }
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f);let t=BodyFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let powder=f.default_state(f.block_named(String("minecraft:powder_snow"))!)
+    for initial in [0,1,20,137,138,139,140]{
+        for mode in 0..6{
+            for immune in [false,true]{path(f,t,lf,kind,powder,initial,mode,immune,1,0)}
+        }
+    }
+    for cold in [0,72]{path(f,t,lf,kind,powder,0,0,false,145,cold)}
+    for cold in [0,12]{path(f,t,lf,kind,powder,120,3,false,24,cold)}
+}

@@ -205,7 +205,7 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     LiveConsumableEffects.Presentation presentation(LiveConsumableEffects.Presentation base) {
         var metadata = new java.util.ArrayList<>(base.metadata());
         metadata.add(new PlayEntityMetadata.Field(8, new PlayEntityMetadata.Tiny(livingFlags)));
-        return new LiveConsumableEffects.Presentation(base.health(), base.effects(), metadata, base.attributes());
+        return new LiveConsumableEffects.Presentation(base.health(), base.effects(), metadata, base.attributes(),base.frostSpeedRevision());
     }
     @Override public PlayerItemUse.Consumable consumable(Stack stack) {
         var use = super.consumable(stack);

@@ -2757,7 +2757,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 var rainAt=world.level.stockRainAt(raining,biomeWeather,realm.seaLevel());
                 java.util.function.Predicate<calcite.game.BlockPos> rains=pos->rainAt.test(pos,null);
                 world.items.residentRain(rains);
-                if(!save.dataPacks().hasWorldChanges())world.level.bindStockPlayerRain(raining,rainAt);
+                if(!save.dataPacks().hasWorldChanges()){
+                    world.level.bindStockPlayerRain(raining,rainAt);
+                    world.level.bindStockPlayerFreezeDamage(()->timeline.rules==null||timeline.rules.flag("freeze_damage"));
+                }
                 // Same live weather and pinned climate facts as resident
                 // rain. Never infer rain from a test hook or custom pack.
                 if(!save.dataPacks().hasWorldChanges())world.items.nativeSlimeRainFacts(

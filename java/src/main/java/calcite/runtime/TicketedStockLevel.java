@@ -45,6 +45,9 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     private java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> playerRain;
     private java.util.function.BooleanSupplier playerRaining;
+    private java.util.function.BooleanSupplier playerFreezeDamage=()->true;
+    void bindStockPlayerFreezeDamage(java.util.function.BooleanSupplier rule){check();playerFreezeDamage=Objects.requireNonNull(rule);}
+    boolean stockPlayerFreezeDamage(){check();return playerFreezeDamage.getAsBoolean();}
     void bindStockPlayerRain(java.util.function.BooleanSupplier wet,
                              java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> rain){
         check();playerRaining=Objects.requireNonNull(wet);playerRain=Objects.requireNonNull(rain);

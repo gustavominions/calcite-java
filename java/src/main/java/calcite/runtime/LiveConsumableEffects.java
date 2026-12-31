@@ -37,7 +37,10 @@ final class LiveConsumableEffects implements PlayerEffects.State {
 
     record Effect(PlayerEffects.Snapshot state, long revision) {}
     record Presentation(float health, java.util.Map<Integer, Effect> effects,
-                        List<PlayEntityMetadata.Field> metadata, List<PlayAttributePackets.Attribute> attributes) {
+                        List<PlayEntityMetadata.Field> metadata, List<PlayAttributePackets.Attribute> attributes,long frostSpeedRevision) {
+        Presentation(float health, java.util.Map<Integer, Effect> effects,List<PlayEntityMetadata.Field> metadata,List<PlayAttributePackets.Attribute> attributes){
+            this(health,effects,metadata,attributes,0);
+        }
         static final Presentation EMPTY = new Presentation(20, java.util.Map.of(), List.of(), List.of());
         Presentation {
             effects = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(effects));

@@ -247,6 +247,9 @@ final class PreparedPeerTracking {
                     .noneMatch(a->a.networkId()==prior.networkId()))
                 attributes.add(LiveEffectAttributes.packet(prior.networkId(),nowEquipment, new LiveEffectAttributes()));
             if(!attributes.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,attributes)));
+        }else if(now.frostSpeedRevision()!=old.frostSpeedRevision()){
+            var speed=now.attributes().stream().filter(a->a.networkId()==26).toList();
+            if(!speed.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,speed)));
         }
         if(frozen==null&&!now.metadata().isEmpty()&&!now.metadata().equals(old.metadata()))
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
@@ -257,7 +260,7 @@ final class PreparedPeerTracking {
         for(var f:now)if(f.slot()==7){next=f;break;}
         if(next==null)return null;
         for(var f:old)if(f.slot()==7){prior=f;break;}
-        if(prior==null||next.equals(prior))return null;
+        if(next.equals(prior))return null;
         return now.stream().filter(f->f.slot()!=7).toList().equals(old.stream().filter(f->f.slot()!=7).toList())?next:null;
     }
 

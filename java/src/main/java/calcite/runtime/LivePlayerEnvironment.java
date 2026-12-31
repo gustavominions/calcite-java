@@ -39,6 +39,7 @@ final class LivePlayerEnvironment {
     private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
     private int fire, sentAir=300, sentFrozen;
     private int frostSpeedTicks;
+    private long frostSpeedRevision;
     private boolean freezeShown,frostOwnerSeen;
     private final boolean ordinarySpeedBase;
     private static final double STOCK_WALK_SPEED=(double).1F;
@@ -63,15 +64,16 @@ final class LivePlayerEnvironment {
         }
         return true;
     }
-    private boolean canThaw(StockPlayVitals vitals,StockPlayInventoryOwner inventory){
+    private boolean ordinaryFrozenOwner(StockPlayVitals vitals,StockPlayInventoryOwner inventory){
         int frozen=vitals.status().frozen();
         // The whole ordinary no-powder branch has only the native transient
         // penalty. A custom walk base/modifier or active effects aren't owned here.
-        return frozen>=1&&frozen<=140&&ordinarySpeedBase&&vitals.effects().chain().effects().isEmpty()
+        return frozen>=0&&frozen<=140&&ordinarySpeedBase&&vitals.effects().chain().effects().isEmpty()
                 &&StockEquipmentSlots.packetModifiers(inventory.equipment(),SPEED_NAME).isEmpty();
     }
     private static double frostPenalty(int ticks){return (double)(-.05F*(ticks/140F));}
     boolean hasFrostSpeed(){return frostSpeedTicks>0;}
+    long frostSpeedRevision(){return frostSpeedRevision;}
     double movementSpeed(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
         return StockEquipmentSlots.attribute(equipment,SPEED_NAME,
                 frostOwnerSeen?STOCK_WALK_SPEED+frostPenalty(frostSpeedTicks):.1);
@@ -111,7 +113,23 @@ final class LivePlayerEnvironment {
                 from.x()+x!=to.x()||from.y()+y!=to.y()||from.z()+z!=to.z())insideInvalid=true;
         insideFrom=from;insideTo=to;insideLevel=level;
     }
-    private static final int STOCK_WATER=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:water");
+    private static final int STOCK_WATER=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:water"),
+            STOCK_POWDER=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:powder_snow");
+    private static final java.util.Set<String> FREEZE_IMMUNE=java.util.Set.of("minecraft:leather_boots","minecraft:leather_leggings",
+            "minecraft:leather_chestplate","minecraft:leather_helmet","minecraft:leather_horse_armor");
+    private static boolean freezeImmuneWear(StockPlayInventoryOwner inventory){
+        var equipment=inventory.equipment();
+        for(var slot:new calcite.game.PlayerInventory.Equipment[]{calcite.game.PlayerInventory.Equipment.FEET,
+                calcite.game.PlayerInventory.Equipment.LEGS,calcite.game.PlayerInventory.Equipment.CHEST,
+                calcite.game.PlayerInventory.Equipment.HEAD,calcite.game.PlayerInventory.Equipment.BODY}){
+            var stack=equipment.get(slot);
+            if(stack!=null&&FREEZE_IMMUNE.contains(calcite.world.StockItemData.name(stack.item())))return true;
+        }
+        return false;
+    }
+    private static boolean plainPowder(int state){
+        return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_POWDER;
+    }
     private static boolean plainWater(int state){
         return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
     }
@@ -120,7 +138,7 @@ final class LivePlayerEnvironment {
         var to=motion.position();
         try{
             int frozen=vitals.status().frozen();
-            if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||frozen!=0&&!canThaw(vitals,inventory)||
+            if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||frozen!=0&&!ordinaryFrozenOwner(vitals,inventory)||
                     !ordinaryInside(motion)||insideLevel!=null&&insideLevel!=level||
                     insideTo!=null&&!insideTo.equals(to)||insideTo==null&&insideTickFeet!=null&&!insideTickFeet.equals(to))return false;
             var from=insideFrom==null?to:insideFrom;
@@ -133,19 +151,33 @@ final class LivePlayerEnvironment {
             var pose=motion.profile().body().pose();
             calcite.game.Aabb start=null;
             calcite.game.Vec3 delta=null;
-            boolean waterBlock=false,wet=false;
+            boolean waterBlock=false,wet=false,powderBlock=false;
+            int powderSteps=0,lastPowderStep=-1;
             for(var met:calcite.game.InsideTraversal.intersected(from,to,box).met()){
                 var at=met.position();int state=level.block(at).orElse(-1);
-                // Absent, waterlogged, bubble, lava or any other contact does not
-                // have this all-air/plain-water owner's effects or read proof.
-                if(state!=0&&!plainWater(state))return false;
+                // No unknown, waterlogged, bubble, lava or mixed powder/water
+                // collector effects are admitted by this owner.
+                boolean powder=plainPowder(state);
+                if(state!=0&&!powder&&!plainWater(state))return false;
                 walk.load(at);
                 if(state==0)continue;
-                if(!waterBlock){
+                if(start==null){
                     start=pose.box(from,1F);
                     delta=new calcite.game.Vec3(to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
-                    waterBlock=true;
                 }
+                if(powder){
+                    if(waterBlock)return false;
+                    powderBlock=true;
+                    // at a fall above 2.5, native powder snow has a .9f inside
+                    // height; otherwise every visited stock powder block touches.
+                    var shape=calcite.game.InsideContactGeometry.insideShape(state,fall);
+                    if(shape.isEmpty()||calcite.game.InsideContactGeometry.sweptInto(start,delta,shape.get(),at)){
+                        if(lastPowderStep!=met.step()){powderSteps++;lastPowderStep=met.step();}
+                    }
+                    continue;
+                }
+                if(powderBlock)return false;
+                waterBlock=true;
                 // Native fluid_met reads the actual fluid above before its shape
                 // test, even if an earlier cell already extinguished the body.
                 var upper=at.offset(0,1,0);int above=level.block(upper).orElse(-1);
@@ -155,20 +187,35 @@ final class LivePlayerEnvironment {
                 wet|=calcite.game.InsideContactGeometry.sweptInto(start,delta,List.of(
                         new calcite.game.Aabb(0,0,0,1,height,1)),at);
             }
-            if(waterBlock)plan.append(walk); // native read_air must fail in this case
-            else NativeInsideReads.append(level,plan,walk,from,to,pose.width(1F),pose.height(1F),column.minY(),column.maxYExclusive());
             var feet=new BlockPos(floor(to.x()),floor(to.y()),floor(to.z()));
+            int nextFrozen=Math.max(0,frozen-2);
+            if(powderSteps>0){
+                // Native player_powder_snow looks at the current feet in
+                // each Touched.PowderSnow callback, and returns before the
+                // stuck multiplier/fall reset/particle RNG if they are out.
+                if(level.block(feet).orElse(-1)!=0||!ordinaryFrozenOwner(vitals,inventory))return false;
+                walk.load(feet); // adjacent repeats of this same FULL read are equivalent
+                if(!freezeImmuneWear(inventory))nextFrozen=Math.min(140,frozen+powderSteps);
+                // The positive freeze damage owner is not proved. The cap
+                // is fully owned if the actual level's game rule spares it.
+                if(nextFrozen==140&&level.stockPlayerFreezeDamage())return false;
+            }
+            if(waterBlock||powderBlock)plan.append(walk); // native read_air must fail in this case
+            else NativeInsideReads.append(level,plan,walk,from,to,pose.width(1F),pose.height(1F),column.minY(),column.maxYExclusive());
             level.appendPlayerRain(feet,floor(to.y()+pose.height(1F)),plan);
             // Native plain Water FluidState.entityInside contributes only EXTINGUISH.
             // With nonpositive fire after fire_tick this neither hisses nor draws;
             // after_inside sets the player's immunity wait even on a missed fluid shape.
             if(level.acceptResidentReads(plan)){
                 fire=-20;
-                // This is the same player_inside phase followed by Living.ai_end:
-                // air and plain water neither freeze nor clear freeze. Thaw after
-                // after_inside, so no false extinguish sound/RNG.
-                if(frozen>0){
-                    frostSpeedTicks=Math.max(0,frozen-2);
+                // Powder freeze happens before EXTINGUISH in each collector
+                // step; Living.ai_end retains it in snow unless immune. Air
+                // or water thaw only after after_inside. No false hiss/RNG.
+                if(frozen>0||nextFrozen>0){
+                    // Native Attributes.replace is dirty even where the full
+                    // 140-tick modifier is replaced with identical bytes.
+                    if(nextFrozen>0||frostSpeedTicks!=0)frostSpeedRevision++;
+                    frostSpeedTicks=nextFrozen;
                     vitals.status().setFrozen(frostSpeedTicks);freezeShown=true;frostOwnerSeen=true;
                 }
                 return wet;
@@ -428,7 +475,7 @@ final class LivePlayerEnvironment {
                 hurt|=hit.accepted();full|=hit.full();
             }
         }
-        int priorFrostSpeed=frostSpeedTicks;
+        long priorFrostSpeed=frostSpeedRevision;
         boolean touchedInside=quietInside(motion,level,vitals,inventory,initialFire);
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
@@ -478,7 +525,7 @@ final class LivePlayerEnvironment {
         boolean burning=fire>0;
         // The native player_freezing zero fast path removes the transient
         // penalty even when another existing owner already cleared freezing.
-        if(status.frozen()==0)frostSpeedTicks=0;
+        if(status.frozen()==0&&frostSpeedTicks!=0){frostSpeedTicks=0;frostSpeedRevision++;}
         boolean frozenDirty=freezeShown&&sentFrozen!=status.frozen();
         if(status.air()!=sentAir||burning!=sentBurning||frozenDirty) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
@@ -489,7 +536,7 @@ final class LivePlayerEnvironment {
             sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();
         }
         // Network.send_living_changes orders dirty metadata before attributes.
-        if(priorFrostSpeed!=frostSpeedTicks)packets.add(PlayAttributePackets.write(
+        if(priorFrostSpeed!=frostSpeedRevision)packets.add(PlayAttributePackets.write(
                 new PlayAttributePackets.Update(entity,List.of(frostAttribute(inventory.equipment())))));
         return packets;
     }
