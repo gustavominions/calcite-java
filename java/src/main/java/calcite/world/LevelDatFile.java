@@ -32,6 +32,12 @@ public final class LevelDatFile {
         return LevelData.parse(readData(directory(world).resolve("level.dat")));
     }
 
+    /** Same current physical read and validation, selected typed metadata
+     * only for a healthy existing ordinary clock source. */
+    static LevelData readCurrentOrdinary(Path world)throws IOException{
+        return LevelData.parseCurrentOrdinary(readData(directory(world).resolve("level.dat")));
+    }
+
     /** Check a stopped source or its private copy. A readable but incompatible primary is not corruption. */
     static boolean previousRecoveryArchivesPrimary(Path world)throws IOException{
         Path dir=directory(world),current=dir.resolve("level.dat"),previous=dir.resolve("level.dat_old");

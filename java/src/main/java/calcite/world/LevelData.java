@@ -78,6 +78,87 @@ public record LevelData(String name, int gameType, Difficulty difficulty, boolea
         return parseValues(((SnbtText.Compound)fromTag(data)).entries());
     }
 
+    /** Native LevelData.parse reads only its selected fields of the
+     * already-decoded current level. Keep the general-purpose SNBT bridge
+     * for existing migration/recovery callers; ordinary clock publication
+     * can read these exact typed values without rebuilding opaque subtrees. */
+    static LevelData parseCurrentOrdinary(CompoundTag source){
+        var data=source.children();
+        int game=typedInt(data.get("GameType"),0);if(game<0||game>3)game=0;
+        var removed=new HashSet<String>();removed.addAll(typedStrings(data.get("removed_features"),false));
+        var brands=List.copyOf(new LinkedHashSet<>(typedStrings(data.get("ServerBrands"),false)));
+        var history=typedInts(data.get("version_history"),-1);
+        var versions=new ArrayList<Integer>(history==null?0:history.length);
+        if(history!=null)for(int version:history)versions.add(version);
+        var player=typedInts(data.get("singleplayer_uuid"),null);
+        var playerId=player!=null&&player.length==4
+                ?Optional.of(new UUID(join(player[0],player[1]),join(player[2],player[3]))):Optional.<UUID>empty();
+        var time=ChunkSidecarNbt.number(data.get("Time"));
+        return new LevelData(typedText(data.get("LevelName"),""),game,typedDifficulty(data.get("difficulty_settings")),
+                typedBool(data.get("allowCommands"),game==1),time==null?0L:time.longValue(),typedSpawn(data.get("spawn")),
+                typedBool(data.get("initialized"),true),brands,typedBool(data.get("WasModded"),false),
+                List.copyOf(removed),versions,playerId,typedPacks(data.get("DataPacks")),typedFeatures(data.get("enabled_features")));
+    }
+    private static String typedText(Tag tag,String fallback){return tag instanceof StringTag s?s.value():fallback;}
+    private static int typedInt(Tag tag,int fallback){var n=ChunkSidecarNbt.number(tag);return n==null?fallback:n.intValue();}
+    private static boolean typedBool(Tag tag,boolean fallback){var n=ChunkSidecarNbt.number(tag);return n==null?fallback:n.doubleValue()!=0;}
+    private static Difficulty typedDifficulty(Tag tag){
+        if(!(tag instanceof CompoundTag c))return DEFAULT_DIFFICULTY;
+        var m=c.children();String name=typedText(m.get("difficulty"),"");
+        var hardcore=ChunkSidecarNbt.number(m.get("hardcore"));var locked=ChunkSidecarNbt.number(m.get("locked"));
+        return DIFFICULTIES.contains(name)&&hardcore!=null&&locked!=null
+                ?new Difficulty(name,hardcore.doubleValue()!=0,locked.doubleValue()!=0):DEFAULT_DIFFICULTY;
+    }
+    private static Spawn typedSpawn(Tag tag){
+        if(!(tag instanceof CompoundTag c))return DEFAULT_SPAWN;
+        var m=c.children();String dim=qualify(typedText(m.get("dimension"),null));
+        var pos=typedInts(m.get("pos"),null);var yaw=ChunkSidecarNbt.number(m.get("yaw"));var pitch=ChunkSidecarNbt.number(m.get("pitch"));
+        if(dim==null||pos==null||pos.length!=3||yaw==null||pitch==null)return DEFAULT_SPAWN;
+        try{return new Spawn(dim,new BlockPos(pos[0],pos[1],pos[2]),yaw.floatValue(),pitch.floatValue());}
+        catch(IllegalArgumentException invalid){return DEFAULT_SPAWN;}
+    }
+    private static Optional<DataPacks> typedPacks(Tag tag){
+        if(!(tag instanceof CompoundTag c))return Optional.empty();
+        var enabled=typedStrings(c.children().get("Enabled"),true);var disabled=typedStrings(c.children().get("Disabled"),true);
+        return enabled!=null&&disabled!=null?Optional.of(new DataPacks(enabled,disabled)):Optional.empty();
+    }
+    private static int typedFeatures(Tag tag){
+        var names=typedStrings(tag,true);if(names==null)return VANILLA_FEATURES;
+        int bits=0;
+        for(String name:names){
+            String id=qualify(name);if(id==null||!id.startsWith("minecraft:"))return VANILLA_FEATURES;
+            int index=FEATURE_ORDER.indexOf(id.substring(10));if(index<0)return VANILLA_FEATURES;
+            bits|=1<<index;
+        }
+        return bits;
+    }
+    private static List<String> typedStrings(Tag tag,boolean strict){
+        if(tag instanceof ListTag list){
+            var out=new ArrayList<String>();
+            for(int i=0;i<list.elements().size();i++){
+                if(ChunkSidecarNbt.item(list,i) instanceof StringTag text)out.add(text.value());
+                else if(strict)return null;
+            }
+            return out;
+        }
+        if(!strict)return List.of();
+        if(tag instanceof ByteArrayTag b&&b.length()==0||tag instanceof IntArrayTag i&&i.length()==0
+                ||tag instanceof LongArrayTag l&&l.length()==0)return List.of();
+        return null;
+    }
+    private static int[] typedInts(Tag tag,Integer fallback){
+        if(tag instanceof IntArrayTag a)return a.value();
+        if(tag instanceof ByteArrayTag a){var out=new int[a.length()];for(int i=0;i<out.length;i++)out[i]=a.get(i);return out;}
+        if(tag instanceof LongArrayTag a){var out=new int[a.length()];for(int i=0;i<out.length;i++)out[i]=(int)a.get(i);return out;}
+        if(!(tag instanceof ListTag list))return null;
+        var out=new int[list.elements().size()];
+        for(int i=0;i<out.length;i++){
+            var number=ChunkSidecarNbt.number(ChunkSidecarNbt.item(list,i));
+            if(number==null&&fallback==null)return null;out[i]=number==null?fallback:number.intValue();
+        }
+        return out;
+    }
+
     static LevelData parseSnbt(String data) {
         return parseValues(SnbtText.compound(data).entries());
     }

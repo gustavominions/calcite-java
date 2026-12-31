@@ -1,0 +1,32 @@
+/// Read exactly the Data compounds extracted from physical current level.dat
+/// fixtures; apply the actual native typed LevelData.parse/write.
+module native_stock_level_selected_read
+import std.env.{args}
+import std.fs.{read}
+import std.io.{write,flush}
+import std.bytes.{u32_le,put_u32_le}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import storage.level.{LevelData,openable,Openable,data_version}
+import protocol.ids.{DATA_VERSION}
+
+pub fn main(){
+    assert(args().len()==1)
+    let bytes=read(args()[0].copy())!
+    let count=u32_le(bytes,0)
+    var cursor=4usize
+    var out=List<u8>()
+    put_u32_le(mut out,count)
+    for _ in 0..count {
+        let n=usize(u32_le(bytes,cursor));cursor+=4
+        let raw=bytes[cursor..cursor+n].copy();cursor+=n
+        var off=0usize
+        var budget=Accounter.unlimited()
+        let Tag.Compound(data)=read_unnamed(raw,mut off,mut budget)! else panic("expected level Data")
+        assert(off==n and openable(data)! == Openable.Yes and data_version(data)==DATA_VERSION)
+        var written=List<u8>()
+        LevelData.parse(data).write(1729).write_unnamed(mut written)
+        put_u32_le(mut out,u32.wrap(written.len()));out.extend(written)
+    }
+    assert(cursor==bytes.len())
+    write(out);flush()
+}

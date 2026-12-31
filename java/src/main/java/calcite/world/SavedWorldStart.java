@@ -5508,7 +5508,11 @@ public final class SavedWorldStart implements AutoCloseable {
         var levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
         if(levelImage.bytes()==null)throw new NoSuchFileException(levelImage.path().toString());
         var global=new WorldTimeFiles.Sources(levelImage,WorldTimeFiles.Image.capture(root.resolve("level.dat_old")),read.clocks());
-        if(!level.equals(LevelDatFile.readCurrent(root)))throw new IOException("time save source changed since the world opened");
+        boolean ordinary=!lock.isShared()&&!editableContinuity&&!declaredRegistryPresent&&rescue==null
+                &&managedRuntime==null&&managedProviderQueue==null&&managedPlayerSource==null&&voidFrontier==null
+                &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges();
+        var current=ordinary?LevelDatFile.readCurrentOrdinary(root):LevelDatFile.readCurrent(root);
+        if(!level.equals(current))throw new IOException("time save source changed since the world opened");
         var sources=new WorldTimeFiles.StockSources(global,read.borders(),read.weather(),read.rules());
         sources.verify();return sources;
     }
