@@ -73,7 +73,7 @@ public final class BlockEntitySaveOracle {
             case "conduit" -> putVector(result,data,"Target",4);
             case "creaking_heart" -> putVector(result,data,"creaking",4);
             case "end_gateway" -> gateway(result,data);
-            case "jigsaw" -> jigsaw(result,data);
+            case "jigsaw" -> jigsaw(result,data,true);
             case "structure_block" -> structure(result,data);
             case "test_block" -> testBlock(result,data);
             case "sign","hanging_sign" -> sign(result,data);
@@ -113,6 +113,15 @@ public final class BlockEntitySaveOracle {
         var out=new HashMap<String,Tag>();
         if(type.equals("minecraft:comparator"))out.put("OutputSignal",new IntTag(reader.integer("OutputSignal",0)));
         else containers(type.substring("minecraft:".length()),out,reader,reader.names);
+        return reader.problems.isEmpty()?out:null;
+    }
+
+    /** Loaded jigsaw fields, with the actual held stock orientation supplied
+     * by the physical owner instead of the detached oracle's horizontal fixture. */
+    static Map<String,Tag> readCurrentJigsaw(Map<String,Tag> fields,boolean across){
+        var reader=new Reader(fields);
+        var out=new HashMap<String,Tag>();
+        jigsaw(out,reader,across);
         return reader.problems.isEmpty()?out:null;
     }
 
@@ -589,12 +598,12 @@ public final class BlockEntitySaveOracle {
             result.put("exit_portal",new IntArrayTag(exit));
         if(data.bool("ExactTeleport",false)) result.put("ExactTeleport",flag(true));
     }
-    private static void jigsaw(Map<String,Tag> result,Reader data) {
+    private static void jigsaw(Map<String,Tag> result,Reader data,boolean across) {
         for(String name:List.of("name","target","pool"))
             result.put(name,new StringTag(data.identifier(name,"minecraft:empty")));
         result.put("final_state",new StringTag(data.text("final_state","minecraft:air")));
-        // The detached reference instantiates the type with a horizontally facing jigsaw.
-        result.put("joint",new StringTag(data.enumeration("joint",JOINT,"aligned",false)));
+        // Native front_across: vertical fronts default to rollable.
+        result.put("joint",new StringTag(data.enumeration("joint",JOINT,across?"aligned":"rollable",false)));
         result.put("placement_priority",new IntTag(data.integer("placement_priority",0)));
         result.put("selection_priority",new IntTag(data.integer("selection_priority",0)));
     }

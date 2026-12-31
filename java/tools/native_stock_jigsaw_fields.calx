@@ -1,0 +1,63 @@
+/// The original orientation-dependent saved jigsaw metadata codec. No
+/// structure placement, execution, editor, item or live networking.
+module native_stock_jigsaw_fields
+
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.states.{StateCodec}
+import worldgen.block_entities.{loaded_reporting,front_across,components_loaded}
+import world.block_entity_updates.{block_entity_ids,load_static}
+import server.log.{Entry}
+import world.pos.{BlockPos}
+
+fn blocks() -> Registry {
+    let names=builtin_names()
+    for i in 0..names.len() {
+        if names[i]=="block" {
+            var r=Registry.new(Identifier {namespace:"minecraft",path:"block"},false)
+            for name in builtin_entries(i) {
+                r.add(Identifier {namespace:"minecraft",path:name.copy()},none)
+            }
+            return r
+        }
+    }
+    panic("no block registry")
+}
+
+pub fn main() {
+    let codec=StateCodec.new(blocks())
+    let block=codec.blocks.parse(String("minecraft:jigsaw"))!
+    let first=codec.first_state(block)
+    let count=codec.state_count(block)
+    assert(count==12)
+    let cases: List<str>=[
+        "\{\}",
+        "\{name:'village/plains',target:'street',pool:'village/plains/streets',placement_priority:7b,selection_priority:-1.25d\}",
+        "\{name:'minecraft:empty',target:'empty',pool:'minecraft:empty',final_state:'minecraft:oak_log[axis=y]',joint:'aligned',placement_priority:2147483648L,selection_priority:6s\}",
+        "\{name:'village/plains/town_centers',target:'minecraft:street',pool:'minecraft:village/plains/houses',final_state:'stone',joint:'rollable',placement_priority:-4.125f,selection_priority:3L\}",
+        "\{name:'minecraft:empty',target:'minecraft:empty',pool:'minecraft:empty',final_state:'minecraft:air',joint:'aligned',placement_priority:0,selection_priority:0,components:\{\}\}"
+    ]
+    for state in first..first+count {
+        let across=front_across(codec,state)!
+        for ix in 0..cases.len() {
+            let input=String(cases[ix])
+            let Tag.Compound(data)=parse(input.copy())! else panic("fixture is not a compound")
+            var physical=data.copy()
+            physical.insert("id",Tag.Str(String("minecraft:jigsaw")))
+            let pos=BlockPos {x:-17,y:72,z:51}
+            var lines=List<Entry>()
+            let (row,_)=load_static(Tag.Compound(physical),pos,codec.java_text(state),some(String("minecraft:jigsaw")),block_entity_ids(),false,mut lines)!
+            assert(lines.is_empty())
+            let Tag.Compound(before)=row else panic("not a physical row")
+            var problems=List<String>()
+            var saved=loaded_reporting(String("minecraft:jigsaw"),before.copy(),none,some(across),mut problems)!
+            let (components,component_problem)=components_loaded(before,none)
+            assert(problems.is_empty() and component_problem==none)
+            saved.insert("components",Tag.Compound(components))
+            println("{state}|{ix}|{input}|{Tag.Compound(saved).to_snbt()}")
+        }
+    }
+}

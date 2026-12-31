@@ -5,8 +5,8 @@ import java.util.*;
 
 /**
  * Native current stock FULL loaded fields of a crafter, end gateway,
- * beacon or vault. No block entity activation, teleport, effect, reward
- * or inventory execution: the physical owner detaches only these fields,
+ * beacon, vault or jigsaw. No block entity activation, teleport, effect, reward
+ * or inventory/structure execution: the physical owner detaches only these fields,
  * before projection, with the raw before-image retained by SavedWorldStart.
  */
 final class StockLoadedBlockEntityFields {
@@ -14,6 +14,9 @@ final class StockLoadedBlockEntityFields {
 
     private static final List<String> CRAFTER=List.of("disabled_slots"), GATEWAY=List.of("exit_portal");
     private static final List<String> BEACON=List.of("Levels","primary_effect","secondary_effect"), VAULT=List.of("server_data");
+    private static final List<String> JIGSAW=List.of("name","target","pool","final_state","joint","placement_priority","selection_priority","components");
+    private static final Set<String> JIGSAW_FIELDS=Set.of("id","x","y","z","keepPacked",
+            "name","target","pool","final_state","joint","placement_priority","selection_priority","components");
 
     private static List<String> fields(CompoundTag row){
         var tags=row.children();
@@ -24,8 +27,38 @@ final class StockLoadedBlockEntityFields {
             case "minecraft:beacon" -> tags.containsKey("Levels")||tags.containsKey("primary_effect")||tags.containsKey("secondary_effect")?BEACON:null;
             case "minecraft:vault" -> tags.get("server_data") instanceof CompoundTag server
                     &&server.children().containsKey("total_ejections_needed")?VAULT:null;
+            case "minecraft:jigsaw" -> JIGSAW_FIELDS.containsAll(tags.keySet())&&
+                    (!tags.containsKey("components")||tags.get("components") instanceof CompoundTag components
+                            &&components.children().isEmpty())?JIGSAW:null;
             default -> null;
         };
+    }
+
+    /** Static stock data only. No jigsaw generation or editor path, and no
+     * custom/opaque components, names, pools or final block IDs. The final
+     * state text is preserved as the native codec reads it, never executed. */
+    private static CompoundTag jigsaw(CompoundTag row,VanillaWorldRegistries registry,int state){
+        String text=registry.commandText(state);
+        String prefix="minecraft:jigsaw[orientation=";
+        if(!text.startsWith(prefix)||!text.endsWith("]"))return row;
+        String orientation=text.substring(prefix.length(),text.length()-1);
+        var fields=BlockEntitySaveOracle.readCurrentJigsaw(row.children(),
+                !orientation.startsWith("up")&&!orientation.startsWith("down"));
+        if(fields==null)return row;
+        for(String key:List.of("name","target","pool"))
+            if(!(fields.get(key) instanceof StringTag id)||!id.value().startsWith("minecraft:"))return row;
+        String finalState=((StringTag)fields.get("final_state")).value();
+        int props=finalState.indexOf('[');
+        String block=props<0?finalState:finalState.substring(0,props);
+        if(!block.contains(":"))block="minecraft:"+block;
+        if(!block.startsWith("minecraft:")||registry.blockTypeId(block)<0)return row;
+        fields.put("components",new CompoundTag(Map.of()));
+        return new CompoundTag(fields);
+    }
+
+    private static boolean changed(CompoundTag before,CompoundTag after,List<String> keys){
+        for(String key:keys)if(!Objects.equals(before.children().get(key),after.children().get(key)))return true;
+        return false;
     }
 
     /** The vault's nested native codec omits one transient field. Keep
@@ -70,12 +103,10 @@ final class StockLoadedBlockEntityFields {
             if(packed!=null&&!(packed instanceof ByteTag b&&b.value()==0))continue;
             var pos=position(row);
             if(pos==null||!pos.chunk().equals(source.position())||pos.y()<dim.minY()||pos.y()>=dim.maxY())continue;
-            var normalized=ChunkNbtSnapshot.loadedStockMetadata(row);
-            boolean changed=false;
-            for(String key:keys)if(!Objects.equals(row.children().get(key),normalized.children().get(key))){
-                changed=true;break;
-            }
-            if(!changed)continue;
+            // The orientation-dependent jigsaw codec cannot be evaluated
+            // until the actual matching saved block palette has been read.
+            var normalized=keys==JIGSAW?row:ChunkNbtSnapshot.loadedStockMetadata(row);
+            if(keys!=JIGSAW&&!changed(row,normalized,keys))continue;
             if(duplicates==null){
                 duplicates=new HashSet<>();
                 var seen=new HashSet<BlockPos>();
@@ -98,6 +129,10 @@ final class StockLoadedBlockEntityFields {
             int state=palette.orElseThrow().get(pos.x()&15,pos.y()&15,pos.z()&15);
             if(!BlockEntityStates.hasBlockEntity(state)||
                     registry.blockType(state)!=registry.blockTypeId(((StringTag)row.children().get("id")).value()))continue;
+            if(keys==JIGSAW){
+                normalized=jigsaw(row,registry,state);
+                if(!changed(row,normalized,keys))continue;
+            }
             // Preserve all other fields (including opaque extension payloads
             // and their ordering) rather than writing the whole oracle result.
             var fields=new LinkedHashMap<>(row.children());
