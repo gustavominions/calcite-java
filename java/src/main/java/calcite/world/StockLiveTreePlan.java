@@ -70,6 +70,19 @@ public final class StockLiveTreePlan {
         };
     }
     public static boolean source(int s){return s>=0&&s<R.blockStates().size()&&SAPLINGS.contains(name(s));}
+    /** Authenticated stock authored flower tag/TreeGrower base-height owner. */
+    public boolean flower(int s){return s<0||s>=R.blockStates().size()||facts.inRequiredBlockTag(s,"minecraft:flowers");}
+    public int shortestHeight(String sapling){
+        String feature=switch(sapling){
+            case "dark_oak_sapling","pale_oak_sapling"->null;
+            case "jungle_sapling"->"jungle_tree_no_vine";
+            case "oak_sapling","birch_sapling","spruce_sapling","acacia_sapling","cherry_sapling"->sapling.substring(0,sapling.length()-8);
+            default->throw new IllegalArgumentException("unadmitted sapling");
+        };
+        if(feature==null)return 0;
+        var config=SurfaceAssets.map(facts.definition("feature",feature));
+        return SurfaceAssets.i(SurfaceAssets.map(config.get("trunk_placer")).get("base_height"));
+    }
     public static boolean validWrite(Write w){
         int a=w.before(),b=w.after();
         if(a<0||b<0||a>=R.blockStates().size()||b>=R.blockStates().size())return false;

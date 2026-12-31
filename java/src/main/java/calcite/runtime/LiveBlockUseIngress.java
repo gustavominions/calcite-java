@@ -441,7 +441,7 @@ public final class LiveBlockUseIngress {
             cauldronHands=playerEntity>=0&&StockCauldronUse.handles(world.state(hit.pos()).orElse(-1));
             if(cauldronHands||hit.hand()!=Hand.OFF||playerEntity<0)return;
             var actual=inventory.inventory().menuSlot(45);
-            if(stockMealSwing!=null&&StockBoneMeal.candidate(actual)&&StockBoneMeal.handles(world.state(hit.pos()).orElse(-1))){
+            if(stockMealSwing!=null&&StockBoneMeal.candidate(actual)&&blocks.handlesStockMeal(world.state(hit.pos()).orElse(-1))){
                 stripOffhand=true;return;
             }
             if(StockSoilTool.handles(world.state(hit.pos()).orElse(-1))&&StockSoilTool.candidate(actual)){
@@ -579,7 +579,7 @@ public final class LiveBlockUseIngress {
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
-            if(StockBoneMeal.candidate(click.held())&&StockBoneMeal.handles(click.state()))return directBoneMeal(click,effects);
+            if(StockBoneMeal.candidate(click.held())&&blocks.handlesStockMeal(click.state()))return directBoneMeal(click,effects);
             if(click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:filled_map")&&
                     TicketedStockChunks.stockBannerDye(click.state())>=0)return mapOnBanner(click);
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:flint_and_steel")

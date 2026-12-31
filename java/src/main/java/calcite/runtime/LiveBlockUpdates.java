@@ -968,8 +968,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         inventory.countUsed(held.item());
         return true;
     }
+    private LiveMatureSapling stockTreeMeal;
+    void bindStockTreeMeal(LiveMatureSapling owner){stockTreeMeal=Objects.requireNonNull(owner);}
+    boolean handlesStockMeal(int state){return StockBoneMeal.handles(state)||stockTreeMeal!=null&&LiveMatureSapling.supports(state);}
     boolean growStockPlant(BlockPos clicked,int expected,int minY,int maxY,java.util.function.Predicate<BlockPos> allowed)throws IOException{
         if(!(fluids.random() instanceof StockLevelRandom random))return false;
+        if(stockTreeMeal!=null&&LiveMatureSapling.supports(expected))return stockTreeMeal.meal(expected,clicked,random,minY,maxY,allowed);
         return StockBoneMeal.grow(new StockBoneMeal.Level(){
             public int get(BlockPos p){return world.state(p).orElse(-1);}
             public boolean height(BlockPos p){return p.y()>=minY&&p.y()<maxY;}

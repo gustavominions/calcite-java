@@ -1,0 +1,46 @@
+# stock ordinary sapling bone meal
+
+The ordinary held bone-meal route now admits the same eight stock sapling
+species and nine plain configured features as the live mature random-tick
+owner. The two native paths intentionally draw differently. Before the meal's
+chance is drawn, `sapling_can_grow` reads known nearby flower cells, draws
+the ordinary tree list and then the mega list, checks a 2x2 for a mega-only
+grower, and reads the authenticated shortest-tree base height. A native
+invalid target can consume validity RNG with no item use. A valid target
+then draws `nextFloat()` against the **double** literal 0.45; a failed
+chance is still a successful item use with particles, statistics and no
+block write. A successful stage-zero attempt takes native flags260,
+with no client block update. A stage-one success repeats the separate
+`grow_tree` weighted selections in native mega-before-normal order and
+reuses the checked live feature journal, including a blocked feature's
+flags818 removal and flags260 restoration of the actual saved stages.
+
+Existing packet reach, hand/current stack, survival/creative, cooldown,
+border/visibility, protection and stock-realm guards remain authoritative.
+Every planned feature cell and both sides of every deferred shape face
+must pass the existing held-use position predicate before any feature
+write or RNG/consumption commit. Protected feature targets and unsupported
+flower/beehive, decorated mega, poplar/mangrove, dynamic/unheld or custom
+features do not gain a new route. No plugin veto, general feature or broad
+interaction authority is added. The checked sterile dry full-chunk
+window is the same as for the mature random-tick owner.
+
+`reproduce-stock-live-tree-meal.py` extracts the checked native
+`grower_of`, weighted picker, flower/pair, `sapling_can_grow`,
+`advance_tree`, `grow_tree`, double-comparison success and actual
+sapling `grow_crop` dispatch from source, and compiles them against a
+native live-region tree fixture using the official registry and the
+authenticated configured-tree/provider files. Native success, validity
+RNG even on misses, tree setters and deferred leaf ticks are recorded in
+768 source rows for seed/age/feature-room/2x2/height variations. The sealed
+fixture is stored as `stock-live-tree-meal-native.tsv.gz`. The Java
+`StockLiveTreeMealTest` selects one representative of every observed
+species/stage/scene/outcome class: eighty real held `UseItemOn` cases,
+64 accepted (8 actual trees, 16 stage advances, 32 no-change uses, 8
+blocked-feature restoration), 16 invalid, 1,935 ordered changed
+physical writes, 702 exact native cold leaf schedules, and 4 protected
+feature refusals. The requester/peer level-1505 particle, server swing,
+both hands, creative counts, current level RNG and physical reopened
+terrain/inventory/statistics all agree. This is a real native source
+fixture and held Java interaction, not complete native network/server
+or arbitrary feature parity.

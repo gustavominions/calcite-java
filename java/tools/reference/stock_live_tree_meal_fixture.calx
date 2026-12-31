@@ -1,0 +1,140 @@
+/// Native sapling bone meal branch, actual native feature plan and deferred edge schedules.
+module test.stock_live_tree_meal_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import pack.data.{Data}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.terrain.{air_filled}
+import worldgen.region.{Region,RegionChunk,Placing}
+import worldgen.biome_manager.{Zoom}
+import worldgen.providers.{GenContext}
+import worldgen.state_providers.{Providers}
+import worldgen.predicates.{Readers}
+import worldgen.trees.{Grow, read_tree, grow, finish}
+import worldgen.survive.{Env}
+import worldgen.density.{data_json}
+import worldgen.codec.{map_of,field,type_of,int_of}
+import worldgen.shapes.{Shape,update_edges}
+import worldgen.interval.{Thrown}
+import json.tree.{Json}
+import random.any.{AnyRandom}
+import random.taped.{TapedRandom}
+import math.mth.{SinTable}
+import std.env.{args}
+import std.zip.{Zip}
+import std.fs.{read}
+const UPDATE_LIMIT:i32=512
+pub struct MealLevel{
+    region:Region
+    random:TapedRandom
+    e:Env
+    data:Data
+    rd:Readers
+    sin:SinTable
+}
+impl MealLevel{
+    fn in_height(self,y:i32)->bool{return y>=self.region.min_y and y<self.region.min_y+self.region.height}
+    fn state(self,f:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{return try self.region.state(f,x,y,z)}
+    fn next_int_below(mut self,b:i32)->i32{return self.random.next_int_below(b)}
+    fn next_float(mut self)->f32{return self.random.next_float()}
+    fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        return self.region.set_block(self.e.facts,x,y,z,state,flags)
+    }
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert(limit==UPDATE_LIMIT);return self.set_block(x,y,z,state,flags)
+    }
+    fn has_feature(self,id:String)->bool{return match data_json(self.data,id,"configured_feature"){ok(_)=>true,err(_)=>false}}
+    fn tree_height(self,id:String)->i32?{
+        return tree_base_height(data_json(self.data,id,"configured_feature")!)
+    }
+    fn grow_feature(mut self,id:String,x:i32,y:i32,z:i32)->bool ! Thrown {
+        var providers=Providers.new()
+        let tree=read_tree(mut providers,self.data,self.e.facts,self.rd,map_of(data_json(self.data,id,"configured_feature")!)!)!
+        assert(tree.decorators.is_empty())
+        var growth=Grow.new()
+        let made=try grow(self.e,providers,self.sin,mut self.region,mut self.random,tree,mut growth,x,y,z)
+        return made and not growth.is_empty() and try finish(self.e,mut self.region,mut self.random,tree,growth)
+    }
+}
+
+// source bodies inserted by reproduction script
+
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};let data=Data.of_zip(Zip.open(read(argv[1].copy())!)!)
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:true,gen_depth:32}
+    let dirt=f.default_state(f.named_block("dirt")!)
+    let grass=f.default_state(f.named_block("grass_block")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    let sin=SinTable.new()
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"]
+    for (kind,name) in kinds.enumerate(){
+        let block=f.named_block(String(name))!
+        for stage in 0..2{
+            for scene in 0..4{
+                if (scene==2 and kind<6) or (scene==3 and kind>=6){continue}
+                let mega=kind>=6 and scene!=2
+                let py=if scene==3{28}else{5}
+                let selected=(if mega{9}else{8},py,if mega{9}else{8})
+                let planted=f.with_int(f.default_state(block),String("stage"),stage)!
+                for seed in 0..16{
+                    var chunks=List<RegionChunk>()
+                    var zoomed=List<Shared<List<i32>>>()
+                    for _ in 0..9{
+                        var filled=air_filled(0,32)
+                        for z in 0..16{for x in 0..16{filled.set_state(usize.wrap((py-1)*256+z*16+x),if scene==0{grass}else{dirt})}}
+                        if chunks.len()==4{
+                            if mega{
+                                for (ox,oz) in [(0,0),(1,0),(0,1),(1,1)]{
+                                    filled.set_state(usize.wrap(py*256+(8+oz)*16+8+ox),if ox==1 and oz==1 {planted}else{f.default_state(block)})
+                                }
+                            }else{filled.set_state(usize.wrap(py*256+8*16+8),planted)}
+                            if scene==1{filled.set_state(usize.wrap((py+1)*256+8*16+8),stone)}
+                        }
+                        chunks.push(RegionChunk.live(f,filled))
+                        zoomed.push(Shared([0;128usize]))
+                    }
+                    var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
+                    region.journal=some(List<Placing>())
+                    var level=MealLevel{region:region,random:TapedRandom.new(i64(seed)),e:e.copy(),data:data.copy(),rd:rd.copy(),sin:sin.copy()}
+                    let (x,y,z)=selected
+                    let used=meal(f,mut level,planted,x,y,z)!
+                    println("S\t{kind}\t{stage}\t{scene}\t{seed}\t{if used{1}else{0}}\t{level.random.raw_seed_if_untaped()!}")
+                    var edge:Shape?=none
+                    for action in level.region.journal!{
+                        match action{
+                            Placing.Set(a,b,c,state,flags)=>println("W\t{a}\t{b}\t{c}\t{state}\t{flags}"),
+                            Placing.EdgeShape(a,b,c,xs,ys,zs,full,flags)=>{
+                                assert(flags==3)
+                                edge=some(Shape{min_x:a,min_y:b,min_z:c,xs:xs,ys:ys,zs:zs,full:full.copy()})
+                            },
+                            _=>panic("non-block dry meal journal")
+                        }
+                    }
+                    if let shape=edge{
+                        level.region.journal=some(List<Placing>())
+                        update_edges(e,mut level.region,shape,3)!
+                        var emitted=List<(u32,i32,i32,i32)>()
+                        for action in level.region.journal!{
+                            match action{
+                                Placing.BlockTick(tick_kind,a,b,c,delay,priority)=>{
+                                    let item=(tick_kind,a,b,c)
+                                    if not emitted.contains(item){emitted.push(item);println("T\t{tick_kind}\t{a}\t{b}\t{c}\t{delay}\t{priority}")}
+                                },
+                                _=>panic("non-tick sterile edge")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
