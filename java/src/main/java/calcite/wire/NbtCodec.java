@@ -7,6 +7,10 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -394,17 +398,65 @@ public final class NbtCodec {
      * Identity and the original write depth guard are checked before using a payload.
      * A miss, including an equal but independently read NBT tag, takes the normal writer. */
     public static byte[] writeNamedWithPaletteCache(Named named,java.util.function.Function<Tag,PalettePayload> lookup)throws IOException {
-        return write(named,true,Objects.requireNonNull(lookup));
+        return write(named,true,Objects.requireNonNull(lookup),true);
     }
-    private static byte[] write(Named named, boolean name) throws IOException {return write(named,name,null);}
-    private static byte[] write(Named named, boolean name, java.util.function.Function<Tag,PalettePayload> lookup) throws IOException {
-        var bytes = new ByteArrayOutputStream();
-        try (var w = new DataOutputStream(bytes)) {
+    /** Same cached named writer without the contiguous primitive array owner,
+     * for the paired test and benchmark. Network and ordinary named writes
+     * always use the scalar path. */
+    static byte[] writeNamedWithPaletteCacheScalar(Named named,java.util.function.Function<Tag,PalettePayload> lookup)throws IOException {
+        return write(named,true,Objects.requireNonNull(lookup),false);
+    }
+    private static byte[] write(Named named, boolean name) throws IOException {return write(named,name,null,false);}
+    private static byte[] write(Named named, boolean name, java.util.function.Function<Tag,PalettePayload> lookup,boolean packedArrays) throws IOException {
+        ByteArrayOutputStream bytes=packedArrays?new PackedStorageBytes():new ByteArrayOutputStream();
+        try (var w=bytes instanceof PackedStorageBytes packed?new PackedStorageWriter(packed):new DataOutputStream(bytes)) {
             w.writeByte(named.tag().type());
             if (name && named.tag().type() != 0) w.writeUTF(named.name());
             writePayload(named.tag(), w, 0,lookup,false);
         }
         return bytes.toByteArray();
+    }
+
+    /** Native nbt.tag.put_ints/put_longs, D258: reserve a complete
+     * contiguous span, then store big-endian elements directly into the
+     * private named-save output. Java plain byte array view stores also
+     * support unaligned offsets; no native pointers or borrowed storage. */
+    private static final class PackedStorageBytes extends ByteArrayOutputStream {
+        private static final VarHandle INT_BE=MethodHandles.byteArrayViewVarHandle(int[].class,ByteOrder.BIG_ENDIAN);
+        private static final VarHandle LONG_BE=MethodHandles.byteArrayViewVarHandle(long[].class,ByteOrder.BIG_ENDIAN);
+        private int reserve(int length,int width){
+            long end=(long)count+(long)length*width;
+            if(end>Integer.MAX_VALUE)throw new OutOfMemoryError("Required array size too large");
+            int need=(int)end;
+            if(need>buf.length){
+                // Scalar 4/8-byte writes would repeatedly double the existing
+                // capacity. Choose that same final capacity in one allocation,
+                // even when this span crosses several old growth boundaries.
+                long multiple=Long.highestOneBit((end-1L)/buf.length)<<1;
+                long growth=Math.min((long)Integer.MAX_VALUE-8,(long)buf.length*multiple);
+                buf=Arrays.copyOf(buf,(int)Math.max(end,growth));
+            }
+            return need;
+        }
+        void ints(int[] values){
+            int end=reserve(values.length,4),at=count;
+            for(int value:values){INT_BE.set(buf,at,value);at+=4;}
+            count=end;
+        }
+        void longs(long[] values){
+            int end=reserve(values.length,8),at=count;
+            for(long value:values){LONG_BE.set(buf,at,value);at+=8;}
+            count=end;
+        }
+    }
+    /** Only one writer owns its buffer. Keep DataOutputStream's byte count
+     * in step with the direct spans, including integer saturation. */
+    private static final class PackedStorageWriter extends DataOutputStream {
+        private final PackedStorageBytes data;
+        PackedStorageWriter(PackedStorageBytes data){super(data);this.data=data;}
+        private void account(long bytes){written=(int)Math.min(Integer.MAX_VALUE,(long)written+bytes);}
+        void ints(int[] values){data.ints(values);account((long)values.length*4);}
+        void longs(long[] values){data.longs(values);account((long)values.length*8);}
     }
 
     private static void writePayload(Tag tag, DataOutputStream w, int depth,java.util.function.Function<Tag,PalettePayload> lookup,boolean palette) throws IOException {
@@ -441,11 +493,13 @@ public final class NbtCodec {
             }
             case IntArrayTag e -> {
                 w.writeInt(e.value.length);
-                for (int value : e.value) w.writeInt(value);
+                if(w instanceof PackedStorageWriter packed)packed.ints(e.value);
+                else for (int value : e.value) w.writeInt(value);
             }
             case LongArrayTag e -> {
                 w.writeInt(e.value.length);
-                for (long value : e.value) w.writeLong(value);
+                if(w instanceof PackedStorageWriter packed)packed.longs(e.value);
+                else for (long value : e.value) w.writeLong(value);
             }
         }
     }

@@ -1,0 +1,47 @@
+/// Real native NBT put_ints / put_longs, signed values and every byte alignment.
+module test.stock_packed_storage_arrays_fixture
+import nbt.tag.{Tag}
+import std.io.{write,flush}
+
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn ints(n:usize)->List<i32>{
+    var data=List<i32>();var v=0x98765432u32
+    for i in 0usize..n{
+        v=v.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+        data.push(if i%13==0{i32.MIN}else if i%13==1{i32.MAX}else if i%13==2{-1}else if i%13==3{0}else{i32.wrap(v)})
+    }
+    return data
+}
+fn longs(n:usize)->List<i64>{
+    var data=List<i64>();var v=0x0123456789abcdefu64
+    for i in 0usize..n{
+        v=v.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        data.push(if i%13==0{i64.MIN}else if i%13==1{i64.MAX}else if i%13==2{-1}else if i%13==3{0}else{i64.wrap(v)})
+    }
+    return data
+}
+fn bytes(n:usize)->List<i8>{
+    var data=List<i8>()
+    for i in 0usize..n{data.push(i8.wrap(i*37usize+5usize))}
+    return data
+}
+fn record(out:mut List<u8>,t:own Tag,kind:u32,n:usize,alignment:usize){
+    var name=String("k")
+    for _ in 0usize..alignment{name.push('x')}
+    var m=JavaHashMap<String,Tag>();m.insert(name,t)
+    var raw=List<u8>();Tag.Compound(m).write_unnamed(mut raw);
+    word(mut out,kind);word(mut out,u32.wrap(n));word(mut out,u32.wrap(alignment))
+    word(mut out,u32.wrap(raw.len()));out.extend(raw)
+}
+fn main(){
+    let lengths=[0usize,1usize,2usize,3usize,7usize,8usize,15usize,16usize,31usize,32usize,37usize,64usize,127usize,255usize,256usize,293usize,511usize,512usize,513usize,1024usize,1025usize,4096usize]
+    var out=List<u8>();word(mut out,u32.wrap(lengths.len()*8usize*3usize))
+    for n in lengths{for alignment in 0usize..8usize{
+        // A root compound has 3 header bytes, a field has type and
+        // two-byte UTF key length, followed by its 4-byte array length.
+        record(mut out,Tag.IntArray(ints(n)),11u32,n,alignment)
+        record(mut out,Tag.LongArray(longs(n)),12u32,n,alignment)
+        record(mut out,Tag.ByteArray(bytes(n)),7u32,n,alignment)
+    }}
+    write(out);flush()
+}

@@ -241,12 +241,18 @@ final class StructureTemplatePlacement {
         boolean rigid=string(fields.get("projection")).equals("rigid");
         boolean water=fields.get("override_liquid_settings") instanceof StringTag liquid
                 ? liquid.value().equals("apply_waterlogging") : !ignoreWater;
-        Tag processorId=fields.get("processors");
+        Tag processorId=fields.get("processors"),location=fields.get("location");
         var program=processorId instanceof StringTag s?templates.processorProgram(s.value(),facts,region):null;
+        StockStructureTemplates.Template villageTemplate=null;
+        boolean ordinaryVillageWater=water&&!fields.containsKey("override_liquid_settings");
+        if(program==null&&processorId instanceof StringTag s&&templates.villageProcessorCandidate(s.value(),location,legacy,rigid,ordinaryVillageWater,region)){
+            villageTemplate=templates.template(((StringTag)location).value());
+            program=templates.villageProcessorProgram(s.value(),location,legacy,rigid,ordinaryVillageWater,villageTemplate,facts,region);
+        }
         var processors=program==null?processors(processorId):List.<Map<?,?>>of();
         var processing=new StockStructureProcessors(facts,region);
-        String templateName=string(fields.get("location"));
-        var template=templates.template(templateName);
+        String templateName=string(location);
+        var template=villageTemplate==null?templates.template(templateName):villageTemplate;
         if(template.palettes().isEmpty()||template.sizeX()<1||template.sizeY()<1||template.sizeZ()<1)return false;
         int palette=WorldgenRandom.legacy(WorldgenRandom.positionSeed(x,y,z)).nextInt(template.palettes().size());
         if(template.palettes().get(palette).isEmpty()&&template.entityAnchors().isEmpty())return false;

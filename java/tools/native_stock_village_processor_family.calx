@@ -1,0 +1,102 @@
+/// Ordinary authenticated village pool-element source adapter: actual
+/// authored legacy SinglePoolElement processor settings, original
+/// native read_processor_list/place_in_world, complete local regions.
+module native_stock_village_processor_family
+import json.tree.{as_string,Member}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import nbt.tag.{Tag}
+import world.chunk.{BlockStates,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES,WORLD_SURFACE_WG}
+import worldgen.biome_manager.{Zoom}
+import worldgen.codec.{map_of,field}
+import worldgen.density.{data_json}
+import worldgen.facts.{Facts,BlockSet}
+import worldgen.predicates.{Readers,list_of}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,Processor,read_processor_list,place_in_world,Settings,Bounds}
+import worldgen.terrain.{Filled}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn blank(f:Facts,biome:i32)->Region{
+    var chunks=List<RegionChunk>();var biomes=List<Shared<List<i32>>>()
+    let stone=named(f,"stone");let dirt=named(f,"dirt");let grass=named(f,"grass_block")
+    for i in 0..9{
+        var states:List<u16>=[0u16;16384];var heights:List<i32>=[0;256];var marked=List<List<u16>>()
+        for _ in 0..4{marked.push(List<u16>())}
+        for z in 0..16{for x in 0..16{
+            let top=29+(x+3*z+i)%4
+            heights[usize.wrap(x+(z<<4))]=top+1
+            for y in 0..top+1{states[usize.wrap((y<<8)|(z<<4)|x)]=u16.wrap(if y==top{grass}else if y>=top-2{dirt}else{stone})}
+        }}
+        let filled=Filled{min_y:0,height:64,states:states,ocean_floor:heights.copy(),world_surface:heights,marked:marked}
+        chunks.push(RegionChunk.of(f,filled));biomes.push(Shared([biome;256]))
+    }
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:0,height:64,seed:42,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,42,63,AnyRandom.of(true,99999i64))
+}
+pub fn main(){
+    var logs=List<Entry>();let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy();let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"});let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()));let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()};let data=Data.of_zip(jar.copy())
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64}
+    var ts=Templates.new();var out=List<u8>()
+    let cases=[
+        ("farm_desert","village/desert/houses","village/desert/houses/desert_farm_1","desert"),
+        ("farm_plains","village/plains/houses","village/plains/houses/plains_large_farm_1","plains"),
+        ("farm_savanna","village/savanna/houses","village/savanna/houses/savanna_small_farm","savanna"),
+        ("farm_snowy","village/snowy/houses","village/snowy/houses/snowy_farm_2","snowy_plains"),
+        ("farm_taiga","village/taiga/houses","village/taiga/houses/taiga_large_farm_2","taiga"),
+        ("mossify_10_percent","village/taiga/houses","village/taiga/houses/taiga_small_house_4","taiga"),
+        ("mossify_20_percent","village/plains/town_centers","village/plains/town_centers/plains_fountain_01","plains"),
+        ("mossify_70_percent","village/plains/houses","village/plains/houses/plains_meeting_point_4","plains"),
+        ("street_plains","village/plains/streets","village/plains/streets/corner_01","plains"),
+        ("street_savanna","village/savanna/streets","village/savanna/streets/corner_01","savanna"),
+        ("street_snowy_or_taiga","village/snowy/streets","village/snowy/streets/corner_01","snowy_plains")]
+    let structure=i32.wrap(f.named_block(String("structure_block"))!)
+    for (name,pool_id,location,biome) in cases{
+        let pool=map_of(data_json(data,"minecraft:{pool_id}",String("template_pool"))!)!
+        var element:List<Member>?=none
+        for v in list_of(field(pool,"elements")!)!{
+            let e=map_of(field(map_of(v)!,"element")!)!
+            if as_string(field(e,"location")!)==some("minecraft:{location}"){element=some(e);break}
+        }
+        let e=element!
+        assert(as_string(field(e,"element_type")!)==some(String("minecraft:legacy_single_pool_element")))
+        assert(as_string(field(e,"processors")!)==some("minecraft:{name}"))
+        let rigid=as_string(field(e,"projection")!)==some(String("rigid"))
+        let template=ts.get_or_create(data,f,"minecraft:{location}")!
+        assert(ts.list[template].value.entities.is_empty()) // no generated mob/entity admission in this receipt
+        var processors:List<Processor>=[Processor.JigsawReplacement]
+        processors.extend(read_processor_list(data,f,rd,field(e,"processors")!)!)
+        if not rigid{processors.push(Processor.Gravity{heightmap:WORLD_SURFACE_WG,offset:-1})}
+        processors.push(Processor.Ignore(BlockSet.of([i32.wrap(f.ids.air),structure],f.block_count)))
+        let bid=biomes.id_named("minecraft:{biome}")!
+        for (turn,x,z,seed) in [(0,3,3,3i64),(1,12,3,19i64)]{
+            var r=blank(f,bid);var rng=WorldgenRandom.new(XoroshiroRandom.new(seed))
+            let settings=Settings{rotation:turn,bounds:some(Bounds{min_x:0,min_y:1,min_z:0,max_x:15,max_y:63,max_z:15}),known_shape:true,waterlogging:true,processors:processors.copy(),finalize_entities:true}
+            let placed=place_in_world(env,mut r,ts.list[template].value,x,32,z,x,32,z,settings,mut rng,18)!
+            word(mut out,if placed{1u32}else{0u32});word(mut out,u32.wrap(rng.next_int()))
+            for y in 0..64{for zz in -16..32{for xx in -16..32{word(mut out,r.state(f,xx,y,zz)!)}}}
+            for kind in [WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES]{for zz in 0..16{for xx in 0..16{word(mut out,u32.wrap(r.get_height(f,kind,xx,zz)!))}}}
+            let center=r.chunks[4].copy()
+            for ticks in [center.block_ticks.copy(),center.fluid_ticks.copy()]{word(mut out,u32.wrap(ticks.len()));for t in ticks{word(mut out,t.kind);for v in [t.x,t.y,t.z,0,t.priority]{word(mut out,u32.wrap(v))}}}
+            word(mut out,u32.wrap(center.filled.marked.len()));for marks in center.filled.marked{word(mut out,u32.wrap(marks.len()));for mark in marks{word(mut out,u32(mark))}}
+            var problems=List<Entry>();let bes=center.saved_block_entities(f,mut problems);assert(problems.is_empty())
+            var tag=List<u8>();Tag.List(bes).write_unnamed(mut tag);word(mut out,u32.wrap(tag.len()));out.extend(tag)
+        }
+    }
+    write(out);flush()
+}

@@ -20,6 +20,7 @@ import java.util.zip.GZIPInputStream;
 public final class StockStructureTemplates {
     private static final int ENTRY_LIMIT=2<<20, TOTAL_LIMIT=128<<20;
     private static final String TEMPLATES="data/minecraft/structure/", PROCESSORS="data/minecraft/worldgen/processor_list/";
+    private static final String VILLAGE_POOLS="data/minecraft/worldgen/template_pool/village/";
 
     // 26.4.1 Block.hasDynamicShape from world.block_facts.dynamic_shape_blocks.
     private static final Set<Integer> DYNAMIC_SHAPE=Set.of(199,745,746,747,748,749,750,751,752,753,754,
@@ -77,7 +78,8 @@ public final class StockStructureTemplates {
     /** All raw compressed bytes were authenticated before this one catalog
      * was built. No byte array leaves this private object. Processor JSON
      * is recursively frozen because detached workers may read it together. */
-    private record Catalog(Map<String,byte[]> raw,Map<String,Object> processors,
+    private record VillageBinding(String processor,String template,boolean rigid){}
+    private record Catalog(Map<String,byte[]> raw,Map<String,Object> processors,Set<VillageBinding> villageBindings,
                            java.util.concurrent.ConcurrentMap<String,StockProcessorProgram> programs){}
     private final Catalog catalog;
     private final Map<String,Template> decoded=new HashMap<>();
@@ -85,19 +87,51 @@ public final class StockStructureTemplates {
     private enum ProcessorLane{PROVED,REFERENCE,RAW}
     private static final java.util.Set<String> PROVED_PROGRAMS=java.util.Set.of("minecraft:fossil_rot","minecraft:fossil_coal",
             "minecraft:fossil_diamonds","minecraft:trail_ruins_houses_archaeology");
+    private static final Set<String> VILLAGE_PROGRAMS=Set.of("minecraft:farm_desert","minecraft:farm_plains","minecraft:farm_savanna",
+            "minecraft:farm_snowy","minecraft:farm_taiga","minecraft:mossify_10_percent","minecraft:mossify_20_percent",
+            "minecraft:mossify_70_percent","minecraft:street_plains","minecraft:street_savanna","minecraft:street_snowy_or_taiga");
     private final ProcessorLane processorLane;
     private StockStructureTemplates(Catalog catalog) { this(catalog,ProcessorLane.PROVED); }
     private StockStructureTemplates(Catalog catalog,ProcessorLane processorLane) { this.catalog=catalog;this.processorLane=processorLane; }
     /** Explicit stock source/reference and former scalar comparison lanes
-     * over the same authenticated catalog; default is only the four
-     * physically proved and timed named programs. */
+     * over the same authenticated catalog. The direct named default has
+     * only four proved lists; the village pool default needs its separate
+     * authored element binding and entity-free source check. */
     StockStructureTemplates withNativeProcessorPrograms(){return new StockStructureTemplates(catalog,ProcessorLane.REFERENCE);}
     StockStructureTemplates withoutNativeProcessorPrograms(){return new StockStructureTemplates(catalog,ProcessorLane.RAW);}
     StockProcessorProgram processorProgram(String id,FeatureFacts facts,FeatureRegion region){
         if(processorLane==ProcessorLane.RAW||processorLane==ProcessorLane.PROVED&&!PROVED_PROGRAMS.contains(id)
                 ||!region.stockDetachedFeatureBodies())return null;
+        return compiledProcessor(id,facts);
+    }
+    private StockProcessorProgram compiledProcessor(String id,FeatureFacts facts){
         var value=processors(id); // exact private authenticated named map only
         return catalog.programs().computeIfAbsent(id,unused->StockProcessorProgram.compile(facts,value));
+    }
+    /** New default applies only to an actual authenticated ordinary
+     * legacy village pool binding, not just a matching processor ID. */
+    boolean villageProcessorCandidate(String id,Tag location,boolean legacy,boolean rigid,boolean water,FeatureRegion region){
+        return processorLane==ProcessorLane.PROVED&&legacy&&water&&VILLAGE_PROGRAMS.contains(id)
+                &&location instanceof StringTag loc&&region.stockDetachedFeatureBodies()
+                &&catalog.villageBindings().contains(new VillageBinding(id,loc.value(),rigid));
+    }
+    StockProcessorProgram villageProcessorProgram(String id,Tag location,boolean legacy,boolean rigid,boolean water,
+                                                  Template template,FeatureFacts facts,FeatureRegion region){
+        if(!villageProcessorCandidate(id,location,legacy,rigid,water,region)||template==null||template.entities()
+                ||decoded.get(((StringTag)location).value())!=template)return null;
+        return compiledProcessor(id,facts);
+    }
+    private static void readVillageBindings(Object raw,Set<VillageBinding> bindings){
+        var pool=SurfaceAssets.map(raw);
+        for(Object row:ClimateRouter.list(pool.get("elements"))){
+            var e=SurfaceAssets.map(SurfaceAssets.map(row).get("element"));
+            if(!"minecraft:legacy_single_pool_element".equals(e.get("element_type"))||e.containsKey("override_liquid_settings"))continue;
+            if(!(e.get("processors") instanceof String processor)||!VILLAGE_PROGRAMS.contains(processor)
+                    ||!(e.get("location") instanceof String location)||!location.startsWith("minecraft:village/")||location.contains("zombie"))continue;
+            Object projection=e.get("projection");
+            if(!"rigid".equals(projection)&&!"terrain_matching".equals(projection))continue;
+            bindings.add(new VillageBinding(processor,location,"rigid".equals(projection)));
+        }
     }
 
     /** New mutable decoder ownership over the same immutable verified
@@ -128,6 +162,7 @@ public final class StockStructureTemplates {
 
     public static StockStructureTemplates open(VerifiedVanillaBundle bundle)throws IOException{
         var raw=new HashMap<String,byte[]>(); var processors=new HashMap<String,Object>();
+        var villageBindings=new java.util.HashSet<VillageBinding>();
         int total=0;
         try(var zip=bundle.worldEntries()) {
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
@@ -142,11 +177,13 @@ public final class StockStructureTemplates {
                     String key="minecraft:"+path.substring(PROCESSORS.length(),path.length()-5);
                     Object value=frozenJson(JsonReader.parseFrame(new String(bounded(zip,1<<20),StandardCharsets.UTF_8)));
                     if(processors.put(key,value)!=null) throw new IOException("duplicate stock processor list");
+                }else if(path.startsWith(VILLAGE_POOLS)&&path.endsWith(".json")&&!path.contains("zombie")){
+                    readVillageBindings(JsonReader.parseFrame(new String(bounded(zip,1<<20),StandardCharsets.UTF_8)),villageBindings);
                 }
             }
         }
         if(raw.isEmpty()||processors.isEmpty()) throw new IOException("missing stock structure resources");
-        return new StockStructureTemplates(new Catalog(Map.copyOf(raw),Map.copyOf(processors),new java.util.concurrent.ConcurrentHashMap<>()));
+        return new StockStructureTemplates(new Catalog(Map.copyOf(raw),Map.copyOf(processors),Set.copyOf(villageBindings),new java.util.concurrent.ConcurrentHashMap<>()));
     }
 
     java.util.Set<String> stockProcessorNames(){return catalog.processors().keySet();}
