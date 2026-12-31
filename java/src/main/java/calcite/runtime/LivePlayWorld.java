@@ -510,6 +510,8 @@ public final class LivePlayWorld {
     }
     private LiveShelfChain shelfChain;
     void bindStockShelfChains(){shelfChain=new LiveShelfChain(this);}
+    private LivePlainRail plainRails;
+    void bindStockPlainRails(){plainRails=new LivePlainRail(this);}
     /** The two low bits control neighbor notifications and client publication.
      * Native UPDATE_IMMEDIATE (8) carries no extra server-side packet field. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, int flags) throws IOException {
@@ -524,6 +526,10 @@ public final class LivePlayWorld {
         if(shelfChain!=null&&LiveShelfChain.source(before,state,flags)){
             var plan=shelfChain.held(pos,before,state,flags);
             if(plan!=null)return commitStockShelfChain(plan);
+        }
+        if(plainRails!=null&&LivePlainRail.source(before,state,flags)){
+            var plan=plainRails.held(pos,before,state,flags);
+            if(plan!=null)return commitStockPlainRail(plan);
         }
         if(wetSpongePlacement!=null){
             var nested=activePublication==null?wetSpongePlacement.reentrantSourceSponge(pos,before,state,flags):null;
@@ -1131,6 +1137,31 @@ public final class LivePlayWorld {
         for(var write:plan.writes())
             if(lighting.editBlock(position(write.pos()),write.after())!=write.before())
                 throw new IllegalStateException("empty shelf metadata source changed after preflight");
+        var step=lighting.finishStep();boolean first=true;
+        for(var write:plan.writes()){
+            var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(write.pos().pack(),write.after()),
+                    first?step.changes():List.of(),first?step.lights():List.of());
+            queueReplacement(edit,write.publicationBefore(),write.flags());first=false;
+        }
+        flush();
+        return Optional.of(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(root.pack(),plan.finalState()),
+                step.changes(),step.lights()));
+    }
+
+    /** Native flat plain-rail onPlace geometry, on an inert checked
+     * same-column shell. Commit only the final cells, preserving the
+     * nested root/endpoints/outer-root publication order. */
+    private Optional<LiveChunkEditor.Edit> commitStockPlainRail(LivePlainRail.Plan plan)throws IOException{
+        var root=plan.root();var col=new ChunkPos(root.x()>>4,root.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty())return Optional.empty();
+        for(var write:plan.writes()){
+            if(level.block(write.pos()).orElse(-1)!=write.before()||
+                    !LiveChunkEditor.canReplace(loaded.get(),position(write.pos()),write.after()))return Optional.empty();
+        }
+        var lighting=level.lighting();
+        for(var write:plan.writes())
+            if(lighting.editBlock(position(write.pos()),write.after())!=write.before())
+                throw new IllegalStateException("flat rail source changed after preflight");
         var step=lighting.finishStep();boolean first=true;
         for(var write:plan.writes()){
             var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(write.pos().pack(),write.after()),

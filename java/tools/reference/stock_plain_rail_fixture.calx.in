@@ -1,0 +1,161 @@
+// Original native RailState.place/connectTo and BaseRailBlock.onPlace,
+// including actual has_neighbour_signal and native Facts. Local setter only
+// for supported flat plain rails; no slopes, other rail types, cart,
+// movement, power update, destruction, drop, or user action.
+module test.stock_plain_rail
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag}
+import resources.identifier.{Identifier}
+import registry.songs.{JukeboxSong}
+import nbt.tag.{Tag as DataTag}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.level_writer.{UPDATE_LIMIT}
+import world.pos.{BlockPos}
+import world.orientation.{Orientation}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts,UP,RIGID}
+import worldgen.interval.{Thrown}
+import worldgen.signals.{has_neighbour_signal}
+import worldgen.survive.{sturdy_there}
+pub interface BlockLevel{
+    type NoticeLevel
+    fn set_block_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32,notify:F)->bool
+    fn neighbour_changed_as_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,state:u32,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,moved:bool,o:Orientation?,notify:F)
+}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn make_facts()->Facts{
+    var blocks=registry(5,"block")
+    var values=List<i32>()
+    for name in ["rail","powered_rail","detector_rail","activator_rail"]{values.push(blocks.id_named(String(name))!)}
+    blocks.tags.push(Tag{name:Identifier{namespace:"minecraft",path:String("rails")},values:values})
+    return Facts.new(blocks,with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+}
+fn rail(f:Facts,shape:i32)->u32{
+    assert(not is_slope(shape))
+    var s=f.default_state(f.block_named(String("minecraft:rail"))!)
+    s=f.with_name(s,String("shape"),shape_name(shape))!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+struct Local{
+    f:Facts
+    stone:u32
+    grid:List<u32>
+    notices:List<(i32,i32,u32,u32,i32)>=List<(i32,i32,u32,u32,i32)>()
+}
+fn index(x:i32,z:i32)->usize{assert(x>=-2 and x<=2 and z>=-2 and z<=2);return usize.wrap((z+2)*5+x+2)}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        assert(x>=6 and x<=10 and z>=6 and z<=10 and y>=62 and y<=65)
+        if y<64{return self.stone}
+        if y>64{return AIR_STATE}
+        return self.grid[index(x-8,z-8)]
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){panic("unexpected rail timer")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected wet rail")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return false}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->DataTag?{return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{return 15}
+    fn jukebox_song(self,record:DataTag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{panic("unadmitted detector rail")}
+}
+impl BlockLevel for Local{
+    type NoticeLevel=Local
+    fn set_block_with_notice<F:FnMut(Local)>(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32,notify:F)->bool{
+        assert(y==64 and limit==UPDATE_LIMIT and (flags==2 or flags==3))
+        let idx=index(x-8,z-8)
+        let old=self.grid[idx]
+        if old==state{return false}
+        let f=self.f.copy()
+        assert(is_rail(f,state) and not straight(f,state) and not is_slope(shape_of(f,state)) and not f.state_waterlogged(state))
+        if old!=AIR_STATE{assert(f.block(old)==f.block(state) and not straight(f,old) and not is_slope(shape_of(f,old)))}
+        assert(sturdy_there(f,self,x,63,z,UP,RIGID)!)
+        // Actual BaseRailBlock.onPlace is called on the just-written state.
+        // A flat plain rail's same-type afterRemoval has no side effects.
+        self.grid[idx]=state
+        rail_placed_with_notice(f,mut self,state,x,y,z,old,false,notify)!
+        if self.grid[idx]==state{self.notices.push((x-8,z-8,old,state,flags))}
+        return true
+    }
+    fn neighbour_changed_as_with_notice<F:FnMut(Local)>(mut self,state:u32,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,moved:bool,o:Orientation?,notify:F){
+        _=(state,x,y,z,source,origin,moved,o)
+        self.notices.clear();panic("unadmitted straight power-capable rail callback")
+    }
+}
+/* RAIL_SOURCE */
+fn numbers(rows:List<u32>)->String{
+    var out=String()
+    for (i,s) in rows.enumerate(){if i>0{out.push_str(",")};out.push_str("{s}")}
+    return out
+}
+fn notices(rows:List<(i32,i32,u32,u32,i32)>)->String{
+    var out=String()
+    for (i,(x,z,before,state,flags)) in rows.enumerate(){
+        if i>0{out.push_str(";")}
+        out.push_str("{x}:{z}:{before}:{state}:{flags}")
+    }
+    return out
+}
+pub fn main(){
+    let f=make_facts()
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let shapes=[NORTH_SOUTH,EAST_WEST,SOUTH_EAST,SOUTH_WEST,NORTH_WEST,NORTH_EAST]
+    let dx=[0,0,-1,1]
+    let dz=[-1,1,0,0]
+    for current in 0usize..6{
+        for mask in 0..16{
+            for scene in 0..8{
+                for flags in [2,3]{
+                    var grid=List<u32>()
+                    for _ in 0..25{grid.push(AIR_STATE)}
+                    for d in 0usize..4{
+                        if mask&(1<<i32.wrap(d))==0{continue}
+                        let x=dx[d]
+                        let z=dz[d]
+                        let toward=if d<2{NORTH_SOUTH}else{EAST_WEST}
+                        let away=if d<2{EAST_WEST}else{NORTH_SOUTH}
+                        let s=if scene==0{NORTH_SOUTH}else if scene==1{EAST_WEST}else if scene==2 or scene==4{toward}
+                            else if scene==3{away}else{shapes[usize.wrap((mask+2*i32.wrap(d)+scene)%6)]}
+                        grid[index(x,z)]=rail(f,s)
+                        // Saturated perpendicular neighbor or retained
+                        // outward reciprocal straight end.
+                        if scene==3{
+                            if d<2{
+                                grid[index(-1,z)]=rail(f,EAST_WEST);grid[index(1,z)]=rail(f,EAST_WEST)
+                            }else{
+                                grid[index(x,-1)]=rail(f,NORTH_SOUTH);grid[index(x,1)]=rail(f,NORTH_SOUTH)
+                            }
+                        }
+                        if scene==4{grid[index(x*2,z*2)]=rail(f,toward)}
+                    }
+                    if scene>=5{
+                        for z in -2..3{
+                            for x in -2..3{
+                                if (if x<0{-x}else{x})+(if z<0{-z}else{z})!=2{continue}
+                                let code=(x+2)*3+(z+2)*5+mask+scene
+                                if code%3!=0{grid[index(x,z)]=rail(f,shapes[usize.wrap(code%6)])}
+                            }
+                        }
+                    }
+                    let requested=rail(f,shapes[current])
+                    var local=Local{f:f.copy(),stone:stone,grid:grid.copy()}
+                    assert(not has_neighbour_signal(f,local,8,64,8,true)!)
+                    var cardinal_count=0
+                    for d in 0..4{if mask&(1<<d)!=0{cardinal_count+=1}}
+                    assert(count_potential_connections(f,local,rail_of(f,8,64,8,requested))! == cardinal_count)
+                    assert(local.set_block_with_notice(8,64,8,requested,flags,UPDATE_LIMIT,|_:Local|{}))
+                    println("{current}\t{mask}\t{scene}\t{flags}\t{requested}\t{numbers(grid)}\t{numbers(local.grid)}\t{notices(local.notices)}")
+                }
+            }
+        }
+    }
+}
