@@ -36,16 +36,20 @@ final class TemplateDecoration {
         for(int i=0;i<ROTATIONS.length;i++)if(ROTATIONS[i].equals(name))return i;
         throw new IllegalArgumentException("unknown template rotation "+name);
     }
-    private List<Map<?,?>> processors(Object raw) {
-        if(raw==null)return List.of();
+    private record Processors(List<Map<?,?>> raw,StockProcessorProgram program){}
+    private Processors processors(Object raw,FeatureRegion region) {
+        if(raw==null)return new Processors(List.of(),null);
         if(raw instanceof String id) {
-            if(id.equals("minecraft:empty"))return List.of();
-            raw=assets().processors(ClimateRouter.qualified(id));
+            if(id.equals("minecraft:empty"))return new Processors(List.of(),null);
+            id=ClimateRouter.qualified(id);
+            var program=assets().processorProgram(id,facts,region);
+            if(program!=null)return new Processors(List.of(),program);
+            raw=assets().processors(id);
         }
         if(raw instanceof Map<?,?> m)raw=m.get("processors");
         var result=new ArrayList<Map<?,?>>();
         for(var p:ClimateRouter.list(raw))result.add(SurfaceAssets.map(p));
-        return result;
+        return new Processors(result,null);
     }
     boolean template(Map<?,?> config,FeatureRegion w,WorldgenRandom random,Pos p) {
         var entries=ClimateRouter.list(config.get("templates"));
@@ -72,7 +76,7 @@ final class TemplateDecoration {
         int hx=t.sizeX()/2,hz=t.sizeZ()/2;
         int x=p.x()+WEST_X[turn]*hx+NORTH_X[turn]*hz;
         int z=p.z()+WEST_Z[turn]*hx+NORTH_Z[turn]*hz;
-        return place(t,w,random,x,p.y(),z,turn,processors(config.get("processors")),3,null);
+        return place(t,w,random,x,p.y(),z,turn,processors(config.get("processors"),w),3,null);
     }
     boolean fossil(Map<?,?> config,FeatureRegion w,WorldgenRandom random,Pos p) {
         int turn=random.nextInt(4);
@@ -106,34 +110,37 @@ final class TemplateDecoration {
         if(empty>SurfaceAssets.i(config.get("max_empty_corners_allowed")))return false;
         int cx=(p.x()>>4)<<4,cz=(p.z()>>4)<<4;
         var bounds=new Bounds(cx-16,w.level().minY(),cz-16,cx+31,w.level().topExclusive()-1,cz+31);
-        place(base,w,random,x,y,z,turn,processors(config.get("fossil_processors")),260,bounds);
-        place(overlay,w,random,x,y,z,turn,processors(config.get("overlay_processors")),260,bounds);
+        place(base,w,random,x,y,z,turn,processors(config.get("fossil_processors"),w),260,bounds);
+        place(overlay,w,random,x,y,z,turn,processors(config.get("overlay_processors"),w),260,bounds);
         return true;
     }
     private static boolean inside(Pos p,Bounds bounds) {
         return bounds==null||bounds.contains(p);
     }
     private boolean place(Template t,FeatureRegion w,WorldgenRandom random,int x,int y,int z,int turn,
-                          List<Map<?,?>> processors,int flags,Bounds bounds) {
+                          Processors selection,int flags,Bounds bounds) {
         if(t.palettes().isEmpty()||t.sizeX()<1||t.sizeY()<1||t.sizeZ()<1)return false;
         var palette=t.placementPalette(random.nextInt(t.palettes().size()),facts);
         if(palette.isEmpty()&&!t.entities())return false;
         var processing=new StockStructureProcessors(facts,w);
         var result=new ArrayList<Entry>();
-        boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
+        var processors=selection.raw();var program=selection.program();
+        boolean capped=program==null?processors.stream().anyMatch(StockStructureProcessors::capped):program.capped();
         for(var b:palette) {
             int[] at=StructureStarts.transform(b.x(),b.z(),turn,0,0);
             var pos=new Pos(x+at[0],y+b.y(),z+at[1]);
             if(!capped&&!inside(pos,bounds))continue;
             Block current=new Block(pos.x(),pos.y(),pos.z(),b.state(),b.data());
-            for(var processor:processors) {
+            if(program!=null)current=program.apply(current,b.y(),x,y,z,w,random);
+            else for(var processor:processors) {
                 if(StockStructureProcessors.capped(processor))continue;
                 current=processing.apply(processor,current,b.y(),x,y,z,random);
                 if(current==null)break;
             }
             if(current!=null)result.add(new Entry(current,b.y()));
         }
-        processing.finish(processors,result,x,y,z,random);
+        if(program!=null)program.finish(result,x,y,z,new Pos(x,y,z),w,random);
+        else processing.finish(processors,result,x,y,z,random);
         var liquids=new StockTemplateFluids(w);
         var joins=new StockTemplateJoins(w,flags);
         for(var entry:result) {

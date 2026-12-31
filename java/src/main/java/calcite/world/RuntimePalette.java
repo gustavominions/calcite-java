@@ -279,6 +279,44 @@ public final class RuntimePalette {
         return result;
     }
 
+    /** Native map_blocks/light_sources emission lookup. A named but unused
+     * local slot is conservative: only occupied packed slots produce visits.
+     * Fuse the mapped bytes and their ordered nonzero scan for this owner,
+     * without cloning the palette, expanding 4096 cells or retaining counts. */
+    void forEachGlowingBlock(LightStates states,java.util.function.IntConsumer visit){
+        if(kind!=Kind.BLOCK_STATES)throw new IllegalStateException("expected block palette");
+        if(global){
+            // The global body carries registry IDs rather than palette slots.
+            int bits=values.bits(),per=64/bits,at=0,w=0;
+            long mask=values.mask();
+            while(at<entries){
+                long word=values.wordAt(w++);int end=Math.min(entries,at+per);
+                for(;at<end;at++,word>>>=bits)
+                    if(states.emission((int)(word&mask))!=0)visit.accept(at);
+            }
+            return;
+        }
+        long a=0,b=0,c=0,d=0;int glowing=0,n=palette.size();
+        for(int i=0;i<n;i++){
+            if(states.emission(palette.get(i))==0)continue;
+            glowing++;long bit=1L<<i;
+            switch(i>>>6){case 0->a|=bit;case 1->b|=bit;case 2->c|=bit;case 3->d|=bit;}
+        }
+        if(glowing==0)return;
+        if(glowing==n){for(int i=0;i<entries;i++)visit.accept(i);return;}
+        int bits=values.bits(),per=64/bits,at=0,w=0;
+        long mask=values.mask();
+        while(at<entries){
+            long word=values.wordAt(w++);int end=Math.min(entries,at+per);
+            if(word==0&&(a&1)==0){at=end;continue;}
+            for(;at<end;at++,word>>>=bits){
+                int slot=(int)(word&mask);
+                long mapped=switch(slot>>>6){case 0->a;case 1->b;case 2->c;default->d;};
+                if((mapped&(1L<<slot))!=0)visit.accept(at);
+            }
+        }
+    }
+
     public List<Count> counts() {
         if (values == null) return List.of(new Count(palette.getFirst(), entries));
         List<Count> counts = new ArrayList<>();

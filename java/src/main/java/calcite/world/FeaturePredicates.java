@@ -146,7 +146,7 @@ final class FeaturePredicates {
 
     private static int columnState(FeatureRegion.Chunk c,int row,int y) {
         if(y<0||y>=c.level.height())return FeatureRegion.VOID;
-        return c.nonAir[y>>4]==0?FeatureRegion.AIR:c.blocks[(y<<8)|row];
+        return c.nonAir[y>>4]==0?FeatureRegion.AIR:c.presentBlock((y<<8)|row);
     }
 
     static final class UnknownFluid extends IllegalArgumentException {

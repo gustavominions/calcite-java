@@ -241,7 +241,9 @@ final class StructureTemplatePlacement {
         boolean rigid=string(fields.get("projection")).equals("rigid");
         boolean water=fields.get("override_liquid_settings") instanceof StringTag liquid
                 ? liquid.value().equals("apply_waterlogging") : !ignoreWater;
-        var processors=processors(fields.get("processors"));
+        Tag processorId=fields.get("processors");
+        var program=processorId instanceof StringTag s?templates.processorProgram(s.value(),facts,region):null;
+        var processors=program==null?processors(processorId):List.<Map<?,?>>of();
         var processing=new StockStructureProcessors(facts,region);
         String templateName=string(fields.get("location"));
         var template=templates.template(templateName);
@@ -250,7 +252,7 @@ final class StructureTemplatePlacement {
         if(template.palettes().get(palette).isEmpty()&&template.entityAnchors().isEmpty())return false;
         var blocks=new ArrayList<BlockAt>();
         var candidates=new ArrayList<StockStructureProcessors.Entry>();
-        boolean capped=processors.stream().anyMatch(StockStructureProcessors::capped);
+        boolean capped=program==null?processors.stream().anyMatch(StockStructureProcessors::capped):program.capped();
         for(var block:template.placementPalette(palette,facts)) {
             int[] xz=StructureStarts.transform(block.x(),block.z(),turn,0,0);
             int bx=x+xz[0],by=y+block.y(),bz=z+xz[1],state=block.state();
@@ -269,7 +271,8 @@ final class StructureTemplatePlacement {
                 if(FeatureFacts.block(state).equals("minecraft:structure_void")) continue;
             }
             var placed=new StockStructureProcessors.Block(bx,by,bz,state,data);
-            for(var p:processors) {
+            if(program!=null)placed=program.apply(placed,block.y(),reference.x(),reference.y(),reference.z(),region,null);
+            else for(var p:processors) {
                 if(StockStructureProcessors.capped(p))continue;
                 placed=processing.apply(p,placed,block.y(),reference.x(),reference.y(),reference.z());
                 if(placed==null)break;
@@ -283,7 +286,8 @@ final class StructureTemplatePlacement {
             if(legacy&&(result.equals("minecraft:air")||result.equals("minecraft:structure_block")))continue;
             candidates.add(new StockStructureProcessors.Entry(placed,block.y()));
         }
-        processing.finish(processors,candidates,x,y,z,reference,null);
+        if(program!=null)program.finish(candidates,x,y,z,reference,region,null);
+        else processing.finish(processors,candidates,x,y,z,reference,null);
         for(var entry:candidates) {
             var placed=entry.block();
             int bx=placed.x(),by=placed.y(),bz=placed.z(),state=placed.state();

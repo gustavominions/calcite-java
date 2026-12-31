@@ -116,7 +116,10 @@ final class FeatureRegion {
         final NoiseTerrain.Level level;
         final ChunkProperties properties;
         boolean wide;
+        // Explicit, retained, shared and wide owners keep their original
+        // complete dense rows. Ordinary stock fresh regions own u16 rows.
         final int[] blocks,baseFloor=new int[256],baseSurface=new int[256],nonAir;
+        private final NarrowRegionBlocks narrow;
         final List<List<Integer>> post=new ArrayList<>();
         final int[][] finalHeights=new int[WorldChunk.Heightmap.values().length][];
         boolean imposter;
@@ -149,20 +152,24 @@ final class FeatureRegion {
         // marker record these rows; no arbitrary saved body gets a new identity.
         java.util.BitSet parkedTemplateRows;
         private final Map<Integer,PoiChunkData.Slots> generatedPois=new HashMap<>();
-        Chunk(NoiseTerrain.Chunk base) {
+        Chunk(NoiseTerrain.Chunk base) {this(base,false);}
+        static Chunk freshStock(NoiseTerrain.Chunk base){return new Chunk(base,true);}
+        private Chunk(NoiseTerrain.Chunk base,boolean ordinaryFresh) {
             level=base.level(); properties=base.properties; wide=base.wide;
-            blocks=base.copyBlocks(); nonAir=new int[level.height()/16];
-            // Native RegionChunk.of scans the contiguous section rows.
-            // Uniform sections are one exact comparison plus one air fact;
-            // mixed rows retain their raw IDs and count each non-air cell.
-            for(int section=0;section<nonAir.length;section++){
-                int from=section<<12,to=from+4096;
-                if(Arrays.mismatch(blocks,from,to-1,blocks,from+1,to)==-1){
-                    nonAir[section]=properties.air(blocks[from])?0:4096;
-                }else{
-                    int count=0;
-                    for(int i=from;i<to;i++)count+=properties.air(blocks[i])?0:1;
-                    nonAir[section]=count;
+            nonAir=new int[level.height()/16];
+            if(ordinaryFresh&&!wide&&properties==PROPERTIES&&level.height()<=1024&&AIR==0){
+                narrow=base.narrowRegionCopy(nonAir);blocks=null;
+            }else{
+                narrow=null;blocks=base.copyBlocks();
+                for(int section=0;section<nonAir.length;section++){
+                    int from=section<<12,to=from+4096;
+                    if(Arrays.mismatch(blocks,from,to-1,blocks,from+1,to)==-1){
+                        nonAir[section]=properties.air(blocks[from])?0:4096;
+                    }else{
+                        int count=0;
+                        for(int i=from;i<to;i++)count+=properties.air(blocks[i])?0:1;
+                        nonAir[section]=count;
+                    }
                 }
             }
             base.copyGenerationHeights(baseFloor,baseSurface);
@@ -223,15 +230,23 @@ final class FeatureRegion {
                 System.arraycopy(prime(WorldChunk.Heightmap.OCEAN_FLOOR),0,baseFloor,0,256);
             }
         }
+        int rawBlock(int index){return narrow==null?blocks[index]:narrow.get(index);}
+        int presentBlock(int index){return narrow==null?blocks[index]:narrow.present(index);}
+        boolean heldBlockSection(int section){return narrow==null||narrow.holdsSection(section<<12);}
+        void writeRawBlock(int index,int state){if(narrow==null)blocks[index]=state;else narrow.set(index,state);}
+        int[] denseCopy(){return narrow==null?blocks.clone():narrow.denseCopy();}
+        int logicalEntries(){return narrow==null?blocks.length:narrow.logicalLength();}
+        long retainedBlockBytes(){return narrow==null?(long)blocks.length*Integer.BYTES:narrow.retainedBytes();}
+        boolean narrowOwner(){return narrow!=null;}
         int state(Pos at) {
             int sy=at.y-level.minY();
-            return nonAir[sy>>4]==0?AIR:blocks[(sy<<8)|((at.z&15)<<4)|(at.x&15)];
+            return nonAir[sy>>4]==0?AIR:presentBlock((sy<<8)|((at.z&15)<<4)|(at.x&15));
         }
         int store(Pos at,int state) {
             int sy=at.y-level.minY(),local=(sy<<8)|((at.z&15)<<4)|(at.x&15),section=sy>>4;
             if(state<0||state>=properties.stateCount()) throw new IllegalArgumentException("state outside generation registry");
-            int old=blocks[local];
-            blocks[local]=state;
+            int old=rawBlock(local);
+            writeRawBlock(local,state);
             if(state>0xffff) wide=true;
             nonAir[section]+= (properties.air(old)?0:-1)+(properties.air(state)?0:1);
             return old;
@@ -277,7 +292,7 @@ final class FeatureRegion {
                     continue;
                 }
                 int lower=section<<4;
-                for(;y>=lower;y--) if(properties.height(blocks[(y<<8)|at],mask))
+                for(;y>=lower;y--) if(properties.height(presentBlock((y<<8)|at),mask))
                     return level.minY()+y+1;
             }
             return level.minY();
@@ -327,7 +342,7 @@ final class FeatureRegion {
                             long one=Long.lowestOneBit(bits);
                             bits^=one;
                             int left=pending[col];
-                            int hit=left&properties.heightMask(blocks[row+col]);
+                            int hit=left&properties.heightMask(presentBlock(row+col));
                             if(hit==0)continue;
                             left&=~hit;
                             while(hit!=0){
@@ -362,7 +377,7 @@ final class FeatureRegion {
             if(missing!=0)primeMissing(missing);
         }
         void emit(DataOutputStream out,boolean structured) throws IOException {
-            int[] states=blocks.clone();
+            int[] states=denseCopy();
             for(int i=0;i<nonAir.length;i++) if(nonAir[i]==0) Arrays.fill(states,i*4096,(i+1)*4096,AIR);
             TerrainOracle.writeChunk(new NoiseTerrain.Chunk(level,states,baseFloor,baseSurface,post,properties,wide),out);
             primeMissing(FINAL_MASK);
@@ -536,7 +551,7 @@ final class FeatureRegion {
     int section(Pos p) {
         if(outside(p.y)) return AIR;
         var c=resolve(p.x,p.z);
-        return c==null?AIR:c.blocks[((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15)];
+        return c==null?AIR:c.rawBlock(((p.y-level.minY())<<8)|((p.z&15)<<4)|(p.x&15));
     }
 
     // Only a fresh detached loan with the explicitly bound registry facts. As in
@@ -635,7 +650,7 @@ final class FeatureRegion {
         int before=VOID;
         if(inHeight) {
             // Stock feature side effects require block, POI and entity facts for both states.
-            if(c.properties!=PROPERTIES&&c.blocks[((at.y-level.minY())<<8)|((at.z&15)<<4)|(at.x&15)]>=PROPERTIES.stateCount())return false;
+            if(c.properties!=PROPERTIES&&c.rawBlock(((at.y-level.minY())<<8)|((at.z&15)<<4)|(at.x&15))>=PROPERTIES.stateCount())return false;
             if(state==AIR&&c.nonAir[(at.y-level.minY())>>4]==0)before=AIR;
             else {
                 before=c.store(at,state);
@@ -1035,7 +1050,9 @@ final class FeatureRegion {
 
     private static Decorated handoffTerrain(ChunkPos pos,Chunk chunk,long seed,
                                      Map<ChunkPos,List<RuntimePalette>> quartNeighborhood) {
-        var filled = new NoiseTerrain.Chunk(chunk.level, chunk.blocks, chunk.baseFloor, chunk.baseSurface, chunk.post, chunk.properties, chunk.wide);
+        var filled = chunk.narrow==null
+                ?new NoiseTerrain.Chunk(chunk.level,chunk.blocks,chunk.baseFloor,chunk.baseSurface,chunk.post,chunk.properties,chunk.wide)
+                :new NoiseTerrain.Chunk(chunk.level,chunk.narrow,chunk.baseFloor,chunk.baseSurface,chunk.post);
         var terrain = TerrainHandoff.assemble(pos, filled, seed, quartNeighborhood);
         if(chunk.savedBiomes!=null)for(int i=0;i<chunk.savedBiomes.size();i++)
             terrain.column().restoreSection(chunk.level.minY()+16*i,null,chunk.savedBiomes.get(i));

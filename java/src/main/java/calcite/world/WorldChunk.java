@@ -462,8 +462,10 @@ public final class WorldChunk {
 
     /** Native prime_finals_flat over the original complete, checked stock
      * rows. No palette decoding or inferred height predicates. */
-    void primeStockFinals(int[] states){
-        if(properties!=ChunkProperties.vanilla26_4_1()||states.length!=sections.length*4096)
+    void primeStockFinals(int[] states){primeStockFinals(states,null);}
+    void primeStockFinals(NarrowRegionBlocks narrow){primeStockFinals(null,narrow);}
+    private void primeStockFinals(int[] states,NarrowRegionBlocks narrow){
+        if(properties!=ChunkProperties.vanilla26_4_1()||(narrow==null?states.length:narrow.length())!=sections.length*4096)
             throw new IllegalArgumentException("expected complete stock rows");
         int selected=Heightmap.WORLD_SURFACE.mask()|Heightmap.OCEAN_FLOOR.mask()|Heightmap.MOTION_BLOCKING.mask()|Heightmap.MOTION_BLOCKING_NO_LEAVES.mask();
         if((properties.heightMask(0)&selected)!=0){primeHeightmaps(Set.of(Heightmap.WORLD_SURFACE,Heightmap.OCEAN_FLOOR,Heightmap.MOTION_BLOCKING,Heightmap.MOTION_BLOCKING_NO_LEAVES));return;}
@@ -475,7 +477,8 @@ public final class WorldChunk {
                 int row=(s<<12)|(y<<8),height=(s<<4)+y+1;
                 for(int group=0;group<4;group++)for(long mask=active[group];mask!=0;mask&=mask-1){
                     int bit=Long.numberOfTrailingZeros(mask),col=(group<<6)|bit;
-                    int pending=left[col],hit=properties.heightMask(states[row+col])&pending;
+                    int state=narrow==null?states[row+col]:narrow.present(row+col);
+                    int pending=left[col],hit=properties.heightMask(state)&pending;
                     if(hit==0)continue;
                     setPrimeHits(col,height,hit);left[col]=pending&~hit;
                     if(left[col]==0){remaining--;active[group]&=~(1L<<bit);}

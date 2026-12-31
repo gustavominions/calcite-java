@@ -50,6 +50,7 @@ public final class NoiseTerrain {
     public static final class Chunk {
         private final Level level;
         private final int[] states, oceanFloor, worldSurface;
+        private final NarrowRegionBlocks narrow;
         private final List<List<Integer>> marks;
         final ChunkProperties properties;
         final boolean wide;
@@ -58,18 +59,35 @@ public final class NoiseTerrain {
         }
         Chunk(Level level,int[] states,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks,
               ChunkProperties properties,boolean wide) {
-            this.level=level; this.states=states; this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
+            this.level=level; this.states=states; narrow=null;this.oceanFloor=oceanFloor; this.worldSurface=worldSurface;
             this.marks=marks; this.properties=Objects.requireNonNull(properties); this.wide=wide;
         }
 
+        /** Synchronous final handoff of the already-owned mutable stock rows;
+         * no dense world-height temporary is required to pack its sections. */
+        Chunk(Level level,NarrowRegionBlocks narrow,int[] oceanFloor,int[] worldSurface,List<List<Integer>> marks){
+            if(narrow.length()!=level.height()*256)throw new IllegalArgumentException("narrow generation height mismatch");
+            this.level=level;states=null;this.narrow=narrow;this.oceanFloor=oceanFloor;this.worldSurface=worldSurface;
+            this.marks=marks;properties=ChunkProperties.vanilla26_4_1();wide=false;
+        }
+
         public Level level() { return level; }
-        public int state(int x,int y,int z) { return states[(Objects.checkIndex(y-level.minY,level.height)<<8)|horizontal(x,z)]; }
+        public int state(int x,int y,int z) {
+            int i=(Objects.checkIndex(y-level.minY,level.height)<<8)|horizontal(x,z);
+            return narrow==null?states[i]:narrow.get(i);
+        }
         /** Independent section-major loan of the filled terrain. Never
          * expose the immutable source backing rows to the mutable owner. */
         int[] copyBlocks(){
+            if(narrow!=null)return narrow.denseCopy();
             var copy=new int[level.height()*256];
             System.arraycopy(states,0,copy,0,copy.length);
             return copy;
+        }
+        NarrowRegionBlocks narrowRegionCopy(int[] nonAir){
+            if(narrow!=null||wide||properties!=ChunkProperties.vanilla26_4_1())
+                throw new IllegalArgumentException("expected stock fresh terrain source");
+            return NarrowRegionBlocks.copy(states,nonAir);
         }
         void copyGenerationHeights(int[] floor,int[] surface){
             System.arraycopy(oceanFloor,0,floor,0,256);
@@ -81,17 +99,18 @@ public final class NoiseTerrain {
         public List<Integer> fluidUpdates(int sectionY) { return marks.get(sectionY-(level.minY>>4)); }
         public PackedPalette section(int sectionY) {
             int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
+            if(narrow!=null){int[] section=new int[4096];narrow.copySection(at,section);return PackedPalette.blocks(section);}
             return PackedPalette.blocks(Arrays.copyOfRange(states,at,at+4096));
         }
         StockGeneratedSections.Packed stockSection(int sectionY,StockGeneratedSections scratch){
             if(wide||properties!=ChunkProperties.vanilla26_4_1())throw new IllegalArgumentException("expected narrow stock terrain");
             int at=Objects.checkIndex(sectionY-(level.minY>>4),level.height>>4)*4096;
-            return scratch.pack(states,at);
+            return narrow==null?scratch.pack(states,at):scratch.pack(narrow,at);
         }
         /** Dense states remain privately owned by the generated column. */
         void primeStockFinals(WorldChunk owner){
             if(wide||properties!=ChunkProperties.vanilla26_4_1())throw new IllegalArgumentException("expected narrow stock terrain");
-            owner.primeStockFinals(states);
+            if(narrow==null)owner.primeStockFinals(states);else owner.primeStockFinals(narrow);
         }
     }
 

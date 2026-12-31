@@ -189,7 +189,7 @@ final class StockPredicateProgram {
         int sy=y-col.level.minY();
         if(sy<0||sy>=col.level.height())return FeatureRegion.VOID;
         if(col.nonAir[sy>>4]==0)return FeatureRegion.AIR;
-        return col.blocks[(sy<<8)|((z&15)<<4)|(x&15)];
+        return col.presentBlock((sy<<8)|((z&15)<<4)|(x&15));
     }
     private int eval(FeatureRegion w,int i,int x,int y,int z){
         int op=ops[i];

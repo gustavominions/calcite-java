@@ -9,9 +9,19 @@ final class StockGeneratedSections {
     private static final ChunkProperties PROPS=ChunkProperties.vanilla26_4_1();
     private static final int N=4096, MISSING=255;
     private byte[] lookup,indices;
-    private int[] keys,counts;
+    private int[] keys,counts,narrowSection;
     private long[] nibbles;
     private int used;
+
+    /** Only held narrow sections need a local widened row for the existing
+     * stock packer. Reuse it across sections; trimmed suffixes pack as air. */
+    Packed pack(NarrowRegionBlocks states,int at){
+        int uniform=states.uniformSection(at);
+        if(uniform>=0)return new Packed(new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,PROPS.stateCount(),uniform),properties(uniform,N));
+        if(narrowSection==null)narrowSection=new int[N];
+        states.copySection(at,narrowSection);
+        return pack(narrowSection,0);
+    }
 
     Packed pack(int[] states,int at){
         int first=states[at],i=1;

@@ -802,7 +802,7 @@ final class PlacedBlockFeature {
         if(start<=bottom)return Integer.MAX_VALUE;
         int y=Math.min(start,chunk.level.topExclusive())-bottom;
         int column=(z&15)*16+(x&15);
-        boolean empty=y>=height||chunk.nonAir[y>>4]==0||kinds[chunk.blocks[(y<<8)|column]]==LayerBlocks.EMPTY;
+        boolean empty=y>=height||chunk.nonAir[y>>4]==0||kinds[chunk.presentBlock((y<<8)|column)]==LayerBlocks.EMPTY;
         int seen=0;
         while(y>0){
             int section=(y-1)>>4,lower=section<<4;
@@ -813,7 +813,7 @@ final class PlacedBlockFeature {
             }
             int index=((y-1)<<8)|column;
             while(y>lower){
-                byte kind=kinds[chunk.blocks[index]];
+                byte kind=kinds[chunk.presentBlock(index)];
                 boolean belowEmpty=kind==LayerBlocks.EMPTY;
                 if(empty&&!belowEmpty&&kind!=LayerBlocks.BEDROCK&&seen++==seek)return y+bottom;
                 empty=belowEmpty;

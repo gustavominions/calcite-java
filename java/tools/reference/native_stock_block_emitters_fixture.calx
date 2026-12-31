@@ -1,0 +1,65 @@
+/// Actual native light_sources output on stock uniform, local and wide bodies.
+module test.native_stock_block_emitters
+import world.chunk.{BlockStates,Chunk,Section}
+import world.biome_palette.{BiomeContainer}
+import world.light.{LightStates,light_sources}
+import std.palette.{PalettedContainer}
+
+fn cell(profile:i32,section:i32,sections:i32,index:i32,seed:i32)->u32{
+    let top=sections-1
+    if profile==0{return 0u32}
+    if profile==1{return if section<sections/2+1{1u32}else{0u32}}
+    if profile==2{return if section==top{4926u32}else{0u32}}
+    if profile==3{
+        if section<sections/2{return 1u32}
+        return if index%1031==seed%31{4926u32}else if index%311==0{9099u32}else{0u32}
+    }
+    if profile==4{return [1u32,89u32,16005u32,16003u32,294u32,5474u32][usize.wrap((index+section+seed)%6)]}
+    if profile==5{return if section==top{[4926u32,9099u32,3828u32][usize.wrap(index%3)]}else{1u32}}
+    if profile==6{return if section==top and index==0{4926u32}else{1u32}}
+    if profile==7{return if section==top{u32.wrap(100+(index%127))}else{1u32}}
+    if profile==8{return if section==top{u32.wrap((index*13)%37840)}else{1u32}}
+    if profile==9{return if section==top and index%31==0{4926u32}else if section==top{[0u32,1u32,89u32,16005u32][usize.wrap(index%4)]}else{1u32}}
+    if profile==10{return if section==top and index%7==0{9099u32}else{0u32}}
+    return if section==top and index%3==0{4926u32}else{0u32}
+}
+
+fn row(case:i32,stage:i32,chunk:Chunk,states:LightStates,cx:i32,cz:i32){
+    let nodes=light_sources(chunk,states,cx,cz)
+    println("{case} {stage} {nodes.len()}")
+    for node in nodes{println("{node}")}
+}
+
+pub fn main(){
+    let table=BlockStates.new([],[],1)
+    let states=LightStates.new()
+    var case=0
+    for (bottom,sections) in [(-64,24),(0,16),(-16,4),(-2032,254)]{
+        for profile in 0..12{
+            if sections==254 and profile!=0 and profile!=3 and profile!=8{continue}
+            let seed=case+15
+            let cx=if case%2==0{-33+case}else{64+case}
+            let cz=if case%3==0{-65+case}else{31-case}
+            var secs=List<Section>()
+            for section in 0..sections{
+                var values=List<u32>()
+                for index in 0..4096{values.push(cell(profile,section,sections,index,seed))}
+                let p=PalettedContainer.from_values(values[0],table.block_strategy(),values)
+                secs.push(Section.from(table,p,BiomeContainer.new(0u32,table.biome_count())))
+            }
+            var chunk=Chunk.of(bottom,secs)
+            row(case,0,chunk,states,cx,cz)
+            // Include removal of the only named emitter and add a new one
+            // across section boundaries; then remove the new emitter.
+            let top=bottom+16*(sections-1)
+            _=chunk.set_block(table,0,top,0,1u32)
+            _=chunk.set_block(table,15,top-1,15,3828u32)
+            _=chunk.set_block(table,0,bottom,0,4926u32)
+            row(case,1,chunk,states,cx,cz)
+            _=chunk.set_block(table,15,top-1,15,1u32)
+            _=chunk.set_block(table,0,bottom,0,1u32)
+            row(case,2,chunk,states,cx,cz)
+            case+=1
+        }
+    }
+}

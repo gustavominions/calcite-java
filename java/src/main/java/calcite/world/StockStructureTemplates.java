@@ -77,15 +77,32 @@ public final class StockStructureTemplates {
     /** All raw compressed bytes were authenticated before this one catalog
      * was built. No byte array leaves this private object. Processor JSON
      * is recursively frozen because detached workers may read it together. */
-    private record Catalog(Map<String,byte[]> raw,Map<String,Object> processors){}
+    private record Catalog(Map<String,byte[]> raw,Map<String,Object> processors,
+                           java.util.concurrent.ConcurrentMap<String,StockProcessorProgram> programs){}
     private final Catalog catalog;
     private final Map<String,Template> decoded=new HashMap<>();
 
-    private StockStructureTemplates(Catalog catalog) { this.catalog=catalog; }
+    private enum ProcessorLane{PROVED,REFERENCE,RAW}
+    private static final java.util.Set<String> PROVED_PROGRAMS=java.util.Set.of("minecraft:fossil_rot","minecraft:fossil_coal",
+            "minecraft:fossil_diamonds","minecraft:trail_ruins_houses_archaeology");
+    private final ProcessorLane processorLane;
+    private StockStructureTemplates(Catalog catalog) { this(catalog,ProcessorLane.PROVED); }
+    private StockStructureTemplates(Catalog catalog,ProcessorLane processorLane) { this.catalog=catalog;this.processorLane=processorLane; }
+    /** Explicit stock source/reference and former scalar comparison lanes
+     * over the same authenticated catalog; default is only the four
+     * physically proved and timed named programs. */
+    StockStructureTemplates withNativeProcessorPrograms(){return new StockStructureTemplates(catalog,ProcessorLane.REFERENCE);}
+    StockStructureTemplates withoutNativeProcessorPrograms(){return new StockStructureTemplates(catalog,ProcessorLane.RAW);}
+    StockProcessorProgram processorProgram(String id,FeatureFacts facts,FeatureRegion region){
+        if(processorLane==ProcessorLane.RAW||processorLane==ProcessorLane.PROVED&&!PROVED_PROGRAMS.contains(id)
+                ||!region.stockDetachedFeatureBodies())return null;
+        var value=processors(id); // exact private authenticated named map only
+        return catalog.programs().computeIfAbsent(id,unused->StockProcessorProgram.compile(facts,value));
+    }
 
     /** New mutable decoder ownership over the same immutable verified
      * catalog, without reopening a pathname or sharing decoded templates. */
-    StockStructureTemplates detachedWorker(){return new StockStructureTemplates(catalog);}
+    StockStructureTemplates detachedWorker(){return new StockStructureTemplates(catalog,processorLane);}
     boolean sharesCatalog(StockStructureTemplates other){return catalog==other.catalog;}
     int decodedCount(){return decoded.size();}
 
@@ -129,9 +146,10 @@ public final class StockStructureTemplates {
             }
         }
         if(raw.isEmpty()||processors.isEmpty()) throw new IOException("missing stock structure resources");
-        return new StockStructureTemplates(new Catalog(Map.copyOf(raw),Map.copyOf(processors)));
+        return new StockStructureTemplates(new Catalog(Map.copyOf(raw),Map.copyOf(processors),new java.util.concurrent.ConcurrentHashMap<>()));
     }
 
+    java.util.Set<String> stockProcessorNames(){return catalog.processors().keySet();}
     Object processors(String id) {
         Object value=catalog.processors().get(id);
         if(value==null) throw new UnsupportedOperationException("unknown stock processor list "+id);

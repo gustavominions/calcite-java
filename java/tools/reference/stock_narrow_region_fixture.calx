@@ -1,0 +1,155 @@
+/// Real native RegionChunk.of / Region.reach / section and normal setters.
+module test.stock_narrow_region_fixture
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import random.any.{AnyRandom}
+import world.chunk.{BlockStates,WORLD_SURFACE_WG,WORLD_SURFACE,OCEAN_FLOOR_WG,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts,WATER_FLUID}
+import worldgen.generator.{Parked,decorated_parts}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.terrain.{air_filled}
+
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn physical(folder:String,raw:List<u8>,at:ChunkPos,logs:mut List<Entry>){
+    make_dir_all(folder.copy())!;write(join(folder.copy(),"raw.nbt"),raw.copy())!
+    let path=join(folder,"region");make_dir_all(path.copy())!
+    var disk=RegionStorage.new(path.copy(),true)
+    disk.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    disk.close()!
+    var cold=RegionStorage.new(path,true)
+    let stored=cold.read_stored(at,mut logs)! ?? panic("native cold region storage")
+    assert((unpack(at,stored,mut logs)! ?? panic("native cold raw chunk"))==raw,"native exact cold narrow region")
+    cold.close()!
+}
+fn witness(r:mut Region,f:Facts,turn:i32){
+    var raw=List<u8>();var normal=List<u8>();var height=List<u8>();var marks=List<u8>();var lengths=List<String>();var counts=List<u8>()
+    for ci in 0..r.chunks.len(){
+        let c=r.chunks[ci].copy()
+        lengths.push("{c.filled.state_len()}")
+        for n in c.non_air{num(mut counts,n)}
+        for i in 0..32768usize{
+            let x=i32.wrap(i&15);let z=i32.wrap((i>>4)&15);let y=i32.wrap(i>>8)-64
+            let st=if i<c.filled.state_len(){c.filled.state_at(i)}else{f.ids.air_state}
+            word(mut raw,st);word(mut normal,c.state_at(f,x,y,z))
+        }
+        for row in c.filled.marked{word(mut marks,u32.wrap(row.len()));for m in row{word(mut marks,u32(m))}}
+        for queue in [c.block_ticks.copy(),c.fluid_ticks.copy()]{word(mut marks,u32.wrap(queue.len()));for t in queue{word(mut marks,t.kind);num(mut marks,t.x);num(mut marks,t.y);num(mut marks,t.z);num(mut marks,t.priority)}}
+    }
+    for ci in 0..r.chunks.len(){
+        let ox=(-3+i32.wrap(ci%3))*16;let oz=(2+i32.wrap(ci/3))*16
+        for kind in [WORLD_SURFACE_WG,WORLD_SURFACE,OCEAN_FLOOR_WG,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES]{
+            for z in 0..16{for x in 0..16{num(mut height,r.get_height(f,kind,ox+x,oz+z)!)}}
+        }
+    }
+    let extent=lengths.join(",")
+    println("cut|{turn}|{extent}|{hex(sha256(counts))}|{hex(sha256(raw))}|{hex(sha256(normal))}|{hex(sha256(height))}|{hex(sha256(marks))}")
+}
+pub fn main(){
+    assert(args().len()==2,"stock jar and fixture output")
+    let folder=args()[1].copy();var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!;let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids,table.copy())!;let format=ChunkFormat.new(regs)!
+    let forest=biomes.id(Identifier{namespace:"minecraft",path:"forest"})!
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    let cave=f.default_state(f.named_block(String("cave_air"))!)
+    let air=f.ids.air_state;let void_air=f.ids.void_air_state
+    let high=f.default_state(f.named_block(String("pale_moss_block"))!)
+    assert(high>32767u32 and high<=65535u32,"unsigned narrow high stock state")
+    let soul=f.default_state(f.ids.soul_sand);let mushroom=f.default_state(f.ids.red_mushroom)
+    let water=f.default_state(f.ids.water)
+    println("states|{air}|{stone}|{cave}|{void_air}|{high}|{soul}|{mushroom}|{water}|{forest}")
+    var chunks=List<RegionChunk>();var zoom=List<Shared<List<i32>>>()
+    for ci in 0..9usize{
+        var made=air_filled(-64,128)
+        if ci>=3{
+            let height=if ci==7{128}else{16}
+            for i in 0..usize.wrap(height*256){made.set_state(i,stone)}
+            made.ocean_floor=[-64+height;256];made.world_surface=[-64+height;256]
+        }
+        if ci==1{made.set_state(2*4096+1,cave)}
+        if ci==2{made.set_state(5*4096+5,void_air)}
+        if ci==4{made.set_state(4*4096+7,cave)}
+        if ci==5{made.set_state(6*4096+8,high)}
+        if ci==6{made.set_state(4*4096+6,water)}
+        if ci==8{for i in 7*4096usize..8*4096usize{made.set_state(i,cave)}}
+        chunks.push(RegionChunk.of(f,made));zoom.push(Shared([forest;512]))
+    }
+    var r=Region.around(-2,3,chunks,Zoom{chunk_x:-2,chunk_z:3,min_y:-64,height:128,seed:42,chunks:zoom},42,0,AnyRandom.of(true,42))
+    witness(mut r,f,0)
+    // x/z seams, ordinary no-op in a trimmed top section, bulk no-op reach,
+    // all-air raw cave/void states, high unsigned stock state, heights and marks.
+    let ops:List<(i32,i32,i32,i32,u32,i32)>=[
+        (0,-48,63,32,air,16),
+        (1,-48,40,32,air,0),
+        (0,-48,63,32,cave,16),
+        (1,-32,-30,32,void_air,0),
+        (0,-31,-30,32,stone,16),
+        (0,-31,-30,32,air,16),
+        (1,-32,50,48,high,0),
+        (0,-31,51,48,soul,2),
+        (0,-30,52,48,mushroom,2),
+        (1,-32,50,48,air,0),
+        (0,-31,51,48,air,2),
+        (0,-30,52,48,air,2),
+        (1,-35,11,50,cave,0),
+        (0,-33,23,47,stone,16),
+        (1,-17,10,63,high,0),
+        (0,-18,11,62,water,16),
+        (2,-18,11,62,air,0),
+        (3,-18,11,62,f.block(stone),3),
+        (3,-18,11,62,f.block(stone),1),
+        (4,-18,11,62,WATER_FLUID,0),
+        (4,-18,11,62,WATER_FLUID,0),
+        (0,-32,63,48,high,16),
+        (1,-32,63,48,void_air,0),
+        (0,-32,63,48,air,16),
+        (0,-16,-1,64,soul,2)
+    ]
+    for i in 0..ops.len(){
+        let (mode,x,y,z,state,flags)=ops[i]
+        println("op|{mode}|{x}|{y}|{z}|{state}|{flags}")
+        match mode{
+            0=>{assert(r.set_block(f,x,y,z,state,flags),"actual stock region write")},
+            1=>r.set_section(f,x,y,z,state),
+            2=>r.mark(x,y,z),
+            3=>r.schedule_block(state,x,y,z,0,flags),
+            4=>r.schedule_fluid(state,x,y,z),
+            _=>panic("operation"),
+        }
+        witness(mut r,f,i32.wrap(i+1))
+    }
+    // The genuine native decorated save owner reads narrow rows and pads
+    // the suffix via section palettes, not a fake all-air data reconstruction.
+    for ci in [0usize,1usize,4usize,8usize]{
+        var structures=JavaHashMap<String,Tag>();structures.insert("starts",Tag.Compound(JavaHashMap<String,Tag>()));structures.insert("References",Tag.Compound(JavaHashMap<String,Tag>()))
+        let at=ChunkPos{x:-3+i32.wrap(ci%3),z:2+i32.wrap(ci/3)}
+        let parked=Parked{x:at.x,z:at.z,made:r.chunks[ci].copy(),biomes:[forest;512],structures:Tag.Compound(structures),decorated:true}
+        let (_,_,part)=decorated_parts(format,table,parked)
+        var raw=List<u8>();part.write_bytes(format,mut raw)!
+        physical(join(folder.copy(),"{ci}"),raw.copy(),at,mut logs)
+        println("parked|{ci}|{at.x}|{at.z}|{raw.len()}|{hex(sha256(raw))}")
+    }
+}

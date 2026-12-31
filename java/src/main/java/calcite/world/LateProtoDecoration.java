@@ -39,8 +39,8 @@ final class LateProtoDecoration {
                 if(Arrays.equals(original,start,stop,made.blocks,start,stop))continue;
                 int y=(level.minY()>>4)+i;
                 var section=updated.section(y).orElseThrow();
-                var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,blockRegistry.size(),made.blocks[start]);
-                for(int j=start+1;j<stop;j++)palette.set(j-start,made.blocks[j]);
+                var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,blockRegistry.size(),made.rawBlock(start));
+                for(int j=start+1;j<stop;j++)palette.set(j-start,made.rawBlock(j));
                 updated=updated.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,blockRegistry,palette));
             }
         }

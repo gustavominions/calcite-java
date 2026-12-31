@@ -243,8 +243,9 @@ final class OreFeatures {
                 int count=column.nonAir[section];
                 if(!anyAirTarget&&count==0){y=sectionEnd+1;continue;}
                 int index=(y<<8)|offset;
+                boolean held=count>0||column.heldBlockSection(section);
                 for(;y<=sectionEnd;y++,index+=256){
-                    int before=column.blocks[index];
+                    int before=held?column.presentBlock(index):column.rawBlock(index);
                     if(before!=lastState){
                         lastState=before;lastTarget=-1;
                         for(int ti=0;ti<targets.size();ti++){
@@ -254,7 +255,7 @@ final class OreFeatures {
                         if(lastTarget>=0)lastDelta=(PROPERTIES.air(lastTarget)?0:1)-(PROPERTIES.air(before)?0:1);
                     }
                     if(lastTarget>=0){
-                        if(before!=lastTarget)column.blocks[index]=lastTarget;
+                        if(before!=lastTarget)column.writeRawBlock(index,lastTarget);
                         count+=lastDelta;
                         placed=true;
                     }

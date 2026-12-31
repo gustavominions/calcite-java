@@ -64,7 +64,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final ClimateBiomeSource.Resolver biomes;
     private final StockDecorator decorator;
     private final List<ChunkPos> terrainPlan, decorationPlan, outputPositions;
-    private final boolean sharedFresh;
+    private final boolean sharedFresh,narrowFreshBodies;
     private record SharedBasis(List<ChunkPos> centers,ClimateBiomeSource source,CarverAssets carvers,
                              StockWorldGeneration.Structures assets,boolean structures,boolean positiveStructures){}
     private final SharedBasis sharedBasis;
@@ -386,6 +386,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         this.structureCheck=structureCheck;
         this.templates=templates;
         settings=surfaces.readSettings(name);
+        boolean stockLevel=switch(settings.name()){
+            case "minecraft:overworld","minecraft:amplified","minecraft:large_biomes","minecraft:caves","minecraft:floating_islands" -> level.minY()==-64&&level.height()==384;
+            case "minecraft:nether","minecraft:end" -> level.minY()==0&&level.height()==256;
+            default -> false;
+        };
+        narrowFreshBodies=stockLevel&&saved.isEmpty()&&!sharedFresh&&!positiveGap&&!strictFullHalo&&suppliedBases.isEmpty()
+                &&scratch==null&&source.stockDecorationScheduleEligible();
         var router=new ClimateRouter(name,seed);
         biomes=Objects.requireNonNull(source).resolver(router);
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null,scratch);
@@ -550,7 +557,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
-                var body=new FeatureRegion.Chunk(base);
+                var body=narrowFreshBodies&&stockBiomeBlockJobs.isEmpty()?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
                 if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));

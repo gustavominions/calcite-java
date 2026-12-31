@@ -111,7 +111,7 @@ public final class VoidChunkGeneration {
         var minSection = LEVEL.minY() >> 4;
         for (int s = 0; s < SECTIONS; s++) {
             var blocks = new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES, registry.blockStates().size(), FeatureRegion.AIR);
-            for (int i = 0; i < 4096; i++) blocks.set(i, chunk.blocks[(s << 12) | i]);
+            for (int i = 0; i < 4096; i++) blocks.set(i, chunk.rawBlock((s << 12) | i));
             sections.add(ChunkSectionNbt.create(minSection + s)
                     .withPalette(RuntimePalette.Kind.BLOCK_STATES, registry.blockStates(), blocks)
                     .withPalette(RuntimePalette.Kind.BIOMES, registry.biomes(), biome).tag());

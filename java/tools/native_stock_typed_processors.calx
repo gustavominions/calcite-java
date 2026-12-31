@@ -1,0 +1,78 @@
+/// Actual stock named processor-list source, original Template/Fossil
+/// placement over a complete local stock region, including capped loot.
+module native_stock_typed_processors
+import json.tree.{as_string,Member}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import nbt.tag.{Tag}
+import world.chunk.{BlockStates,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import worldgen.biome_manager.{Zoom}
+import worldgen.codec.{map_of,field}
+import worldgen.density.{data_json}
+import worldgen.facts.{Facts,BlockSet}
+import worldgen.predicates.{Readers,list_of}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.template.{Templates,read_fossil,place_fossil,read_processor_list,Processor,Bounds,Settings,place_in_world}
+import worldgen.flat_gen.{flat_terrain}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn blank(f:Facts,table:BlockStates,stone:u32,biome:i32)->Region{
+    var chunks=List<RegionChunk>();var biomes=List<Shared<List<i32>>>()
+    for _ in 0..9 {chunks.push(RegionChunk.of(f,flat_terrain([stone;48],table,0,64)));biomes.push(Shared([biome;256]))}
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:0,height:64,seed:42,chunks:biomes}
+    return Region.around(0,0,chunks,zoom,42,63,AnyRandom.of(true,99999i64))
+}
+pub fn main(){
+    var logs=List<Entry>();let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy();let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"});let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()));let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()};let data=Data.of_zip(jar.copy())
+    let stone=f.default_state(f.named_block(String("stone"))!);let plains=biomes.id_named(String("minecraft:plains"))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:64,sea:63},sky_light:true,gen_depth:64}
+    var ts=Templates.new();var out=List<u8>()
+    let coal=read_fossil(mut ts,data,f,rd,map_of(data_json(data,String("minecraft:fossil_coal"),String("feature"))!)!)!
+    let diamonds=read_fossil(mut ts,data,f,rd,map_of(data_json(data,String("minecraft:fossil_diamonds"),String("feature"))!)!)!
+    // The archaeology list belongs to this actual authored rigid pool
+    // element, not a FeatureTemplate that keeps its jigsaw blocks.
+    let pool=map_of(data_json(data,String("minecraft:trail_ruins/buildings"),String("template_pool"))!)!
+    var element:List<Member>?=none
+    for value in list_of(field(pool,"elements")!)!{
+        let e=map_of(field(map_of(value)!,"element")!)!
+        if as_string(field(e,"location")!)==some(String("minecraft:trail_ruins/buildings/group_hall_1")){element=some(e);break}
+    }
+    let chosen=element!
+    assert(as_string(field(chosen,"projection")!)==some(String("rigid")))
+    assert(as_string(field(chosen,"element_type")!)==some(String("minecraft:single_pool_element")))
+    let archaeology=ts.get_or_create(data,f,String("minecraft:trail_ruins/buildings/group_hall_1"))!
+    // Exact ordinary SinglePoolElement.getSettings source adapter:
+    // native ignore structure blocks, jigsaw replacement, actual named
+    // list; rigid uses no gravity and no legacy terminal ignore.
+    let structure=i32.wrap(f.named_block(String("structure_block"))!)
+    var processors:List<Processor>=[Processor.Ignore(BlockSet.of([structure],f.block_count)),Processor.JigsawReplacement]
+    processors.extend(read_processor_list(data,f,rd,field(chosen,"processors")!)!)
+    let settings=Settings{rotation:0,bounds:some(Bounds{min_x:0,min_y:1,min_z:0,max_x:15,max_y:63,max_z:15}),known_shape:true,waterlogging:true,processors:processors,finalize_entities:true}
+    for kind in 0..3{
+        for seed in [3i64,19i64]{
+            var r=blank(f,table,stone,plains);var rng=WorldgenRandom.new(XoroshiroRandom.new(seed))
+            let placed=if kind==0{place_fossil(env,mut r,ts,mut rng,coal,8,32,8)!}else if kind==1{place_fossil(env,mut r,ts,mut rng,diamonds,8,32,8)!}else{place_in_world(env,mut r,ts.list[archaeology].value,3,32,3,3,32,3,settings.copy(),mut rng,18)!}
+            word(mut out,if placed{1u32}else{0u32});word(mut out,u32.wrap(rng.next_int()))
+            for y in 0..64{for z in -16..32{for x in -16..32{word(mut out,r.state(f,x,y,z)!)}}}
+            for map_kind in [WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES]{for z in 0..16{for x in 0..16{word(mut out,u32.wrap(r.get_height(f,map_kind,x,z)!))}}}
+            var problems=List<Entry>();let bes=r.chunks[4].saved_block_entities(f,mut problems)
+            assert(problems.is_empty())
+            var tag=List<u8>();Tag.List(bes).write_unnamed(mut tag);word(mut out,u32.wrap(tag.len()));out.extend(tag)
+        }
+    }
+    write(out);flush()
+}

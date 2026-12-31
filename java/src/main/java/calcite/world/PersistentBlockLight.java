@@ -2,7 +2,6 @@ package calcite.world;
 
 import calcite.world.LightSectionTopology.Section;
 
-import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -71,15 +70,9 @@ public final class PersistentBlockLight {
             setLightEnabled(pos, true);
             return;
         }
-        var sources = new ArrayList<BlockPos>();
-        for (int section = 0; section < chunk.sectionCount(); section++) {
-            if (chunk.counts(section).nonEmpty() == 0) continue;
-            int base = chunk.minY() + section * 16;
-            for (int y = base; y < base + 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                if (states.emission(chunk.block(x,y,z)) > 0)
-                    sources.add(new BlockPos((pos.x() << 4) + x, y, (pos.z() << 4) + z));
-            }
-        }
+        var sources=chunk.stockSkySourceGeometry()&&states==LightStates.vanilla26_4_1()
+                ?StockBlockLightSources.collect(pos,chunk,states)
+                :StockBlockLightSources.scalar(pos,chunk,states);
         propagateLightSources(pos, sources);
     }
 
