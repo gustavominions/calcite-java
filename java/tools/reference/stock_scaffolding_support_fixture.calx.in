@@ -1,0 +1,180 @@
+// Actual native local source in a held dry scaffold fixture. Imported native
+// scaffolding_distance uses real Facts and sturdy_face, not a reimplementation.
+// Full Level, entity falls, drops and wet support are not supplied.
+module test.stock_scaffolding_support
+import random.source.{RandomSource}
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import registry.songs.{JukeboxSong}
+import nbt.tag.{Tag}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.level_writer.{UPDATE_LIMIT}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts,SHAPE_CREAKING_HEART,SHAPE_SCAFFOLDING,WATER_FLUID}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env,scaffolding_distance}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+fn scaffold(f:Facts,distance:i32,bottom:bool)->u32{
+    var s=named(f,"minecraft:scaffolding")
+    s=f.with_bool(s,String("bottom"),bottom)!
+    s=f.with_int(s,String("distance"),distance)!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+struct Held {
+    f:Facts
+    center:u32
+    below:u32
+    sides:List<u32>
+    attempts:i32=0
+    pending:bool=false
+    writes:i32=0
+    flags:i32=0
+}
+impl BlockAccess for Held{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        if y==63 and x==8 and z==8{return self.below}
+        if y==64{
+            if x==8{
+                if z==8{return self.center}
+                if z==7{return self.sides[0]}
+                if z==9{return self.sides[2]}
+            }
+            if z==8{
+                if x==9{return self.sides[1]}
+                if x==7{return self.sides[3]}
+            }
+        }
+        return AIR_STATE
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){
+        assert(block==self.f.ids.scaffolding and x==8 and y==64 and z==8 and delay==1 and priority==0)
+        self.attempts+=1;self.pending=true
+    }
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected wet scaffold")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return self.pending}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{return 15}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{return 0}
+}
+fn on_place(f:Facts,level:mut Held,state:u32,x:i32,y:i32,z:i32){
+    let block=f.block(state)
+    let kind=f.place_class(block)
+/* PLACEMENT_SOURCE */
+    panic("wrong placement kind")
+}
+impl Held{
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert(x==8 and y==64 and z==8 and flags==3 and limit==UPDATE_LIMIT and state!=self.center)
+        self.center=state;self.writes+=1;self.flags=flags
+        // Native Level invokes on_place even on same-type non-ignored classes.
+        assert(not self.f.place_ignores_same_block(self.f.ids.scaffolding))
+        let f=self.f.copy()
+        on_place(f,mut self,state,x,y,z)
+        return true
+    }
+    fn begin_fall(mut self){self.writes+=1;panic("unadmitted distance-seven falling")}
+    fn fall_block(mut self,x:i32,y:i32,z:i32,state:u32,hurts:(f32,i32)?){_=(x,y,z,state,hurts);self.writes+=1;panic("unadmitted distance-seven entity")}
+}
+fn destroy_block(e:Env,level:mut Held,x:i32,y:i32,z:i32,drop:bool,breaker:i32?,limit:i32)->bool ! Thrown{
+    _=(e.facts.ids.air_state,x,y,z,drop,breaker,limit)
+    level.writes+=1
+    panic("unadmitted distance-seven destruction")
+}
+/* WATER_SOURCE */
+fn shape<R:BlockAccess+RandomSource>(e:Env,r:mut R,state:u32,x:i32,y:i32,z:i32)->u32 ! Thrown{
+    let Env{facts:f,..}=e
+    let block=f.block(state)
+    let kind=f.shape_kind(block)
+/* SHAPE_SOURCE */
+    panic("wrong shape kind")
+}
+fn scheduled(e:Env,level:mut Held,state:u32,x:i32,y:i32,z:i32) ! Thrown{
+    let Env{facts:f,..}=e
+    let block=f.block(state)
+    let kind=f.tick_class(block)
+/* TICK_SOURCE */
+    panic("wrong scheduled kind")
+}
+// The shape branch has a RandomSource bound but this dry body cannot draw.
+struct ShapeHeld { l:Held, random:LegacyRandom }
+impl BlockAccess for ShapeHeld{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{return try self.l.state(facts,x,y,z)}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){self.l.schedule_block(block,x,y,z,delay,priority)}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected wet")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return self.l.pending}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{return 15}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{return 0}
+}
+impl RandomSource for ShapeHeld{
+    fn set_seed(mut self,seed:i64){panic("unexpected scaffold draw")}
+    fn next_int(mut self)->i32{panic("unexpected scaffold draw")}
+    fn next_int_below(mut self,bound:i32)->i32{panic("unexpected scaffold draw")}
+    fn next_long(mut self)->i64{panic("unexpected scaffold draw")}
+    fn next_boolean(mut self)->bool{panic("unexpected scaffold draw")}
+    fn next_float(mut self)->f32{panic("unexpected scaffold draw")}
+    fn next_double(mut self)->f64{panic("unexpected scaffold draw")}
+    fn next_gaussian(mut self)->f64{panic("unexpected scaffold draw")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    for old in 0..8{
+        for bottom in [false,true]{
+            for scene in 0..16{
+                let center=scaffold(f,old,bottom)
+                var below=AIR_STATE
+                var sides:List<u32>=[AIR_STATE,AIR_STATE,AIR_STATE,AIR_STATE]
+                if scene==0{below=named(f,"minecraft:stone")}
+                if scene==1{below=f.with_name(named(f,"minecraft:stone_slab"),String("type"),String("top"))!}
+                if scene>=2 and scene<=7{
+                    // Distances 1..6; bottom slab is not FULL up support.
+                    if scene==7{below=f.with_name(named(f,"minecraft:stone_slab"),String("type"),String("bottom"))!}
+                    sides[usize.wrap((scene-2)%4)]=scaffold(f,scene-2,scene>2)
+                }
+                if scene>=8 and scene<=14{below=scaffold(f,scene-8,scene>8)}
+                if scene==15{below=scaffold(f,6,true);sides[0]=scaffold(f,4,true);sides[1]=scaffold(f,0,false);sides[2]=scaffold(f,3,true)}
+                var adapter=ShapeHeld{l:Held{f:f.copy(),center:center,below:below,sides:sides.copy()},random:LegacyRandom.new(0)}
+                let original=adapter.random.raw_seed()
+                assert(shape(env,mut adapter,center,8,64,8)! == center)
+                assert(shape(env,mut adapter,center,8,64,8)! == center)
+                assert(adapter.random.raw_seed()==original)
+                var level=adapter.l
+                let attempts=level.attempts
+                assert(level.pending and attempts==2)
+                level.pending=false
+                scheduled(env,mut level,center,8,64,8)!
+                let pending=level.pending
+                let writes=level.writes
+                let flags=level.flags
+                let after=level.center
+                if pending{
+                    level.pending=false
+                    scheduled(env,mut level,after,8,64,8)!
+                    assert(not level.pending and level.writes==writes and level.center==after)
+                }
+                println("{old}\t{if bottom{1}else{0}}\t{scene}\t{center}\t{below}\t{sides[0]}\t{sides[1]}\t{sides[2]}\t{sides[3]}\t{after}\t{writes}\t{flags}\t{attempts}\t{if pending{1}else{0}}")
+            }
+        }
+    }
+}

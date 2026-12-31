@@ -293,6 +293,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     live.bindCookedCampfirePublications(publications,dimension);
                 if(save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){
                     live.bindStockCompost();live.bindStockFlowerPots();live.bindStockCakeCandles();
+                    if(replaySeeds==null&&realm.type().equals(dimension)
+                            &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+                        live.bindStockScaffolding();
                     if(realm.type().equals(dimension)&&
                             (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
                         {live.bindStockSaplingGrowth();live.bindStockMatureSaplings(fluidFacts.liveTreePlanner());}
