@@ -52,7 +52,7 @@ impl MealLevel{
     fn grow_feature(mut self,id:String,x:i32,y:i32,z:i32)->bool ! Thrown {
         var providers=Providers.new()
         let tree=read_tree(mut providers,self.data,self.e.facts,self.rd,map_of(data_json(self.data,id,"configured_feature")!)!)!
-        assert(tree.decorators.is_empty() or id=="minecraft:red_poplar" or id=="minecraft:orange_poplar" or id=="minecraft:yellow_poplar")
+        assert(tree.decorators.is_empty() or id=="minecraft:red_poplar" or id=="minecraft:orange_poplar" or id=="minecraft:yellow_poplar" or id=="minecraft:mega_spruce" or id=="minecraft:mega_pine")
         var growth=Grow.new()
         let made=try grow(self.e,providers,self.sin,mut self.region,mut self.random,tree,mut growth,x,y,z)
         if made and not growth.is_empty() and not tree.decorators.is_empty(){
@@ -78,30 +78,46 @@ fn main(){
     let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
     let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
     let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};let data=Data.of_zip(Zip.open(read(argv[1].copy())!)!)
-    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:true,gen_depth:32}
     let dirt=f.default_state(f.named_block("dirt")!)
     let grass=f.default_state(f.named_block("grass_block")!)
     let stone=f.default_state(f.named_block("stone")!)
     let sin=SinTable.new()
-    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","azalea","flowering_azalea"]
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","azalea","flowering_azalea","spruce_sapling"]
     for (kind,name) in kinds.enumerate(){
         let block=f.named_block(String(name))!
-        let azalea=kind>=9
+        let azalea=kind==9 or kind==10
+        let giant=kind==11
+        let depth=if giant{64}else{32}
+        let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:depth,sea:0},sky_light:true,gen_depth:depth}
         for stage in 0..(if azalea{1}else{2}){
             for scene in 0..(if azalea{6}else{4}){
                 let paired=kind>=6 and kind<8
-                if not azalea and ((scene==2 and not paired) or (scene==3 and paired)){continue}
-                let mega=paired and scene!=2
-                let py=if scene==3{if azalea{26}else{28}}else{5}
+                if not azalea and not giant and ((scene==2 and not paired) or (scene==3 and paired)){continue}
+                let mega=giant or (paired and scene!=2)
+                let py=if scene==3{if giant{60}else if azalea{26}else{28}}else{if giant{8}else{5}}
                 let selected=(if mega{9}else{8},py,if mega{9}else{8})
                 let planted=if azalea{f.default_state(block)}else{f.with_int(f.default_state(block),String("stage"),stage)!}
-                for index in 0..(if azalea{32}else if kind==8{64}else{16}){
-                    let seed=if azalea{index*4093+17}else{index}
+                for index in 0..(if azalea or giant{32}else if kind==8{64}else{16}){
+                    let seed=if azalea or giant{index*4093+17}else{index}
                     var chunks=List<RegionChunk>()
                     var zoomed=List<Shared<List<i32>>>()
                     for _ in 0..9{
-                        var filled=air_filled(0,32)
-                        for z in 0..16{for x in 0..16{filled.set_state(usize.wrap((py-1)*256+z*16+x),if scene==0{grass}else{dirt})}}
+                        var filled=air_filled(0,depth)
+                        let index_chunk=i32.wrap(chunks.len())
+                        let ox_chunk=(index_chunk%3-1)*16
+                        let oz_chunk=(index_chunk/3-1)*16
+                        for z in 0..16{for x in 0..16{
+                            let dx=ox_chunk+x-8
+                            let dz=oz_chunk+z-8
+                            var y=py-1
+                            var ground=if scene==0{grass}else{dirt}
+                            if giant and scene==2{
+                                if dx>=-5 and dx<=-3 and dz>=-4 and dz<=-3{y=py-4}
+                                if dx>=4 and dx<=5 and dz>=-1 and dz<=1{y=py+1}
+                                if dx==-5 and dz>=3 and dz<=5{ground=stone}
+                            }
+                            filled.set_state(usize.wrap(y*256+z*16+x),ground)
+                        }}
                         if chunks.len()==4{
                             if mega{
                                 for (ox,oz) in [(0,0),(1,0),(0,1),(1,1)]{
@@ -121,9 +137,9 @@ fn main(){
                             }
                         }
                         chunks.push(RegionChunk.live(f,filled))
-                        zoomed.push(Shared([0;128usize]))
+                        zoomed.push(Shared([0;usize.wrap(depth*4)]))
                     }
-                    var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
+                    var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:depth,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
                     region.journal=some(List<Placing>())
                     var level=MealLevel{region:region,random:TapedRandom.new(i64(seed)),e:e.copy(),data:data.copy(),rd:rd.copy(),sin:sin.copy()}
                     let (x,y,z)=selected

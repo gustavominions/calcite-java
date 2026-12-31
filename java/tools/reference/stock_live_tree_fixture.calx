@@ -33,20 +33,23 @@ fn main(){
     let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
     let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
     let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};let data=Data.of_zip(Zip.open(read(argv[1].copy())!)!)
-    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:true,gen_depth:32}
     let dirt=f.default_state(f.named_block("dirt")!)
     let grass=f.default_state(f.named_block("grass_block")!)
     let stone=f.default_state(f.named_block("stone")!)
     let sin=SinTable.new()
-    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"]
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","spruce_sapling"]
     for (kind,name) in kinds.enumerate(){
+        let giant=kind==9
+        let depth=if giant{64}else{32}
+        let root_y=if giant{8}else{5}
+        let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:depth,sea:0},sky_light:true,gen_depth:depth}
         var got=0
         var fancy=0
         var yellow=0
         for seed in 0..10000{
             var random=TapedRandom.new(i64(seed))
             if random.next_int_below(7)!=0{continue}
-            let mega=kind>=6 and kind<8
+            let mega=(kind>=6 and kind<8) or giant
             let selection=tree_for(mut random,"minecraft:{name}",if mega{[(1,0),(0,1),(1,1)]}else{[]})!
             let (id,offset)=selection
             if kind==0 {
@@ -71,25 +74,52 @@ fn main(){
                     yellow+=1
                 }
             }
+            if giant{
+                if id=="minecraft:mega_spruce"{
+                    if got>=12{continue}
+                    got+=1
+                }else{
+                    assert(id=="minecraft:mega_pine")
+                    if fancy>=12{continue}
+                    fancy+=1
+                }
+            }
             assert(not mega or offset==some((0,0)))
             var providers=Providers.new()
             let tree=read_tree(mut providers,data,f,rd,map_of(data_json(data,String(id),"configured_feature")!)!)!
-            assert(if kind==8{tree.decorators.len()==1}else{tree.decorators.is_empty()})
-            for scene in 0..2{
+            assert(if kind==8 or giant{tree.decorators.len()==1}else{tree.decorators.is_empty()})
+            for scene in 0..(if giant{4}else{2}){
+                if giant and scene==3 and ((id=="minecraft:mega_spruce" and got!=1) or (id=="minecraft:mega_pine" and fancy!=1)){continue}
+                let root_x=if giant and scene==3{15}else{8}
+                let root_z=root_x
                 var rando=random.copy()
                 var chunks=List<RegionChunk>()
                 var zoomed=List<Shared<List<i32>>>()
                 for _ in 0..9{
-                    var fill=air_filled(0,32)
-                    for z in 0..16{for x in 0..16{fill.set_state(usize.wrap(4*256+z*16+x),if scene==0{grass}else{dirt})}}
-                    if scene==1 and chunks.len()==4{fill.set_state(usize.wrap(6*256+8*16+8),stone)}
+                    var fill=air_filled(0,depth)
+                    let index=i32.wrap(chunks.len())
+                    let ox=(index%3-1)*16
+                    let oz=(index/3-1)*16
+                    for z in 0..16{for x in 0..16{
+                        let dx=ox+x-root_x
+                        let dz=oz+z-root_z
+                        var y=root_y-1
+                        var ground=if scene==0{grass}else{dirt}
+                        if giant and scene==2{
+                            if dx>=-5 and dx<=-3 and dz>=-4 and dz<=-3{y=root_y-4}
+                            if dx>=4 and dx<=5 and dz>=-1 and dz<=1{y=root_y+1}
+                            if dx==-5 and dz>=3 and dz<=5{ground=stone}
+                        }
+                        fill.set_state(usize.wrap(y*256+z*16+x),ground)
+                    }}
+                    if scene==1 and chunks.len()==4{fill.set_state(usize.wrap((root_y+1)*256+8*16+8),stone)}
                     chunks.push(RegionChunk.live(f,fill))
-                    zoomed.push(Shared([0;128usize]))
+                    zoomed.push(Shared([0;usize.wrap(depth*4)]))
                 }
-                var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
+                var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:depth,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
                 region.journal=some(List<Placing>())
                 var growth=Grow.new()
-                let made=grow(e,providers,sin,mut region,mut rando,tree,mut growth,8,5,8)!
+                let made=grow(e,providers,sin,mut region,mut rando,tree,mut growth,root_x,root_y,root_z)!
                 if made and not growth.is_empty() and not tree.decorators.is_empty(){
                     let trunks=by_y(growth.trunks)
                     let leaves=by_y(growth.foliage)
@@ -130,11 +160,13 @@ fn main(){
             }
             if kind==8 {
                 if got==12 and fancy==12 and yellow==12{break}
+            }else if giant{
+                if got==12 and fancy==12{break}
             }else{
                 if kind!=0{got+=1}
                 if got>=6 and (kind!=0 or fancy>=6){break}
             }
         }
-        assert(if kind==8{got==12 and fancy==12 and yellow==12}else{got==6 and (kind!=0 or fancy==6)})
+        assert(if kind==8{got==12 and fancy==12 and yellow==12}else if giant{got==12 and fancy==12}else{got==6 and (kind!=0 or fancy==6)})
     }
 }

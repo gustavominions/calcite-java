@@ -22,8 +22,8 @@ public final class StockLiveTreePlacementTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos AT=new BlockPos(8,5,8);
     private static final int AIR=s("air"),DIRT=s("dirt"),GRASS=s("grass_block"),STONE=s("stone");
-    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"};
-    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
+    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","spruce_sapling"};
+    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom"),PODZOL=s("podzol[snowy=false]");
     private record Write(BlockPos pos,int state,int flags){}
     private record Row(int kind,int seed,int scene,String feature,boolean success,long random,List<Write> writes,List<String> ticks){}
     private static int s(String n){return BlockStateSyntax.parse(R,n,false).state();}
@@ -45,24 +45,28 @@ public final class StockLiveTreePlacementTest {
         }
         return out;
     }
+    private static boolean giant(Row row){return row.kind==9;}
+    private static BlockPos root(Row row){return giant(row)?new BlockPos(row.scene==3?15:8,8,row.scene==3?15:8):AT;}
     private static List<BlockPos> sources(Row row){
-        int width=row.kind>=6&&row.kind<8?2:1;var result=new ArrayList<BlockPos>();
-        for(int z=0;z<width;z++)for(int x=0;x<width;x++)result.add(AT.offset(x,0,z));return result;
+        int width=row.kind>=6&&row.kind!=8?2:1;var result=new ArrayList<BlockPos>();
+        for(int z=0;z<width;z++)for(int x=0;x<width;x++)result.add(root(row).offset(x,0,z));return result;
     }
-    private static int sapling(Row r,BlockPos p){return s(NAMES[r.kind]+"[stage="+(p.equals(AT)?1:0)+"]");}
+    private static int sapling(Row r,BlockPos p){return s(NAMES[r.kind]+"[stage="+(p.equals(root(r))?1:0)+"]");}
     private static int prior(Row r,BlockPos p){
-        return sources(r).contains(p)?sapling(r,p):p.y()==4?(r.scene==0?GRASS:DIRT):r.scene==1&&p.equals(AT.offset(0,1,0))?STONE:AIR;
+        return sources(r).contains(p)?sapling(r,p):
+                p.y()==StockLiveTreeTestTerrain.groundY(root(r).y(),giant(r),r.scene,p.x(),p.z())?
+                        StockLiveTreeTestTerrain.ground(giant(r),r.scene,p.x(),p.z()):r.scene==1&&p.equals(root(r).offset(0,1,0))?STONE:AIR;
     }
     public static void main(String[] args)throws Exception{
         var facts=Path.of(args[0]);var nativeRows=rows(args.length>1?args[1]:null);var root=Files.createTempDirectory("mature-stock-tree");
         var unique=new LinkedHashMap<String,Row>();
         for(var row:nativeRows)unique.putIfAbsent(row.feature+":"+row.scene+":"+
                 row.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF),row);
-        int changes=0,ticks=0,trees=0,refused=0,shelves=0;var shelfTrees=new HashSet<String>();
+        int changes=0,ticks=0,trees=0,refused=0,shelves=0,podzols=0;var shelfTrees=new HashSet<String>();var giantTrees=new HashSet<String>();
         try{
             int run=0;
             for(var r:unique.values()){
-                var disk=new Columns(Files.createDirectory(root.resolve(""+run++)),r);
+                var disk=new Columns(Files.createDirectory(root.resolve(""+run++)),r);var at=root(r);
                 var trace=new ArrayList<Write>();var ref=new LivePlayWorld[1];var blockRef=new LiveBlockUpdates[1];
                 var finalStates=new LinkedHashMap<BlockPos,Integer>();var expected=new ArrayList<Write>();
                 for(var source:sources(r)){expected.add(new Write(source,AIR,818));finalStates.put(source,AIR);}
@@ -94,9 +98,9 @@ public final class StockLiveTreePlacementTest {
                     live.bindStockMatureSaplings(new LiveMatureSapling(world,blocks,StockLiveTreePlan.open(facts)));
                     sim.bindRandomTicks(()->0,random);sim.tickAt(false,0,0);trace.clear();
                     var selected=sources(r).getLast(); // exercise SE entry of mega footprint
-                    if(r.kind<6||r.kind==8)selected=AT;
+                    if(r.kind<6||r.kind==8)selected=at;
                     else {
-                        world.replace(AT,s(NAMES[r.kind]+"[stage=0]"),2);
+                        world.replace(at,s(NAMES[r.kind]+"[stage=0]"),2);
                         int mature=s(NAMES[r.kind]+"[stage=1]");world.replace(selected,mature,2);trace.clear();
                         // Source stage at the clicked SE differs from the native
                         // fixture's abstract mature source, but all four stages
@@ -106,7 +110,7 @@ public final class StockLiveTreePlacementTest {
                     if(r.success){
                         // A real unsupported cell inside the full sterile
                         // notice window refuses the entire positive plan.
-                        var bad=AT.offset(6,1,6);var glass=s("glass");
+                        var bad=at.offset(6,1,6);var glass=s("glass");
                         world.replace(bad,glass,2);trace.clear();var untouched=random.snapshot();
                         live.tick(selected,random);eq(untouched,random.snapshot());eq(List.of(),trace);
                         eq(glass,world.state(bad).orElseThrow());eq(s(NAMES[r.kind]+"[stage=1]"),world.state(selected).orElseThrow());
@@ -134,15 +138,19 @@ public final class StockLiveTreePlacementTest {
                 for(String tick:r.ticks){String[] f=tick.split("\t");var c=new ChunkPos(Integer.parseInt(f[1])>>4,Integer.parseInt(f[3])>>4);expectedTicks.computeIfAbsent(c,ignored->new ArrayList<>()).add(tick);}
                 for(var col:byColumn.entrySet())eq(expectedTicks.getOrDefault(col.getKey(),List.of()),col.getValue());
                 changes+=expected.size();ticks+=actualTicks.size();if(r.success)trees++;
-                for(var w:expected)if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(r.feature);}
+                for(var w:expected){
+                    if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(r.feature);}
+                    if(w.state==PODZOL){podzols++;giantTrees.add(r.feature);}
+                }
             }
             if(nativeRows.stream().anyMatch(r->r.kind==8))eq(Set.of("minecraft:red_poplar","minecraft:orange_poplar","minecraft:yellow_poplar"),shelfTrees);
-            System.out.println(unique.size()+" physical mature random-tick scenes, "+trees+" trees, "+changes+" ordered physical writes, "+ticks+" exact native cold leaf ticks, "+refused+" untouched sterile-window refusals, "+shelves+" cold attached shelves, rollback and SE mega roots");
+            if(nativeRows.stream().anyMatch(r->r.kind==9))eq(Set.of("minecraft:mega_spruce","minecraft:mega_pine"),giantTrees);
+            System.out.println(unique.size()+" physical mature random-tick scenes, "+trees+" trees, "+changes+" ordered physical writes, "+ticks+" exact native cold leaf ticks, "+refused+" untouched sterile-window refusals, "+shelves+" cold attached shelves, "+podzols+" cold podzol changes, rollback and SE mega roots");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static final class Columns implements TicketedStockChunks.Storage{
         final Path dir;final boolean sky;final SavedChunkFeed.Dimension bounds;final Row row;
-        Columns(Path dir,Row row){this.dir=dir;this.sky=true;this.row=row;bounds=new SavedChunkFeed.Dimension(0,2,true);}
+        Columns(Path dir,Row row){this.dir=dir;this.sky=true;this.row=row;bounds=new SavedChunkFeed.Dimension(0,giant(row)?4:2,true);}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var f=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(f,p);}
             catch(NoSuchFileException missing){return Optional.empty();}
@@ -154,14 +162,16 @@ public final class StockLiveTreePlacementTest {
             var doc=read(p).orElse(null);
             if(doc==null){
                 doc=ChunkNbtDocument.createFull(p,0);
-                for(int section=0;section<2;section++){
+                for(int section=0;section<(giant(row)?4:2);section++){
                     var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates().size(),AIR);
-                    if(section==0){
-                        for(int x=0;x<16;x++)for(int z=0;z<16;z++)palette.set(x,4,z,row.scene==0?GRASS:DIRT);
-                        if(p.equals(CENTER)){
-                            for(var source:sources(row))palette.set(source.x(),source.y(),source.z(),sapling(row,source));
-                            if(row.scene==1)palette.set(8,6,8,STONE);
-                        }
+                    for(int x=0;x<16;x++)for(int z=0;z<16;z++){
+                        int wx=(p.x()<<4)+x,wz=(p.z()<<4)+z,gy=StockLiveTreeTestTerrain.groundY(root(row).y(),giant(row),row.scene,wx,wz);
+                        if(gy>>4==section)palette.set(x,gy&15,z,StockLiveTreeTestTerrain.ground(giant(row),row.scene,wx,wz));
+                    }
+                    for(var source:sources(row))if(source.y()>>4==section&&p.equals(new ChunkPos(source.x()>>4,source.z()>>4)))
+                        palette.set(source.x()&15,source.y()&15,source.z()&15,sapling(row,source));
+                    if(p.equals(CENTER)){
+                        int top=root(row).y()+1;if(row.scene==1&&top>>4==section)palette.set(8,top&15,8,STONE);
                     }
                     doc=doc.withSection(ChunkSectionNbt.create(section).withPalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates(),palette).withLight(true,new NibbleLayer(15)));
                 }

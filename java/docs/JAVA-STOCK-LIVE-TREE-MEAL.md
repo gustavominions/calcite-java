@@ -1,7 +1,7 @@
 # stock ordinary sapling bone meal
 
 The ordinary held bone-meal route admits the same nine stock saplings
-and twelve bounded configured features as the live mature random-tick
+and fourteen bounded configured features as the live mature random-tick
 owner, plus the azalea and flowering-azalea shrub sources for
 `azalea_tree`. The native paths intentionally draw differently. Before the meal's
 chance is drawn, `sapling_can_grow` reads known nearby flower cells, draws
@@ -21,14 +21,21 @@ border/visibility, protection and stock-realm guards remain authoritative.
 Every planned feature cell and both sides of every deferred shape face
 must pass the existing held-use position predicate before any feature
 write or RNG/consumption commit. Protected feature targets and unsupported
-flower/beehive, decorated mega, mangrove, dynamic/unheld or custom
+flower/beehive, decorated mega jungle, mangrove, dynamic/unheld or custom
 features do not gain a new route. No plugin veto, general feature or broad
 interaction authority is added. The checked sterile dry full-chunk
 window is the same as for the mature random-tick owner. The three poplar
 variants use a single weighted color draw, the native shortest height
 of seven, and the exact authored shelf-mushroom decorator. Its final
 stock support and protected/visible target gates are shared with the
-ordinary tree path.
+ordinary tree path. For a 2x2 spruce, both native mega feature variants
+reuse the same checked live journal, including the authored single
+alter-ground/podzol rule. Validity still draws the normal and mega
+lists before the ordinary shortest-height check and meal chance,
+then the separate mega draw on a mature successful use. The extended
+vertical dry window belongs only to these two giant features. Every
+podzol write and deferred face must pass the same existing held-use
+protection/visibility predicate before the RNG or inventory commits.
 
 AzaleaBlock has a distinct native meal validity branch. There is no stage
 or validity weighted draw: the shortest feature's base height plus two
@@ -52,25 +59,29 @@ sapling and azalea `grow_crop` dispatches from source, and compiles them against
 native live-region tree fixture using the official registry and the
 authenticated configured-tree/provider files. Native success, validity
 RNG even on misses, tree setters and deferred leaf ticks are recorded in
-1,536 source rows for seed/age/feature-room/2x2/height variations, with
-384 new poplar cases and another 384 azalea cases. The original 1,152
-rows are an exact byte prefix. The azalea corpus contains all 384 exact
+1,792 source rows for seed/age/feature-room/2x2/height variations.
+The original 1,536 rows are an exact byte prefix; all 256 additional
+giant spruce cases compare native target validity, RNG and immutable
+plan (22 trees, 22,242 ordered writes). The azalea corpus contains all 384 exact
 native validity/draw and immutable feature-plan comparisons (28 actual
 tree plans, 8,640 ordered writes), including dry obstructions, world
 height boundary, water, lava and waterlogged slab above the shrub.
 The sealed fixture is stored as `stock-live-tree-meal-native.tsv.gz`,
-raw SHA-256 c5f316664155b0dbc7f3590b2cafa66d2b999f2683960fd9909dcfced6654974. The Java
+raw SHA-256 9ad43ee7b34634970c308c11fbb52c0f4960bb04fe7a6e3f6ef45394e7d985ba. The Java
 `StockLiveTreeMealTest` selects one representative of every observed
-species/stage/scene/outcome/color/decoration class: 111 real held
-`UseItemOn` cases, 85 accepted (16 actual trees, 18 stage advances,
-40 no-change uses, 11 blocked-feature restorations), 26 invalid, 5,325
-ordered changed physical writes, 1,645 exact native cold leaf schedules,
-five cold attached shelf states and two cold rooted-dirt soils. This
+species/stage/scene/outcome/color/decoration class: 128 real held
+`UseItemOn` cases, 100 accepted (20 actual trees, 21 stage advances,
+46 no-change uses, 13 blocked-feature restorations), 28 invalid, 8,026
+ordered changed physical writes, 2,331 exact native cold leaf schedules,
+five cold attached shelf states, two cold rooted-dirt soils and 470
+cold podzol changes. The 17 new paired-spruce cases include both
+mega variants and all stage, blocked, invalid and accepted no-growth
+outcome classes. This
 includes 16 new physical azalea uses/invalid attempts, two growths,
 two restorations and eight rejected fluid or height targets.
 Four protected-tree refusals from the original matrix, three protected
-shelf targets and two protected rooted-soil targets leave the RNG,
-inventory and terrain unchanged. The requester/peer level-1505
+shelf targets, two protected rooted-soil targets and four protected
+podzol targets leave the RNG, inventory and terrain unchanged. The requester/peer level-1505
 particle, server swing,
 both hands, creative counts, current level RNG and physical reopened
 terrain/inventory/statistics all agree. This is a real native source
