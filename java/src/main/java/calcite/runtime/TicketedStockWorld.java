@@ -2632,6 +2632,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
 
+        private SavedWorldStart.StockInitialScoreboardSave ordinaryInitialScoreboard;
+        public void restoreOrdinaryInitialScoreboard()throws IOException{
+            check();if(ordinaryInitialScoreboard!=null)throw new IllegalStateException("initial scoreboard already bound");
+            ordinaryInitialScoreboard=save.prepareOrdinaryInitialScoreboard().orElse(null);
+        }
+        private void retireInitialScoreboardOnUnsupportedRoster(){
+            if(ordinaryInitialScoreboard!=null&&!ordinaryTraderRoster())ordinaryInitialScoreboard.disable();
+        }
+        public void checkpointOrdinaryInitialScoreboard()throws IOException{
+            check();if(ordinaryInitialScoreboard==null)return;
+            retireInitialScoreboardOnUnsupportedRoster();ordinaryInitialScoreboard.checkpoint();
+        }
+
         private SavedWorldStart.StockPlainBossSave ordinaryPlainBoss;
         public void restoreOrdinaryPlainBossData()throws IOException{
             check();if(ordinaryPlainBoss!=null)throw new IllegalStateException("plaintext boss owner already bound");
@@ -3227,6 +3240,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         /** Run the realm's environmental step at the start of its owner turn. */
         public void tickSettled(java.util.function.BiConsumer<String,Boolean> beforeLevel)throws IOException {
             check();
+            retireInitialScoreboardOnUnsupportedRoster();
             retirePlainBossOnUnsupportedRoster();
             var overworld=dimensions.get("minecraft:overworld");
             boolean normal=overworld.spec.runsNormally().getAsBoolean();

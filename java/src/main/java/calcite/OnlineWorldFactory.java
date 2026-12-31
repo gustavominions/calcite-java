@@ -69,6 +69,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         if(runtimeSeedsIssued)throw new IllegalStateException("pregen checkpoint policy after world open");
         ordinaryPregenCadence=enabled;
     }
+    private boolean ordinaryInitialScoreCheckpoint;
+    void ordinaryInitialScoreCheckpoint(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("initial scoreboard policy after world open");
+        ordinaryInitialScoreCheckpoint=enabled;
+    }
     private boolean ordinaryPlainBossCheckpoints;
     void ordinaryPlainBossCheckpoints(boolean enabled){
         if(runtimeSeedsIssued)throw new IllegalStateException("plaintext boss policy after world open");
@@ -373,6 +378,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 world.restoreOrdinaryEmptyRaids();
             if(ordinaryPlainBossCheckpoints&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
                 world.restoreOrdinaryPlainBossData();
+            if(ordinaryInitialScoreCheckpoint&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
+                world.restoreOrdinaryInitialScoreboard();
         }catch(IOException|RuntimeException failure){
             if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
@@ -873,6 +880,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                             scheduleSave.checkpoint();sequenceSave.checkpoint();stopwatchSave.checkpoint();
                         }
                     }
+                    world.checkpointOrdinaryInitialScoreboard();
                     world.checkpointOrdinaryPlainBossData();
                     world.checkpointOrdinaryEmptyRaids();
                     boolean terrainHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryTerrainCheckpoint(metadataLane);
@@ -897,7 +905,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
                 try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
-                    world.checkpointOrdinaryWanderingTrader();world.checkpointOrdinaryPlainBossData();world.checkpointOrdinaryEmptyRaids();save.checkpointStockPois();save.checkpointStockMapFrames();}
+                    world.checkpointOrdinaryWanderingTrader();world.checkpointOrdinaryInitialScoreboard();world.checkpointOrdinaryPlainBossData();world.checkpointOrdinaryEmptyRaids();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

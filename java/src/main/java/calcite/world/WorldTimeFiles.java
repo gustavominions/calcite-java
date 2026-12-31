@@ -992,6 +992,70 @@ final class WorldTimeFiles {
         }
     }
 
+    /** Fixed existing local initial scoreboard source. Only its bounded
+     * dummy/fake-holder projection may replace the original exact file. */
+    record OrdinaryInitialScoreSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+        static OrdinaryInitialScoreSource capture(Path world)throws IOException{
+            var target=world.resolve("data/minecraft/scoreboard.dat");
+            var parents=RandomSequenceParents.capture(world);
+            if(parents==null||!Files.getFileStore(target.getParent()).supportsFileAttributeView("unix"))return null;
+            parents.verify();
+            var image=Image.capture(target);
+            var identity=image.bytes()==null?null:ExactRandomSequenceFile.capture(target,image.bytes());
+            if(image.bytes()!=null&&(identity==null||StockMapCheckpointCut.Identity.file(target)==null))return null;
+            var source=new OrdinaryInitialScoreSource(image,parents,identity);source.verify();return source;
+        }
+        void verify()throws IOException{
+            parents.verify();
+            if(identity!=null){
+                if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("initial scoreboard source lacks unique identity");
+                identity.verify(image.path(),image.bytes());
+            }
+            image.verifyWritable();
+            if(identity!=null)identity.verify(image.path(),image.bytes());
+            parents.verify();
+        }
+        CompoundTag canonicalData()throws IOException{
+            return canonicalInitialScoreData(image);
+        }
+    }
+    static CompoundTag canonicalInitialScoreData(Image image)throws IOException{
+        if(image.bytes()==null)return new CompoundTag(Map.of());
+        if(image.bytes().length>64*1024)throw new IOException("initial scoreboard source exceeds bounded input");
+        var doc=document(image);byte[] raw=image.bytes();
+        if(raw.length>=2&&(raw[0]&255)==31&&(raw[1]&255)==139)raw=AnvilCompression.GZIP.decompress(raw);
+        if(raw.length>64*1024||!Arrays.equals(raw,NbtCodec.writeNamed(doc))||!doc.name().isEmpty()
+                ||!(doc.tag() instanceof CompoundTag envelope)||!envelope.children().keySet().equals(java.util.Set.of("data","DataVersion"))
+                ||!new IntTag(MinecraftProtocol.DATA_VERSION).equals(envelope.children().get("DataVersion"))
+                ||!(envelope.children().get("data") instanceof CompoundTag data))
+            throw new IOException("unsupported initial scoreboard envelope");
+        calcite.runtime.StockInitialScoreboardData.packed(data);
+        return data;
+    }
+    @FunctionalInterface interface OrdinaryInitialScoreJournal {void durable(Staged stage,byte[] exact)throws IOException;}
+
+    static OrdinaryInitialScoreSource writeOrdinaryInitialScoreData(OrdinaryInitialScoreSource source,CompoundTag next,
+            OrdinaryInitialScoreJournal journal)throws IOException{
+        var before=source.image;
+        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(new Image(before.path(),null,null),next));
+        source.verify();
+        if(Arrays.equals(before.bytes(),encoded))return source;
+        try(var stage=Stage.copyExisting(before.path(),encoded)){
+            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
+            if(identity==null||!identity.key().equals(stage.heldKey())
+                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                throw new IOException("initial scoreboard stage identity missing");
+            source.verify();identity.verify(stage.temporary(),encoded);
+            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
+            source.verify();identity.verify(stage.temporary(),encoded);
+            stage.publish(ignored->{});
+            source.parents.verify();identity.verify(stage.target(),encoded);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
+                throw new IOException("initial scoreboard moved identity changed");
+            return new OrdinaryInitialScoreSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
+        }
+    }
+
     @FunctionalInterface interface OrdinaryMapJournal {void durable(List<Image> exact)throws IOException;}
     private record OwnedMapStage(StockMapCheckpointCut cut,Stage stage,Image image){
         Staged witness(){return new Staged(stage.target(),stage.temporary());}

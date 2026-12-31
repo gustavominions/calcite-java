@@ -1544,6 +1544,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private CompoundTag data;
         private CompoundTag indexedScores;
         private StockLentScoreIndex scores;
+        private boolean initialClaimed,changedSinceLoad;
         private StockScoreboardSave(WorldTimeFiles.Image image,CompoundTag data){
             this.image=image;this.data=data;
         }
@@ -1577,6 +1578,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 check();requireKnownSave();
                 if(!data.equals(before))throw new IOException("scoreboard owner snapshot changed");
                 if(next.equals(data))return;
+                changedSinceLoad=true; // never overwrite younger actual committed edits
                 var publication=new SavePublication();
                 try{
                     image=WorldTimeFiles.writeSavedData(image,next,stages->{
@@ -1589,6 +1591,77 @@ public final class SavedWorldStart implements AutoCloseable {
                     var uncertain=new SaveWriteUncertain(publication.part,failure);
                     uncertainSave=uncertain;
                     throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** The actual existing scoreboard owner may publish native first
+     * saved ordering, without lending or changing the live command view. */
+    public synchronized Optional<StockInitialScoreboardSave> prepareOrdinaryInitialScoreboard()throws IOException{
+        active();requireKnownSave();
+        if(!ordinaryEmptyTraderScope())return Optional.empty();
+        var board=stockScoreboard();
+        if(board.initialClaimed||board.changedSinceLoad)return Optional.empty();
+        try{
+            board.check();
+            var source=WorldTimeFiles.OrdinaryInitialScoreSource.capture(root);
+            if(source==null||!source.image().path().equals(board.image.path())
+                    ||!Arrays.equals(source.image().bytes(),board.image.bytes()))return Optional.empty();
+            var data=source.canonicalData();
+            if(!data.equals(board.data))return Optional.empty();
+            var packed=calcite.runtime.StockInitialScoreboardData.packed(data);
+            // Restrict this cold-proof owner to a stable packed stream;
+            // wrapping collision clusters with a different second load
+            // remain on the prior existing scoreboard source path.
+            if(!calcite.runtime.StockInitialScoreboardData.packed(packed).equals(packed))return Optional.empty();
+            // Native fresh packs an absent file once; load compares
+            // its normalized saved order against its live packed order.
+            // A current already-packed source remains untouched.
+            if(source.image().bytes()!=null&&packed.equals(data))return Optional.empty();
+            source.verify();board.initialClaimed=true;
+            return Optional.of(new StockInitialScoreboardSave(board,source,board.image,board.data,packed));
+        }catch(IOException|IllegalArgumentException unsuitable){return Optional.empty();}
+    }
+    public final class StockInitialScoreboardSave{
+        private final StockScoreboardSave board;
+        private final WorldTimeFiles.OrdinaryInitialScoreSource source;
+        private final WorldTimeFiles.Image beforeImage;
+        private final CompoundTag beforeData,packed;
+        private boolean disabled;
+        private WorldTimeFiles.StagedWitness stagedWitness;
+        private StockInitialScoreboardSave(StockScoreboardSave board,WorldTimeFiles.OrdinaryInitialScoreSource source,
+                WorldTimeFiles.Image beforeImage,CompoundTag beforeData,CompoundTag packed){
+            this.board=board;this.source=source;this.beforeImage=beforeImage;this.beforeData=beforeData;this.packed=packed;
+        }
+        void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(disabled||stagedWitness!=null||!ordinaryEmptyTraderScope())throw new IOException("initial scoreboard witness is not owned");
+                stagedWitness=Objects.requireNonNull(witness);
+            }
+        }
+        public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()||board.changedSinceLoad||board.data!=beforeData||board.image!=beforeImage){
+                    disabled=true;return;
+                }
+                board.check();
+                var publication=new SavePublication();
+                try{
+                    var written=WorldTimeFiles.writeOrdinaryInitialScoreData(source,packed,(stage,exact)->{
+                        publication.part=SaveWriteUncertain.Part.SCOREBOARD;
+                        if(rescue!=null)rescue.ordinaryInitialScoreboard(stage,exact);
+                        if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
+                    });
+                    // Only physical row order (or absence) changed. The
+                    // established logical command snapshot and all its
+                    // existing equality/stale-write checks remain intact.
+                    board.image=written.image();disabled=true;
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
                 }
             }
         }

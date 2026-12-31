@@ -453,6 +453,23 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,List.of(entry)))throw new IOException("plaintext boss durable journal receipt missing");
     }
 
+    /** Native Save.Data of only the bounded initial dummy scoreboard. */
+    synchronized void ordinaryInitialScoreboard(WorldTimeFiles.Staged stage,byte[] exact)throws IOException{
+        String key="data/minecraft/scoreboard.dat";Path expected=world.resolve(key);
+        if(!stage.target().equals(expected)||stage.temporary().equals(expected)
+                ||!stage.temporary().getParent().equals(expected.getParent()))
+            throw new IOException("initial scoreboard journal target changed");
+        var image=WorldTimeFiles.Image.capture(stage.temporary());
+        if(image.bytes()==null||!java.util.Arrays.equals(image.bytes(),exact))
+            throw new IOException("initial scoreboard exact stage differs");
+        var data=WorldTimeFiles.canonicalInitialScoreData(image);
+        if(!calcite.runtime.StockInitialScoreboardData.packed(data).equals(data))
+            throw new IOException("initial scoreboard stage is not native packed");
+        RescueJournalPlan.validateCheckpointRecord(1,key,image.bytes());
+        var entry=new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,image.bytes()),generation,true);
+        if(!rotation.append(tick,List.of(entry)))throw new IOException("initial scoreboard durable journal receipt missing");
+    }
+
     /** Exact ordinary already-owned canonical map files, not allocation,
      * provider records or a generic saved-data path. The actual forced stage
      * images of the whole captured dirty prefix are the durable intent. */

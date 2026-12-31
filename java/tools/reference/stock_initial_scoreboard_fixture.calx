@@ -1,0 +1,79 @@
+// Actual native Scoreboard.fresh/load/take_save and Saving.Save.Data
+// of a bounded plain dummy/fake-holder bank; no command or viewers.
+module test.stock_initial_scoreboard_fixture
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import storage.saved.{SavedFiles}
+import storage.players.{PlayerFiles}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+import world.scoreboard.{Scoreboard,saved_id as scoreboard_id}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn load(world:String)->Scoreboard{
+    let files=SavedFiles.at(join(world,"data"))
+    var lines=List<Entry>()
+    let root=files.load(scoreboard_id(),mut lines)!
+    let board=Scoreboard.load(root,mut lines)
+    assert(lines.is_empty(),"ordinary plaintext dummy scoreboard diagnostics")
+    return board
+}
+fn scenario(root:String,witness:String,fresh:bool){
+    let phase=if fresh{"fresh"}else{"positive"}
+    let world=join(root,phase)
+    let logs=join(world.copy(),"rescue")
+    let players=join(world.copy(),"players/data")
+    make_dir_all(logs.copy())!;make_dir_all(players.copy())!;make_dir_all(join(world.copy(),"data/minecraft"))!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let key=String("data/minecraft/scoreboard.dat")
+    let file=join(world.copy(),key.copy())
+    var board=Scoreboard.fresh()
+    if not fresh{
+        write(file.copy(),read(join(witness.copy(),"before.dat"))!)!
+        board=load(world.copy())
+        assert(board.objectives.len()==6 and board.scores.len()==4,"native stock dummy/fake holder rows")
+    }
+    let preview=board.peek_save()!
+    let packed=board.take_save()!
+    assert(preview==packed and board.take_save()==none,"native initial scoreboard only one dirty save")
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("initial-score"),started_ms:1,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native initial scoreboard journal open")}
+    let tick=if fresh{1u64}else{20u64}
+    saving.tick=tick;saving.save(Save.Data(scoreboard_id(),packed));saving.wait()
+    let done=saving.take_done();assert(done.len()==1 and done[0].is_empty(),"native initial scoreboard physical receipt")
+    let physical=read(file.copy())!
+    let raw=decompress(physical.copy(),Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(raw==java,"exact native initial scoreboard envelope differs {phase}")
+    let files=journal_files(logs,String("journal"))
+    assert(files.len()==1,"native initial scoreboard journal absent")
+    let journal=read_journal(read(files[0].1.copy())!)
+    assert(journal.problem==none and journal.torn==0 and journal.batches.len()==1,"native exact initial scoreboard frame")
+    let batch=journal.batches[0].copy()
+    assert(batch.tick==tick and batch.records.len()==1,"native exact initial scoreboard tick")
+    let row=batch.records[0].copy()
+    assert(row.key==key and row.tick==tick and row.payload==physical,"native physical scoreboard intent differs")
+    board=load(world.copy())
+    assert(board.peek_save()==none and board.take_save()==none,"native canonical cold scoreboard does not resave")
+    println("{phase}\t{raw.len()}\t{hex(sha256(raw))}")
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java initial dummy scoreboard witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_initial_score_{Uuid.random().to_string()}")
+    make_dir_all(root.copy())!
+    scenario(root.copy(),input.copy(),true)
+    scenario(root.copy(),input.copy(),false)
+    remove_dir_all(root)!
+}
