@@ -39,6 +39,101 @@ public final class NibbleLayer {
             return out;
         }
     }
+    /** Native CompactLayer immutable value. The existing horizontal case
+     * stays a 16-nibble Java representation. Raw short layers are retained
+     * as supplied; a full raw layer uses native uniform/slice classification.
+     * No mutable owner bytes escape and wire expansion never changes this image. */
+    static final class Snapshot {
+        enum Form { UNIFORM, SLICED, RAW, HORIZONTAL }
+        private static final byte[] ZERO_ROW=new byte[128],FULL_ROW=new byte[128];
+        // The common sixteen uniform nibble bodies are immutable constants.
+        // A raw uniform byte with unlike nibbles stays exact, too.
+        private static final Snapshot[] UNIFORMS=new Snapshot[256];
+        private static final byte[][] NIBBLE_BYTES=new byte[16][];
+        static {
+            Arrays.fill(FULL_ROW,(byte)255);
+            for(int i=0;i<UNIFORMS.length;i++)UNIFORMS[i]=new Snapshot(Form.UNIFORM,i,null,null);
+            for(int i=0;i<16;i++){
+                NIBBLE_BYTES[i]=new byte[BYTE_SIZE];
+                Arrays.fill(NIBBLE_BYTES[i],(byte)(i*17));
+            }
+        }
+        private final Form form;
+        private final int uniform;
+        private final byte[] data;
+        private final SparseRows sparse;
+        private Snapshot(Form form,int uniform,byte[] data,SparseRows sparse){
+            this.form=form;this.uniform=uniform;this.data=data;this.sparse=sparse;
+        }
+
+        /** Public codec inputs first detach their caller's array. */
+        static Snapshot raw(byte[] bytes){
+            if(bytes.length>BYTE_SIZE)throw new IllegalArgumentException("light layer too long");
+            return freeze(bytes.clone(),true);
+        }
+
+        /** Held NibbleLayer bytes are owner-local; never retain them unless
+         * the caller handed over a private detached array. */
+        private static Snapshot freeze(byte[] bytes,boolean owned){
+            if(bytes.length==BYTE_SIZE){
+                if(Arrays.mismatch(bytes,0,BYTE_SIZE-1,bytes,1,BYTE_SIZE)<0)
+                    return UNIFORMS[bytes[0]&255];
+                int zero=0,full=0;
+                for(int y=0;y<16;y++){
+                    int at=y<<7,first=bytes[at]&255;
+                    if(first==0&&Arrays.mismatch(bytes,at,at+128,ZERO_ROW,0,128)<0)zero|=1<<y;
+                    else if(first==255&&Arrays.mismatch(bytes,at,at+128,FULL_ROW,0,128)<0)full|=1<<y;
+                }
+                int skipped=Integer.bitCount(zero|full);
+                if(skipped>=2){
+                    byte[] mixed=new byte[(16-skipped)<<7];int to=0;
+                    for(int y=0;y<16;y++)if(((zero|full)&(1<<y))==0){
+                        System.arraycopy(bytes,y<<7,mixed,to,128);to+=128;
+                    }
+                    return new Snapshot(Form.SLICED,0,null,new SparseRows(zero,full,mixed));
+                }
+            }
+            return new Snapshot(Form.RAW,0,owned?bytes:bytes.clone(),null);
+        }
+        Form form(){return form;}
+        int storedBytes(){return switch(form){case UNIFORM->0;case RAW,HORIZONTAL->data.length;case SLICED->sparse.data.length;};}
+        int zeroMask(){return sparse==null?0:sparse.zeroMask;}
+        int fullMask(){return sparse==null?0:sparse.fullMask;}
+        private byte[] wireBytes(){
+            return switch(form){
+                case RAW->data;
+                case SLICED->sparse.expand();
+                case UNIFORM->{
+                    if(uniform%17==0)yield NIBBLE_BYTES[uniform/17];
+                    byte[] out=new byte[BYTE_SIZE];Arrays.fill(out,(byte)uniform);yield out;
+                }
+                case HORIZONTAL->{
+                    byte[] out=new byte[BYTE_SIZE];
+                    for(int y=0;y<16;y++)Arrays.fill(out,y<<7,(y+1)<<7,(byte)(data[y]*17));
+                    yield out;
+                }
+            };
+        }
+        byte[] copyBytes(){
+            // Expanded sparse/horizontal and unlike-nibble uniform arrays
+            // are already private; otherwise copy the retained immutable bytes.
+            byte[] out=wireBytes();
+            return form==Form.RAW||form==Form.UNIFORM&&uniform%17==0?out.clone():out;
+        }
+        void write(calcite.wire.PacketWriter writer){
+            // PacketWriter copies into its output. Its existing byte-array
+            // framing and length bound are still used for every representation.
+            writer.byteArray(wireBytes(),BYTE_SIZE);
+        }
+    }
+
+    Snapshot packetSnapshot(){
+        if(bytes!=null)return Snapshot.freeze(bytes,false);
+        if(slices!=null)return new Snapshot(Snapshot.Form.HORIZONTAL,0,slices.clone(),null);
+        if(sparse!=null)return new Snapshot(Snapshot.Form.SLICED,0,null,sparse);
+        return Snapshot.UNIFORMS[fill*17];
+    }
+
     // An explicitly supplied all-zero array was present on disk/the wire, not absent.
     private boolean explicitZero;
 

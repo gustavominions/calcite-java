@@ -1,0 +1,76 @@
+/// Actual native CompactLight.of/to_wire on independent raw masks, and
+/// Layer.of/filled/bytes/set used by the held light storage owner.
+module test.native_compact_light_image
+import world.light.{CompactLight,CompactLayer,Layer}
+import protocol.play.{LightData,LightLayer}
+
+fn raw(p:i32)->List<u8>{
+    let n=if p==0 {0} else if p==1 {1} else if p==2 {17} else if p==3 {2047} else {2048}
+    var out=List<u8>()
+    for i in 0..n{
+        let y=i>>7
+        let v=if p<4 { (i*53+p*11)&255 }
+            else if p==4 {0}
+            else if p==5 {255}
+            else if p==6 {119}
+            else if p==7 {18}
+            else if p==8 {y*17}
+            else if p==9 {if y%2==0{0}else{255}}
+            else if p==10 {if y==7{(i*31)&255}else{if y<7{0}else{255}}}
+            else if p==11 {if y==0{0}else if y==15{255}else{(i*17+3)&255}}
+            else if p==12 {if y==0{0}else{(i*19+5)&255}}
+            else if p==13 {(i*13+y*7+73)&255}
+            else if p==14 {(y*31+7)&255}
+            else if p==15 {if i==2047{1}else{0}}
+            else if p==16 {if i==0{239}else{255}}
+            else if p==17 {if y==3 or y==12{(i*53+1)&255}else{0}}
+            else if p==18 {if y==3 or y==12{(i*53+1)&255}else{255}}
+            else if p==19 {if (i&127)==0{0}else{255}}
+            else if p==20 {if i%7==0{0}else{(i*3)&255}}
+            else if p==21 {34}
+            else if p==22 {if y<8{0}else{17}}
+            else {if y<8{255}else{(i*seed_value(p)+57)&255}}
+        out.push(u8.wrap(v))
+    }
+    return out
+}
+fn seed_value(p:i32)->i32{return p*2+1}
+
+fn layer(l:CompactLayer){
+    match l {
+        CompactLayer.Uniform(_)=>println("0 0 0 0"),
+        CompactLayer.Sliced(s)=>println("1 {s.value.data.len()} {s.value.zero_mask} {s.value.full_mask}"),
+        CompactLayer.Data(d)=>println("2 {d.value.len()} 0 0"),
+    }
+}
+fn bytes(data:List<u8>){
+    println("{data.len()}")
+    for value in data{println("{value}")}
+}
+pub fn main(){
+    for p in 0..24{
+        let q=23-p
+        let a=raw(p)
+        let b=raw(q)
+        let light=CompactLight.of(LightData{
+            sky_mask:[1u8,u8.wrap(p),0u8],block_mask:[u8.wrap(1<<(p%8))],
+            empty_sky_mask:[u8.wrap(p*3),0u8],empty_block_mask:[0u8],
+            sky:[LightLayer{data:a}],block:[LightLayer{data:b}]})
+        println("{p}")
+        layer(light.sky[0]);layer(light.block[0])
+        let out=light.to_wire()
+        bytes(out.sky_mask);bytes(out.block_mask);bytes(out.empty_sky_mask);bytes(out.empty_block_mask)
+        bytes(out.sky[0].data);bytes(out.block[0].data)
+        if p>=4{
+            var body=Layer.of(raw(p))
+            println("{if body.is_empty(){1}else{0}}")
+            bytes(body.bytes())
+            body.set(0,3);body.set(4095,11)
+            println("{if body.is_empty(){1}else{0}}")
+            bytes(body.bytes())
+        }
+    }
+    let empty=Layer.filled(0)
+    println("{if empty.is_empty(){1}else{0}}")
+    bytes(empty.bytes())
+}

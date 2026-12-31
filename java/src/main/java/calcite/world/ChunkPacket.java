@@ -83,7 +83,7 @@ public final class ChunkPacket {
     /** Wire snapshot. Masks have little-endian bits and byte arrays, not a long array. */
     public static final class Light {
         private final byte[] skyMask, blockMask, emptySkyMask, emptyBlockMask;
-        private final List<byte[]> sky, block;
+        private final List<NibbleLayer.Snapshot> sky, block;
 
         /**
          * Raw wire representation, also preserves upstream fixtures with independent masks and
@@ -99,30 +99,42 @@ public final class ChunkPacket {
             this.block = layers(block);
         }
 
+        /** A new immutable mask/list owner, lending its already frozen
+         * layer images rather than expanding/cloning selected data. */
+        private Light(Packed s,Packed b){
+            skyMask=s.present.toByteArray();blockMask=b.present.toByteArray();
+            emptySkyMask=s.empty.toByteArray();emptyBlockMask=b.empty.toByteArray();
+            sky=List.copyOf(s.data);block=List.copyOf(b.data);
+        }
+
         /** index 0 represents one section below min_y; a null element represents an absent section. */
         public static Light fromLayers(List<NibbleLayer> sky, List<NibbleLayer> block) {
             if (sky.size() != block.size() && !sky.isEmpty()) throw new IllegalArgumentException("light span differs");
             var s = pack(sky); var b = pack(block);
-            return new Light(s.present.toByteArray(), b.present.toByteArray(), s.empty.toByteArray(),
-                    b.empty.toByteArray(), s.data, b.data);
+            return new Light(s,b);
         }
 
         public byte[] skyMask() { return skyMask.clone(); }
         public byte[] blockMask() { return blockMask.clone(); }
         public byte[] emptySkyMask() { return emptySkyMask.clone(); }
         public byte[] emptyBlockMask() { return emptyBlockMask.clone(); }
-        public List<byte[]> sky() { return layers(sky); }
-        public List<byte[]> block() { return layers(block); }
+        public List<byte[]> sky() { return sky.stream().map(NibbleLayer.Snapshot::copyBytes).toList(); }
+        public List<byte[]> block() { return block.stream().map(NibbleLayer.Snapshot::copyBytes).toList(); }
+        int retainedPayloadBytes(){
+            int size=0;
+            for(var layer:sky)size+=layer.storedBytes();
+            for(var layer:block)size+=layer.storedBytes();
+            return size;
+        }
 
         /** Filter the owner's full snapshot to the marked sky and block sections independently. */
         public Light sections(BitSet wantedSky, BitSet wantedBlock) {
             var s = part(skyMask, emptySkyMask, sky, wantedSky);
             var b = part(blockMask, emptyBlockMask, block, wantedBlock);
-            return new Light(s.present.toByteArray(), b.present.toByteArray(), s.empty.toByteArray(),
-                    b.empty.toByteArray(), s.data, b.data);
+            return new Light(s,b);
         }
 
-        private static Packed part(byte[] present, byte[] empty, List<byte[]> layers, BitSet wanted) {
+        private static Packed part(byte[] present, byte[] empty, List<NibbleLayer.Snapshot> layers, BitSet wanted) {
             var existing = BitSet.valueOf(present);
             if (existing.cardinality() != layers.size())
                 throw new IllegalArgumentException("cannot filter an inconsistent light snapshot");
@@ -130,7 +142,7 @@ public final class ChunkPacket {
             var dark = BitSet.valueOf(empty);
             dark.andNot(existing);
             dark.and(wanted);
-            var data = new ArrayList<byte[]>();
+            var data = new ArrayList<NibbleLayer.Snapshot>();
             int at = 0;
             for (int i = existing.nextSetBit(0); i >= 0; i = existing.nextSetBit(i + 1), at++) {
                 if (!wanted.get(i)) continue;
@@ -145,28 +157,25 @@ public final class ChunkPacket {
             return value.clone();
         }
 
-        private static List<byte[]> layers(List<byte[]> value) {
+        private static List<NibbleLayer.Snapshot> layers(List<byte[]> value) {
             if (value.size() > MAX_LIGHT_SECTIONS) throw new IllegalArgumentException("too many light layers");
-            return value.stream().map(layer -> {
-                if (layer.length > MAX_LIGHT_LAYER) throw new IllegalArgumentException("light layer too long");
-                return layer.clone();
-            }).toList();
+            return value.stream().map(NibbleLayer.Snapshot::raw).toList();
         }
 
-        private record Packed(BitSet present, BitSet empty, List<byte[]> data) {}
+        private record Packed(BitSet present, BitSet empty, List<NibbleLayer.Snapshot> data) {}
 
         private static Packed pack(List<NibbleLayer> source) {
             if (source.size() > MAX_LIGHT_SECTIONS) throw new IllegalArgumentException("too many light layers");
             var present = new BitSet();
             var empty = new BitSet();
-            var data = new ArrayList<byte[]>();
+            var data = new ArrayList<NibbleLayer.Snapshot>();
             for (int i = 0; i < source.size(); i++) {
                 NibbleLayer layer = source.get(i);
                 if (layer == null) continue;
                 if (layer.isEmpty()) empty.set(i);
                 else {
                     present.set(i);
-                    data.add(layer.toBytes());
+                    data.add(layer.packetSnapshot());
                 }
             }
             return new Packed(present, empty, data);
@@ -176,9 +185,9 @@ public final class ChunkPacket {
             w.byteArray(skyMask, MAX_LIGHT_SECTIONS / 8).byteArray(blockMask, MAX_LIGHT_SECTIONS / 8)
                     .byteArray(emptySkyMask, MAX_LIGHT_SECTIONS / 8).byteArray(emptyBlockMask, MAX_LIGHT_SECTIONS / 8);
             w.varInt(sky.size());
-            for (byte[] layer : sky) w.byteArray(layer, MAX_LIGHT_LAYER);
+            for (var layer : sky) layer.write(w);
             w.varInt(block.size());
-            for (byte[] layer : block) w.byteArray(layer, MAX_LIGHT_LAYER);
+            for (var layer : block) layer.write(w);
         }
 
         private static Light read(PacketReader r) throws ProtocolException {
