@@ -33,6 +33,27 @@ public final class TicketedStockLevel implements AutoCloseable {
     boolean acceptResidentReads(NativeResidentChunkReads.Plan plan){
         check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()&&residentReads.accept(plan,key->chunks.readyOrder(ChunkPos.unpack(key)));
     }
+    java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> stockRainAt(java.util.function.BooleanSupplier wet,
+                                                                                      StockSpawnSettings climate,int seaLevel){
+        return (pos,reads)->{
+            if(!wet.getAsBoolean()||light(pos,true)<15)return false;
+            if(reads!=null)reads.load(pos);
+            if(!skyExposed(pos))return false;
+            if(reads!=null)reads.biome(pos);
+            return biome(pos).map(id->climate.rains(id,pos.x(),pos.y(),pos.z(),seaLevel)).orElse(false);
+        };
+    }
+    private java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> playerRain;
+    private java.util.function.BooleanSupplier playerRaining;
+    void bindStockPlayerRain(java.util.function.BooleanSupplier wet,
+                             java.util.function.BiPredicate<BlockPos,NativeResidentChunkReads.Plan> rain){
+        check();playerRaining=Objects.requireNonNull(wet);playerRain=Objects.requireNonNull(rain);
+    }
+    boolean quietPlayerWeather(){check();return playerRain!=null&&!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads();}
+    /** Player.inside uses in_rain (not ask_rain) even when its fire is already out. */
+    void appendPlayerRain(BlockPos feet,int top,NativeResidentChunkReads.Plan plan){
+        if(playerRaining.getAsBoolean()&&!playerRain.test(feet,plan))playerRain.test(new BlockPos(feet.x(),top,feet.z()),plan);
+    }
     /** Native Network.difficulty_at FULL(false) receipt in the existing whole-level held lane. */
     void peekDifficultyFull(ChunkPos at){
         check();if(!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads())

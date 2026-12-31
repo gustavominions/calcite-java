@@ -2753,17 +2753,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 world.items.spawnLight(realm.type(),()->weather.levels(realm.name())
                         .map(levels->(double)levels.thunderLevel()>.9).orElse(false));
                 // Rain requires sky light 15, motion-blocking height and local precipitation.
-                java.util.function.BiPredicate<calcite.game.BlockPos,NativeResidentChunkReads.Plan> rainAt=(pos,reads)->{
-                    var levels=weather.levels(realm.name()).orElse(null);
-                    if(levels==null||!levels.raining()||world.level.light(pos,true)<15)return false;
-                    if(reads!=null)reads.load(pos); // rain_top -> ask_column
-                    if(!world.level.skyExposed(pos))return false;
-                    if(reads!=null)reads.biome(pos); // ask_biomes, even for snow
-                    var biome=world.level.biome(pos);
-                    return biome.isPresent()&&biomeWeather.rains(biome.orElseThrow(),pos.x(),pos.y(),pos.z(),realm.seaLevel());
-                };
+                java.util.function.BooleanSupplier raining=()->weather.levels(realm.name()).map(levels->levels.raining()).orElse(false);
+                var rainAt=world.level.stockRainAt(raining,biomeWeather,realm.seaLevel());
                 java.util.function.Predicate<calcite.game.BlockPos> rains=pos->rainAt.test(pos,null);
                 world.items.residentRain(rains);
+                if(!save.dataPacks().hasWorldChanges())world.level.bindStockPlayerRain(raining,rainAt);
                 // Same live weather and pinned climate facts as resident
                 // rain. Never infer rain from a test hook or custom pack.
                 if(!save.dataPacks().hasWorldChanges())world.items.nativeSlimeRainFacts(

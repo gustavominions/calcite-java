@@ -42,6 +42,55 @@ final class LivePlayerEnvironment {
     private double fall;
     private calcite.game.Vec3 previousPosition,fallStart;
     private TicketedStockLevel previousLevel;
+    // The ordinary air-only phase proves at most one accepted axial leg. A discontinuity
+    // (including server movement after the last packet) is not a new weather owner.
+    private calcite.game.Vec3 rainTickFeet,rainFrom,rainTo;
+    private TicketedStockLevel rainLevel;
+    private boolean rainInvalid;
+    private static boolean ordinaryRain(AuthoritativeMovement.Snapshot motion){
+        var p=motion.profile();var b=p.body();var posture=p.posture();
+        return (p.mode()==AuthoritativeMovement.Mode.SURVIVAL||p.mode()==AuthoritativeMovement.Mode.ADVENTURE)&&
+                b.alive()&&!b.noPhysics()&&!b.gliding()&&!b.spinning()&&!p.abilities().flying()&&
+                !posture.riding()&&!posture.sleeping()&&!posture.changingDimension()&&!posture.credits()&&!posture.waitingForRespawn()&&
+                b.scale()==1F&&(b.pose()==calcite.game.PlayerPose.STANDING||b.pose()==calcite.game.PlayerPose.CROUCHING);
+    }
+    private void recordRainMove(AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 from,TicketedStockLevel level){
+        if(!level.quietPlayerWeather())return;
+        var to=motion.position();double x=to.x()-from.x(),y=to.y()-from.y(),z=to.z()-from.z();
+        if(rainFrom!=null||rainLevel!=null&&rainLevel!=level||rainTickFeet!=null&&!rainTickFeet.equals(from)||
+                !ordinaryRain(motion)||(x!=0?1:0)+(y!=0?1:0)+(z!=0?1:0)>1||!(Math.abs(x)+Math.abs(y)+Math.abs(z)<=8)||
+                from.x()+x!=to.x()||from.y()+y!=to.y()||from.z()+z!=to.z())rainInvalid=true;
+        rainFrom=from;rainTo=to;rainLevel=level;
+    }
+    private void quietRain(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,int initialFire)
+            throws IOException{
+        var to=motion.position();
+        try{
+            if(!level.quietPlayerWeather()||rainInvalid||initialFire>1||fire>0||vitals.health()<=0||vitals.status().frozen()!=0||
+                    !ordinaryRain(motion)||rainLevel!=null&&rainLevel!=level||
+                    rainTo!=null&&!rainTo.equals(to)||rainTo==null&&rainTickFeet!=null&&!rainTickFeet.equals(to))return;
+            var from=rainFrom==null?to:rainFrom;
+            if(Math.abs(to.x())>=29_999_990||Math.abs(to.z())>=29_999_990||Math.abs(to.y())>=20_000_000)return;
+            var chunk=level.editable(calcite.world.ChunkPos.containing(to.x(),to.z()));
+            if(chunk.isEmpty())return;
+            var column=chunk.get().world();var box=motion.box().deflate((double)1.0e-5F);
+            var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
+            var walk=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
+            for(var met:calcite.game.InsideTraversal.intersected(from,to,box).met()){
+                var at=met.position();
+                // Air is certified by the physical palette, not by treating absent cells as air.
+                if(level.block(at).orElse(-1)!=0)return;
+                walk.load(at);
+            }
+            var pose=motion.profile().body().pose();
+            NativeInsideReads.append(level,plan,walk,from,to,pose.width(1F),pose.height(1F),column.minY(),column.maxYExclusive());
+            var feet=new BlockPos(floor(to.x()),floor(to.y()),floor(to.z()));
+            level.appendPlayerRain(feet,floor(to.y()+pose.height(1F)),plan);
+            // fire_tick leaves nonpositive fire alone (1 becomes 0), so fire_before and
+            // after_inside can never hiss/draw RNG on this branch. Preserve every other lane.
+            if(level.acceptResidentReads(plan))fire=-20;
+        }finally{rainTickFeet=to;rainLevel=level;rainFrom=null;rainTo=null;rainInvalid=false;}
+    }
     private boolean touchedWater,inLava;
     private StockEnteredWater enteredWater;
     void bindEnteredWater(java.util.function.BooleanSupplier active,Runnable entered){
@@ -161,7 +210,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
+    void forgetMovement(){rainTickFeet=rainFrom=rainTo=null;rainLevel=null;rainInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -208,6 +257,7 @@ final class LivePlayerEnvironment {
         // A lethal vitals effect can run before the movement profile's death settles.
         // Native player_inside uses current player_alive, not an earlier body snapshot.
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0))return List.of();
+        recordRainMove(motion,previous,level);
         if(enteredWater!=null)enteredWater.accepted(motion,previous,level);
         var hit=move(motion,level,previous,inWater,inLava,cells,rules,vitals,inventory);
         if(hit==null||!hit.accepted())return List.of();
@@ -265,6 +315,7 @@ final class LivePlayerEnvironment {
         var packets=new ArrayList<byte[]>();
         boolean full=false, hurt=false;
         boolean protectedFire=vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
+        int initialFire=fire;
         if(fire>0) {
             if(fire%20==0&&!lava&&rules.fire()&&!protectedFire) {
                 var hit=vitals.environmentHit(1,inventory,LiveCombatEnchantments.Source.ON_FIRE,false);hurt|=hit.accepted();full|=hit.full();
@@ -288,6 +339,7 @@ final class LivePlayerEnvironment {
                 hurt|=hit.accepted();full|=hit.full();
             }
         }
+        quietRain(motion,level,vitals,initialFire);
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
         double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());

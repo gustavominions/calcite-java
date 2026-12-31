@@ -282,20 +282,39 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         return groundState(state)?1f:-1f;
     }
 
+    private static final int GRID=5; // the four quarts of a chunk plus the eastern/southern boundary
+    private final OldIndex nearIndex;
     private final List<Data> data,close;
-    private final Map<Long,Result> results=new HashMap<>();
+    private final int minQuartX,minQuartZ;
+    private volatile float[] prepared;
+    private Map<Long,Result> outside;
     private final Map<Long,String[]> biomeColumns=new HashMap<>();
     private final int biomeBottom,biomeTop;
     private LegacyTerrainBlender(ChunkPos target,List<Data> data) {
-        this.data=iterationOrder(data);
-        close=iterationOrder(data.stream().filter(d->Math.abs(d.pos.x()-target.x())<=1&&Math.abs(d.pos.z()-target.z())<=1).toList());
+        nearIndex=index(data);
+        this.data=nearIndex.ordered;
+        close=index(data.stream().filter(d->Math.abs(d.pos.x()-target.x())<=1&&Math.abs(d.pos.z()-target.z())<=1).toList()).ordered;
+        minQuartX=target.x()<<2;minQuartZ=target.z()<<2;
         biomeBottom=data.stream().mapToInt(d->d.bottom*2).min().orElse(0);
         biomeTop=data.stream().mapToInt(d->d.top*2).max().orElse(0);
     }
     public boolean empty() { return data.isEmpty(); }
     // Long2ObjectOpenHashMap traverses the null key first, then its table backwards.
     // Rehashing also walks the old table backwards, which matters for equal-distance biomes.
-    private static List<Data> iterationOrder(List<Data> insertion) {
+    // Calx Blender.at indexes the very same Near entries used in the ordered reduction.
+    // Keep the already-built primitive table instead of scanning the ordered list for every cell.
+    private record OldIndex(Data[] table,Data zero,List<Data> ordered) {
+        private static final OldIndex EMPTY=new OldIndex(new Data[1],null,List.of());
+        Data at(int cx,int cz) {
+            long key=(cx&0xffffffffL)|((long)cz<<32);
+            if(key==0) return zero;
+            int mask=table.length-1,at=slot(key,mask);
+            for(Data d;(d=table[at])!=null;at=(at+1)&mask) if(packed(d)==key) return d;
+            return null;
+        }
+    }
+    private static OldIndex index(List<Data> insertion) {
+        if(insertion.isEmpty()) return OldIndex.EMPTY;
         Data[] table=new Data[32];
         Data zero=null;
         int size=0;
@@ -313,14 +332,17 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         var ordered=new ArrayList<Data>();
         if(zero!=null) ordered.add(zero);
         for(int i=table.length-1;i>=0;i--) if(table[i]!=null) ordered.add(table[i]);
-        return List.copyOf(ordered);
+        return new OldIndex(table,zero,List.copyOf(ordered));
     }
     private static int maxFill(int n) { return Math.min(n-1,(int)Math.ceil(n*.75)); }
     private static long packed(Data d) { return (d.pos.x()&0xffffffffL)|((long)d.pos.z()<<32); }
+    private static int slot(long key,int mask) {
+        long h=key*0x9E3779B97F4A7C15L;
+        h^=h>>>32;h^=h>>>16;
+        return (int)h&mask;
+    }
     private static void put(Data[] table,Data d) {
-        long h=packed(d)*0x9E3779B97F4A7C15L;
-        h^=h>>>32; h^=h>>>16;
-        int at=(int)h&(table.length-1);
+        int at=slot(packed(d),table.length-1);
         while(table[at]!=null) at=(at+1)&(table.length-1);
         table[at]=d;
     }
@@ -332,32 +354,46 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         float a=x,b=y,c=z;
         return (float)Math.sqrt(a*a+b*b+c*c);
     }
-    private Data find(int x,int z) {
-        int cx=x>>2,cz=z>>2;
-        for(Data d:data) if(d.pos.x()==cx&&d.pos.z()==cz) return d;
-        return null;
+    private float chunkValue(int cx,int cz,int x,int y,int z,boolean density) {
+        Data d=nearIndex.at(cx,cz);
+        if(d==null) return NONE;
+        int i=d.index(x,z);
+        return density?d.density(i,y):i<0?NONE:d.heights[i];
     }
-    private double closest(int x,int y,int z,boolean density) {
+    private float closest(int x,int y,int z,boolean density) {
         int cx=x>>2,cz=z>>2;
-        int[][] shifts={{0,0},{-1,-1},{-1,0},{0,-1}};
-        for(int[] shift:shifts) {
-            if(shift[0]<0&&(x&3)!=0||shift[1]<0&&(z&3)!=0) continue;
-            Data d=find(x+(shift[0]<<2),z+(shift[1]<<2));
-            if(d==null) continue;
-            int i=d.index(x,z);
-            double v=density?d.density(i,y):i<0?NONE:d.heights[i];
-            if(v!=NONE) return v;
-        }
-        return NONE;
+        float v=chunkValue(cx,cz,x,y,z,density);
+        if(v!=NONE) return v;
+        boolean west=(x&3)==0,north=(z&3)==0;
+        if(west&&north && (v=chunkValue(cx-1,cz-1,x,y,z,density))!=NONE) return v;
+        if(west && (v=chunkValue(cx-1,cz,x,y,z,density))!=NONE) return v;
+        return north?chunkValue(cx,cz-1,x,y,z,density):NONE;
     }
     private record Result(float alpha,float offset) {}
     private static float offset(double height) {
         double e=height+.5,f=(e%8+8)%8;
         return (float)((32*(e-128)-3*(e-120)*f+3*f*f)/(128*(32-3*f)));
     }
-    private Result result(int bx,int bz) {
-        int x=bx>>2,z=bz>>2;
-        return results.computeIfAbsent(key(x,z),ignored->calculate(x,z));
+    // The detached holder may be used only for biomes or saved receipts: prepare the native
+    // volume on its first in-volume height read. Off-volume requests retain their old cache.
+    private float heightComponent(int bx,int bz,int component) {
+        if(data.isEmpty()) return component==0?1:0;
+        int x=bx>>2,z=bz>>2,rx=x-minQuartX,rz=z-minQuartZ;
+        if(rx>=0&&rz>=0&&rx<GRID&&rz<GRID) {
+            var cells=prepared;
+            if(cells==null) {
+                cells=new float[2*GRID*GRID];
+                for(int dz=0,i=0;dz<GRID;dz++) for(int dx=0;dx<GRID;dx++) {
+                    var r=calculate(minQuartX+dx,minQuartZ+dz);
+                    cells[i++]=r.alpha;cells[i++]=r.offset;
+                }
+                prepared=cells;
+            }
+            return cells[2*(rz*GRID+rx)+component];
+        }
+        if(outside==null) outside=new HashMap<>();
+        var r=outside.computeIfAbsent(key(x,z),ignored->calculate(x,z));
+        return component==0?r.alpha:r.offset;
     }
     private static long key(int x,int z) { return ((long)x<<32)^(z&0xffffffffL); }
     private Result calculate(int x,int z) {
@@ -374,8 +410,8 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         double t=Math.min(1,min/28),a=3*t*t-2*t*t*t;
         return new Result((float)a,offset(sum/weight));
     }
-    @Override public float alpha(int x,int z) { return result(x,z).alpha; }
-    @Override public float offset(int x,int z) { return result(x,z).offset; }
+    @Override public float alpha(int x,int z) { return heightComponent(x,z,0); }
+    @Override public float offset(int x,int z) { return heightComponent(x,z,1); }
     @Override public float density(int bx,int by,int bz,float input) {
         int x=bx>>2,z=bz>>2,y=by/8;
         double exact=closest(x,y,z,true);

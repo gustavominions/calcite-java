@@ -1,0 +1,70 @@
+// Pin: Calx 0a957126. Copy to src/test or invoke calx run --stdin src/test/stock_quiet_player_rain.calx.
+// Actual inside_told, Body.fire_tick/in_rain/after_inside and ChunkReads. Terrain is the fixed
+// all-air travel band; mode 3 has a complete roof at y=80. It never uses any Java result.
+module test.stock_quiet_player_rain
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{Movement,Rain,inside_told}
+import world.body.{Body,EntitySound}
+import worldgen.facts.{Facts}
+import world.chunk_reads.{ChunkReads,READ_FULL,READ_BIOMES}
+import world.pos.{ChunkPos}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain {cache:ChunkReads, mode:i32}
+impl CollisionBlocks for Terrain {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        if y<75 or y>76{panic("unexpected geometry")}
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        return some(0u32)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.mode,x,y,z);return true}
+}
+impl Rain for Terrain {
+    fn rains_at_all(self)->bool{return self.mode!=0}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{
+        print("{y},")
+        if self.mode==0 or self.mode==3{return false}
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        _=self.cache.get(k,READ_FULL,true,true)
+        _=self.cache.get(k,READ_BIOMES,true,false)
+        return self.mode==1
+    }
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.mode,x,y,z);panic("unexpected precipitation")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    for mode in 0..4{
+        for (leg,(old,x)) in [(8.5,8.5),(15.9,15.9),(-0.1,-0.1),(15.6,16.2),(0.375,-0.25),(8.2,8.5)].enumerate(){
+            for fire in [-20,-5,0,1]{
+                let w=Terrain{cache:ChunkReads.new(),mode:mode}
+                var b=Body.made(1,3053i64,x,75.0,8.5,0.6f32,1.8f32,1.62f32,0.08)
+                b.player=true;b.fire=fire
+                let seed=b.random.raw_seed()
+                if b.fire_tick(false){panic("unexpected on-fire pulse")}
+                let moves=[Movement{from:(old,75.0,8.5),to:(x,75.0,8.5)}]
+                let(inside,_)=inside_told(f,w,moves,b.width,b.height,0.0,false)
+                if not inside.is_empty(){panic("not an air-only scene")}
+                let was=(b.burning(false),false,b.fire)
+                var sounds=List<EntitySound>()
+                print("{mode}\t{leg}\t{fire}\t")
+                let rained=b.in_rain(w)
+                b.after_inside(false,was,false,rained,mut sounds)
+                if b.random.raw_seed()!=seed{panic("unexpected player RNG")}
+                print("\t{b.fire}\t{sounds.len()}\t")
+                for j in 0usize..4{if let (k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                print("\t")
+                for j in 0usize..w.cache.pending(){let(k,lv)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{lv}")}
+                println("")
+            }
+        }
+    }
+}
