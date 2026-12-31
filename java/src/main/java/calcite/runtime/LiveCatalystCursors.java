@@ -56,9 +56,57 @@ final class LiveCatalystCursors {
         for(int mask=0;mask<63;mask++)if(DRY_VEINS[mask]==after)return true;
         return false;
     }
-    private record Active(boolean sculk,int movement,boolean vein,boolean regrow,int editState,int substrate){}
-    private record Terrain(BlockPos pos,int before,int after,BlockPos substrate){}
+    /** Actual ordered SAME_POSITION additions for an initially partial dry vein.
+     * No cardinal/edge target can be replaced in the admitted obsidian shell. */
+    record PartialSpread(int before,List<Integer> writes,int faces){
+        PartialSpread{writes=List.copyOf(writes);}
+        int last(){return writes.getLast();}
+    }
+    static PartialSpread partialSpread(int state){
+        int initial=0;
+        for(int mask=1;mask<63;mask++)if(DRY_VEINS[mask]==state){initial=mask;break;}
+        if(initial==0)return null;
+        int actual=initial;var writes=new ArrayList<Integer>(5);
+        // Native spread_all uses the original state for source/direction
+        // eligibility and the evolving state for multiface_valid.
+        for(int from=0;from<6;from++)if((initial&(1<<from))!=0)
+            for(int d=0;d<6;d++)if((d>>1)!=(from>>1)&&(initial&(1<<d))==0&&(actual&(1<<d))==0){
+                actual|=1<<d;writes.add(DRY_VEINS[actual]);
+            }
+        return writes.isEmpty()?null:new PartialSpread(state,writes,actual);
+    }
+    static boolean partialEnclosure(LivePlayWorld world,BlockPos center){
+        if(!BlockPos.unpack(center.pack()).equals(center)||world.blockEntity(center).isPresent())return false;
+        for(var offset:OFFSETS){
+            var at=offset.from(center);if(!BlockPos.unpack(at.pack()).equals(at)||world.state(at).orElse(-1)!=OBSIDIAN)return false;
+        }
+        return true;
+    }
+    private record Active(boolean sculk,int movement,boolean vein,boolean regrow,int editState,int substrate,PartialSpread partial){
+        Active(boolean sculk,int movement,boolean vein,boolean regrow,int editState,int substrate){this(sculk,movement,vein,regrow,editState,substrate,null);}
+    }
+    private record Terrain(BlockPos pos,int before,int after,BlockPos substrate,PartialSpread partial){
+        Terrain(BlockPos pos,int before,int after,BlockPos substrate){this(pos,before,after,substrate,null);}
+    }
     private record Pending(Cursor cursor,Active active){}
+    private static final Set<String> PARTIAL_OWNER_FIELDS=Set.of("id","x","y","z","keepPacked","cursors");
+    private static Cursor partialOwnerCursor(CompoundTag row,BlockPos vein){
+        var fields=row.children();if(!PARTIAL_OWNER_FIELDS.containsAll(fields.keySet())||!ID.equals(fields.get("id"))||
+                fields.get("keepPacked")!=null&&!new ByteTag((byte)0).equals(fields.get("keepPacked"))||
+                !(fields.get("cursors") instanceof ListTag list)||list.elementType()!=10||list.elements().size()!=1)return null;
+        var raw=list.elements().getFirst();var c=read(raw);
+        return c!=null&&raw.equals(c.save())&&c.pos().equals(vein)&&c.charge()>0&&c.delay()==0?c:null;
+    }
+    static boolean validPartialOwner(CompoundTag row,BlockPos vein){return partialOwnerCursor(row,vein)!=null;}
+    static boolean validPartialResult(CompoundTag row,BlockPos vein,ListTag after,PartialSpread plan){
+        var c=partialOwnerCursor(row,vein);if(c==null||!plan.equals(partialSpread(plan.before())))return false;
+        int half=c.charge()/2;
+        if(after.elements().isEmpty())return after.elementType()==0&&half==0;
+        if(after.elementType()!=10||after.elements().size()!=1)return false;
+        var raw=after.elements().getFirst();var next=read(raw);
+        return next!=null&&raw.equals(next.save())&&next.pos().equals(vein)&&next.charge()>0&&
+                (next.charge()==c.charge()||next.charge()==half)&&next.faces()==plan.faces()&&next.delay()==1&&next.decay()==1;
+    }
     private final TicketedStockLevel level;
     private final LivePlayWorld world;
     private final LiveBlockUpdates blocks;
@@ -163,6 +211,12 @@ final class LiveCatalystCursors {
         int edit=regrow?FULL_VEIN:mask==0?-1:DRY_VEINS[63&~mask];
         if(edit>=0&&!origin.chunk().equals(c.pos().chunk()))return null;
         return new Active(false,movement,true,regrow,edit,0);
+    }
+    private Active isolatedPartialVein(Cursor c,BlockPos origin){
+        if(level.hasRegisteredPlayers()||!world.stablePassiveSupport()||!origin.chunk().equals(c.pos().chunk()))return null;
+        var partial=partialSpread(world.state(c.pos()).orElse(-1));
+        if(partial==null||!partialEnclosure(world,c.pos()))return null;
+        return new Active(false,0,true,false,partial.last(),0,partial);
     }
     // Every possible target and both neighborhoods must be held before
     // selecting one native full-collision stone support. Other candidate
@@ -270,7 +324,7 @@ final class LiveCatalystCursors {
         for(int direction:shuffled)if((active.movement()&(1<<direction))!=0)move=direction;
         if(move>=0){pos=OFFSETS[move].from(pos);faces=0;}
         else if(active.sculk())faces=0;
-        else if(active.vein())faces=63;
+        else if(active.vein())faces=active.partial()==null?63:active.partial().faces();
         return new Cursor(pos,charge,1,(active.sculk()||active.vein())?1:Math.max(0,decay-1),faces);
     }
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
@@ -297,6 +351,7 @@ final class LiveCatalystCursors {
                 active=sealedTurn(c.pos());
                 if(active==null)active=isolatedVein(c,origin);
                 if(active==null)active=isolatedSubstrate(c,origin);
+                if(active==null)active=isolatedPartialVein(c,origin);
                 if(active==null)return true;
                 if(active.substrate()!=0){
                     if(source.elements().size()!=1)return true;
@@ -308,6 +363,11 @@ final class LiveCatalystCursors {
                         if(!world.canEditCatalystSubstrate(origin,row,c.pos(),FULL_VEIN,
                                 substrateDischarge(index),OFFSETS[index].from(c.pos())))return true;
                     }
+                }else if(active.partial()!=null){
+                    // A complete single-cursor face journal, not a guessed
+                    // terminal state or an exposed/mixed partial-vein turn.
+                    if(source.elements().size()!=1||terrain!=null||!world.canEditCatalystPartialVein(origin,row,c.pos(),active.partial()))return true;
+                    terrain=new Terrain(c.pos(),active.partial().before(),active.partial().last(),null,active.partial());
                 }else if(active.editState()>=0){
                     // A single isolated mutation plan and cursor row share
                     // one physical column commit.
@@ -326,7 +386,7 @@ final class LiveCatalystCursors {
             if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
             var active=plan.active();
             if(active!=null){
-                if(active.regrow())events.add(new Event(c.pos(),0,true));
+                if(active.regrow()||active.partial()!=null)events.add(new Event(c.pos(),0,true));
                 else if(active.substrate()!=0){
                     int winner=chooseSubstrate(active.substrate());
                     var target=OFFSETS[winner].from(c.pos());int mask=1<<winner;
@@ -364,6 +424,7 @@ final class LiveCatalystCursors {
         // The Java owner publishes effects only after successful physical
         // persistence; preserve native event order within the saved turn.
         if(!after.equals(source)&&(terrain==null?world.blockEntityField(origin,"cursors",after):
+                terrain.partial()!=null?world.editCatalystPartialVein(origin,row,after,terrain.pos(),terrain.partial()):
                 terrain.substrate()==null?world.editCatalystVein(origin,row,after,terrain.pos(),terrain.before(),terrain.after()):
                 world.editCatalystSubstrate(origin,row,after,terrain.pos(),terrain.before(),terrain.after(),terrain.substrate())))
             for(var event:events){

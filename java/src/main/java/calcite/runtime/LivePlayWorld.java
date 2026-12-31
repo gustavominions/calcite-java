@@ -427,6 +427,41 @@ public final class LivePlayWorld {
         finishReplacement(combinedEdit,current.getAsInt(),3);
         return true;
     }
+    /** Preflight the one local saved partial vein and its complete authored
+     * face sequence. No general multi-edit operation or source growth. */
+    boolean canEditCatalystPartialVein(BlockPos origin,CompoundTag expected,BlockPos vein,
+                                      LiveCatalystCursors.PartialSpread plan)throws IOException{
+        check();
+        if(level.hasRegisteredPlayers()||!stablePassiveSupport()||!origin.chunk().equals(vein.chunk())||
+                !LiveCatalystCursors.validPartialOwner(expected,vein)||
+                plan==null||!plan.equals(LiveCatalystCursors.partialSpread(plan.before()))||
+                !LiveCatalystCursors.partialEnclosure(this,vein)||!uniqueBlockEntity(origin,expected))return false;
+        var at=new ChunkPos(origin.x()>>4,origin.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!level.blocksTicking(at)||level.block(vein).orElse(-1)!=plan.before())return false;
+        for(int state:plan.writes())if(!LiveChunkEditor.canReplace(loaded.get(),position(vein),state))return false;
+        return true;
+    }
+    /** Native spread_all emits each same-position face with flags 2. Commit
+     * the entire sequence's final palette/light and cursor once, then publish
+     * those ordered native writes to the already-proved inert neighbors. */
+    boolean editCatalystPartialVein(BlockPos origin,CompoundTag expected,ListTag cursors,BlockPos vein,
+                                    LiveCatalystCursors.PartialSpread plan)throws IOException{
+        check();if(plan==null||!LiveCatalystCursors.validPartialResult(expected,vein,cursors,plan))return false;
+        flush();if(!canEditCatalystPartialVein(origin,expected,vein,plan))return false;
+        var at=new ChunkPos(origin.x()>>4,origin.z()>>4);var lighting=level.lighting();int before=plan.before();
+        for(int state:plan.writes()){
+            if(lighting.editBlock(position(vein),state)!=before)throw new IllegalStateException("held partial vein changed after preflight");
+            before=state;
+        }
+        var step=lighting.finishStep();var changes=catalystReceipt(at,origin,expected,cursors,step.changes());
+        before=plan.before();boolean first=true;
+        for(int state:plan.writes()){
+            queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(vein.pack(),state),
+                    first?changes:List.of(),first?step.lights():List.of()),before,2);
+            before=state;first=false;
+        }
+        flush();return true;
+    }
     private List<LiveChunkEditor.Change> catalystReceipt(ChunkPos at,BlockPos origin,CompoundTag expected,
                                                          ListTag cursors,List<LiveChunkEditor.Change> input){
         var changes=new ArrayList<LiveChunkEditor.Change>();

@@ -1,0 +1,138 @@
+/// Native stock SculkSpreader update and actual multiface source in a finite dry obsidian enclosure.
+module stock_partial_vein_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{DOWN,EAST,EMPTY_FLUID,FULL,Facts,NORTH,SOUTH,UP,WATER_FLUID,WEST,opposite,step_x,step_y,step_z}
+import worldgen.interval.{Thrown}
+import worldgen.access.{BlockAccess,FeatureAccess}
+import worldgen.multiface.{all_shuffled,shuffle,spread_all}
+import worldgen.survive.{attaches_at,direction_property,sturdy_there}
+import java.object_set.{array_size,max_fill,mix}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import random.source.{RandomSource}
+import random.legacy.{LegacyRandom}
+import std.java.math.{log1p}
+import std.env.{args}
+
+const UPDATE_LIMIT:i32=512
+interface BlockLevel {
+    fn block_entity_list_len(self,x:i32,y:i32,z:i32,key:str)->usize
+    fn keep_block_entity_value(mut self,x:i32,y:i32,z:i32,key:str,value:own Tag)
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+    fn play_sound(mut self,x:i32,y:i32,z:i32,sound:own String,volume:f32,pitch:f32)
+    fn level_event(mut self,kind:i32,x:i32,y:i32,z:i32,data:i32)
+}
+interface PushUps {fn unavailable_push(mut self)}
+fn push_up<L:BlockAccess+PushUps>(f:Facts,level:mut L,old:u32,x:i32,y:i32,z:i32)! Thrown{_=f;_=old;_=x+y+z;level.unavailable_push()}
+@NATIVE_CURSOR_SOURCE@
+struct Fixture {
+    cell:(i32,i32,i32)
+    origin:(i32,i32,i32)
+    center_state:u32
+    obsidian:u32
+    row:Tag
+    random:LegacyRandom
+    trace:List<String>=List<String>()
+    draws:List<String>=List<String>()
+    forbidden:i32=0
+}
+impl BlockAccess for Fixture {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        let(cx,cy,cz)=self.cell
+        let(dx,dy,dz)=((x-cx).abs(),(y-cy).abs(),(z-cz).abs())
+        if dx+dy+dz==0{return self.center_state}
+        if dx<=1 and dy<=1 and dz<=1 and dx+dy+dz<=2{return self.obsidian}
+        panic("outside closed vein")
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=block;_=x+y+z+delay+priority;self.forbidden+=1;panic("schedule")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)! Thrown{_=facts;_=state;_=x+y+z;self.forbidden+=1;panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=fluid;_=x+y+z;self.forbidden+=1;panic("fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=block;_=x+y+z;_=self.forbidden;panic("scheduled tick")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=facts;_=x+y+z;self.forbidden+=1;panic("new block entity")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{if (x,y,z)==self.origin{return some(self.row.copy())};return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=sky_light;_=x+y+z;_=self.forbidden;panic("brightness")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=record;_=self.forbidden;panic("jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;_=self.forbidden;panic("container")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=x+y+z+dir;_=self.forbidden;panic("frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;_=self.forbidden;panic("detector")}
+}
+impl FeatureAccess for Fixture {
+    fn feature_set(mut self,facts:Facts,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        assert((x,y,z)==self.cell and flags==2 and facts.is(state,facts.ids.sculk_vein) and self.center_state!=state)
+        self.center_state=state;self.trace.push("W:{state}:{flags}");return true
+    }
+    fn feature_gateway_exit(mut self,facts:Facts,x:i32,y:i32,z:i32,exit:List<i32>,exact:bool)! Thrown{_=facts;_=x+y+z;_=exit;_=exact;self.forbidden+=1;panic("gateway")}
+    fn feature_replace(mut self,facts:Facts,x:i32,y:i32,z:i32,block:u32)! Thrown{_=facts;_=x+y+z;_=block;self.forbidden+=1;panic("replace")}
+    fn feature_mark(mut self,x:i32,y:i32,z:i32){_=x+y+z;self.forbidden+=1;panic("mark")}
+}
+impl BlockLevel for Fixture {
+    fn block_entity_list_len(self,x:i32,y:i32,z:i32,key:str)->usize{
+        assert((x,y,z)==self.origin and key=="cursors")
+        let Tag.Compound(m)=self.row else panic("owner")
+        let Tag.List(list)=m["cursors"] else panic("cursors")
+        return list.len()
+    }
+    fn keep_block_entity_value(mut self,x:i32,y:i32,z:i32,key:str,value:own Tag){
+        assert((x,y,z)==self.origin and key=="cursors");let Tag.Compound(m)=mut self.row else panic("owner");m.insert(String(key),value)
+    }
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert((x,y,z)==self.cell and flags==3 and limit==512 and state==self.center_state)
+        self.trace.push("N:{state}:{flags}");return false
+    }
+    fn play_sound(mut self,x:i32,y:i32,z:i32,sound:own String,volume:f32,pitch:f32){
+        assert((x,y,z)==self.cell and sound=="block.sculk.spread" and volume==1.0f32 and pitch==1.0f32);self.trace.push("S")
+    }
+    fn level_event(mut self,kind:i32,x:i32,y:i32,z:i32,data:i32){assert((x,y,z)==self.cell and kind==3006);self.trace.push("E:{data}")}
+}
+impl PushUps for Fixture{fn unavailable_push(mut self){self.forbidden+=1;panic("conversion/push")}}
+impl RandomSource for Fixture{
+    fn set_seed(mut self,seed:i64){self.random.set_seed(seed)}
+    fn next_int(mut self)->i32{self.forbidden+=1;panic("unbounded draw")}
+    fn next_int_below(mut self,bound:i32)->i32{let value=self.random.next_int_below(bound);self.draws.push("{bound}:{value}");return value}
+    fn next_long(mut self)->i64{self.forbidden+=1;panic("long draw")}
+    fn next_boolean(mut self)->bool{self.forbidden+=1;panic("boolean draw")}
+    fn next_float(mut self)->f32{self.forbidden+=1;panic("float draw")}
+    fn next_double(mut self)->f64{self.forbidden+=1;panic("double draw")}
+    fn next_gaussian(mut self)->f64{self.forbidden+=1;panic("gaussian draw")}
+}
+fn packed_state(f:Facts,mask:i32)->u32{
+    var state=f.default_state(f.ids.sculk_vein)
+    for i in 0..6{state=f.with_bool(state,direction_property(i),(mask&(1<<i))!=0)!}
+    return f.with_bool(state,"waterlogged",false)!
+}
+fn cell_of(mask:i32)->(i32,i32,i32){
+    let i=mask-1;let group=i/16;let at=i%16
+    return ((group%2)*16+4+(at%2)*6,20+(at/4)*7,(group/2)*16+4+((at/2)%2)*6)
+}
+fn make(f:Facts,mask:i32,obsidian:u32)->Fixture{
+    let(x,y,z)=cell_of(mask);var row=JavaHashMap<String,Tag>()
+    row.insert("cursors",cursors_tag([Cursor{x:x,y:y,z:z,charge:if mask%3==0{1}else{20},update_delay:0,decay_delay:1,facings:mask}]))
+    return Fixture{cell:(x,y,z),origin:(x,y-3,z),center_state:packed_state(f,mask),obsidian:obsidian,row:Tag.Compound(row),random:LegacyRandom.new(9123)}
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!;var logs=List<Entry>();let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let obsidian=f.default_state(f.named_block(String("obsidian"))!)
+    assert(not f.in_set(obsidian,f.tag(String("minecraft:sculk_replaceable"))) and f.fluid(obsidian)==EMPTY_FLUID)
+    for d in 0..6{assert(f.sturdy(obsidian,d,FULL))}
+    println("facts|{obsidian}|{packed_state(f,63)}")
+    var fixtures=List<Fixture>()
+    for mask in 1..63{fixtures.push(make(f,mask,obsidian))}
+    var random=LegacyRandom.new(9123)
+    for t in 1..4{
+        for mask in 1..63{
+            var level=fixtures[usize.wrap(mask-1)].copy();level.random=random;level.trace.clear();level.draws.clear()
+            let(x,y,z)=level.origin
+            update_cursors_with(f,mut level,x,y,z,true)!
+            let cursors=read_cursors(level,x,y,z)
+            let body=if cursors.is_empty(){String("-")}else{let c=cursors[0];"{c.x}:{c.y}:{c.z}:{c.charge}:{c.update_delay}:{c.decay_delay}:{c.facings}"}
+            println("turn|{t}|{mask}|{level.center_state}|{body}|{level.random.raw_seed()}|{level.trace.join(",")}|{level.draws.join(",")}")
+            random=level.random;fixtures[usize.wrap(mask-1)]=level
+        }
+    }
+}
