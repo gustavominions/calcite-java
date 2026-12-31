@@ -29,7 +29,7 @@ final class FlatStockDecorator {
         // and depth are restricted independently by the physical level,
         // while its sea level and the actual region write bounds stay distinct.
         bounds=new CarverProviders.Bounds(Math.max(0,level.minY()),Math.min(384,level.height()),-63);
-        catalog=new StockFeatureCatalog(facts,bounds);
+        catalog=new StockFeatureCatalog(facts,bounds,templates);
         fills=settings.fillLayers();
         var steps=new ArrayList<List<String>>();
         for(int i=0;i<=10;i++) steps.add(new ArrayList<>());
@@ -76,7 +76,7 @@ final class FlatStockDecorator {
                         if(ChunkProperties.vanilla26_4_1().air(region.state(pos))) region.set(pos,fill.state(),2);
                     }
                 } else {
-                    var feature=placed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withStockCatalog(key,catalog,()->templates));
+                    var feature=placed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withStockCatalog(key,catalog));
                     feature.registered(region,random,origin,schedule,next.key());
                 }
             }

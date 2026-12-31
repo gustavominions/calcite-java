@@ -44,7 +44,7 @@ public final class StockNamedProviderCatalogTest {
                 var row=line.split("\\|");
                 switch(row[0]){
                     case "feature" -> {
-                        PlacedBlockFeature.withStockCatalog(Map.of("feature","minecraft:"+row[1],"placement",List.of()),stock,()->null);
+                        PlacedBlockFeature.withStockCatalog(Map.of("feature","minecraft:"+row[1],"placement",List.of()),stock);
                         features++;
                     }
                     case "ref" ->{
@@ -109,8 +109,13 @@ public final class StockNamedProviderCatalogTest {
         if(verifyCatalog){
             var table=decorator.catalog().providers();check(table.namedCount()>0,"stock decorator never used its catalog");
             var once=table.read("minecraft:flower_plain");int count=table.namedCount();
+            var flower=PlacedBlockFeature.withStockCatalog("minecraft:flower_plain",decorator.catalog());
+            int placedBefore=decorator.catalog().placedCount(),configuredBefore=decorator.catalog().featureCount();
             new StructureTemplatePlacement(null,facts,w,0,0,decorator.catalog()).place(flowerPiece(),WorldgenRandom.legacy(932),new Pos(8,40,8));
             check(table.read("flower_plain")==once&&table.namedCount()==count,"structure owner duplicated the catalog provider");
+            check(PlacedBlockFeature.withStockCatalog("flower_plain",decorator.catalog())==flower
+                    &&decorator.catalog().placedCount()==placedBefore&&decorator.catalog().featureCount()==configuredBefore,
+                    "structure owner duplicated named placed/configured plans");
             var alien=new StockFeatureCatalog(facts,new CarverProviders.Bounds(0,64,0));
             new StructureTemplatePlacement(null,facts,w,0,0,alien).place(flowerPiece(),WorldgenRandom.legacy(932),new Pos(8,40,8));
             check(alien.providers().namedCount()==0,"mismatched context received a named provider");
@@ -171,7 +176,7 @@ public final class StockNamedProviderCatalogTest {
             var owners=new PlacedBlockFeature[AUTHORED.length];
             for(int i=0;i<owners.length;i++){
                 var raw=Map.of("feature","minecraft:"+AUTHORED[i],"placement",List.of());
-                owners[i]=shared?PlacedBlockFeature.withStockCatalog(raw,catalog,()->null):new PlacedBlockFeature(raw,facts,BOUNDS);
+                owners[i]=shared?PlacedBlockFeature.withStockCatalog(raw,catalog):new PlacedBlockFeature(raw,facts,BOUNDS);
             }
             if(shared&&catalog.providers().namedCount()!=8)throw new AssertionError("incomplete authored table");
             sink=owners;

@@ -24,6 +24,7 @@ final class PlacedBlockFeature {
     private final Supplier<StockStructureTemplates> templates;
     private final CustomFeatureHook customFeatures;
     private final StockFeatureCatalog catalog;
+    private final int catalogId;
 
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,()->null,0); }
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates) {
@@ -41,24 +42,26 @@ final class PlacedBlockFeature {
         return new PlacedBlockFeature(raw,facts,bounds,templates,0,java.util.Objects.requireNonNull(customFeatures));
     }
 
-    static PlacedBlockFeature withStockCatalog(Object raw,StockFeatureCatalog catalog,Supplier<StockStructureTemplates> templates){
-        return new PlacedBlockFeature(raw,catalog.facts(),catalog.bounds(),templates,0,null,catalog);
+    static PlacedBlockFeature withStockCatalog(Object raw,StockFeatureCatalog catalog){
+        return catalog.readPlaced(raw,0,null);
     }
+    int catalogId(){return catalogId;}
+    int configuredId(){return builder instanceof StockFeatureCatalog.Configured plan?plan.id():-1;}
 
     private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
                                Supplier<StockStructureTemplates> templates,int nesting) {
-        this(raw,facts,bounds,templates,nesting,null,new StockFeatureCatalog(facts,bounds));
+        this(raw,facts,bounds,templates,nesting,null,StockFeatureCatalog.lazy(facts,bounds,templates),null);
     }
 
     private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
                                Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures) {
-        this(raw,facts,bounds,templates,nesting,customFeatures,null);
+        this(raw,facts,bounds,templates,nesting,customFeatures,null,null);
     }
 
-    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
-                               Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures,
-                               StockFeatureCatalog catalog) {
-        if(nesting>48)throw new IllegalArgumentException("placed feature nesting exceeded");
+    PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                       Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures,
+                       StockFeatureCatalog catalog,StockFeatureCatalog.ReadDepth depth) {
+        StockFeatureCatalog.enter(nesting,depth);
         this.bounds=bounds;this.facts=facts;this.templates=templates;this.customFeatures=customFeatures;this.catalog=catalog;
         if(catalog!=null){
             if(customFeatures!=null||!catalog.matches(facts,bounds))throw new IllegalArgumentException("foreign stock feature catalog");
@@ -83,7 +86,8 @@ final class PlacedBlockFeature {
                     .orElseThrow(()->new IllegalArgumentException("missing selected custom feature "+name)):SurfaceAssets.map(feature);
             if(!customFeatures.selectedType(config))throw new IllegalArgumentException("unselected custom feature definition");
             builder=customFeatures.prepare(ClimateRouter.qualified(SurfaceAssets.text(config.get("type"))),config)::place;
-        }else builder=readFeature(m.get("feature"),nesting);
+        }else builder=readFeature(m.get("feature"),nesting,depth);
+        catalogId=catalog==null?-1:catalog.appendPlaced();
     }
 
     boolean place(FeatureRegion world,WorldgenRandom r,Pos at) {
@@ -102,19 +106,25 @@ final class PlacedBlockFeature {
         return success[0];
     }
 
-    private PlacedBlockFeature nested(Object raw,int nesting) {
-        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1,customFeatures,catalog);
+    private PlacedBlockFeature nested(Object raw,int nesting,StockFeatureCatalog.ReadDepth depth) {
+        return catalog==null?new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1,customFeatures,null,depth)
+                :catalog.readPlaced(raw,nesting+1,depth);
     }
 
-    private List<PlacedBlockFeature> nestedSet(Object raw,int nesting) {
+    private List<PlacedBlockFeature> nestedSet(Object raw,int nesting,StockFeatureCatalog.ReadDepth depth) {
         if(raw==null) throw new IllegalArgumentException("missing placed features");
         if(raw instanceof String name&&name.startsWith("#"))
-            return facts.resolve("worldgen/placed_feature",name).stream().map(id->nested(id,nesting)).toList();
+            return facts.resolve("worldgen/placed_feature",name).stream().map(id->nested(id,nesting,depth)).toList();
         var entries=raw instanceof List<?> list?list:List.of(raw);
-        return entries.stream().map(each->nested(each,nesting)).toList();
+        return entries.stream().map(each->nested(each,nesting,depth)).toList();
     }
 
-    private Builder readFeature(Object raw,int nesting) {
+    private Builder readFeature(Object raw,int nesting,StockFeatureCatalog.ReadDepth depth) {
+        return catalog==null?readFeatureDirect(raw,nesting,depth)
+                :catalog.readFeature(raw,nesting,depth,this::readFeatureDirect);
+    }
+
+    private Builder readFeatureDirect(Object raw,int nesting,StockFeatureCatalog.ReadDepth depth) {
         if(raw instanceof String name&&customFeatures!=null){
             var bound=customFeatures.definition("feature",name);
             if(bound.isPresent()){
@@ -176,15 +186,19 @@ final class PlacedBlockFeature {
             case "minecraft:fallen_tree" -> new FallenTreeDecoration(m,providers,facts)::place;
             case "minecraft:tree" -> new TreeDecoration(m,providers,facts,()->{
                 Object patch=facts.findDefinition("feature","minecraft:pale_moss_patch");
-                return patch==null?null:nested(Map.of("feature",patch,"placement",List.of()),nesting).builder;
+                if(patch==null)return null;
+                // Native tree decorators read the named configured moss
+                // patch directly, not a synthetic placed-feature entry.
+                return catalog!=null?readFeature("minecraft:pale_moss_patch",nesting+1,depth)
+                        :nested(Map.of("feature",patch,"placement",List.of()),nesting,depth).builder;
             })::place;
             case "minecraft:vegetation_patch","minecraft:waterlogged_vegetation_patch" -> {
-                var vegetation=nested(m.get("vegetation_feature"),nesting);
+                var vegetation=nested(m.get("vegetation_feature"),nesting,depth);
                 yield new VegetationPatch(m,facts,providers,vegetation,
                         ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))).equals("minecraft:waterlogged_vegetation_patch"))::place;
             }
             case "minecraft:root_system" -> new RootSystemDecoration(m,facts,providers,predicates,
-                    nested(m.get("feature"),nesting))::place;
+                    nested(m.get("feature"),nesting,depth))::place;
             case "minecraft:speleothem" -> new PointedCaveDecoration(m,facts)::place;
             case "minecraft:speleothem_cluster" -> new PointedCaveDecoration.Cluster(m,facts)::place;
             case "minecraft:large_speleothem" -> new LargePointedCave(m,facts)::place;
@@ -199,7 +213,7 @@ final class PlacedBlockFeature {
                 yield (w,r,p)->WorldIceAndVines.spike(w,r,p,state,on,replace);
             }
             case "minecraft:coral_tree","minecraft:coral_claw" -> {
-                var coral=new CoralDecoration(nested(m.get("feature"),nesting));
+                var coral=new CoralDecoration(nested(m.get("feature"),nesting,depth));
                 yield ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))).equals("minecraft:coral_tree")
                         ? coral::tree : coral::claw;
             }
@@ -227,7 +241,7 @@ final class PlacedBlockFeature {
                 };
                 float chance=m.containsKey("chance_to_continue")?(float)SurfaceAssets.number(m.get("chance_to_continue")):1.0f;
                 if(chance<0||chance>1) throw new IllegalArgumentException("pillar chance outside codec range");
-                var cap=m.containsKey("cap_feature")?nested(m.get("cap_feature"),nesting):null;
+                var cap=m.containsKey("cap_feature")?nested(m.get("cap_feature"),nesting,depth):null;
                 yield (w,r,p)->{
                     var at=p;
                     while(replace.at(w,at)&&r.nextFloat()<chance&&!w.outside(at.y())) {
@@ -275,7 +289,7 @@ final class PlacedBlockFeature {
             case "minecraft:end_platform" -> (w,r,p)->endPlatform(w,p);
             case "minecraft:overlay" -> {
                 Object holders=m.get("features");
-                var options=nestedSet(holders,nesting);
+                var options=nestedSet(holders,nesting,depth);
                 if(options.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
                 yield (w,r,p)->{
                     boolean changed=false;
@@ -297,12 +311,12 @@ final class PlacedBlockFeature {
             }
             case "minecraft:no_op" -> (w,r,p)->true;
             case "minecraft:random_boolean_selector" -> {
-                var yes=nested(m.get("feature_true"),nesting);
-                var no=nested(m.get("feature_false"),nesting);
+                var yes=nested(m.get("feature_true"),nesting,depth);
+                var no=nested(m.get("feature_false"),nesting,depth);
                 yield (w,r,p)->(r.nextBoolean()?yes:no).place(w,r,p);
             }
             case "minecraft:simple_random_selector","minecraft:sequence" -> {
-                var options=nestedSet(m.get("features"),nesting);
+                var options=nestedSet(m.get("features"),nesting,depth);
                 if(options.isEmpty()) throw new IllegalArgumentException("Holder set must not be empty");
                 if("minecraft:sequence".equals(ClimateRouter.qualified(SurfaceAssets.text(m.get("type"))))) {
                     yield (w,r,p)->{
@@ -317,10 +331,10 @@ final class PlacedBlockFeature {
                 var options=new ArrayList<Selection>();
                 for(var row:ClimateRouter.list(m.get("features"))) {
                     var entry=SurfaceAssets.map(row);
-                    var placed=nested(entry.get("feature"),nesting);
+                    var placed=nested(entry.get("feature"),nesting,depth);
                     options.add(new Selection(placed,CarverProviders.floatField(entry,"chance",0f,1f)));
                 }
-                var fallback=nested(m.get("default"),nesting);
+                var fallback=nested(m.get("default"),nesting,depth);
                 yield (w,r,p)->{
                     for(var choice:options) if(r.nextFloat()<choice.chance) return choice.placed.place(w,r,p);
                     return fallback.place(w,r,p);
@@ -334,7 +348,7 @@ final class PlacedBlockFeature {
                     var entry=SurfaceAssets.map(row);
                     int weight=selectorWeight(entry.get("weight"));
                     if(weight<0) throw new IllegalArgumentException("Value must be non-negative: "+weight);
-                    options.add(new Selection(nested(entry.get("data"),nesting),weight));
+                    options.add(new Selection(nested(entry.get("data"),nesting,depth),weight));
                     sum+=weight;
                 }
                 if(sum>Integer.MAX_VALUE) throw new IllegalArgumentException("Sum of weights must be <= 2147483647");

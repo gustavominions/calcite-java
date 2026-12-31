@@ -15,27 +15,26 @@ final class StockDecorator {
     private final StockFeatureCatalog catalog;
     private final FeatureSchedule schedule;
     private final CarverProviders.Bounds bounds;
-    private final Supplier<StockStructureTemplates> templates;
     private final ClimateBiomeSource.Resolver biomes;
     private final Map<String,PlacedBlockFeature> parsed=new HashMap<>();
     private final Map<ChunkPos,Set<String>> biomeCache=new HashMap<>();
 
     StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds) {
-        this(facts,source,router,bounds,()->null);
+        this(facts,source,router,bounds,(StockStructureTemplates)null);
     }
     StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
                    StockStructureTemplates templates) {
-        this(facts,source,router,bounds,()->templates);
+        this(facts,source,router,bounds,new StockFeatureCatalog(facts,bounds,templates));
     }
 
     static StockDecorator withTemplateSource(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,
                                               CarverProviders.Bounds bounds,Supplier<StockStructureTemplates> templates) {
-        return new StockDecorator(facts,source,router,bounds,templates);
+        return new StockDecorator(facts,source,router,bounds,StockFeatureCatalog.lazy(facts,bounds,templates));
     }
 
     private StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
-                           Supplier<StockStructureTemplates> templates) {
-        this.facts=facts; this.bounds=bounds; this.templates=templates;catalog=new StockFeatureCatalog(facts,bounds);
+                           StockFeatureCatalog catalog) {
+        this.facts=facts; this.bounds=bounds; this.catalog=catalog;
         schedule=FeatureSchedule.stock(facts,source.possibleBiomes());
         this.biomes=source.resolver(router);
     }
@@ -89,8 +88,10 @@ final class StockDecorator {
             structures.accept(step);
             while(at<features.size()&&features.get(at).step()==step) {
                 var next=features.get(at++);
+                // The schedule's already resolved dispatch stays local; the
+                // first read of each key comes from the shared holder graph.
                 var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withStockCatalog(
-                        schedule.placement(key),catalog,templates));
+                        schedule.placement(key),catalog));
                 random.setFeatureSeed(decorationSeed,next.index(),next.step());
                 placed.registered(region,random,origin,schedule,next.key());
             }
