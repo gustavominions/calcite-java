@@ -1,0 +1,154 @@
+// Actual native ShelfBlock.onPlace and chain_of/up/down code.
+// Exact held state line, native Facts and authored wooden_shelves tag.
+// Local setter runs the native same-type onPlace recursively and suppresses
+// the outer publication where its own state was superseded. No signal,
+// container access, sound, game event or Level networking.
+module test.stock_shelf_chain
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.level_writer.{UPDATE_LIMIT}
+import world.pos.{BlockPos}
+import worldgen.facts.{Facts,clockwise,opposite,step_x,step_z,EAST,NORTH,SOUTH,WEST}
+import worldgen.interval.{Thrown}
+import worldgen.survive.{facing_of}
+pub interface BlockAccess {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown
+}
+pub interface BlockLevel {
+    type NoticeLevel
+    fn set_block_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32,notify:F)->bool
+}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn woods()->List<str>{return ["acacia","bamboo","birch","cherry","crimson","dark_oak","jungle","mangrove","oak","pale_oak","spruce","warped","poplar"]}
+fn make_facts()->Facts{
+    var blocks=registry(5,"block")
+    var values=List<i32>()
+    for wood in woods(){values.push(blocks.id_named("{wood}_shelf")!)}
+    blocks.tags.push(Tag{name:Identifier{namespace:"minecraft",path:String("wooden_shelves")},values:values})
+    return Facts.new(blocks,with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+}
+fn shelf(f:Facts,wood:usize,facing:usize,powered:bool,part:i32)->u32{
+    let facings:List<str>=["north","east","south","west"]
+    let names=woods()
+    var s=f.default_state(f.block_named("minecraft:{names[wood]}_shelf")!)
+    s=f.with_name(s,String("facing"),String(facings[facing]))!
+    s=f.with_bool(s,String("powered"),powered)!
+    s=f.with_name(s,String("side_chain"),part_name(part))!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+struct Local{
+    f:Facts
+    left:i32
+    cells:List<u32>
+    notices:List<(i32,u32,u32,i32)>=List<(i32,u32,u32,i32)>()
+}
+fn offset_of(left:i32,x:i32,y:i32,z:i32)->i32{
+    assert(y==64)
+    let offset=(x-8)*step_x(left)+(z-8)*step_z(left)
+    assert(offset>=-3 and offset<=3 and x==8+step_x(left)*offset and z==8+step_z(left)*offset)
+    return offset
+}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        return self.cells[usize.wrap(offset_of(self.left,x,y,z)+3)]
+    }
+}
+impl BlockLevel for Local{
+    type NoticeLevel=Local
+    fn set_block_with_notice<F:FnMut(Local)>(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32,notify:F)->bool{
+        assert(limit==UPDATE_LIMIT and (flags==2 or flags==3))
+        let offset=offset_of(self.left,x,y,z)
+        let idx=usize.wrap(offset+3)
+        let old=self.cells[idx]
+        if old==state{return false}
+        let f=self.f.copy()
+        assert(f.block(old)==f.block(state) and f.place_class(f.block(state))=="ShelfBlock"
+            and not f.place_ignores_same_block(f.block(state)) and f.state_entity_kind(state)==some(String("minecraft:shelf")))
+        self.cells[idx]=state
+        shelf_placed_with_notice(f,mut self,state,x,y,z,old,notify)!
+        if self.cells[idx]==state{self.notices.push((offset,old,state,flags))}
+        return true
+    }
+}
+/* SHELF_SOURCE */
+fn numbers(rows:List<u32>)->String{
+    var out=String()
+    for (i,value) in rows.enumerate(){
+        if i>0{out.push_str(",")}
+        out.push_str("{value}")
+    }
+    return out
+}
+fn notices(rows:List<(i32,u32,u32,i32)>)->String{
+    var out=String()
+    for (i,(at,before,state,flags)) in rows.enumerate(){
+        if i>0{out.push_str(";")}
+        out.push_str("{at}:{before}:{state}:{flags}")
+    }
+    return out
+}
+pub fn main(){
+    let f=make_facts()
+    let facings=[NORTH,EAST,SOUTH,WEST]
+    for wood in 0usize..woods().len(){
+        for facing in 0usize..4{
+            let other=(wood+1)%woods().len()
+            let third=(wood+2)%woods().len()
+            for scene in 0usize..13{
+                for flags in [2,3]{
+                    var cells:List<u32>=[AIR_STATE,AIR_STATE,AIR_STATE,AIR_STATE,AIR_STATE,AIR_STATE,AIR_STATE]
+                    let up=scene<9
+                    var center=UNCONNECTED
+                    if scene==1 or scene==3 or scene==5 or scene==8{cells[4]=shelf(f,other,facing,true,UNCONNECTED)}
+                    if scene==2 or scene==3 or scene==4 or scene==6{cells[2]=shelf(f,third,facing,true,UNCONNECTED)}
+                    if scene==4{
+                        cells[4]=shelf(f,other,facing,true,RIGHT)
+                        cells[5]=shelf(f,third,facing,true,LEFT)
+                    }
+                    if scene==5 or scene==7{
+                        cells[2]=shelf(f,other,facing,true,LEFT)
+                        cells[1]=shelf(f,third,facing,true,RIGHT)
+                    }
+                    if scene==6{
+                        cells[4]=shelf(f,other,facing,true,RIGHT)
+                        cells[5]=shelf(f,third,facing,true,CENTER)
+                        cells[6]=shelf(f,other,facing,true,LEFT)
+                    }
+                    if scene==8{cells[2]=shelf(f,third,(facing+1)%4,true,UNCONNECTED)}
+                    if scene==9{
+                        center=CENTER
+                        cells[4]=shelf(f,other,facing,true,LEFT)
+                        cells[2]=shelf(f,third,facing,true,RIGHT)
+                    }
+                    if scene==10{
+                        center=LEFT
+                        cells[2]=shelf(f,other,facing,true,CENTER)
+                        cells[1]=shelf(f,third,facing,true,RIGHT)
+                    }
+                    if scene==11{
+                        center=RIGHT
+                        cells[4]=shelf(f,other,facing,true,CENTER)
+                        cells[5]=shelf(f,third,facing,true,LEFT)
+                    }
+                    if scene==12{
+                        cells[4]=shelf(f,other,facing,true,RIGHT)
+                        cells[5]=shelf(f,third,facing,true,LEFT)
+                    }
+                    cells[3]=shelf(f,wood,facing,not up,center)
+                    let requested=shelf(f,wood,facing,up,UNCONNECTED)
+                    var level=Local{f:f.copy(),left:clockwise(facings[facing]),cells:cells.copy()}
+                    assert(level.set_block_with_notice(8,64,8,requested,flags,UPDATE_LIMIT,|_:Local|{}))
+                    println("{wood}\t{facing}\t{scene}\t{flags}\t{requested}\t{numbers(cells)}\t{numbers(level.cells)}\t{notices(level.notices)}")
+                }
+            }
+        }
+    }
+}

@@ -508,6 +508,8 @@ public final class LivePlayWorld {
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) throws IOException {
         return replace(pos, state, 3);
     }
+    private LiveShelfChain shelfChain;
+    void bindStockShelfChains(){shelfChain=new LiveShelfChain(this);}
     /** The two low bits control neighbor notifications and client publication.
      * Native UPDATE_IMMEDIATE (8) carries no extra server-side packet field. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, int flags) throws IOException {
@@ -519,6 +521,10 @@ public final class LivePlayWorld {
         if (loaded.isEmpty() || !LiveChunkEditor.canReplace(loaded.orElseThrow(), position(pos), state))
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
+        if(shelfChain!=null&&LiveShelfChain.source(before,state,flags)){
+            var plan=shelfChain.held(pos,before,state,flags);
+            if(plan!=null)return commitStockShelfChain(plan);
+        }
         if(wetSpongePlacement!=null){
             var nested=activePublication==null?wetSpongePlacement.reentrantSourceSponge(pos,before,state,flags):null;
             if(nested!=null){
@@ -1109,6 +1115,31 @@ public final class LivePlayWorld {
         queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(sound,refresh));
         flush();
         return true;
+    }
+
+    /** Checked same-column shelf metadata chain. The native onPlace's
+     * nested left/right/center publications are emitted in order; the
+     * superseded outer center state is never published. */
+    private Optional<LiveChunkEditor.Edit> commitStockShelfChain(LiveShelfChain.Plan plan)throws IOException{
+        var root=plan.root();var col=new ChunkPos(root.x()>>4,root.z()>>4);var loaded=level.editable(col);
+        if(loaded.isEmpty())return Optional.empty();
+        for(var write:plan.writes()){
+            if(level.block(write.pos()).orElse(-1)!=write.before()||
+                    !LiveChunkEditor.canReplace(loaded.get(),position(write.pos()),write.after()))return Optional.empty();
+        }
+        var lighting=level.lighting();
+        for(var write:plan.writes())
+            if(lighting.editBlock(position(write.pos()),write.after())!=write.before())
+                throw new IllegalStateException("empty shelf metadata source changed after preflight");
+        var step=lighting.finishStep();boolean first=true;
+        for(var write:plan.writes()){
+            var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(write.pos().pack(),write.after()),
+                    first?step.changes():List.of(),first?step.lights():List.of());
+            queueReplacement(edit,write.publicationBefore(),write.flags());first=false;
+        }
+        flush();
+        return Optional.of(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(root.pack(),plan.finalState()),
+                step.changes(),step.lights()));
     }
 
     /** Native cold icicle's new hanging tip and vertical thickness shape
