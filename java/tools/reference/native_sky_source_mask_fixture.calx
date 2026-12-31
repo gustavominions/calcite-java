@@ -1,0 +1,80 @@
+/// Actual native SkySources.fill_from and update on stock palette bodies.
+module test.native_sky_source_mask
+import world.chunk.{BlockStates,Chunk,Section}
+import world.biome_palette.{BiomeContainer}
+import world.light.{LightStates,SkySources}
+import std.palette.{PalettedContainer}
+
+fn cell(profile:i32,section:i32,sections:i32,index:i32,seed:i32)->u32{
+    let y=index/256
+    let col=index%256
+    let x=col%16
+    let z=col/16
+    let top=sections-1
+    if profile==0{return 0u32}
+    if profile==1{return if section==0{1u32}else{0u32}}
+    if profile==2{return if section==top{89u32}else{0u32}}
+    if profile==3{return if section==top{4926u32}else if section==0{1u32}else{0u32}}
+    if profile==4{return if section==top{16005u32}else{0u32}}
+    if profile==5{return if section==top{16003u32}else{0u32}}
+    if profile==6{
+        if section==top{return if y==0 and col%4==0{16005u32}else{0u32}}
+        return if section==0 and col%5==0{89u32}else{0u32}
+    }
+    if profile==7{
+        let ground=(x*17+z*13+seed*5)%(sections*16)
+        let at=16*section+y
+        return if at<ground{1u32}else if at==ground{[89u32,294u32,16005u32,16003u32][usize.wrap((x+z)%4)]}else{0u32}
+    }
+    if profile==8{
+        let states=[0u32,0u32,89u32,16005u32,16003u32,294u32,4926u32,5474u32,9099u32]
+        return if (x*7+z*11+y*13+section*3+seed)%17==0{states[usize.wrap((x+y+z+section)%9)]}else{0u32}
+    }
+    if profile==9{
+        return if section%4==0{4926u32}else if section%4==1{0u32}else if section%4==2{16005u32}else{16003u32}
+    }
+    if profile==10{
+        return if col%11==0 and y==15{1u32}else if y==0 and section%3==0{16003u32}else{0u32}
+    }
+    return if section==0{1u32}else if section==top and y>=13{[1u32,89u32,16005u32,9099u32,0u32][usize.wrap((x+2*z+y)%5)]}else{0u32}
+}
+
+fn row(case:i32,stage:i32,s:SkySources){
+    var line="{case} {stage} {s.highest_lowest_source_y()}"
+    for z in 0..16{for x in 0..16{line="{line} {s.lowest_source_y(x,z)}"}}
+    println("{line}")
+}
+
+pub fn main(){
+    let table=BlockStates.new([],[],1)
+    let states=LightStates.new()
+    var case=0
+    for (bottom,sections) in [(-64,24),(0,16),(-16,4),(-2032,254)]{
+        for profile in 0..12{
+            if sections==254 and profile!=0 and profile!=1 and profile!=8{continue}
+            let seed=case+15
+            var secs=List<Section>()
+            for section in 0..sections{
+                var values=List<u32>()
+                for index in 0..4096{values.push(cell(profile,section,sections,index,seed))}
+                let p=PalettedContainer.from_values(values[0],table.block_strategy(),values)
+                secs.push(Section.from(table,p,BiomeContainer.new(0u32,table.biome_count())))
+            }
+            var chunk=Chunk.of(bottom,secs)
+            var sky=SkySources.new(bottom)
+            sky.fill_from(chunk,states)
+            row(case,0,sky)
+            let edits=[(0,bottom,0,16005u32),(15,bottom+sections*16-1,15,89u32),
+                (8,bottom+sections*8,8,5474u32),(0,bottom,0,0u32),
+                (7,bottom+sections*16-2,9,16003u32),(15,bottom+sections*16-1,15,0u32)]
+            for (x,y,z,state) in edits{
+                _=chunk.set_block(table,x,y,z,state)
+                _=sky.update(chunk,states,x,y,z)
+            }
+            row(case,1,sky)
+            sky.fill_from(chunk,states)
+            row(case,2,sky)
+            case+=1
+        }
+    }
+}

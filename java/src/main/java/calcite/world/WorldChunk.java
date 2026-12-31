@@ -97,7 +97,10 @@ public final class WorldChunk {
     static final class SkySourceCut {
         private final int bottom;
         private final RuntimePalette[] palettes;
-        private SkySourceCut(int bottom,RuntimePalette[] palettes){this.bottom=bottom;this.palettes=palettes;}
+        private final boolean stock;
+        private SkySourceCut(int bottom,RuntimePalette[] palettes,boolean stock){this.bottom=bottom;this.palettes=palettes;this.stock=stock;}
+        boolean stock(){return stock;}
+        RuntimePalette palette(int section){return palettes[section];}
         int bottom(){return bottom;}
         int sections(){return palettes.length;}
         boolean empty(int section){return palettes[section]==null;}
@@ -114,7 +117,13 @@ public final class WorldChunk {
     SkySourceCut skySourceCut(){
         var palettes=new RuntimePalette[sections.length];
         for(int i=0;i<sections.length;i++)if(sections[i].nonEmpty!=0)palettes[i]=sections[i].blocks.copyExact();
-        return new SkySourceCut(minY,palettes);
+        return new SkySourceCut(minY,palettes,stockSkySourceGeometry());
+    }
+    // The existing synchronous source scan owns the same held body; a
+    // detached worker instead uses its copied SkySourceCut palette.
+    boolean stockSkySourceGeometry(){return properties==ChunkProperties.vanilla26_4_1();}
+    RuntimePalette skySourcePalette(int section){
+        var row=sections[section];return row.nonEmpty==0?null:row.blocks;
     }
 
     /** Owner-local geometry revision; read-only, not a holder lease. */

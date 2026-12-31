@@ -25,6 +25,9 @@ public final class SkyLightSources {
 
     /** Recomputes from the highest filled section, skipping all-air sections as vanilla does. */
     public void fillFrom() {
+        if(chunk.stockSkySourceGeometry()&&states==LightStates.vanilla26_4_1()){
+            fillStock(bottom,chunk.sectionCount(),chunk::skySourcePalette,states,lowest);return;
+        }
         Arrays.fill(lowest, outsideBottom);
         int highest = (chunk.highestSectionBase() - bottom) / 16;
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
@@ -55,7 +58,12 @@ public final class SkyLightSources {
     }
     static Prepared prepare(WorldChunk.SkySourceCut cut,LightStates states){
         int bottom=cut.bottom(),outside=bottom-1;
-        int[] lowest=new int[256];int highest=cut.sections()-1;
+        int[] lowest=new int[256];
+        if(cut.stock()&&states==LightStates.vanilla26_4_1()){
+            fillStock(bottom,cut.sections(),cut::palette,states,lowest);
+            return new Prepared(cut,lowest);
+        }
+        int highest=cut.sections()-1;
         while(highest>0&&cut.empty(highest))highest--;
         for(int z=0;z<16;z++)for(int x=0;x<16;x++){
             int above=0,found=outside;
@@ -72,6 +80,67 @@ public final class SkyLightSources {
         }
         return new Prepared(cut,lowest);
     }
+    /** Native SkySources.fill_from, section-major Y-outer active columns.
+     * Stock palette identity gates this path: custom/foreign light tables
+     * retain the ordinary column traversal, and no holder or cut is changed. */
+    private static void fillStock(int bottom,int sections,java.util.function.IntFunction<RuntimePalette> palette,
+                                  LightStates states,int[] out){
+        Arrays.fill(out,bottom-1);
+        int highest=sections-1;
+        while(highest>=0&&palette.apply(highest)==null)highest--;
+        if(highest<0)return;
+        long[] active={-1L,-1L,-1L,-1L};
+        int air=states.properties(0);
+        var above=new int[256];Arrays.fill(above,air);
+        for(int section=highest;section>=0&&(active[0]|active[1]|active[2]|active[3])!=0;section--){
+            var cells=palette.apply(section);
+            int low=bottom+(section<<4);
+            if(cells==null){
+                // Resolved columns will never be visited again.
+                Arrays.fill(above,air);continue;
+            }
+            if(cells.bits()==0){
+                int below=states.properties(cells.get(0));
+                int topY=low+16;
+                boolean self=edge(states,below,below);
+                for(int w=0;w<4;w++){
+                    long left=active[w],bits=left;
+                    while(bits!=0){
+                        int b=Long.numberOfTrailingZeros(bits),col=(w<<6)|b;long bit=1L<<b;
+                        bits&=bits-1;
+                        if(edge(states,above[col],below)){
+                            out[col]=topY;left&=~bit;
+                        }else if(self){
+                            out[col]=topY-1;left&=~bit;
+                        }else above[col]=below;
+                    }
+                    active[w]=left;
+                }
+                continue;
+            }
+            for(int y=15;y>=0&&(active[0]|active[1]|active[2]|active[3])!=0;y--){
+                int row=y<<8,topY=low+y+1;
+                for(int w=0;w<4;w++){
+                    long left=active[w],bits=left;
+                    while(bits!=0){
+                        int b=Long.numberOfTrailingZeros(bits),col=(w<<6)|b;long bit=1L<<b;
+                        bits&=bits-1;
+                        int state=cells.get(row+col);
+                        if(state==0&&above[col]==air)continue;
+                        int below=states.properties(state);
+                        if(edge(states,above[col],below)){
+                            out[col]=topY;left&=~bit;
+                        }else above[col]=below;
+                    }
+                    active[w]=left;
+                }
+            }
+        }
+    }
+    private static boolean edge(LightStates states,int above,int below){
+        return (below&15)!=0||states.occludedProperties(above,below,LightStates.DOWN);
+    }
+
     boolean install(Prepared prepared){
         if(!prepared.matches(chunk))return false;
         System.arraycopy(prepared.lowest,0,lowest,0,lowest.length);return true;
