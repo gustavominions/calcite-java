@@ -1,0 +1,93 @@
+/// Physical old PRE center, actual native blending and retrogen_terrain_program.
+module native_none_gap_terrain
+import json.tree.{Json,Member,parse,get}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.regions.{read_root}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.biome_manager.{SourceBiomes,ChunkBiomes,CachedChunkBiomes}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.carver.{Carvers,Corners,retrogen_terrain_program}
+import worldgen.density.{Functions,data_json}
+import worldgen.facts.{Facts}
+import worldgen.material.{materials,read_rules,precompile_materials,precompile_rules}
+import worldgen.terrain.{read_shape,precompile_shape,padded}
+import worldgen.sampler.{Context}
+import worldgen.blending.{old_chunk_of}
+import worldgen.generator.{blend_tables_of}
+import worldgen.scheduler.{Scheduler,Saved,Retro}
+import worldgen.structures.{Structures,RingSearch}
+import worldgen.region.{RegionChunk}
+import rig.surface.{write as write_terrain}
+import std.fs.{read}
+import std.env.{args}
+import std.io.{write,flush}
+fn member_of(json: Json) -> List<Member> {match json {Json.Object(m)=>return m.copy(),_=>panic("not object")}}
+pub fn main(){
+    let argv=args();assert(argv.len()==2)
+    let seed=i64.parse(argv[1])!
+    let cx=-12;let cz=-32
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let uncarvable=blocks.tag_ids(Identifier {namespace:"minecraft",path:"uncarvable"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids,states.copy())!
+    let format=ChunkFormat.new(reg)!
+    let Tag.Compound(fields)=read_root(read(argv[0].copy())!)! else panic("old root")
+    var saved=ChunkData.parse(format,-4,24,fields,mut logs)!!
+    assert(format.has_noise_biomes(saved.status) and saved.retrogen!=none,"actual PRE source")
+    let old=old_chunk_of(format,states,saved,-4,24)!
+    assert(old.blends and old.biomes_done,"actual saved old blending input")
+    var scheduler=Scheduler.new(Structures {sets:[],registered:0,structures:[],structure_ids:Map<String,usize>()},List<RingSearch>())
+    scheduler.set_blend_tables(blend_tables_of(f))
+    scheduler.peeked_old(cx,cz,Saved.Retrogen(Retro {data:saved.copy(),past_features:true,past_spawn:true}),none,some(old))
+    var blender=scheduler.blender_at(cx,cz)!
+    blender.prepare(cx<<4,cz<<4)
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let members=member_of(data_json(data,String("minecraft:overworld"),String("noise_settings"))!)
+    let router=member_of(get(members,"noise_router")!)
+    var functions=Functions.new(false,seed)
+    let source=read_source(data,biomes.copy(),parse("\{\"type\":\"minecraft:fixed\",\"biome\":\"minecraft:jungle\"\}")!)!
+    let codec=StateCodec.new(blocks.copy())
+    let climate=climate_of(mut functions,data,router)!
+    var shape=read_shape(mut functions,data,members.copy(),codec,states)!
+    var mat=materials(mut functions,data,members.copy(),shape,codec,biomes,source.possible(),-64,384)!
+    var rules=read_rules(mut functions,data,biomes,codec,get(members,"material_rule")!)!
+    let carvers=Carvers.of_biomes(data,biomes,source.possible(),codec,uncarvable)!
+    precompile_shape(mut functions,mut shape)
+    precompile_materials(mut functions,mut mat)
+    precompile_rules(mut functions,mut rules)
+    var source_biomes=SourceBiomes.new(source,climate,seed)
+    var chunks=List<Shared<List<i32>>>()
+    for dz in -1..2 {for dx in -1..2 {
+        var quarts=List<i32>()
+        source_biomes.chunk(functions.program,cx+dx,cz+dz,-64,384,mut quarts)!
+        chunks.push(Shared(quarts))
+    }}
+    let upscaled=CachedChunkBiomes.upscale_chunk(cx,cz,-64,384,chunks,source_biomes.seed,states.biome_count())!
+    var zoom=ChunkBiomes {min_y:-64,height:384,sections:upscaled}
+    var ctx=Context.new(true)
+    ctx.blend=some(blender)
+    var corners=Corners.new()
+    let missing=saved.retrogen!.missing_bedrock.copy()
+    let upgrade=saved.upgrade.take()
+    let old_body=RegionChunk.saved(f,saved,-64,384)
+    var filled=padded(old_body.filled.copy())
+    retrogen_terrain_program(mut filled,functions.program,shape,mat,rules,states,mut ctx,mut zoom,mut source_biomes,mut corners,carvers,true,seed,cx,cz)!
+    let result=RegionChunk.retrogen(f,some(filled),old_body,missing,upgrade,true)
+    var out=List<u8>()
+    write_terrain(result.filled,states,mut out)
+    write(out);flush()
+}

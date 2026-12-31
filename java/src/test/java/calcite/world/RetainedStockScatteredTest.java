@@ -20,21 +20,21 @@ public final class RetainedStockScatteredTest {
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
 
-    private static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
-    private static ChunkNbtDocument with(ChunkNbtDocument doc,String name,Tag value){
+    static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
+    static ChunkNbtDocument with(ChunkNbtDocument doc,String name,Tag value){
         var fields=new LinkedHashMap<>(doc.tag().children());fields.put(name,value);return doc.withTag(new CompoundTag(fields));
     }
-    private static ChunkNbtDocument without(ChunkNbtDocument doc,String key){
+    static ChunkNbtDocument without(ChunkNbtDocument doc,String key){
         var fields=new LinkedHashMap<>(doc.tag().children());fields.remove(key);return doc.withTag(new CompoundTag(fields));
     }
-    private static void write(Path folder,ChunkNbtDocument doc)throws Exception{
+    static void write(Path folder,ChunkNbtDocument doc)throws Exception{
         var at=doc.position();
         try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,71);}
     }
-    private static byte[] read(Path folder,ChunkPos at)throws Exception{
+    static byte[] read(Path folder,ChunkPos at)throws Exception{
         try(var file=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){return file.read(at).orElseThrow();}
     }
-    private static void settings(Path root,long seed,String biome)throws Exception{
+    static void settings(Path root,long seed,String biome)throws Exception{
         var file=root.resolve("data/minecraft/world_gen_settings.dat");
         var image=WorldTimeFiles.Image.capture(file);
         var prior=(CompoundTag)((CompoundTag)WorldTimeFiles.document(image).tag()).children().get("data");
@@ -45,7 +45,7 @@ public final class RetainedStockScatteredTest {
         fields.put("dimensions",new CompoundTag(dims));fields.put("generate_structures",new ByteTag((byte)1));
         fields.put("seed",new LongTag(seed));WorldTimeFiles.writeSavedData(image,new CompoundTag(fields),ignored->{});
     }
-    private static ChunkNbtDocument litStage(ChunkNbtDocument full,String stage,String target){
+    static ChunkNbtDocument litStage(ChunkNbtDocument full,String stage,String target){
         var flags=new CompoundTag(Map.of("target_status",new StringTag("minecraft:"+target),
                 "statuses_to_rerun",new ListTag(8,List.of(new StringTag("minecraft:biomes"),new StringTag("minecraft:terrain"),
                         new StringTag("minecraft:features"))),"has_below_zero_retrogen",new ByteTag((byte)1)));
@@ -53,7 +53,7 @@ public final class RetainedStockScatteredTest {
         maps.put("WORLD_SURFACE_WG",maps.get("WORLD_SURFACE"));maps.put("OCEAN_FLOOR_WG",maps.get("OCEAN_FLOOR"));
         return with(with(with(full,"status",new StringTag("minecraft:"+stage)),"retrogen",flags),"Heightmaps",new CompoundTag(maps));
     }
-    private static ChunkNbtDocument decoratedStage(ChunkNbtDocument full,FreshStockDecoration.Column body,String status,String target){
+    static ChunkNbtDocument decoratedStage(ChunkNbtDocument full,FreshStockDecoration.Column body,String status,String target){
         var doc=with(litStage(full,status,target),"isLightOn",new ByteTag((byte)0));
         var sections=new ArrayList<Tag>();
         for(int y=-4;y<20;y++){
@@ -65,22 +65,22 @@ public final class RetainedStockScatteredTest {
         }
         return with(doc,"sections",new ListTag(10,sections));
     }
-    private static ChunkNbtDocument retainedTerrain(ChunkNbtDocument doc,FreshStockDecoration.Column body){
+    static ChunkNbtDocument retainedTerrain(ChunkNbtDocument doc,FreshStockDecoration.Column body){
         var sections=new ArrayList<Tag>();
         for(int y=-4;y<20;y++)sections.add(body.terrain().storageSection(y,GeneratedBlockRegistry.stock(),false).tag());
         return with(doc,"sections",new ListTag(10,sections));
     }
-    private static Map<ChunkPos,FreshStockDecoration.Column> drain(TicketedStockChunks.SavedRead.Resume resume){
+    static Map<ChunkPos,FreshStockDecoration.Column> drain(TicketedStockChunks.SavedRead.Resume resume){
         while(resume.cohort().advance())check(resume.cohort().nextDecoration()==null,"positive retained light started a feature step");
         check(resume.cohort().lateDecorations().isEmpty(),"positive retained light started a late write");
         return resume.cohort().take().orElseThrow();
     }
-    private static TicketedStockChunks.Storage disk(SavedWorldStart owner,StockWorldGeneration gen)throws IOException{
+    static TicketedStockChunks.Storage disk(SavedWorldStart owner,StockWorldGeneration gen)throws IOException{
         return owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
     }
     private static final CompoundTag EMPTY_STRUCTURE=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),
             "References",new CompoundTag(Map.of())));
-    private static ChunkNbtDocument retainedNeighbor(ChunkPos at,String biome){
+    static ChunkNbtDocument retainedNeighbor(ChunkPos at,String biome){
         var doc=ChunkNbtDocument.createFull(at,-4);
         var fields=new LinkedHashMap<>(doc.tag().children());
         fields.put("structures",EMPTY_STRUCTURE);fields.put("isLightOn",new ByteTag((byte)1));
@@ -107,10 +107,10 @@ public final class RetainedStockScatteredTest {
         return tag;
     }
     private static void word(ByteArrayOutputStream out,int n){out.write(n);out.write(n>>>8);out.write(n>>>16);out.write(n>>>24);}
-    private static void compare(ByteBuffer reference,ByteArrayOutputStream out,int n,String label){
+    static void compare(ByteBuffer reference,ByteArrayOutputStream out,int n,String label){
         word(out,n);if(reference!=null){int want=reference.getInt();if(want!=n)throw new AssertionError(label+" expected "+want+" got "+n);}
     }
-    private static void compareTag(ByteBuffer reference,ByteArrayOutputStream out,Tag tag,String label)throws Exception{
+    static void compareTag(ByteBuffer reference,ByteArrayOutputStream out,Tag tag,String label)throws Exception{
         byte[] payload=NbtCodec.writeNetwork(canonical(tag));
         if(reference!=null){
             byte[] bytes=new byte[reference.getInt()];reference.get(bytes);
@@ -119,7 +119,7 @@ public final class RetainedStockScatteredTest {
         }
         word(out,payload.length);out.write(payload);
     }
-    private static String sha(byte[] bytes)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+    static String sha(byte[] bytes)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
 
 
     private record Case(int x,int z,long seed,String biome,String id,int count){}

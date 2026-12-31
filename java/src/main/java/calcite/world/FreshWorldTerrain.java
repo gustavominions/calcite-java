@@ -29,6 +29,7 @@ public final class FreshWorldTerrain {
     private final CarverTerrain terrain;
     private final StructureAssets assets;
     private final StructureStarts starts;
+    private final boolean oldMineshaftGapOwner;
 
     /** Fresh terrain with structure generation explicitly disabled. */
     public static FreshWorldTerrain withoutStructures(String settings,long seed,NoiseTerrain.Level level,
@@ -56,6 +57,7 @@ public final class FreshWorldTerrain {
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers,"carver assets"),settings,seed,source,null,null);
         biomes=source.resolver(new ClimateRouter(settings,seed));
         this.assets=assets;
+        oldMineshaftGapOwner=false;
         starts=assets==null?null:new StructureStarts(surfaces,assets,new StructurePlacements(assets,settings,seed,source),
                 seed,settings,level,source,pools);
     }
@@ -99,15 +101,31 @@ public final class FreshWorldTerrain {
      * It retains the current seed/terrain/biome owner; only its start graph
      * changes. No placement caller receives the original fresh start map. */
     private FreshWorldTerrain(FreshWorldTerrain base,StructureStarts retained){
+        this(base,retained,false);
+    }
+    private FreshWorldTerrain(FreshWorldTerrain base,StructureStarts retained,boolean oldMineshaftGapOwner){
         seed=base.seed;noiseName=base.noiseName;sourceDefinition=base.sourceDefinition;level=base.level;
         biomes=base.biomes;terrain=base.terrain;assets=base.assets;starts=retained;
+        this.oldMineshaftGapOwner=oldMineshaftGapOwner;
     }
 
     /** Detached checker terrain receipt: the exact starts/references and ordered
      * density inputs used to generate this position's immutable base. */
+    enum GapKind { VILLAGE, MINESHAFT_NONE }
     record StructureProof(long seed,String noise,NoiseTerrain.Level level,ClimateBiomeSource source,ChunkPos position,
-                          CompoundTag structures,StructureBeardifier.Input density) {
+                          CompoundTag structures,StructureBeardifier.Input density,GapKind gapKind) {
+        StructureProof(long seed,String noise,NoiseTerrain.Level level,ClimateBiomeSource source,ChunkPos position,
+                       CompoundTag structures,StructureBeardifier.Input density){
+            this(seed,noise,level,source,position,structures,density,null);
+        }
         boolean adapted(){return density.adapted();}
+        boolean activeGap(){
+            if(gapKind==null||!terminalPositive())return false;
+            var names=((CompoundTag)structures.children().get("References")).children().keySet();
+            return gapKind==GapKind.VILLAGE?adapted()&&LegacyProtoCompletion.stockVillageGapReferences(names)
+                    :!adapted()&&LegacyProtoCompletion.stockMineshaftGapReferences(names);
+        }
+        private StructureProof admitted(GapKind kind){return new StructureProof(seed,noise,level,source,position,structures,density,kind);}
         /** A terminal structure receipt can own saved starts and references
          * without any density adjustment (native adaptation NONE). */
         boolean terminalPositive(){return LegacyProtoCompletion.structuredFields(structures)
@@ -180,9 +198,40 @@ public final class FreshWorldTerrain {
         return starts.retrogenAddsBelowZeroStart(center);
     }
 
+    /** The active NONE lane may load only one exact ordinary mineshaft
+     * physical start. Terminal template/mixed loaders cannot grant it. */
+    RetainedSavedJigsawView retainedMineshaftGapView(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
+                           SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        int positive=0;
+        for(var stored:physicalStarts.values())if(!stored.children().isEmpty()){
+            if(!stored.children().keySet().equals(Set.of("minecraft:mineshaft")))
+                throw new UnsupportedOperationException("non-mineshaft physical start in active NONE gap");
+            positive++;
+        }
+        if(positive!=1)throw new UnsupportedOperationException("active NONE gap requires one old mineshaft start");
+        // The existing exact stock mineshaft loader is reached only after
+        // narrowing every physical slot to its single allowed family.
+        requireBounds(center);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts,true),true);
+        return new RetainedSavedJigsawView(retained,retained.structureProof(center));
+    }
+
+    StructureProof certifyActiveGap(ChunkPos position,StructureProof proof){
+        if(!structureProof(position).equals(proof))throw new UnsupportedOperationException("wrong active structure gap source");
+        if(proof.adapted()&&noPlacementVillageGap(position))return proof.admitted(GapKind.VILLAGE);
+        if(oldMineshaftGapOwner&&!proof.adapted()&&LegacyProtoCompletion.initialStockSpawnEmpty(seed,position)&&noPlacementMineshaftGap(position))
+            return proof.admitted(GapKind.MINESHAFT_NONE);
+        throw new UnsupportedOperationException("structured village gap retrogen would require piece placement");
+    }
+
     boolean acceptsStructureProof(ChunkPos position,StructureProof proof){
-        return proof!=null&&proof.seed()==seed&&noiseName.equals(proof.noise())&&level.equals(proof.level())
-                &&proof.source()==sourceDefinition&&position.equals(proof.position())&&proof.equals(structureProof(position));
+        if(proof==null||proof.seed()!=seed||!noiseName.equals(proof.noise())||!level.equals(proof.level())
+                ||proof.source()!=sourceDefinition||!position.equals(proof.position()))return false;
+        var raw=structureProof(position);
+        if(proof.gapKind()==null)return proof.equals(raw);
+        try{return proof.equals(certifyActiveGap(position,raw));}
+        catch(UnsupportedOperationException denied){return false;}
     }
     ProvenBase provenTerrain(ChunkPos position){
         var inputs=structureInputs(position);var adjustment=inputs.adjustment();
@@ -256,6 +305,27 @@ public final class FreshWorldTerrain {
                 if(!piece.id().equals("minecraft:jigsaw")||box.minY()<0
                         ||box.maxX()>=x&&box.minX()<=x+15&&box.maxZ()>=z&&box.minZ()<=z+15)return false;
             }
+        }
+        return true;
+    }
+
+    /** Native placing.calx checks each piece against the writable chunk;
+     * mineshaft has no after_place hook. In this deliberately narrower
+     * ordinary NONE lane no old piece even intersects X/Z at any height. */
+    private boolean noPlacementMineshaftGap(ChunkPos pos){
+        requireBounds(pos);
+        if(starts==null||!starts.startsAt(pos.x(),pos.z()).isEmpty())return false;
+        var refs=new StructureReferences(assets,starts,pos.x(),pos.z());
+        if(!LegacyProtoCompletion.stockMineshaftGapReferences(refs.saved().children().keySet())
+                ||refs.adjustment().input().adapted())return false;
+        var mine=assets.definition("minecraft:mineshaft");
+        if(!"minecraft:mineshaft".equals(mine.get("type"))||!"normal".equals(mine.get("mineshaft_type")))return false;
+        var found=refs.startsFor("minecraft:mineshaft",starts);
+        if(found.size()!=1||found.getFirst().pieces().isEmpty())return false;
+        int x=pos.x()<<4,z=pos.z()<<4;
+        for(var piece:found.getFirst().pieces()){
+            if(!Set.of("minecraft:msroom","minecraft:mscorridor","minecraft:mscrossing","minecraft:msstairs").contains(piece.id())
+                    ||StructureReferences.touches(piece.box(),x,z,0))return false;
         }
         return true;
     }

@@ -318,7 +318,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
-        positiveGap=structureReceipt!=null&&structureReceipt.adapted();
+        positiveGap=structureReceipt!=null&&structureReceipt.activeGap();
         savedTerrain=centerInput!=null&&(LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16)
                 ||positiveGap&&LegacyProtoCompletion.structuredGapTerrainSource(centerInput,level.minY(),level.height()/16));
         boolean guardedPreTerrain=centerInput!=null&&(LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16)
@@ -331,7 +331,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(positiveGap&&(centerInput==null||structureCheck==null||templates!=null||!name.equals("minecraft:overworld")
                 ||!LegacyProtoCompletion.structuredGapSource(centerInput,level.minY(),level.height()/16)
                 ||!structureReceipt.structures().equals(centerInput.tag().children().get("structures"))
-                ||!structureCheck.acceptsStructureProof(center,structureReceipt)||!structureCheck.noPlacementVillageGap(center)))
+                ||!structureCheck.acceptsStructureProof(center,structureReceipt)))
             throw new UnsupportedOperationException("wrong positive village gap retrogen receipt");
         if(!positiveGap&&structureReceipt!=null&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
                 ||!LegacyProtoCompletion.zeroStructureRetrogenSource(centerInput,level.minY(),level.height()/16)

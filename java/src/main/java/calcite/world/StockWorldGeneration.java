@@ -355,6 +355,10 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         var centerStructures=(CompoundTag)center.tag().children().get("structures");
         boolean freshInfluence=(stage==2?fresh.adapted():fresh.terminalPositive())&&Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References"));
         boolean savedLoaderAllowed=geometry!=null;
+        boolean mineGap=stage==2&&LegacyProtoCompletion.stockMineshaftGapReferences(
+                ((CompoundTag)centerStructures.children().get("References")).children().keySet());
+        if(mineGap&&(!savedLoaderAllowed||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,at)))
+            throw new UnsupportedOperationException("active NONE mineshaft gap requires its bound old loader and negative initial farm proof");
         if(!freshInfluence&&!savedLoaderAllowed)
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
         var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
@@ -376,6 +380,15 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 throw new UnsupportedOperationException(prefix+" needs a complete physical 17x17 slot at "+pos);
             var stored=(CompoundTag)((CompoundTag)doc.tag().children().get("structures")).children().get("starts");
             physicalStarts.put(pos,stored);
+        }
+        if(mineGap){
+            // A terminal saved proof is not permission to generate. Only
+            // the dedicated one-family/one-start loader is available here.
+            var retained=actual.retainedMineshaftGapView(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts));
+            var proof=retained.proof();
+            if(!proof.terminalPositive()||proof.adapted()||!proof.structures().equals(centerStructures))
+                throw new UnsupportedOperationException("active NONE mineshaft gap source differs from old proof");
+            return new ProvenStructuredRetrogen(retained.world(),proof);
         }
         try{
             if(!freshInfluence)throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
@@ -408,12 +421,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     StructuredRetrogenResume resumeStructuredGapRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
                                                           SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
         var admitted=proveStructuredRetrogen(center,physical,bounds,2,geometry);
-        var proof=admitted.proof();var actual=admitted.world();
+        var actual=admitted.world();
+        var proof=actual.certifyActiveGap(center.position(),admitted.proof());
         var own=physical.stream().filter(doc->doc.position().equals(center.position())).findFirst().orElseThrow();
         if(!java.util.Arrays.equals(center.bytes(),own.bytes()))
             throw new IOException("structured village gap retrogen center changed during proof");
-        if(!actual.noPlacementVillageGap(center.position()))
-            throw new UnsupportedOperationException("structured village gap retrogen would require piece placement");
         var cohort=FreshStockDecoration.positiveGapRetrogen(center.position(),noise,seed,level,source,surfaces,carvers,
                 facts,actual,proof,physical);
         return new StructuredRetrogenResume(cohort,proof);
@@ -495,6 +507,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         if(doc.tag().children().get("block_entities") instanceof calcite.wire.NbtCodec.ListTag rows&&!rows.elements().isEmpty())
             throw new UnsupportedOperationException("packed positive source needs its demanded FULL owner");
         boolean gap=LegacyProtoCompletion.structuredGapSource(doc,bounds.minY(),bounds.sections());
+        if(gap&&LegacyProtoCompletion.stockMineshaftGapReferences(((CompoundTag)((CompoundTag)
+                doc.tag().children().get("structures")).children().get("References")).children().keySet()))
+            throw new UnsupportedOperationException("active NONE mineshaft gap requires demanded FULL owner");
         if(LegacyProtoCompletion.structuredLitRetrogenSource(doc,bounds)
                 ||LegacyProtoCompletion.structuredReachedLightSource(doc,bounds)){
             var proof=proveStructuredLitRetrogen(doc,physical,bounds,geometry);
@@ -511,7 +526,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     boolean acceptsPositiveBorder(PositiveBorderReceipt receipt,ChunkNbtDocument doc)throws IOException{
         return receipt!=null&&receipt.owner==this&&java.util.Arrays.equals(receipt.source.bytes(),doc.bytes())
-                &&receipt.proof.position().equals(doc.position())&&(receipt.gap()?receipt.proof.adapted():receipt.proof.terminalPositive())
+                &&receipt.proof.position().equals(doc.position())&&(receipt.gap()?receipt.proof.activeGap()&&receipt.proof.gapKind()==FreshWorldTerrain.GapKind.VILLAGE:receipt.proof.terminalPositive())
                 &&receipt.proof.structures().equals(doc.tag().children().get("structures"));
     }
 

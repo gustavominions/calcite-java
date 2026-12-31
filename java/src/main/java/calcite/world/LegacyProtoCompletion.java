@@ -120,7 +120,12 @@ final class LegacyProtoCompletion {
         return names.size()==1&&STOCK_GAP_VILLAGES.containsAll(names);
     }
 
-    /** Positive reference-only village gap source; exact native start and
+    static boolean stockMineshaftGapReferences(Set<String> names){
+        return names.equals(Set.of("minecraft:mineshaft"));
+    }
+
+    /** Positive reference-only gap source; this shape is not authority:
+     * the exact old village or ordinary mineshaft loader and
      * actual no-placement proof is required from the generator. */
     private static boolean structuredGapReferenceSource(ChunkNbtDocument doc){
         var f=doc.tag().children();
@@ -130,7 +135,8 @@ final class LegacyProtoCompletion {
                 ||!structuredFields(f.get("structures")))return false;
         var structures=(CompoundTag)f.get("structures");
         return ((CompoundTag)structures.children().get("starts")).children().isEmpty()
-                &&stockVillageGapReferences(((CompoundTag)structures.children().get("References")).children().keySet());
+                &&(stockVillageGapReferences(((CompoundTag)structures.children().get("References")).children().keySet())
+                    ||stockMineshaftGapReferences(((CompoundTag)structures.children().get("References")).children().keySet()));
     }
 
     /** Native finalized FULL shape, not an admission proof. */
@@ -472,7 +478,7 @@ final class LegacyProtoCompletion {
 
     static Optional<ChunkNbtDocument> parkStructuredGapAtInitializeLight(ChunkNbtDocument source,
                     FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,FreshWorldTerrain.StructureProof proof){
-        if(proof==null||!proof.adapted()||!proof.position().equals(source.position())
+        if(proof==null||!proof.activeGap()||proof.gapKind()!=FreshWorldTerrain.GapKind.VILLAGE||!proof.position().equals(source.position())
                 ||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!structuredGapSource(source,dim.minY(),dim.sections()))return Optional.empty();
         return parkAtInitializeLight(source,body,dim,initialStockSpawnEmpty(proof.seed(),source.position()),false,proof);
@@ -996,7 +1002,7 @@ final class LegacyProtoCompletion {
 
     static ChunkNbtDocument mergeStructuredGap(ChunkNbtDocument source,FreshStockLighting.Generated result,
                          SavedChunkFeed.Dimension dimension,FreshWorldTerrain.StructureProof proof)throws IOException{
-        if(!structuredGapSource(source,dimension.minY(),dimension.sections())||proof==null||!proof.adapted()
+        if(!structuredGapSource(source,dimension.minY(),dimension.sections())||proof==null||!proof.activeGap()
                 ||parkedNeedsSpawnProof(source)&&!initialStockSpawnEmpty(proof.seed(),source.position())
                 ||!proof.position().equals(source.position())||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!emptyList(result.document().tag().children().get("block_entities"))||!result.pois().isEmpty())

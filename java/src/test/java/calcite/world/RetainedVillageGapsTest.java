@@ -26,7 +26,7 @@ public final class RetainedVillageGapsTest {
         var fields=new LinkedHashMap<>(doc.tag().children());fields.put(name,value);return doc.withTag(new CompoundTag(fields));
     }
     // Independent native chunk_nbt raw-order witness (see java/docs/evidence/native-retrogen-section-order.json).
-    private static ChunkNbtDocument nativeOrderedFullSections(ChunkNbtDocument doc){
+    static ChunkNbtDocument nativeOrderedFullSections(ChunkNbtDocument doc){
         var sections=new ArrayList<Tag>();
         for(var section:doc.sections()){
             var remaining=new LinkedHashMap<>(section.tag().children());
@@ -64,7 +64,7 @@ public final class RetainedVillageGapsTest {
     }
     private static final CompoundTag EMPTY_STRUCTURE=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),
             "References",new CompoundTag(Map.of())));
-    private static ChunkNbtDocument oldGapSource(ChunkPos at,boolean old,String biome,CompoundTag structures){
+    static ChunkNbtDocument oldGapSource(ChunkPos at,boolean old,String biome,CompoundTag structures){
         var doc=ChunkNbtDocument.createFull(at,-4);
         var fields=new LinkedHashMap<>(doc.tag().children());
         fields.put("structures",structures);fields.put("isLightOn",new ByteTag((byte)(old?0:1)));
@@ -94,7 +94,7 @@ public final class RetainedVillageGapsTest {
         }
         fields.put("sections",new ListTag(10,sections));return doc.withTag(new CompoundTag(fields));
     }
-    private static ChunkNbtDocument outerFullTemplate(ChunkPos at,String biome)throws IOException{
+    static ChunkNbtDocument outerFullTemplate(ChunkPos at,String biome)throws IOException{
         var doc=oldGapSource(at,false,biome,EMPTY_STRUCTURE);
         var sections=new ArrayList<Tag>();
         for(var sec:doc.sections()){
@@ -115,7 +115,7 @@ public final class RetainedVillageGapsTest {
     /** Independent legacy control supplies its normal required transient
      * quart palettes derived from the actual native FULL block biome cut;
      * the physical positive source remains unmodified. */
-    private static ChunkNbtDocument controlQuarts(ChunkNbtDocument doc){
+    static ChunkNbtDocument controlQuarts(ChunkNbtDocument doc){
         var quarts=SavedTerrainColumns.quarts(doc,LEVEL);
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         var sections=new ArrayList<Tag>();
@@ -125,7 +125,7 @@ public final class RetainedVillageGapsTest {
         }
         return with(doc,"sections",new ListTag(10,sections));
     }
-    private static ChunkNbtDocument at(ChunkNbtDocument full,ChunkPos pos){
+    static ChunkNbtDocument at(ChunkNbtDocument full,ChunkPos pos){
         var fields=new LinkedHashMap<>(full.tag().children());
         fields.put("xPos",new IntTag(pos.x()));fields.put("zPos",new IntTag(pos.z()));
         return full.withTag(new CompoundTag(fields));
@@ -133,7 +133,7 @@ public final class RetainedVillageGapsTest {
     private static void clear(Path folder,ChunkPos pos)throws IOException{
         try(var file=AnvilRegionFile.open(folder,pos.regionX(),pos.regionZ(),true)){file.clear(pos,71);}
     }
-    private static Map<ChunkPos,FreshStockDecoration.Column> drainGap(ChunkPos at,TicketedStockChunks.SavedRead.Resume resume){
+    static Map<ChunkPos,FreshStockDecoration.Column> drainGap(ChunkPos at,TicketedStockChunks.SavedRead.Resume resume){
         int feature=0;
         for(;;){
             var next=resume.cohort().nextDecoration();
@@ -144,7 +144,7 @@ public final class RetainedVillageGapsTest {
         check(resume.cohort().lateDecorations().isEmpty(),"unexpected late write");
         return resume.cohort().take().orElseThrow();
     }
-    private static ChunkNbtDocument markOldGapTerrain(ChunkNbtDocument source)throws IOException{
+    static ChunkNbtDocument markOldGapTerrain(ChunkNbtDocument source)throws IOException{
         var old=with(source,"status",new StringTag("minecraft:terrain"));
         var reg=VanillaWorldRegistries.v26_4_1();var rows=new ArrayList<Tag>();
         for(var sec:old.sections()){
@@ -242,12 +242,12 @@ public final class RetainedVillageGapsTest {
         for(var p:outer){compare(ref,out,p.x(),"native outer x");compare(ref,out,p.z(),"native outer z");}
     }
 
-    private static List<ChunkPos> outerSlots(ChunkPos at){
+    static List<ChunkPos> outerSlots(ChunkPos at){
         return FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(at,1)).stream()
                 .filter(p->Math.abs((long)p.x()-at.x())>8||Math.abs((long)p.z()-at.z())>8)
                 .sorted(Comparator.comparingInt(ChunkPos::z).thenComparingInt(ChunkPos::x)).toList();
     }
-    private static List<ChunkPos> allPhysical(ChunkPos at){
+    static List<ChunkPos> allPhysical(ChunkPos at){
         var result=new ArrayList<>(FeatureDependencyPlan.window(at,8));
         result.addAll(outerSlots(at));return result;
     }
