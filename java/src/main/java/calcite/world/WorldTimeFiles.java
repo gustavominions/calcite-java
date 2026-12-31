@@ -1237,36 +1237,142 @@ final class WorldTimeFiles {
             lease.verify();parent.verify();prior.verify(target,source.bytes());source.verifyWritable();
             journal.durable(new Staged(target,first.temporary()),encoded);
             lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
-            var firstMove=firstOwner.move();
-            try{
-                publishRandomSequence(first,staged,prior,source,encoded,parent,lease,witness,firstMove,1);
-            }catch(IOException refused){
-                if(!RescueJournalFile.transientRefusal(refused))throw refused;
-                // A refused move must retain the exact previous target and
-                // first temporary. A refused directory sync may instead have
-                // a known completed move of the exact staged inode. Never
-                // classify an uncertain move or a later read failure as sync.
-                if(firstMove.moved&&!firstMove.syncing)throw refused;
-                var beforeRetry=firstMove.moved?new Image(target,encoded,SavedWorldWritePlan.digest(encoded)):source;
-                var beforeIdentity=firstMove.moved?staged:prior;
-                try{
-                    verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
-                }catch(IOException changed){refused.addSuppressed(changed);throw refused;}
-                try(var retryOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
-                    var retry=retryOwner.stage();var replacement=retryOwner.identity();
-                    if(replacement==null)throw new IOException("restaged random sequences lack exact file identity");
-                    verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
-                    try{publishRandomSequence(retry,replacement,beforeIdentity,beforeRetry,encoded,parent,lease,witness,retryOwner.move(),2);}
-                    catch(IOException again){
-                        if(!defer)throw again;
-                        // Both actual owned temporary resources must close
-                        // cleanly before a pending file is admitted.
-                        return RandomSequenceSaveResult.deferred(pendingRandomSequence(kind,retryOwner,beforeRetry,beforeIdentity,parent,encoded,data,lease,again));
-                    }
-                }catch(IOException again){again.addSuppressed(refused);throw again;}
-            }
-            return RandomSequenceSaveResult.saved(new Image(target,encoded,SavedWorldWritePlan.digest(encoded)));
+            return publishRetriablePrepared(kind,source,data,encoded,parent,prior,firstOwner,lease,witness,defer);
         }
+    }
+
+    /** Same already-journaled exact scalar physical/reissue owner. The
+     * healthy ready cut may supply its first already-forced stage; no new
+     * retry classification, pending type or target publication path. */
+    private static RandomSequenceSaveResult publishRetriablePrepared(RetrySavedKind kind,Image source,CompoundTag data,
+            byte[] encoded,RandomSequenceParents parent,ExactRandomSequenceFile prior,
+            OwnedRandomSequenceStage firstOwner,RandomSequenceLease lease,RandomSequenceReissueWitness witness,
+            boolean defer)throws IOException {
+        Path target=source.path();
+        var first=firstOwner.stage();var staged=firstOwner.identity();
+        var firstMove=firstOwner.move();
+        try{
+            publishRandomSequence(first,staged,prior,source,encoded,parent,lease,witness,firstMove,1);
+        }catch(IOException refused){
+            if(!RescueJournalFile.transientRefusal(refused))throw refused;
+            // A refused move must retain the exact previous target and
+            // first temporary. A refused directory sync may instead have
+            // a known completed move of the exact staged inode. Never
+            // classify an uncertain move or a later read failure as sync.
+            if(firstMove.moved&&!firstMove.syncing)throw refused;
+            var beforeRetry=firstMove.moved?new Image(target,encoded,SavedWorldWritePlan.digest(encoded)):source;
+            var beforeIdentity=firstMove.moved?staged:prior;
+            try{
+                verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
+            }catch(IOException changed){refused.addSuppressed(changed);throw refused;}
+            try(var retryOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
+                var retry=retryOwner.stage();var replacement=retryOwner.identity();
+                if(replacement==null)throw new IOException("restaged random sequences lack exact file identity");
+                verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
+                try{publishRandomSequence(retry,replacement,beforeIdentity,beforeRetry,encoded,parent,lease,witness,retryOwner.move(),2);}
+                catch(IOException again){
+                    if(!defer)throw again;
+                    // Both actual owned temporary resources must close
+                    // cleanly before a pending file is admitted.
+                    return RandomSequenceSaveResult.deferred(pendingRandomSequence(kind,retryOwner,beforeRetry,beforeIdentity,parent,encoded,data,lease,again));
+                }
+            }catch(IOException again){again.addSuppressed(refused);throw again;}
+        }
+        return RandomSequenceSaveResult.saved(new Image(target,encoded,SavedWorldWritePlan.digest(encoded)));
+    }
+
+    /** A single existing fixed typed ready row, with its actual physical
+     * before-image and private forced source held. Unsupported/no-op rows
+     * retain the complete prior scalar checkpoint path. */
+    static final class OrdinaryReadySavedData implements AutoCloseable {
+        private final RetrySavedKind kind;
+        private final Image source;
+        private final CompoundTag captured;
+        private final byte[] encoded;
+        private final RandomSequenceParents parents;
+        private final ExactRandomSequenceFile prior;
+        private final OwnedRandomSequenceStage stage;
+        private final RandomSequenceLease lease;
+        private final RandomSequenceReissueWitness witness;
+        private boolean published;
+        private OrdinaryReadySavedData(RetrySavedKind kind,Image source,CompoundTag captured,byte[] encoded,
+                RandomSequenceParents parents,ExactRandomSequenceFile prior,OwnedRandomSequenceStage stage,
+                RandomSequenceLease lease,RandomSequenceReissueWitness witness){
+            this.kind=kind;this.source=source;this.captured=captured;this.encoded=encoded;
+            this.parents=parents;this.prior=prior;this.stage=stage;this.lease=lease;this.witness=witness;
+        }
+        // Complete the no-op/shape/identity selection for all three rows
+        // before any one of them creates or forces a temporary file.
+        record Candidate(RetrySavedKind kind,Image source,CompoundTag captured,byte[] raw,
+                RandomSequenceParents parents,ExactRandomSequenceFile prior,RandomSequenceLease lease,
+                RandomSequenceReissueWitness witness){}
+        static Candidate capture(RetrySavedKind kind,Path world,Image source,CompoundTag captured,
+                RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException {
+            lease.verify();
+            try{
+                if(!source.path().equals(world.resolve(kind.key()))||source.bytes()==null||source.bytes().length>256*1024
+                        ||!canonicalRetrySavedData(kind,source.bytes()))return null;
+                var raw=AnvilCompression.GZIP.compress(savedDataBytes(source,captured));
+                if(raw.length>256*1024||!canonicalRetrySavedData(kind,raw)||Arrays.equals(source.bytes(),raw))return null;
+                source.verifyWritable();
+                var parents=RandomSequenceParents.capture(world);var prior=ExactRandomSequenceFile.capture(source.path(),source.bytes());
+                if(parents==null||prior==null)return null;
+                // No new parent or shared/aliased filesystem target is admitted
+                // to the grouped owner, even if otherwise readable by scalar save.
+                if(!singleLink(source.path()))return null;
+                parents.verify();
+                return new Candidate(kind,source,captured,raw,parents,prior,lease,witness);
+            }catch(IOException|IllegalArgumentException unavailable){
+                // No temporary or target has been touched. The original
+                // independent scalar order diagnoses an unsupported source.
+                return null;
+            }
+        }
+        static OrdinaryReadySavedData prepare(Candidate candidate)throws IOException{
+            var source=candidate.source();var raw=candidate.raw();var parents=candidate.parents();var prior=candidate.prior();
+            candidate.lease().verify();parents.verify();prior.verify(source.path(),source.bytes());source.verifyWritable();
+            if(!singleLink(source.path()))return null;
+            var staged=Stage.copyExisting(source.path(),raw);
+            final OwnedRandomSequenceStage held;
+            try{
+                var exact=ExactRandomSequenceFile.capture(staged.temporary(),raw);
+                if(exact==null||!singleLink(staged.temporary())){staged.close();return null;}
+                held=new OwnedRandomSequenceStage(staged,exact,parents,new RandomSequenceMove());
+            }catch(IOException|RuntimeException failure){
+                try{staged.close();}catch(IOException close){failure.addSuppressed(close);}
+                throw failure;
+            }
+            var ready=new OrdinaryReadySavedData(candidate.kind(),source,candidate.captured(),raw,parents,prior,held,
+                    candidate.lease(),candidate.witness());
+            try{ready.verify();return ready;}
+            catch(IOException|RuntimeException failure){
+                try{ready.close();}catch(IOException close){failure.addSuppressed(close);}
+                throw failure;
+            }
+        }
+        private static boolean singleLink(Path path)throws IOException{
+            try{return Integer.valueOf(1).equals(Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS));}
+            catch(UnsupportedOperationException|IllegalArgumentException unavailable){return false;}
+        }
+        void verify()throws IOException{
+            if(published)throw new IOException("ordinary ready saved-data already published");
+            lease.verify();parents.verify();prior.verify(source.path(),source.bytes());source.verifyWritable();
+            stage.identity().verify(stage.stage().temporary(),encoded);
+            if(!singleLink(source.path())||!singleLink(stage.stage().temporary()))
+                throw new IOException("ordinary ready saved-data aliased physical source");
+        }
+        RetrySavedKind kind(){return kind;}
+        CompoundTag captured(){return captured;}
+        Staged intent(){return new Staged(source.path(),stage.stage().temporary());}
+        byte[] intended(){return encoded.clone();}
+        RandomSequenceSaveResult publish()throws IOException{
+            verify();
+            published=true;
+            try(stage){
+                return publishRetriablePrepared(kind,source,captured,encoded,parents,prior,stage,lease,witness,true);
+            }
+        }
+        @Override public void close()throws IOException{if(!published)stage.close();}
     }
 
     /** A later ordinary tick may retry only the previously proven single

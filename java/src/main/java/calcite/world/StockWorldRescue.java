@@ -157,6 +157,35 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,List.of(entry)))throw new IOException("random sequences durable journal receipt missing");
     }
 
+    synchronized boolean ordinaryReadySavedData()throws IOException{
+        return rotation.ordinaryReadySavedData();
+    }
+
+    /** Only the three existing fixed typed ordinary Save.Data images, in
+     * the current Java checkpoint order. All actual forced private stage
+     * bytes are checked before one complete durable named receipt. */
+    synchronized void ordinaryReadySavedData(List<WorldTimeFiles.OrdinaryReadySavedData> rows)throws IOException{
+        var expected=List.of(WorldTimeFiles.RetrySavedKind.SCHEDULE,WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
+                WorldTimeFiles.RetrySavedKind.STOPWATCHES);
+        if(rows.size()!=expected.size()||!ordinaryReadySavedData())
+            throw new IOException("ordinary ready saved-data journal owner changed");
+        var entries=new ArrayList<RescueJournalRotation.Entry>(3);
+        for(int i=0;i<expected.size();i++){
+            var row=rows.get(i);var kind=expected.get(i);var key=kind.key();var stage=row.intent();
+            if(row.kind()!=kind||!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())
+                    ||!stage.temporary().getParent().equals(stage.target().getParent()))
+                throw new IOException("ordinary ready saved-data physical target differs");
+            row.verify();byte[] actual;
+            try(var input=Files.newInputStream(stage.temporary(),NOFOLLOW_LINKS)){
+                actual=AnvilCompression.readBounded(input,256*1024);
+            }
+            if(!java.util.Arrays.equals(actual,row.intended()))throw new IOException("ordinary ready exact staged bytes differ");
+            RescueJournalPlan.validateTimedFile(key,actual);
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,actual),generation,true));
+        }
+        if(!rotation.append(tick,entries))throw new IOException("ordinary ready saved-data durable journal receipt missing");
+    }
+
     synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
         return rotation.verifyPendingRandomSequence(exact);
     }

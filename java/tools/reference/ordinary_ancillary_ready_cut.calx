@@ -1,0 +1,77 @@
+// Actual native healthy Saving.hold/release of three fixed Save.Data files.
+module test.ordinary_ancillary_ready_cut
+import server.saving.{Saving,Save}
+import storage.players.{PlayerFiles}
+import storage.world.{read_compressed}
+import resources.identifier.{Identifier}
+import nbt.tag.{Accounter}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import java.uuid.{Uuid}
+import std.hash.{sha256}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+pub fn main(){
+    assert(args().len()==1,"expected actual Java ready ancillary witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"native_ancillary_ready_{Uuid.random().to_string()}")
+    let data=join(root.copy(),"data/minecraft")
+    let players=join(root.copy(),"players/data")
+    let logs=join(root.copy(),"rescue")
+    make_dir_all(data.copy())!;make_dir_all(players.copy())!;make_dir_all(logs.copy())!
+    write(join(root.copy(),"level.dat"),read(join(input.copy(),"level.dat"))!)!
+    let names=[String("scheduled_events"),String("random_sequences"),String("stopwatches")]
+    for name in names{write(join(data.copy(),"{name}.dat"),read(join(input.copy(),"before/{name}.dat"))!)!}
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},root.copy(),net.waker()!,false)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("ancillary_ready"),started_ms:1,prefix:String("journal")})
+    saving.wait()
+    for lines in saving.take_done(){assert(lines.is_empty(),"native ready journal diagnostics")}
+    for phase in [String("cut"),String("next")]{
+        let tick=if phase=="cut"{29u64}else{31u64}
+        saving.tick=tick
+        saving.hold()
+        for name in names{
+            let wanted=join(input.copy(),"{phase}/{name}.dat")
+            var quota=Accounter.with_quota(1048576)
+            let decoded=read_compressed(wanted,mut quota)!
+            saving.save(Save.Data(Identifier{namespace:"minecraft",path:name.copy()},decoded["data"].copy()))
+        }
+        saving.release();saving.wait()
+        let done=saving.take_done()
+        assert(done.len()==3,"missing native independent ready file receipts")
+        for lines in done{assert(lines.is_empty(),"native healthy save diagnostics")}
+        let source=journal_files(logs.copy(),String("journal"))
+        assert(source.len()==1,"native ready journal source")
+        let parsed=read_journal(read(source[0].1.copy())!)
+        let count:usize=if phase=="cut"{1}else{2}
+        assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==count,"native complete ready file group")
+        let batch=parsed.batches[count-1].copy()
+        assert(batch.tick==tick and batch.records.len()==3,"native ready journal tick/width")
+        for i in 0..names.len(){
+            let name=names[i].copy()
+            let record=batch.records[i].copy()
+            assert(record.key=="data/minecraft/{name}.dat" and record.tick==tick,"native ready intent order")
+            let expected=decompress(read(join(input.copy(),"{phase}/{name}.dat"))!,Format.Gzip,1048576)!
+            let actual=decompress(read(join(data.copy(),"{name}.dat"))!,Format.Gzip,1048576)!
+            let journal=decompress(record.payload,Format.Gzip,1048576)!
+            assert(actual==expected and actual==journal,"physical native ready payload differs: {phase} {name}")
+            println("{phase}\t{name}\t{actual.len()}\t{hex(sha256(actual))}")
+        }
+        assert(saving.kept_for_test().files==0,"healthy native ready targets remained pending")
+    }
+    saving.clean();saving.wait()
+    for name in names{
+        let raw=decompress(read(join(data.copy(),"{name}.dat"))!,Format.Gzip,1048576)!
+        assert(raw==decompress(read(join(input.copy(),"next/{name}.dat"))!,Format.Gzip,1048576)!,"native cold ready file differs")
+    }
+    remove_dir_all(root)!
+}

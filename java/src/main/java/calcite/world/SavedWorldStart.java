@@ -5880,6 +5880,91 @@ public final class SavedWorldStart implements AutoCloseable {
         watches.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.STOPWATCHES,SaveWriteUncertain.Part.STOPWATCHES);
     }
 
+    /** Existing ordinary online ready checkpoint. Only all three dirty,
+     * changed canonical existing saved-data files are grouped; the scalar
+     * owned retries remain the fallback for every incomplete/held cut. */
+    public synchronized boolean checkpointOrdinaryAncillaryReady(StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
+        active();requireKnownSave();requireNoStockSavedDataCheckpoint();
+        if(!coalesceOrdinaryRegionSync||rescue==null||lock.isShared()||editableContinuity||!level.initialized()
+                ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null
+                ||declaredRegistryPresent||declaredBlockStorage!=null||voidFrontier!=null
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges()
+                ||ordinaryScheduleOwner!=schedule||ordinaryRandomSequenceOwner!=sequences||ordinaryStopwatchOwner!=watches
+                ||schedule.retry==null||watches.retry==null||ordinarySavedDataPending()!=null
+                ||stockClockSave!=null&&stockClockSave.inFlight!=null
+                ||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null
+                ||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty()
+                ||!schedule.events.dirty()||!sequences.accessed||!sequences.values.dirty()||!watches.watches.needsSave())
+            return false;
+        synchronized(playerSessions){
+            if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!pendingReconnects.isEmpty()
+                    ||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
+        }
+        watches.check();schedule.retry.checkOwner();watches.retry.checkOwner();
+        var journal=rescue;
+        if(!journal.ordinaryReadySavedData())return false;
+        var scheduleCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.SCHEDULE,
+                root,schedule.image,schedule.events.packed(),schedule.retry.lease(journal),schedule.retry.witness);
+        if(scheduleCandidate==null)return false;
+        var sequenceCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
+                root,sequences.image,sequences.values.packed(),sequences.retryLease(journal),sequences.reissueWitness);
+        if(sequenceCandidate==null)return false;
+        var watchCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.STOPWATCHES,
+                root,watches.image,watches.watches.packed(),watches.retry.lease(journal),watches.retry.witness);
+        if(watchCandidate==null)return false;
+        var publication=new SavePublication();
+        try(var ready=new OrdinaryAncillaryReadyCut()){
+            if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(scheduleCandidate))
+                    ||!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(sequenceCandidate))
+                    ||!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(watchCandidate)))return false;
+            for(var row:ready.rows)row.verify();
+            // Failed append can already have committed. Do not proceed to
+            // a scalar append or release the held source on uncertainty.
+            publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+            journal.ordinaryReadySavedData(ready.rows);
+            for(var row:ready.rows){
+                publication.part=row.kind()==WorldTimeFiles.RetrySavedKind.STOPWATCHES?
+                        SaveWriteUncertain.Part.STOPWATCHES:SaveWriteUncertain.Part.WORLD_TIME;
+                var result=row.publish();var captured=row.captured();
+                if(result.pending()!=null&&!journal.verifyPendingSavedData(row.kind(),result.pending().intended()))
+                    throw new IOException("ordinary ready pending saved-data receipt cannot cross held base");
+                // Same existing per-file accepted or known transient
+                // deferred receipt, including unchanged backoff clock and
+                // newer unhanded live dirty state. Independent rows continue.
+                switch(row.kind()){
+                    case SCHEDULE->{
+                        if(result.pending()!=null)schedule.retry.setPending(result.pending(),captured,now);
+                        else{schedule.image=result.saved();if(captured.equals(schedule.events.packed()))schedule.events.checkpointed();}
+                    }
+                    case RANDOM_SEQUENCES->{
+                        if(result.pending()!=null)sequences.setPending(result.pending(),captured,now);
+                        else{sequences.image=result.saved();if(captured.equals(sequences.values.packed()))sequences.values.checkpointed();}
+                    }
+                    case STOPWATCHES->{
+                        if(result.pending()!=null)watches.retry.setPending(result.pending(),captured,now);
+                        else{watches.image=result.saved();if(captured.equals(watches.watches.packed()))watches.watches.checkpointed();}
+                    }
+                }
+            }
+            return true;
+        }catch(IOException|RuntimeException failure){
+            if(publication.part==null)throw failure;
+            var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+        }
+    }
+
+    private static final class OrdinaryAncillaryReadyCut implements AutoCloseable{
+        private final ArrayList<WorldTimeFiles.OrdinaryReadySavedData> rows=new ArrayList<>(3);
+        boolean add(WorldTimeFiles.OrdinaryReadySavedData row){if(row==null)return false;rows.add(row);return true;}
+        @Override public void close()throws IOException{
+            IOException failure=null;
+            for(var row:rows)try{row.close();}
+            catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+
     /** A fixed typed existing file, its exact already durable journal
      * image and latest snapshot handed by that same tick owner. Nothing
      * is retried on the strength of a filename or a checksum alone. */

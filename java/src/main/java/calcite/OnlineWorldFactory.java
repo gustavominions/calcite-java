@@ -892,7 +892,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                             &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
                     if(!savedDataHanded){
                         if(deferredSequences){
-                            scheduleSave.checkpointPeriodic(nowNanos);sequenceSave.checkpointPeriodic(nowNanos);stopwatchSave.checkpointPeriodic(nowNanos);
+                            if(!ordinaryPeriodicQueues||!save.checkpointOrdinaryAncillaryReady(scheduleSave,sequenceSave,stopwatchSave,nowNanos)){
+                                scheduleSave.checkpointPeriodic(nowNanos);sequenceSave.checkpointPeriodic(nowNanos);stopwatchSave.checkpointPeriodic(nowNanos);
+                            }
                         }else{
                             scheduleSave.checkpoint();sequenceSave.checkpoint();stopwatchSave.checkpoint();
                         }

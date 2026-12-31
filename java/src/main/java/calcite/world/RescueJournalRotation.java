@@ -373,6 +373,16 @@ final class RescueJournalRotation implements AutoCloseable {
         }
     }
 
+    /** The healthy three-file ready cut requires the existing named writer;
+     * a held unnamed metadata base keeps the original scalar path. */
+    synchronized boolean ordinaryReadySavedData()throws IOException{
+        requireActive();
+        if(writingBase!=null||!prefix.equals("journal")||activeFileKey==null)return false;
+        var header=RescueJournalFrames.read(activeHeader).header();
+        if(header==null||header.levelHash().isEmpty())return false;
+        checkCheckpointFile();return true;
+    }
+
     /** The one pending ordinary RNG file must still have its exact latest
      * durable bytes in the owned journal. A held metadata base defers this
      * read until its normal exact union publication. */
