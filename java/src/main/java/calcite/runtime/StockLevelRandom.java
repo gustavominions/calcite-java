@@ -23,6 +23,14 @@ public final class StockLevelRandom implements RandomGenerator {
 
     public int initialBlockRandom(){check();return blockRandom;}
     public Legacy.State snapshot(){check();return random.snapshot();}
+    /** Commit a private verified live-tree trial into this actual owner. */
+    void commitTreeState(Legacy.State before,Legacy.State after){
+        check();
+        if(!random.snapshot().equals(before)||before.hasGaussian()!=after.hasGaussian()||
+                Double.doubleToRawLongBits(before.gaussian())!=Double.doubleToRawLongBits(after.gaussian()))
+            throw new IllegalStateException("tree random lost its live source");
+        random.restore(after);
+    }
     @Override public int nextInt(){check();return random.nextInt();}
     @Override public int nextInt(int bound){check();return random.nextInt(bound);}
     @Override public long nextLong(){check();return random.nextLong();}

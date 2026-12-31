@@ -46,11 +46,18 @@ final class LiveSaplingGrowth {
     /** Draw order in random_ticks.block_tick differs for propagules: standing
      * propagules draw regardless of brightness, like native MangrovePropaguleBlock. */
     static boolean tick(int state,BlockPos at,LivePlayWorld world,boolean sky,IntSupplier skyDarken,RandomGenerator random)throws IOException{
+        return tick(state,at,world,sky,skyDarken,random,null);
+    }
+    static boolean tick(int state,BlockPos at,LivePlayWorld world,boolean sky,IntSupplier skyDarken,RandomGenerator random,LiveMatureSapling mature)throws IOException{
         boolean normal=ordinary(state);
         if(!normal&&!standing(state))return false; // hanging propagule already has an age tick
         var lightAt=at.offset(0,1,0);
         int stage=next(state);
         if(stage<0){
+            if(mature!=null&&LiveMatureSapling.supports(state)&&random instanceof StockLevelRandom){
+                if(bright(world,lightAt,sky,skyDarken))mature.tick(state,at,random);
+                return true;
+            }
             int type=R.blockType(state);
             if(type!=DARK&&type!=PALE||!bright(world,lightAt,sky,skyDarken))return true;
             // Native dark/pale oak have no single-tree list. A mature

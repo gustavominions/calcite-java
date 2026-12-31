@@ -1,0 +1,114 @@
+/// A real stock native live-region tree journal after a single mature sapling random attempt.
+module test.stock_live_tree_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import pack.data.{Data}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.trees.{tree_for}
+import worldgen.facts.{Facts}
+import worldgen.terrain.{air_filled}
+import worldgen.region.{Region,RegionChunk,Placing}
+import worldgen.biome_manager.{Zoom}
+import worldgen.providers.{GenContext}
+import worldgen.state_providers.{Providers}
+import worldgen.predicates.{Readers}
+import worldgen.trees.{Grow, read_tree, grow, finish}
+import worldgen.survive.{Env}
+import worldgen.shapes.{Shape,update_edges}
+import worldgen.density.{data_json}
+import worldgen.codec.{map_of}
+import random.any.{AnyRandom}
+import random.taped.{TapedRandom}
+import math.mth.{SinTable}
+import std.env.{args}
+import std.zip.{Zip}
+import std.fs.{read}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let f=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new([1],[1],1))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes};let data=Data.of_zip(Zip.open(read(argv[1].copy())!)!)
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:true,gen_depth:32}
+    let dirt=f.default_state(f.named_block("dirt")!)
+    let grass=f.default_state(f.named_block("grass_block")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    let sin=SinTable.new()
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"]
+    for (kind,name) in kinds.enumerate(){
+        var got=0
+        var fancy=0
+        for seed in 0..10000{
+            var random=TapedRandom.new(i64(seed))
+            if random.next_int_below(7)!=0{continue}
+            let mega=kind>=6
+            let selection=tree_for(mut random,"minecraft:{name}",if mega{[(1,0),(0,1),(1,1)]}else{[]})!
+            let (id,offset)=selection
+            if kind==0 {
+                if id=="minecraft:fancy_oak" {
+                    if fancy>=6{continue}
+                    fancy+=1
+                } else {
+                    if got>=6{continue}
+                    got+=1
+                }
+            }
+            assert(not mega or offset==some((0,0)))
+            var providers=Providers.new()
+            let tree=read_tree(mut providers,data,f,rd,map_of(data_json(data,String(id),"configured_feature")!)!)!
+            assert(tree.decorators.is_empty())
+            for scene in 0..2{
+                var rando=random.copy()
+                var chunks=List<RegionChunk>()
+                var zoomed=List<Shared<List<i32>>>()
+                for _ in 0..9{
+                    var fill=air_filled(0,32)
+                    for z in 0..16{for x in 0..16{fill.set_state(usize.wrap(4*256+z*16+x),if scene==0{grass}else{dirt})}}
+                    if scene==1 and chunks.len()==4{fill.set_state(usize.wrap(6*256+8*16+8),stone)}
+                    chunks.push(RegionChunk.live(f,fill))
+                    zoomed.push(Shared([0;128usize]))
+                }
+                var region=Region.around(0,0,chunks,Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:zoomed},0,0,AnyRandom.of(true,0))
+                region.journal=some(List<Placing>())
+                var growth=Grow.new()
+                let made=grow(e,providers,sin,mut region,mut rando,tree,mut growth,8,5,8)!
+                let placed=made and not growth.is_empty() and finish(e,mut region,mut rando,tree,growth)!
+                println("S\t{kind}\t{seed}\t{scene}\t{id}\t{if placed{1}else{0}}\t{rando.raw_seed_if_untaped()!}")
+                var edge:Shape?=none
+                for action in region.journal!{
+                    match action{
+                        Placing.Set(x,y,z,state,flags)=>println("W\t{x}\t{y}\t{z}\t{state}\t{flags}"),
+                        Placing.EdgeShape(x,y,z,xs,ys,zs,full,flags)=>{
+                            var bits=String()
+                            for yes in full{bits.push_str(if yes{"1"}else{"0"})}
+                            println("E\t{x}\t{y}\t{z}\t{xs}\t{ys}\t{zs}\t{flags}\t{bits}")
+                            edge=some(Shape{min_x:x,min_y:y,min_z:z,xs:xs,ys:ys,zs:zs,full:full.copy()})
+                        },
+                        _=>panic("non-block plain tree journal")
+                    }
+                }
+                if let shape=edge{
+                    region.journal=some(List<Placing>())
+                    update_edges(e,mut region,shape,3)!
+                    var emitted=List<(u32,i32,i32,i32)>()
+                    for action in region.journal!{
+                        match action{
+                            Placing.BlockTick(tick_kind,x,y,z,delay,priority)=>{
+                                let item=(tick_kind,x,y,z)
+                                if not emitted.contains(item){emitted.push(item);println("T\t{tick_kind}\t{x}\t{y}\t{z}\t{delay}\t{priority}")}
+                            },
+                            _=>panic("non-tick edge effect in dry feature")
+                        }
+                    }
+                }
+            }
+            if kind!=0{got+=1}
+            if got>=6 and (kind!=0 or fancy>=6){break}
+        }
+        assert(got==6 and (kind!=0 or fancy==6))
+    }
+}

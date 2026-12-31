@@ -52,6 +52,9 @@ public final class StockFluidFacts {
         }
     }
     public static StockFluidFacts open(Path path)throws IOException { return new StockFluidFacts(FeatureFacts.open(path)); }
+    /** Reuse the authenticated immutable stock facts; the tree plan cache
+     * remains private to the current dimension owner. */
+    public StockLiveTreePlan liveTreePlanner(){return new StockLiveTreePlan(facts);}
     public int fluid(int state) { return facts.fluid(state); }
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }

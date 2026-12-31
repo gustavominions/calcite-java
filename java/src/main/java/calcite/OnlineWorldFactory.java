@@ -290,7 +290,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     live.bindStockCompost();live.bindStockFlowerPots();live.bindStockCakeCandles();
                     if(realm.type().equals(dimension)&&
                             (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
-                        live.bindStockSaplingGrowth();
+                        {live.bindStockSaplingGrowth();live.bindStockMatureSaplings(fluidFacts.liveTreePlanner());}
                 }
                 live.bindNaturalLeafDecay(owner,liveLoot);
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));

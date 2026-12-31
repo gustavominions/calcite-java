@@ -614,7 +614,7 @@ final class TreeDecoration {
 
     private void finish(FeatureRegion world,Set<Pos> trunks,Set<Pos> leaves,Set<Pos> roots,Set<Pos> decorations) {
         var shape=TreeVoxelShape.bounded(List.of(trunks,leaves,roots,decorations));
-        if(shape==null){finishSparse(world,trunks,leaves,roots,decorations);return;}
+        if(shape==null){world.sparseLiveTree();finishSparse(world,trunks,leaves,roots,decorations);return;}
         // Native TreeFeature.finish starts with trunks, decorations and
         // roots full, but leaves are not full until distance propagation.
         for(var p:trunks)shape.fill(p);
@@ -640,7 +640,7 @@ final class TreeDecoration {
             current.clear();var swap=current;current=next;next=swap;
         }
         for(var p:leaves)shape.fill(p);
-        shape.faces(StockTemplateJoins.treeEdges(world)::face);
+        if(!world.deferTreeEdges(shape))shape.faces(StockTemplateJoins.treeEdges(world)::face);
     }
 
     /** Retain the existing safe path for unusual detached oversized

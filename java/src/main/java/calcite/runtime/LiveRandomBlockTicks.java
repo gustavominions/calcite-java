@@ -35,6 +35,8 @@ final class LiveRandomBlockTicks {
         return false;
     }
     private boolean stockSaplingGrowth;
+    private LiveMatureSapling matureSaplings;
+    void bindStockMatureSaplings(LiveMatureSapling owner){matureSaplings=Objects.requireNonNull(owner);}
     void bindStockSaplingGrowth(){stockSaplingGrowth=true;}
     private LiveThermalMelt thermalMelt;
     private LiveStockDripstone stockDripstone;
@@ -118,7 +120,7 @@ final class LiveRandomBlockTicks {
             return;
         }
         try {
-            if(stockSaplingGrowth&&LiveSaplingGrowth.tick(before,pos,world,sky,skyDarken,random))return;
+            if(stockSaplingGrowth&&LiveSaplingGrowth.tick(before,pos,world,sky,skyDarken,random,matureSaplings))return;
             if(LiveRedstoneOreTick.tick(before,pos,world))return;
             if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
             if(stockDripstone!=null&&stockDripstone.tick(before,pos,random))return;

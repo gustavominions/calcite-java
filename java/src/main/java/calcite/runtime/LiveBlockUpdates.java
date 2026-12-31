@@ -313,6 +313,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         }
     }
+    /** Deferred native TreeFeature.updateShapeAtEdge face pair, after every
+     * flags19 write has reached its real owner. */
+    void stockTreeEdge(BlockPos pos,Direction direction)throws IOException{
+        var other=direction.move(pos);int first=world.state(pos).orElseThrow(),second=world.state(other).orElseThrow();
+        neighbors.shape(pos,direction,second,2,512);
+        neighbors.shape(other,direction.opposite(),world.state(pos).orElseThrow(),2,512);
+    }
     /** A multi-insert crafter destination must not collapse native visible
      * intermediate comparator changes into a single final notification. */
     boolean hasStockOutputComparator(BlockPos pos){

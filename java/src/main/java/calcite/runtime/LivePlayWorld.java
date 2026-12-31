@@ -1314,6 +1314,53 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** No generated or absent columns are acquired. The actual FULL nine
+     * holders are borrowed by a private dry-tree planner for this turn. */
+    Optional<calcite.world.StockLiveTreePlan.Plan> prepareStockLiveTree(calcite.world.StockLiveTreePlan planner,String id,BlockPos root,
+            List<calcite.world.BlockPos> sources,calcite.world.WorldgenRandom.Legacy.State random)throws IOException{
+        check();flush();
+        var columns=new ArrayList<calcite.world.WorldChunk>();
+        for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++){
+            var at=new ChunkPos((root.x()>>4)+dx,(root.z()>>4)+dz);
+            var held=level.editable(at);
+            if(held.isEmpty()||!held.get().entityPositions().isEmpty())return Optional.empty();
+            columns.add(held.get().world());
+        }
+        return planner.prepare(id,position(root),sources,columns,random);
+    }
+
+    /** Consume only the immutable plan from the checked stock feature owner.
+     * The native temporary sapling removal and feature writes retain exact
+     * flags and chronological publication; dynamic/guest effects are fenced. */
+    boolean commitStockLiveTree(calcite.world.StockLiveTreePlan.Plan plan,StockLevelRandom random,
+            calcite.world.WorldgenRandom.Legacy.State before,LiveBlockUpdates blocks)throws IOException{
+        check();flush();
+        var projected=new java.util.HashMap<calcite.world.BlockPos,Integer>();
+        var held=new java.util.HashMap<ChunkPos,LoadedChunk>();
+        for(var row:plan.edits()){
+            var p=row.pos();var at=p.chunk();var col=held.get(at);
+            if(col==null){var found=level.editable(at);if(found.isEmpty())return false;col=found.get();held.put(at,col);}
+            int current=projected.getOrDefault(p,col.world().block(p.x()&15,p.y(),p.z()&15));
+            if(current!=row.before()||!calcite.world.StockLiveTreePlan.validWrite(row)||col.entityPositions().contains(p)||
+                    !LiveChunkEditor.canReplace(col,p,row.after()))return false;
+            projected.put(p,row.after());
+        }
+        // No mutation or random advancement was made on rejected plans.
+        random.commitTreeState(before,plan.random());
+        for(var row:plan.edits()){
+            var p=row.pos();var at=new BlockPos(p.x(),p.y(),p.z());
+            if(level.block(at).orElse(-1)!=row.before())throw new IOException("tree held write lost before-image");
+            if(row.before()==row.after())continue;
+            var edit=level.lighting().replace(p,row.after()).orElseThrow(()->new IOException("tree edit lost its held source"));
+            finishReplacement(edit,row.before(),row.flags());
+        }
+        for(var face:plan.edges()){
+            var p=face.pos();
+            blocks.stockTreeEdge(new BlockPos(p.x(),p.y(),p.z()),calcite.game.FlowingFluid.Direction.values()[face.direction()]);
+        }
+        return true;
+    }
+
     /** Native advanceTree's stage0 -> stage1, flags 260 (no client state
      * update). Only this exact same-block, no-entity transition is admitted. */
     boolean advanceStockSapling(BlockPos pos,int before,int after)throws IOException{

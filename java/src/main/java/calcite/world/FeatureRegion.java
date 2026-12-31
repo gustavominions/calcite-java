@@ -91,6 +91,15 @@ final class FeatureRegion {
         return oreScratch;
     }
     private int placementBudget=1<<20;
+    // A live tree borrows only a bounded, verified dry image; it journals
+    // the actual TreeFeature setters and defers shape faces to the live owner.
+    private StockLiveTreePlan.Capture liveTree;
+    FeatureRegion liveTree(StockLiveTreePlan.Capture capture){liveTree=java.util.Objects.requireNonNull(capture);return this;}
+    boolean deferTreeEdges(TreeVoxelShape shape){
+        if(liveTree==null)return false;
+        liveTree.finish(shape);return true;
+    }
+    void sparseLiveTree(){if(liveTree!=null)throw new StockLiveTreePlan.Outside();}
     private FeatureSchedule placementSchedule;
     private String placementName;
 
@@ -501,17 +510,20 @@ final class FeatureRegion {
     boolean outside(int y) { return y<level.minY()||y>=level.topExclusive(); }
 
     int state(Pos at) {
+        if(liveTree!=null)liveTree.check(at);
         var c=resolve(at.x,at.z);
         if(outside(at.y)) return VOID;
         return c==null?AIR:c.state(at);
     }
 
     int height(WorldChunk.Heightmap kind,int x,int z) {
+        if(liveTree!=null)throw new StockLiveTreePlan.Outside();
         var c=resolve(x,z);
         return c==null?level.minY():c.height(kind,x,z);
     }
 
     int peekHeight(WorldChunk.Heightmap kind,int x,int z) {
+        if(liveTree!=null)throw new StockLiveTreePlan.Outside();
         var c=resolve(x,z);
         return c==null?level.minY():c.peek(kind,x,z);
     }
@@ -570,6 +582,7 @@ final class FeatureRegion {
     }
 
     String biome(Pos at) {
+        if(liveTree!=null)throw new StockLiveTreePlan.Outside();
         if(chunk(at.x,at.z)==null) throw new OutOfRegion();
         int y=Math.clamp(at.y,level.minY(),level.topExclusive()-1);
         var body=chunk(at.x,at.z);
@@ -584,6 +597,7 @@ final class FeatureRegion {
     }
 
     boolean set(Pos at,int state,int flags) {
+        if(liveTree!=null)liveTree.write(at,state,flags,state(at));
         if(!writableY(at.y))return false;
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;

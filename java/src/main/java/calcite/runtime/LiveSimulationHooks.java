@@ -238,6 +238,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     /** Bound only by the authenticated ordinary stock-only world factory. */
     public void bindStockSaplingGrowth(){randomBlocks.bindStockSaplingGrowth();}
+    public void bindStockMatureSaplings(calcite.world.StockLiveTreePlan planner){randomBlocks.bindStockMatureSaplings(new LiveMatureSapling(world,blocks,planner));}
     public void bindStockCompost(){blocks.bindStockCompost();}
     public void bindStockFlowerPots(){blocks.bindStockFlowerPots();}
     public void bindStockCakeCandles(){blocks.bindStockCakeCandles();}
