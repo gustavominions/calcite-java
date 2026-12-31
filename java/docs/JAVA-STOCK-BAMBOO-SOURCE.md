@@ -1,0 +1,17 @@
+# Ordinary stock bamboo growth source and held vertical reads
+
+Reference: Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, native compiler `d41d6e119a66983359184bdde464281da7c4debb`, Minecraft 26.4.1. The ordinary selected BambooSaplingBlock branch, `grow_bamboo` and `bamboo_grows` share the complete stock typed local source turn, with exact chance, stage, brightness, height, lower leaves and upper stalk projection. Stalks at stage one return without a draw; the native height scan stops at the cap. The initial target and light still precede the existing held-column check. Sapling threshold checks use the native sky-first short-circuit; stalk raw brightness obtains both light values in native order.
+
+Every source block read after that check is vertical at the same X/Z, and all such reads occur before the first physical write. Java reads them directly from the current admitted FULL `WorldChunk` instead of resolving the same holder through `world.state` at every height. Out-of-height lower cells remain non-stalks. This is an owner-local read, not a cache or loading request; it does not bypass the existing target/lower-cell write preflight or ordinary physical writer. The two lower leaf writes preserve their original snapshots and precede the conditional stage float and upper write. Existing nested age/thickness and sapling-to-body shape updates stay with the same live shape owner. No item-use, configured feature, water, dynamic state, loot, or permission behavior is added.
+
+Reproduce the actual native source branch bodies and native default raw brightness/threshold predicates from the pinned native source, with stock `Facts` and the native taped RNG:
+
+```
+python java/tools/reference/reproduce-stock-bamboo-source.py <native-checkout> <calx-compiler> <server-bundle.jar> > native.tsv
+```
+
+Native raw witness SHA-256 `936a6e69c1cb337a3e98b152ccda4b793bb875e674f7e40d24b1076add12bf42`; committed gzip SHA-256 `f474303c74459ad16bca8d58d376af00fbf046645ecf2c11484754a0d9404b5a`. `StockBambooSourceNativeTest` compares 8,720 full native decisions across all 13 selected stock states (12 stalk states plus sapling), 12,666 ordered state reads including 11,016 post-admission same-column reads, 2,634 light reads, 4,400 integer and 324 float RNG draws with exact final seeds, and 1,134 explicit flags-3 writes including 360 lower leaf writes. It covers 18 sapling and 756 stalk head writes (144 stopped-stage), 216 height-cap refusals and 4,320 terminal no-draw cases.
+
+`StockBambooSourcePhysicalTest` runs 30 real selected dry stock ticks across all 13 states through `LiveRandomBlockTicks` and the existing held physical writer: 12 growth, 18 quiet, 22 ordered writes including eight lower leaf writes and the existing sapling shape conversion, two saplings, two stopped-stage heads, six terminal no-draw and one selected height-cap refusal. It checks every one of 245,760 cold Anvil block cells. It uses already stable stalk ages for the physical source matrix; the existing independent `LiveBambooGrowthTest` additionally passes age-zero lower-leaf/thickness cascades, stage floats at heights 11 and 15, the height-16 cap, dark sapling and missed draws.
+
+This completes the local native source read ownership without changing the intended ordinary bamboo output. The 11,016 source reads are still performed in the same order; only the repeated lookup/allocation around an already-held body is removed. No timing-based speed or whole-world parity claim is made.

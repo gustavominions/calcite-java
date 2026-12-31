@@ -45,6 +45,15 @@ public final class ItemEntityAnvil {
             }
             return List.copyOf(out);
         }
+        /** Detached native ordinary vehicle own-data rows only; no live
+         * vehicle, cargo transfer, loot resolution or authority. */
+        public List<StockVehiclePayload> stockVehicles(){
+            var out=new ArrayList<StockVehiclePayload>();
+            for(int i=0;i<entities.size();i++){
+                var view=StockVehiclePayload.read(i,entities.get(i));if(view!=null)out.add(view);
+            }
+            return List.copyOf(out);
+        }
     }
     private record Clear(boolean external,byte[] record) {
         boolean matches(Clear actual) {

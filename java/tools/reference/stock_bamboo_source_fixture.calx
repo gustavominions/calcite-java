@@ -1,0 +1,97 @@
+/// Native ordinary bamboo stalk/sapling selected growth, not a configured feature or item use.
+module test.stock_bamboo_source_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+const UPDATE_ALL:i32=3
+pub struct Plot{
+    top:u32
+    lower:u32
+    leaved:u32
+    height:i32
+    scene:i32
+    dirt:u32
+    stone:u32
+    air:u32
+    sky:i32
+    block_light:i32
+    random:TapedRandom
+}
+impl Plot{
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32{
+        println("R\t{x}\t{y}\t{z}")
+        if y==20{return self.top}
+        if y==21 and self.scene==2{return self.stone}
+        if y<20 and y>20-self.height{
+            if self.scene==1 and y>=18{return self.leaved}
+            return self.lower
+        }
+        if y==20-self.height{return self.dirt}
+        return self.air
+    }
+    fn set_block(self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        _=self;println("W\t{x}\t{y}\t{z}\t{state}\t{flags}");return true
+    }
+    fn next_int_below(mut self,bound:i32)->i32{
+        let v=self.random.next_int_below(bound);println("D\t{bound}\t{v}");return v
+    }
+    fn next_float(mut self)->f32{
+        let v=self.random.next_float()
+        println("F\t{i32.saturate(v*16777216.0f32)}");return v
+    }
+    fn light(self,sky:bool,x:i32,y:i32,z:i32)->i32{
+        let value=if sky{self.sky}else{self.block_light}
+        println("L\t{if sky{1}else{0}}\t{x}\t{y}\t{z}\t{value}")
+        return value
+    }
+    // source brightness body inserted by reproduction script
+}
+fn raw_brightness_at_least(level:Plot,x:i32,y:i32,z:i32,darken:i32,min:i32)->bool{
+    return level.raw_brightness_at_least(x,y,z,darken,min)
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let def=f.default_state(f.named_block("bamboo")!)
+    let sapling=f.default_state(f.named_block("bamboo_sapling")!)
+    let dirt=f.default_state(f.named_block("dirt")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    let names=["none","small","large"]
+    for index in 0..13{
+        let sap=index==12
+        let age=if sap{0}else{index/6}
+        let leaf=if sap{0}else{index/2%3}
+        let stage=if sap{0}else{index%2}
+        let plain=f.with_int(f.with_int(def,"age",age)!,"stage",0)!
+        let top=if sap{sapling}else{f.with_int(f.with_name(plain,"leaves",names[usize.wrap(leaf)])!,"stage",stage)!}
+        let lower=f.with_name(plain,"leaves","none")!
+        let leaved=f.with_name(plain,"leaves","large")!
+        for height in [1,2,3,10,11,14,15,16,17]{
+            if sap and height!=1{continue}
+            for scene in 0..5{
+                let sky=if scene==4{15}else{0}
+                let light=if scene==3{8}else if scene==4{0}else{9}
+                for seed_index in 0..16{
+                    let seed=i64(seed_index*4093+17)
+                    var plot=Plot{top:top,lower:lower,leaved:leaved,height:height,scene:scene,dirt:dirt,stone:stone,
+                        air:f.ids.air_state,sky:sky,block_light:light,random:TapedRandom.new(seed)}
+                    println("C\t{index}\t{height}\t{scene}\t{seed}\t{top}\t{lower}\t{leaved}\t{sky}\t{light}")
+                    if sap{grow_sapling(f,mut plot,8,20,8)!}
+                    else{grow_bamboo(f,mut plot,top,8,20,8)!}
+                    println("Q\t{plot.random.raw_seed_if_untaped()!}")
+                }
+            }
+        }
+    }
+}

@@ -1514,6 +1514,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s)||StockEmptyCrafter.handles(s);
     }
     @Override public boolean needsShape(int s) {
+        // Native Facts.is_plain_shape: only checked ordinary dry material
+        // states can bypass dispatch. The queued notice and budget remain.
+        return !fluids.inertPlainShape(s)&&needsShapeSlow(s);
+    }
+    boolean needsShapeSlow(int s) {
         if(drySulfur!=null&&LiveDrySulfur.handles(s))return true;
         if(campfireSignal!=null&&LiveCampfireSignal.dry(s))return true;
         if(scaffolding!=null&&LiveScaffoldingSupport.dry(s))return true;

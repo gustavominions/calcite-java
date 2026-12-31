@@ -111,6 +111,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
             default -> false;
         };
     }
+    boolean inertPlainShape(int state){return staticStockFaces&&facts!=null&&facts.inertPlainShape(state);}
     @Override public int emptyFluid() { return 0; }
     @Override public int waterFluid() { return water; }
     @Override public int lavaFluid() { return lava; }

@@ -9,6 +9,7 @@ public final class StockFluidFacts {
     private final FeatureFacts facts;
     private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts,beaconBases,beaconBeams,conduitFrames;
     private final boolean beaconFactsReady,conduitFactsReady;
+    private final boolean[] inertPlainShapes;
     private final boolean[] swimmable = new boolean[8];
 
     private StockFluidFacts(FeatureFacts facts) {
@@ -43,6 +44,7 @@ public final class StockFluidFacts {
                 "minecraft:sea_lantern","minecraft:dark_prismarine"))&&conduitWater.equals(Set.of("minecraft:water"));
         Set<String> never=Set.of("minecraft:barrier","minecraft:carved_pumpkin","minecraft:jack_o_lantern","minecraft:melon","minecraft:pumpkin");
         int count=LightStates.vanilla26_4_1().stateCount();
+        inertPlainShapes=StockPlainShapeMaterials.compile(facts,count);
         blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count]; connectionExceptions=new boolean[count]; walls=new boolean[count]; wallPosts=new boolean[count];
         beaconBases=new boolean[count];beaconBeams=new boolean[count];conduitFrames=new boolean[count];
         for(int state=0;state<count;state++) {
@@ -77,6 +79,7 @@ public final class StockFluidFacts {
     public boolean stockConduitFactsReady(){return conduitFactsReady;}
     public boolean stockConduitFrame(int state){return conduitFrames[state];}
     public boolean stockConduitWater(int state){return facts.fluid(state)==1;}
+    public boolean inertPlainShape(int state){return state>=0&&state<inertPlainShapes.length&&inertPlainShapes[state];}
     public int fluid(int state) { return facts.fluid(state); }
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }

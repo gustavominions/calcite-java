@@ -48,48 +48,76 @@ final class LiveBambooGrowth {
     static boolean supported(int state){return state>=0&&SUPPORTS.contains(R.blockType(state));}
     private static int leaves(Body b,int leaf){return STATES[b.age][leaf][b.stage];}
 
-    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
-                        boolean sky,RandomGenerator random)throws IOException{
+    interface Plot{
+        int state(int y);
+        boolean bright(int y,boolean sapling);
+        boolean ready()throws IOException;
+        boolean writable(int y,int state);
+        void write(int y,int state)throws IOException;
+    }
+    /** Native selected bamboo source turn. All reads of lower stalks
+     * follow the existing held-column admission and precede any write. */
+    static boolean tickSource(int state,int y,Plot plot,RandomGenerator random)throws IOException {
         boolean sapling=state==SAPLING;
         var body=body(state);
         if(!sapling&&body==null)return false;
         if(!sapling&&body.stage!=0)return true;
         if(random.nextInt(3)!=0)return true;
-        var above=at.offset(0,1,0);
-        var room=world.state(above);
-        if(room.isEmpty()||!ChunkProperties.vanilla26_4_1().air(room.getAsInt())
-                ||Math.max(level.light(above,false),sky?level.light(above,true):0)<9)return true;
-        var column=level.editable(new ChunkPos(at.x()>>4,at.z()>>4));
-        if(column.isEmpty())return true;
-        var held=column.orElseThrow();
+        int above=y+1,room=plot.state(above);
+        if(room<0||!ChunkProperties.vanilla26_4_1().air(room)||!plot.bright(above,sapling))return true;
+        if(!plot.ready())return true;
         if(sapling){
-            world.replace(above,STATES[0][1][0],3);
+            plot.write(above,STATES[0][1][0]);
             return true;
         }
-        // The cap counts only stalks, not the still-ungrown sapling.
         int below=0;
-        while(below<16&&stalk(world.state(at.offset(0,-below-1,0)).orElse(-1)))below++;
+        while(below<16&&stalk(plot.state(y-below-1)))below++;
         int height=below+1;
         if(height>=16)return true;
-        var underPos=at.offset(0,-1,0);var twoPos=at.offset(0,-2,0);
-        int under=world.state(underPos).orElse(-1),two=world.state(twoPos).orElse(-1);
-        var underBody=body(under);var twoBody=body(two);
+        int underY=y-1,twoY=y-2;
+        var underBody=body(plot.state(underY));var twoBody=body(plot.state(twoY));
         int leaf=underBody!=null&&underBody.leaves!=0?2:1;
         int age=body.age==1||twoBody!=null?1:0;
-        // Preflight all ordinary edits before changing any leaf. The actual stage
-        // decision follows the lower-leaf writes, as in native bamboo_grows.
-        if(!writable(held,above,STATES[age][leaf][0]))return true;
+        // Retain the existing writer preflight before changing any lower leaf.
+        if(!plot.writable(above,STATES[age][leaf][0]))return true;
         if(leaf==2&&twoBody!=null){
             int small=leaves(underBody,1),bare=leaves(twoBody,0);
-            if(!writable(held,underPos,small)||!writable(held,twoPos,bare))return true;
-            world.replace(underPos,small,3);
-            // The previous shape update may have thickened the lower stalk; keep
-            // the original native two-under snapshot for this explicit write.
-            world.replace(twoPos,bare,3);
+            if(!plot.writable(underY,small)||!plot.writable(twoY,bare))return true;
+            plot.write(underY,small);
+            // Native bamboo_grows retains its original two-under state snapshot.
+            plot.write(twoY,bare);
         }
         int stage=(height<11||!(random.nextFloat()<.25F))&&height!=15?0:1;
-        world.replace(above,STATES[age][leaf][stage],3);
+        plot.write(above,STATES[age][leaf][stage]);
         return true;
+    }
+
+    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
+                        boolean sky,RandomGenerator random)throws IOException{
+        if(!handles(state))return false;
+        int lx=at.x()&15,lz=at.z()&15;
+        return tickSource(state,at.y(),new Plot(){
+            private SavedChunkFeed.LoadedChunk held;
+            public int state(int y){
+                // The initial candidate is checked through the current world,
+                // as before. Once admitted, every remaining source read is
+                // vertical in this same FULL body and happens before writes.
+                return held==null?world.state(at.offset(0,y-at.y(),0)).orElse(-1):held.world().block(lx,y,lz);
+            }
+            public boolean bright(int y,boolean sapling){
+                var p=at.offset(0,y-at.y(),0);
+                int skyLight=sky?level.light(p,true):0;
+                if(sapling&&skyLight>=9)return true; // native sapling threshold
+                return Math.max(skyLight,level.light(p,false))>=9; // stalk raw light
+            }
+            public boolean ready()throws IOException{
+                var current=level.editable(new ChunkPos(at.x()>>4,at.z()>>4));
+                if(current.isEmpty())return false;
+                held=current.orElseThrow();return true;
+            }
+            public boolean writable(int y,int s){return LiveBambooGrowth.writable(held,at.offset(0,y-at.y(),0),s);}
+            public void write(int y,int s)throws IOException{world.replace(at.offset(0,y-at.y(),0),s,3);}
+        },random);
     }
     private static boolean writable(SavedChunkFeed.LoadedChunk held,BlockPos p,int state){
         return LiveChunkEditor.canReplace(held,new calcite.world.BlockPos(p.x(),p.y(),p.z()),state);

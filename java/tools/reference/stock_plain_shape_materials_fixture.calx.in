@@ -1,0 +1,39 @@
+// Actual native update_shape guard. No world adapter is exposed because
+// selected plain-shape blocks return before any reads or scheduled effects.
+module test.stock_plain_shape_materials
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,SHAPE_NONE}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn shape(e:Env,state:u32)->u32{
+/* ACTUAL_GUARD */
+    panic("unadmitted nonplain shape branch")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    let names:List<str>=[/* MATERIALS */]
+    var selected=Map<u32,bool>()
+    for name in names {selected.insert(f.block_named("minecraft:{name}")!,true)}
+    assert(selected.len()==names.len())
+    for state in 0u32..37840u32{
+        let block=f.block(state)
+        if not selected.contains(block){continue}
+        assert(f.is_plain_shape(block) and f.shape_kind(block)==SHAPE_NONE)
+        assert(f.fluid(state)==0 and not f.has_block_entity(state) and not f.state_waterlogged(state) and not f.has_offset_collision(state))
+        assert(f.is_air(state) or f.collision_full_block(state))
+        let next=shape(env,state)
+        let name=f.codec.blocks.name(block)
+        println("{state}\t{block}\t{name}\t{next}")
+    }
+}

@@ -1,0 +1,88 @@
+// Actual native local saved ordinary cart and chest boat data only. No movement or content resolution.
+module test.stock_vehicle_payload_fixture
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import server.log.{Entry}
+import world.minecart.{Minecart}
+import world.boat.{Boat}
+import world.entity_data.{CART_DISPLAY_OFFSET}
+import world.uuids.{uuid_tag}
+fn bytes(t:Tag)->List<u8>{var b=List<u8>();t.write_unnamed(mut b);return b}
+fn hex(b:List<u8>)->String{let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])};return out}
+fn cmp(t:Tag)->JavaHashMap<String,Tag>{let Tag.Compound(m)=t else panic("compound");return m.copy()}
+fn ts(s:str)->Tag{return parse(String(s))!}
+fn read(raw:List<u8>)->JavaHashMap<String,Tag>{var at=0usize;var quota=Accounter.unlimited();let t=read_unnamed(raw,mut at,mut quota)!;assert(at==raw.len(),"physical NBT");return cmp(t)}
+fn kinds()->List<str>{return ["minecart","chest_minecart","furnace_minecart","oak_chest_boat","spruce_chest_boat","birch_chest_boat","jungle_chest_boat","acacia_chest_boat","cherry_chest_boat","dark_oak_chest_boat","pale_oak_chest_boat","mangrove_chest_boat","poplar_chest_boat","bamboo_chest_raft"]}
+fn cargo(mode:i32)->Tag?{
+    if mode==0{return none}
+    if mode==1{return some(Tag.Str(String("not a cargo list")))}
+    if mode==2{return some(ts(#"[]"#))}
+    if mode==3{return some(ts(#"[{Slot:0b,id:"minecraft:stone",count:4},{Slot:26b,id:"example:unresolved",count:3,opaque:{keep:1}},{Slot:3b,id:"minecraft:dirt",count:2}]"#))}
+    if mode==4{return some(ts(#"[{id:"example:missing_slot",count:1},{Slot:256,id:"example:slot_zero",count:2},{Slot:257L,id:"example:one",count:1},{Slot:1.9f,id:"example:last_one",count:4},{Slot:-0.5d,id:"example:last_zero",count:5},{Slot:255,id:"example:skip"},{Slot:-1s,id:"example:skip_again"},{Slot:"bad",id:"example:bad"},{Slot:27b,id:"example:edge"}]"#))}
+    if mode==5{return some(ts(#"[{Slot:2b},{Slot:3f,opaque:{raw:5}},{Slot:4d,id:"example:unknown",components:{"example:payload":[I;1,2,3]}},{Slot:2b,id:"example:overwrite"},"not a stack",5]"#))}
+    if mode==6{return some(ts(#"[{Slot:4b,id:"example:ignored_pending",count:2}]"#))}
+    if mode==7{return some(ts(#"[{Slot:26.99d,id:"example:edge",count:9},{Slot:26.01f,id:"example:final_edge",count:7},{Slot:4294967298L,id:"example:low_two"},{Slot:4294967299L,id:"example:low_three"}]"#))}
+    if mode==8{return some(ts(#"[{Slot:-256,id:"example:wrap_zero"},{Slot:514,id:"example:wrap_two"},{Slot:29,id:"example:refuse"},{}]"#))}
+    if mode==9{return some(ts(#"[I;0,1,2]"#))}
+    if mode==10{return some(ts(#"[{Slot:[I;1],id:"example:wrong_slot_type"},{Slot:12b,id:"example:raw",arbitrary:[1b,"two",3f]},{Slot:13b,id:"example:raw2",arbitrary:{deep:{a:4L}}}]"#))}
+    if mode==11{return some(ts(#"[{Slot:1b,id:"example:keep",count:1},{Slot:4b}]"#))}
+    var list=List<Tag>()
+    for i in 0..40{
+        let slot=(i*17+mode)%31
+        var stack=JavaHashMap<String,Tag>();stack.insert(String("Slot"),Tag.Long(i64(slot)+4294967296i64))
+        stack.insert(String("id"),Tag.Str("example:raw_{i}"));stack.insert(String("count"),Tag.Int(i+1));stack.insert(String("unresolved"),Tag.IntArray([i,mode]));list.push(Tag.Compound(stack))
+    }
+    return some(Tag.List(list))
+}
+fn input(k:usize,mode:i32)->Tag{
+    var f=cmp(ts(#"{Pos:[-20.5d,64d,65.5d],Motion:[0d,0d,0d],Rotation:[15f,0f],OpaqueLocal:{keep:9},leash:{opaque_local:12}}"#))
+    let names=kinds();f.insert(String("id"),Tag.Str("minecraft:{names[k]}"));f.insert(String("UUID"),uuid_tag((315i64,i64.wrap(k)*1000i64+i64(mode)+1i64)))
+    if mode%4!=0{
+        f.insert(String("DisplayState"),if mode%3==0 {Tag.Str(String("example:unresolved"))}else if mode%3==1 {ts(#"{Name:"example:unknown",opaque:{raw:1}}"#)}else{Tag.Int(555)})
+        f.insert(String("DisplayOffset"),if mode%5==0 {Tag.Str(String("bad"))}else if mode%5==1 {Tag.Int(if k==1 {8}else{6})}else if mode%5==2 {Tag.Double(-2.75)}else if mode%5==3 {Tag.Long(4294967305i64)}else{Tag.Float(13.75f32)})
+        f.insert(String("FlippedRotation"),if mode%2==0 {Tag.Int(257)}else{Tag.Int(256)})
+        f.insert(String("HasTicked"),if mode%3==0{Tag.Float(-0.25f32)}else{Tag.Float(0.75f32)})
+        f.insert(String("PushX"),if mode%3==0{Tag.Float(-2.75f32)}else if mode%3==1{Tag.Long(9007199254740993i64)}else{Tag.Str(String("bad"))})
+        f.insert(String("PushZ"),if mode%3==0{Tag.Double(0.125)}else if mode%3==1{Tag.Int(-7)}else{Tag.Float(0.125f32)})
+        f.insert(String("Fuel"),if mode%5==0{Tag.Long(65539i64)}else if mode%5==1{Tag.Int(32768)}else if mode%5==2{Tag.Double(40000.1)}else if mode%5==3{Tag.Float(-40000.1f32)}else{Tag.Double(-6.2)})
+    }
+    if let items=cargo(mode){f.insert(String("Items"),items)}
+    if mode==6{f.insert(String("LootTable"),Tag.Str(String("example:test/pending")))}
+    if mode==7{f.insert(String("LootTable"),Tag.Str(String(":mine")))}
+    if mode==8{f.insert(String("LootTable"),Tag.Str(String("..:invalid")))}
+    if mode==9{f.insert(String("LootTable"),Tag.Str(String("minecraft:Upper")))}
+    if mode==10{f.insert(String("LootTable"),Tag.Str(String("")))}
+    if mode==11{f.insert(String("LootTable"),Tag.Int(11))}
+    if mode==12{f.insert(String("LootTable"),Tag.Str(String("example:bad:colon")))}
+    if mode==13{f.insert(String("LootTable"),Tag.Str(String("pending")))}
+    if mode==14{f.insert(String("LootTable"),Tag.Str(String("loot/test")))}
+    if mode==15{f.insert(String("LootTable"),Tag.Str(String("test:pending")))}
+    if mode%3==0{f.insert(String("LootTableSeed"),Tag.Long(-123456789012345i64))}
+    if mode%3==1{f.insert(String("LootTableSeed"),Tag.Double(-3.75))}
+    if mode%3==2{f.insert(String("LootTableSeed"),Tag.Long(0i64))}
+    return Tag.Compound(f)
+}
+fn own_payload(saved:JavaHashMap<String,Tag>,cart:bool)->Tag{
+    var out=JavaHashMap<String,Tag>()
+    if cart{for key in ["DisplayState","DisplayOffset","FlippedRotation","HasTicked","PushX","PushZ","Fuel"]{if saved.contains(key){out.insert(String(key),saved[key].copy())}}}
+    for key in ["LootTable","LootTableSeed","Items"]{if saved.contains(key){out.insert(String(key),saved[key].copy())}}
+    return Tag.Compound(out)
+}
+fn dbits(v:f64)->u64{return if v.is_nan(){0x7ff8000000000000u64}else{v.to_bits()}}
+fn table(t:String?)->String{return if let s=t {hex(bytes(Tag.Str(s.copy())))}else{String("-")}}
+fn occupied(items:List<Tag?>)->usize{var n=0usize;for s in items{if s!=none{n+=1}};return n}
+fn cart_state(c:Minecart)->String{return "{c.data.number(CART_DISPLAY_OFFSET)} {c.fuel} {dbits(c.push_x)} {dbits(c.push_z)} {table(c.loot_table)} {c.loot_seed} {c.items.len()} {occupied(c.items)}"}
+fn boat_state(b:Boat)->String{return "-9999 0 0 0 {table(b.loot_table)} {b.loot_seed} {b.items.len()} {occupied(b.items)}"}
+fn emit(k:usize,mode:i32){
+    let names=kinds();let kind="minecraft:{names[k]}";let raw=bytes(input(k,mode));var lines=List<Entry>()
+    if k<3{
+        let a=Minecart.loaded(1,333i64,kind.copy(),read(raw),mut lines)!;let first=a.saved();let saved=bytes(first)
+        let b=Minecart.loaded(2,444i64,kind.copy(),read(saved),mut lines)!
+        println("{k} {mode} {hex(raw)} {hex(bytes(own_payload(cmp(first),true)))} {hex(saved)} {hex(bytes(own_payload(cmp(b.saved()),true)))} {cart_state(a)} {cart_state(b)}")
+    }else{
+        let a=Boat.loaded(1,333i64,kind.copy(),read(raw),mut lines)!;let first=a.saved();let saved=bytes(first)
+        let b=Boat.loaded(2,444i64,kind.copy(),read(saved),mut lines)!
+        println("{k} {mode} {hex(raw)} {hex(bytes(own_payload(cmp(first),false)))} {hex(saved)} {hex(bytes(own_payload(cmp(b.saved()),false)))} {boat_state(a)} {boat_state(b)}")
+    }
+}
+pub fn main(){for k in 0..kinds().len(){for m in 0..16{emit(k,m)}}}
