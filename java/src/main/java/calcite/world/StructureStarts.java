@@ -638,8 +638,7 @@ final class StructureStarts {
         Set<String> surrounding=assets.biomes("#minecraft:required_ocean_monument_surrounding");
         for(int qz=(z+9-29)>>2;qz<=((z+9+29)>>2);qz++)
             for(int qx=(x+9-29)>>2;qx<=((x+9+29)>>2);qx++)
-                for(int qy=(sea-29)>>2;qy<=((sea+29)>>2);qy++)
-                    if(!surrounding.contains(biomes.biomeAtQuart(qx,qy,qz))) return null;
+                if(!biomes.allInColumn(qx,(sea-29)>>2,(sea+29)>>2,qz,surrounding)) return null;
         if(!center(x,z,allowed,true)) return null;
         return new Piece("minecraft:omb",box(x-29,39,z-29,58,23,58,false),face(random),0,Map.of());
     }
@@ -666,9 +665,7 @@ final class StructureStarts {
     }
 
     boolean potential(int x,int z,Set<String> allowed) {
-        for(int qy=(level.minY()-1)>>2;qy<=(level.topExclusive()-1)>>2;qy++)
-            if(allowed.contains(biomes.biomeAtQuart(x>>2,qy,z>>2))) return true;
-        return false;
+        return biomes.anyInColumn(x>>2,(level.minY()-1)>>2,(level.topExclusive()-1)>>2,z>>2,allowed);
     }
 
     boolean valid(int x,int y,int z,Set<String> allowed) {

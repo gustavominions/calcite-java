@@ -1,0 +1,137 @@
+/// Actual native ordinary structure biome-column predicates and selected starts.
+module test.stock_structure_biome_columns_fixture
+import json.tree.{Json,Member,get,parse}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import worldgen.facts.{Facts}
+import worldgen.generator.{GenSetup}
+import worldgen.jigsaw.{Pools}
+import worldgen.scheduler.{Generator}
+import worldgen.structure_world.{StructureWorld}
+import worldgen.structures.{Structures,StructureState,Placement,create_structures,potential_chunk_cell}
+import worldgen.temperature.{Temperatures}
+import worldgen.template.{Templates}
+import worldgen.terrain.{read_shape,precompile_shape}
+fn object(j:Json)->List<Member>{match j{Json.Object(m)=>return m.copy(),_=>panic("expected object")}}
+fn yes(b:bool)->i32{return if b{1}else{0}}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+pub fn main(){
+    assert(args().len()==2,"pinned vanilla jar and fixture output directory")
+    let folder=args()[1].copy()
+    var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let facts=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let format=ChunkFormat.new(reg)!
+    let data=Data.of_zip(jar.copy())
+    for preset in ["overworld","amplified","large_biomes","nether"]{
+        for seed in [42i64,-47i64]{
+            let members=object(data_json(data,"minecraft:{preset}",String("noise_settings"))!)
+            let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+            var functions=Functions.new(legacy,seed)
+            let text=if preset=="nether"{String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#)}else{String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)}
+            let source=read_source(data,biomes.copy(),parse(text)!)!
+            let climate=climate_of(mut functions,data,object(get(members,"noise_router")!))!
+            var sb=SourceBiomes.new(source.copy(),climate,seed)
+            var scalar=SourceBiomes.new(source,climate,seed)
+            let initial=sb.at(functions.program,17,-3,-20)!
+            assert(scalar.at(functions.program,17,-3,-20)! == initial,"initial native biome")
+            println("begin|{preset}|{seed}|{initial}|{sb.last}")
+            for turn in 0i32..128i32{
+                let x=if turn%16==0{-7499999+turn}else if turn%16==1{7499980-turn}else{(turn*193+31)%501-250}
+                let z=if turn%16==0{7499998-turn}else if turn%16==1{-7499980+turn}else{(turn*277+17)%487-243}
+                let low=if turn%8==0{-17}else if turn%8==1{8}else if turn%8==2{3}else{(turn*13)%85-17}
+                let high=if turn%8==0{79}else if turn%8==1{23}else if turn%8==2{low-1}else if turn%8==3{low}else{(low+1+turn%19).min(79)}
+                let any=turn%2==0
+                let group=(turn/2)%6
+                var allowed=List<i32>()
+                var b0=0u64;var b1=0u64
+                for b in 0..biomes.entries.len(){
+                    let n=i32.wrap(b)
+                    let matches=if group==0{false}else if group==1{true}else if group==2{n%3==0}else if group==3{n%3!=0}else if group==4{n%5==0}else{n%5!=0}
+                    if matches{allowed.push(n);if n<64{b0|=1u64<<u32.wrap(n&63)}else{b1|=1u64<<u32.wrap(n&63)}}
+                }
+                let result=if any{sb.valid_in_range(functions.program,x,low,high,z,allowed)!}else{sb.all_in_range_bits(functions.program,x,low,high,z,b0,b1,true,allowed)!}
+                var wanted=not any
+                if high>=low{for qy in low..high+1{let b=scalar.at(functions.program,x,qy,z)!;if allowed.contains(b)==any{wanted=any;break}}}
+                assert(result==wanted and sb.last==scalar.last,"native early exit/last leaf mismatch {preset} {seed} {turn}")
+                let last=sb.last
+                let follow=sb.at(functions.program,x+1,low,z-1)!
+                assert(scalar.at(functions.program,x+1,low,z-1)! == follow and sb.last==scalar.last,"native continuation")
+                println("column|{x}|{low}|{high}|{z}|{yes(any)}|{group}|{yes(result)}|{last}|{follow}|{sb.last}")
+            }
+        }
+    }
+    let sets=Structures.read(data,biomes.copy())!
+    let members=object(data_json(data,String("minecraft:overworld"),String("noise_settings"))!)
+    let router=object(get(members,"noise_router")!)
+    let seed=42i64
+    for set_name in ["minecraft:ocean_monuments","minecraft:shipwrecks"]{
+        var functions=Functions.new(false,seed)
+        let source=read_source(data,biomes.copy(),parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#))!)!
+        let climate=climate_of(mut functions,data,router.copy())!
+        var shape=read_shape(mut functions,data,members.copy(),facts.codec,facts.table)!;precompile_shape(mut functions,mut shape)
+        let possible=source.possible()
+        let temps=Temperatures.read(data,biomes.copy(),possible.copy())!
+        var sw=StructureWorld{functions:Shared(functions),shape:shape,facts:facts.copy(),biomes:SourceBiomes.new(source,climate,seed),templates:Templates.new(),temps:temps,level_min:-64,level_height:384,seed:seed}
+        var pools=Pools.new();var placement=StructureState.new(sets,possible,seed)
+        var chosen:usize?=none
+        for i in placement.possible{if sets.sets[i].id==set_name{chosen=some(i)}}
+        let idx=chosen ?? panic("actual stock structure set {set_name}")
+        placement.possible=[idx]
+        let Placement.RandomSpread{common,spacing,separation,triangular}=sets.sets[idx].placement else panic("ordinary random spread")
+        var positive=0;var negative=0
+        for q in 0i32..144i32{
+            let (cx,cz)=if set_name=="minecraft:shipwrecks" and q==0{(-46,28)}else{potential_chunk_cell(seed,none,common.salt,spacing,separation,triangular,(q%12)-6,(q/12)-6)}
+            let starts=create_structures(mut sw,mut pools,data,sets,mut placement,cx,cz)!
+            var rows=JavaHashMap<String,Tag>()
+            for s in starts{rows.insert(s.id.copy(),s.tag(false))}
+            var bytes=List<u8>();Tag.Compound(rows).write_unnamed(mut bytes)
+            println("start|{set_name}|{cx}|{cz}|{starts.len()}|{hex(bytes)}")
+            if starts.is_empty(){negative+=1}else{positive+=1}
+            if positive>=2 and negative>=2{break}
+        }
+        assert(positive>=1 and negative>=1,"positive/negative native actual {set_name}")
+    }
+    let setup=GenSetup{settings:String("minecraft:overworld"),blocks:blocks.copy(),fluids:fluids,biomes:biomes,table:table,uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,structures:true}
+    var generator=Generator.new(data,setup)!
+    let at=ChunkPos{x:-46,z:28}
+    let (chunk,rest)=generator.full(at.x,at.z)!
+    var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut raw)!
+    write(join(folder.copy(),"native-full.nbt"),raw.copy())!
+    let region=join(folder,"native-region");make_dir_all(region.copy())!
+    var storage=RegionStorage.new(region.copy(),true)
+    storage.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    storage.close()!
+    var cold=RegionStorage.new(region,true)
+    let body=cold.read_stored(at,mut logs)! ?? panic("native cold structure body")
+    let got=unpack(at,body,mut logs)! ?? panic("native region raw")
+    assert(got==raw,"cold native actual FULL")
+    cold.close()!
+    println("full|{at.x}|{at.z}|{raw.len()}|{hex(sha256(raw))}")
+}

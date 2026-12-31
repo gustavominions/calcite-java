@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.function.Function;
 
@@ -208,6 +209,70 @@ public final class ClimateBiomeSource {
                     if(kept==null&&last!=previous){low[col]=last;lowDepth[col]=qd;}
                 }
                 return b;
+            }
+        }
+
+        // Native valid_in_column_cached/all_in_column_cached: a separate
+        // proof lifetime for each ordinary structure column. The resolver's
+        // last leaf remains the one selected by the exact prefix visited.
+        private byte stockColumnOwner;
+        private long[] columnDepths;
+
+        boolean anyInColumn(int qx,int low,int high,int qz,Set<String> allowed){
+            return testColumn(qx,low,high,qz,allowed,true);
+        }
+        boolean allInColumn(int qx,int low,int high,int qz,Set<String> allowed){
+            return testColumn(qx,low,high,qz,allowed,false);
+        }
+        private boolean testColumn(int qx,int low,int high,int qz,Set<String> allowed,boolean any){
+            if(high<low)return !any;
+            // Do not lend the stock packed-tree proof to written/custom,
+            // contextual, differently bound, or out-of-world input.
+            if(stockColumnOwner==0)stockColumnOwner=(byte)(stockBlockEligible()?1:2);
+            if(stockColumnOwner!=1||low< -17||high>79||low==high
+                    ||qx< -7_500_000||qx>=7_500_000||qz< -7_500_000||qz>=7_500_000)
+                return scalarColumn(qx,low,high,qz,allowed,any);
+            var first=cachedClimateAtQuart(qx,low,qz);
+            long key=((long)qx<<32)|(qz&0xffff_ffffL);
+            int slot=(qx*73856093^qz*19349663)&2047;
+            if(climateKeys==null||climateKeys[slot]!=key||!safeDepthTarget(first))
+                return scalarColumn(qx,low,high,qz,allowed,any);
+            // Native samples the depth volume before walking the R-tree. The
+            // proved stock `gradient(Y)+offset(XZ)` graph already retains that
+            // raw f32 offset; preserve its exact addition/quantization at each
+            // Y. No point read, last-leaf update or biome decision is skipped.
+            int count=high-low+1;
+            if(columnDepths==null)columnDepths=new long[97];
+            float offset=climateDepthOffsets[slot];
+            for(int i=0;i<count;i++)columnDepths[i]=ClimateRouter.quantize(climate.climateDepthFromOffset(offset,low+i));
+            Node same=null,kept=null;long sameDepth=0,keptDepth=0;
+            for(int i=0;i<count;i++){
+                long qd=columnDepths[i];
+                var t=new ClimateRouter.Target(first.temperature(),first.humidity(),first.continentalness(),
+                        first.erosion(),qd,first.weirdness());
+                String biome;
+                if(!safeDepthTarget(t))biome=find(t);
+                else if(same!=null&&last==same&&qd<=sameDepth)biome=last.biome;
+                else if(kept!=null&&qd<=keptDepth){
+                    if(last==kept)biome=kept.biome;
+                    else if(last!=null&&last.distance(t)<=kept.distance(t))biome=last.biome;
+                    else {last=kept;biome=kept.biome;}
+                }else{
+                    Node previous=last;
+                    biome=find(t);
+                    if(qd<=tree.lo[4]&&last.lo[4]==tree.lo[4]){
+                        if(same==null){same=last;sameDepth=qd;}
+                        if(kept==null&&last!=previous){kept=last;keptDepth=qd;}
+                    }
+                }
+                if(allowed.contains(biome)==any)return any;
+            }
+            return !any;
+        }
+        private boolean scalarColumn(int qx,int low,int high,int qz,Set<String> allowed,boolean any){
+            for(int qy=low;;qy++){
+                if(allowed.contains(biomeAtQuart(qx,qy,qz))==any)return any;
+                if(qy==high)return !any;
             }
         }
 
