@@ -364,13 +364,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam){
         return searchDryStroll(attempts,land,cachedSeam,null,null);
     }
-    private boolean strollSupport(int state,boolean sheep){
-        return (state==STROLL_GRASS||sheep&&state==STROLL_DIRT)&&ResidentSpawnPosition.fullCollision(state);
+    private boolean strollSupport(int state,boolean sheep){return strollSupport(state,sheep,false);}
+    private boolean strollSupport(int state,boolean sheep,boolean blaze){
+        return (state==STROLL_GRASS||(sheep||blaze)&&state==STROLL_DIRT||blaze&&state==EMBEDDED_STONE)
+                &&ResidentSpawnPosition.fullCollision(state);
     }
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam,String species,
             java.util.function.ToDoubleFunction<BlockPos> light){
         if(attempts.size()!=10||baseResidentReads==null)return null;
-        boolean sheep="minecraft:sheep".equals(species),mooshroom="minecraft:mooshroom".equals(species);
+        boolean sheep="minecraft:sheep".equals(species),mooshroom="minecraft:mooshroom".equals(species),blaze="minecraft:blaze".equals(species);
         var choices=new ArrayList<BlockPos>();
         try(var reads=new HeldCollisionReads(level)){
             for(var p:attempts){
@@ -389,7 +391,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 // stable_within's solid-render test precedes path type,
                 // and an air support rejects before any other block read.
                 if(climbExitAir(s))continue;
-                if(!strollSupport(s,sheep))return null;
+                if(!strollSupport(s,sheep,blaze))return null;
                 // The three-by-three native PathTypeStatic neighborhood
                 // is all one FULL column here, so cache hit/miss changes no
                 // source chunk keys. Any seam malus probe stays unproved.
@@ -405,7 +407,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++){
                     int sample=reads.state(p.offset(dx,dy,dz)).orElse(-1);
-                    if(dy==-1?!strollSupport(sample,sheep):!climbExitAir(sample))return null;
+                    if(dy==-1?!strollSupport(sample,sheep,blaze):!climbExitAir(sample))return null;
                 }
                 // Both LandRandomPos (no solid rise, no water) and
                 // DefaultRandomPos now have native WALKABLE, malus zero.
@@ -416,18 +418,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Grass is preferred by ordinary farm animals, but NOT by
         // mooshrooms (their mycelium geometry remains outside this cut).
         // Nonpreferred actual support uses the real level magic-light cost,
-        // not an invented equal score. Ties retain the earliest attempt.
+        // inverted for monsters, not an invented equal score. Ties retain
+        // the earliest attempt.
         BlockPos target=null;float best=Float.NEGATIVE_INFINITY;
         for(var p:choices){
             var below=p.offset(0,-1,0);
             baseResidentReads.load(below);
             int state=level.block(below).orElse(-1);
-            if(!strollSupport(state,sheep))return null;
+            if(!strollSupport(state,sheep,blaze))return null;
             float score;
-            if(!mooshroom&&state==STROLL_GRASS)score=10F;
+            if(!mooshroom&&!blaze&&state==STROLL_GRASS)score=10F;
             else{
                 if(light==null)return null;
                 score=(float)light.applyAsDouble(p)-.5F;
+                if(blaze)score=-score;
                 if(!Float.isFinite(score)||score<-.5F||score>.5F)return null;
             }
             if(score>best){best=score;target=p;}
@@ -3819,6 +3823,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,BlockPos goal,float width,float height){
         return neutralGroundPath(feet,goal,width,height,16,1,true,3);
     }
+    @Override public calcite.game.MobPathSearch.Path nativeGroundBlazePath(Vec3 feet,BlockPos goal,float width,float height){
+        return neutralGroundPath(feet,goal,width,height,48,1,false,3);
+    }
     @Override public calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,BlockPos goal,float width,float height,int maxFall){
         return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall);
     }
@@ -3878,6 +3885,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean stockGroundFollow(){return stockGroundNavigation();}
     @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return groundFence(feet,24);}
+    @Override public StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return groundFence(feet,56);}
     @Override public StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return groundFence(feet,43);}
     private StockGroundFollow.Fence groundFence(Vec3 feet,int radius){
         if(!stockGroundFollow())return null;

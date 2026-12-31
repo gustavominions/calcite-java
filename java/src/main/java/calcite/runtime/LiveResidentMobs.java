@@ -285,6 +285,7 @@ final class LiveResidentMobs {
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
             if(groundBreed!=null){groundBreed=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
+            if(blazeGround!=null){blazeGround=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(chickenTravel!=null){chickenTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(savedAmbientRandom!=null){savedAmbientRandom=null;ambientUnproved=true;}
             shortBurnExpected=-1;shortBurnTurn=false;
@@ -301,6 +302,7 @@ final class LiveResidentMobs {
         long groundSwingSequence;
         final LiveBlazeBehavior blaze;
         StockBlazeAir.State blazeAir;
+        StockBlazeGround.State blazeGround;
         boolean blazeRunning;
         WorldgenRandom.Legacy aiRandom;
         int panicTicks, targetScan, unseen;
@@ -594,6 +596,7 @@ final class LiveResidentMobs {
         if(mob!=null&&mob.groundBreed!=null)return Optional.of(mob.groundBreed.stroll().voice().random());
         if(mob!=null&&mob.chickenTravel!=null)return Optional.of(mob.chickenTravel.stroll().voice().random());
         if(mob!=null&&mob.blazeAir!=null)return Optional.of(mob.blazeAir.random());
+        if(mob!=null&&mob.blazeGround!=null)return Optional.of(mob.blazeGround.voice().random());
         if(mob!=null&&mob.groundZombie!=null)return Optional.of(mob.groundZombie.random());
         if(mob!=null&&mob.voidRandom!=null)return Optional.of(mob.voidRandom.snapshot());
         if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
@@ -1116,8 +1119,16 @@ final class LiveResidentMobs {
             if(mob.sheepEat==null)mob.ambientUnproved=true;
             add(mob);return true;
         }
-        // A continuous exact seeded stock Blaze can take the full
-        // private dry-air selector only from this actual saved constructor.
+        // A continuous exact seeded stock Blaze can take a private
+        // ground or dry-air selector only from this actual saved constructor.
+        if(canonicalBlazeGround(mob)&&ambientSounds!=null){
+            if(birth!=null)mob.blazeGround=StockBlazeGround.State.initial(birth.state());
+            else if(savedAmbientSeeds!=null){
+                var seed=savedAmbientSeeds.apply(id);
+                if(seed.isPresent())mob.blazeGround=StockBlazeGround.State.initial(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            }
+            if(mob.blazeGround!=null){add(mob);return true;}
+        }
         if(canonicalBlazeAir(mob)&&ambientSounds!=null){
             if(birth!=null)mob.blazeAir=StockBlazeAir.State.initial(birth.state());
             else if(savedAmbientSeeds!=null){
@@ -1362,6 +1373,15 @@ final class LiveResidentMobs {
                 &&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
                 &&m.fallDistance==0&&LiveItemEntities.boundedDryCarry(m.velocity)&&knownCarryPeer(m)&&m.equipment.isEmpty()
                 &&plainLifecycle(m.original.children())&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE;
+    }
+    private boolean canonicalBlazeGround(Mob m){
+        return m.blaze!=null&&m.ground&&!m.noAi()&&!m.noGravity&&m.persistent()&&m.followRange==48
+                &&m.health==m.type.health()&&m.home==null&&m.fireTicks==0&&m.air==300&&m.frozenTicks==0
+                &&m.death==0&&m.hurtTime==0&&m.damageCooldown==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.equipment.isEmpty()&&Double.doubleToRawLongBits(m.fallDistance)==0&&knownCarryPeer(m)
+                &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<=0&&m.velocity.y()>=-.2
+                &&plainLifecycle(m.original.children())&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                &&world.headlessFrameAudienceFree()&&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
     private boolean canonicalBlazeAir(Mob m){
         return m.blaze!=null&&!m.noAi()&&!m.ground&&m.health==m.type.health()&&m.home==null&&m.fireTicks==0
@@ -1872,6 +1892,13 @@ final class LiveResidentMobs {
                 // partial navigation or deliver a duplicate goal strike.
                 m.attackDelay=Math.max(m.attackDelay,m.groundZombie.untilAttack()+1);
                 m.groundZombie=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+            }
+            if(m.blazeGround!=null){
+                if(tickNativeBlazeGround(m,from,owner,blazeWet,gameTime)){
+                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                }
+                m.blazeGround=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
                 m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             if(m.blazeAir!=null){
@@ -2689,6 +2716,67 @@ final class LiveResidentMobs {
                 while(attacks.size()>4096)attacks.removeFirst();
             }
             return true;
+        }finally{world.discardNativeResidentReads();}
+    }
+    StockBlazeGround.State nativeBlazeGround(UUID id){var m=mobs.get(id);return m==null?null:m.blazeGround;}
+    private boolean tickNativeBlazeGround(Mob m,ChunkPos from,LiveItemEntities owner,boolean wet,long gameTime)throws IOException{
+        if(owner==null||ambientSounds==null||wet||inRain(m)||!canonicalBlazeGround(m)
+                ||mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||m.target!=null||m.blazeRunning||m.retaliating||m.externallyAlerted||m.wanderTarget!=null
+                ||m.movementEmissionLost||!world.residentSearchAccessible(from))return false;
+        var before=m.blazeGround;
+        if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        try{
+            var turn=StockBlazeGround.step(before,m.id,m.age+1,m.noAction+1,m.pos,m.eyeHeight(),m.velocity.y(),m.presentation.silent(),nativeFarmSearch(m));
+            if(turn==null)return false;
+            var selected=turn.next();var nav=selected.nav();var fence=selected.fence();
+            if(turn.started()){
+                var goal=selected.target();
+                if(goal==null||goal.y()!=m.pos.y())return false;
+                var path=world.nativeGroundBlazePath(m.pos,goal,(float)m.width(),(float)m.height());
+                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                fence=world.nativeGroundBlazeFence(m.pos);if(fence==null)return false;
+                nav.request(path,m.pos,1.0);
+            }
+            var waypoint=nav.tick(m.pos,(float)m.width(),true,gameTime);
+            if(waypoint!=null){
+                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                if(y==null||y!=m.pos.y())return false;
+                nav.groundedWanted(y);
+            }
+            nav.controls(m.pos,(double).23F);
+            var entry=new Vec3(m.velocity.x(),turn.wantedY(),m.velocity.z());
+            var control=StockGroundMotion.control(m.pos,entry,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
+            if(control.lifted()||control.jump().moving())return false;
+            var wanted=control.wanted();
+            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
+            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+            var move=floor.move();var at=move.position();
+            if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            boolean step=distance>m.nextEmissionStep;ResidentIdleAmbient.Sound sound=null;
+            if(step){
+                var block=world.stockSlimeStep(at);
+                if(block==null||!owner.noSlimeReceivers(at)||!world.noSlimeReceivers(at)
+                        ||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,(float)m.width(),(float)m.height(),wanted,true,false))return false;
+                sound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:"+block,calcite.wire.PlaySoundPackets.Source.HOSTILE,.15F,0),at,1F);
+            }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
+            if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
+            m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
+            if(m.look==null)m.look=new ResidentLookControl(m.yaw);
+            m.yaw=control.yaw();var idle=selected.idle();
+            if(idle!=null)m.look.at(new Vec3(m.pos.x()+idle.relX(),m.pos.y(),m.pos.z()+idle.relZ()),m.eyeHeight(),10F);
+            nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
+            m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
+            m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),0,wanted.z()),true,false);
+            m.blazeGround=null;relocate(m,at);m.ground=true;m.blaze.restore(selected.behavior());
+            m.blazeGround=new StockBlazeGround.State(selected.voice(),idle,selected.strolling(),selected.target(),nav,fence,selected.behavior());
+            if(m.nativeBodyRandom)m.aiRandom.restore(selected.voice().random());
+            finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}
     }
     private boolean tickNativeBlazeAir(Mob m,ChunkPos from,LiveItemEntities owner,boolean wet)throws IOException{

@@ -392,6 +392,7 @@ public final class LiveItemEntities {
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
+        default calcite.game.MobPathSearch.Path nativeGroundBlazePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height,int maxFall){return null;}
         default StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return null;}
         /** Negative native RemoveBlockGoal sweep, only over current FULL holders. */
@@ -409,6 +410,7 @@ public final class LiveItemEntities {
 
 
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
+        default StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
         default calcite.game.BlockPos groundNavigationTarget(calcite.game.BlockPos at){return null;}
@@ -2959,6 +2961,7 @@ public final class LiveItemEntities {
 
     List<calcite.game.BlockPos> nativeGroundEntityPath(UUID victim){check();return mobs.nativeGroundEntityPath(victim);}
     LiveBlazeBehavior.View blazeAirView(UUID victim){check();return mobs.blazeAirView(victim);}
+    StockBlazeGround.State nativeBlazeGround(UUID victim){check();return mobs.nativeBlazeGround(victim);}
     void mobVoid(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,4,LiveResidentMobs.HitKind.VOID),target.position(),null,false,null);
         if(effect!=null)effect.run();
