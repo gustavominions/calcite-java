@@ -506,12 +506,25 @@ public final class ItemEntityAnvil {
         if(edits.isEmpty()||edits.size()>16)return false;
         long held=0;var identities=new HashSet<IntArrayTag>();
         for(var edit:edits){
-            var pos=edit.getKey();var packed=edit.getValue().payload;
-            if(packed==null||before.get(pos).digest().isEmpty()
-                    ||(packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)return false;
-            held+=packed.length;if(held>(16L<<20))return false;
-            var prior=ordinaryStationaryStone(before.get(pos));var next=ordinaryStationaryStone(after.get(pos));
-            if(prior==null||!prior.equals(next)||!identities.add(prior.uuid()))return false;
+            var pos=edit.getKey();var publication=edit.getValue();var packed=publication.payload;
+            var source=before.get(pos);var prior=ordinaryStationaryStone(source);
+            if(prior==null||source.digest().isEmpty()||!identities.add(prior.uuid()))return false;
+            var target=after.get(pos);
+            if(packed==null){
+                // Ordinary last-tick loose-item deletion uses the same held
+                // inline descriptor and exact clear witness as a retained
+                // body. Other clears keep the original exclusive path.
+                var clear=publication.clear;
+                if(clear==null||clear.external||target==null||!target.position.equals(pos)
+                        ||target.digest.isPresent()||!target.entities.isEmpty()
+                        ||!new ShortTag((short)(calcite.game.DroppedItem.LIFETIME-1)).equals(source.entities.getFirst().children().get("Age")))return false;
+                held+=clear.record.length;
+            }else{
+                if((packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256
+                        ||!prior.equals(ordinaryStationaryStone(target)))return false;
+                held+=packed.length;
+            }
+            if(held>(16L<<20))return false;
         }
         // No external/current missing sidecars in the actual region. The
         // still-held writable descriptor rechecks these exact source bodies.

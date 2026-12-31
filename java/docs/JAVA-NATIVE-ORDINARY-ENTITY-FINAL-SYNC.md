@@ -12,17 +12,17 @@ compound journal callback can select it. The online
 startup notice describes both narrow scopes explicitly.
 
 Each actual selected physical entity region group
-contains at most 16 existing nonempty inline current
+contains at most 16 existing nonempty inline source
 sidecar slots, <=16MiB packed data, with one ordinary
 stationary unowned stone item each. The UUID/position
-and item identity match before and after; exact typed
+and item identity match before and after on retained rows; exact typed
 age/count/health/pickup delay and ordinary optional
 shared-body fields are supported (zero motion,
 finite rotation, zero fall distance, typed ground,
 portal and invulnerability counters). There is no
 data normalization or new entity admission here.
 Unknown/custom/rider/owner/relocation/moving states,
-extra rows, different UUID/item/position, clear,
+extra rows, different UUID/item/position, other clears,
 new slot, external/orphan sidecar, unknown journal
 callback and over-bound groups retain the prior
 per-write durable physical path for the whole group.
@@ -81,7 +81,7 @@ publication/healthy close or journal retirement;
 the actual entity flush uncertainty path retains
 the source and next cold owner restores exact
 bodies. Three additional real direct control
-groups show clear, new inline slot and the
+groups show nonterminal clear, new inline slot and the
 caller-supplied wrapper around the production
 journal callback keep original exclusive direct
 write behavior. Separate online config startup
@@ -94,3 +94,59 @@ worker scheduler, all entity/terrain classes,
 native independent-folder loss continuation,
 provider storage or full sync-chunk-writes=false
 equivalence. No power-loss simulation or proof.
+
+
+## terminal ordinary loose-item expiry
+
+The native `ItemEntity.tick_after` removes the item
+at age 6000, `Saving` records an absent entity body
+as a zero-byte spatial intent, and `RegionStorage.write`
+flushes any body batch at each clear before issuing
+`RegionFile.clear` with the same sync policy.
+`RegionFile.clear` marks the header written and the
+late descriptor remains eligible for `sync_late`
+even in a region with only removals.
+
+The existing ordinary bound entity sync owner now
+also selects a canonical single stationary stone
+source at exactly the last live age (5999) if its
+next slot is absent. Inline exact clear witnesses,
+complete ordered journal callback, held physical
+digest and absent external sidecar rechecks, region
+size/identity limits and shared failure fencing are
+unchanged. No generic clear path or storage admission
+is broadened. Other ages and unknown/moving/external
+sources still take their original durable write path.
+
+`StockEntityExpiryRegionFenceTest` exercises the actual
+LiveItemEntities expiration and ordinary journaled
+flush with three rows: one expiry and one survivor
+in region 0, one expiry alone in region 1. The
+actual Calx fixture
+`java/tools/reference/stock_entity_expiry_region_sync_fixture.calx`
+uses `write_entities`, `Journal.add`, `RegionStorage.write`
+and two explicit `sync_late` operations; it reads the
+real Java before/after MCAs. All four cold source
+slots match as decoded NBT, including two absent
+tombstones, age+1 survivor and independent neighbor.
+Native source intent stays unchanged through both
+forces. Java default and coalesced survivor bytes
+are identical, independent neighbor and terrain
+are untouched.
+
+JDK21 JFR metadata forces: mixed MCA 4→1, clear-only
+MCA 2→1 (6→2, −66.7% total); retained unknown-field
+mixed source remains 4 while the other canonical
+region uses 1. Three real halted process cuts
+(first written, second synced, and completed receipt),
+a resurfaced earlier physical header/body fixture
+at the first cut, and an actual closed-channel force
+failure replay exactly from the retained journal.
+Failed force keeps the subsequent physical region
+unwritten and forbids checkpoint retirement. A healthy
+fully drained ordinary entity save retires its old
+source journal only after the final force/close.
+Existing nonterminal clear/new/override controls and
+empty-sidecar regression still pass. These are scoped
+physical durability and sync-count results, not a
+throughput measurement or broader #1779 closure.

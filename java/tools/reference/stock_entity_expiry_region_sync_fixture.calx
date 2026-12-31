@@ -1,0 +1,107 @@
+// CAL-2864 / D2665: ordinary known last-tick item clears with retained
+// entity in the same RegionStorage group, and another clear-only region.
+module test.stock_entity_expiry_region_sync_fixture
+
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import java.uuid.{Uuid}
+import std.env.{args}
+import std.fs.{make_dir_all,remove_dir_all,temp_dir,write,read}
+import std.path.{join}
+import storage.entities.{write_entities}
+import storage.region.{Compression}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.rescue.{Journal,JournalSetup,journal_files,read_journal,spatial_key}
+import world.pos.{ChunkPos}
+
+const FOLDER: str="dimensions/minecraft/overworld/entities"
+fn physical(folder: String,pos: ChunkPos) -> Tag? {
+    var lines=List<Entry>()
+    var file=RegionStorage.new(folder,false)
+    let result=file.read(pos,mut lines)!
+    file.close()!
+    assert(lines.is_empty(),"entity physical source diagnostics")
+    return result
+}
+fn image(phase: str,pos: ChunkPos) -> Tag? {
+    return physical(join(args()[0].copy(),phase),pos)
+}
+fn age(tag: Tag) -> i16 {
+    let Tag.Compound(fields)=tag else panic("entity root")
+    let Tag.List(rows)=fields["Entities"] else panic("entity list")
+    assert(rows.len()==1,"one stock item")
+    let Tag.Compound(row)=rows[0] else panic("entity row")
+    let Tag.Short(value)=row["Age"] else panic("item age")
+    return value
+}
+
+pub fn main(){
+    assert(args().len()==1,"actual Java witness directory needed")
+    let dir=join(temp_dir()!,"native_entity_expiry_region_sync_{Uuid.random().to_string()}")
+    let world=join(dir.copy(),"world")
+    let regions=join(world.copy(),FOLDER)
+    let logs=join(dir.copy(),"logs")
+    make_dir_all(regions.copy())!
+    make_dir_all(logs.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let a=ChunkPos{x:0,z:0}
+    let b=ChunkPos{x:1,z:0}
+    let c=ChunkPos{x:32,z:0}
+    let other=ChunkPos{x:2,z:0}
+    let positions=[a,b,c,other]
+    var lines=List<Entry>()
+    var initial=RegionStorage.new(regions.copy(),true)
+    for at in positions {
+        let before=image("before",at) ?? panic("missing Java old entity")
+        assert(age(before.copy())==if at==a or at==c {5999i16} else {20i16},"exact native age source")
+        initial.write([(at,some(encode_tag(before,Compression.Deflate)))],11,mut lines)!
+    }
+    initial.close()!
+    let empty_a=write_entities(a,none)
+    let empty_c=write_entities(c,none)
+    assert(empty_a==none and empty_c==none and image("after",a)==none and image("after",c)==none,"native expiry tombstones")
+    let survivor=image("after",b) ?? panic("survivor missing")
+    assert(age(survivor.copy())==21i16,"survivor aged")
+    let Tag.Compound(fields)=survivor.copy() else panic("entity root")
+    let Tag.List(entities)=fields["Entities"] else panic("survivor entity list")
+    let encoded=write_entities(b,some(entities.copy())) ?? panic("native body")
+    assert(encoded==survivor,"actual native entity NBT owner")
+    let packed=encode_tag(encoded,Compression.Deflate)
+    var journal=Journal.open(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("expiry"),started_ms:1,prefix:String("journal")},world.copy(),mut lines)
+    let rows: List<(String, u64, List<u8>)>=[(spatial_key(String(FOLDER),a),29u64,List<u8>()),(spatial_key(String(FOLDER),b),29u64,packed.copy()),
+        (spatial_key(String(FOLDER),c),29u64,List<u8>())]
+    journal.add(29,rows.copy(),mut lines)
+    let files=journal_files(logs.copy(),String("journal"))
+    assert(files.len()==1,"one actual durable native journal")
+    let source=read(files[0].1.copy())!
+    let parsed=read_journal(source.copy())
+    assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==1,"complete native journal")
+    let batch=parsed.batches[0].copy()
+    assert(batch.tick==29 and batch.records.len()==3,"complete grouped native source")
+    for i in 0usize..3 {
+        assert(batch.records[i].key==rows[i].0 and batch.records[i].tick==rows[i].1 and batch.records[i].payload==rows[i].2,"native ordered source")
+    }
+    for at in positions {assert(physical(regions.copy(),at)==image("before",at),"source before journal")}
+    println("journaled 3 rows: empty, survivor, empty")
+    var store=RegionStorage.new(regions.copy(),false)
+    var syncs=Receiver<i64>()
+    store.watch_syncs(syncs.sender())
+    store.write([(a,none),(b,some(packed)),(c,none)],77,mut lines)!
+    let late=store.late()
+    assert(late.len()==2 and syncs.next()==none and store.why_lost()==none,"retained mixed and clear-only region")
+    for at in positions {assert(physical(regions.copy(),at)==image("after",at),"exact native after visible")}
+    println("written 2 late files: mixed and clear-only")
+    for key in late {
+        store.sync_late(key)!
+        assert(syncs.next()==some(key) and read(files[0].1.copy())! == source,"explicit native sync while journal retained")
+    }
+    assert(syncs.next()==none and store.late().is_empty() and store.why_lost()==none,"two exact final fences")
+    println("synced 2 explicit native forces")
+    store.close()!
+    journal.close()
+    for at in positions {assert(physical(regions.copy(),at)==image("after",at),"native cold exact physical slots")}
+    assert(lines.is_empty(),"unexpected native diagnostics")
+    println("cold 4 physical slots exact to Java (2 tombstones, survivor, independent)")
+    remove_dir_all(dir)!
+}
