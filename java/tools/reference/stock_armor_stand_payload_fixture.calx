@@ -1,0 +1,88 @@
+// Actual pinned native ArmorStand own-data load/save, no living ticks or actions.
+module test.stock_armor_stand_payload_fixture
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.living.{LivingFacts,ArmorStand}
+import world.entity_data.{HEAD_POSE,BODY_POSE,LEFT_ARM_POSE,RIGHT_ARM_POSE,LEFT_LEG_POSE,RIGHT_LEG_POSE}
+import world.uuids.{uuid_tag}
+fn full(n:String)->Identifier{if let i=n.find(":"){return Identifier{namespace:n[..i],path:n[i+1..]}};return Identifier{namespace:"minecraft",path:n.copy()}}
+fn registry(index:usize,name:str)->Registry{var r=Registry.new(full(String(name)),false);for n in builtin_entries(index){r.add(full(n),none)};return r}
+fn bytes(t:Tag)->List<u8>{var b=List<u8>();t.write_unnamed(mut b);return b}
+fn hex(b:List<u8>)->String{let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])};return out}
+fn cmp(t:Tag)->JavaHashMap<String,Tag>{let Tag.Compound(m)=t else panic("compound");return m.copy()}
+fn ts(s:str)->Tag{return parse(String(s))!}
+fn read(raw:List<u8>)->JavaHashMap<String,Tag>{var at=0usize;var quota=Accounter.unlimited();let t=read_unnamed(raw,mut at,mut quota)!;assert(at==raw.len(),"physical NBT");return cmp(t)}
+fn bits(f:f32)->u32{return if f.is_nan(){0x7fc00000u32}else{f.to_bits()}}
+fn bool_field(on:bool,mode:i32)->Tag{
+    if mode%4==0{return Tag.Byte(if on{1i8}else{0i8})}
+    if mode%4==1{return Tag.Int(if on{257}else{256})}
+    if mode%4==2{return Tag.Float(if on{-0.25f32}else{0.75f32})}
+    return if on {Tag.Double(1111.0)} else {Tag.Str(String("invalid"))}
+}
+fn pose(mode:i32,case:i32)->Tag?{
+    if mode==0{return none}
+    if mode==1{return some(ts(#"{Head:[0f,0f,0f],Body:[0f,0f,0f],LeftArm:[-10f,0f,-10f],RightArm:[-15f,0f,10f],LeftLeg:[-1f,0f,-1f],RightLeg:[1f,0f,1f]}"#))}
+    if mode==2{return some(ts(#"{Head:[725.5f,-361f,359.9f,19f],Body:[I;370,-731,7],LeftArm:[L;999,-999,17],RightArm:[-31d,29d,77d],LeftLeg:[B;1,2,3,4],RightLeg:[-10s,8b,-13f]}"#))}
+    if mode==3{return some(ts(#"{Head:[-360f,360f,-720f],Body:[-720f,0f,0f],LeftArm:[-10f,-360f,-10f]}"#))}
+    if mode==4{return some(ts(#"{LeftArm:[15f,37f,29f],RightLeg:[-23f,1f,0f],UnknownPose:{keep:1}}"#))}
+    if mode==5{return some(ts(#"{Head:[15f,37f,29f],Body:[0f,1f],RightArm:[2f,3f,4f]}"#))}
+    if mode==6{return some(ts(#"{Head:[1b,"bad",2f,3d,99f],RightLeg:["skip",71s,72b,73d],UnknownPose:[1f]}"#))}
+    if mode==7{
+        let z=0.0f32;let pos=1.0f32/z;let neg=-pos;let nan=z/z
+        var m=JavaHashMap<String,Tag>();m.insert(String("Head"),Tag.List([Tag.Float(pos),Tag.Float(neg),Tag.Float(nan)]));m.insert(String("Body"),Tag.List([Tag.Float(-360.0f32),Tag.Float(nan),Tag.Float(11.0f32)]));return some(Tag.Compound(m))
+    }
+    if mode==8{return some(ts(#"{Head:[B;11,-22,33,44],Body:[L;16777219,-16777219,3,5],LeftLeg:[I;100,-100,361,7]}"#))}
+    if mode==9{return some(Tag.Str(String("wrong shape")))}
+    if mode==10{return some(ts(#"{Head:[11f,22f,33f],LeftLeg:["bad",1f,"bad",2f]}"#))}
+    if mode==11{return some(ts(#"{UnknownPose:[5f,6f,7f],Unused:6}"#))}
+    var m=JavaHashMap<String,Tag>();var n=u64.wrap(case)*0x9e3779b97f4a7c15u64
+    for key in ["Head","Body","LeftArm","RightArm","LeftLeg","RightLeg"]{
+        var a=List<Tag>();for _ in 0..3{n=n*6364136223846793005u64+1442695040888963407u64;let b=i32.wrap((n>>32)&65535u64)-32768;a.push(Tag.Float(f32.nearest(b)/7.0f32))};m.insert(String(key),Tag.List(a))
+    }
+    return some(Tag.Compound(m))
+}
+fn attrs(mode:i32)->Tag?{
+    if mode==0{return none}
+    if mode==1{return some(ts(#"[{id:"minecraft:scale",base:0.25d}]"#))}
+    if mode==2{return some(ts(#"[{id:"scale",base:-1.5d}]"#))}
+    if mode==3{return some(ts(#"[{id:":scale",base:18f}]"#))}
+    if mode==4{return some(ts(#"[{id:"minecraft:scale",base:1.375d,modifiers:[]},{id:"unknown:scale",base:9d}]"#))}
+    if mode==5{return some(ts(#"[{id:"scale"}]"#))}
+    if mode==6{return some(ts(#"[{id:"scale",base:0.4d},{id:"minecraft:scale",base:2.4d},{id:"scale",base:"invalid"}]"#))}
+    return some(ts(#"[{id:"minecraft:scale",base:2d,modifiers:[{id:"local:unowned_scale",amount:0.5d,operation:"add_multiplied_total"}]}]"#))
+}
+fn owned(saved:JavaHashMap<String,Tag>)->Tag{
+    var out=JavaHashMap<String,Tag>()
+    for key in ["Invisible","Small","ShowArms","DisabledSlots","NoBasePlate","Marker","Pose"]{if saved.contains(key){out.insert(String(key),saved[key].copy())}};return Tag.Compound(out)
+}
+fn raw_pose(a:ArmorStand)->String{
+    var out=String()
+    for id in [HEAD_POSE,BODY_POSE,LEFT_ARM_POSE,RIGHT_ARM_POSE,LEFT_LEG_POSE,RIGHT_LEG_POSE]{let (x,y,z)=a.living.data.rotations(id);out.push_str(" {bits(x)} {bits(y)} {bits(z)}")}
+    return out
+}
+fn native_geometry(a:ArmorStand)->String{let b=a.living.body.copy();return "{bits(b.width)} {bits(b.height)} {bits(b.eyes)} {b.no_physics}"}
+fn emit(lf:LivingFacts,case:i32,flags:i32,pm:i32,sm:i32){
+    var f=cmp(ts(#"{id:"minecraft:armor_stand",Pos:[-20.5d,64d,65.5d],Motion:[0d,0d,0d],Rotation:[15f,0f],Fire:0s,Air:300s,Health:20f,OpaqueLocal:{keep:9}}"#))
+    f.insert(String("UUID"),uuid_tag((359i64,i64(case+1))))
+    let keys=["Invisible","Small","ShowArms","NoBasePlate","Marker","NoGravity"]
+    for i in 0..keys.len(){if ((flags+case+i32.wrap(i))%13!=0) or (flags&(1<<i32.wrap(i)))!=0{f.insert(String(keys[i]),bool_field((flags&(1<<i32.wrap(i)))!=0,case+i32.wrap(i)))}}
+    if case%5!=0{f.insert(String("DisabledSlots"),if case%3==0{Tag.Long(4294967296i64+i64(case))}else if case%3==1{Tag.Double(f64(case)-90.75)}else{Tag.Int(-case*32769)})}
+    if let p=pose(pm,case){f.insert(String("Pose"),p)}
+    if let a=attrs(sm){f.insert(String("attributes"),a)}
+    let raw=bytes(Tag.Compound(f));var lines=List<Entry>();let a=ArmorStand.loaded(lf,5u32,1,333i64,read(raw),mut lines)!
+    let first=a.saved();let canonical=bytes(first);let b=ArmorStand.loaded(lf,5u32,2,444i64,read(canonical),mut lines)!
+    println("{case} {flags} {pm} {sm} {hex(raw)} {hex(bytes(owned(cmp(first))))} {hex(canonical)} {hex(bytes(owned(cmp(b.saved()))))} {a.flags()} {native_geometry(a)}{raw_pose(a)} {b.flags()} {native_geometry(b)}{raw_pose(b)}")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let lf=LivingFacts.new(f)
+    for c in 0..64{emit(lf,c,c,c%16,c%8)}
+    for c in 64..192{emit(lf,c,(c*19+7)%64,c%16,(c/16)%8)}
+}

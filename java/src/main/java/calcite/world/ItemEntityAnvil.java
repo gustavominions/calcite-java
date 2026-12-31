@@ -36,6 +36,15 @@ public final class ItemEntityAnvil {
             }
             return List.copyOf(out);
         }
+        /** Detached native armor stand own pose/flags of actual physical
+         * rows; no live stand, permission or equipment action is enabled. */
+        public List<StockArmorStandPayload> stockArmorStands(){
+            var out=new ArrayList<StockArmorStandPayload>();
+            for(int i=0;i<entities.size();i++){
+                var view=StockArmorStandPayload.read(i,entities.get(i));if(view!=null)out.add(view);
+            }
+            return List.copyOf(out);
+        }
     }
     private record Clear(boolean external,byte[] record) {
         boolean matches(Clear actual) {
