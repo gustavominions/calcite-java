@@ -13,7 +13,7 @@ import worldgen.biome_manager.{Zoom}
 import worldgen.providers.{GenContext}
 import worldgen.state_providers.{Providers}
 import worldgen.predicates.{Readers}
-import worldgen.trees.{Grow, read_tree, grow, finish}
+import worldgen.trees.{Grow, Pos, read_tree, grow, finish, by_y, decorate}
 import worldgen.survive.{Env}
 import worldgen.shapes.{Shape,update_edges}
 import worldgen.density.{data_json}
@@ -38,14 +38,15 @@ fn main(){
     let grass=f.default_state(f.named_block("grass_block")!)
     let stone=f.default_state(f.named_block("stone")!)
     let sin=SinTable.new()
-    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"]
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"]
     for (kind,name) in kinds.enumerate(){
         var got=0
         var fancy=0
+        var yellow=0
         for seed in 0..10000{
             var random=TapedRandom.new(i64(seed))
             if random.next_int_below(7)!=0{continue}
-            let mega=kind>=6
+            let mega=kind>=6 and kind<8
             let selection=tree_for(mut random,"minecraft:{name}",if mega{[(1,0),(0,1),(1,1)]}else{[]})!
             let (id,offset)=selection
             if kind==0 {
@@ -57,10 +58,23 @@ fn main(){
                     got+=1
                 }
             }
+            if kind==8 {
+                if id=="minecraft:red_poplar" {
+                    if got>=12{continue}
+                    got+=1
+                } else if id=="minecraft:orange_poplar" {
+                    if fancy>=12{continue}
+                    fancy+=1
+                } else {
+                    assert(id=="minecraft:yellow_poplar")
+                    if yellow>=12{continue}
+                    yellow+=1
+                }
+            }
             assert(not mega or offset==some((0,0)))
             var providers=Providers.new()
             let tree=read_tree(mut providers,data,f,rd,map_of(data_json(data,String(id),"configured_feature")!)!)!
-            assert(tree.decorators.is_empty())
+            assert(if kind==8{tree.decorators.len()==1}else{tree.decorators.is_empty()})
             for scene in 0..2{
                 var rando=random.copy()
                 var chunks=List<RegionChunk>()
@@ -76,6 +90,14 @@ fn main(){
                 region.journal=some(List<Placing>())
                 var growth=Grow.new()
                 let made=grow(e,providers,sin,mut region,mut rando,tree,mut growth,8,5,8)!
+                if made and not growth.is_empty() and not tree.decorators.is_empty(){
+                    let trunks=by_y(growth.trunks)
+                    let leaves=by_y(growth.foliage)
+                    let roots=if let rs=growth.roots{by_y(rs)}else{List<Pos>()}
+                    for dec in tree.decorators{
+                        decorate(e,providers,mut region,mut rando,tree.tags,mut growth,dec,trunks,leaves,roots)!
+                    }
+                }
                 let placed=made and not growth.is_empty() and finish(e,mut region,mut rando,tree,growth)!
                 println("S\t{kind}\t{seed}\t{scene}\t{id}\t{if placed{1}else{0}}\t{rando.raw_seed_if_untaped()!}")
                 var edge:Shape?=none
@@ -106,9 +128,13 @@ fn main(){
                     }
                 }
             }
-            if kind!=0{got+=1}
-            if got>=6 and (kind!=0 or fancy>=6){break}
+            if kind==8 {
+                if got==12 and fancy==12 and yellow==12{break}
+            }else{
+                if kind!=0{got+=1}
+                if got>=6 and (kind!=0 or fancy>=6){break}
+            }
         }
-        assert(got==6 and (kind!=0 or fancy==6))
+        assert(if kind==8{got==12 and fancy==12 and yellow==12}else{got==6 and (kind!=0 or fancy==6)})
     }
 }

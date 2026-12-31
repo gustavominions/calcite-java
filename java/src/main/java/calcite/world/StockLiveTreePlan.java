@@ -11,11 +11,12 @@ public final class StockLiveTreePlan {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final int DIRT=state("dirt"),GRASS=state("grass_block"),STONE=state("stone"),AIR=state("air");
+    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
     private static final int SIDE=12,DOWN=2,UP=23;
     private static final Set<String> NAMES=Set.of("oak","fancy_oak","birch","spruce","jungle_tree_no_vine",
-            "acacia","cherry","dark_oak","pale_oak_bonemeal");
+            "acacia","cherry","dark_oak","pale_oak_bonemeal","red_poplar","orange_poplar","yellow_poplar");
     private static final Set<String> SAPLINGS=Set.of("oak_sapling","birch_sapling","spruce_sapling",
-            "jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling");
+            "jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling");
     private final FeatureFacts facts;
     private final Map<String,TreeDecoration> compiled=new HashMap<>();
     public record Write(BlockPos pos,int before,int after,int flags){}
@@ -56,7 +57,7 @@ public final class StockLiveTreePlan {
     private static boolean safeTreeState(int s){
         if(simple(s))return true;
         String n=name(s),text=R.commandText(s);
-        return n.endsWith("_log")||n.endsWith("_leaves")&&text.contains("persistent=false")&&text.contains("waterlogged=false");
+        return n.equals("shelf_mushroom")||n.endsWith("_log")||n.endsWith("_leaves")&&text.contains("persistent=false")&&text.contains("waterlogged=false");
     }
     StockLiveTreePlan(FeatureFacts facts){this.facts=facts;}
     public static StockLiveTreePlan open(Path facts)throws IOException{return new StockLiveTreePlan(FeatureFacts.open(facts));}
@@ -66,6 +67,7 @@ public final class StockLiveTreePlan {
             case "fancy_oak" -> "oak_sapling";
             case "jungle_tree_no_vine" -> "jungle_sapling";
             case "pale_oak_bonemeal" -> "pale_oak_sapling";
+            case "red_poplar","orange_poplar","yellow_poplar" -> "poplar_sapling";
             default -> feature+"_sapling";
         };
     }
@@ -76,6 +78,7 @@ public final class StockLiveTreePlan {
         String feature=switch(sapling){
             case "dark_oak_sapling","pale_oak_sapling"->null;
             case "jungle_sapling"->"jungle_tree_no_vine";
+            case "poplar_sapling"->"red_poplar";
             case "oak_sapling","birch_sapling","spruce_sapling","acacia_sapling","cherry_sapling"->sapling.substring(0,sapling.length()-8);
             default->throw new IllegalArgumentException("unadmitted sapling");
         };
@@ -139,12 +142,25 @@ public final class StockLiveTreePlan {
         try{
             var tree=compiled.computeIfAbsent(feature,id->{
                 var config=SurfaceAssets.map(facts.definition("feature",id));
-                if(!SurfaceAssets.text(config.get("type")).equals("minecraft:tree")||
-                    !ClimateRouter.list(config.get("decorators")).isEmpty()||config.containsKey("root_placer"))throw new Outside();
+                var decorators=ClimateRouter.list(config.get("decorators"));
+                boolean poplar=saplingOf(id).equals("poplar_sapling");
+                boolean admitted=poplar?decorators.size()==1&&SurfaceAssets.text(SurfaceAssets.map(decorators.getFirst()).get("type")).equals("minecraft:shelf_mushroom"):
+                        decorators.isEmpty();
+                if(!SurfaceAssets.text(config.get("type")).equals("minecraft:tree")||!admitted||config.containsKey("root_placer"))throw new Outside();
                 var providers=new FeatureProviders(facts,new FeaturePredicates(facts,new CarverProviders.Bounds(min,max-min,0)));
                 return new TreeDecoration(config,providers,facts,()->{throw new Outside();});
             });
             success=tree.place(region,random,new Pos(root.x(),root.y(),root.z()));
+            // The only newly admitted decorator is the authored stock shelf.
+            // Its final attached face must still be the full poplar trunk,
+            // so deferred live shape notices cannot cause unplanned removal.
+            for(var w:capture.writes)if(R.blockType(w.after())==SHELF){
+                if(!saplingOf(feature).equals("poplar_sapling"))throw new Outside();
+                int face=FeaturePredicates.facing(w.after());
+                var o=w.pos();var p=new Pos(o.x(),o.y(),o.z());
+                int support=region.state(FeaturePredicates.step(p,face^1));
+                if(!name(support).equals("poplar_log")||!facts.sturdy(support,face))throw new Outside();
+            }
         }catch(Outside|FeatureRegion.OutOfRegion|UnsupportedOperationException unsupported){return Optional.empty();}
         // A refusal after partial placement is not a known no-op.
         if(!success&&!capture.writes.isEmpty()||success&&(capture.writes.isEmpty()||capture.edges.isEmpty()))return Optional.empty();

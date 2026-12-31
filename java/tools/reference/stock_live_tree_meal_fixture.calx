@@ -12,7 +12,7 @@ import worldgen.biome_manager.{Zoom}
 import worldgen.providers.{GenContext}
 import worldgen.state_providers.{Providers}
 import worldgen.predicates.{Readers}
-import worldgen.trees.{Grow, read_tree, grow, finish}
+import worldgen.trees.{Grow, Pos, read_tree, grow, finish, by_y, decorate}
 import worldgen.survive.{Env}
 import worldgen.density.{data_json}
 import worldgen.codec.{map_of,field,type_of,int_of}
@@ -52,9 +52,17 @@ impl MealLevel{
     fn grow_feature(mut self,id:String,x:i32,y:i32,z:i32)->bool ! Thrown {
         var providers=Providers.new()
         let tree=read_tree(mut providers,self.data,self.e.facts,self.rd,map_of(data_json(self.data,id,"configured_feature")!)!)!
-        assert(tree.decorators.is_empty())
+        assert(tree.decorators.is_empty() or id=="minecraft:red_poplar" or id=="minecraft:orange_poplar" or id=="minecraft:yellow_poplar")
         var growth=Grow.new()
         let made=try grow(self.e,providers,self.sin,mut self.region,mut self.random,tree,mut growth,x,y,z)
+        if made and not growth.is_empty() and not tree.decorators.is_empty(){
+            let logs=by_y(growth.trunks)
+            let leaves=by_y(growth.foliage)
+            let roots=if let rs=growth.roots{by_y(rs)}else{List<Pos>()}
+            for dec in tree.decorators{
+                try decorate(self.e,providers,mut self.region,mut self.random,tree.tags,mut growth,dec,logs,leaves,roots)
+            }
+        }
         return made and not growth.is_empty() and try finish(self.e,mut self.region,mut self.random,tree,growth)
     }
 }
@@ -75,17 +83,18 @@ fn main(){
     let grass=f.default_state(f.named_block("grass_block")!)
     let stone=f.default_state(f.named_block("stone")!)
     let sin=SinTable.new()
-    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"]
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"]
     for (kind,name) in kinds.enumerate(){
         let block=f.named_block(String(name))!
         for stage in 0..2{
             for scene in 0..4{
-                if (scene==2 and kind<6) or (scene==3 and kind>=6){continue}
-                let mega=kind>=6 and scene!=2
+                let paired=kind>=6 and kind<8
+                if (scene==2 and not paired) or (scene==3 and paired){continue}
+                let mega=paired and scene!=2
                 let py=if scene==3{28}else{5}
                 let selected=(if mega{9}else{8},py,if mega{9}else{8})
                 let planted=f.with_int(f.default_state(block),String("stage"),stage)!
-                for seed in 0..16{
+                for seed in 0..(if kind==8{64}else{16}){
                     var chunks=List<RegionChunk>()
                     var zoomed=List<Shared<List<i32>>>()
                     for _ in 0..9{

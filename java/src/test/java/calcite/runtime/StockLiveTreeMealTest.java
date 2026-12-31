@@ -28,7 +28,8 @@ public final class StockLiveTreeMealTest {
     private static final UUID PLAYER=new UUID(102,774);
     private static final int MEAL=StockItemData.id("minecraft:bone_meal");
     private static final int AIR=s("air"),DIRT=s("dirt"),GRASS=s("grass_block"),STONE=s("stone");
-    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"};
+    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"};
+    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
     private record Write(BlockPos pos,int state,int flags){}
     private record Row(int kind,int stage,int scene,int seed,boolean used,long random,List<Write> writes,List<String> ticks){}
     private static int s(String n){return BlockStateSyntax.parse(R,n,false).state();}
@@ -48,7 +49,7 @@ public final class StockLiveTreeMealTest {
             }
         }return out;
     }
-    private static boolean mega(Row r){return r.kind>=6&&r.scene!=2;}
+    private static boolean mega(Row r){return r.kind>=6&&r.kind<8&&r.scene!=2;}
     private static BlockPos selected(Row r){return new BlockPos(mega(r)?9:8,r.scene==3?28:5,mega(r)?9:8);}
     private static List<BlockPos> sources(Row r){
         int width=mega(r)?2:1;var result=new ArrayList<BlockPos>();
@@ -79,13 +80,20 @@ public final class StockLiveTreeMealTest {
         if(r.writes.stream().anyMatch(w->w.flags==818))return "rollback";
         return "advance";
     }
+    private static String poplarVariant(Row row){
+        if(row.kind!=8||!category(row).equals("tree"))return "";
+        String color=row.writes.stream().map(w->R.blockName(R.blockType(w.state)))
+                .filter(n->n.endsWith("_poplar_leaves")).findFirst().orElseThrow();
+        return color+":"+row.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF);
+    }
     public static void main(String[] args)throws Exception{
         Path facts=Path.of(args[0]);var nativeRows=rows(args.length>1?args[1]:null);
         var root=Files.createTempDirectory("stock-tree-meal");var unique=new LinkedHashMap<String,Row>();
         // One representative of each independent source outcome per
         // species/initial stage/scene. All the native rows remain sealed.
-        for(var r:nativeRows)unique.putIfAbsent(r.kind+":"+r.stage+":"+r.scene+":"+category(r),r);
-        int changes=0,ticks=0,trees=0,noChange=0,advance=0,rollback=0,refused=0,used=0,controls=0;
+        for(var r:nativeRows)unique.putIfAbsent(r.kind+":"+r.stage+":"+r.scene+":"+category(r)+":"+poplarVariant(r),r);
+        int changes=0,ticks=0,trees=0,noChange=0,advance=0,rollback=0,refused=0,used=0,controls=0,shelves=0;
+        var shelfTrees=new HashSet<String>();
         try{
             int run=0;
             for(var r:unique.values()){
@@ -127,10 +135,11 @@ public final class StockLiveTreeMealTest {
                     input.withPlayerEntity(ENTITY);input.withStockBoneMeal(origin->{eq(current.get().position(),origin);finishes.incrementAndGet();},
                         (h,send)->{swings.add(h);send.accept(PlayHeldInputBinding.swing(ENTITY,h,PlayerHeldInput.Animation.DEFAULT));});
                     sim.bindRandomTicks(()->0,random);sim.tickAt(false,0,0);trace.clear();
-                    if(category(r).equals("tree")&&controls<4){
+                    boolean guardedShelf=r.kind==8&&r.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF);
+                    if(category(r).equals("tree")&&(r.kind!=8&&controls<4||guardedShelf)){
                         // A chosen edit outside the user's allowed target
                         // set must reject before the actual stream or hand.
-                        var leaf=r.writes.stream().filter(w->w.flags==19&&!w.pos.equals(point)).findFirst().orElseThrow();
+                        var leaf=r.writes.stream().filter(w->guardedShelf?R.blockType(w.state)==SHELF:w.flags==19&&!w.pos.equals(point)).findFirst().orElseThrow();
                         protectedAt.set(leaf.pos);var cut=random.snapshot();
                         click(input,point,hand,1,self);
                         eq(cut,random.snapshot());eq(stack,stock.inventory().menuSlot(slot));eq(List.of(),trace);eq(List.of(),peers);eq(List.of(),swings);eq(0,finishes.get());eq(0,stats.value("minecraft:used","minecraft:bone_meal"));
@@ -163,9 +172,11 @@ public final class StockLiveTreeMealTest {
                     eq(expectedTicks.getOrDefault(c,List.of()),actual);ticks+=actual.size();
                 }
                 changes+=expected.size();if(r.used)used++;
+                for(var w:expected)if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(poplarVariant(r));}
                 switch(category(r)){case "tree"->trees++;case "advance"->advance++;case "nochange"->noChange++;case "rollback"->rollback++;default->refused++;}
             }
-            System.out.println(nativeRows.size()+" native source rows; "+unique.size()+" actual UseItemOn: "+used+" used ("+trees+" trees, "+advance+" stage, "+noChange+" no-change, "+rollback+" rollback), "+refused+" invalid, "+changes+" physical changed writes, "+ticks+" native cold leaf schedules, "+controls+" protected feature refusals; both hands and creative");
+            if(nativeRows.stream().anyMatch(r->r.kind==8))eq(Set.of("minecraft:red_poplar_leaves:true","minecraft:orange_poplar_leaves:true","minecraft:yellow_poplar_leaves:true"),shelfTrees);
+            System.out.println(nativeRows.size()+" native source rows; "+unique.size()+" actual UseItemOn: "+used+" used ("+trees+" trees, "+advance+" stage, "+noChange+" no-change, "+rollback+" rollback), "+refused+" invalid, "+changes+" physical changed writes, "+ticks+" native cold leaf schedules, "+controls+" protected feature refusals, "+shelves+" cold attached shelves; both hands and creative");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static final class Columns implements TicketedStockChunks.Storage{

@@ -67,6 +67,7 @@ final class LiveMatureSapling {
             case "jungle_sapling" -> one(cursor,"jungle_tree_no_vine");
             case "acacia_sapling" -> one(cursor,"acacia");
             case "cherry_sapling" -> one(cursor,"cherry");
+            case "poplar_sapling" -> switch(cursor.nextInt(3)){case 0->"red_poplar";case 1->"orange_poplar";default->"yellow_poplar";};
             default -> null; // dark/pale oak has no single-tree list
         };
     }

@@ -22,7 +22,8 @@ public final class StockLiveTreePlacementTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos AT=new BlockPos(8,5,8);
     private static final int AIR=s("air"),DIRT=s("dirt"),GRASS=s("grass_block"),STONE=s("stone");
-    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling"};
+    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"};
+    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
     private record Write(BlockPos pos,int state,int flags){}
     private record Row(int kind,int seed,int scene,String feature,boolean success,long random,List<Write> writes,List<String> ticks){}
     private static int s(String n){return BlockStateSyntax.parse(R,n,false).state();}
@@ -45,7 +46,7 @@ public final class StockLiveTreePlacementTest {
         return out;
     }
     private static List<BlockPos> sources(Row row){
-        int width=row.kind>=6?2:1;var result=new ArrayList<BlockPos>();
+        int width=row.kind>=6&&row.kind<8?2:1;var result=new ArrayList<BlockPos>();
         for(int z=0;z<width;z++)for(int x=0;x<width;x++)result.add(AT.offset(x,0,z));return result;
     }
     private static int sapling(Row r,BlockPos p){return s(NAMES[r.kind]+"[stage="+(p.equals(AT)?1:0)+"]");}
@@ -55,8 +56,9 @@ public final class StockLiveTreePlacementTest {
     public static void main(String[] args)throws Exception{
         var facts=Path.of(args[0]);var nativeRows=rows(args.length>1?args[1]:null);var root=Files.createTempDirectory("mature-stock-tree");
         var unique=new LinkedHashMap<String,Row>();
-        for(var row:nativeRows)unique.putIfAbsent(row.feature+":"+row.scene,row);
-        int changes=0,ticks=0,trees=0,refused=0;
+        for(var row:nativeRows)unique.putIfAbsent(row.feature+":"+row.scene+":"+
+                row.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF),row);
+        int changes=0,ticks=0,trees=0,refused=0,shelves=0;var shelfTrees=new HashSet<String>();
         try{
             int run=0;
             for(var r:unique.values()){
@@ -92,7 +94,7 @@ public final class StockLiveTreePlacementTest {
                     live.bindStockMatureSaplings(new LiveMatureSapling(world,blocks,StockLiveTreePlan.open(facts)));
                     sim.bindRandomTicks(()->0,random);sim.tickAt(false,0,0);trace.clear();
                     var selected=sources(r).getLast(); // exercise SE entry of mega footprint
-                    if(r.kind<6)selected=AT;
+                    if(r.kind<6||r.kind==8)selected=AT;
                     else {
                         world.replace(AT,s(NAMES[r.kind]+"[stage=0]"),2);
                         int mature=s(NAMES[r.kind]+"[stage=1]");world.replace(selected,mature,2);trace.clear();
@@ -132,8 +134,10 @@ public final class StockLiveTreePlacementTest {
                 for(String tick:r.ticks){String[] f=tick.split("\t");var c=new ChunkPos(Integer.parseInt(f[1])>>4,Integer.parseInt(f[3])>>4);expectedTicks.computeIfAbsent(c,ignored->new ArrayList<>()).add(tick);}
                 for(var col:byColumn.entrySet())eq(expectedTicks.getOrDefault(col.getKey(),List.of()),col.getValue());
                 changes+=expected.size();ticks+=actualTicks.size();if(r.success)trees++;
+                for(var w:expected)if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(r.feature);}
             }
-            System.out.println(unique.size()+" physical mature random-tick scenes, "+trees+" trees, "+changes+" ordered physical writes, "+ticks+" exact native cold leaf ticks, "+refused+" untouched sterile-window refusals, rollback and SE mega roots");
+            if(nativeRows.stream().anyMatch(r->r.kind==8))eq(Set.of("minecraft:red_poplar","minecraft:orange_poplar","minecraft:yellow_poplar"),shelfTrees);
+            System.out.println(unique.size()+" physical mature random-tick scenes, "+trees+" trees, "+changes+" ordered physical writes, "+ticks+" exact native cold leaf ticks, "+refused+" untouched sterile-window refusals, "+shelves+" cold attached shelves, rollback and SE mega roots");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static final class Columns implements TicketedStockChunks.Storage{
