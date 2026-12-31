@@ -1,0 +1,70 @@
+/// Native three dry age-based plant branches; no other stock plant source.
+module test.stock_dry_age_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+const BERRY_BUSH:u8=16u8
+const NETHER_WART:u8=17u8
+const COCOA:u8=18u8
+struct Plot{
+    sky:i32
+    block:i32
+    random:TapedRandom
+    posts:i32
+}
+impl Plot{
+    fn next_int_below(mut self,bound:i32)->i32{
+        let v=self.random.next_int_below(bound);println("D\t{bound}\t{v}");return v
+    }
+    fn light(self,sky:bool,x:i32,y:i32,z:i32)->i32{
+        let value=if sky{self.sky}else{self.block}
+        println("L\t{if sky{1}else{0}}\t{x}\t{y}\t{z}\t{value}");return value
+    }
+    fn set_block(self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        _=self;println("W\t{x}\t{y}\t{z}\t{state}\t{flags}");return true
+    }
+    // source brightness body inserted by reproduction script
+}
+fn raw_brightness_at_least(level:Plot,x:i32,y:i32,z:i32,darken:i32,min:i32)->bool{
+    return level.raw_brightness_at_least(x,y,z,darken,min)
+}
+fn post_at_block(f:Facts,level:mut Plot,event:str,x:i32,y:i32,z:i32,state:u32?)!Thrown{
+    _=f;level.posts+=1;println("E\t{x}\t{y}\t{z}\t{event}\t{state!}")
+}
+// source age bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let names=["sweet_berry_bush","nether_wart","cocoa"]
+    let faces=["north","east","south","west"]
+    for kind in 0..3{
+        let block=f.named_block(names[usize.wrap(kind)])!
+        for age in 0..(if kind==2{3}else{4}){
+            for side in 0..(if kind==2{4}else{1}){
+                var state=f.with_int(f.default_state(block),"age",age)!
+                if kind==2{state=f.with_name(state,"facing",faces[usize.wrap(side)])!}
+                for sky in [0,8,9,15]{
+                    for light in [0,8,9,15]{
+                        for index in 0..20{
+                            let seed=i64(index*4093+17)
+                            var plot=Plot{sky:sky,block:light,random:TapedRandom.new(seed),posts:0}
+                            println("C\t{kind}\t{age}\t{side}\t{sky}\t{light}\t{seed}\t{state}")
+                            dry_age(f,u8.wrap(kind+16),mut plot,state,8,8,8)!
+                            println("Q\t{plot.random.raw_seed_if_untaped()!}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

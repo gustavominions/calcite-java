@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.world.VanillaRandomBlockTick;
 import calcite.world.VanillaAgeTick;
+import calcite.world.StockDryAgeTick;
 import calcite.world.VanillaLeafStates;
 import calcite.world.VanillaBuddingTick;
 import calcite.world.VanillaStemTick;
@@ -145,7 +146,12 @@ final class LiveRandomBlockTicks {
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             return;
         }
-        var age = VanillaAgeTick.tick(before, () -> Math.max(level.light(pos.offset(0, 1, 0), false),
+        var dryAge=StockDryAgeTick.tick(before,()->{
+            var above=pos.offset(0,1,0);
+            // Native undarkened threshold; a bright sky avoids the block read.
+            return sky&&level.light(above,true)>=9||level.light(above,false)>=9;
+        },random);
+        var age = dryAge!=null?dryAge:VanillaAgeTick.tick(before, () -> Math.max(level.light(pos.offset(0, 1, 0), false),
                 sky ? level.light(pos.offset(0, 1, 0), true) : 0), random);
         if (age.state() != before) {
             try {
@@ -156,6 +162,7 @@ final class LiveRandomBlockTicks {
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             return;
         }
+        if(dryAge!=null)return; // native mutually exclusive selected age branch
         var farm=farmlandRain!=null&&STATES.blockType(before)==FARMLAND&&world.stablePassiveSupport()
                 ?new FarmlandReads():null;
         var result = VanillaRandomBlockTick.tick(before, at,
