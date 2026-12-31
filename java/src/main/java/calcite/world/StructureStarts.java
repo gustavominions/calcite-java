@@ -92,12 +92,16 @@ final class StructureStarts {
     /** Flat generation uses its own constant base column and fixed biome for structure decisions. */
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,
                     NoiseTerrain.Level level,FlatWorldSettings flat,ClimateBiomeSource source,JigsawPools pools) {
+        this(surfaces,assets,placement,seed,level,flat,source,pools,true);
+    }
+    StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,
+                    NoiseTerrain.Level level,FlatWorldSettings flat,ClimateBiomeSource source,JigsawPools pools,boolean adjusted) {
         this.assets=assets;this.surfaces=surfaces;this.placement=placement;this.seed=seed;this.level=level;
         jigsawPools=pools;possibleBiomes=Set.copyOf(source.possibleBiomes());
         // Native FlatLevelSource.getMinY is zero, distinct from the
         // level's bottom used by the actual flat columns and bounds.
         sea=-63;noiseBottom=0;gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
-        terrain=null;flatColumn=flat.column(level,true);
+        terrain=null;flatColumn=flat.column(level,adjusted);
         biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
         pristine=null;
     }

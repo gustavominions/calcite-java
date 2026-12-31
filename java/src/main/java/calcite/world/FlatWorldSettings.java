@@ -112,18 +112,32 @@ public final class FlatWorldSettings {
         return List.copyOf(fills);
     }
 
+    /** Only the ordinary stock fixed-plains snow-layer cut verified by
+     * the native first/later scheduler receipt gains the live phase.
+     * Other flat settings retain the existing adjusted cohort path. */
+    boolean stockInitialSnowLayerPhase(){
+        if(features||lakes||!biome.equals("minecraft:plains"))return false;
+        var reg=VanillaWorldRegistries.v26_4_1().blockStates();
+        var tag=(java.util.function.Function<String,Integer>)name->reg.decode(new calcite.wire.NbtCodec.StringTag("minecraft:"+name));
+        int snow=tag.apply("snow"),bedrock=tag.apply("bedrock"),grass=tag.apply("grass_block");
+        if(layers.length<3||layers[0]!=bedrock||layers[layers.length-2]!=grass||layers[layers.length-1]!=snow)return false;
+        var simple=java.util.Set.of(bedrock,tag.apply("stone"),tag.apply("dirt"),grass);
+        for(int i=0;i<layers.length-1;i++)if(!simple.contains(layers[i]))return false;
+        return true;
+    }
+
     NoiseTerrain.Column column(NoiseTerrain.Level level, boolean adjusted) {
         var p=ChunkProperties.vanilla26_4_1();
         return new FlatTerrain(level.minY(),level.height(),adjusted?adjustedLayers():layers,
                 s->p.height(s,MOTION_BLOCKING.mask()),s->p.height(s,OCEAN_FLOOR_WG.mask()),
-                s->p.height(s,WORLD_SURFACE_WG.mask())).column();
+                s->p.height(s,WORLD_SURFACE_WG.mask()),!adjusted).column();
     }
 
     public NoiseTerrain.Chunk terrain(NoiseTerrain.Level level, boolean adjusted) {
         var p=ChunkProperties.vanilla26_4_1();
         return new FlatTerrain(level.minY(),level.height(),adjusted?adjustedLayers():layers,
                 s->p.height(s,MOTION_BLOCKING.mask()),s->p.height(s,OCEAN_FLOOR_WG.mask()),
-                s->p.height(s,WORLD_SURFACE_WG.mask())).filled();
+                s->p.height(s,WORLD_SURFACE_WG.mask()),!adjusted).filled();
     }
 
     private static Object copyHolder(Object value) {

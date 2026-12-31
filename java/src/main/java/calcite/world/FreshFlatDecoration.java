@@ -16,6 +16,14 @@ import java.util.Optional;
 
 /** Detached flat-world terrain and feature generation with structures disabled. */
 public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
+    /** One live flat generator/scheduler lifetime. Native flips at the
+     * first DECORATE dispatch, not when that job finishes or is saved. */
+    static final class LayerPhase {
+        private final java.util.concurrent.atomic.AtomicBoolean adjusted=new java.util.concurrent.atomic.AtomicBoolean();
+        boolean adjusted(){return adjusted.get();}
+        void decorationDispatched(){adjusted.set(true);}
+    }
+    private final LayerPhase phase;
     private final ChunkPos center;
     private final long seed;
     private final NoiseTerrain.Level level;
@@ -38,18 +46,26 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
     }
     public static FreshFlatDecoration withoutStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
             FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockStructureTemplates templates) throws IOException {
-        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),null,templates);
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),null,templates,null);
     }
     public static FreshFlatDecoration withStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
             FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockWorldGeneration.Structures structures)
             throws IOException {
         return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),
-                Objects.requireNonNull(structures),structures.templates());
+                Objects.requireNonNull(structures),structures.templates(),null);
     }
 
+    static FreshFlatDecoration withLayerPhase(ChunkPos center,long seed,NoiseTerrain.Level level,
+            FlatWorldSettings settings,SurfaceAssets surfaces,Path featureFacts,StockWorldGeneration.Structures structures,
+            LayerPhase phase) throws IOException {
+        return new FreshFlatDecoration(center,seed,level,settings,surfaces,FeatureFacts.open(featureFacts),
+                Objects.requireNonNull(structures),structures.templates(),Objects.requireNonNull(phase));
+    }
     private FreshFlatDecoration(ChunkPos center,long seed,NoiseTerrain.Level level,FlatWorldSettings settings,
                                 SurfaceAssets surfaces,FeatureFacts facts,StockWorldGeneration.Structures structures,
-                                StockStructureTemplates featureTemplates) {
+                                StockStructureTemplates featureTemplates,LayerPhase phase) {
+        this.phase=phase;
+        boolean startsAdjusted=phase==null||phase.adjusted();
         this.center=Objects.requireNonNull(center); this.seed=seed; this.level=Objects.requireNonNull(level);
         this.settings=Objects.requireNonNull(settings); this.surfaces=Objects.requireNonNull(surfaces); this.facts=facts;
         passes=FeatureDependencyPlan.passes(center,1);
@@ -76,7 +92,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             var registered=assets.sets().stream().map(StructurePlacements.Entry::name).toList();
             var selected=java.util.Set.copyOf(settings.structureSets(registered,assets::setTag));
             var placement=StructurePlacements.forFlat(assets,seed,source,selected);
-            starts=new StructureStarts(surfaces,assets,placement,seed,level,settings,source,structures.pools());
+            starts=new StructureStarts(surfaces,assets,placement,seed,level,settings,source,structures.pools(),startsAdjusted);
         }
     }
 
@@ -89,9 +105,10 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         if(closed||next==passes.size()) return false;
         try {
             if(terrainNext<terrainPlan.size()) {
-                chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(settings.terrain(level,true)));
+                chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(settings.terrain(level,phase==null||phase.adjusted())));
                 return true;
             }
+            if(phase!=null)phase.decorationDispatched();
             var pos=passes.get(next);
             var local=FeatureDependencyPlan.window(pos,1).stream().map(chunks::get).toList();
             var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,

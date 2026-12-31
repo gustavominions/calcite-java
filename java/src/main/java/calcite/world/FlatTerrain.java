@@ -18,6 +18,12 @@ public final class FlatTerrain {
 
     FlatTerrain(int minY, int height, int[] layers, IntPredicate blocksMotion, IntPredicate oceanFloor,
                 IntPredicate worldSurface) {
+        this(minY,height,layers,blocksMotion,oceanFloor,worldSurface,false);
+    }
+    /** Native before-adjustment layers retain every non-air state; the
+     * legacy adjusted public owner still defers non-motion layers. */
+    FlatTerrain(int minY, int height, int[] layers, IntPredicate blocksMotion, IntPredicate oceanFloor,
+                IntPredicate worldSurface, boolean originalLayers) {
         if (height <= 0 || height > 4096 || (height & 15) != 0 || (minY & 15) != 0)
             throw new IllegalArgumentException("invalid section-aligned dimension height");
         Math.addExact(minY, height);
@@ -32,7 +38,7 @@ public final class FlatTerrain {
             int state = layers[i];
             if (state < 0) throw new IllegalArgumentException("negative block registry ID");
             // Non-motion-blocking layers are deferred to fill_layer in the decoration phase.
-            if (state != 0 && blocksMotion.test(state)) {
+            if (state != 0 && (originalLayers || blocksMotion.test(state))) {
                 terrain[i] = state;
                 if (worldSurface.test(state)) sy = minY + i + 1;
                 if (oceanFloor.test(state)) ofy = minY + i + 1;
