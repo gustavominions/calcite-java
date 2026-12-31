@@ -1,0 +1,54 @@
+/// Physical stock biome-only retrogen roots through the actual native Worker
+/// saved TERRAIN job (its scheduler supplies no surrounding biome array).
+module native_stock_biome_only_worker
+import json.tree.{parse}
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{ChunkData,ChunkFormat}
+import storage.regions.{read_root}
+import world.chunk.{BlockStates}
+import worldgen.generator.{GenSetup,Worker,Job,Made,TerrainJob}
+import std.env.{args}
+import std.fs.{read}
+import std.io.{write,flush}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+pub fn main(){
+    let argv=args();assert(argv.len()==6usize,"six physical native input roots")
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let format=ChunkFormat.new(reg)!
+    let seed=20261110i64
+    let setup=GenSetup {settings:String("minecraft:overworld"),blocks:blocks.copy(),fluids:fluids,biomes:biomes,table:table,uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,structures:false,source:some(parse(String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#))!)}
+    var worker=Worker.new(Data.of_zip(jar),setup)!
+    var out=List<u8>()
+    for i in 0..argv.len(){
+        let Tag.Compound(root)=read_root(read(argv[i].copy())!)! else panic("physical root")
+        let saved=ChunkData.parse(format,-4,24,root,mut logs)!!
+        assert(saved.retrogen!=none and not saved.retrogen!.has_below_zero_retrogen,"ordinary saved biome retrogen")
+        let x=saved.pos.x;let z=saved.pos.z
+        let made=worker.run(Job.Terrain(TerrainJob {x:x,z:z,beard:none,biomes:[],saved:some(saved)}))
+        let Made.Terrain(mx,mz,c,problems)=made else panic("native saved terrain job declined")
+        assert(mx==x and mz==z and problems.is_empty(),"native actual saved owner")
+        word(mut out,u32.wrap(i));word(mut out,u32.wrap(x));word(mut out,u32.wrap(z))
+        word(mut out,u32.wrap(c.upscaled_biomes.len()))
+        for p in c.upscaled_biomes{
+            var wire=List<u8>();p.write(mut wire);word(mut out,u32.wrap(wire.len()));out.extend(wire)
+            let packed=p.pack();word(mut out,u32.wrap(packed.palette.len()))
+            for v in packed.palette{word(mut out,v)}
+            if let data=packed.data{word(mut out,u32.wrap(data.len()));for w in data{wide(mut out,w)}}else{word(mut out,0u32)}
+        }
+    }
+    write(out);flush()
+}

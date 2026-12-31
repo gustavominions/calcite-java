@@ -1,0 +1,36 @@
+/// Reopen the actual Worker-produced packed disk palettes through the
+/// native BiomeContainer.unpack (the cold saved reader's codec).
+module native_stock_biome_only_cold
+import std.palette.{Packed}
+import world.biome_palette.{BiomeContainer}
+import std.env.{args}
+import std.fs.{read}
+import std.io.{write,flush}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn u32_at(bytes:List<u8>,at:mut usize)->u32{
+    var v=0u32;for i in 0..4u32{v=v|(u32(bytes[at])<<(i*8));at+=1};return v
+}
+fn wide_at(bytes:List<u8>,at:mut usize)->i64{
+    var v=0u64;for i in 0..8u32{v=v|(u64(bytes[at])<<(i*8));at+=1};return i64.wrap(v)
+}
+pub fn main(){
+    let argv=args();assert(argv.len()==1usize)
+    let raw=read(argv[0].copy())!;var at=0usize;var out=List<u8>()
+    // Official 26.4.1 has exactly 68 stock biomes, the registry of
+    // the independently emitted Worker receipt.
+    for profile in 0..6{
+        let p=u32_at(raw,mut at);assert(p==u32.wrap(profile))
+        word(mut out,p);word(mut out,u32_at(raw,mut at));word(mut out,u32_at(raw,mut at))
+        let n=u32_at(raw,mut at);word(mut out,n)
+        for _ in 0..n{
+            let wire=u32_at(raw,mut at);at+=usize(wire)
+            let count=u32_at(raw,mut at);var keys=List<u32>();for _ in 0..count{keys.push(u32_at(raw,mut at))}
+            let count_longs=u32_at(raw,mut at);var longs=List<i64>();for _ in 0..count_longs{longs.push(wide_at(raw,mut at))}
+            let packed=Packed {palette:keys,data:if longs.is_empty(){none}else{some(longs)}}
+            let cold=BiomeContainer.unpack(68u32,packed)!
+            var bytes=List<u8>();cold.write(mut bytes);word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        }
+    }
+    assert(at==raw.len(),"complete actual Worker transcript")
+    write(out);flush()
+}
