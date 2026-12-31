@@ -177,9 +177,11 @@ public final class StockPlayVitals {
     LiveConsumableEffects effects(){check();return effects;}
     LiveConsumableEffects.Presentation presentation(calcite.game.AuthoritativeMovement.Snapshot motion){
         check();var base=effects.presentation(status.health(),effectEquipment.get());
-        var fields=new java.util.ArrayList<>(environment.metadata(status.air(),motion));fields.addAll(base.metadata());
+        var fields=new java.util.ArrayList<>(environment.metadata(status.air(),status.frozen(),motion));fields.addAll(base.metadata());
         if(includeScore||status.score()!=0)fields.add(scoreField());
-        return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,base.attributes());
+        var attributes=new java.util.ArrayList<>(base.attributes());
+        if(environment.hasFrostSpeed())attributes.add(environment.frostAttribute(effectEquipment.get()));
+        return new LiveConsumableEffects.Presentation(base.health(),base.effects(),fields,attributes);
     }
     java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
             TicketedStockLevel level,StockPlayInventoryOwner inventory,java.util.function.Consumer<byte[]> tracked){
@@ -227,6 +229,9 @@ public final class StockPlayVitals {
     void resetFall(){check();environment.resetFall();}
     void clampGlidingFall(double vy){check();environment.clampGlidingFall(vy);}
     boolean inWater(){check();return environment.inWater();}
+    double movementSpeed(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
+        check();return environment.movementSpeed(equipment);
+    }
     boolean climbing(){check();return environment.climbing();}
     /** Poison is magical damage, ignores armor and cannot lower health below one. */
     void effectHit(float amount,boolean poison){

@@ -5,6 +5,7 @@ import calcite.game.BlockPos;
 import calcite.game.MovementShapeCatalog;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlayCombatPackets;
+import calcite.wire.PlayAttributePackets;
 import calcite.wire.PlayEntityMetadata;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
@@ -36,7 +37,55 @@ final class LivePlayerEnvironment {
                         float height,Contact contact) {}
     private static final Cell EMPTY=new Cell(false,false,false,false,false,false,0,Contact.NONE);
     private static final Map<Integer,Cell> CELLS = new ConcurrentHashMap<>();
-    private int fire, sentAir=300;
+    private int fire, sentAir=300, sentFrozen;
+    private int frostSpeedTicks;
+    private boolean freezeShown,frostOwnerSeen;
+    private final boolean ordinarySpeedBase;
+    private static final double STOCK_WALK_SPEED=(double).1F;
+    private static final int MOVEMENT_SPEED=26;
+    private static final String SPEED_NAME="minecraft:movement_speed",FROST_SPEED="minecraft:powder_snow";
+    private static boolean ordinarySpeedBase(CompoundTag saved){
+        if(saved==null)return true;
+        if(saved.children().get("abilities") instanceof CompoundTag abilities){
+            var walk=abilities.children().get("walkSpeed");
+            if(walk!=null&&number(walk,Double.NaN)!=STOCK_WALK_SPEED)return false;
+        }else if(saved.children().containsKey("abilities"))return false;
+        var attrs=saved.children().get("attributes");
+        if(attrs==null)return true;
+        if(!(attrs instanceof ListTag list))return false;
+        for(var row:list.elements()){
+            if(!(row instanceof CompoundTag tag)||!(tag.children().get("id") instanceof StringTag name))return false;
+            if(!name.value().equals(SPEED_NAME)&&!name.value().equals("movement_speed")&&!name.value().equals(":movement_speed"))continue;
+            var base=tag.children().get("base");
+            if(base!=null&&number(base,Double.NaN)!=STOCK_WALK_SPEED)return false;
+            var mods=tag.children().get("modifiers");
+            if(mods!=null&&(!(mods instanceof ListTag entries)||!entries.elements().isEmpty()))return false;
+        }
+        return true;
+    }
+    private boolean canThaw(StockPlayVitals vitals,StockPlayInventoryOwner inventory){
+        int frozen=vitals.status().frozen();
+        // The whole ordinary no-powder branch has only the native transient
+        // penalty. A custom walk base/modifier or active effects aren't owned here.
+        return frozen>=1&&frozen<=140&&ordinarySpeedBase&&vitals.effects().chain().effects().isEmpty()
+                &&StockEquipmentSlots.packetModifiers(inventory.equipment(),SPEED_NAME).isEmpty();
+    }
+    private static double frostPenalty(int ticks){return (double)(-.05F*(ticks/140F));}
+    boolean hasFrostSpeed(){return frostSpeedTicks>0;}
+    double movementSpeed(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
+        return StockEquipmentSlots.attribute(equipment,SPEED_NAME,
+                frostOwnerSeen?STOCK_WALK_SPEED+frostPenalty(frostSpeedTicks):.1);
+    }
+    PlayAttributePackets.Attribute frostAttribute(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
+        var mods=StockEquipmentSlots.packetModifiers(equipment,SPEED_NAME);
+        if(hasFrostSpeed()){
+            var current=new ArrayList<>(mods);
+            current.removeIf(m->m.id().equals(FROST_SPEED));
+            current.add(new PlayAttributePackets.Modifier(FROST_SPEED,frostPenalty(frostSpeedTicks),PlayAttributePackets.Operation.ADD_VALUE));
+            mods=current;
+        }
+        return new PlayAttributePackets.Attribute(MOVEMENT_SPEED,STOCK_WALK_SPEED,mods);
+    }
     private boolean sentBurning;
     private boolean inWater,climbing;
     private double fall;
@@ -66,11 +115,12 @@ final class LivePlayerEnvironment {
     private static boolean plainWater(int state){
         return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
     }
-    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,int initialFire)
+    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire)
             throws IOException{
         var to=motion.position();
         try{
-            if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||vitals.status().frozen()!=0||
+            int frozen=vitals.status().frozen();
+            if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||frozen!=0&&!canThaw(vitals,inventory)||
                     !ordinaryInside(motion)||insideLevel!=null&&insideLevel!=level||
                     insideTo!=null&&!insideTo.equals(to)||insideTo==null&&insideTickFeet!=null&&!insideTickFeet.equals(to))return false;
             var from=insideFrom==null?to:insideFrom;
@@ -112,7 +162,17 @@ final class LivePlayerEnvironment {
             // Native plain Water FluidState.entityInside contributes only EXTINGUISH.
             // With nonpositive fire after fire_tick this neither hisses nor draws;
             // after_inside sets the player's immunity wait even on a missed fluid shape.
-            if(level.acceptResidentReads(plan)){fire=-20;return wet;}
+            if(level.acceptResidentReads(plan)){
+                fire=-20;
+                // This is the same player_inside phase followed by Living.ai_end:
+                // air and plain water neither freeze nor clear freeze. Thaw after
+                // after_inside, so no false extinguish sound/RNG.
+                if(frozen>0){
+                    frostSpeedTicks=Math.max(0,frozen-2);
+                    vitals.status().setFrozen(frostSpeedTicks);freezeShown=true;frostOwnerSeen=true;
+                }
+                return wet;
+            }
             return false;
         }finally{insideTickFeet=to;insideLevel=level;insideFrom=null;insideTo=null;insideInvalid=false;}
     }
@@ -128,9 +188,11 @@ final class LivePlayerEnvironment {
     }
 
     LivePlayerEnvironment(CompoundTag saved) {
+        ordinarySpeedBase=ordinarySpeedBase(saved);
         if(saved==null)return;
         var fields=saved.children();
         fire=(int)number(fields.get("Fire"),-20);
+        sentFrozen=(int)number(fields.get("TicksFrozen"),0);freezeShown=sentFrozen>0&&sentFrozen<=140;
         fall=number(fields.get("fall_distance"),number(fields.get("FallDistance"),0));
         if(!Double.isFinite(fall)||fall<0||fall>1024||fire>32767||fire<Short.MIN_VALUE)
             throw new IllegalArgumentException("unsupported saved environmental state");
@@ -221,17 +283,19 @@ final class LivePlayerEnvironment {
         return (byte)((fire>0?1:0)|(pose==calcite.game.PlayerPose.CROUCHING?2:0)
                 |(pose==calcite.game.PlayerPose.SWIMMING?16:0)|(motion.profile().body().gliding()?128:0));
     }
-    List<PlayEntityMetadata.Field> metadata(int air,AuthoritativeMovement.Snapshot motion) {
-        return List.of(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
+    List<PlayEntityMetadata.Field> metadata(int air,int frozen,AuthoritativeMovement.Snapshot motion) {
+        var fields=List.of(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,air)),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
+        if(!freezeShown)return fields;
+        var all=new ArrayList<>(fields);all.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,frozen)));return all;
     }
     byte[] glideMetadata(int entity,AuthoritativeMovement.Snapshot motion)throws IOException {
         return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;inWater=false;inLava=false;climbing=false; }
+    void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
@@ -364,7 +428,8 @@ final class LivePlayerEnvironment {
                 hurt|=hit.accepted();full|=hit.full();
             }
         }
-        boolean touchedInside=quietInside(motion,level,vitals,initialFire);
+        int priorFrostSpeed=frostSpeedTicks;
+        boolean touchedInside=quietInside(motion,level,vitals,inventory,initialFire);
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
         double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
@@ -411,13 +476,21 @@ final class LivePlayerEnvironment {
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());
         boolean burning=fire>0;
-        if(status.air()!=sentAir||burning!=sentBurning) {
+        // The native player_freezing zero fast path removes the transient
+        // penalty even when another existing owner already cleared freezing.
+        if(status.frozen()==0)frostSpeedTicks=0;
+        boolean frozenDirty=freezeShown&&sentFrozen!=status.frozen();
+        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
             if(burning!=sentBurning)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
             if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
+            if(frozenDirty)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,status.frozen())));
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
-            sentAir=status.air();sentBurning=burning;
+            sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();
         }
+        // Network.send_living_changes orders dirty metadata before attributes.
+        if(priorFrostSpeed!=frostSpeedTicks)packets.add(PlayAttributePackets.write(
+                new PlayAttributePackets.Update(entity,List.of(frostAttribute(inventory.equipment())))));
         return packets;
     }
 }

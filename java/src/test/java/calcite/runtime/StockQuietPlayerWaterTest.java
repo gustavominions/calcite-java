@@ -159,7 +159,7 @@ public final class StockQuietPlayerWaterTest {
                 var player=new AuthoritativeMovement(new MovementCollisionWorld(geometry),new Vec3(8.5,75.5,8.5),new AuthoritativeMovement.Angles(0,0));
                 player.markLoaded();var inv=new StockPlayInventoryOwner(null,0,()->true);inv.ingress().attach();
                 for(int before:new int[]{2,-5}){
-                    var v=new StockPlayVitals(new CompoundTag(Map.of("Fire",new ShortTag((short)before),"TicksFrozen",new IntTag(before<0?140:0))));
+                    var v=new StockPlayVitals(new CompoundTag(Map.of("Fire",new ShortTag((short)before),"TicksFrozen",new IntTag(before<0?141:0))));
                     level.clearResidentReadSlots();
                     v.environmentTick(1,player.snapshot(),level,inv,ignored->{});
                     check(fire(v)==(before>0?0:-4)&&slots(level).isEmpty()&&level.pendingResidentReadRows().isEmpty(),

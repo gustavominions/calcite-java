@@ -3303,7 +3303,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var conditions=new calcite.game.PlayerAttack.Conditions(true,m.physics().onGround(),vitals.fallDistance(),
                     vitals.climbing(),vitals.inWater(),vitals.effects().chain().has(calcite.game.MobEffects.Kind.BLINDNESS),
                     m.profile().posture().riding(),false,StockEquipmentSlots.sword(stockInventory.held()),v.x()*v.x()+v.z()*v.z(),
-                    Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:movement_speed",.1),0,1024));
+                    Math.clamp(vitals.movementSpeed(equipment),0,1024));
             double speed=Math.clamp(vitals.effects().attackSpeed(
                     StockEquipmentSlots.attribute(equipment,"minecraft:attack_speed",4)),0.01,1024);
             float damage=(float)Math.clamp(StockEquipmentSlots.attribute(equipment,"minecraft:attack_damage",1)

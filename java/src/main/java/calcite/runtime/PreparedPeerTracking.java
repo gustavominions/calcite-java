@@ -237,6 +237,10 @@ final class PreparedPeerTracking {
             if(previous==null||previous.revision()!=entry.getValue().revision())
                 packets.add(LiveConsumableEffects.update(entity,entry.getValue().state()));
         }
+        // The ordinary freeze owner has a single dirty metadata field.
+        // Native send_living_changes sends it before the transient speed attribute.
+        var frozen=freezeOnly(now.metadata(),old.metadata());
+        if(frozen!=null)packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(frozen))));
         if(!now.attributes().equals(old.attributes())){
             var attributes=new ArrayList<>(now.attributes());
             for(var prior:old.attributes())if(now.attributes().stream()
@@ -244,8 +248,17 @@ final class PreparedPeerTracking {
                 attributes.add(LiveEffectAttributes.packet(prior.networkId(),nowEquipment, new LiveEffectAttributes()));
             if(!attributes.isEmpty())packets.add(PlayAttributePackets.write(new PlayAttributePackets.Update(entity,attributes)));
         }
-        if(!now.metadata().isEmpty()&&!now.metadata().equals(old.metadata()))
+        if(frozen==null&&!now.metadata().isEmpty()&&!now.metadata().equals(old.metadata()))
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,now.metadata())));
+    }
+
+    private static PlayEntityMetadata.Field freezeOnly(List<PlayEntityMetadata.Field> now,List<PlayEntityMetadata.Field> old){
+        PlayEntityMetadata.Field next=null,prior=null;
+        for(var f:now)if(f.slot()==7){next=f;break;}
+        if(next==null)return null;
+        for(var f:old)if(f.slot()==7){prior=f;break;}
+        if(prior==null||next.equals(prior))return null;
+        return now.stream().filter(f->f.slot()!=7).toList().equals(old.stream().filter(f->f.slot()!=7).toList())?next:null;
     }
 
     private static List<PlayEquipmentPackets.Slot> equipment(PreparedWorldPlay.PeerState now,PreparedWorldPlay.PeerState old){

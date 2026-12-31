@@ -101,7 +101,7 @@ public final class StockQuietPlayerRainTest {
                         level.clearResidentReadSlots();calls.clear();var positive=body(2,0);
                         positive.environmentTick(1,player.snapshot(),level,inv,p->{});
                         check(fire(positive)==1&&calls.isEmpty()&&slots(level).isEmpty(),"no guessed positive hiss/RNG");
-                        var frozen=body(-5,140);frozen.environmentTick(1,player.snapshot(),level,inv,p->{});
+                        var frozen=body(-5,141);frozen.environmentTick(1,player.snapshot(),level,inv,p->{});
                         check(fire(frozen)==-4&&calls.isEmpty()&&slots(level).isEmpty(),"frozen lane unchanged");guards+=2;
                     }
                     rows++;

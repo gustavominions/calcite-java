@@ -66,9 +66,10 @@ final class LiveEffectAttributes {
             case 3 -> "minecraft:attack_damage";
             case 5 -> "minecraft:attack_speed";
             case 22 -> "minecraft:max_absorption";
+            case 26 -> "minecraft:movement_speed";
             default -> throw new IllegalArgumentException("unsupported effect attribute");
         };
-        double base = id == 3 ? 1 : id == 5 ? 4 : 0;
+        double base = id == 3 ? 1 : id == 5 ? 4 : id == 26 ? (double).1F : 0;
         return new PlayAttributePackets.Attribute(id, base, effects.wire(id, StockEquipmentSlots.packetModifiers(equipment,type)));
     }
     List<PlayAttributePackets.Modifier> wire(int id, List<PlayAttributePackets.Modifier> equipment) {
