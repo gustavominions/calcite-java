@@ -385,6 +385,31 @@ final class RescueJournalRotation implements AutoCloseable {
     synchronized boolean verifyPendingLevel(byte[] exact)throws IOException{
         return verifyPendingOrdinaryRecord("level.dat",exact);
     }
+    /** The named pending level's independently published current stock
+     * clock/rule files must be the exact latest durable rows of this writer. */
+    synchronized boolean verifyPendingClockRules(Map<String,byte[]> images)throws IOException{
+        requireActive();
+        if(writingBase!=null)return false;
+        if(!prefix.equals("journal")||activeFileKey==null||images.size()<2||images.size()>3||!images.containsKey("level.dat"))
+            throw new IOException("pending named clock/rule metadata identity missing");
+        var header=RescueJournalFrames.read(activeHeader).header();
+        if(header==null||header.levelHash().isEmpty())return false;
+        var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+        for(var image:images.entrySet()){
+            String key=image.getKey();
+            if(!key.equals("level.dat")&&!key.equals("data/minecraft/world_clocks.dat")&&!key.equals("data/minecraft/game_rules.dat"))
+                throw new IOException("unsupported pending named metadata key");
+            var meta=metadata.get(key);
+            if(meta==null)throw new IOException("pending named metadata row missing: "+key);
+            expected.put(key,expectation(meta));
+        }
+        checkCheckpointFile();
+        try(var retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected,file.committedSourceHash(size,activeFileKey))){
+            for(var image:images.entrySet())retained.verifyExactPayload(image.getKey(),image.getValue());
+        }
+        checkCheckpointFile();return true;
+    }
+
     private boolean verifyPendingOrdinaryRecord(String key,byte[] exact)throws IOException{
         requireActive();if(writingBase!=null)return false;
         var meta=metadata.get(key);

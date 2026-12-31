@@ -229,6 +229,15 @@ final class WorldTimeFiles {
                            Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
                            StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
                            long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather,boolean levelRetry)throws IOException {
+        return prepareStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                rules,publishedRules,lastPlayed,difficulty,authorizedWeather,levelRetry,false);
+    }
+    static StockPlan prepareStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather,boolean levelRetry,
+                           boolean namedPendingClockRules)throws IOException {
         source.verify();
         var levelBefore=levelRetry?LevelPairBefore.capture(source):null;
         var levelDoc=document(source.global.level);
@@ -265,7 +274,7 @@ final class WorldTimeFiles {
                     var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
                 } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
                 root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-                stageSaved(staged,source.rules,encode(name,root));
+                stageSaved(staged,source.rules,encode(name,root),namedPendingClockRules);
             }
             // Every native clock step dirties a bank, even when the readings didn't change.
             // Only skip a snapshot we've actually published, not a fresh one with equal readings.
@@ -277,7 +286,7 @@ final class WorldTimeFiles {
                     envelope=(CompoundTag)doc.tag();name=doc.name();
                 }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
                 var data=clockPayload(child(envelope,"data"),clocks.global());
-                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)));
+                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)),namedPendingClockRules);
             }
             // Border documents can contain both clock and weather overrides. Compose all
             // changes against the same captured document and publish each target once.
@@ -363,7 +372,7 @@ final class WorldTimeFiles {
                 stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
             }
             var expected=source.withStages(staged);
-            return new StockPlan(source,expected,staged,staged.size()==2?levelBefore:null);
+            return new StockPlan(source,expected,staged,levelBefore,namedPendingClockRules);
         }catch(IOException|RuntimeException failure) {
             try{closeStages(staged);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
             throw failure;
@@ -382,13 +391,28 @@ final class WorldTimeFiles {
         private final StockSources source,expected;
         private final List<Stage> stages;
         private final LevelStagedProof levelProof;
-        private boolean sealed,used,closed;
-        private StockPlan(StockSources source,StockSources expected,List<Stage> stages,LevelPairBefore before)throws IOException{
+        private final List<PendingClockRuleProof> clockRules;
+        private boolean sealed,used,closed,sidecarsUsed;
+        private StockPlan(StockSources source,StockSources expected,List<Stage> stages,LevelPairBefore before,boolean namedPendingClockRules)throws IOException{
             this.source=source;this.expected=expected;this.stages=List.copyOf(stages);
-            levelProof=before==null?null:LevelStagedProof.capture(before,this.stages.get(0),this.stages.get(1),
-                    expected.global.level.bytes());
+            var proofs=new ArrayList<PendingClockRuleProof>(2);
+            if(namedPendingClockRules&&before!=null&&stages.size()>2&&stages.size()<=4){
+                for(int i=2;i<stages.size();i++){
+                    var stage=stages.get(i);
+                    if(!stage.target().equals(source.rules.path())&&!stage.target().equals(source.global.clocks.path())){
+                        proofs.clear();break;
+                    }
+                    var proof=PendingClockRuleProof.capture(before.directory,stage);
+                    if(proof==null){proofs.clear();break;}
+                    proofs.add(proof);
+                }
+            }
+            clockRules=List.copyOf(proofs);
+            levelProof=before==null||stages.size()>2&&clockRules.size()!=stages.size()-2?null:
+                    LevelStagedProof.capture(before,this.stages.get(0),this.stages.get(1),expected.global.level.bytes());
         }
-        boolean levelRetryEligible(){return levelProof!=null;}
+        boolean levelRetryEligible(){return levelProof!=null&&stages.size()==2;}
+        boolean pendingClockRulesEligible(){return levelProof!=null&&!clockRules.isEmpty();}
         byte[] levelImage(){return expected.global.level.bytes().clone();}
         boolean matchesPending(PendingLevel pending)throws IOException{
             if(levelProof==null)return false;
@@ -413,6 +437,7 @@ final class WorldTimeFiles {
         }
         private void verifyStages()throws IOException{
             if(levelProof!=null)levelProof.verifyStaged();
+            for(var proof:clockRules)proof.verify();
             for(var stage:stages)if(!Objects.equals(expectedImage(stage.target()).digest(),stage.image().digest()))
                 throw new IOException("staged time save changed: "+stage.target().getFileName());
         }
@@ -446,12 +471,67 @@ final class WorldTimeFiles {
                 throw new IOException("stock level publication pair changed");
             publishMetadataPair(stages.get(0),stages.get(1),witness);
             if(levelProof!=null)levelProof.verifyPublished();
-            for(int i=2;i<stages.size();i++)stages.get(i).publish(witness);
+            if(pendingClockRulesEligible())publishClockRules(witness);
+            else for(int i=2;i<stages.size();i++)stages.get(i).publish(witness);
             return expected;
+        }
+
+        /** The existing named pending level may wait while these already
+         * journaled, current typed sidecars finish. No retry of a sidecar or
+         * unknown partial level move enters this path. */
+        StockSources publishClockRulesWhilePending(PendingLevel pending,Runnable begins,Witness witness)throws IOException{
+            if(!sealed||closed||sidecarsUsed||!pendingClockRulesEligible())throw new IOException("pending clock/rule cut not owned");
+            pending.verify();
+            if(!used){
+                if(!matchesPending(pending))throw new IOException("pending clock/rule level proof differs");
+                verifyStages();
+                used=true;
+            }
+            source.verifyOther();
+            for(var proof:clockRules)proof.verify();
+            begins.run();
+            publishClockRules(witness);
+            pending.verify();
+            return pending.sources(expected);
+        }
+
+        private void publishClockRules(Witness witness)throws IOException{
+            if(sidecarsUsed)throw new IOException("pending clock/rule cut already used");
+            sidecarsUsed=true;
+            for(var proof:clockRules)proof.publish(witness);
         }
 
         @Override public void close()throws IOException{
             if(!closed){closed=true;closeStages(stages);}
+        }
+    }
+
+    /** Only existing native current clocks/rules under the same physical
+     * world's data/minecraft directory, with real before and staged inodes. */
+    private record PendingClockRuleProof(Stage stage,RandomSequenceParents parents,
+            ExactRandomSequenceFile before,ExactRandomSequenceFile staged,byte[] raw){
+        static PendingClockRuleProof capture(Path world,Stage stage)throws IOException{
+            var key=world.relativize(stage.target()).toString().replace('\\','/');
+            if(!key.equals("data/minecraft/world_clocks.dat")&&!key.equals("data/minecraft/game_rules.dat")
+                    ||stage.savedSource()==null||stage.savedSource().bytes()==null||stage.heldKey()==null)return null;
+            byte[] raw=stage.image().bytes();
+            try{
+                RescueJournalPlan.validateTimedFile(key,stage.savedSource().bytes());
+                RescueJournalPlan.validateTimedFile(key,raw);
+            }catch(IOException|RuntimeException noncanonical){return null;}
+            var parents=RandomSequenceParents.capture(world);
+            var before=ExactRandomSequenceFile.capture(stage.target(),stage.savedSource().bytes());
+            var staged=ExactRandomSequenceFile.capture(stage.temporary(),raw);
+            if(parents==null||before==null||staged==null||!stage.heldKey().equals(staged.key())||before.key().equals(staged.key()))return null;
+            var proof=new PendingClockRuleProof(stage,parents,before,staged,raw);proof.verify();return proof;
+        }
+        void verify()throws IOException{
+            parents.verify();before.verify(stage.target(),stage.savedSource().bytes());
+            staged.verify(stage.temporary(),raw);stage.verifySavedSource();
+        }
+        void publish(Witness witness)throws IOException{
+            verify();stage.publish(witness);parents.verify();staged.verify(stage.target(),raw);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS))throw new IOException("clock/rule owned temporary name survived");
         }
     }
 
@@ -1074,7 +1154,10 @@ final class WorldTimeFiles {
     }
 
     private static void stageSaved(List<Stage> stages,Image source,byte[] raw)throws IOException{
-        var stage=Stage.saved(source,raw);
+        stageSaved(stages,source,raw,false);
+    }
+    private static void stageSaved(List<Stage> stages,Image source,byte[] raw,boolean exact)throws IOException{
+        var stage=Stage.saved(source,raw,exact);
         if(stage!=null)stages.add(stage);
     }
 
@@ -1090,11 +1173,12 @@ final class WorldTimeFiles {
         static Stage gzip(Path target,byte[] bytes)throws IOException{return stage(target,bytes,true,null,null);}
 
         /** D188 SavedFiles, excluding level.dat and level.dat_old safe_replace. */
-        static Stage saved(Image source,byte[] raw)throws IOException{
+        static Stage saved(Image source,byte[] raw)throws IOException{return saved(source,raw,false);}
+        static Stage saved(Image source,byte[] raw,boolean exact)throws IOException{
             byte[] bytes=AnvilCompression.GZIP.compress(raw);
             source.verifyWritable();
             if(Arrays.equals(source.bytes(),bytes))return null;
-            return stage(source.path(),bytes,false,source,bytes);
+            return stage(source.path(),bytes,false,source,bytes,exact&&source.bytes()!=null);
         }
 
         Image image()throws IOException {

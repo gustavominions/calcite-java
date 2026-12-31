@@ -102,3 +102,67 @@ This preserves all latest records rather than the broader native
 per-full-save file-key dropping/prune and parallel multi-owner
 receipt ordering. Both #1745 and #1748 remain partial as described
 above; no failed-journal or provider authority is introduced.
+
+## Named pending level with ordinary clock/rule autosave sidecars
+
+Native D2576 writes independent file saves even where the level file
+waits; D2647 permits the new pending metadata batch before physical
+publication. A real ordinary named level-only pending pair used to
+reject a later valid metadata snapshot just because its global clocks
+or game rules also changed ("pending ordinary level requires an exact
+level-only metadata cut"). Normal clock progression could therefore
+turn a known recoverable level refusal into a refused autosave.
+
+The existing ordinary metadata stage now permits **only** existing
+canonical current root `world_clocks.dat` / `game_rules.dat` in that
+already-owned named pending level cut. Its exact latest level and
+changed sidecars enter one verified durable journal batch; the backup
+is still a physical paired level source, not a journal key. The
+bounded retained journal verifier checks all the latest typed rows
+against the same committed physical identity. The two existing
+sidecars retain their exact captured physical source and staged
+file identities, original parent directory identities, validated
+current typed bytes and ordinary saved-data replacement. They are
+neither retried generically nor used to infer permission.
+
+When the level retry is still in backoff, publish the changed
+independent clock/rule files without touching the exact level pair
+or its retry deadline. When a real level attempt is due but suffers
+the same known pre-primary transient refusal, verify the refreshed
+physical level pair and then publish those independent sidecars.
+Accept their existing owner baselines only after actual publication;
+the level's exact newest bytes, difficulty and physical pair wait
+for the existing level retry. If any sidecar is uncertain or an
+inode/source proof differs, keep the durable journal and the prior
+failure fence. No change to a failure after a primary move or to
+ordinary nonpending publication. Weather, border, missing/unknown
+sidecars, initial multi-file refusal, unnamed held large base,
+external providers and arbitrary saved-data names remain outside.
+
+`StockPendingLevelClockRulesTest` uses two actual successive named
+metadata families on the ordinary exclusive saved owner. Their two
+clock/rule changes are physically published while the old primary
+and backup remain exact: in the actual latest raw witness the level
+is 356 bytes, rules 785 bytes, clocks 139 bytes. The final level retry
+or retained-journal cold recovery restores all three newest files
+exactly. A separate real due known level refusal still allows its
+clock/rule writes. Unrelated weather is clean-refused before a new
+journal batch, and a same-byte foreign rules inode after seal is
+refused before physical publication. A known unperformed level
+primary move and the existing exact retry case stay mandatory.
+
+The direct native `ordinary_pending_level_clock_rules_fixture.calx`
+uses the actual `Saving.start/open_journal/Save.Level/Save.Data`
+with the six decoded physical witness documents. Native d41d6e11
+executes a real backup-path refusal using a nonempty temporary test
+directory, keeps just the level file pending and physically publishes
+both independent sidecars after each of the two batches. All six
+actual native journal envelopes match the decoded Java witness;
+removing only the fixture obstruction and catching up produces the
+latest decoded native level and exact original primary as its
+previous file. Cross-implementation gzip byte identity is not
+asserted; Java raw current sidecars/level and previous image are
+verified by the physical Java tests. The existing level pending
+retry/held-base/metadata phase tests remain separate, as do
+all-file native async save and prune semantics. #1745/#1748 remain
+partial.

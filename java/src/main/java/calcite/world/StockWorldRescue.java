@@ -187,6 +187,35 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.verifyPendingLevel(intended))throw new IOException("newest pending level source cannot cross held journal base");
     }
 
+    private Map<String,byte[]> pendingClockRuleRows(Map<Path,byte[]> images)throws IOException{
+        var rows=new java.util.LinkedHashMap<String,byte[]>();
+        for(var image:images.entrySet()){
+            if(image.getKey().equals(world.resolve("level.dat_old")))continue;
+            if(!image.getKey().startsWith(world))throw new IOException("pending named metadata target outside world");
+            String key=world.relativize(image.getKey()).toString().replace('\\','/');
+            if(!key.equals("level.dat")&&!key.equals("data/minecraft/world_clocks.dat")&&!key.equals("data/minecraft/game_rules.dat"))
+                throw new IOException("unsupported pending named metadata target");
+            RescueJournalPlan.validateTimedFile(key,image.getValue());
+            rows.put(key,image.getValue());
+        }
+        if(rows.size()<2||rows.size()>3||!rows.containsKey("level.dat")||!images.containsKey(world.resolve("level.dat_old")))
+            throw new IOException("incomplete pending named metadata cut");
+        return rows;
+    }
+
+    synchronized void pendingClockRuleImages(byte[] previous,Map<Path,byte[]> images,long capturedTick)throws IOException{
+        var rows=pendingClockRuleRows(images);
+        if(!rotation.verifyPendingLevel(previous))throw new IOException("pending named clock/rule cut cannot cross a held base");
+        var entries=new ArrayList<RescueJournalRotation.Entry>(rows.size());
+        rows.forEach((key,raw)->entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,capturedTick,key,raw),generation,true)));
+        if(!rotation.append(capturedTick,List.copyOf(entries))||!rotation.verifyPendingClockRules(rows))
+            throw new IOException("newest pending named clock/rule receipt missing");
+    }
+
+    synchronized boolean verifyPendingClockRuleImages(Map<Path,byte[]> images)throws IOException{
+        return rotation.verifyPendingClockRules(pendingClockRuleRows(images));
+    }
+
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
     synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(3);

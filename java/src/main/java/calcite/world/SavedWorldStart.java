@@ -5293,9 +5293,12 @@ public final class SavedWorldStart implements AutoCloseable {
             var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failure);
             if(uncertainSave==null)uncertainSave=uncertain;return uncertain;
         }
-        private void acceptLevelSnapshot(LevelSnapshot snapshot){
+        private void acceptClockRuleSnapshot(LevelSnapshot snapshot){
             publishedClocks=snapshot.clocks;
             if(snapshot.rules!=null)publishedRules=snapshot.rules;
+        }
+        private void acceptLevelSnapshot(LevelSnapshot snapshot){
+            acceptClockRuleSnapshot(snapshot);
             if(snapshot.weather!=null)publishedWeather=snapshot.weather;
             if(snapshot.borders!=null)publishedBorders=snapshot.borders;
             if(snapshot.difficulty!=null)persistedDifficulty=snapshot.difficulty;
@@ -5406,11 +5409,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 var capturedBorders=borders==null?null:Map.copyOf(borders);
                 long savedTick=capturedRescueTick();
                 var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope());
+                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope(),
+                        pendingLevel!=null&&pendingLevelBase==null);
                 final var predecessor=pendingLevel;boolean[] newestJournalAttempt={false};
                 try{
                     if(predecessor!=null){
-                        if(!plan.levelRetryEligible())throw new IOException("pending ordinary level requires an exact level-only metadata cut");
+                        if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())throw new IOException("pending ordinary level requires an exact level-only or named current clock/rule cut");
                         if(!plan.matchesPending(predecessor))throw fenceLevelRetry(new IOException("pending level pair source changed before newest capture"));
                     }
                     RescueJournalRotation.MetadataBase[] base={null};
@@ -5419,12 +5423,16 @@ public final class SavedWorldStart implements AutoCloseable {
                             if(predecessor==null)base[0]=rescue.metadataImages(plan.journalImages(),savedTick,plan.levelRetryEligible());
                             else{
                                 newestJournalAttempt[0]=true;base[0]=pendingLevelBase;
-                                rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
+                                if(plan.pendingClockRulesEligible()){
+                                    if(base[0]!=null)throw new IOException("pending clock/rule cut cannot cross held base");
+                                    rescue.pendingClockRuleImages(predecessor.intended(),plan.journalImages(),savedTick);
+                                }else rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
                             }
                         }
                     });
                     var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
-                            levelRetryEnabled&&!drained&&rescue!=null&&plan.levelRetryEligible()&&(base[0]==null||base[0].canKeepLevel()));
+                            levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||predecessor!=null&&plan.pendingClockRulesEligible()&&base[0]==null)
+                            &&(base[0]==null||base[0].canKeepLevel()));
                     inFlight=next;
                     return next;
                 }catch(IOException|RuntimeException failure){
@@ -5472,10 +5480,14 @@ public final class SavedWorldStart implements AutoCloseable {
                         WorldTimeFiles.PendingLevel deferred=null;boolean attempted=false;var now=System.nanoTime();
                         try(plan){
                             active();requireKnownSave();
-                            if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||!rescue.verifyPendingLevel(base,plan.levelImage())))
+                            if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||
+                                    !(plan.pendingClockRulesEligible()?rescue.verifyPendingClockRuleImages(plan.journalImages()):rescue.verifyPendingLevel(base,plan.levelImage()))))
                                 throw new IOException("newest pending level journal/owner changed");
-                            if(predecessor!=null&&now-levelRetryAt<0)deferred=predecessor.newer(plan.levelImage());
-                            else{
+                            if(predecessor!=null&&now-levelRetryAt<0){
+                                deferred=predecessor.newer(plan.levelImage());
+                                if(plan.pendingClockRulesEligible())
+                                    sources=plan.publishClockRulesWhilePending(deferred,()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
+                            }else{
                                 attempted=true;
                                 try{
                                     sources=plan.publish(()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,
@@ -5483,14 +5495,18 @@ public final class SavedWorldStart implements AutoCloseable {
                                 }catch(IOException refusal){
                                     if(!mayDeferLevel)throw refusal;
                                     deferred=plan.pendingAfterRefusal(refusal);
+                                    if(plan.pendingClockRulesEligible())
+                                        sources=plan.publishClockRulesWhilePending(deferred,()->publication.part=SaveWriteUncertain.Part.WORLD_TIME,ignored->{});
                                 }
                                 if(deferred==null&&base!=null)rescue.endMetadataBase(base);
                             }
                         }
                         // A retained proof is visible only after both exact
                         // owned stage resources have definitively retired.
-                        if(deferred!=null)deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base);
-                        else acceptLevelSnapshot(snapshot);
+                        if(deferred!=null){
+                            deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base);
+                            if(plan.pendingClockRulesEligible())acceptClockRuleSnapshot(snapshot);
+                        }else acceptLevelSnapshot(snapshot);
                     }catch(IOException|RuntimeException failure){
                         if(!journaled&&publication.part==null)throw failure;
                         throw fence(failure);

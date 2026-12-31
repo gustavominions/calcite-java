@@ -1,0 +1,90 @@
+// Native real level-refusal and independent clock/rule saves (CAL-2891).
+// Input from StockPendingLevelClockRulesTest.
+module test.ordinary_pending_level_clock_rules_fixture
+
+import java.uuid.{Uuid}
+import nbt.tag.{Tag, Accounter}
+import resources.identifier.{Identifier}
+import server.saving.{Saving, Save}
+import storage.players.{PlayerFiles}
+import storage.rescue.{JournalSetup, journal_files, read_journal}
+import storage.world.{read_gzipped}
+import std.env.{args}
+import std.fs.{make_dir_all, read, write, remove_dir_all, temp_dir}
+import std.net.{Net}
+import std.path.{join}
+
+fn decoded(raw: List<u8>) -> Tag {
+    var counter=Accounter.unlimited()
+    return Tag.Compound(read_gzipped(raw,mut counter)!)
+}
+fn data(source: String, prefix: str, file: str, key: str) -> Tag {
+    let Tag.Compound(root)=decoded(read(join(source,"{prefix}-{file}.dat"))!) else panic("saved envelope")
+    return root[String(key)].copy()
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java pending level witness")
+    let source=args()[0].copy()
+    let base=join(temp_dir()!,"calcite-level-clock-rules-{Uuid.random().to_string()}")
+    let world=join(base.copy(),"world")
+    let player_dir=join(world.copy(),"players/data")
+    let rescue=join(base.copy(),"rescue")
+    make_dir_all(player_dir.copy())!
+    let level=join(world.copy(),"level.dat")
+    let prior=read(join(source.copy(),"before-level.dat"))!
+    write(level.copy(),prior.copy())!
+    // A physical safe_replace backup refusal isolated to this disposable world.
+    let blocked=join(world.copy(),"level.dat_old")
+    make_dir_all(blocked.copy())!
+    write(join(blocked.copy(),"kept"),[1u8])!
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:player_dir},world.copy(),net.waker()!,false)
+    saving.open_journal(JournalSetup{folder:rescue.copy(),level:String("world"),max_bytes:1<<30,id:String("level-clock-rules"),started_ms:5,prefix:String("journal")})
+    saving.wait()
+    _=saving.take_done()
+    for pass in 0..2 {
+        let prefix=if pass==0 {"first"} else {"last"}
+        saving.tick=u64.wrap(pass+1)
+        saving.hold()
+        saving.save(Save.Level(data(source.copy(),prefix,"level","Data")))
+        for name in ["game_rules","world_clocks"]{
+            saving.save(Save.Data(Identifier.parse("minecraft:{name}")!,data(source.copy(),prefix,name,"data")))
+        }
+        saving.wait()
+        _=saving.take_done()
+        let kept=saving.kept_for_test()
+        assert(kept.files==1 and kept.records==0,"only the native level should wait")
+        assert(read(level.copy())! == prior and read(join(blocked.copy(),"kept"))! == [1u8],"native level refusal changed primary/obstruction")
+        for name in ["game_rules","world_clocks"]{
+            assert(decoded(read(join(world.copy(),"data/minecraft/{name}.dat"))!)==
+                    decoded(read(join(source.copy(),"{prefix}-{name}.dat"))!),"native independent sidecar differs")
+        }
+    }
+    var latest=Map<String,Tag>()
+    var counts=Map<String,i32>()
+    for (_,path) in journal_files(rescue.copy(),String("journal")){
+        let parsed=read_journal(read(path)!)
+        assert(parsed.problem==none and parsed.torn==0usize,"native journal damaged")
+        for batch in parsed.batches {for row in batch.records {
+            for name in ["level.dat","data/minecraft/game_rules.dat","data/minecraft/world_clocks.dat"]{
+                if row.key==name{
+                    latest.insert(String(name),decoded(row.payload))
+                    counts.insert(String(name),(counts.get(String(name)) ?? 0)+1)
+                }
+            }
+        }}
+    }
+    for (key,file) in [("level.dat","level.dat"),("data/minecraft/game_rules.dat","game_rules.dat"),("data/minecraft/world_clocks.dat","world_clocks.dat")] {
+        assert(counts[String(key)]==2 and latest[String(key)]==decoded(read(join(source.copy(),"last-{file}"))!),"native latest metadata journal differs: {key}")
+    }
+    remove_dir_all(blocked)!
+    assert(saving.catch_up(),"native level retry did not catch up")
+    saving.wait()
+    _=saving.take_done()
+    assert(saving.kept_for_test().files==0,"native level still pending")
+    assert(decoded(read(level.copy())!)==decoded(read(join(source.copy(),"last-level.dat"))!) and read(join(world.copy(),"level.dat_old"))! == prior,"native final previous/level differs")
+    println("native real saver: 6 exact decoded journal rows, 2 sidecars independently published, latest level/previous after retry")
+    saving.clean()
+    saving.wait()
+    remove_dir_all(base)!
+}
