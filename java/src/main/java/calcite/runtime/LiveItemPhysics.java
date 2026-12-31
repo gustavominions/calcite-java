@@ -1928,6 +1928,36 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){
         return moveBody(position,velocity,.25,.25,true,noGravity?0:.04,true);
     }
+    StockHoneyPistonCarry.Surface ordinaryHoneyPistonSurface(BlockPos source,ResidentPistonShape m){
+        if(!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()
+                ||!StockHoneyPistonCarry.eligible(m))return null;
+        var state=level.block(source);var row=grazingEdits.blockEntity(source);
+        if(state.isEmpty()||row.isEmpty()||!StockHoneyPistonCarry.row(source,state.getAsInt(),row.get(),m)
+                ||!grazingEdits.uniqueBlockEntity(source,row.get())||residentFluids.fluid(state.getAsInt()).id()!=residentFluids.emptyFluid())return null;
+        return StockHoneyPistonCarry.surface(source,m,shapes.byState(m.moved()).boxes());
+    }
+    LiveItemEntities.Move moveItemByHoneyPiston(BlockPos source,ResidentPistonShape m,Vec3 feet,Vec3 velocity,Vec3 asked){
+        if(ordinaryHoneyPistonSurface(source,m)==null||asked.y()!=0)return null;
+        var cover=simpleDryCover(feet,.25,.25,asked);if(cover==null)return null;
+        // Only the one current native moving honey is dynamic. Reuse
+        // the existing shove collision kernel after proving no other
+        // moving piston, farmland, wet or arbitrary inside effect.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                var at=new BlockPos(x,y,z);int state=reads.state(at).orElse(-1);
+                if(state<0||state>=shapes.stateCount()||residentFluids.fluid(state).id()!=residentFluids.emptyFluid())return null;
+                if(at.equals(source)){if(!ResidentPistonShape.moving(state))return null;}
+                else if(state!=0&&(!inertEscapeCube(state)||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)))return null;
+            }
+        }
+        var moved=moveItemByPiston(source,m,feet,velocity,asked);
+        // Positive surface carry has no obstructed displacement or
+        // changed velocity/landing. The separate zero-limit effects
+        // branch preserves the already-settled body.
+        if(moved==null||!moved.position().equals(new Vec3(feet.x()+asked.x(),feet.y(),feet.z()+asked.z()))
+                ||!moved.velocity().equals(velocity)||moved.onGround()||moved.horizontalCollision())return null;
+        return moved;
+    }
     @Override public List<Aabb> ordinaryPistonPushBoxes(BlockPos source,ResidentPistonShape m){
         if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||!grazingEdits.stablePassiveSupport()
                 ||nativeRainActive.getAsBoolean()||m.source()||!inertEscapeCube(m.moved())||m.progress()>=1)return List.of();

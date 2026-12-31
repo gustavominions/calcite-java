@@ -1,0 +1,86 @@
+struct Air{f:Facts,moving:u32,stone:u32,motion:MovingPiston,outside:bool}
+impl CollisionBlocks for Air{
+    fn has_moving(self)->bool{return true}
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        if x< -16 or x>=32 or z< -16 or z>=32{return none}
+        if x==8 and y==64 and z==8{return some(self.moving)}
+        if self.outside and y==64 and ((self.motion.facing>=4 and z==7) or (self.motion.facing<4 and x==7)){
+            return some(self.stone)
+        }
+        return some(0u32)
+    }
+    fn moving_shape(self,x:i32,y:i32,z:i32,noclip:i32)->List<(u32,f64,f64,f64)>?{
+        if x==8 and y==64 and z==8{return some(moving_pieces(self.f,self.motion,noclip)!)}
+        return none
+    }
+}
+/* MAIN */
+fn row(id:i32,x:f64,y:f64,z:f64)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=snbt(String(#"{Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:0b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Age:20s,Health:5s,PickupDelay:8s}"#)) else panic("tag")
+    var r=data.copy()
+    r.insert(String("UUID"),uuid_tag((3046i64,i64(id))))
+    r.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(y),Tag.Double(z)]))
+    r.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(0.0),Tag.Double(0.0)]))
+    return r
+}
+fn apple()->Tag{return snbt(String(#"{id:"minecraft:apple",count:1}"#))}
+fn inspect(es:Entities,id:i32)->String{
+    let e=es.item(id);let b=e.body
+    let (px,py,pz)=b.piston_deltas
+    return "{b.x.to_bits()}\t{b.y.to_bits()}\t{b.z.to_bits()}\t{b.vx.to_bits()}\t{b.vy.to_bits()}\t{b.vz.to_bits()}\t{b.fall.to_bits()}\t{b.on_ground}\t{e.age}\t{e.pickup_delay}\t{b.random.raw_seed()}\t{px.to_bits()}\t{py.to_bits()}\t{pz.to_bits()}"
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let honey=f.default_state(f.block_named(String("minecraft:honey_block"))!)
+    let moving=f.default_state(f.block_named(String("minecraft:moving_piston"))!)
+    let shapes=m.state_boxes(f,honey,8,64,8,Mover.empty())
+    let top=m.shape_top(f,honey,8,8)!
+    assert(top==0.9375 and shapes.len()==1)
+    for facing in 2..6{for extending in [false,true]{for progress in [0.0f32,0.5f32]{for mode in 0..3{
+        let motion=MovingPiston{moved:honey,facing:facing,extending:extending,source:false,progress:progress,progress_o:progress}
+        let p=pushed(f,8,64,8,motion)!
+        let area=stuck_area(p,top)
+        let x=if mode==2 and facing<4{7.95}else{(area.min_x+area.max_x)*0.5}
+        let z=if mode==2 and facing>=4{7.95}else{(area.min_z+area.max_z)*0.5}
+        let y=if mode==2{65.02}else if mode==1{65.25}else{64.96}
+        let world=Air{f:f.copy(),moving:moving,stone:stone,motion:motion,outside:mode==2}
+        let id=1
+        var es=Entities.new();es.level_random=some(TapedRandom.new(3046))
+        var lines=List<Entry>()
+        es.add(ItemEntity.loaded(id,2811729812990449635i64,row(id,x,y,z),some(apple()),mut lines)!)
+        var sounds=List<EntitySound>()
+        es.begin_tick()
+        while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},world,-64,false,List<Follower>(),mut sounds){}
+        es.end_tick()
+        _=es.take_shown();sounds.clear()
+        let b=es.body_at(id)!
+        let carries=honey_carries(p,area,b.on_ground,b.support,b.x,b.z) and area.intersects(b.bounding_box().min_x,b.bounding_box().min_y,b.bounding_box().min_z,b.bounding_box().max_x,b.bounding_box().max_y,b.bounding_box().max_z)
+        let collision=push_area(shapes,p)!
+        let box=b.bounding_box()
+        assert(not collision.intersects(box.min_x,box.min_y,box.min_z,box.max_x,box.max_y,box.max_z))
+        assert(carries==(mode==0))
+        let before=inspect(es,id)
+        var blocks=world.copy()
+        es.piston_push(lf,f,m,t,Sizes{},mut blocks,List<Follower>(),p,shapes,top,100i64,false,mut sounds,none)
+        let after=inspect(es,id)
+        let posts=es.take_shown().len()
+        assert(sounds.is_empty() and posts==0)
+        // The previous carry cleared onGround. A second equal-time phase
+        // must neither move nor leave another immediate source effect.
+        es.piston_push(lf,f,m,t,Sizes{},mut blocks,List<Follower>(),p,shapes,top,100i64,false,mut sounds,none)
+        let repeated=inspect(es,id)
+        assert(after==repeated and sounds.is_empty() and es.take_shown().is_empty())
+        println("{facing}\t{extending}\t{progress}\t{mode}\t{before}\t{after}")
+        if mode==0{
+            var limit=b.copy()
+            let (dx,dy,dz)=push_step(p.movement,p.delta)
+            let (ax,ay,az)=limit.piston_limit(dx,dy,dz,100i64)!
+            let (bx,by,bz)=limit.piston_limit(dx,dy,dz,100i64)!
+            let third=limit.piston_limit(dx,dy,dz,100i64)
+            let (cx,cy,cz)=limit.piston_limit(dx,dy,dz,101i64)!
+            assert(third==none)
+            println("L\t{facing}\t{extending}\t{progress}\t{ax.to_bits()}\t{ay.to_bits()}\t{az.to_bits()}\t{bx.to_bits()}\t{by.to_bits()}\t{bz.to_bits()}\t{third==none}\t{cx.to_bits()}\t{cy.to_bits()}\t{cz.to_bits()}")
+        }
+    }}}}
+}

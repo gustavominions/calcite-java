@@ -2623,10 +2623,48 @@ public final class LiveItemEntities {
             dirty.add(from);pendingTransfers=true;
         }
     }
+    /** Native horizontal honey moveStuckEntities after the ordinary
+     * collision phase, which must be empty in this isolated item lane.
+     * No generic piston source/admission restrictions are changed. */
+    private void pushNativeHoneyPiston(BlockPos source,ResidentPistonShape piston,long now){
+        if(!(world instanceof LiveItemPhysics physics)||!world.headlessFrameAudienceFree()||!projectilePlayers.empty()||items.size()!=1
+                ||!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||!orbs.views().isEmpty()
+                ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||arrows.count()!=0)return;
+        var column=new ChunkPos(source.x()>>4,source.z()>>4);
+        if(!world.residentSearchAccessible(column)||!simpleVerticalResidents(column))return;
+        var item=items.values().iterator().next();
+        if(!item.nativeLidCandidate||item.data.removed()||!column.equals(item.column())
+                ||item.portalCooldown!=0||item.pendingLidMove||item.fire!=0||item.data.health()!=5||item.unhurt!=0
+                ||item.noGravity||!item.velocity.equals(SavedBodyMotion.REST)||!item.data.stack().equals(item.original.children().get("Item"))
+                ||item.nativeWaterCandidate||item.nativeLavaCandidate||item.nativeWebCandidate||item.nativeHoneyCandidate
+                ||item.nativeCactusCandidate||item.nativeFireCandidate||item.webStuck||item.fallDistance!=0)return;
+        var surface=physics.ordinaryHoneyPistonSurface(source,piston);if(surface==null)return;
+        var old=item.position;var body=box(old);
+        if(!StockHoneyPistonCarry.carries(surface,body,old,item.ground))return;
+        var limit=StockHoneyPistonCarry.limit(surface,item.pistonDeltas,item.pistonTime,now);
+        var asked=limit.applied();
+        if(!simpleCarryResidents(body,asked)||!isolatedBodyEventObservers(old,asked))return;
+        var moved=physics.moveItemByHoneyPiston(source,piston,old,item.velocity,asked);
+        if(moved==null||!column.equals(columnOf(moved.position())))return;
+        item.pistonTime=now;item.pistonDeltas=limit.accumulated();
+        item.retireSavedEscape();
+        if(!asked.equals(SavedBodyMotion.REST)){
+            relocatePushItem(item,moved.position());item.velocity=moved.velocity();item.ground=moved.onGround();
+        }
+        // Native immediate item pistonEffects consumes only the shove.
+        // The exact dry source has no landing, hazard, sound or other post.
+        settleItemFall(item,old,asked,item.position,item.ground,false);
+        world.finishNativeItemGround(item.uuid,item.data.stack());
+        // No native ambient/chunk-cache inference from a new push lane.
+        item.nativeReadCandidate=false;item.lastDryFall=null;
+        dirty.add(column);pendingTransfers=true;
+    }
+
     /** Native moving block tick, ordinary dry non-source stone/dirt piston pieces.
      * Each physical item's immediate push effects are separate from its own move list. */
     void pushNativePiston(BlockPos source,ResidentPistonShape piston,long now){
         check();
+        if(piston.moved()==StockHoneyPistonCarry.HONEY){pushNativeHoneyPiston(source,piston,now);return;}
         var boxes=world.ordinaryPistonPushBoxes(source,piston);if(boxes.isEmpty())return;
         int direction=piston.extending()?piston.facing():piston.facing()^1;
         int axis=direction<2?1:direction<4?2:0;
