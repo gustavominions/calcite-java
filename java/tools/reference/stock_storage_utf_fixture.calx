@@ -1,0 +1,75 @@
+/// Actual native named NBT and gzip storage writer for ordinary valid text,
+/// including modified-UTF byte-length and 8KiB boundary cases.
+module test.stock_storage_utf_fixture
+
+import nbt.tag.{Tag}
+import protocol.ids.{DATA_VERSION}
+import storage.level.{LevelData, DataPacks, VANILLA_FEATURES}
+import storage.world.{write_compressed}
+import storage.world_gen.{WorldGenSettings}
+import world.modes.{GameType, Difficulty}
+import std.env.{args}
+import std.fs.{make_dir_all, write, read}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import std.path.{join}
+
+fn ascii(n: usize) -> String {
+    var s=String()
+    for _ in 0..n { s.push('a') }
+    return s
+}
+
+fn wide() -> Tag {
+    var data=JavaHashMap<String,Tag>()
+    for i in 0usize..12000 {
+        data.insert("entry_{i}_café_世界_😀",Tag.Str("value_{i}_\u{0}_é_世界_😀"))
+    }
+    var root=JavaHashMap<String,Tag>()
+    root.insert("data",Tag.Compound(data))
+    root.insert("DataVersion",Tag.Int(DATA_VERSION))
+    return Tag.Compound(root)
+}
+
+fn boundary() -> Tag {
+    var strings=List<Tag>()
+    for n in [0usize,1,63,64,65,8190,8191,8192,8193,32768,65535] {
+        strings.push(Tag.Str(ascii(n)))
+    }
+    strings.push(Tag.Str("\u{0}é世界😀"))
+    strings.push(Tag.Str("tail"))
+    var data=JavaHashMap<String,Tag>()
+    data.insert("texts_\u{0}_é_😀",Tag.List(strings))
+    data.insert(ascii(65535),Tag.Str("maximum name"))
+    data.insert("empty",Tag.Str(String()))
+    data.insert("supplementary",Tag.Str("日本語🚀"))
+    var root=JavaHashMap<String,Tag>()
+    root.insert("data",Tag.Compound(data))
+    root.insert("DataVersion",Tag.Int(DATA_VERSION))
+    return Tag.Compound(root)
+}
+
+fn put(root: String,label: str,tag: Tag) {
+    var raw=List<u8>()
+    tag.write_unnamed(mut raw)
+    let path=join(root.copy(),"{label}.dat")
+    write_compressed(tag,path.copy())!
+    write(join(root,"{label}.nbt"),raw.copy())!
+    let stored=read(path)!
+    println("{label}\t{raw.len()}\t{hex(sha256(raw))}\t{stored.len()}\t{hex(sha256(stored))}")
+}
+
+pub fn main() {
+    let root=args()[0].copy()
+    make_dir_all(root.copy())!
+    put(root.copy(),"wide",wide())
+    put(root.copy(),"boundary",boundary())
+    let level=LevelData.new_world("MUTF café 世界😀",GameType.Survival,Difficulty.Normal,false,DataPacks{enabled:["vanilla"],disabled:[]},VANILLA_FEATURES)
+    var level_root=JavaHashMap<String,Tag>()
+    level_root.insert("Data",level.write(123456789))
+    put(root.copy(),"level",Tag.Compound(level_root))
+    var settings=JavaHashMap<String,Tag>()
+    settings.insert("data",WorldGenSettings.new_world(-123456789,false,"minecraft:normal").write())
+    settings.insert("DataVersion",Tag.Int(DATA_VERSION))
+    put(root,"worldgen",Tag.Compound(settings))
+}

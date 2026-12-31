@@ -131,6 +131,7 @@ public final class NbtCodec {
         private final DataInputStream in;
         private final int limit;
         private int read;
+        private StoredUtf utf;
         StoredInput(InputStream in,int limit){this.in=new DataInputStream(in);this.limit=limit;}
         public int position(){return read;}
         public int remaining(){return limit-read;}
@@ -147,6 +148,45 @@ public final class NbtCodec {
         public double f64()throws IOException{consume(8);return in.readDouble();}
         public byte[] bytes(int n)throws IOException{
             consume(n);var bytes=new byte[n];in.readFully(bytes);return bytes;
+        }
+        String utf(int n)throws IOException{
+            consume(n);
+            if(utf==null)utf=new StoredUtf();
+            return utf.read(in,n);
+        }
+    }
+
+    /** One storage root's reusable modified-UTF decoder. The outer reader
+     * has checked and charged the already-read u16 and its payload. Supply
+     * that prefix locally, then let the JDK's readFully fill its own reused
+     * buffers directly from the exact bounded stored input. No mark/reset,
+     * extra payload copy or read-ahead change on the gzip source. */
+    private static final class StoredUtf extends InputStream {
+        private final DataInputStream decoder=new DataInputStream(this);
+        private DataInputStream source;
+        private int length,remaining,prefix;
+        String read(DataInputStream source,int length)throws IOException{
+            this.source=source;this.length=remaining=length;prefix=0;
+            try{return decoder.readUTF();}
+            finally{this.source=null;}
+        }
+        @Override public int read()throws IOException{
+            if(prefix<2)return prefix++==0?length>>>8:length&255;
+            if(remaining==0)return -1;
+            int value=source.read();
+            if(value>=0)remaining--;
+            return value;
+        }
+        @Override public int read(byte[] target,int offset,int limit)throws IOException{
+            Objects.checkFromIndexSize(offset,limit,target.length);
+            if(limit==0)return 0;
+            int copied=0;
+            while(prefix<2&&copied<limit)target[offset+copied++]=(byte)read();
+            if(copied==limit)return copied;
+            if(remaining==0)return copied==0?-1:copied;
+            int n=source.read(target,offset+copied,Math.min(limit-copied,remaining));
+            if(n>0)remaining-=n;
+            return n<0?(copied==0?-1:copied):copied+n;
         }
     }
 
@@ -185,6 +225,7 @@ public final class NbtCodec {
         private String utf() throws IOException {
             int n = reader.u16();
             checkBytes(n);
+            if(reader instanceof StoredInput stored)return stored.utf(n);
             byte[] wire = new byte[n + 2];
             wire[0] = (byte) (n >>> 8);
             wire[1] = (byte) n;
