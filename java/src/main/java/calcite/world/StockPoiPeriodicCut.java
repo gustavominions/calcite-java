@@ -19,7 +19,7 @@ final class StockPoiPeriodicCut {
     record Source(String dimension,Path directory,List<StockPoiUpdates.Plan> plans){}
     @FunctionalInterface interface Lease {void verify()throws IOException;}
 
-    private record Identity(Path path,Object key,boolean directory){
+    record Identity(Path path,Object key,boolean directory){
         static Identity capture(Path path,boolean directory)throws IOException{
             var a=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
             if(a.fileKey()==null||(directory?!a.isDirectory():!a.isRegularFile()))return null;
@@ -34,7 +34,7 @@ final class StockPoiPeriodicCut {
             if(!equals(capture(path,directory)))throw new IOException("POI checkpoint physical identity changed: "+path);
         }
     }
-    private static List<Identity> parents(Path root,Path directory)throws IOException{
+    static List<Identity> parents(Path root,Path directory)throws IOException{
         var held=new ArrayList<Identity>();
         for(Path p=directory;;p=p.getParent()){
             if(!p.startsWith(root))return null;

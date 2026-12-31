@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 /** The ordinary real online startup binds the scoped false-setting policy;
  * no client connection, authentication override, plugin, or replay. */
 public final class OnlineOrdinaryRegionFenceConfigTest {
-    private static final String NOTICE="sync-chunk-writes=false: journaled inline ordinary terrain (single or grouped) and stationary stock item region passes use one final sync; other writes remain synchronous";
+    private static final String NOTICE="sync-chunk-writes=false: journaled inline ordinary terrain (single or grouped), stationary stock item and canonical POI repair region passes use one final sync; other writes remain synchronous";
     public static void main(String[] args)throws Exception{
         String supplied=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(supplied==null){calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");return;}

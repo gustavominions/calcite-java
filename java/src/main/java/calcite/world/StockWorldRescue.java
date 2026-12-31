@@ -385,6 +385,27 @@ final class StockWorldRescue implements AutoCloseable {
                 new RescueJournalFrames.Record(1,tick,spatial(folder+"/entities",pos),compressed(entityDeflate))));
     }
 
+    /** Native Save.Poi: the actual bounded ordinary validated repair cut
+     * hands its exact already packed spatial rows before any region write. */
+    synchronized void ordinaryPoiBatch(String folder,List<AnvilRegionFile.EncodedChunk> rows)throws IOException{
+        if(!java.util.Set.of("dimensions/minecraft/overworld/poi","dimensions/minecraft/the_nether/poi",
+                "dimensions/minecraft/the_end/poi").contains(folder)||rows.isEmpty()||rows.size()>128)
+            throw new IOException("invalid ordinary stock POI journal family");
+        var seen=new java.util.HashSet<ChunkPos>();var entries=new ArrayList<RescueJournalRotation.Entry>(rows.size());
+        long bytes=0;
+        for(var row:rows){
+            if(row.packed().length==0||(row.packed().length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256
+                    ||!seen.add(row.position())||(bytes+=row.packed().length)>(16L<<20))
+                throw new IOException("invalid ordinary stock POI journal row");
+            var key=spatial(folder,row.position());var payload=compressed(row.packed());
+            RescueJournalPlan.validateCheckpointRecord(1,key,payload);
+            // Do not infer a complete source from CRC-only duplicate metadata.
+            // Strictly require the durable receipt of this entire captured cut.
+            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,payload),generation,true));
+        }
+        if(!rotation.append(tick,entries))throw new IOException("ordinary POI durable journal receipt missing");
+    }
+
     synchronized void entities(String folder, java.util.Map<ChunkPos, byte[]> compressed) throws IOException {
         var records = new ArrayList<RescueJournalFrames.Record>();
         for (var row : compressed.entrySet()) {

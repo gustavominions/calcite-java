@@ -12,7 +12,7 @@ import jdk.jfr.consumer.RecordingFile;
  * also be replayed by the pinned native POI I/O owner. No fake list injection. */
 public final class StockPoiRegionCheckpointTest {
     private static final String DIM="minecraft:overworld",FOLDER="dimensions/minecraft/overworld/";
-    private static final List<ChunkPos> POS=positions();
+    static final List<ChunkPos> POS=positions();
     private static List<ChunkPos> positions(){
         var all=new ArrayList<ChunkPos>();
         for(int x=0;x<7;x++)all.add(new ChunkPos(-33-x,-63));
@@ -20,13 +20,13 @@ public final class StockPoiRegionCheckpointTest {
         for(int x=0;x<4;x++)all.add(new ChunkPos(-65-x,32));
         return List.copyOf(all);
     }
-    private static final ChunkPos EXTRA=new ChunkPos(-62,-62);
+    static final ChunkPos EXTRA=new ChunkPos(-62,-62);
     private static void check(boolean ok,String detail){if(!ok)throw new AssertionError(detail);}
-    private static CompoundTag initial(ChunkPos at){
+    static CompoundTag initial(ChunkPos at){
         var row=new PoiChunkData.Record((at.x()<<4)+7,66,(at.z()<<4)+4,"minecraft:home",1);
         return PoiChunkData.writeCurrent(new PoiChunkData.Chunk(-4,24,Map.of(4,new PoiChunkData.Section(false,List.of(row)))));
     }
-    private static byte[] expected(ChunkPos at)throws Exception{
+    static byte[] expected(ChunkPos at)throws Exception{
         var next=new PoiChunkData.Record((at.x()<<4)+2,67,(at.z()<<4)+4,"minecraft:lodestone",0);
         return ChunkSidecarNbt.write(PoiChunkData.writeCurrent(new PoiChunkData.Chunk(-4,24,Map.of(4,new PoiChunkData.Section(true,List.of(next))))));
     }
@@ -39,20 +39,20 @@ public final class StockPoiRegionCheckpointTest {
         var fields=new LinkedHashMap<>(bare.tag().children());fields.put("isLightOn",new ByteTag((byte)1));
         return bare.withTag(new CompoundTag(fields));
     }
-    private static void put(Path dir,ChunkPos at,byte[] body)throws Exception{
+    static void put(Path dir,ChunkPos at,byte[] body)throws Exception{
         try(var file=AnvilRegionFile.open(dir,at.regionX(),at.regionZ(),true)){file.write(at,body,AnvilCompression.DEFLATE,42);}
     }
-    private static byte[] read(Path dir,ChunkPos at)throws Exception{
+    static byte[] read(Path dir,ChunkPos at)throws Exception{
         try(var file=AnvilRegionFile.openReadOnly(dir,at.regionX(),at.regionZ())){return file.read(at).orElseThrow();}
     }
-    private static Path poi(Path world){return world.resolve(FOLDER+"poi");}
+    static Path poi(Path world){return world.resolve(FOLDER+"poi");}
     private static List<String> nativeRows()throws IOException{
         try(var in=StockPoiRegionCheckpointTest.class.getResourceAsStream("stock-poi-checkpoint-native.tsv")){
             if(in==null)throw new IOException("native POI checkpoint reference missing");
             return new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).lines().toList();
         }
     }
-    private static void fixture(Path world)throws Exception{
+    static void fixture(Path world)throws Exception{
         Files.createDirectories(world);SavedWorldStartTest.setUp(world);
         var rows=nativeRows();check(rows.size()==POS.size(),"native row count");int i=0;
         for(var at:POS){
@@ -65,7 +65,7 @@ public final class StockPoiRegionCheckpointTest {
         }
         put(poi(world),EXTRA,ChunkSidecarNbt.write(initial(EXTRA)));
     }
-    private static void admit(SavedWorldStart owner,Path w,boolean repaired)throws Exception{
+    static void admit(SavedWorldStart owner,Path w,boolean repaired)throws Exception{
         var doc=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(w.resolve("data/minecraft/world_gen_settings.dat"))).tag();
         var store=owner.openStockChunkStorage(DIM,(CompoundTag)doc.children().get("data"),SavedChunkTicks.stockOwner(),FreshStockLighting::project);
         for(var at:POS){
@@ -75,7 +75,7 @@ public final class StockPoiRegionCheckpointTest {
             else check(Arrays.equals(ChunkSidecarNbt.write(pending.orElseThrow()),expected(at)),"wrong repaired row "+at);
         }
     }
-    private static void verify(Path w)throws Exception{
+    static void verify(Path w)throws Exception{
         try(var owner=SavedWorldStart.open(w)){admit(owner,w,true);}
         for(var at:POS){
             check(Arrays.equals(read(poi(w),at),expected(at)),"cold POI "+at);
@@ -83,7 +83,7 @@ public final class StockPoiRegionCheckpointTest {
         }
         check(Arrays.equals(read(poi(w),EXTRA),ChunkSidecarNbt.write(initial(EXTRA))),"unrelated slot changed");
     }
-    private static void snapshot(Path w,Path out,String phase)throws IOException{
+    static void snapshot(Path w,Path out,String phase)throws IOException{
         if(out==null)return;Path dir=Files.createDirectories(out.resolve(phase));for(var at:POS)
             Files.copy(poi(w).resolve(at.regionFilename()),dir.resolve(at.regionFilename()),StandardCopyOption.REPLACE_EXISTING);
     }

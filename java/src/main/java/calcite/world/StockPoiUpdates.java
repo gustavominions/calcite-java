@@ -35,9 +35,9 @@ final class StockPoiUpdates {
         }
     }
 
-    /** Only same-region, bounded, existing inline repairs. The stock POI worker
-     * always uses durable writes; this is a single body/header/close pass, not
-     * the terrain journal's deferred-explicit-force policy. Stop at every
+    /** Only same-region, bounded, existing inline repairs. This original
+     * unjournaled prefix uses durable body/header/close; the separate ordinary
+     * journaled ready cut has its own explicit final fence. Stop at every
      * boundary so an ordinary direct error still preserves its exact prefix. */
     static int checkpointPrefix(java.util.Iterator<Plan> pending,int timestamp,Runnable beginWrite)throws IOException{
         Plan first=pending.next();

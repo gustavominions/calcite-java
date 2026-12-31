@@ -3180,15 +3180,21 @@ public final class SavedWorldStart implements AutoCloseable {
         try{
             for(var entry:pendingStockPois.entrySet()){
                 var plans=entry.getValue();
-                boolean ordinary=rescue==null&&managedProviderQueue==null&&!editableContinuity
+                boolean ordinary=managedProviderQueue==null&&!editableContinuity
                         &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()
                         &&(OVERWORLD.equals(entry.getKey())||NETHER.equals(entry.getKey())||END.equals(entry.getKey()));
+                boolean journaled=ordinary&&rescue!=null&&coalesceOrdinaryRegionSync
+                        &&stockStorageOpened.contains(entry.getKey())&&portalPoiReaders==0
+                        &&stockTerrainCheckpoint==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null;
                 while(!plans.isEmpty()){
                     poiWait=new PoiWait(entry.getKey(),plans.size());
                     var publication=new SavePublication();
                     try{
                         Runnable begin=()->publication.part=SaveWriteUncertain.Part.POI;
-                        int accepted=ordinary?StockPoiUpdates.checkpointPrefix(plans.values().iterator(),(int)timestamp,begin):0;
+                        String folder=dimensionPath(entry.getKey())+"/poi";
+                        int accepted=journaled?StockJournaledPoiCut.checkpointPrefix(root,root.resolve(folder),folder,
+                                plans.values().iterator(),(int)timestamp,rescue,begin,this::witnessOrdinaryRegionFence)
+                                :ordinary&&rescue==null?StockPoiUpdates.checkpointPrefix(plans.values().iterator(),(int)timestamp,begin):0;
                         var it=plans.values().iterator();
                         if(accepted==0){it.next().write((int)timestamp,begin);it.remove();}
                         else for(int i=0;i<accepted;i++){it.next();it.remove();}
