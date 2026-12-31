@@ -1,0 +1,87 @@
+/// Native ordinary retained-face vine shape decisions, static stock geometry only.
+module test.stock_vine_shape_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,DOWN,UP,NORTH,EAST,SOUTH,WEST,horizontal,step_x,step_y,step_z}
+import worldgen.survive.{attaches_at,direction_property}
+import worldgen.access.{BlockAccess}
+import worldgen.interval.{Thrown}
+import registry.songs.{JukeboxSong}
+import nbt.tag.{Tag}
+import std.env.{args}
+struct Plot{
+    air:u32
+    above:u32
+    north:u32
+    east:u32
+    south:u32
+    west:u32
+}
+impl BlockAccess for Plot{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32!Thrown{
+        _=facts;println("R\t{x}\t{y}\t{z}")
+        if x==8 and y==9 and z==8{return self.above}
+        if y==8{
+            if x==8 and z==7{return self.north}
+            if x==9 and z==8{return self.east}
+            if x==8 and z==9{return self.south}
+            if x==7 and z==8{return self.west}
+        }
+        return self.air
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){panic("unexpected block tick")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected fluid tick")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return false}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{return 15}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{return 0}
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let vine=f.default_state(f.named_block("vine")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    let glass=f.default_state(f.named_block("glass")!)
+    let slab=f.default_state(f.named_block("stone_slab")!)
+    var states=List<u32>()
+    for mask in 0..32{
+        var state=vine
+        for d in [UP,NORTH,SOUTH,WEST,EAST]{
+            state=f.with_bool(state,direction_property(d),(mask&(1<<(d-1)))!=0)!
+        }
+        states.push(state)
+    }
+    for mask in 0..32{
+        let state=states[usize.wrap(mask)]
+        for upper in 0..36{
+            let above=if upper<32{states[usize.wrap(upper)]}else if upper==32{stone}else if upper==33{glass}else if upper==34{slab}else{f.ids.air_state}
+            for sides in 0..16{
+                let north=if (sides&1)!=0{stone}else{f.ids.air_state}
+                let east=if (sides&2)!=0{glass}else{slab}
+                let south=if (sides&4)!=0{stone}else{slab}
+                let west=if (sides&8)!=0{glass}else{f.ids.air_state}
+                let plot=Plot{air:f.ids.air_state,above:above,north:north,east:east,south:south,west:west}
+                println("C\t{mask}\t{upper}\t{sides}\t{UP}\t{state}\t{above}\t{north}\t{east}\t{south}\t{west}")
+                let next=vine_shape(f,plot,state,8,8,8,UP)!
+                println("Q\t{next}")
+                if upper==35 and sides==0{
+                    println("C\t{mask}\t{upper}\t{sides}\t{DOWN}\t{state}\t{above}\t{north}\t{east}\t{south}\t{west}")
+                    let ignored=vine_shape(f,plot,state,8,8,8,DOWN)!
+                    println("Q\t{ignored}")
+                }
+            }
+        }
+    }
+}

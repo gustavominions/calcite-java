@@ -59,21 +59,38 @@ final class LiveVineGrowth {
             if(vine(checked(blocks.applyAsInt(at.offset(dx,dy,dz))))&&++n>4)return false;
         return true;
     }
-    /** An upper supporting vine can retain the same horizontal face. */
-    static int updated(int state,BlockPos at,LivePlayWorld world,LiveFluidWorld facts) {
+    interface ShapePlot {
+        int state(BlockPos pos);
+        int attachment(BlockPos pos,int state,Direction face);
+    }
+    private static boolean shapeHolds(ShapePlot plot,BlockPos pos,Direction toward){
+        return checked(plot.attachment(pos,checked(plot.state(pos)),toward.opposite()))!=0;
+    }
+    /** Native vine_updated and vine_supported, including the separate cached
+     * fallback upper read only after a horizontal support check fails. */
+    static int updated(int state,BlockPos at,ShapePlot plot) {
         int mask=mask(state);if(mask<0)return state;
-        ToIntFunction<BlockPos> blocks=p->world.state(p).orElse(-1);
         try{
             var above=at.offset(0,1,0);
-            // getUpdatedState tests the upper block's TOP face, unlike randomTick.
-            if((mask&bit(Direction.UP))!=0&&!holds(above,Direction.DOWN,blocks,facts))
+            if((mask&bit(Direction.UP))!=0&&!shapeHolds(plot,above,Direction.DOWN))
                 mask&=~bit(Direction.UP);
-            for(var d:SIDES)if((mask&bit(d))!=0&&!holds(d.move(at),d,blocks,facts)){
-                int upper=mask(checked(blocks.applyAsInt(above)));
-                if(upper<0||(upper&bit(d))==0)mask&=~bit(d);
+            int fallbackUpper=-2;
+            for(var d:SIDES)if((mask&bit(d))!=0&&!shapeHolds(plot,d.move(at),d)){
+                // canSupportAtFace first checks an inherited face itself.
+                int upper=mask(checked(plot.state(above)));
+                if(upper>=0&&(upper&bit(d))!=0)continue;
+                // getUpdatedState keeps its own lazy fallback upper snapshot.
+                if(fallbackUpper==-2)fallbackUpper=mask(checked(plot.state(above)));
+                if(fallbackUpper<0||(fallbackUpper&bit(d))==0)mask&=~bit(d);
             }
             return mask==0?0:STATES[mask];
         }catch(Unknown unavailable){return -1;}
+    }
+    static int updated(int state,BlockPos at,LivePlayWorld world,LiveFluidWorld facts) {
+        return updated(state,at,new ShapePlot(){
+            public int state(BlockPos pos){return world.state(pos).orElse(-1);}
+            public int attachment(BlockPos pos,int s,Direction face){return facts.vineFace(s,face);}
+        });
     }
     static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
                         LiveFluidWorld facts,boolean enabled,RandomGenerator random)throws IOException{
