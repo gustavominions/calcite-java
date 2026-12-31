@@ -280,17 +280,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int SOURCE_WATER=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:water"));
     private final class OrdinaryStockFluidReads implements calcite.game.FluidCurrents.Blocks{
         final LiveFluidCurrents delegate;final NativeResidentChunkReads.Plan plan;boolean valid=true;
-        final boolean allowFlowingWater,allowBubbles;
+        final boolean allowFlowingWater,allowBubbles,allowLava;
         OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan){this(delegate,plan,false,false);}
         OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing){this(delegate,plan,flowing,false);}
         OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing,boolean bubbles){
-            this.delegate=delegate;this.plan=plan;allowFlowingWater=flowing;allowBubbles=bubbles;
+            this(delegate,plan,flowing,bubbles,false);
+        }
+        OrdinaryStockFluidReads(LiveFluidCurrents delegate,NativeResidentChunkReads.Plan plan,boolean flowing,boolean bubbles,boolean lava){
+            this.delegate=delegate;this.plan=plan;allowFlowingWater=flowing;allowBubbles=bubbles;allowLava=lava;
         }
         public int state(BlockPos pos){
             var state=level.block(pos);
             if(state.isEmpty()){valid=false;return 0;}
             int value=state.getAsInt();
-            if(value!=0&&value!=SOURCE_WATER&&!(allowFlowingWater&&registry.blockType(value)==WATER_TYPE)&&!(allowBubbles&&stockBubble(value))&&!inertEscapeCube(value))valid=false;
+            if(value!=0&&value!=SOURCE_WATER&&!(allowFlowingWater&&registry.blockType(value)==WATER_TYPE)&&!(allowBubbles&&stockBubble(value))&&!(allowLava&&registry.blockType(value)==LAVA_TYPE)&&!inertEscapeCube(value))valid=false;
             plan.load(pos);return value;
         }
         public boolean loaded(int x,int z,int y){
@@ -1492,6 +1495,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return stockNonLavaSweep(at,v,half,height,reach,admission,requireWater,false);
     }
     private Aabb stockNonLavaSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission,boolean requireWater,boolean waterNearby){
+        return stockPureFluidSweep(at,v,half,height,reach,admission,requireWater,waterNearby,false);
+    }
+    private Aabb stockPureFluidSweep(Vec3 at,Vec3 v,double half,double height,double reach,boolean admission,
+                                     boolean requireFluid,boolean nearby,boolean lava){
         if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()
                 ||!(residentFluids instanceof LiveFluidCurrents)
                 ||!Double.isFinite(at.x())||!Double.isFinite(at.y())||!Double.isFinite(at.z())
@@ -1502,7 +1509,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // separately proved orb boundary may start in air if the complete
         // same-column neutral shell contains actual ordinary water.
         int stateAtFeet=level.block(new BlockPos(floor(at.x()),floor(at.y()),floor(at.z()))).orElse(-1);
-        if(stateAtFeet<0||registry.blockType(stateAtFeet)!=WATER_TYPE&&(requireWater||stateAtFeet!=0))return null;
+        int type=lava?LAVA_TYPE:WATER_TYPE;
+        if(stateAtFeet<0||registry.blockType(stateAtFeet)!=type&&(requireFluid||stateAtFeet!=0))return null;
         var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);
         // 0.25 incoming + 0.014 current or minimum boost, then up to 0.04 gravity:
         // this enclosure covers the entire one-tick movement whichever way it goes.
@@ -1512,19 +1520,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 ||shell.minY()<minY||shell.maxY()>=maxY||border==null||!border.contains(sweep)||border.close(at.x(),at.z(),sweep))return null;
         // Most ordinary dry orbs are in fluid-free sections. A held
         // exact count rules out nearby water before any scalar shell walk.
-        if(waterNearby&&!residentFluids.hasFluidSections(column.x(),column.z(),floor(shell.minY()),floor(shell.maxY())))return null;
-        boolean sawWater=false;
+        if(nearby&&!residentFluids.hasFluidSections(column.x(),column.z(),floor(shell.minY()),floor(shell.maxY())))return null;
+        boolean sawFluid=false;
         try(var proof=new HeldCollisionReads(level)){
             for(int y=floor(shell.minY());y<=floor(shell.maxY());y++)for(int z=floor(shell.minZ());z<=floor(shell.maxZ());z++)
                 for(int x=floor(shell.minX());x<=floor(shell.maxX());x++){
                     int state=proof.state(new BlockPos(x,y,z)).orElse(-1);
                     if(state<0)return null;
                     if(state==0)continue;
-                    if(registry.blockType(state)==WATER_TYPE){sawWater=true;continue;}
+                    if(registry.blockType(state)==type){sawFluid=true;continue;}
                     if(!inertEscapeCube(state)||new Aabb(x,y,z,x+1,y+1,z+1).intersects(sweep))return null;
                 }
         }
-        return waterNearby&&!sawWater?null:body;
+        return nearby&&!sawFluid?null:body;
     }
     @Override public boolean nativeOrbBurnDeparture(Vec3 at,Vec3 v){
         // Same already-held neutral air/water sweep and body/eyes as the
@@ -1584,6 +1592,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!admission&&!level.acceptResidentReads(plan))return null;
         return new LiveItemEntities.NativeItemWater(requested,second.waterCurrent().push(.014,false,dragged));
     }
+    /** Ordinary unpatched fire-resistant loose item only. The caller
+     * separately proves that actual stock default; this supplies its two
+     * native lava-current reads and exact nonliving drag in current held
+     * neutral lava, never an ignition/damage or fluid-boundary owner. */
+    @Override public LiveItemEntities.NativeItemLava nativeItemLava(Vec3 at,Vec3 v,boolean noGravity,boolean admission){
+        var body=stockPureFluidSweep(at,v,.125,.25,.31,admission,true,false,true);if(body==null)return null;
+        var delegate=(LiveFluidCurrents)residentFluids;
+        var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,false,false,true);
+        var first=calcite.game.FluidCurrents.at(reads,body,false,
+                new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double).2125F,floor(at.z())));
+        if(!reads.valid||first.lavaDepth()<=0||first.waterDepth()>0)return null;
+        double scale=delegate.fastLava()?.007:.0023333333333333335;
+        var requested=first.lavaCurrent().push(scale,false,v);
+        if(first.lavaDepth()>(double).1F){
+            double lift=requested.y()<(double).06F?(double).0005F:0.0;
+            requested=new Vec3(requested.x()*(double).95F,requested.y()+lift,requested.z()*(double).95F);
+        }else if(!noGravity)requested=new Vec3(requested.x(),requested.y()-.04,requested.z());
+        var to=new Vec3(at.x()+requested.x(),at.y()+requested.y(),at.z()+requested.z());
+        int atEnd=level.block(new BlockPos(floor(to.x()),floor(to.y()),floor(to.z()))).orElse(-1);
+        if(atEnd<0||registry.blockType(atEnd)!=LAVA_TYPE)return null;
+        var end=new Aabb(to.x()-.125,to.y(),to.z()-.125,to.x()+.125,to.y()+.25,to.z()+.125);
+        var second=calcite.game.FluidCurrents.at(reads,end,false,
+                new calcite.game.FluidCurrents.Eyes(floor(to.x()),to.y()+(double).2125F,floor(to.z())));
+        if(!reads.valid||second.lavaDepth()<=0||second.waterDepth()>0)return null;
+        var dragged=new Vec3(requested.x()*(double).98F,requested.y()*(double).98F,requested.z()*(double).98F);
+        if(!admission&&!level.acceptResidentReads(plan))return null;
+        return new LiveItemEntities.NativeItemLava(requested,second.lavaCurrent().push(scale,false,dragged));
+    }
     @Override public boolean nativeOrbLavaShell(Vec3 feet,boolean admission){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)||nativeRainActive.getAsBoolean()
                 ||!Double.isFinite(feet.x())||!Double.isFinite(feet.y())||!Double.isFinite(feet.z()))return false;
@@ -1613,7 +1649,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean inLavaBlock(calcite.game.ExperienceOrb orb){return fluid(orb.position())==LiveItemEntities.Fluid.LAVA;}
     private static final float SMALL_BODY_BELOW=.999999F;
     private static final int WATER_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:water"),
-            BUBBLE_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:bubble_column");
+            BUBBLE_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:bubble_column"),
+            LAVA_TYPE=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:lava");
     private MovementShapeCatalog.BlockFactors factors(BlockPos at){
         var state=level.block(at);return state.isPresent()?shapes.factors(registry.blockType(state.getAsInt())):MovementShapeCatalog.BlockFactors.DEFAULT;
     }

@@ -12,6 +12,7 @@ final class LiveFluidCurrents implements FluidCurrents.Blocks {
     LiveFluidCurrents(LivePlayWorld world,LiveFluidWorld fluids) {
         this.world=Objects.requireNonNull(world); this.fluids=Objects.requireNonNull(fluids);
     }
+    boolean fastLava(){return fluids.fastLava();}
     @Override public int emptyFluid() { return 0; }
     @Override public int state(BlockPos pos) { return world.state(pos).orElse(fluids.airState()); }
     @Override public FlowingFluid.Liquid fluid(int state) { return fluids.liquid(state); }

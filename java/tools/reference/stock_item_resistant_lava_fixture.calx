@@ -1,0 +1,110 @@
+module test.stock_item_resistant_lava_fixture
+
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.item_entity.{ItemEntity}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import server.counters.{Seeds}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.damage.{DamageTypes}
+import test.support.fluids.{with_fluid_tags}
+import world.uuids.{uuid_tag}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Shaft { pub stone:u32; pub lava:u32; pub low:u32; pub mode:i32 }
+impl CollisionBlocks for Shaft {
+ fn collision_state(self,x:i32,y:i32,z:i32)->u32? {
+    if x< -32 or x>=48 or z< -32 or z>=48 {return none}
+    let shallow=self.mode==2 or self.mode==3
+    let flow=self.mode==1 or self.mode==2
+    return some(if y==64 or (not shallow and y==65) {if flow and x>=9 {self.low} else {self.lava}} else if y<=63 {self.stone} else {0u32})
+ }
+}
+impl Rain for Shaft {
+ fn rains_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn precipitates_on(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+}
+impl Gateways for Shaft {
+ fn powered_at(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_open(self,x:i32,y:i32,z:i32)->bool { _=x+y+z; return false }
+ fn gateway_exit(self,x:i32,y:i32,z:i32)->GatewayExit { _=x+y+z; return GatewayExit.Nowhere }
+ fn gateways_allowed(self)->bool {return true}
+}
+fn snbt(text: String) -> Tag {
+    return match parse(text) {
+        ok(t) => t,
+        err(e) => panic("the SNBT: {e}"),
+    }
+}
+
+fn compound(t: Tag) -> JavaHashMap<String, Tag> {
+    let Tag.Compound(m) = t else panic("not a compound")
+    return m.copy()
+}
+
+pub fn main(){
+ let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla()
+ let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+ let lava=f.default_state(f.block_named(String("minecraft:lava"))!)
+ let low=match f.with_int(lava,String("level"),4){ok(s)=>s,err(e)=>panic("{e}")}
+ var items=ItemCodecs.new(Shared(Registries{synced:[],builtin:builtin_registries()}));items.bind_defaults()
+ let names:List<str>=["netherite_ingot","netherite_block","ancient_debris","netherite_ingot","netherite_block"]
+ for mode in 0..=4 {for fast in [false,true] {for nog in [false,true] {for cold in [false,true] {
+   let name=names[usize.wrap(mode)];let stack=snbt("\{id:\"minecraft:{name}\",count:1\}")
+   let shaft=Shaft{stone:stone,lava:lava,low:low,mode:mode}
+   let x=if mode==1 or mode==2 {8.65} else {8.5}
+   let y=if mode==0 {64.75} else if mode==2 {64.82} else if mode==3 {64.62} else {64.65}
+   let vx=if mode==1 or mode==2 {0.0} else {0.012}
+   let vy=if mode==0 {-0.022} else if mode==3 {0.028} else if mode==2 {0.0} else {0.005}
+   let vz=if mode==1 or mode==2 {0.0} else {0.006}
+   let age=if mode==4 {5994} else {20}
+   var data=compound(snbt("\{Pos:[{x}d,{y}d,8.5d],Motion:[{vx}d,{vy}d,{vz}d],Rotation:[0.0f,0.0f],Health:5s,Age:{age}s,PickupDelay:10s,Fire:0s,Air:300s,fall_distance:4.25d,OnGround:0b,Invulnerable:0b,PortalCooldown:0\}"))
+   data.insert(String("UUID"),uuid_tag((3053i64,1i64)))
+   if nog {data.insert(String("NoGravity"),Tag.Byte(1i8))}
+   var lines=List<Entry>();var seeds=Seeds{base:some(3051i64)};var id=1
+   var o=ItemEntity.loaded(id,seeds.take(id,0u64),data,some(stack.copy()),mut lines) ?? panic("item load failed")
+   assert(o.fire_immune(types,items),"actual stock default resistance")
+   var sounds=List<EntitySound>()
+   for tick in 1..=6 {
+      if cold and tick==3 {
+         let Tag.Compound(saved)=o.saved() else panic("saved shape")
+         id+=1;o=ItemEntity.loaded(id,seeds.take(id,0u64),saved,some(stack.copy()),mut lines) ?? panic("cold load failed")
+      }
+      o.tick_moving(f,m,t,types,items,shaft,-64,fast,mut sounds)
+      let depth=o.body.lava;let dmg=o.take_damage_events().len()
+      if not o.body.removed {o.tick_after(f,t,shaft,fast,mut sounds)}
+      println("{mode} {fast} {nog} {cold} {tick} {id} {o.body.x.to_bits()} {o.body.y.to_bits()} {o.body.z.to_bits()} {o.body.vx.to_bits()} {o.body.vy.to_bits()} {o.body.vz.to_bits()} {o.body.fall.to_bits()} {o.health} {o.body.fire} {o.age} {o.pickup_delay} {o.body.random.raw_seed()} {sounds.len()} {dmg} {o.body.removed} {o.body.in_lava()} {depth.to_bits()} {o.body.lava.to_bits()}")
+   }
+ }}}}
+}

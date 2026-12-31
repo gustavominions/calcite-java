@@ -59,6 +59,19 @@ final class StockSavedItemConstructor {
                 model.effective(stack,calcite.wire.ScalarItemStacks.Component.BUNDLE_CONTENTS)!=null)return false;
         return true;
     }
+    /** Native actual ItemCodecs defaults proved for these material stacks.
+     * No guessed tool/equipment, customized resistance, container or bundle. */
+    static boolean plainLavaResistant(Stack stack){
+        var model=calcite.wire.ScalarItemStacks.builtin();
+        boolean material=switch(StockItemData.name(stack.item())){
+            case "minecraft:netherite_ingot","minecraft:netherite_block","minecraft:ancient_debris"->true;
+            default->false;
+        };
+        return material&&stack.patch().isEmpty()&&model.effective(stack,calcite.wire.ScalarItemStacks.Component.DAMAGE_RESISTANT)
+                instanceof calcite.wire.StockItemUseData.Resistant resistance&&"minecraft:is_fire".equals(resistance.types().tag())
+                &&model.effective(stack,calcite.wire.ScalarItemStacks.Component.CONTAINER)==null
+                &&model.effective(stack,calcite.wire.ScalarItemStacks.Component.BUNDLE_CONTENTS)==null;
+    }
     private static boolean canonical(CompoundTag row,Stack stack,boolean side,boolean damaged)throws IOException{
         var f=row.children();
         if(!new StringTag("minecraft:item").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED)||
