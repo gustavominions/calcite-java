@@ -1,0 +1,106 @@
+/// Actual stock codecs and detached native Prop save content. Inputs are
+/// existing static content only; no source/name resolution, item action,
+/// packet, audience, rendering or entity admission.
+module native_stock_display_content
+
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import server.log.{Entry}
+import world.states.{StateCodec}
+import world.display.{Prop,prop_type,BLOCK_DISPLAY,ITEM_DISPLAY,TEXT_DISPLAY,air_state}
+import chat.component.{Component}
+import std.env.{args}
+import world.uuids.{uuid_tag}
+
+fn name(kind:i32)->String {
+    return String(if kind==BLOCK_DISPLAY{"block_state"}else if kind==ITEM_DISPLAY{"item"}else{"text"})
+}
+fn input(kind:i32,given:Tag?,n:i32)->JavaHashMap<String,Tag> {
+    let Tag.Compound(body)=parse(#"{Pos:[-20.5d,64d,65.5d],Motion:[0d,0d,0d],Rotation:[0f,0f],Air:300s}"#)! else panic("body")
+    var f=body.copy()
+    f.insert("id",Tag.Str(String(prop_type(kind))))
+    f.insert("UUID",uuid_tag((482i64,i64(n+1))))
+    if let t=given {f.insert(name(kind),t.copy())}
+    return f
+}
+fn line(codecs:ItemCodecs,kind:i32,n:i32,given:Tag?) {
+    var lines=List<Entry>()
+    var p=Prop.loaded(kind,1,333i64,codecs.state_of(air_state())!,input(kind,given.copy(),n),mut lines)!
+    // The static branches of Network.prop_read, using its original codecs
+    // and native Prop setters, without any recipient or dynamic resolver.
+    if kind==BLOCK_DISPLAY {
+        var state=codecs.state_of(air_state())!
+        var saved=air_state()
+        if let t=p.block_given.copy() {
+            state=codecs.state_of(t.copy())!
+            saved=codecs.state_tag(state)!
+        }
+        p.set_block(state,saved)
+    } else if kind==ITEM_DISPLAY {
+        var item:Tag?=none
+        if let t=p.item_given.copy() {
+            let stack=codecs.stack(t,true)!
+            let Tag.Compound(m)=stack else panic("stack")
+            assert((m["count"].int_value() ?? 0)>0 and m["id"]!=Tag.Str(String("minecraft:air")))
+            item=some(Tag.Compound(m))
+        }
+        p.set_item(item,[0u8])
+    } else {
+        if let t=p.text_given.copy() {
+            p.set_text(Component.from_nbt(t)!.to_nbt())
+        }
+    }
+    let Tag.Compound(saved)=p.saved() else panic("save")
+    var content=JavaHashMap<String,Tag>()
+    let key=name(kind)
+    if saved.contains(key) {content.insert(key.copy(),saved[key].copy())}
+    let given_text=if let t=given {t.to_snbt()}else{String("-")}
+    println("{kind}|{n}|{given_text}|{Tag.Compound(content).to_snbt()}")
+}
+pub fn main() {
+    let argv=args();assert(argv.len()==1)
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)!
+    let codecs=ItemCodecs.new(Shared(reg.copy()))
+    let states=StateCodec.new(reg.builtin[reg.find_builtin(String("block"))!].copy())
+    // Each actual vanilla stock state, including default states submitted in
+    // the full native compound representation. Decode and save via Prop.
+    for state in 0..states.total() {
+        line(codecs,BLOCK_DISPLAY,i32.wrap(state),some(states.encode_full(state)))
+    }
+    line(codecs,BLOCK_DISPLAY,i32.wrap(states.total()),none)
+    let blocks:List<str>=[
+        #""stone""#,#""minecraft:oak_log""#,#"{id:"oak_log",properties:{axis:"z"}}"#,
+        #"{id:"minecraft:wheat",properties:{age:"+3"}}"#,#"{id:"minecraft:oak_stairs",properties:{facing:"east"}}"#
+    ]
+    for i in 0..blocks.len(){line(codecs,BLOCK_DISPLAY,i32.wrap(states.total())+1+i32.wrap(i),some(parse(String(blocks[i]))!))}
+    line(codecs,ITEM_DISPLAY,0,none)
+    let items:List<str>=[
+        #"{id:"stone"}"#,
+        #"{id:"paper",count:64b}"#,
+        #"{id:"minecraft:red_wool",count:2s}"#,
+        #"{id:"paper",components:{"minecraft:custom_name":{text:"paper",color:"gold",italic:0b}}}"#,
+        #"{id:"paper",components:{"minecraft:item_name":{text:"label",bold:1b}}}"#,
+        #"{id:"minecraft:paper",components:{"minecraft:lore":["first",{text:"second",italic:1b}]}}"#,
+        #"{id:"paper",components:{"minecraft:rarity":"rare","minecraft:max_stack_size":16}}"#,
+        #"{id:"paper",components:{"minecraft:enchantment_glint_override":1b}}"#,
+        #"{id:"minecraft:leather_boots",components:{"minecraft:dyed_color":123456}}"#,
+        #"{id:"paper",components:{"minecraft:custom_model_data":{floats:[1.25f],flags:[1b],strings:["demo"],colors:[123456]}}}"#,
+        #"{id:"minecraft:brush",components:{"minecraft:damage":3,"minecraft:repair_cost":2,"minecraft:unbreakable":{}}}"#,
+        #"{id:"paper",components:{"minecraft:rarity":"common","minecraft:max_stack_size":64}}"#
+    ]
+    for i in 0..items.len(){line(codecs,ITEM_DISPLAY,1+i32.wrap(i),some(parse(String(items[i]))!))}
+    line(codecs,TEXT_DISPLAY,0,none)
+    let texts:List<str>=[
+        #""hello""#,#""café""#,#"{text:"literal"}"#,
+        #"{text:"styled",color:'#12ab34',bold:1b,italic:0b}"#,
+        #"{type:"text",text:"base",font:"default",extra:["tail",{text:"last",color:"red"}]}"#,
+        #"["first","second"]"#,
+        #"{text:"shadow",shadow_color:1234,underlined:1b,strikethrough:1b,obfuscated:0b}"#,
+        #"{text:"",extra:[{text:"one",color:"dark_blue"},{text:"two",font:"minecraft:uniform"}]}"#
+    ]
+    for i in 0..texts.len(){line(codecs,TEXT_DISPLAY,1+i32.wrap(i),some(parse(String(texts[i]))!))}
+}

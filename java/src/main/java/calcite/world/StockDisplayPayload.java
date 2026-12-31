@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Optional;
 
 /** Detached own-data projection of native ordinary display roots.
- * Never instantiates, ticks, resolves content or edits a physical entity. */
+ * Never instantiates, ticks, resolves dynamic content or edits a physical entity. */
 public final class StockDisplayPayload {
     public enum Kind { BLOCK, ITEM, TEXT }
     private static final String[] BILLBOARDS={"fixed","vertical","horizontal","center"};
@@ -28,8 +28,13 @@ public final class StockDisplayPayload {
     public int interpolationDelay(){return interpolationDelay;}
     /** Native canonical own scalar/transform fields only; not a replacement entity root. */
     public CompoundTag savedOwn(){return savedOwn;}
-    /** The physical raw content retained for a separate, unimplemented runtime codec. */
+    /** The original physical raw content, retained even for an opaque projection. */
     public Optional<Tag> contentGiven(){return Optional.ofNullable(contentGiven);}
+    /** Explicit passive stock content projection. Empty Optional means
+     * unsupported/opaque; a present empty compound is an absent native item.
+     * No runtime entity or saved body changes, and no dynamic text resolution. */
+    public Optional<CompoundTag> stockContent(){return StockDisplayContent.read(kind,contentGiven);}
+
     // Package-only native arithmetic witness, in transformation field order.
     float[] transformWords(){return transform.words();}
     static StockDisplayPayload read(int row,CompoundTag raw){
