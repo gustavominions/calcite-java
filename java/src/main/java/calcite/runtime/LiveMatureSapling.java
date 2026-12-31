@@ -68,11 +68,12 @@ final class LiveMatureSapling {
             case "acacia_sapling" -> one(cursor,"acacia");
             case "cherry_sapling" -> one(cursor,"cherry");
             case "poplar_sapling" -> switch(cursor.nextInt(3)){case 0->"red_poplar";case 1->"orange_poplar";default->"yellow_poplar";};
+            case "azalea","flowering_azalea" -> one(cursor,"azalea_tree");
             default -> null; // dark/pale oak has no single-tree list
         };
     }
     void tick(int state,BlockPos at,java.util.random.RandomGenerator source)throws IOException{
-        if(!(source instanceof StockLevelRandom random))return;
+        if(StockLiveTreePlan.azalea(state)||!(source instanceof StockLevelRandom random))return;
         var prior=random.snapshot();var cursor=WorldgenRandom.Legacy.fromState(prior);
         if(cursor.nextInt(7)!=0){random.commitTreeState(prior,cursor.snapshot());return;}
         grow(state,at,random,prior,cursor,p->true);
@@ -82,10 +83,21 @@ final class LiveMatureSapling {
      * validity draws normal/mega BEFORE the double-literal success test.
      * Native age-only and failed growth are still accepted uses. */
     boolean meal(int state,BlockPos at,StockLevelRandom random,int minY,int maxY,Predicate<BlockPos> allowed)throws IOException{
-        if(!supports(state)||world.state(at).orElse(-1)!=state||!allowed.test(at)||!world.stockPlantCell(at,state)||
-                !flowerFree(at))return false;
-        var prior=random.snapshot();var cursor=WorldgenRandom.Legacy.fromState(prior);
+        if(!supports(state)||world.state(at).orElse(-1)!=state||!allowed.test(at)||!world.stockPlantCell(at,state))return false;
         String name=sapling(state);
+        // Native AzaleaBlock validity differs from SaplingBlock: no
+        // weighted draw until the growth chance succeeds. A valid shrub
+        // has its shortest tree base+2 within the world and EMPTY fluid
+        // above it, including a dry non-air obstruction.
+        if(StockLiveTreePlan.azalea(state)){
+            int top=at.y()+planner.shortestHeight(name)+2;
+            if(top<minY||top>=maxY||!planner.dry(world.state(at.offset(0,1,0)).orElse(-1)))return false;
+            var prior=random.snapshot();var cursor=WorldgenRandom.Legacy.fromState(prior);
+            if(!((double)cursor.nextFloat()<0.45)){random.commitTreeState(prior,cursor.snapshot());return true;}
+            return grow(state,at,random,prior,cursor,allowed);
+        }
+        if(!flowerFree(at))return false;
+        var prior=random.snapshot();var cursor=WorldgenRandom.Legacy.fromState(prior);
         String tree=single(name,cursor),large=mega(name,cursor);
         try{
             if(tree==null&&large!=null&&pair(state,at)==null){
@@ -123,7 +135,10 @@ final class LiveMatureSapling {
         }
         if(plants.isEmpty()){
             // Native growTree hasFlowers check comes after the mega draw.
-            if(!flowerFree(at))return false;
+            // Neither azalea grower has a flower-specific list. The
+            // held sterile planner still checks every source-area cell;
+            // a selected flowering shrub is not itself a bee variant.
+            if(!StockLiveTreePlan.azalea(state)&&!flowerFree(at))return false;
             feature=single(name,cursor);
             if(feature==null){random.commitTreeState(prior,cursor.snapshot());return true;}
             plants=List.of(pos(at));

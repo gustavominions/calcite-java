@@ -10,11 +10,12 @@ import java.util.*;
 public final class StockLiveTreePlan {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
-    private static final int DIRT=state("dirt"),GRASS=state("grass_block"),STONE=state("stone"),AIR=state("air");
+    private static final int DIRT=state("dirt"),GRASS=state("grass_block"),STONE=state("stone"),AIR=state("air"),ROOTED_DIRT=state("rooted_dirt");
     private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
     private static final int SIDE=12,DOWN=2,UP=23;
     private static final Set<String> NAMES=Set.of("oak","fancy_oak","birch","spruce","jungle_tree_no_vine",
-            "acacia","cherry","dark_oak","pale_oak_bonemeal","red_poplar","orange_poplar","yellow_poplar");
+            "acacia","cherry","dark_oak","pale_oak_bonemeal","red_poplar","orange_poplar","yellow_poplar","azalea_tree");
+    private static final int AZALEA=R.blockTypeId("minecraft:azalea"),FLOWERING_AZALEA=R.blockTypeId("minecraft:flowering_azalea");
     private static final Set<String> SAPLINGS=Set.of("oak_sapling","birch_sapling","spruce_sapling",
             "jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling");
     private final FeatureFacts facts;
@@ -55,7 +56,7 @@ public final class StockLiveTreePlan {
     private static String name(int s){return R.blockName(R.blockType(s)).substring(10);}
     private static boolean simple(int s){return PROPERTIES.air(s)||s==DIRT||s==GRASS||s==STONE;}
     private static boolean safeTreeState(int s){
-        if(simple(s))return true;
+        if(simple(s)||s==ROOTED_DIRT)return true;
         String n=name(s),text=R.commandText(s);
         return n.equals("shelf_mushroom")||n.endsWith("_log")||n.endsWith("_leaves")&&text.contains("persistent=false")&&text.contains("waterlogged=false");
     }
@@ -68,10 +69,14 @@ public final class StockLiveTreePlan {
             case "jungle_tree_no_vine" -> "jungle_sapling";
             case "pale_oak_bonemeal" -> "pale_oak_sapling";
             case "red_poplar","orange_poplar","yellow_poplar" -> "poplar_sapling";
+            case "azalea_tree" -> "azalea";
             default -> feature+"_sapling";
         };
     }
-    public static boolean source(int s){return s>=0&&s<R.blockStates().size()&&SAPLINGS.contains(name(s));}
+    public static boolean azalea(int s){return s>=0&&s<R.blockStates().size()&&
+            (R.blockType(s)==AZALEA||R.blockType(s)==FLOWERING_AZALEA);}
+    public static boolean source(int s){return s>=0&&s<R.blockStates().size()&&(azalea(s)||SAPLINGS.contains(name(s)));}
+    public boolean dry(int s){return s>=0&&s<R.blockStates().size()&&facts.fluid(s)==0;}
     /** Authenticated stock authored flower tag/TreeGrower base-height owner. */
     public boolean flower(int s){return s<0||s>=R.blockStates().size()||facts.inRequiredBlockTag(s,"minecraft:flowers");}
     public int shortestHeight(String sapling){
@@ -79,6 +84,7 @@ public final class StockLiveTreePlan {
             case "dark_oak_sapling","pale_oak_sapling"->null;
             case "jungle_sapling"->"jungle_tree_no_vine";
             case "poplar_sapling"->"red_poplar";
+            case "azalea","flowering_azalea"->"azalea_tree";
             case "oak_sapling","birch_sapling","spruce_sapling","acacia_sapling","cherry_sapling"->sapling.substring(0,sapling.length()-8);
             default->throw new IllegalArgumentException("unadmitted sapling");
         };
@@ -100,7 +106,7 @@ public final class StockLiveTreePlan {
      * halo; nothing outside the checked dry window can be read or written. */
     public Optional<Plan> prepare(String feature,BlockPos root,List<BlockPos> sources,List<WorldChunk> held,WorldgenRandom.Legacy.State initial){
         if(!supported(feature)||held.size()!=9||sources.size()!=1&&sources.size()!=4||!sources.contains(root))return Optional.empty();
-        int base=(sources.size()==4?2:1);
+        int base=(sources.size()==4?2:1);boolean azaleaTree=feature.equals("azalea_tree");
         if((feature.equals("dark_oak")||feature.equals("pale_oak_bonemeal"))!=(base==2))return Optional.empty();
         var sourceSet=new HashSet<>(sources);if(sourceSet.size()!=sources.size())return Optional.empty();
         for(int z=0;z<base;z++)for(int x=0;x<base;x++)if(!sourceSet.contains(new BlockPos(root.x()+x,root.y(),root.z()+z)))return Optional.empty();
@@ -121,13 +127,13 @@ public final class StockLiveTreePlan {
                 int s=c.block(x&15,y,z&15);
                 var p=y==root.y()&&x>=root.x()&&x<root.x()+base&&z>=root.z()&&z<root.z()+base?new BlockPos(x,y,z):null;
                 if(p!=null){
-                    if(!source(s)||!name(s).equals(saplingOf(feature)))return Optional.empty();
+                    if(!source(s)||(azaleaTree?!azalea(s):!name(s).equals(saplingOf(feature))))return Optional.empty();
                     saved.put(p,s);s=AIR;
                 }else if(s<0||s>=R.blockStates().size()||!simple(s))return Optional.empty();
                 cells[index][((y-lo)<<8)|((z&15)<<4)|(x&15)]=s;
             }
         }
-        if(saved.size()!=sources.size()||saved.values().stream().noneMatch(s->R.commandText(s).contains("stage=1")))return Optional.empty();
+        if(saved.size()!=sources.size()||!azaleaTree&&saved.values().stream().noneMatch(s->R.commandText(s).contains("stage=1")))return Optional.empty();
         var chunks=new ArrayList<FeatureRegion.Chunk>();
         for(int i=0;i<9;i++){
             var b=new NoiseTerrain.Chunk(bounds,cells[i],new int[256],new int[256],
@@ -154,7 +160,11 @@ public final class StockLiveTreePlan {
             // The only newly admitted decorator is the authored stock shelf.
             // Its final attached face must still be the full poplar trunk,
             // so deferred live shape notices cannot cause unplanned removal.
-            for(var w:capture.writes)if(R.blockType(w.after())==SHELF){
+            for(var w:capture.writes){
+                // Azalea's authored below-trunk provider has exactly one
+                // rooted-dirt write, immediately beneath the selected shrub.
+                if(w.after()==ROOTED_DIRT&&(!azaleaTree||!w.pos().equals(new BlockPos(root.x(),root.y()-1,root.z()))))throw new Outside();
+                if(R.blockType(w.after())!=SHELF)continue;
                 if(!saplingOf(feature).equals("poplar_sapling"))throw new Outside();
                 int face=FeaturePredicates.facing(w.after());
                 var o=w.pos();var p=new Pos(o.x(),o.y(),o.z());

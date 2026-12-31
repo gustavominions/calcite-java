@@ -24,6 +24,9 @@ branch=meal.split('    if f.is_a(block, String("SaplingBlock")) {\n',1)[1].split
 branch=branch.rsplit("    }",1)[0].replace("Meal.No","false").replace("Meal.Used","true")
 source=grower+"\n"+"\n".join(body)+"\n"+function(meal,"tree_meal_success")+"\n"+function(features,"tree_base_height")+"\n"
 source+="fn meal(f:Facts,level:mut MealLevel,state:u32,x:i32,y:i32,z:i32)->bool ! Thrown{\n"+branch+"\n}\n"
+azalea=meal.split('    if f.is_a(block, String("AzaleaBlock")) {\n',1)[1].split('    if name == "minecraft:mangrove_leaves" {',1)[0]
+azalea=azalea.rsplit("    }",1)[0].replace("Meal.No","false").replace("Meal.Used","true")
+source+="fn azalea_meal(f:Facts,level:mut MealLevel,state:u32,x:i32,y:i32,z:i32)->bool ! Thrown{\n"+azalea+"\n}\n"
 template=pathlib.Path(__file__).with_name("stock_live_tree_meal_fixture.calx").read_text()
 program=template.replace("// source bodies inserted by reproduction script",source).encode()
 raw=facts.read_bytes()

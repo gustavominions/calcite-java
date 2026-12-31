@@ -5,7 +5,7 @@ import pack.data.{Data}
 import registry.load.{load_registries}
 import server.log.{Entry}
 import world.chunk.{BlockStates}
-import worldgen.facts.{Facts}
+import worldgen.facts.{Facts,EMPTY_FLUID}
 import worldgen.terrain.{air_filled}
 import worldgen.region.{Region,RegionChunk,Placing}
 import worldgen.biome_manager.{Zoom}
@@ -83,18 +83,20 @@ fn main(){
     let grass=f.default_state(f.named_block("grass_block")!)
     let stone=f.default_state(f.named_block("stone")!)
     let sin=SinTable.new()
-    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"]
+    let kinds=["oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","azalea","flowering_azalea"]
     for (kind,name) in kinds.enumerate(){
         let block=f.named_block(String(name))!
-        for stage in 0..2{
-            for scene in 0..4{
+        let azalea=kind>=9
+        for stage in 0..(if azalea{1}else{2}){
+            for scene in 0..(if azalea{6}else{4}){
                 let paired=kind>=6 and kind<8
-                if (scene==2 and not paired) or (scene==3 and paired){continue}
+                if not azalea and ((scene==2 and not paired) or (scene==3 and paired)){continue}
                 let mega=paired and scene!=2
-                let py=if scene==3{28}else{5}
+                let py=if scene==3{if azalea{26}else{28}}else{5}
                 let selected=(if mega{9}else{8},py,if mega{9}else{8})
-                let planted=f.with_int(f.default_state(block),String("stage"),stage)!
-                for seed in 0..(if kind==8{64}else{16}){
+                let planted=if azalea{f.default_state(block)}else{f.with_int(f.default_state(block),String("stage"),stage)!}
+                for index in 0..(if azalea{32}else if kind==8{64}else{16}){
+                    let seed=if azalea{index*4093+17}else{index}
                     var chunks=List<RegionChunk>()
                     var zoomed=List<Shared<List<i32>>>()
                     for _ in 0..9{
@@ -107,6 +109,16 @@ fn main(){
                                 }
                             }else{filled.set_state(usize.wrap(py*256+8*16+8),planted)}
                             if scene==1{filled.set_state(usize.wrap((py+1)*256+8*16+8),stone)}
+                            if azalea{
+                                let above=match scene{
+                                    1=>stone,
+                                    2=>f.default_state(f.named_block("water")!),
+                                    4=>f.with_bool(f.default_state(f.named_block("oak_slab")!),"waterlogged",true)!,
+                                    5=>f.default_state(f.named_block("lava")!),
+                                    _=>f.ids.air_state
+                                }
+                                filled.set_state(usize.wrap((py+1)*256+8*16+8),above)
+                            }
                         }
                         chunks.push(RegionChunk.live(f,filled))
                         zoomed.push(Shared([0;128usize]))
@@ -115,7 +127,7 @@ fn main(){
                     region.journal=some(List<Placing>())
                     var level=MealLevel{region:region,random:TapedRandom.new(i64(seed)),e:e.copy(),data:data.copy(),rd:rd.copy(),sin:sin.copy()}
                     let (x,y,z)=selected
-                    let used=meal(f,mut level,planted,x,y,z)!
+                    let used=if azalea{azalea_meal(f,mut level,planted,x,y,z)!}else{meal(f,mut level,planted,x,y,z)!}
                     println("S\t{kind}\t{stage}\t{scene}\t{seed}\t{if used{1}else{0}}\t{level.random.raw_seed_if_untaped()!}")
                     var edge:Shape?=none
                     for action in level.region.journal!{

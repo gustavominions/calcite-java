@@ -28,8 +28,8 @@ public final class StockLiveTreeMealTest {
     private static final UUID PLAYER=new UUID(102,774);
     private static final int MEAL=StockItemData.id("minecraft:bone_meal");
     private static final int AIR=s("air"),DIRT=s("dirt"),GRASS=s("grass_block"),STONE=s("stone");
-    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling"};
-    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom");
+    private static final String[] NAMES={"oak_sapling","birch_sapling","spruce_sapling","jungle_sapling","acacia_sapling","cherry_sapling","dark_oak_sapling","pale_oak_sapling","poplar_sapling","azalea","flowering_azalea"};
+    private static final int SHELF=R.blockTypeId("minecraft:shelf_mushroom"),ROOTED=s("rooted_dirt");
     private record Write(BlockPos pos,int state,int flags){}
     private record Row(int kind,int stage,int scene,int seed,boolean used,long random,List<Write> writes,List<String> ticks){}
     private static int s(String n){return BlockStateSyntax.parse(R,n,false).state();}
@@ -50,15 +50,20 @@ public final class StockLiveTreeMealTest {
         }return out;
     }
     private static boolean mega(Row r){return r.kind>=6&&r.kind<8&&r.scene!=2;}
-    private static BlockPos selected(Row r){return new BlockPos(mega(r)?9:8,r.scene==3?28:5,mega(r)?9:8);}
+    private static BlockPos selected(Row r){return new BlockPos(mega(r)?9:8,r.scene==3?(r.kind>=9?26:28):5,mega(r)?9:8);}
     private static List<BlockPos> sources(Row r){
         int width=mega(r)?2:1;var result=new ArrayList<BlockPos>();
         for(int z=0;z<width;z++)for(int x=0;x<width;x++)result.add(new BlockPos(8+x,selected(r).y(),8+z));return result;
     }
-    private static int sapling(Row r,BlockPos p){return s(NAMES[r.kind]+"[stage="+(p.equals(selected(r))?r.stage:0)+"]");}
+    private static int sapling(Row r,BlockPos p){return s(r.kind>=9?NAMES[r.kind]:NAMES[r.kind]+"[stage="+(p.equals(selected(r))?r.stage:0)+"]");}
+    private static int above(Row r){
+        if(r.scene==1)return STONE;
+        if(r.kind<9)return AIR;
+        return switch(r.scene){case 2->s("water");case 4->s("oak_slab[waterlogged=true]");case 5->s("lava");default->AIR;};
+    }
     private static int prior(Row r,BlockPos p){
         return sources(r).contains(p)?sapling(r,p):p.y()==selected(r).y()-1?(r.scene==0?GRASS:DIRT):
-                r.scene==1&&p.equals(new BlockPos(8,selected(r).y()+1,8))?STONE:AIR;
+                p.equals(new BlockPos(8,selected(r).y()+1,8))?above(r):AIR;
     }
     private static AuthoritativeMovement.Snapshot motion(BlockPos p,Mode mode){
         var at=new Vec3(p.x()+.5,p.y(),p.z()-.5);var zero=new Vec3(0,0,0);
@@ -86,14 +91,46 @@ public final class StockLiveTreeMealTest {
                 .filter(n->n.endsWith("_poplar_leaves")).findFirst().orElseThrow();
         return color+":"+row.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF);
     }
+    // Full native source corpus, independently of the representative
+    // physical packet/saved-world cases below. For an actual growth draw
+    // compare the entire detached plan including temporary source removal
+    // and restoration, not just its terminal palette.
+    private static void azaleaCorpus(Path facts,List<Row> rows)throws Exception{
+        if(rows.stream().noneMatch(r->r.kind>=9))return;
+        var planner=StockLiveTreePlan.open(facts);int checked=0,writes=0,trees=0;
+        for(var r:rows)if(r.kind>=9){
+            var at=selected(r);var cursor=new WorldgenRandom.Legacy(r.seed);
+            int top=at.y()+planner.shortestHeight(NAMES[r.kind])+2;
+            boolean valid=top>=0&&top<32&&planner.dry(above(r));
+            eq(r.used,valid);
+            List<Write> actual=List.of();long after;
+            if(valid&&(double)cursor.nextFloat()<0.45){
+                cursor.nextInt(1); // actual single-entry grower list
+                var held=new ArrayList<WorldChunk>();
+                for(int i=0;i<9;i++){
+                    var c=new WorldChunk(0,2,ChunkProperties.vanilla26_4_1());
+                    for(int x=0;x<16;x++)for(int z=0;z<16;z++)c.setBlock(x,at.y()-1,z,r.scene==0?GRASS:DIRT);
+                    if(i==4){c.setBlock(at.x(),at.y(),at.z(),sapling(r,at));c.setBlock(at.x(),at.y()+1,at.z(),above(r));}
+                    held.add(c);
+                }
+                var pos=new calcite.world.BlockPos(at.x(),at.y(),at.z());
+                var plan=planner.prepare("azalea_tree",pos,List.of(pos),held,cursor.snapshot()).orElseThrow();
+                actual=plan.edits().stream().map(w->new Write(new BlockPos(w.pos().x(),w.pos().y(),w.pos().z()),w.after(),w.flags())).toList();
+                after=plan.random().seed();if(plan.success())trees++;
+            }else after=cursor.snapshot().seed();
+            eq(r.random,after);eq(r.writes,actual);writes+=actual.size();checked++;
+        }
+        System.out.println(checked+" exact azalea native decisions/plans, "+trees+" trees, "+writes+" ordered writes");
+    }
     public static void main(String[] args)throws Exception{
         Path facts=Path.of(args[0]);var nativeRows=rows(args.length>1?args[1]:null);
+        azaleaCorpus(facts,nativeRows);
         var root=Files.createTempDirectory("stock-tree-meal");var unique=new LinkedHashMap<String,Row>();
         // One representative of each independent source outcome per
         // species/initial stage/scene. All the native rows remain sealed.
         for(var r:nativeRows)unique.putIfAbsent(r.kind+":"+r.stage+":"+r.scene+":"+category(r)+":"+poplarVariant(r),r);
-        int changes=0,ticks=0,trees=0,noChange=0,advance=0,rollback=0,refused=0,used=0,controls=0,shelves=0;
-        var shelfTrees=new HashSet<String>();
+        int changes=0,ticks=0,trees=0,noChange=0,advance=0,rollback=0,refused=0,used=0,controls=0,shelves=0,rooted=0;
+        var shelfTrees=new HashSet<String>();var azaleaTrees=new HashSet<String>();
         try{
             int run=0;
             for(var r:unique.values()){
@@ -136,10 +173,11 @@ public final class StockLiveTreeMealTest {
                         (h,send)->{swings.add(h);send.accept(PlayHeldInputBinding.swing(ENTITY,h,PlayerHeldInput.Animation.DEFAULT));});
                     sim.bindRandomTicks(()->0,random);sim.tickAt(false,0,0);trace.clear();
                     boolean guardedShelf=r.kind==8&&r.writes.stream().anyMatch(w->R.blockType(w.state)==SHELF);
-                    if(category(r).equals("tree")&&(r.kind!=8&&controls<4||guardedShelf)){
+                    boolean guardedRoot=r.kind>=9&&r.writes.stream().anyMatch(w->w.state==ROOTED);
+                    if(category(r).equals("tree")&&(r.kind<8&&controls<4||guardedShelf||guardedRoot)){
                         // A chosen edit outside the user's allowed target
                         // set must reject before the actual stream or hand.
-                        var leaf=r.writes.stream().filter(w->guardedShelf?R.blockType(w.state)==SHELF:w.flags==19&&!w.pos.equals(point)).findFirst().orElseThrow();
+                        var leaf=r.writes.stream().filter(w->guardedShelf?R.blockType(w.state)==SHELF:guardedRoot?w.state==ROOTED:w.flags==19&&!w.pos.equals(point)).findFirst().orElseThrow();
                         protectedAt.set(leaf.pos);var cut=random.snapshot();
                         click(input,point,hand,1,self);
                         eq(cut,random.snapshot());eq(stack,stock.inventory().menuSlot(slot));eq(List.of(),trace);eq(List.of(),peers);eq(List.of(),swings);eq(0,finishes.get());eq(0,stats.value("minecraft:used","minecraft:bone_meal"));
@@ -172,11 +210,15 @@ public final class StockLiveTreeMealTest {
                     eq(expectedTicks.getOrDefault(c,List.of()),actual);ticks+=actual.size();
                 }
                 changes+=expected.size();if(r.used)used++;
-                for(var w:expected)if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(poplarVariant(r));}
+                for(var w:expected){
+                    if(R.blockType(w.state)==SHELF){shelves++;shelfTrees.add(poplarVariant(r));}
+                    if(w.state==ROOTED){rooted++;azaleaTrees.add(NAMES[r.kind]);eq(point.offset(0,-1,0),w.pos);}
+                }
                 switch(category(r)){case "tree"->trees++;case "advance"->advance++;case "nochange"->noChange++;case "rollback"->rollback++;default->refused++;}
             }
             if(nativeRows.stream().anyMatch(r->r.kind==8))eq(Set.of("minecraft:red_poplar_leaves:true","minecraft:orange_poplar_leaves:true","minecraft:yellow_poplar_leaves:true"),shelfTrees);
-            System.out.println(nativeRows.size()+" native source rows; "+unique.size()+" actual UseItemOn: "+used+" used ("+trees+" trees, "+advance+" stage, "+noChange+" no-change, "+rollback+" rollback), "+refused+" invalid, "+changes+" physical changed writes, "+ticks+" native cold leaf schedules, "+controls+" protected feature refusals, "+shelves+" cold attached shelves; both hands and creative");
+            if(nativeRows.stream().anyMatch(r->r.kind>=9))eq(Set.of("azalea","flowering_azalea"),azaleaTrees);
+            System.out.println(nativeRows.size()+" native source rows; "+unique.size()+" actual UseItemOn: "+used+" used ("+trees+" trees, "+advance+" stage, "+noChange+" no-change, "+rollback+" rollback), "+refused+" invalid, "+changes+" physical changed writes, "+ticks+" native cold leaf schedules, "+controls+" protected feature refusals, "+shelves+" cold attached shelves, "+rooted+" cold rooted soils; both hands and creative");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static final class Columns implements TicketedStockChunks.Storage{
@@ -199,7 +241,7 @@ public final class StockLiveTreeMealTest {
                     if((py-1)>>4==section)for(int x=0;x<16;x++)for(int z=0;z<16;z++)palette.set(x,(py-1)&15,z,row.scene==0?GRASS:DIRT);
                     if(p.equals(CENTER)){
                         for(var source:sources(row))if(source.y()>>4==section)palette.set(source.x(),source.y()&15,source.z(),sapling(row,source));
-                        if(row.scene==1&&(py+1)>>4==section)palette.set(8,(py+1)&15,8,STONE);
+                        if(above(row)!=AIR&&(py+1)>>4==section)palette.set(8,(py+1)&15,8,above(row));
                     }
                     doc=doc.withSection(ChunkSectionNbt.create(section).withPalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates(),palette).withLight(true,new NibbleLayer(15)));
                 }
