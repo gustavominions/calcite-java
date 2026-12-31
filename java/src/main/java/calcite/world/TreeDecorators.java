@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 /** Decorations placed after a tree's trunks and foliage. */
 final class TreeDecorators {
@@ -22,36 +23,48 @@ final class TreeDecorators {
     private static final int FLAGS=19;
     private TreeDecorators() {}
 
-    static void validate(Map<?,?> definition,FeatureProviders providers) {
-        String kind=kind(definition);
-        if(!Set.of("minecraft:beehive","minecraft:leave_vine","minecraft:trunk_vine","minecraft:cocoa",
-                "minecraft:alter_ground","minecraft:attached_to_leaves","minecraft:attached_to_logs",
-                "minecraft:creaking_heart","minecraft:pale_moss","minecraft:shelf_mushroom",
-                "minecraft:place_on_ground").contains(kind))
-            throw new IllegalArgumentException("unknown tree decorator "+kind);
-        if(kind.equals("minecraft:place_on_ground")) {
-            groundNumber(definition,"tries",1,128);
-            groundNumber(definition,"radius",0,2);
-            groundNumber(definition,"height",0,1);
-            providers.read(definition.get("block_state_provider"));
-        } else if(kind.equals("minecraft:alter_ground")) {
-            providers.read(definition.get("provider"));
-        } else if(kind.equals("minecraft:pale_moss")) {
-            chance(definition,"leaves_probability");
-            chance(definition,"trunk_probability");
-            chance(definition,"ground_probability");
-        } else if(!kind.equals("minecraft:trunk_vine")) {
-            chance(definition,"probability");
-            if(kind.equals("minecraft:attached_to_leaves")||kind.equals("minecraft:attached_to_logs")) {
-                providers.read(definition.get("block_provider"));
-                directions(definition);
-                if(kind.equals("minecraft:attached_to_leaves")) {
-                    CarverProviders.intField(definition,"exclusion_radius_xz",0,16);
-                    CarverProviders.intField(definition,"exclusion_radius_y",0,16);
-                    CarverProviders.intField(definition,"required_empty_blocks",1,16);
-                }
-            }
+    // Like Calx read_decorators, compile the authored values once for this
+    // feature. No world, RNG, per-placement scratch, or global provider cache.
+    sealed interface Plan {}
+    private record Beehive(float chance) implements Plan {}
+    private record LeaveVine(float chance) implements Plan {}
+    private enum TrunkVine implements Plan { INSTANCE }
+    private record Cocoa(float chance) implements Plan {}
+    private record AlterGround(FeatureProviders.Provider provider) implements Plan {}
+    private record AttachedToLeaves(float chance,int xz,int y,FeatureProviders.Provider provider,
+                                    int empty,List<Direction> directions) implements Plan {}
+    private record AttachedToLogs(float chance,FeatureProviders.Provider provider,List<Direction> directions) implements Plan {}
+    private record CreakingHeart(float chance,IntPredicate logs) implements Plan {}
+    record PaleMoss(float leaves,float trunk,float ground) implements Plan {}
+    private record ShelfMushroom(float chance) implements Plan {}
+    private record PlaceOnGround(int tries,int radius,int height,FeatureProviders.Provider provider) implements Plan {}
+
+    static List<Plan> read(Object raw,FeatureProviders providers,FeatureFacts facts) {
+        var plans=new ArrayList<Plan>();
+        for(Object item:ClimateRouter.list(raw)) {
+            var m=SurfaceAssets.map(item);
+            Plan plan=switch(kind(m)) {
+                case "minecraft:beehive" -> new Beehive(chance(m,"probability"));
+                case "minecraft:leave_vine" -> new LeaveVine(chance(m,"probability"));
+                case "minecraft:trunk_vine" -> TrunkVine.INSTANCE;
+                case "minecraft:cocoa" -> new Cocoa(chance(m,"probability"));
+                case "minecraft:alter_ground" -> new AlterGround(providers.read(m.get("provider")));
+                case "minecraft:attached_to_leaves" -> new AttachedToLeaves(chance(m,"probability"),
+                        CarverProviders.intField(m,"exclusion_radius_xz",0,16),CarverProviders.intField(m,"exclusion_radius_y",0,16),
+                        providers.read(m.get("block_provider")),CarverProviders.intField(m,"required_empty_blocks",1,16),directions(m));
+                case "minecraft:attached_to_logs" -> new AttachedToLogs(chance(m,"probability"),
+                        providers.read(m.get("block_provider")),directions(m));
+                case "minecraft:creaking_heart" -> new CreakingHeart(chance(m,"probability"),facts.blockMatcher("#minecraft:logs"));
+                case "minecraft:pale_moss" -> new PaleMoss(chance(m,"leaves_probability"),
+                        chance(m,"trunk_probability"),chance(m,"ground_probability"));
+                case "minecraft:shelf_mushroom" -> new ShelfMushroom(chance(m,"probability"));
+                case "minecraft:place_on_ground" -> new PlaceOnGround(groundNumber(m,"tries",1,128),
+                        groundNumber(m,"radius",0,2),groundNumber(m,"height",0,1),providers.read(m.get("block_state_provider")));
+                default -> throw new IllegalArgumentException("unknown tree decorator "+kind(m));
+            };
+            plans.add(plan);
         }
+        return List.copyOf(plans);
     }
     static float chance(Map<?,?> m,String key) {
         float n=(float)SurfaceAssets.number(m.get(key));
@@ -82,26 +95,27 @@ final class TreeDecorators {
             result.add(ALL.stream().filter(d->d.name.equals(name)).findFirst().orElseThrow());
         }
         if(result.isEmpty())throw new IllegalArgumentException("empty decorator directions");
-        return result;
+        return List.copyOf(result);
     }
-    static void place(Map<?,?> m,FeatureProviders providers,FeatureFacts facts,FeatureRegion w,WorldgenRandom r,
+    static void place(Plan plan,FeatureRegion w,WorldgenRandom r,
                       List<Pos> logs,List<Pos> leaves,List<Pos> roots,Set<Pos> decorations,PlacedBlockFeature.Builder mossPatch) {
-        switch(kind(m)) {
-            case "minecraft:leave_vine" -> {
-                float chance=chance(m,"probability");
+        switch(plan) {
+            case Beehive b -> TreeDecoration.beehive(w,r,b.chance,logs,leaves,decorations);
+            case LeaveVine v -> {
+                float chance=v.chance;
                 for(Pos p:leaves)for(Direction d:VINE)if(r.nextFloat()<chance) {
                     Pos q=d.move(p,1);
                     if(air(w,q))vine(w,decorations,q,opposite(d),true);
                 }
             }
-            case "minecraft:trunk_vine" -> {
+            case TrunkVine v -> {
                 for(Pos p:logs)for(Direction d:VINE)if(r.nextInt(3)>0) {
                     Pos q=d.move(p,1);
                     if(air(w,q))vine(w,decorations,q,opposite(d),false);
                 }
             }
-            case "minecraft:cocoa" -> {
-                if(r.nextFloat()>=chance(m,"probability")||logs.isEmpty())return;
+            case Cocoa c -> {
+                if(r.nextFloat()>=c.chance||logs.isEmpty())return;
                 int y=logs.getFirst().y();
                 for(Pos p:logs)if(p.y()-y<=2)for(Direction d:H)if(r.nextFloat()<=.25f) {
                     Pos q=opposite(d).move(p,1);
@@ -111,9 +125,9 @@ final class TreeDecorators {
                     }
                 }
             }
-            case "minecraft:alter_ground" -> {
+            case AlterGround g -> {
                 var base=lowest(logs,roots);if(base.isEmpty())return;
-                var provider=providers.read(m.get("provider"));int y=base.getFirst().y();
+                var provider=g.provider;int y=base.getFirst().y();
                 for(Pos p:base)if(p.y()==y) {
                     for(int z=-1;z<=2;z+=3)for(int x=-1;x<=2;x+=3)
                         circle(w,r,decorations,provider,p.move(x,0,z));
@@ -123,30 +137,13 @@ final class TreeDecorators {
                     }
                 }
             }
-            case "minecraft:attached_to_leaves","minecraft:attached_to_logs" -> {
-                boolean toLeaves=kind(m).equals("minecraft:attached_to_leaves");
-                var dirs=directions(m);var provider=providers.read(m.get("block_provider"));
-                var blacklist=new HashSet<Pos>();float chance=chance(m,"probability");
-                int xz=toLeaves?CarverProviders.intField(m,"exclusion_radius_xz",0,16):0;
-                int y=toLeaves?CarverProviders.intField(m,"exclusion_radius_y",0,16):0;
-                int empty=toLeaves?CarverProviders.intField(m,"required_empty_blocks",1,16):1;
-                for(Pos p:shuffled(toLeaves?leaves:logs,r)) {
-                    Direction d=dirs.get(r.nextInt(dirs.size()));Pos q=d.move(p,1);
-                    if(toLeaves&&blacklist.contains(q))continue;
-                    if(toLeaves?r.nextFloat()>=chance:r.nextFloat()>chance)continue;
-                    boolean clear=true;
-                    for(int i=1;i<=empty;i++)if(!air(w,d.move(p,i))){clear=false;break;}
-                    if(!clear)continue;
-                    if(toLeaves)for(int dz=-xz;dz<=xz;dz++)for(int dy=-y;dy<=y;dy++)for(int dx=-xz;dx<=xz;dx++)
-                        blacklist.add(q.move(dx,dy,dz));
-                    set(w,decorations,q,provider.state(w,r,q));
-                }
-            }
-            case "minecraft:creaking_heart" -> {
-                if(logs.isEmpty()||r.nextFloat()>=chance(m,"probability"))return;
+            case AttachedToLeaves a -> attached(w,r,leaves,decorations,true,a.chance,a.directions,a.provider,a.xz,a.y,a.empty);
+            case AttachedToLogs a -> attached(w,r,logs,decorations,false,a.chance,a.directions,a.provider,0,0,1);
+            case CreakingHeart h -> {
+                if(logs.isEmpty()||r.nextFloat()>=h.chance)return;
                 for(Pos p:shuffled(logs,r)) {
                     boolean surrounded=true;
-                    for(Direction d:ALL)if(!facts.resolve("block","#minecraft:logs").contains(FeatureFacts.block(w.state(d.move(p,1))))) {
+                    for(Direction d:ALL)if(!h.logs.test(w.state(d.move(p,1)))) {
                         surrounded=false;break;
                     }
                     if(surrounded) {
@@ -155,18 +152,33 @@ final class TreeDecorators {
                     }
                 }
             }
-            case "minecraft:pale_moss" -> {
+            case PaleMoss m -> {
                 var shuffled=shuffled(logs,r);if(shuffled.isEmpty())return;
                 Pos origin=shuffled.stream().min(Comparator.comparingInt(Pos::y)).orElseThrow();
-                if(r.nextFloat()<chance(m,"ground_probability")&&mossPatch!=null)
+                if(r.nextFloat()<m.ground&&mossPatch!=null)
                     mossPatch.place(w,r,origin.move(0,1,0));
-                float trunk=chance(m,"trunk_probability"),leaf=chance(m,"leaves_probability");
+                float trunk=m.trunk,leaf=m.leaves;
                 for(Pos p:logs)if(r.nextFloat()<trunk&&air(w,p.move(0,-1,0)))hangingMoss(w,r,decorations,p.move(0,-1,0));
                 for(Pos p:leaves)if(r.nextFloat()<leaf&&air(w,p.move(0,-1,0)))hangingMoss(w,r,decorations,p.move(0,-1,0));
             }
-            case "minecraft:shelf_mushroom" -> shelves(m,w,r,logs,decorations);
-            case "minecraft:place_on_ground" -> ground(m,providers,w,r,lowest(logs,roots),decorations);
-            default -> throw new IllegalArgumentException("unexpected tree decorator");
+            case ShelfMushroom m -> shelves(m.chance,w,r,logs,decorations);
+            case PlaceOnGround g -> ground(g,w,r,lowest(logs,roots),decorations);
+        }
+    }
+    private static void attached(FeatureRegion w,WorldgenRandom r,List<Pos> positions,Set<Pos> decorations,
+                                 boolean toLeaves,float chance,List<Direction> dirs,FeatureProviders.Provider provider,
+                                 int xz,int y,int empty) {
+        var blacklist=toLeaves?new HashSet<Pos>():null;
+        for(Pos p:shuffled(positions,r)) {
+            Direction d=dirs.get(r.nextInt(dirs.size()));Pos q=d.move(p,1);
+            if(toLeaves&&blacklist.contains(q))continue;
+            if(toLeaves?r.nextFloat()>=chance:r.nextFloat()>chance)continue;
+            boolean clear=true;
+            for(int i=1;i<=empty;i++)if(!air(w,d.move(p,i))){clear=false;break;}
+            if(!clear)continue;
+            if(toLeaves)for(int dz=-xz;dz<=xz;dz++)for(int dy=-y;dy<=y;dy++)for(int dx=-xz;dx<=xz;dx++)
+                blacklist.add(q.move(dx,dy,dz));
+            set(w,decorations,q,provider.state(w,r,q));
         }
     }
     private static List<Pos> lowest(List<Pos> logs,List<Pos> roots) {
@@ -208,8 +220,8 @@ final class TreeDecorators {
         int s=FeatureFacts.property(state("shelf_mushroom"),"age",Integer.toString(r.nextInt(2)));
         set(w,dec,p,FeatureFacts.property(s,"facing",d.name));
     }
-    private static void shelves(Map<?,?> m,FeatureRegion w,WorldgenRandom r,List<Pos> logs,Set<Pos> dec) {
-        if(r.nextFloat()>=chance(m,"probability")||logs.isEmpty())return;
+    private static void shelves(float chance,FeatureRegion w,WorldgenRandom r,List<Pos> logs,Set<Pos> dec) {
+        if(r.nextFloat()>=chance||logs.isEmpty())return;
         Pos first=logs.getFirst(),last=logs.getLast();
         if(first.y()==last.y()) {
             List<Direction> across=first.x()!=last.x()?List.of(N,S):List.of(E,W);
@@ -228,14 +240,14 @@ final class TreeDecorators {
                 }
         }
     }
-    private static void ground(Map<?,?> m,FeatureProviders providers,FeatureRegion w,WorldgenRandom r,List<Pos> logs,Set<Pos> dec) {
+    private static void ground(PlaceOnGround g,FeatureRegion w,WorldgenRandom r,List<Pos> logs,Set<Pos> dec) {
         if(logs.isEmpty())return;
         int y=logs.getFirst().y(),minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
         for(Pos p:logs)if(p.y()==y){minX=Math.min(minX,p.x());maxX=Math.max(maxX,p.x());minZ=Math.min(minZ,p.z());maxZ=Math.max(maxZ,p.z());}
-        int tries=groundNumber(m,"tries",1,128),radius=groundNumber(m,"radius",0,2),height=groundNumber(m,"height",0,1);
+        int tries=g.tries,radius=g.radius,height=g.height;
         w.checkPlacementArea(tries,1);
         var xRange=groundRange(minX,maxX,radius);var yRange=groundRange(y,y,height);var zRange=groundRange(minZ,maxZ,radius);
-        var provider=providers.read(m.get("block_state_provider"));
+        var provider=g.provider;
         for(int i=0;i<tries;i++) {
             w.placementStep();
             int x=xRange.draw(r),py=yRange.draw(r),z=zRange.draw(r);

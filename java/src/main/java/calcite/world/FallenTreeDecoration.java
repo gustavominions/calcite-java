@@ -1,7 +1,6 @@
 package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -13,17 +12,14 @@ final class FallenTreeDecoration {
     private final FeatureProviders.Provider trunk;
     private final CarverProviders.IntDraw length;
     private final Set<String> replaceable;
-    private final List<Map<?,?>> stump,fallen;
-    private final FeatureProviders providers;
-    private final FeatureFacts facts;
+    private final List<TreeDecorators.Plan> stump,fallen;
 
     FallenTreeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts) {
-        this.providers=providers;this.facts=facts;
         trunk=providers.read(raw.get("trunk_provider"));
         length=CarverProviders.integer(raw.get("log_length"),0,16).sample();
         replaceable=Set.copyOf(facts.resolve("block","#minecraft:replaceable_by_trees"));
-        stump=read(raw.get("stump_decorators"),providers);
-        fallen=read(raw.get("log_decorators"),providers);
+        stump=TreeDecorators.read(raw.get("stump_decorators"),providers,facts);
+        fallen=TreeDecorators.read(raw.get("log_decorators"),providers,facts);
     }
 
     boolean place(FeatureRegion world,WorldgenRandom random,Pos p) {
@@ -73,22 +69,9 @@ final class FallenTreeDecoration {
         }
     }
 
-    private static List<Map<?,?>> read(Object raw,FeatureProviders providers) {
-        var choices=new ArrayList<Map<?,?>>();
-        for(var item:ClimateRouter.list(raw)) {
-            var m=SurfaceAssets.map(item);
-            TreeDecorators.validate(m,providers);
-            choices.add(m);
-        }
-        return List.copyOf(choices);
-    }
-    private void decorate(List<Map<?,?>> list,FeatureRegion world,WorldgenRandom random,List<Pos> logs) {
-        List<Pos> leaves=List.of();var decorations=new HashSet<Pos>();
-        for(var m:list) {
-            String kind=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
-            if(kind.equals("minecraft:beehive"))
-                TreeDecoration.beehive(world,random,TreeDecorators.chance(m,"probability"),logs,leaves,decorations);
-            else TreeDecorators.place(m,providers,facts,world,random,logs,leaves,List.of(),decorations,null);
-        }
+    private static void decorate(List<TreeDecorators.Plan> list,FeatureRegion world,WorldgenRandom random,List<Pos> logs) {
+        if(list.isEmpty())return;
+        var decorations=new HashSet<Pos>();
+        for(var plan:list)TreeDecorators.place(plan,world,random,logs,List.of(),List.of(),decorations,null);
     }
 }

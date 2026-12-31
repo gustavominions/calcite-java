@@ -27,12 +27,9 @@ final class TreeDecoration {
     private final Map<?,?> trunkConfig,leafConfig;
     private final MangroveRoots roots;
     private final CarverProviders.IntDraw radius,offset,canopyHeight;
-    private final List<Map<?,?>> decorators;
-    private final FeatureProviders providers;
-    private final FeatureFacts facts;
+    private final List<TreeDecorators.Plan> decorators;
 
     TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts,Supplier<PlacedBlockFeature.Builder> readMossPatch) {
-        this.providers=providers;this.facts=facts;
         var tr=SurfaceAssets.map(raw.get("trunk_placer"));
         var fo=SurfaceAssets.map(raw.get("foliage_placer"));
         var size=SurfaceAssets.map(raw.get("minimum_size"));
@@ -88,14 +85,8 @@ final class TreeDecoration {
                 ?Set.copyOf(facts.resolve("block",tr.get("can_grow_through"))):Set.of();
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
         leavesTag=Set.copyOf(facts.resolve("block","#minecraft:leaves"));
-        var parsed=new ArrayList<Map<?,?>>();
-        for(var item:ClimateRouter.list(raw.get("decorators"))) {
-            var dec=SurfaceAssets.map(item);
-            TreeDecorators.validate(dec,providers);
-            parsed.add(dec);
-        }
-        decorators=List.copyOf(parsed);
-        mossPatch=decorators.stream().anyMatch(d->kind(d).equals("minecraft:pale_moss"))?readMossPatch.get():null;
+        decorators=TreeDecorators.read(raw.get("decorators"),providers,facts);
+        mossPatch=decorators.stream().anyMatch(TreeDecorators.PaleMoss.class::isInstance)?readMossPatch.get():null;
     }
 
     private void validateTrunk(Map<?,?> tr) {
@@ -162,11 +153,8 @@ final class TreeDecoration {
         if(trunks.isEmpty()&&leaves.isEmpty()) return false;
         if(!decorators.isEmpty()) {
             List<Pos> logs=byHeight(trunks),foliage=byHeight(leaves),roots=byHeight(rootBlocks);
-            for(var decorator:decorators) {
-                if(kind(decorator).equals("minecraft:beehive"))
-                    beehive(world,random,TreeDecorators.chance(decorator,"probability"),logs,foliage,decorations);
-                else TreeDecorators.place(decorator,providers,facts,world,random,logs,foliage,roots,decorations,mossPatch);
-            }
+            for(var decorator:decorators)
+                TreeDecorators.place(decorator,world,random,logs,foliage,roots,decorations,mossPatch);
         }
         finish(world,trunks,leaves,rootBlocks,decorations);
         return true;
