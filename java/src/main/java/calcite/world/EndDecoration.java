@@ -123,16 +123,36 @@ final class EndDecoration {
         return true;
     }
 
-    private record Spike(int x,int z,int radius,int height,boolean guarded) {}
-    record Spikes(List<Spike> explicit,boolean invulnerable,int[] beam) {
+    static final class Spikes {
+        private record Seeded(long seed,EndSpikeLayout layout){}
+        private final EndSpikeLayout explicit;
+        private final boolean invulnerable;
+        private final int[] beam;
+        // A detached builder may be reused with another region/seed. Publish
+        // one immutable layout and its exact seed together; never cache a
+        // world, entity, placement RNG, or results of generation.
+        private volatile Seeded seeded;
+        private Spikes(List<EndSpikeLayout.Spike> explicit,boolean invulnerable,int[] beam){
+            this.explicit=EndSpikeLayout.explicit(explicit);this.invulnerable=invulnerable;
+            this.beam=beam==null?null:beam.clone();
+        }
+        private EndSpikeLayout layout(long seed){
+            if(!explicit.ordered().isEmpty())return explicit;
+            var ready=seeded;
+            if(ready==null||ready.seed()!=seed){
+                ready=new Seeded(seed,EndSpikeLayout.of(seed));
+                seeded=ready;
+            }
+            return ready.layout();
+        }
         static Spikes read(Map<?,?> raw) {
-            var list=new ArrayList<Spike>();
+            var list=new ArrayList<EndSpikeLayout.Spike>();
             for(var value:ClimateRouter.list(raw.get("spikes"))) {
                 var spike=SurfaceAssets.map(value);
                 int radius=integer(spike,"radius"),height=integer(spike,"height");
                 if(radius< -16||radius>16||height< -4096||height>4096||list.size()>=64)
                     throw new UnsupportedOperationException("explicit End spike exceeds detached region limits");
-                list.add(new Spike(integer(spike,"centerX"),integer(spike,"centerZ"),radius,height,
+                list.add(new EndSpikeLayout.Spike(integer(spike,"centerX"),integer(spike,"centerZ"),radius,height,
                          spike.containsKey("guarded")&&SurfaceAssets.bool(spike.get("guarded"))));
             }
             return new Spikes(List.copyOf(list),raw.containsKey("crystal_invulnerable")&&SurfaceAssets.bool(raw.get("crystal_invulnerable")),
@@ -140,10 +160,9 @@ final class EndDecoration {
         }
 
         boolean place(FeatureRegion world,WorldgenRandom random,Pos at) {
-            var spikes=explicit.isEmpty()?spikes(world.seed()):explicit;
-            for(var spike:spikes) if((spike.x>>4)==(at.x()>>4)&&(spike.z>>4)==(at.z()>>4)) {
+            for(var spike:layout(world.seed()).atChunk(at.x()>>4,at.z()>>4)) {
                 blocks(world,spike);
-                var pos=new Pos(spike.x,spike.height+1,spike.z);
+                var pos=new Pos(spike.x(),spike.height()+1,spike.z());
                 world.addEntity(pos,crystal(pos,random.nextFloat()*360.0f,invulnerable,beam));
                 world.set(pos.move(0,-1,0),BEDROCK,3);
                 world.set(pos,FIRE,3); // Bedrock placed just below has a full sturdy upward face.
@@ -159,40 +178,24 @@ final class EndDecoration {
         return new int[]{SurfaceAssets.i(coords.get(0)),SurfaceAssets.i(coords.get(1)),SurfaceAssets.i(coords.get(2))};
     }
 
-    private static List<Spike> spikes(long seed) {
-        long key=WorldgenRandom.legacy(seed).nextLong()&65535;
-        var random=WorldgenRandom.legacy(key);
-        int[] order={0,1,2,3,4,5,6,7,8,9};
-        for(int i=order.length;i>1;i--) {
-            int j=random.nextInt(i),value=order[j]; order[j]=order[i-1]; order[i-1]=value;
-        }
-        var result=new ArrayList<Spike>(10);
-        for(int i=0;i<10;i++) {
-            int size=order[i]; double angle=2.0*(-Math.PI+Math.PI/10.0*i);
-            result.add(new Spike((int)Math.floor(42.0*Math.cos(angle)),(int)Math.floor(42.0*Math.sin(angle)),
-                      2+size/3,76+size*3,size==1||size==2));
-        }
-        return result;
-    }
-
-    private static void blocks(FeatureRegion world,Spike s) {
-        var base=new Pos(s.x,0,s.z);
-        int limit=s.radius*s.radius+1;
+    private static void blocks(FeatureRegion world,EndSpikeLayout.Spike s) {
+        var base=new Pos(s.x(),0,s.z());
+        int limit=s.radius()*s.radius()+1;
         // Writes outside the dimension height have no side effects.
-        int last=Math.min(s.height+11,world.level().topExclusive());
-        for(int z=-s.radius;z<=s.radius;z++) for(int y=world.level().minY();y<last;y++)
-            for(int x=-s.radius;x<=s.radius;x++) {
-                if(x*x+z*z<=limit&&y<s.height) world.set(base.move(x,y,z),OBSIDIAN,3);
+        int last=Math.min(s.height()+11,world.level().topExclusive());
+        for(int z=-s.radius();z<=s.radius();z++) for(int y=world.level().minY();y<last;y++)
+            for(int x=-s.radius();x<=s.radius();x++) {
+                if(x*x+z*z<=limit&&y<s.height()) world.set(base.move(x,y,z),OBSIDIAN,3);
                 else if(y>65) world.set(base.move(x,y,z),AIR,3);
             }
-        if(s.guarded) for(int x=-2;x<=2;x++) for(int z=-2;z<=2;z++) for(int y=0;y<=3;y++) {
+        if(s.guarded()) for(int x=-2;x<=2;x++) for(int z=-2;z<=2;z++) for(int y=0;y<=3;y++) {
             boolean sideX=Math.abs(x)==2,sideZ=Math.abs(z)==2,top=y==3;
             if(sideX||sideZ||top) {
                 int bars=bool(BARS,"north",(sideX||top)&&z!=-2);
                 bars=bool(bars,"south",(sideX||top)&&z!=2);
                 bars=bool(bars,"west",(sideZ||top)&&x!=-2);
                 bars=bool(bars,"east",(sideZ||top)&&x!=2);
-                world.set(base.move(x,s.height+y,z),bars,3);
+                world.set(base.move(x,s.height()+y,z),bars,3);
             }
         }
     }
