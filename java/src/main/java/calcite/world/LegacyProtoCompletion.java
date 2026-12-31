@@ -820,8 +820,52 @@ final class LegacyProtoCompletion {
                 ||ordinaryDecoratedDependency(doc,dim.minY(),dim.sections());
     }
 
+    private static final Set<String> RETAINED_IMPOSTER_CONTAINERS=Set.of("minecraft:chest","minecraft:barrel",
+            "minecraft:dispenser","minecraft:dropper");
+
+    /**
+     * Native RegionChunk.imposter_of keeps the ordinary FULL save's pending and
+     * already written block entities, but only its terrain is read by an
+     * already-decorated center's private light step. Validate the real stock
+     * row against its saved block and the existing canonical retained codec.
+     * The temporary packed view checks the already known codec only; neither
+     * that view nor the row-less light projection may be saved or activated.
+     *
+     * This is deliberately not part of terminalLightingDependency or
+     * ordinaryStructuredFullDependency: active feature/terrain owners still
+     * have no imposter write or BE materialization handoff.
+     */
+    static Optional<ChunkNbtDocument> retainedFullImposterLightProjection(ChunkNbtDocument doc,
+                    SavedChunkFeed.Dimension dim){
+        if(!SavedTerrainColumns.full(doc)||doc.sourceDataVersion()!=ChunkNbtDocument.DATA_VERSION_26_4_1)return Optional.empty();
+        var fields=doc.tag().children();
+        if(List.of("retrogen","blending_data","UpgradeData","calcite:provider_biomes")
+                .stream().anyMatch(fields::containsKey)
+                ||!(fields.get("block_entities") instanceof ListTag rows)||rows.elementType()!=10
+                ||rows.elements().isEmpty()||rows.elements().size()>1024)return Optional.empty();
+        var validation=new ArrayList<Tag>(rows.elements().size());
+        for(var raw:rows.elements()){
+            if(!(raw instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag id)
+                    ||!RETAINED_IMPOSTER_CONTAINERS.contains(id.value())
+                    ||!(row.children().get("keepPacked") instanceof ByteTag packed)
+                    ||(packed.value()!=0&&packed.value()!=1))return Optional.empty();
+            var copy=new LinkedHashMap<>(row.children());
+            copy.put("keepPacked",new ByteTag((byte)1));
+            validation.add(new CompoundTag(copy));
+        }
+        var checked=new LinkedHashMap<>(fields);
+        checked.put("block_entities",new ListTag(10,validation));
+        if(SavedPendingBlockEntity.retainedPackedRows(doc.withTag(new CompoundTag(checked)),dim,false).isEmpty())
+            return Optional.empty();
+        var projected=new LinkedHashMap<>(fields);
+        projected.remove("block_entities");
+        var light=doc.withTag(new CompoundTag(projected));
+        return terminalLightingDependency(light,dim)?Optional.of(light):Optional.empty();
+    }
+
     static boolean retainedLightingDependency(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        return terminalLightingDependency(doc,dim)||decoratedLightingDependency(doc,dim);
+        return terminalLightingDependency(doc,dim)||decoratedLightingDependency(doc,dim)
+                ||retainedFullImposterLightProjection(doc,dim).isPresent();
     }
 
     /** The saved old column's feature step is over. The past-spawn marker

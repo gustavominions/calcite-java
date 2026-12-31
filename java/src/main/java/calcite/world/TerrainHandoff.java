@@ -143,6 +143,8 @@ public final class TerrainHandoff {
      * private light input, never a persisted or player-visible FULL document.
      * Do not synthesize quart data or a light-on flag for an unlit neighbor. */
     static Unlit retainedDependencyForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim)throws java.io.IOException{
+        var imposter=LegacyProtoCompletion.retainedFullImposterLightProjection(doc,dim);
+        if(imposter.isPresent())return decodePrivateTerminal(imposter.orElseThrow(),dim);
         if(!LegacyProtoCompletion.retainedLightingDependency(doc,dim))
             throw new java.io.IOException("nonterminal retained lighting dependency");
         return decodePrivateTerminal(doc,dim);

@@ -1,0 +1,106 @@
+/// Ordinary FULL physical rows as the actual native read-only terrain imposter keeps them.
+module native_stock_full_imposter_rows
+
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.io.{write,flush}
+import protocol.play.{LightLayer}
+import storage.chunk.{ChunkData,ChunkFormat,ChunkRest,LoadCache}
+import world.chunk.{BlockStates,Chunk,WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES}
+import world.flat.{flat_light}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import worldgen.region.{RegionChunk}
+import worldgen.blending.{chunk_biomes}
+
+fn word(out: mut List<u8>,v: u32) {
+    for i in 0..4u32 {out.push(u8.wrap(v>>(i*8)))}
+}
+fn per_section(bits: List<u8>,given: List<LightLayer>,count: usize) -> List<List<u8>?> {
+    var out=List<List<u8>?>()
+    var n=0usize
+    for i in 0..count {
+        let b=i/8
+        if b<bits.len() and ((u32(bits[b])>>u32.wrap(i%8))&1)!=0 and n<given.len() {
+            out.push(some(given[n].data.copy()));n+=1
+        }else{out.push(none)}
+    }
+    return out
+}
+fn row(cx: i32,cz: i32,i: i32,name: String,packed: i32) -> Tag {
+    var m=JavaHashMap<String,Tag>()
+    m.insert("x",Tag.Int((cx<<4)+((i*11+3)&15)))
+    m.insert("y",Tag.Int(48+i/16))
+    m.insert("z",Tag.Int((cz<<4)+((i*7+5)&15)))
+    m.insert("id",Tag.Str(name.copy()))
+    m.insert("keepPacked",Tag.Byte(i8.wrap(packed)))
+    m.insert("components",Tag.Compound(JavaHashMap<String,Tag>()))
+    var a=JavaHashMap<String,Tag>()
+    a.insert("Slot",Tag.Byte(2));a.insert("id",Tag.Str(String("minecraft:stone")));a.insert("count",Tag.Int(3+i%5))
+    var b=JavaHashMap<String,Tag>()
+    b.insert("Slot",Tag.Byte(5));b.insert("id",Tag.Str(String("minecraft:apple")));b.insert("count",Tag.Int(1))
+    m.insert("Items",Tag.List([Tag.Compound(a),Tag.Compound(b)]))
+    return Tag.Compound(m)
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids,table.copy())!
+    let format=ChunkFormat.new(reg)!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let void_biome=u32.wrap(biomes.id_named(String("minecraft:the_void"))!)
+    var out=List<u8>()
+    for (cx,cz,n,mode) in [(1,0,4,0),(-1,-1,8,1),(0,1,12,2),(4,0,4,2)] {
+        let pos=ChunkPos {x:cx,z:cz}
+        var chunk=Chunk.new(table,-64,24,format.plains)
+        var rest=ChunkRest.empty(24)
+        // Shield the real container blocks well inside opaque terrain.
+        for y in -64..320 {for z in 0..16 {for x in 0..16 {
+            _=chunk.set_block(table,x,y,z,bedrock)
+        }}}
+        for j in 0..n {
+            let i=n-1-j
+            let kind=String(["chest","barrel","dispenser","dropper"][usize.wrap(i%4)])
+            let state=f.default_state(f.named_block(kind.copy())!)
+            _=chunk.set_block(table,(i*11+3)&15,48+i/16,(i*7+5)&15,state)
+            let packed=if mode<2 {mode}else{i%2}
+            rest.block_entities.push(row(cx,cz,i,"minecraft:{kind}",packed))
+        }
+        var mixed=List<u32>()
+        for q in 0..64 {mixed.push(if q%7==0 {void_biome}else{format.plains})}
+        chunk.replace_section_biomes(23,mixed,u32.wrap(biomes.entries.len()))
+        chunk.prime_heightmaps(table,[WORLD_SURFACE,OCEAN_FLOOR,MOTION_BLOCKING,MOTION_BLOCKING_NO_LEAVES])
+        let light=flat_light(chunk.copy())
+        var bytes=List<u8>()
+        ChunkData.lit_for_save(format,pos,chunk,rest,per_section(light.sky_mask,light.sky,26),
+                per_section(light.block_mask,light.block,26)).write_bytes(format,mut bytes)!
+        word(mut out,u32.wrap(bytes.len()));out.extend(bytes)
+        var cache=LoadCache.new()
+        let data=ChunkData.parse_bytes(format,-4,24,bytes,mut cache)!
+        if not format.is_full(data.status) or not data.light_correct {panic("not native lit FULL")}
+        let quarts=chunk_biomes(format,data,-4,24)
+        let imposter=RegionChunk.imposter_of(f,data,-64,384)
+        if not imposter.imposter or imposter.block_entities.len()!=usize.wrap(n) or not imposter.block_ticks.is_empty() or not imposter.fluid_ticks.is_empty() or not imposter.entities.is_empty() or imposter.saved_light!=none {panic("imposter source mismatch")}
+        var rows=List<Tag>()
+        for be in imposter.block_entities {if be.real or not be.packed {panic("not native saved row")};rows.push(be.tag.copy())}
+        var row_bytes=List<u8>()
+        Tag.List(rows).write_any(mut row_bytes)!
+        word(mut out,u32.wrap(row_bytes.len()));out.extend(row_bytes)
+        for i in 0..98304usize {word(mut out,imposter.filled.state_at(i))}
+        for value in quarts {word(mut out,u32.wrap(value))}
+        for value in imposter.filled.world_surface {word(mut out,u32.wrap(value))}
+        for value in imposter.filled.ocean_floor {word(mut out,u32.wrap(value))}
+    }
+    write(out);flush()
+}

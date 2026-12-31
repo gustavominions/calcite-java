@@ -25,6 +25,9 @@ public final class ChunkNbtDocument {
     public static final int DATA_VERSION_26_4_1 = 5141;
     private final String name;
     private final CompoundTag root;
+    // Typed version at construction/read, not a subsequently normalized
+    // detached tag. It is not serialized or used by existing decoders.
+    private final int sourceDataVersion;
     private volatile SavedStructureIndex stockStructures;
     private record Geometry(SavedTemplateGeometry owner,SavedStructureIndex index) {}
     private volatile Geometry structureGeometry;
@@ -45,9 +48,15 @@ public final class ChunkNbtDocument {
     }
 
     private ChunkNbtDocument(String name, CompoundTag root) {
+        this(name,root,root.children().get("DataVersion") instanceof IntTag version?version.value():-1);
+    }
+    private ChunkNbtDocument(String name,CompoundTag root,int sourceDataVersion) {
         this.name = name;
         this.root = root;
+        this.sourceDataVersion=sourceDataVersion;
     }
+
+    int sourceDataVersion(){return sourceDataVersion;}
 
     public static ChunkNbtDocument read(byte[] bytes) throws IOException {
         Named named = NbtCodec.readNamed(bytes, NbtCodec.DEFAULT_LIMITS);
@@ -277,7 +286,7 @@ public final class ChunkNbtDocument {
     }
 
     /** Keeps the original root name when patching known fields. */
-    public ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name, fields); }
+    public ChunkNbtDocument withTag(CompoundTag fields) { return new ChunkNbtDocument(name, fields,sourceDataVersion); }
 
     /** Replaces a unique matching section at its original position, or appends a new section. */
     public ChunkNbtDocument withSection(ChunkSectionNbt updated) {
@@ -295,7 +304,7 @@ public final class ChunkNbtDocument {
         if (!found) values.add(updated.tag());
         var copy = new LinkedHashMap<>(root.children());
         copy.put("sections", new ListTag(10, values));
-        return new ChunkNbtDocument(name, new CompoundTag(copy));
+        return new ChunkNbtDocument(name, new CompoundTag(copy),sourceDataVersion);
     }
 
     public Optional<ChunkSectionNbt> section(int y) {

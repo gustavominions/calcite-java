@@ -1842,6 +1842,157 @@ public final class InterruptedBelowZeroRetrogenTest {
         assert Arrays.equals(early.bytes(),read(folder,CENTER))&&Arrays.equals(active.bytes(),read(folder,marked));
     }
 
+    /** Genuine native FULL saves with ordinary typed stored containers:
+     * the native read-only imposter retains their rows and uses final heights.
+     * The only subsequent center operation is light, not feature work. */
+    private static void fullImposterRows(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts,boolean baseline)throws Exception{
+        settings(root,true);
+        byte[] witness;
+        try(var in=new java.util.zip.GZIPInputStream(Objects.requireNonNull(InterruptedBelowZeroRetrogenTest.class
+                .getResourceAsStream("stock-full-imposter-rows-26.4.1.bin.gz")))){witness=in.readAllBytes();}
+        assert HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(witness))
+                .equals("76df766228b9d76e7322e3b1431da9b565a2e27d3b5b382c119a5f8097417f8c");
+        var b=ByteBuffer.wrap(witness).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var nativeDocs=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+        int rowCount=0,active=0,packed=0,rawBytes=0;
+        for(int sample=0;sample<4;sample++){
+            byte[] raw=new byte[b.getInt()];b.get(raw);rawBytes+=raw.length;
+            var doc=ChunkNbtDocument.read(raw);var at=doc.position();
+            nativeDocs.put(at,doc);write(folder,doc);
+            var exact=read(folder,at);assert Arrays.equals(raw,exact):"native FULL physical bytes";
+            var cold=ChunkNbtDocument.read(exact);
+            byte[] rows=new byte[b.getInt()];b.get(rows);
+            var actual=(ListTag)calcite.wire.NbtCodec.readNetwork(rows);
+            assert actual.equals(cold.tag().children().get("block_entities")):"native imposter retained original rows";
+            if(!baseline){
+                assert !LegacyProtoCompletion.ordinaryStructuredFullDependency(cold,BOUNDS)
+                        &&!LegacyProtoCompletion.terminalLightingDependency(cold,BOUNDS);
+                var light=LegacyProtoCompletion.retainedFullImposterLightProjection(cold,BOUNDS).orElseThrow();
+                var projected=new LinkedHashMap<>(cold.tag().children());projected.remove("block_entities");
+                assert light.tag().equals(new CompoundTag(projected))&&LegacyProtoCompletion.retainedLightingDependency(cold,BOUNDS);
+                var foreign=new LinkedHashMap<>(((CompoundTag)actual.elements().getFirst()).children());
+                foreign.put("example:unknown",new IntTag(1));
+                var otherRows=new ArrayList<Tag>(actual.elements());otherRows.set(0,new CompoundTag(foreign));
+                assert LegacyProtoCompletion.retainedFullImposterLightProjection(with(cold,"block_entities",
+                        new ListTag(10,otherRows)),BOUNDS).isEmpty();
+                assert LegacyProtoCompletion.retainedFullImposterLightProjection(with(cold,"calcite:provider_biomes",
+                        new ListTag(0,List.of())),BOUNDS).isEmpty();
+                // Normalization of an earlier physical version must not
+                // manufacture this newly supported current-only receipt.
+                var older=ChunkNbtDocument.read(with(cold,"DataVersion",
+                        new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1-1)).bytes());
+                var normalized=with(older,"DataVersion",new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1));
+                assert normalized.tag().equals(cold.tag())&&LegacyProtoCompletion.retainedFullImposterLightProjection(normalized,BOUNDS).isEmpty();
+                assert normalized.withSection(normalized.section(-4).orElseThrow()).sourceDataVersion()==older.sourceDataVersion();
+            }
+            for(var tag:actual.elements()){
+                var f=((CompoundTag)tag).children();rowCount++;
+                if(new ByteTag((byte)0).equals(f.get("keepPacked")))active++;else packed++;
+            }
+            var world=SavedChunkFeed.decodeStock(cold,BOUNDS).world();
+            for(int y=-64;y<320;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                assert world.block(x,y,z)==b.getInt():"native imposter block";
+            for(var q:SavedTerrainColumns.quarts(cold,LEVEL))
+                for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++)
+                    assert q.get(x,y,z)==b.getInt():"native imposter quart source";
+            for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR))
+                for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                    assert world.height(kind,x,z)==b.getInt();
+        }
+        assert !b.hasRemaining()&&rowCount==28&&active==12&&packed==16;
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        assert required.containsAll(nativeDocs.keySet());
+        var source=decoratedLightingBody(CENTER,"reached",true);
+        assert LegacyProtoCompletion.retainedLegacyLightingCenter(source,BOUNDS,true);
+        // Same exact terrain and heights, without BE metadata alone.
+        var before=new LinkedHashMap<ChunkPos,byte[]>();
+        for(var at:required){
+            var doc=at.equals(CENTER)?source:nativeDocs.containsKey(at)?
+                    with(nativeDocs.get(at),"block_entities",new ListTag(0,List.of())):terminalBody(at,"full",false);
+            write(folder,doc);
+        }
+        FreshStockLighting.Full reference;
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+            var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+            int steps=0;while(resume.cohort().advance()){steps++;assert resume.cohort().nextDecoration()==null;}
+            assert steps==9;
+            reference=resume.finish().save(resume.cohort().take().orElseThrow()).orElseThrow();
+        }
+        write(folder,source);
+        for(var row:nativeDocs.values())write(folder,row);
+        for(var at:required)if(!at.equals(CENTER))before.put(at,read(folder,at));
+        if(baseline){
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);throw new AssertionError("baseline already admits");}
+                catch(UnsupportedOperationException|IOException refused){System.out.println("baseline refusal: "+refused);}
+            }
+            assert Arrays.equals(source.bytes(),read(folder,CENTER));
+            System.out.println("native physical imposter receipts: "+rawBytes+" FULL bytes, "+rowCount+" rows, 393216 block states, 6144 quart IDs, 2048 heights");
+            return;
+        }
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+            var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+            int steps=0;while(resume.cohort().advance()){steps++;assert resume.cohort().nextDecoration()==null;}
+            assert steps==9&&resume.cohort().lateDecorations().isEmpty();
+            var columns=resume.cohort().take().orElseThrow();
+            for(var at:nativeDocs.keySet())if(columns.containsKey(at)){
+                assert columns.get(at).blockEntities().isEmpty()&&columns.get(at).ticks().blocks().isEmpty();
+                var nativeWorld=SavedChunkFeed.decodeStock(nativeDocs.get(at),BOUNDS).world();
+                var world=columns.get(at).terrain().column();
+                for(int y=-64;y<320;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                    assert world.block(x,y,z)==nativeWorld.block(x,y,z);
+            }
+            var full=resume.finish().save(columns).orElseThrow();
+            assert Arrays.equals(full.document().bytes(),reference.document().bytes())
+                    &&Arrays.equals(full.packet().encode(),reference.packet().encode());
+        }
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+            var cold=disk.load(CENTER).orElseThrow();
+            assert Arrays.equals(cold.document().bytes(),reference.document().bytes())
+                    &&Arrays.equals(cold.packet().encode(),reference.packet().encode());
+            for(var row:before.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+        }
+        // The normal active terrain route must still refuse these read-only
+        // rows: no permission to start features or write an imposter.
+        var activeCenter=input(CENTER,true);write(folder,activeCenter);
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+            try{disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);throw new AssertionError("active center admitted");}
+            catch(UnsupportedOperationException|IOException refused){}
+        }
+        assert Arrays.equals(activeCenter.bytes(),read(folder,CENTER));
+        for(var row:before.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+        // A metadata-only physical change after direct acquisition still
+        // invalidates the source, rather than silently saving stale light.
+        write(folder,source);
+        var at=nativeDocs.keySet().iterator().next();
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
+            var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+            while(resume.cohort().advance()){}
+            var columns=resume.cohort().take().orElseThrow();
+            var changed=with(nativeDocs.get(at),"LastUpdate",new LongTag(42));write(folder,changed);
+            try{resume.finish().save(columns);throw new AssertionError("stale imposter source published");}
+            catch(IOException refused){assert refused.getMessage().contains("neighborhood changed");}
+            assert Arrays.equals(source.bytes(),read(folder,CENTER))&&Arrays.equals(changed.bytes(),read(folder,at));
+        }
+        System.out.println("native FULL imposter container dependency: "+rawBytes+" native FULL bytes, "+rowCount
+                +" typed rows ("+active+" active/"+packed+" packed), 393216 states, 6144 quart IDs, 2048 heights; "
+                +before.size()+" unchanged physical neighboring saves, zero feature/late writes, "
+                +reference.document().bytes().length+"/"+reference.packet().encode().length+" exact cold center FULL/packet, active and stale refused");
+    }
+
     /** The saved start/ref proof is independent of the terrain light read.
      * This also exercises the actual level-34 receipt carried into FULL. */
     private static void zeroStructureTerminalLighting(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
@@ -1965,6 +2116,8 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("zero_terminal_lighting")){zeroStructureTerminalLighting(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terminal_lighting")){terminalLightingFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("mixed_lighting")){mixedLightingFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("full_imposter_baseline")){fullImposterRows(root,surfaces,carvers,facts,true);return;}
+            if(args.length==1&&args[0].equals("full_imposter_rows")){fullImposterRows(root,surfaces,carvers,facts,false);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
