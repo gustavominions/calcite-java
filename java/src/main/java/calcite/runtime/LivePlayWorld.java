@@ -230,23 +230,13 @@ public final class LivePlayWorld {
         check();
         var full = level.full(new ChunkPos(pos.x() >> 4, pos.z() >> 4));
         if (full.isEmpty() || full.get().document() == null) return Optional.empty();
-        var entries = full.get().document().tag().children().get("block_entities");
-        if (entries instanceof ListTag list) for (var tag : list.elements())
-            if (tag instanceof CompoundTag entity && new IntTag(pos.x()).equals(entity.children().get("x"))
-                    && new IntTag(pos.y()).equals(entity.children().get("y"))
-                    && new IntTag(pos.z()).equals(entity.children().get("z"))) return Optional.of(entity);
-        return Optional.empty();
+        return full.get().document().stockBlockEntityAt(pos);
     }
     /** Check exact unique identity at the physically held coordinate. */
     boolean uniqueBlockEntity(BlockPos pos,CompoundTag expected){
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
-        var full=level.full(at);if(full.isEmpty()||full.get().document()==null||
-                !(full.get().document().tag().children().get("block_entities") instanceof ListTag list))return false;
-        int count=0;
-        for(Tag raw:list.elements())if(raw instanceof CompoundTag row&&new IntTag(pos.x()).equals(row.children().get("x"))&&
-                new IntTag(pos.y()).equals(row.children().get("y"))&&new IntTag(pos.z()).equals(row.children().get("z")))
-            if(++count!=1||!row.equals(expected))return false;
-        return count==1;
+        var full=level.full(at);
+        return full.isPresent()&&full.get().document()!=null&&full.get().document().stockUniqueBlockEntity(pos,expected);
     }
     /** One checked ordinary stock campfire completion and optional same-column source-less receiver. */
     boolean completeSavedCampfire(BlockPos pos,int state,CompoundTag expected,int slot,LiveSavedVibrations.Candidate candidate)throws IOException{

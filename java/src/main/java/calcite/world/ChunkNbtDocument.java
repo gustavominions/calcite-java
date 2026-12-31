@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.game.BlockPos;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.IntTag;
@@ -29,6 +30,7 @@ public final class ChunkNbtDocument {
     // detached tag. It is not serialized or used by existing decoders.
     private final int sourceDataVersion;
     private volatile SavedStructureIndex stockStructures;
+    private volatile StockBlockEntityRows stockBlockEntityRows;
     private record Geometry(SavedTemplateGeometry owner,SavedStructureIndex index) {}
     private volatile Geometry structureGeometry;
 
@@ -45,6 +47,44 @@ public final class ChunkNbtDocument {
         var cached=stockStructures;
         if(cached==null)stockStructures=cached=SavedStructureIndex.read(position(),root.children().get("structures"));
         return cached;
+    }
+
+    private StockBlockEntityRows stockBlockEntityRows(){
+        var index=stockBlockEntityRows;
+        if(index==null)stockBlockEntityRows=index=StockBlockEntityRows.read(this);
+        return index;
+    }
+
+    /** Existing saved-row read for the current immutable held document.
+     * Unproved lists use the exact previous first matching typed coordinates. */
+    public Optional<CompoundTag> stockBlockEntityAt(BlockPos position){
+        var index=stockBlockEntityRows();
+        if(index.owns(position))return Optional.ofNullable(index.at(position));
+        if(root.children().get("block_entities") instanceof ListTag list)
+            for(Tag raw:list.elements())
+                if(raw instanceof CompoundTag row&&matchesBlockEntity(row,position))return Optional.of(row);
+        return Optional.empty();
+    }
+
+    /** Existing exact unique-row guard; duplicates never use the fast index. */
+    public boolean stockUniqueBlockEntity(BlockPos position,CompoundTag expected){
+        var index=stockBlockEntityRows();
+        if(index.owns(position)){
+            var actual=index.at(position);return actual!=null&&actual.equals(expected);
+        }
+        if(!(root.children().get("block_entities") instanceof ListTag list))return false;
+        int count=0;
+        for(Tag raw:list.elements())
+            if(raw instanceof CompoundTag row&&matchesBlockEntity(row,position))
+                if(++count!=1||!row.equals(expected))return false;
+        return count==1;
+    }
+
+    private static boolean matchesBlockEntity(CompoundTag row,BlockPos pos){
+        var fields=row.children();
+        return fields.get("x") instanceof IntTag x&&x.value()==pos.x()
+                &&fields.get("y") instanceof IntTag y&&y.value()==pos.y()
+                &&fields.get("z") instanceof IntTag z&&z.value()==pos.z();
     }
 
     private ChunkNbtDocument(String name, CompoundTag root) {

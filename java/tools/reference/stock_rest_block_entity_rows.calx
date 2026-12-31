@@ -1,0 +1,51 @@
+// Native physical stock saved rest row read: actual RegionStorage,
+// PackedRest.of, RestStore.put/has_block_entities/block_entity_at.
+module test.stock_rest_block_entity_rows
+import nbt.tag.{Tag}
+import storage.chunk.{ChunkRest,PackedRest,RestStore}
+import storage.regions.{RegionStorage}
+import server.log.{Entry}
+import std.env.{args}
+import std.path.{join}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import world.pos.{ChunkPos}
+
+pub fn main(){
+    let input=args()
+    assert(input.len()==1,"actual physical Java before/after regions")
+    let counts:List<i32>=[0,1,4,12,32,48,80,160,256]
+    var held=RestStore()
+    for phase in [String("before"),String("after")]{
+        var lines=List<Entry>()
+        var region=RegionStorage.new(join(input[0].copy(),phase.copy()),false)
+        for n in 0..counts.len(){
+            let at=ChunkPos{x:i32.wrap(n/3)-1,z:i32.wrap(n%3)-1}
+            let Tag.Compound(root)=region.read(at,mut lines)! ?? panic("native physical FULL") else panic("native root")
+            assert(root["xPos"]==Tag.Int(at.x) and root["zPos"]==Tag.Int(at.z),"native actual position")
+            let Tag.List(rows)=root["block_entities"] else panic("stock row list")
+            assert(rows.len()==usize.wrap(counts[n]),"stock physical count")
+            var rest=ChunkRest.empty(24)
+            rest.block_entities=rows.copy()
+            held.put(at.pack(),PackedRest.of(rest))
+            assert(held.has_block_entities(at.pack())==(counts[n]>0),"native no-BE fact")
+            assert(held.block_entities(at.pack())==rows,"native retained source list order")
+            for i in 0..counts[n]+8{
+                let x=at.x*16+(i%8)*2
+                let y=-48+i/64*16
+                let z=at.z*16+(i/8%8)*2
+                if let row=held.block_entity_at(at.pack(),x,y,z){
+                    assert(i<counts[n],"native expected absent row")
+                    var bytes=List<u8>()
+                    row.write_unnamed(mut bytes)
+                    println("{phase}\t{n}\t{i}\t{bytes.len()}\t{hex(sha256(bytes))}")
+                }else{
+                    assert(i>=counts[n],"native expected actual row")
+                    println("{phase}\t{n}\t{i}\t0\t-")
+                }
+            }
+        }
+        region.close()!
+        assert(lines.is_empty(),"native healthy current regions")
+    }
+}
