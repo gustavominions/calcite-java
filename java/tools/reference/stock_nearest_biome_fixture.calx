@@ -1,0 +1,51 @@
+/// Actual native nearest_biome D601 against authentic stock sources and settings.
+module stock_nearest_biome_fixture
+import json.tree.{Json,Member,get,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import worldgen.biome_manager.{SourceBiomes}
+import worldgen.biome_source.{climate_of,read_source}
+import worldgen.density.{Functions,data_json}
+import worldgen.locate.{BiomeAsk,nearest_biome}
+import std.env.{args}
+
+fn object(j:Json)->List<Member>{match j{Json.Object(m)=>return m.copy(),_=>panic("expected object")}}
+pub fn main(){
+    var logs=List<Entry>()
+    let argv=args();assert(argv.len()==1)
+    let jar=vanilla_jar(argv[0])!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let registry=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let data=Data.of_zip(jar.copy())
+    let void_biome=registry.id_named(String("minecraft:the_void"))!
+    println("preset\tseed\tturn\tx\ty\tz\ttarget\tplaced\tfx\tfy\tfz\tbiome\tstopped\tlast")
+    for preset in ["overworld","amplified","large_biomes","nether","end"]{
+        for seed in [42i64,-47i64]{
+            let members=object(data_json(data,"minecraft:{preset}",String("noise_settings"))!)
+            let legacy=members.any(|m|m.key=="legacy_random_source" and m.value==Json.Bool(true))
+            var functions=Functions.new(legacy,seed)
+            let text=if preset=="nether" {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#)}
+                else if preset=="end" {String(#"{"type":"minecraft:the_end"}"#)}
+                else {String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)}
+            let source=read_source(data,registry,parse(text)!)!
+            let climate=climate_of(mut functions,data,object(get(members,"noise_router")!))!
+            var sb=SourceBiomes.new(source.copy(),climate,seed)
+            var choose=SourceBiomes.new(source,climate,seed)
+            let min_y=if preset=="nether" or preset=="end" {0}else{-64}
+            let height=if min_y==0 {256}else{384}
+            let cases=[(17,68,-20,-2),(-1952,32,3104,0),(64,-300,-88,-2),(2048,400,-3072,-2),
+                (-80,81,102,1),(4096,64,4096,1),(-112,55,-129,-1),(29_999_000,80,-29_999_000,1)]
+            for turn in 0..cases.len(){
+                let (x,y,z,mode)=cases[turn]
+                let target=if mode==-2{-2}else if mode==-1{void_biome}
+                    else {choose.at(functions.program,(x+96)>>2,y.max(min_y+1).min(min_y+height)>>2,(z-64)>>2)!}
+                let wanted=if target==-2 {sb.source.possible()} else {[target]}
+                let found=nearest_biome(mut sb,functions.program,BiomeAsk{biomes:wanted,min_y:min_y,height:height},x,y,z)!
+                let (fx,fy,fz)=found.at ?? (i32.MIN,i32.MIN,i32.MIN)
+                println("{preset}\t{seed}\t{turn}\t{x}\t{y}\t{z}\t{target}\t{if found.placed {1}else{0}}\t{fx}\t{fy}\t{fz}\t{found.biome}\t{found.stopped_at ?? -1i64}\t{sb.last}")
+            }
+        }
+    }
+}

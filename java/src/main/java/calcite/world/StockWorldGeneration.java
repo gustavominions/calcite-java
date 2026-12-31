@@ -166,6 +166,37 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return kind==Kind.NOISE&&sky&&"minecraft:overworld".equals(dimensionType)&&!surfaces.readSettings(noise).legacy();
     }
 
+    /** Detached, generation-source-only answer. Missing and searched-with-no-match
+     * remain distinct; no live command, provider or chunk admission is involved. */
+    public record NearestBiome(boolean placed,Optional<calcite.game.BlockPos> at,Optional<String> biome,
+                               java.util.OptionalLong stoppedAt) {}
+    public final class BiomeSearch {
+        private final StockNearestBiome owner=new StockNearestBiome(source,new ClimateRouter(noise,seed),level);
+        private BiomeSearch(){}
+        public Optional<NearestBiome> find(Set<String> wanted,calcite.game.BlockPos from){
+            if(wanted==null||from==null||Math.abs((long)from.x())>=30_000_000L||Math.abs((long)from.z())>=30_000_000L
+                    ||from.y() < -2032||from.y()>2032)return Optional.empty();
+            try{
+                var registry=VanillaWorldRegistries.v26_4_1().biomes();
+                for(String id:wanted)registry.decode(new StringTag(id));
+            }catch(IllegalArgumentException invalid){return Optional.empty();}
+            return Optional.of(owner.find(Set.copyOf(wanted),from));
+        }
+    }
+    /** New worker-local stock search owner, retaining its native last-leaf
+     * sequence across requests without touching generated or saved chunks. */
+    public Optional<BiomeSearch> nearestBiomeSearch(){
+        if(kind!=Kind.NOISE||!source.stockNearestSource(noise))return Optional.empty();
+        boolean ordinary=switch(noise){
+            case "minecraft:overworld","minecraft:amplified","minecraft:large_biomes" ->
+                dimension.equals("minecraft:overworld")&&dimensionType.equals("minecraft:overworld")&&level.minY()==-64&&level.height()==384;
+            case "minecraft:nether" -> dimension.equals("minecraft:the_nether")&&dimensionType.equals(dimension)&&level.minY()==0&&level.height()==256;
+            case "minecraft:end" -> dimension.equals("minecraft:the_end")&&dimensionType.equals(dimension)&&level.minY()==0&&level.height()==256;
+            default -> false;
+        };
+        return ordinary?Optional.of(new BiomeSearch()):Optional.empty();
+    }
+
     /** Positive-only native proof for the stock nether-complexes placement, with both passes.
      * Reject missing/unknown starts here; the separate explicit starts owner is not yet
      * integrated with the locate's ordered STRUCTURE_STARTS publication. */

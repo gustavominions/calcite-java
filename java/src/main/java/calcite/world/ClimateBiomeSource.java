@@ -314,6 +314,18 @@ public final class ClimateBiomeSource {
         return biomeRegistry==VanillaWorldRegistries.v26_4_1().biomes()
                 &&(kind==Kind.END||kind==Kind.MULTI_NOISE&&namedClimatePreset);
     }
+    /** Exact stock built-in source pairing used only by detached biome search. */
+    boolean stockNearestSource(String settings){
+        if(biomeRegistry!=VanillaWorldRegistries.v26_4_1().biomes())return false;
+        return switch(qualified(settings)){
+            case "minecraft:overworld","minecraft:large_biomes","minecraft:amplified" ->
+                kind==Kind.MULTI_NOISE&&namedClimatePreset&&points.equals(Presets.LISTS.get("minecraft:overworld"));
+            case "minecraft:nether" ->
+                kind==Kind.MULTI_NOISE&&namedClimatePreset&&points.equals(Presets.LISTS.get("minecraft:nether"));
+            case "minecraft:end" -> kind==Kind.END;
+            default -> false;
+        };
+    }
     boolean fixedBiome() { return kind==Kind.FIXED; }
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
     List<Point> points() { return points; }
