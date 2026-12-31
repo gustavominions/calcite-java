@@ -38,6 +38,8 @@ final class LiveRandomBlockTicks {
     private LiveMatureSapling matureSaplings;
     void bindStockMatureSaplings(LiveMatureSapling owner){matureSaplings=Objects.requireNonNull(owner);}
     void bindStockSaplingGrowth(){stockSaplingGrowth=true;}
+    private LiveBlockUpdates copperWeatherDoors;
+    void copperWeatherDoors(LiveBlockUpdates owner){copperWeatherDoors=Objects.requireNonNull(owner);}
     private LiveThermalMelt thermalMelt;
     private LiveStockDripstone stockDripstone;
     void stockDripstone(LiveStockDripstone owner){stockDripstone=Objects.requireNonNull(owner);}
@@ -127,7 +129,7 @@ final class LiveRandomBlockTicks {
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
             if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
             if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}
-            if(LiveCopperWeathering.tick(before,pos,level,world,random))return;
+            if(LiveCopperWeathering.tick(before,pos,level,world,random,copperWeatherDoors))return;
             if(LiveMushroomSpread.tick(before,pos,level,world,fluids,sky,random))return;
             if(LiveTerrainSpread.tick(before,pos,level,world,fluids,sky,skyDarken,random))return;
             if(LiveColumnPlants.tick(before,pos,level,world,fluids,random))return;

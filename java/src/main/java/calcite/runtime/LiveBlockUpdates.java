@@ -879,6 +879,23 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             default -> false;
         };
     }
+    /** Only the native weathering lower half and its matching, supported,
+     * unpowered counterpart. Shape/power effects outside this ordinary
+     * local source remain with their existing owners. */
+    boolean weatherCopperDoorReady(BlockPos pos,int expected,int next){
+        if(!LiveCopperWeathering.lowerDoor(expected)||LiveCopperWeathering.doorNext(expected)!=next||
+                next<0||state(pos).orElse(-1)!=expected||flag(expected,"powered"))return false;
+        var upper=pos.offset(0,1,0);
+        var support=state(pos.offset(0,-1,0));
+        return state(upper).orElse(-1)==with(expected,"half","upper")&&support.isPresent()&&
+                fluids.fullFace(support.getAsInt(),Direction.UP)&&
+                !signals.hasNeighbor(pos,true)&&!signals.hasNeighbor(upper,true);
+    }
+    boolean weatherCopperDoor(BlockPos pos,int expected,int next)throws IOException{
+        if(!weatherCopperDoorReady(pos,expected,next))return false;
+        return world.replaceStockWeatheredCopperDoorPair(pos,expected,next,pos.offset(0,1,0),
+                with(expected,"half","upper"),with(next,"half","upper"));
+    }
     /** Native DoorBlock.neighborChanged for an intact, fully held stock pair. */
     private void doorPower(BlockPos pos,int s,int source,boolean poweredHere){
         if(source==blockKind(s))return;

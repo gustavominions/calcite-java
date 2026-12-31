@@ -1,0 +1,119 @@
+// Template for reproduce_stock_copper_door_weather.py, which inserts the
+// actual pinned WeatheringCopperDoorBlock and SHAPE_DOOR branches. The local
+// adapter is an intact, supported, unpowered held stone/air/door fixture;
+// it does not simulate Level broadcasts, SQL, plugins or player ingress.
+module test.stock_copper_door_weather_fixture
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.copper.{age as copper_age,next as copper_next,weathers}
+import world.block_flags.{RANDOMLY_TICKING}
+import world.level_writer.{UPDATE_ALL}
+import worldgen.facts.{Facts,UP,DOWN,SHAPE_DOOR}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+pub interface RandomSource { fn next_float(mut self) -> f32 }
+pub interface BlockAccess { fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown }
+pub interface BlockLevel { fn ordinary(self)->bool }
+pub interface LevelWriter { fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool }
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn named(f:Facts,name:str)->u32{
+    return f.default_state(f.block_named(String(name))!)
+}
+
+// The only shape receipt exercised is the upper half facing down to the
+// changed lower half; the survival branch is unreachable and must fail if
+// the witness accidentally enters it.
+fn can_survive<R:BlockAccess>(e:Env,r:R,state:u32,x:i32,y:i32,z:i32)->bool ! Thrown{
+    _=(e.facts.ids.air_state,try r.state(e.facts,x,y,z),state)
+    panic("unadmitted door support read")
+}
+fn door_shape<R:BlockAccess+RandomSource>(e:Env,r:R,state:u32,x:i32,y:i32,z:i32,d:i32,neighbour:u32)->u32 ! Thrown{
+    let Env{facts:f,..}=e
+    let kind=SHAPE_DOOR
+/* DOOR_SHAPE_SOURCE */
+    panic("wrong shape kind")
+}
+struct Local{
+    f: Facts
+    random: LegacyRandom
+    lower:u32
+    upper:u32
+    nearby:u32
+    writes:i32=0
+}
+impl RandomSource for Local{
+    fn next_float(mut self)->f32{return self.random.next_float()}
+}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts.ids.air_state
+        if x==8 and z==8{
+            if y==-48{return self.lower}
+            if y==-47{return self.upper}
+            if y==-49{return named(self.f,"minecraft:stone")}
+        }
+        if x==12 and y==-48 and z==8{return self.nearby}
+        return AIR_STATE
+    }
+}
+impl BlockLevel for Local{fn ordinary(self)->bool{return true}}
+impl LevelWriter for Local{
+    fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        assert(x==8 and y==-48 and z==8 and flags==UPDATE_ALL)
+        self.lower=state
+        let env=Env{facts:self.f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+        let old=self.upper
+        self.upper=door_shape(env,self,old,8,-47,8,DOWN,state)!
+        self.writes+=2
+        return true
+    }
+}
+/* WEATHER_SOURCE */
+fn door_tick(f:Facts,level:mut Local,state:u32,x:i32,y:i32,z:i32) ! Thrown {
+    assert(level.ordinary())
+    if f.flags(state)&RANDOMLY_TICKING != 0 {
+/* DOOR_TICK_SOURCE */
+    }
+}
+fn door(f:Facts,stage:usize,rotation:usize)->u32{
+    let names:List<str>=["minecraft:copper_door","minecraft:exposed_copper_door","minecraft:weathered_copper_door","minecraft:oxidized_copper_door"]
+    let directions:List<str>=["north","east","south","west"]
+    var s=named(f,names[stage])
+    s=f.with_name(s,String("facing"),String(directions[rotation]))!
+    s=f.with_name(s,String("hinge"),if rotation%2==0{String("left")}else{String("right")})!
+    s=f.with_bool(s,String("open"),rotation%2==1)!
+    s=f.with_bool(s,String("powered"),false)!
+    return f.with_name(s,String("half"),String("lower"))!
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    for stage in 0usize..4{
+        for rotation in 0usize..4{
+            for scene in 0usize..6{
+                let lower=door(f,stage,rotation)
+                let upper=f.with_name(lower,String("half"),String("upper"))!
+                let copper:List<str>=["minecraft:copper_block","minecraft:exposed_copper","minecraft:weathered_copper","minecraft:oxidized_copper"]
+                let near=if scene==3{named(f,copper[stage])}else if scene==4{named(f,copper[(stage+1).min(3)])}
+                    else if scene==5{named(f,copper[if stage==0{0}else{stage-1}])}else{AIR_STATE}
+                let seeds:List<i64>=[0,4608,4617,4614,4611,4617]
+                var level=Local{f:f.copy(),random:LegacyRandom.new(seeds[scene]),lower:lower,upper:upper,nearby:near}
+                door_tick(f,mut level,upper,8,-47,8)!
+                let after_upper=level.random.raw_seed()
+                door_tick(f,mut level,lower,8,-48,8)!
+                let seed=level.random.raw_seed()
+                assert(level.upper==f.with_name(level.lower,String("half"),String("upper"))!)
+                println("{stage}\t{rotation}\t{scene}\t{lower}\t{upper}\t{near}\t{level.lower}\t{level.upper}\t{after_upper}\t{seed}\t{level.writes}")
+            }
+        }
+    }
+}

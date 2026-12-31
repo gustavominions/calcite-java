@@ -1005,9 +1005,23 @@ public final class LivePlayWorld {
     boolean replaceStockCopperDoorPair(BlockPos pos,int expected,int state,BlockPos other,int oldOther,int nextOther,
                                        Runnable before,Runnable after)throws IOException{
         check();flush();
+        if(!StockCopperTools.valid(expected,state)||!StockCopperTools.valid(oldOther,nextOther))return false;
+        return commitStockCopperDoorPair(pos,expected,state,other,oldOther,nextOther,11,before,after);
+    }
+    /** Native WeatheringCopperDoorBlock.randomTick: SetBlockAndUpdate from
+     * the lower half, then its shape-following upper half. No tool event,
+     * wear, interaction or player admission enters this source. */
+    boolean replaceStockWeatheredCopperDoorPair(BlockPos pos,int expected,int state,BlockPos upper,int oldUpper,int nextUpper)throws IOException{
+        check();flush();
+        if(!LiveCopperWeathering.lowerDoor(expected)||LiveCopperWeathering.doorNext(expected)!=state||
+                LiveCopperWeathering.doorNext(oldUpper)!=nextUpper||state<0||nextUpper<0)return false;
+        return commitStockCopperDoorPair(pos,expected,state,upper,oldUpper,nextUpper,3,null,null);
+    }
+    private boolean commitStockCopperDoorPair(BlockPos pos,int expected,int state,BlockPos other,int oldOther,int nextOther,
+                                       int flags,Runnable before,Runnable after)throws IOException{
         var r=calcite.world.VanillaWorldRegistries.v26_4_1();
-        if(!StockCopperTools.door(expected)||!StockCopperTools.door(state)||!StockCopperTools.valid(expected,state)||
-                !StockCopperTools.valid(oldOther,nextOther)||r.blockType(expected)!=r.blockType(oldOther)||r.blockType(state)!=r.blockType(nextOther)||
+        if(!StockCopperTools.door(expected)||!StockCopperTools.door(state)||
+                r.blockType(expected)!=r.blockType(oldOther)||r.blockType(state)!=r.blockType(nextOther)||
                 pos.x()!=other.x()||pos.z()!=other.z()||Math.abs(pos.y()-other.y())!=1||
                 level.block(pos).orElse(-1)!=expected||level.block(other).orElse(-1)!=oldOther)return false;
         String a=r.commandText(expected),b=r.commandText(state);
@@ -1022,7 +1036,7 @@ public final class LivePlayWorld {
             throw new IllegalStateException("stock copper door lost its checked pair");
         var step=lighting.finishStep();
         var first=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),state),step.changes(),step.lights());
-        queueReplacement(first,expected,11,new PowerFeedback(before,null));
+        queueReplacement(first,expected,flags,new PowerFeedback(before,null));
         queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(other.pack(),nextOther),List.of(),List.of()),oldOther,2,new PowerFeedback(null,after));
         flush();return true;
     }

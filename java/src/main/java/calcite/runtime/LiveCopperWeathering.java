@@ -15,14 +15,16 @@ final class LiveCopperWeathering {
     private static final String[] FAMILIES={"copper_block","cut_copper","chiseled_copper","cut_copper_stairs",
             "cut_copper_slab","copper_bars","copper_chain","copper_lantern","copper_trapdoor","copper_grate",
             "copper_bulb","lightning_rod",
-            // These still weather as neighbors, but require multi-block or block-entity mutation owners.
+            // Door has its checked pair owner; chest/statue remain
+            // neighboring age sources without a mutation owner here.
             "copper_door","copper_chest","copper_golem_statue"};
     private static final String[] PREFIX={"","exposed_","weathered_","oxidized_"};
     private static final int SINGLE_BLOCK_FAMILIES=12;
     private static final byte[] AGE=new byte[R.blockStates().size()];
-    private static final int[] NEXT=new int[AGE.length];
+    private static final int[] NEXT=new int[AGE.length],DOOR_NEXT=new int[AGE.length];
+    private static final java.util.BitSet LOWER_DOOR=new java.util.BitSet(AGE.length);
     static {
-        Arrays.fill(AGE,(byte)-1);Arrays.fill(NEXT,-1);
+        Arrays.fill(AGE,(byte)-1);Arrays.fill(NEXT,-1);Arrays.fill(DOOR_NEXT,-1);
         var family=new int[R.blockTypeCount()];
         Arrays.fill(family,-1);
         var ages=new byte[family.length];
@@ -35,7 +37,7 @@ final class LiveCopperWeathering {
             int block=R.blockType(s),f=family[block],stage=ages[block];
             if(f<0)continue;
             AGE[s]=(byte)stage;
-            if(f>=SINGLE_BLOCK_FAMILIES||stage==3)continue;
+            if(f>SINGLE_BLOCK_FAMILIES||stage==3)continue;
             // All stock stages have the same schema and default properties.
             // Resolve once from the pinned registry and verify the property projection.
             var id=new StringTag(name(f,stage+1));
@@ -45,7 +47,10 @@ final class LiveCopperWeathering {
             String beforeText=R.commandText(s),afterText=R.commandText(next);
             if(!afterText.equals(name(f,stage+1)+beforeText.substring(name(f,stage).length())))
                 throw new IllegalStateException("copper property projection: "+beforeText+" -> "+afterText);
-            NEXT[s]=next;
+            if(f==SINGLE_BLOCK_FAMILIES){
+                DOOR_NEXT[s]=next;
+                if(beforeText.contains("half=lower"))LOWER_DOOR.set(s);
+            }else NEXT[s]=next;
         }
     }
     private LiveCopperWeathering(){}
@@ -56,12 +61,22 @@ final class LiveCopperWeathering {
     static int age(int state){return state>=0&&state<AGE.length?AGE[state]:-1;}
     static int next(int state){return state>=0&&state<NEXT.length?NEXT[state]:-1;}
 
+    static int doorNext(int state){return state>=0&&state<DOOR_NEXT.length?DOOR_NEXT[state]:-1;}
+    static boolean lowerDoor(int state){return state>=0&&LOWER_DOOR.get(state);}
     static boolean tick(int state,BlockPos pos,TicketedStockLevel level,LivePlayWorld world,
-                        RandomGenerator random)throws IOException {
+                        RandomGenerator random,LiveBlockUpdates doors)throws IOException {
         int mine=age(state);
         if(mine<0)return false;
         int next=next(state);
-        if(next<0)return true; // Terminal or deferred block owner; never invent a partial change.
+        boolean door=lowerDoor(state);
+        if(door){
+            next=doorNext(state);
+            // Only the lower half is native-random-ticked. The actual
+            // held, ordinary, neutral pair must exist before admission.
+            if(doors==null||!doors.weatherCopperDoorReady(pos,state,next))return true;
+        }
+        if(next<0)return true; // Upper, terminal or other deferred owner.
+
         if(random.nextFloat()>=0.05688889f)return true;
         var center=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
         if(center.isEmpty())return true;
@@ -84,7 +99,10 @@ final class LiveCopperWeathering {
         }
         float chance=(float)(older+1)/(float)(older+same+1);
         float modifier=mine==0?0.75f:1.0f;
-        if(random.nextFloat()<chance*chance*modifier)world.replace(pos,next,3);
+        if(random.nextFloat()<chance*chance*modifier){
+            if(door)doors.weatherCopperDoor(pos,state,next);
+            else world.replace(pos,next,3);
+        }
         return true;
     }
 }

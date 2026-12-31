@@ -75,6 +75,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         vibrations=new LiveSavedVibrations(level,world,blocks);
         world.lids.neighbors(blocks::lidChanged);
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
+        randomBlocks.copperWeatherDoors(blocks);
         eyeblossoms=new LiveEyeblossoms(level,world,fluids,blocks::blockKind);
         randomBlocks.eyeblossoms(eyeblossoms);blocks.eyeblossoms(eyeblossoms);
         driedGhast=new LiveDriedGhast(world,fluids,blocks::blockKind);
