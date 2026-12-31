@@ -1,0 +1,161 @@
+/// Original dry leaf post_process and ordinary native queue handoff.
+/// Source adapter only; no wet, dynamic, foreign, or full native Level behavior.
+module native_stock_leaf_post_queue
+
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.level_writer.{UPDATE_LIMIT}
+import random.source.{RandomSource}
+import worldgen.access.{BlockAccess}
+import worldgen.shapes.{update_from_neighbours}
+import worldgen.interval.{Thrown}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import worldgen.facts.{Facts,EMPTY_FLUID,step_x,step_y,step_z}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import world.ticks.{LevelTicks,ChunkTicks,ScheduledTick}
+import storage.chunk.{SavedTick}
+import world.pos.{ChunkPos}
+
+pub interface BlockLevel {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+}
+pub struct Liquid {
+    pub fluid:u32
+    pub amount:i32
+    pub source:bool
+}
+fn tick_fluid<L:BlockAccess+BlockLevel+RandomSource>(e:Env,level:mut L,fluid:u32,x:i32,y:i32,z:i32)!Thrown {
+    _=(e.facts.ids.air_state,fluid,x,y,z)
+    level.schedule_fluid(fluid,x,y,z);panic("wet post shape")
+}
+fn liquid_tick<L:BlockAccess+BlockLevel+RandomSource>(f:Facts,level:mut L,state:u32,x:i32,y:i32,z:i32)!Thrown {
+    _=(f.ids.air_state,state,x,y,z)
+    level.schedule_block(f.block(state),x,y,z,0,0);panic("liquid block")
+}
+/* EXACT_POST_PROCESS_SOURCE */
+struct Local {
+    cells:List<u32>
+    facts:Facts
+    game_time:i64=100
+    sub_ticks:i64=0
+    ticks:LevelTicks
+    calls:List<ScheduledTick>=List<ScheduledTick>()
+}
+fn index(x:i32,y:i32,z:i32)->usize {
+    if x<0 or x>=32 or z<0 or z>=16 or y<48 or y>=80 {panic("unheld coordinate")}
+    return usize.wrap((x>>4)*8192+(y-48)*256+z*16+(x&15))
+}
+impl BlockAccess for Local {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown {_=facts.ids.air_state;return self.cells[index(x,y,z)]}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){
+        let tick=self.new_tick(block,x,y,z,delay,priority)
+        self.calls.push(tick)
+        let chunk=ChunkPos {x:x>>4,z:z>>4}.pack()
+        if not self.ticks.schedule_in_chunk(chunk,tick) {panic("unloaded post queue")}
+    }
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,state,x,y,z);panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(self.facts.ids.air_state,fluid,x,y,z);panic("scheduled fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,block,x,y,z);panic("tick read")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,x,y,z);panic("BE read")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=(self.facts.ids.air_state,x,y,z);panic("BE tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,sky_light,x,y,z);panic("light read")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=(self.facts.ids.air_state,record.copy());panic("song")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=(self.facts.ids.air_state,x,y,z,dir);panic("frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("detector")}
+    fn shulker_lid_open(self,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,x,y,z);panic("dynamic lid")}
+    fn moving_pieces_at(self,x:i32,y:i32,z:i32)->List<(u32,f64,f64,f64)>?{_=(self.facts.ids.air_state,x,y,z);panic("dynamic piston")}
+}
+impl RandomSource for Local {
+    fn set_seed(mut self,seed:i64){_=(self.facts.ids.air_state,seed);panic("RNG")}
+    fn next_int(mut self)->i32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_int_below(mut self,bound:i32)->i32{_=(self.facts.ids.air_state,bound);panic("RNG")}
+    fn next_long(mut self)->i64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_boolean(mut self)->bool{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_float(mut self)->f32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_double(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_gaussian(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+}
+impl BlockLevel for Local {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool {
+        _=(self.facts.ids.air_state,x,y,z,state,flags,limit,UPDATE_LIMIT)
+        panic("leaf post shape attempted a write")
+    }
+}
+
+impl Local {
+/* EXACT_NEW_TICK_SOURCE */
+}
+fn named(f:Facts,name:str)->u32 {return f.default_state(f.named_block(String(name))!)}
+fn leaf(f:Facts,name:str,d:i32)->u32 {
+    var state=named(f,name)
+    state=f.with_int(state,String("distance"),d)!
+    return f.with_bool(state,String("waterlogged"),false)!
+}
+fn put(level:mut Local,x:i32,y:i32,z:i32,s:u32) {level.cells[index(x,y,z)]=s}
+fn emit(label:str,rows:List<SavedTick>) {
+    for row in rows {println("{label}\t{row.kind}\t{row.x}\t{row.y}\t{row.z}\t{row.delay}\t{row.priority}")}
+}
+fn emit_tick(label:str,rows:List<ScheduledTick>) {
+    for row in rows {println("{label}\t{row.kind}\t{row.x}\t{row.y}\t{row.z}\t{row.trigger}\t{row.priority}\t{row.sub}")}
+}
+
+pub fn main() {
+    var logs=List<Entry>()
+    let resources=vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    let reg=load_registries(resources,none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    let env=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let oak=f.block(named(f,"oak_leaves"))
+    let stone=f.block(named(f,"stone"))
+    let log=named(f,"oak_log")
+    var level=Local {cells:[f.ids.air_state;16384],facts:f.copy(),ticks:LevelTicks.new()}
+    put(mut level,4,64,4,leaf(f,"oak_leaves",7))
+    put(mut level,8,64,4,leaf(f,"birch_leaves",2));put(mut level,7,64,4,leaf(f,"oak_leaves",1))
+    put(mut level,12,64,4,leaf(f,"oak_leaves",1))
+    for d in 0..6 {put(mut level,12+step_x(d),64+step_y(d),4+step_z(d),log)}
+    put(mut level,4,64,8,leaf(f,"spruce_leaves",4));put(mut level,4,64,7,log)
+    put(mut level,20,64,4,leaf(f,"spruce_leaves",7))
+    put(mut level,24,64,4,leaf(f,"cherry_leaves",2));put(mut level,24,64,3,leaf(f,"oak_leaves",1))
+    put(mut level,28,64,4,leaf(f,"birch_leaves",1))
+    for d in 0..6 {put(mut level,28+step_x(d),64+step_y(d),4+step_z(d),log)}
+    let a=ChunkPos{x:0,z:0}.pack()
+    let b=ChunkPos{x:1,z:0}.pack()
+    level.ticks.add_container(a,ChunkTicks.saved([SavedTick{kind:oak,x:4,y:64,z:4,delay:3,priority:0}]))
+    level.ticks.add_container(b,ChunkTicks.saved([SavedTick{kind:oak,x:20,y:64,z:4,delay:1,priority:0}]))
+    // A real ordinary existing tick shares the same native order stream.
+    let prior=level.new_tick(stone,10,64,10,1,0)
+    if not level.ticks.schedule_in_chunk(a,prior) {panic("existing tick")}
+    emit_tick("prior",[prior])
+    for (x,z) in [(4,4),(8,4),(12,4),(4,8),(8,4)] {
+        let before=level.state(f,x,64,z)!
+        post_process(env,mut level,x,64,z)!
+        assert(level.state(f,x,64,z)! == before)
+    }
+    emit("pack_a",level.ticks.pack(a,100)!)
+    level.ticks.unpack(a,100)
+    for (x,z) in [(20,4),(24,4),(28,4)] {
+        let before=level.state(f,x,64,z)!
+        post_process(env,mut level,x,64,z)!
+        assert(level.state(f,x,64,z)! == before)
+    }
+    emit("pack_b",level.ticks.pack(b,100)!)
+    level.ticks.unpack(b,100)
+    emit_tick("call",level.calls)
+    emit_tick("live_a",level.ticks.scheduled(a))
+    emit_tick("live_b",level.ticks.scheduled(b))
+    println("order\t{level.sub_ticks}")
+    var ticking=OpenHashSet<i64>();ticking.insert(a);ticking.insert(b)
+    emit_tick("due",level.ticks.collect(101,65536,ticking))
+}

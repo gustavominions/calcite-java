@@ -298,7 +298,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
             public void registered(ChunkPos at){
                 level.pin(new calcite.world.ChunkPos(at.x(),at.z()));registered.add(at);
             }
-            public void beforeUnpack(ChunkPos at){hooks.beforeUnpack(at);}
+            public void beforeUnpack(ChunkPos at){
+                if(hooks instanceof LiveSimulationHooks live)
+                    try{live.beforeDryLeafPostUnpack(at,gameTime,blocks,fluids);}
+                    catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                hooks.beforeUnpack(at);
+            }
         };
         checks.check(gameTime,work);
         return work;

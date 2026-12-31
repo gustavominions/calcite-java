@@ -1916,6 +1916,7 @@ public final class LivePlayWorld {
         check();
         scheduleBlockAt(kind,pos,simulation().gameTime()+Math.max(0,delay),priority);
     }
+    long nextScheduledOrder(){check();return order;}
     void scheduleBlockAt(int kind,BlockPos pos,long due,int priority){
         check();simulation().scheduleBlock(new Tick(kind,pos,due,priority,order++));
     }

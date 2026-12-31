@@ -309,6 +309,17 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
 
     @Override public void beginTick() throws IOException { world.flush(); }
 
+    private LiveDryLeafPostQueue dryLeafPostQueue;
+    /** Existing ordinary verified stock-only world, never managed or replay. */
+    public void bindStockDryLeafPostQueue(){
+        if(dryLeafPostQueue!=null)throw new IllegalStateException("leaf post queue already bound");
+        dryLeafPostQueue=new LiveDryLeafPostQueue(level,world,blocks,codec);
+    }
+    void beforeDryLeafPostUnpack(BlockPos.ChunkPos chunk,long time,calcite.game.ScheduledBlockTicks blockTicks,
+                                 calcite.game.ScheduledBlockTicks fluidTicks)throws IOException{
+        if(dryLeafPostQueue!=null)dryLeafPostQueue.beforeUnpack(chunk,time,blockTicks,fluidTicks);
+    }
+
     @Override public void beforeUnpack(BlockPos.ChunkPos chunk) {
         if(jukeboxes!=null)jukeboxes.admit(chunk);
         var full=level.full(new calcite.world.ChunkPos(chunk.x(),chunk.z()));

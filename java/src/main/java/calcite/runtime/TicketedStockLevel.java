@@ -950,6 +950,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         return prepared!=null&&graph.tickingDemand(key).filter(prepared::equals).isPresent();
     }
 
+    /** Only the already admitted ordinary held block-ready center can finish
+     * its existing dry leaf-only generation queue in the native pre-unpack cut. */
+    boolean stockLeafPostQueueReady(ChunkPos at){
+        check();return !closing&&residentReadWhole&&privateManagedWalker==-1&&privateManagedForced.isEmpty()
+                &&chunks.permitsOrdinaryResidentReads()&&hasBlockBody(at.pack())&&readySquare(at,1);
+    }
+
     private void settleBlockBodies() {
         blockBodies.keySet().removeIf(key->!hasBlockBody(key));
         for(long key:graph.blockDemandOrder()) {
