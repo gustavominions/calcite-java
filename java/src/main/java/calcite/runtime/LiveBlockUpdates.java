@@ -93,6 +93,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void bellVibrations(java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> prepare){
         bellVibrations=Objects.requireNonNull(prepare);
     }
+    private LiveDrySulfur drySulfur;
+    void bindStockDrySulfur(){drySulfur=new LiveDrySulfur(world,fluids);}
     private LiveStockStations campfireSignal;
     void bindStockCampfireSignal(LiveStockStations stations){campfireSignal=Objects.requireNonNull(stations);}
     private LiveScaffoldingSupport scaffolding;
@@ -1512,6 +1514,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s)||StockEmptyCrafter.handles(s);
     }
     @Override public boolean needsShape(int s) {
+        if(drySulfur!=null&&LiveDrySulfur.handles(s))return true;
         if(campfireSignal!=null&&LiveCampfireSignal.dry(s))return true;
         if(scaffolding!=null&&LiveScaffoldingSupport.dry(s))return true;
         if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s)||StockBellShape.handles(s))return true;
@@ -1566,6 +1569,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(drySulfur!=null&&LiveDrySulfur.handles(s)){drySulfur.shape(pos,s,flags);return;}
         if(campfireSignal!=null&&LiveCampfireSignal.dry(s)){
             int next=LiveCampfireSignal.next(s,direction,neighbor);
             if(next>=0&&next!=s)try{

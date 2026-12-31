@@ -1,0 +1,106 @@
+// Exact native PotentSulfurBlock dry source body, actual Facts and state
+// class selection, same-kind dry onPlace and no-ticker fragment. The held
+// adapter exposes only a dry above read: wet/countdown/effect branches panic.
+module test.stock_dry_sulfur
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import worldgen.facts.{Facts,WATER_FLUID,SHAPE_POTENT_SULFUR}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+const NO_TICKER:i32=-1
+const POTENT_SULFUR_TICKER:i32=20
+pub interface BlockAccess{
+    fn state(self,f:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown
+    fn reset_countdown(mut self,f:Facts,x:i32,y:i32,z:i32) ! Thrown
+}
+pub interface RandomSource{
+    fn next_float(mut self)->f32
+}
+struct EventSource{}
+struct Held {
+    above:u32
+    countdown:i32
+    effects:i32=0
+}
+impl BlockAccess for Held{
+    fn state(self,f:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=f
+        assert(x==8 and y==65 and z==8)
+        return self.above
+    }
+    fn reset_countdown(mut self,f:Facts,x:i32,y:i32,z:i32) ! Thrown{
+        _=(f.ids.air_state,x,y,z);self.countdown=-1;panic("unadmitted countdown/wet source")
+    }
+}
+impl RandomSource for Held{
+    fn next_float(mut self)->f32{self.effects+=1;panic("unexpected dry RNG")}
+}
+impl Held{
+    fn block_event(mut self,x:i32,y:i32,z:i32,block:u32,a:i32,b:i32){
+        _=(x,y,z,block,a,b);self.effects+=1;panic("unadmitted eruption")
+    }
+    fn play_sound_at(mut self,x:f64,y:f64,z:f64,sound:String,volume:f32,pitch:f32){
+        _=(x,y,z,sound.copy(),volume,pitch);self.effects+=1;panic("unadmitted eruption sound")
+    }
+}
+fn post(f:Facts,level:mut Held,name:String,x:f64,y:f64,z:f64,source:EventSource,state:u32?) ! Thrown{
+    _=(f.ids.air_state,name.copy(),x,y,z,source,state);level.effects+=1;panic("unadmitted game event")
+}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+/* DRY_SOURCE */
+fn shape(e:Env,r:mut Held,state:u32,x:i32,y:i32,z:i32,d:i32,neighbor:u32)->u32 ! Thrown{
+    let f=e.facts.copy()
+    let kind=f.shape_kind(f.block(state))
+    _=(d,neighbor)
+/* SHAPE_SOURCE */
+    panic("wrong shape kind")
+}
+fn on_place(f:Facts,level:mut Held,state:u32,x:i32,y:i32,z:i32) ! Thrown{
+    let block=f.block(state)
+    let kind=f.place_class(block)
+/* PLACE_SOURCE */
+    panic("wrong placement kind")
+}
+fn ticker(f:Facts,state:u32)->i32{
+    let kind=f.state_entity_kind(state)!
+/* TICK_SOURCE */
+    panic("wrong block entity kind")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let env=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    let covers:List<str>=["air","cave_air","void_air","stone","granite","diorite","andesite","deepslate","tuff","calcite",
+            "sulfur","polished_sulfur","basalt","smooth_basalt","blackstone","obsidian","netherrack","packed_ice","glass","stone_slab","stone_stairs"]
+    var above=List<u32>()
+    for cover in covers{above.push(f.default_state(f.block_named("minecraft:{cover}")!))}
+    above.push(f.with_name(named(f,"minecraft:stone_slab"),String("type"),String("top"))!)
+    above.push(f.with_name(named(f,"minecraft:stone_slab"),String("type"),String("double"))!)
+    above.push(f.with_name(named(f,"minecraft:stone_stairs"),String("half"),String("top"))!)
+    let modes:List<str>=["dry","wet","dormant","erupting","continuous"]
+    let countdowns=[-1,0,1,20,999]
+    for (i,mode) in modes.enumerate(){
+        let before=f.with_name(named(f,"minecraft:potent_sulfur"),String("potent_sulfur_state"),String(mode))!
+        for (j,top) in above.enumerate(){
+            assert(f.fluid(top)==0)
+            for d in 0..6{
+                let count=countdowns[(i+j)%countdowns.len()]
+                var level=Held{above:top,countdown:count}
+                let next=shape(env,mut level,before,8,64,8,d,if d==1{top}else{AIR_STATE})!
+                assert(f.state_entity_kind(before)==f.state_entity_kind(next) and f.block(before)==f.block(next))
+                if next!=before{on_place(f,mut level,next,8,64,8)!}
+                assert(level.countdown==count and level.effects==0)
+                assert(ticker(f,next)==NO_TICKER)
+                println("{i}\t{j}\t{d}\t{before}\t{top}\t{next}\t{count}\t{level.countdown}\t{ticker(f,before)}\t{ticker(f,next)}")
+            }
+        }
+    }
+}
