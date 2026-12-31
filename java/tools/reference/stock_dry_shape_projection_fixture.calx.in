@@ -1,0 +1,100 @@
+// Pinned actual native dry shape_as bodies, native Facts/Prop.set,
+// native stairs_shape and sturdy_face, and the authored snow tag.
+// Held inert fixture reads only the four horizontal neighbors for stairs.
+// All scheduled ticks/effects are refused, not emulated.
+module test.stock_dry_shape_projection
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag}
+import resources.identifier.{Identifier}
+import nbt.tag.{Tag as DataTag}
+import registry.songs.{JukeboxSong}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import worldgen.access.{BlockAccess}
+import worldgen.facts.{Facts,SHAPE_STAIR,SHAPE_FENCE,SHAPE_IRON_BARS,SHAPE_HUGE_MUSHROOM,SHAPE_SNOWY,
+    DOWN,UP,NORTH,SOUTH,WEST,EAST,FULL,WATER_FLUID,clockwise,opposite,step_x,step_z}
+import worldgen.interval.{Thrown}
+import worldgen.survive.{direction_property,facing_of,sturdy_face}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn make_facts()->Facts{
+    var blocks=registry(5,"block")
+    var values=List<i32>()
+    for name in ["snow","snow_block","powder_snow"]{values.push(blocks.id_named(String(name))!)}
+    blocks.tags.push(Tag{name:Identifier{namespace:"minecraft",path:String("snow")},values:values})
+    return Facts.new(blocks,with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+struct Held{neighbors:List<u32>}
+impl BlockAccess for Held{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        assert(y==64 and ((x==8 and (z==7 or z==9)) or (z==8 and (x==7 or x==9))))
+        let d=if z==7{NORTH}else if z==9{SOUTH}else if x==7{WEST}else{EAST}
+        return self.neighbors[usize.wrap(d-2)]
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){panic("unexpected block timer")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected wet shape source")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return false}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{panic("unexpected entity")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->DataTag?{panic("unexpected entity row")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{panic("unexpected light")}
+    fn jukebox_song(self,record:DataTag)->JukeboxSong?{panic("unexpected jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{panic("unexpected container")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{panic("unexpected frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{panic("unexpected rail")}
+}
+/* HELPERS_SOURCE */
+fn shape(f:Facts,r:mut Held,state:u32,x:i32,y:i32,z:i32,d:i32,neighbour:u32)->u32 ! Thrown{
+    let block=f.block(state)
+    let kind=f.shape_kind(block)
+/* SHAPES_SOURCE */
+    panic("wrong dry shape")
+}
+pub fn main(){
+    let f=make_facts()
+    let air=AIR_STATE
+    let stone=named(f,"minecraft:stone")
+    let oak=named(f,"minecraft:oak_stairs")
+    let snow:List<u32>=[air,named(f,"minecraft:snow"),named(f,"minecraft:snow_block"),named(f,"minecraft:powder_snow")]
+    for state in 0u32..37840u32{
+        let kind=f.shape_kind(f.block(state))
+        if f.state_waterlogged(state){continue}
+        if kind==SHAPE_STAIR{
+            let facing=facing_of(f,state)!
+            let half=f.get_name(state,String("half"))!
+            let base=f.with_name(oak,String("half"),half)!
+            for scene in 0..5{
+                var level=Held{neighbors:[air,air,air,air]}
+                if scene!=0{
+                    let d=if scene<=2{facing}else{opposite(facing)}
+                    let across=if scene==1 or scene==3{opposite(clockwise(facing))}else{clockwise(facing)}
+                    let name=direction_property(across)
+                    level.neighbors[usize.wrap(d-2)]=f.with_name(base,String("facing"),name)!
+                }
+                let d=2+scene%4
+                let neighbour=level.neighbors[usize.wrap(d-2)]
+                let next=shape(f,mut level,state,8,64,8,d,neighbour)!
+                println("{state}\t{kind}\t{d}\t{scene}\t{neighbour}\t{next}")
+            }
+            for d in 0..2{
+                var level=Held{neighbors:[air,air,air,air]}
+                let next=shape(f,mut level,state,8,64,8,d,air)!
+                println("{state}\t{kind}\t{d}\t0\t{air}\t{next}")
+            }
+        }else if kind==SHAPE_FENCE or kind==SHAPE_IRON_BARS or kind==SHAPE_HUGE_MUSHROOM or kind==SHAPE_SNOWY{
+            let neighbors:List<u32>=if kind==SHAPE_SNOWY{snow.copy()}else if kind==SHAPE_HUGE_MUSHROOM{[air,state]}else{[air,stone]}
+            for d in 0..6{
+                for (i,n) in neighbors.enumerate(){
+                    var level=Held{neighbors:[air,air,air,air]}
+                    let next=shape(f,mut level,state,8,64,8,d,n)!
+                    println("{state}\t{kind}\t{d}\t{i}\t{n}\t{next}")
+                }
+            }
+        }
+    }
+}

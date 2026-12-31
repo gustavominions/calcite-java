@@ -1568,6 +1568,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try { world.replace(pos,with(s,key,Boolean.toString(value)),flags & 2); }
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
+    /** Only the existing inert dry local projection uses the typed codec.
+     * Unrecognized property schema retains the old path, not a new edit. */
+    private void dryShapeFlag(BlockPos pos,int s,String key,boolean value,int next,int flags) {
+        if(next<0){shapeFlag(pos,s,key,value,flags);return;}
+        if(next!=s)try{world.replace(pos,next,flags&2);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
         if(drySulfur!=null&&LiveDrySulfur.handles(s)){drySulfur.shape(pos,s,flags);return;}
         if(campfireSignal!=null&&LiveCampfireSignal.dry(s)){
@@ -1600,13 +1607,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         if(LiveFencePaneSupport.handles(s)){
-            if(fluids.waterlogged(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            boolean wet=fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
             if(direction==Direction.UP||direction==Direction.DOWN)return;
             boolean linked=LiveFencePaneSupport.fence(s)?LiveFencePaneSupport.sameFence(s,neighbor)||
                     fenceGate(neighbor)&&LiveFencePaneSupport.gateAcross(facing(neighbor),direction):
                     LiveFencePaneSupport.pane(neighbor)||fluids.wallJoin(neighbor)==1;
             int next=LiveFencePaneSupport.join(linked,fluids.connectionException(neighbor),()->fluids.growingPlantSupport(direction.move(pos),neighbor,direction.opposite()));
-            if(next>=0)shapeFlag(pos,s,side(direction),next==1,flags);
+            if(next>=0){
+                if(wet)shapeFlag(pos,s,side(direction),next==1,flags);
+                else dryShapeFlag(pos,s,LiveDryShapeProjection.face(direction),next==1,
+                        LiveDryShapeProjection.face(s,direction,next==1),flags);
+            }
             return;
         }
         if(LiveWallShape.handles(s)){
@@ -1631,11 +1643,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         if(LiveStairShape.handles(s)){
-            if(fluids.waterlogged(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            boolean wet=fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
             if(direction!=Direction.UP&&direction!=Direction.DOWN){
                 String shape=LiveStairShape.updated(s,d->world.state(d.move(pos)).orElse(-1));
-                if(shape!=null&&!shape.equals(prop(s,"shape")))try{world.replace(pos,with(s,"shape",shape),flags&2);}
-                catch(IOException failure){throw new UncheckedIOException(failure);}
+                if(shape!=null){
+                    int next=wet?-1:LiveDryShapeProjection.stairs(s,shape);
+                    try{
+                        if(next<0){
+                            if(!shape.equals(prop(s,"shape")))world.replace(pos,with(s,"shape",shape),flags&2);
+                        }else if(next!=s)world.replace(pos,next,flags&2);
+                    }catch(IOException failure){throw new UncheckedIOException(failure);}
+                }
             }
             return;
         }
@@ -1965,11 +1984,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         if(snowyGround(s)) {
-            if(direction==Direction.UP)shapeFlag(pos,s,"snowy",snowCover(neighbor),flags);
+            if(direction==Direction.UP){
+                boolean snowy=snowCover(neighbor);
+                dryShapeFlag(pos,s,"snowy",snowy,LiveDryShapeProjection.snowy(s,snowy),flags);
+            }
             return;
         }
         if(hugeMushroom(s)) {
-            if(name(s).equals(name(neighbor)))shapeFlag(pos,s,side(direction),false,flags);
+            if(name(s).equals(name(neighbor)))dryShapeFlag(pos,s,LiveDryShapeProjection.face(direction),false,
+                    LiveDryShapeProjection.face(s,direction,false),flags);
             return;
         }
         if(fenceGate(s)) {
