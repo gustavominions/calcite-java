@@ -423,6 +423,21 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,List.of(entry)))throw new IOException("ordinary wandering trader durable journal receipt missing");
     }
 
+    /** Native Save.DimensionData of an actual canonical empty raids bank. */
+    synchronized void ordinaryEmptyRaids(String dimension,WorldTimeFiles.Staged stage,byte[] exact)throws IOException{
+        String key=StockEmptyRaidsData.key(dimension);Path expected=world.resolve(key);
+        if(!stage.target().equals(expected)||stage.temporary().equals(expected)
+                ||!stage.temporary().getParent().equals(expected.getParent()))
+            throw new IOException("empty raids journal target changed");
+        var image=WorldTimeFiles.Image.capture(stage.temporary());
+        if(image.bytes()==null||!java.util.Arrays.equals(image.bytes(),exact))
+            throw new IOException("empty raids exact staged source differs");
+        StockEmptyRaidsData.canonical(image);
+        RescueJournalPlan.validateCheckpointRecord(1,key,image.bytes());
+        var entry=new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,image.bytes()),generation,true);
+        if(!rotation.append(tick,List.of(entry)))throw new IOException("empty raids durable journal receipt missing");
+    }
+
     /** Exact ordinary already-owned canonical map files, not allocation,
      * provider records or a generic saved-data path. The actual forced stage
      * images of the whole captured dirty prefix are the durable intent. */

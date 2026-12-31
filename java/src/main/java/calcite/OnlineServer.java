@@ -475,6 +475,7 @@ final class OnlineServer {
                 &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&localPack==null;
         factory.ordinaryEntityCheckpoints(ordinaryLocal&&opts.rescueJournal==null);
         factory.ordinaryTraderCheckpoints(ordinaryLocal);
+        factory.ordinaryRaidCheckpoints(ordinaryLocal);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());

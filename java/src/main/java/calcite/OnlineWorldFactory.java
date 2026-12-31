@@ -64,6 +64,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         if(runtimeSeedsIssued)throw new IllegalStateException("entity checkpoint policy after world open");
         ordinaryEntityCheckpoints=enabled;
     }
+    private boolean ordinaryRaidCheckpoints;
+    void ordinaryRaidCheckpoints(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("empty raids policy after world open");
+        ordinaryRaidCheckpoints=enabled;
+    }
     private boolean ordinaryTraderCheckpoints;
     void ordinaryTraderCheckpoints(boolean enabled){
         if(runtimeSeedsIssued)throw new IllegalStateException("wandering trader policy after world open");
@@ -350,6 +355,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 // independent eight-byte entropy provider as each realm.
                 save.prepareOrdinaryWanderingTrader(levelSeeds.applyAsLong("minecraft:wandering_trader"))
                         .ifPresent(world::bindOrdinaryWanderingTrader);
+            if(ordinaryRaidCheckpoints&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
+                world.restoreOrdinaryEmptyRaids();
         }catch(IOException|RuntimeException failure){
             if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
@@ -849,6 +856,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                             scheduleSave.checkpoint();sequenceSave.checkpoint();stopwatchSave.checkpoint();
                         }
                     }
+                    world.checkpointOrdinaryEmptyRaids();
                     boolean terrainHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryTerrainCheckpoint(metadataLane);
                     if(!terrainHanded)world.checkpointChunks(ordinaryPeriodicQueues);
                     boolean entityHanded=deferredEntities&&!savedDataHanded&&!terrainHanded&&world.beginOrdinaryEntityCheckpoint(metadataLane);
@@ -871,7 +879,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
                 try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
-                    world.checkpointOrdinaryWanderingTrader();save.checkpointStockPois();save.checkpointStockMapFrames();}
+                    world.checkpointOrdinaryWanderingTrader();world.checkpointOrdinaryEmptyRaids();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

@@ -1,0 +1,99 @@
+// Native actual empty-map Raids source and Save.DimensionData writer.
+// Compare Java physical files and native durable named envelopes exactly.
+module test.stock_empty_raids_data_fixture
+import nbt.tag.{Accounter}
+import resources.identifier.{Identifier}
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import storage.players.{PlayerFiles}
+import storage.world.{read_compressed}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+import world.raids.{Raids,RaidSeeds,raids_id}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn load(path:String)->Raids{
+    var quota=Accounter.with_quota(1048576)
+    let fields=read_compressed(path,mut quota)!
+    var lines=List<Entry>()
+    var seeds=RaidSeeds{seed:7}
+    let result=Raids.load(fields,mut lines,mut seeds)
+    assert(lines.is_empty() and seeds.made==0 and result.raids.is_empty(),"native canonical empty raids diagnostics")
+    return result
+}
+fn checkpoint(saving:mut Saving,raids:mut Raids,world:String,logs:String,witness:String,dim:String,phase:String,tick:u64,number:usize){
+    assert(raids.dirty,"native empty raid cut not dirty")
+    raids.dirty=false
+    let key="dimensions/minecraft/{dim}/data/minecraft/raids.dat"
+    saving.tick=tick
+    saving.save(Save.DimensionData(Identifier{namespace:String("minecraft"),path:dim.copy()},raids_id(),raids.pack()))
+    saving.wait()
+    let done=saving.take_done();assert(done.len()==1 and done[0].is_empty(),"native physical empty raids receipt")
+    let physical=decompress(read(join(world,key.copy()))!,Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{dim}/{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(physical==java,"complete native empty raids envelope differs {dim} {phase}")
+    let files=journal_files(logs,String("journal"));assert(files.len()==1,"native durable raids source absent")
+    let parsed=read_journal(read(files[0].1.copy())!)
+    assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==number,"native empty raid complete frame")
+    let batch=parsed.batches[number-1].copy()
+    assert(batch.tick==tick and batch.records.len()==1,"native exact dimension saved tick")
+    let row=batch.records[0].copy()
+    assert(row.key==key and row.tick==tick and decompress(row.payload,Format.Gzip,1048576)! ==physical,"native dimension source exact body")
+    println("{dim}\t{phase}\t{raids.next_id}\t{raids.ticks}\t{physical.len()}\t{hex(sha256(physical))}")
+}
+fn scenario(root:String,witness:String,dim:String,count:i32){
+    let world=join(root,dim.copy())
+    let logs=join(world.copy(),"rescue")
+    let players=join(world.copy(),"players/data")
+    let folder=join(world.copy(),"dimensions/minecraft/{dim}/data/minecraft")
+    make_dir_all(logs.copy())!;make_dir_all(players.copy())!;make_dir_all(folder.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let file=join(folder,"raids.dat")
+    var raids=Raids.fresh()
+    if dim!="overworld"{
+        write(file.copy(),read(join(witness.copy(),"{dim}/before.dat"))!)!
+        raids=load(file.copy())
+    }
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("empty-raids"),started_ms:1,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native journal open")}
+    if dim=="overworld"{
+        checkpoint(mut saving,mut raids,world.copy(),logs.copy(),witness.copy(),dim.copy(),"fresh",0,1)
+        for _ in 0..199{raids.tick()}
+        assert(not raids.dirty,"native 199 turns do not dirty a clean raid bank")
+        for _ in 0..18{raids.tick()}
+        checkpoint(mut saving,mut raids,world.copy(),logs.copy(),witness.copy(),dim.copy(),"first",217,2)
+        for _ in 0..100{raids.tick()}
+        assert(not raids.dirty,"native partial 100 turns not durable")
+        raids=load(file.copy())
+        for _ in 0..182{raids.tick()}
+        assert(not raids.dirty,"native reload starts at saved count 217")
+        raids.tick()
+        checkpoint(mut saving,mut raids,world.copy(),logs.copy(),witness.copy(),dim.copy(),"cold",400,3)
+    }else{
+        for _ in 0..(count-1){raids.tick()}
+        assert(not raids.dirty,"native existing cadence not reached")
+        for _ in 0..3{raids.tick()}
+        checkpoint(mut saving,mut raids,world.copy(),logs.copy(),witness.copy(),dim.copy(),"first",u64.wrap(count+2),1)
+    }
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java empty raid witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_empty_raids_{Uuid.random().to_string()}")
+    make_dir_all(root.copy())!
+    scenario(root.copy(),input.copy(),String("overworld"),200)
+    scenario(root.copy(),input.copy(),String("the_end"),1)
+    scenario(root.copy(),input.copy(),String("the_nether"),50)
+    remove_dir_all(root)!
+}

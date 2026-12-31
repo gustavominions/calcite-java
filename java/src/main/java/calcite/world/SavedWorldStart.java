@@ -171,6 +171,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockFunctionSchedule ordinaryScheduleOwner;
     private StockStopwatchSave ordinaryStopwatchOwner;
     private StockWanderingTraderSave ordinaryTraderOwner;
+    private final Map<String,StockEmptyRaidSave> ordinaryEmptyRaidOwners=new LinkedHashMap<>();
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
     private record RescueSetup(Path directory,String level,long maxBytes,ManagedRealmPartialChunks.JournalBinding managed) {
@@ -180,7 +181,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES, TRADER_DATA }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES, TRADER_DATA, EMPTY_RAIDS }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -196,6 +197,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case SCOREBOARD -> "scoreboard write may be partial; inspect or recover saved scoreboard before reopening";
                 case STOPWATCHES -> "stopwatch write may be partial; inspect or recover saved stopwatches before reopening";
                 case TRADER_DATA -> "wandering trader data write may be partial; inspect or recover the saved data before reopening";
+                case EMPTY_RAIDS -> "empty raids data write may be partial; inspect or recover the dimension saved data before reopening";
             },cause);
             this.part=part;
         }
@@ -6098,6 +6100,78 @@ public final class SavedWorldStart implements AutoCloseable {
                     source=WorldTimeFiles.writeOrdinaryTraderData(source,data.pack(),(stage,exact)->{
                         publication.part=SaveWriteUncertain.Part.TRADER_DATA;
                         if(rescue!=null)rescue.ordinaryTraderData(stage,exact);
+                        if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
+                    });
+                    data.checkpointed();
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** Native per-dimension CAL-170 empty-map lifecycle on the existing
+     * ordinary local exclusive owner. Never partially load an active raid. */
+    private boolean ordinaryEmptyRaidScope(String dimension){
+        return ordinaryEmptyTraderScope()&&stockStorageOpened.contains(dimension)
+                &&(OVERWORLD.equals(dimension)||NETHER.equals(dimension)||END.equals(dimension));
+    }
+    public synchronized Optional<StockEmptyRaidSave> prepareOrdinaryEmptyRaids(String dimension)throws IOException{
+        active();requireKnownSave();
+        if(!ordinaryEmptyRaidScope(dimension)||ordinaryEmptyRaidOwners.containsKey(dimension))return Optional.empty();
+        try{
+            String folder=dimensionPath(dimension)+"/data/minecraft";
+            var directory=directory(folder,false);
+            // Native first saved-data publication can create only the
+            // owned stock dimension's own data directory.
+            if(Files.notExists(directory,NOFOLLOW_LINKS)){
+                if(!Files.getFileStore(directory(dimensionPath(dimension),true)).supportsFileAttributeView("unix"))return Optional.empty();
+                ensureStockDirectory(folder);
+            }
+            var source=WorldTimeFiles.OrdinaryEmptyRaidSource.capture(root,dimension);
+            if(source==null)return Optional.empty();
+            var data=new StockEmptyRaidsData(StockEmptyRaidsData.canonical(source.image()),source.image().bytes()==null);
+            source.verify();
+            var owner=new StockEmptyRaidSave(dimension,source,data);
+            ordinaryEmptyRaidOwners.put(dimension,owner);return Optional.of(owner);
+        }catch(IOException|IllegalArgumentException unsuitable){return Optional.empty();}
+    }
+    public final class StockEmptyRaidSave{
+        private final String dimension;
+        private WorldTimeFiles.OrdinaryEmptyRaidSource source;
+        private final StockEmptyRaidsData data;
+        private boolean disabled;
+        private WorldTimeFiles.StagedWitness stagedWitness;
+        private StockEmptyRaidSave(String dimension,WorldTimeFiles.OrdinaryEmptyRaidSource source,StockEmptyRaidsData data){
+            this.dimension=dimension;this.source=source;this.data=data;
+        }
+        void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(disabled||stagedWitness!=null||!ordinaryEmptyRaidScope(dimension))throw new IOException("empty raids witness is not owned");
+                stagedWitness=Objects.requireNonNull(witness);
+            }
+        }
+        public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
+        public void tick(boolean runs)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyRaidScope(dimension)){disabled=true;return;}
+                data.tick(runs);
+            }
+        }
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyRaidScope(dimension)){disabled=true;return;}
+                if(!data.dirty())return;
+                var publication=new SavePublication();
+                var expected=directory(dimensionPath(dimension)+"/data/minecraft",true).resolve("raids.dat");
+                if(!source.image().path().equals(expected))throw new IOException("empty raids source changed");
+                try{
+                    source=WorldTimeFiles.writeOrdinaryEmptyRaidData(source,data.pack(),(stage,exact)->{
+                        publication.part=SaveWriteUncertain.Part.EMPTY_RAIDS;
+                        if(rescue!=null)rescue.ordinaryEmptyRaids(dimension,stage,exact);
                         if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
                     });
                     data.checkpointed();

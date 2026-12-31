@@ -1552,6 +1552,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     @FunctionalInterface private interface EmptyTraderTurn{void tick(boolean normal)throws IOException;}
     private EmptyTraderTurn emptyTraderTurn;
+    @FunctionalInterface private interface EmptyRaidTurn{void tick(boolean runs)throws IOException;}
+    private EmptyRaidTurn emptyRaidTurn;
 
     private void tickAt(boolean normal)throws IOException {
         if(items!=null)items.finishRankedFullRetirement();
@@ -1560,6 +1562,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         // admitting tickets; newly available work is acknowledged afterwards.
         var turn=simulation.prepareBeforeTickets(normal,timeline.gameTime);
         simulation.drainScheduled(turn);
+        if(emptyRaidTurn!=null)emptyRaidTurn.tick(normal);
         simulation.advanceChunkPhase(turn,spec.workPerTick());
         if(items!=null)items.finishRankedFullRetirement();
         simulation.runNaturalSpawn(turn,this::runNaturalTurn);
@@ -2599,6 +2602,34 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(ordinaryTrader==null)return;
             if(!ordinaryTraderRoster())ordinaryTrader.disable();
             ordinaryTrader.checkpoint();
+        }
+
+        private final Map<String,SavedWorldStart.StockEmptyRaidSave> ordinaryEmptyRaids=new LinkedHashMap<>();
+        /** Native Raids.tick after the scheduled block/fluid cut and
+         * before advancing tickets; no live raider/peer is admitted here. */
+        public void restoreOrdinaryEmptyRaids()throws IOException{
+            check();
+            for(var entry:dimensions.entrySet()){
+                var dimension=entry.getKey();var world=entry.getValue();
+                if(ordinaryEmptyRaids.containsKey(dimension)||world.emptyRaidTurn!=null)
+                    throw new IllegalStateException("ordinary empty raids owner already bound");
+                var owner=save.prepareOrdinaryEmptyRaids(dimension).orElse(null);
+                if(owner==null)continue;
+                ordinaryEmptyRaids.put(dimension,owner);
+                world.emptyRaidTurn=runs->{
+                    if(!ordinaryTraderRoster()){owner.disable();return;}
+                    owner.tick(runs);
+                };
+            }
+        }
+        public void checkpointOrdinaryEmptyRaids()throws IOException{
+            check();
+            if(ordinaryEmptyRaids.isEmpty())return;
+            boolean eligible=ordinaryTraderRoster();
+            for(var owner:ordinaryEmptyRaids.values()){
+                if(!eligible)owner.disable();
+                owner.checkpoint();
+            }
         }
 
         private boolean emptyPregenRoster(){

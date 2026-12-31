@@ -887,6 +887,55 @@ final class WorldTimeFiles {
         }
     }
 
+    /** Exact ordinary empty raid dimension source; no writable path is
+     * accepted from data or a plugin. Attest the actual name and parents. */
+    record OrdinaryEmptyRaidSource(Image image,StockMapCheckpointCut.Parents parents,ExactRandomSequenceFile identity){
+        static OrdinaryEmptyRaidSource capture(Path world,String dimension)throws IOException{
+            var target=world.resolve(StockEmptyRaidsData.key(dimension));
+            var parents=StockMapCheckpointCut.Parents.capture(world,target.getParent());
+            if(parents==null||!Files.getFileStore(target.getParent()).supportsFileAttributeView("unix"))return null;
+            parents.verify();
+            var image=Image.capture(target);
+            var identity=image.bytes()==null?null:ExactRandomSequenceFile.capture(target,image.bytes());
+            if(image.bytes()!=null&&(identity==null||StockMapCheckpointCut.Identity.file(target)==null))return null;
+            var source=new OrdinaryEmptyRaidSource(image,parents,identity);
+            source.verify();return source;
+        }
+        void verify()throws IOException{
+            parents.verify();
+            if(identity!=null){
+                if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("empty raids source lacks unique identity");
+                identity.verify(image.path(),image.bytes());
+            }
+            image.verifyWritable();
+            if(identity!=null)identity.verify(image.path(),image.bytes());
+            parents.verify();
+        }
+    }
+    @FunctionalInterface interface OrdinaryEmptyRaidJournal {void durable(Staged stage,byte[] exact)throws IOException;}
+
+    static OrdinaryEmptyRaidSource writeOrdinaryEmptyRaidData(OrdinaryEmptyRaidSource source,CompoundTag data,
+            OrdinaryEmptyRaidJournal journal)throws IOException{
+        var before=source.image;
+        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(before,data));
+        source.verify();
+        if(Arrays.equals(before.bytes(),encoded))return source;
+        try(var stage=Stage.copyExisting(before.path(),encoded)){
+            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
+            if(identity==null||!identity.key().equals(stage.heldKey())
+                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                throw new IOException("empty raids stage identity missing");
+            source.verify();identity.verify(stage.temporary(),encoded);
+            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
+            source.verify();identity.verify(stage.temporary(),encoded);
+            stage.publish(ignored->{});
+            source.parents.verify();identity.verify(stage.target(),encoded);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
+                throw new IOException("empty raids moved identity changed");
+            return new OrdinaryEmptyRaidSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
+        }
+    }
+
     @FunctionalInterface interface OrdinaryMapJournal {void durable(List<Image> exact)throws IOException;}
     private record OwnedMapStage(StockMapCheckpointCut cut,Stage stage,Image image){
         Staged witness(){return new Staged(stage.target(),stage.temporary());}
