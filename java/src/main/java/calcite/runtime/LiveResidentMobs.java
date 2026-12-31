@@ -998,7 +998,9 @@ final class LiveResidentMobs {
         var pos=LiveItemEntities.savedPosition(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
-        if(slime!=null&&!slime.held(world,pos,StockSavedSlime.flag(f,"OnGround")))return false;
+        if(slime!=null&&!slime.held(world,pos,StockSavedSlime.flag(f,"OnGround"))
+                &&!(slime.active&&((FloatTag)f.get("Health")).value()>0&&mobs.isEmpty()&&players.isEmpty()
+                    &&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(pos,slime.width(),StockSavedSlime.flag(f,"OnGround"))))return false;
         var value=SavedPlayerPosition.number(f.get("Health"));
         float health=value==null?type.health():value.floatValue();
         var shield=SavedPlayerPosition.number(f.get("AbsorptionAmount"));
@@ -1676,6 +1678,8 @@ final class LiveResidentMobs {
             // If the known dry body becomes unsupported, hand its last authoritative record
             // back to the held sidecar before any movement, sound or RNG mutation.
             if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
+                    &&!(m.health>0&&m.slime.ai!=null&&mobs.size()==1&&players.isEmpty()&&nearbyPlayers.isEmpty()
+                        &&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(m.pos,m.slime.width(),m.ground))
                     ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
                     ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
                 owner.returnSavedSlime(from,m.save());remove(m);continue;
@@ -4117,16 +4121,16 @@ final class LiveResidentMobs {
         if(nativeReads)world.beginNativeResidentReads(m.pos,m.slime.width(),m.slime.width(),m.slime.eyes(),true,m.ground,true);
         var turn=m.slime.ai.step(m.uuid,m.id,m.age+1,m.slime.size,m.slime.movementSpeed(),m.yaw,m.pos,m.velocity,m.ground,
                 m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
-                id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying);
+                id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying,nativeReads&&mobs.size()==1);
         if(turn==null){if(nativeReads)world.discardNativeResidentReads();return false;}
         boolean fast=false;
-        if(nativeReads&&!m.noGravity&&m.hurtTime==0&&m.damageCooldown==0&&m.fireTicks<=0&&m.playerMemory==0
+        if(nativeReads&&!turn.scalarReadsAccepted()&&!m.noGravity&&m.hurtTime==0&&m.damageCooldown==0&&m.fireTicks<=0&&m.playerMemory==0
                 &&m.lastLivingAttacker==null&&m.lastPlayer==null&&m.target==null
                 &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty())
             fast=world.acceptNativeFlatSlimeReads(m.pos,m.velocity,m.slime.size,m.slime.movementSpeed(),m.ground,turn);
         if(nativeReads){
-            boolean accepted=fast||turn.eventsAsked();
-            if(fast||turn.eventsAsked())world.discardNativeResidentReads();
+            boolean accepted=fast||turn.eventsAsked()||turn.scalarReadsAccepted();
+            if(accepted)world.discardNativeResidentReads();
             else accepted=world.acceptNativeResidentReads(turn.bodyMove(),m.pos,m.slime.width(),m.slime.width(),turn.wanted(),
                     new Vec3(turn.at().x()-m.pos.x(),turn.at().y()-m.pos.y(),turn.at().z()-m.pos.z()));
             if(accepted&&m.fireTicks<=0)world.acceptNativeSlimeRain(turn.at(),m.slime.width(),fast);

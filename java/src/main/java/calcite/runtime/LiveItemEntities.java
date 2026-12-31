@@ -271,6 +271,10 @@ public final class LiveItemEntities {
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         default Move simpleDrySlimeCeiling(Vec3 feet,float width,Vec3 wanted,boolean grounded){return null;}
+        /** Ordinary active cube at a proved static neutral FULL wall/floor.
+         * Same held living collider, including resolved emission displacement. */
+        default boolean nativeGroundSlimeHeld(Vec3 feet,float width,boolean grounded){return false;}
+        default NativeGroundCarry nativeGroundSlimeCarry(Vec3 feet,float width,Vec3 wanted,boolean grounded,boolean lifted){return null;}
         default PowderSnowContact nativeStillPowderSnow(Aabb body,Vec3 feet,float width,float height,double fall,boolean admission){return null;}
         default boolean acceptNativeLocalFreeze(Vec3 feet){return false;}
         default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}

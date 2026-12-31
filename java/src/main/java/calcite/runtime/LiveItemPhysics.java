@@ -2749,6 +2749,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 ||moved.velocity().x()!=wanted.x()||moved.velocity().z()!=wanted.z())return null;
         return moved;
     }
+    @Override public boolean nativeGroundSlimeHeld(Vec3 feet,float width,boolean grounded){
+        // The saved active cube still needs an actual neutral support if
+        // it says grounded, not just a guessed floor under its center.
+        if(!headlessFrameAudienceFree()||level.dryFlatAround(ChunkPos.containing(feet.x(),feet.z())))return false;
+        var probe=nativeGroundAnimalCarry(feet,width,width,new Vec3(0,grounded?-1.0e-4:0,0),grounded,false,false);
+        return probe!=null&&probe.move().position().equals(feet)&&probe.move().onGround()==grounded;
+    }
+    @Override public LiveItemEntities.NativeGroundCarry nativeGroundSlimeCarry(Vec3 feet,float width,Vec3 wanted,boolean grounded,boolean lifted){
+        // Same complete held neutral full-cube geometry and .6f stock
+        // living step height; only the native scalar path on this owner.
+        if(!headlessFrameAudienceFree()||!captureResidentReads||level.dryFlatAround(ChunkPos.containing(feet.x(),feet.z())))return null;
+        if(!ChunkPos.containing(feet.x(),feet.z()).equals(ChunkPos.containing(feet.x()+wanted.x(),feet.z()+wanted.z())))return null;
+        return nativeGroundAnimalCarry(feet,width,width,wanted,grounded,lifted,false);
+    }
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;

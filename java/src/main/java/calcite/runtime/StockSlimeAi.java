@@ -20,11 +20,11 @@ final class StockSlimeAi {
     private boolean aggressive;
     StockSlimeAi(float constructorYaw){direction=180F*constructorYaw/3.1415927F;}
     record Turn(float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
-                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target,Vec3 wanted,boolean fastReadEligible,LiveItemEntities.Move bodyMove,boolean eventsAsked){}
+                ResidentIdleAmbient.Sound jump,ResidentIdleAmbient.Sound step,UUID target,Vec3 wanted,boolean fastReadEligible,LiveItemEntities.Move bodyMove,boolean eventsAsked,boolean scalarReadsAccepted){}
     Turn step(UUID source,int id,int ticks,int size,float movementSpeed,float yaw,Vec3 at,Vec3 velocity,boolean ground,double fall,
               boolean silent,Legacy body,LiveItemEntities.World world,LiveItemEntities owner,
               Map<UUID,LiveResidentMobs.Player> players,Predicate<UUID> permitted,
-              double followRange,Predicate<Vec3> isolated,boolean dying){
+              double followRange,Predicate<Vec3> isolated,boolean dying,boolean scalarOrdinary){
         // Speculate on a private copy. Never consume RNG or a control timer for a refused world read.
         double extra=jumpCooldown>0?(double)movementSpeed:0.0;
         boolean fastReady=ticks>1&&Math.abs(velocity.x())<.8&&Math.abs(velocity.z())<.8
@@ -37,7 +37,7 @@ final class StockSlimeAi {
         if(!dying)r.nextInt(1000);
         boolean full=!dying&&(ticks<=1||((ticks+id)&1)==0);
         float speed=0F,forward=0F;
-        boolean wantsJump=false;
+        boolean wantsJump=false,lifted=false;
         ResidentIdleAmbient.Sound hopSound=null,stepSound=null;
         var eye=new Vec3(at.x(),at.y()+.325F*size,at.z());
         if(full){
@@ -100,7 +100,7 @@ final class StockSlimeAi {
             }
         }
         double vx=snap(velocity.x()),vy=snap(velocity.y()),vz=snap(velocity.z());
-        if(wantsJump&&cool==0){vy=(double).42F;cool=10;}
+        if(wantsJump&&cool==0){vy=(double).42F;cool=10;lifted=true;}
         else if(!wantsJump)cool=0;
         double walk=ground?speed:.02F;
         double push=(double)forward*walk;
@@ -111,6 +111,13 @@ final class StockSlimeAi {
         var move=world.simpleDryFloor(at,.52F*size,.52F*size,want,ground);
         if(move==null&&!ground)move=world.simpleDryAir(at,.52F*size,.52F*size,want);
         if(move==null&&!dying)move=world.simpleDrySlimeCeiling(at,.52F*size,want,ground);
+        LiveItemEntities.NativeGroundCarry scalar=null;
+        if(move==null&&!dying&&scalarOrdinary&&players.isEmpty()){
+            double half=(double)(.52F*size)/2;
+            var box=new calcite.game.Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+.52F*size,at.z()+half);
+            if(owner.simpleCarryResidents(box,want))scalar=world.nativeGroundSlimeCarry(at,.52F*size,want,ground,lifted);
+            if(scalar!=null)move=scalar.move();
+        }
         if(move==null)return null;
         // Destination and peer witness queries below are proof-only. Keep
         // their private moves out of the actual body's native cache trace.
@@ -120,9 +127,13 @@ final class StockSlimeAi {
         boolean on=move.onGround();double actual=to.y()-at.y();
         double down=fall+(actual<0?-actual:0);
         if(down>2.75)return null; // unusual damaging descent needs the full hurt owner
-        float moved=distance+(float)(Math.sqrt(vx*vx+vz*vz)*(double).6F);
+        // Native Moved.mx/mz, not requested velocity or subtracted
+        // endpoint coordinates, drives f32 move_dist on a wall/corner.
+        double acrossX=scalar==null?vx:scalar.displacement().x(),acrossZ=scalar==null?vz:scalar.displacement().z();
+        float moved=distance+(float)(Math.sqrt(acrossX*acrossX+acrossZ*acrossZ)*(double).6F);
         float step=nextStep;
         boolean landed=on&&down>0,stepped=on&&moved>step,eventsAsked=false;
+        boolean scalarReadsAccepted=false;
         if(landed||stepped){
             if(!owner.noSlimeReceivers(to))return null;
             if(stepped){
@@ -132,13 +143,22 @@ final class StockSlimeAi {
                 step=(float)((int)moved+1);
             }
             if(!dying)eventsAsked=world.acceptNativeNeutralMovementEvents(source,move,at,.52F*size,.52F*size,want,stepped,landed);
-            if(!eventsAsked&&!world.noSlimeReceivers(to))return null;
+            if(!eventsAsked&&(scalar!=null||!world.noSlimeReceivers(to)))return null;
+        }
+        // This new scalar lane must commit its actual held read witness
+        // before adopting any RNG, goal or movement state. Flat/ceiling
+        // owners retain their existing proof/fallback.
+        if(scalar!=null){
+            scalarReadsAccepted=eventsAsked||world.acceptNativeResidentReads(move,at,.52F*size,.52F*size,want,
+                    new Vec3(to.x()-at.x(),to.y()-at.y(),to.z()-at.z()));
+            if(!scalarReadsAccepted)return null;
         }
         float grip=(ground?.6F:1F)*.91F;
-        var after=new Vec3(vx*(double)grip,((on?0:move.velocity().y())-.08)*(double).98F,vz*(double)grip);
+        var after=new Vec3((scalar==null?vx:move.velocity().x())*(double)grip,
+                ((on?0:move.velocity().y())-.08)*(double).98F,(scalar==null?vz:move.velocity().z())*(double)grip);
         body.restore(r.snapshot());direction=way;directionWait=dir;jumpWait=delay;jumpCooldown=cool;
         distance=moved;nextStep=step;randomWay=randomDir;target=chosen;unseen=lost;attackLeft=tired;aggressive=rush;
-        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen,want,fastReady&&!dying&&!landed&&!stepped&&chosen==null,move,eventsAsked);
+        return new Turn(turned,to,after,on,on?0:down,hopSound,stepSound,dying?null:chosen,want,fastReady&&scalar==null&&!dying&&!landed&&!stepped&&chosen==null,move,eventsAsked,scalarReadsAccepted);
     }
     private static float turn(float a,float b,float limit){
         float d=(b-a)%360F;
