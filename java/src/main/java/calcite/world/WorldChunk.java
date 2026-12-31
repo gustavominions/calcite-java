@@ -18,6 +18,7 @@ public final class WorldChunk {
     public record Counts(int nonEmpty, int ticking, int fluid, int tickingFluid) {}
     private static final Heightmap[] LIVE={Heightmap.MOTION_BLOCKING, Heightmap.MOTION_BLOCKING_NO_LEAVES,
             Heightmap.OCEAN_FLOOR,Heightmap.WORLD_SURFACE};
+    private static final int LIVE_HEIGHT_MASK=(1<<4)|(1<<5)|(1<<3)|(1<<1);
     // Scratch belongs to the executing owner thread, never a shared chunk.
     private static final ThreadLocal<int[]> PRIME_PENDING=ThreadLocal.withInitial(()->new int[256]);
     private final Section[] sections;
@@ -141,6 +142,13 @@ public final class WorldChunk {
 
     /** Returns the replaced state, or -1 if the chunk does not consider it a change. */
     public int setBlock(int x,int y,int z,int state) {
+        return setBlock(x,y,z,state,properties==ChunkProperties.vanilla26_4_1());
+    }
+
+    /** Retained scalar owner for the paired local benchmark and non-stock fallback. */
+    int setBlockScalarHeights(int x,int y,int z,int state){return setBlock(x,y,z,state,false);}
+
+    private int setBlock(int x,int y,int z,int state,boolean groupedHeights){
         int col=column(x,z);
         Section s=checkedSectionFor(y);
         if(s.nonEmpty==0 && properties.air(state)) return -1;
@@ -155,7 +163,8 @@ public final class WorldChunk {
         s.changedRow(y&15,!properties.air(old),!properties.air(state),wasEmpty);
         if(s.groups!=null)s.groups.put(x,y,z,state);
         updateOccupancy((y>>4)-bottomSection,s);
-        for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
+        if(groupedHeights)updateStockLiveHeightmaps(x,y,z,col,old,state);
+        else for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
         return old;
     }
 
@@ -385,6 +394,55 @@ public final class WorldChunk {
     public int highestSectionBase() {
         for(int i=sections.length-1;i>=0;i--) if(!sectionOnlyAir(i)) return minY+i*16;
         return minY;
+    }
+
+    /** Native Chunk.set_block, update_heightmaps_all_counted and
+     * update_heightmaps_uncounted for the pinned ordinary stock state facts.
+     * Occupancy/palettes above have already committed in their original order;
+     * this touches only the four maintained heightmaps, never either WG map. */
+    private void updateStockLiveHeightmaps(int x,int y,int z,int col,int old,int state){
+        int mask=properties.heightMask(state)&LIVE_HEIGHT_MASK;
+        if((properties.heightMask(old)&LIVE_HEIGHT_MASK)==mask)return;
+        int target=y-minY+1;
+        if(mask==LIVE_HEIGHT_MASK){
+            // Preserve native MB, MBNL, OF, WS write order and packed padding.
+            if(target>heights[4].get(col))heights[4].set(col,target);
+            if(target>heights[5].get(col))heights[5].set(col,target);
+            if(target>heights[3].get(col))heights[3].set(col,target);
+            if(target>heights[1].get(col))heights[1].set(col,target);
+        }else if(mask==0){
+            int need=0;
+            if(heights[4].get(col)==target)need|=1<<4;
+            if(heights[5].get(col)==target)need|=1<<5;
+            if(heights[3].get(col)==target)need|=1<<3;
+            if(heights[1].get(col)==target)need|=1<<1;
+            if(need==0)return;
+            // Native's one descending scan supplies all remaining maps.
+            // A whole air section is skipped; a nonempty section's exact
+            // palette is read, including cave/void air and partial masks.
+            for(int by=y-1;by>=minY;){
+                int i=(by>>4)-bottomSection;
+                if(sectionOnlyAir(i)){by=(by&~15)-1;continue;}
+                int hit=properties.heightMask(sections[i].blocks.get((by&15)*256+col))&need;
+                if(hit!=0){
+                    setLiveHeightHits(col,by-minY+1,hit);
+                    need&=~hit;
+                    if(need==0)return;
+                }
+                by--;
+            }
+            setLiveHeightHits(col,0,need);
+        }else{
+            // Native mixed classification still invokes each scalar owner.
+            for(Heightmap kind : LIVE)updateHeightmap(kind,x,y,z,state);
+        }
+    }
+
+    private void setLiveHeightHits(int col,int height,int hits){
+        if((hits&(1<<4))!=0)heights[4].set(col,height);
+        if((hits&(1<<5))!=0)heights[5].set(col,height);
+        if((hits&(1<<3))!=0)heights[3].set(col,height);
+        if((hits&(1<<1))!=0)heights[1].set(col,height);
     }
 
     public boolean updateHeightmap(Heightmap kind,int x,int y,int z,int state) {

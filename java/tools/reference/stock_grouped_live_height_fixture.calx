@@ -1,0 +1,92 @@
+/// Actual pinned ordinary Chunk.set_block height-map ownership, real stock tags.
+module test.stock_grouped_live_height_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.builtin.{builtin_entries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.io.{write,flush}
+import world.blocks.{default_offsets,first_states}
+import world.chunk.{BlockStates,Chunk,WORLD_SURFACE_WG,OCEAN_FLOOR_WG}
+
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn state(name:str)->u32{
+    let blocks=builtin_entries(5)
+    for i in 0usize..blocks.len(){if blocks[i]==name{return first_states()[i]+default_offsets()[i]}}
+    panic("no stock state {name}")
+}
+fn edit(out:mut List<u8>,c:mut Chunk,table:BlockStates,x:i32,y:i32,z:i32,s:u32){
+    let old=c.set_block(table,x,y,z,s);num(mut out,x);num(mut out,y);num(mut out,z);word(mut out,s)
+    num(mut out,if let was=old{i32.wrap(was)}else{-1})
+    word(mut out,c.block(x,y,z))
+    for k in 0..6{num(mut out,c.height(k,x,z))}
+}
+fn snapshot(out:mut List<u8>,c:Chunk,bottom:i32,sections:i32){
+    for k in 0..6{let words=c.heightmap_longs(k);word(mut out,u32.wrap(words.len()));for w in words{wide(mut out,w)}}
+    for i in 0..sections{
+        let sec=c.section(usize.wrap(i));num(mut out,sec.non_empty());num(mut out,sec.ticking());num(mut out,sec.fluids());num(mut out,sec.ticking_fluids())
+        for dy in 0..16{for z in 0..16{for x in 0..16{
+            word(mut out,c.block(x,bottom+i*16+dy,z))
+        }}}
+    }
+}
+fn main(){
+    var log=List<Entry>();let jar=vanilla_jar(args()[0].copy())!;let regs=load_registries(vanilla_only(jar),none,mut log)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let plains=biomes.id(Identifier{namespace:"minecraft",path:"plains"})!
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let ids=[state("air"),state("stone"),state("dirt"),state("oak_leaves"),state("water"),state("torch"),state("cave_air"),state("void_air"),state("lava"),state("glass"),state("fern"),state("wheat")]
+    var out=List<u8>();word(mut out,u32.wrap(ids.len()))
+    for s in ids{word(mut out,s);var mask=0u32;for k in 0..6{if table.counts_in(k,s){mask|=1u32<<u32.wrap(k)}};word(mut out,mask)}
+    word(mut out,3u32)
+    for (bottom,sections) in [(-64,1),(-64,24),(-1024,67)]{
+        let h=sections*16;let top=bottom+h-1
+        var c=Chunk.new(table,bottom,sections,u32.wrap(plains))
+        num(mut out,bottom);num(mut out,sections)
+        var wg=List<i32>();var floor=List<i32>()
+        for col in 0..256{wg.push(bottom+(col*7+1)%(h+1));floor.push(bottom+(col*3+5)%(h+1))}
+        c.hold_heights(WORLD_SURFACE_WG,wg);c.hold_heights(OCEAN_FLOOR_WG,floor)
+        snapshot(mut out,c,bottom,sections)
+        word(mut out,4u32*256u32)
+        for col in 0..256{
+            let x=col&15;let z=col>>4
+            edit(mut out,mut c,table,x,bottom+(col%3),z,ids[1])
+            edit(mut out,mut c,table,x,bottom+3+(col%2),z,ids[3])
+            edit(mut out,mut c,table,x,bottom+5,z,ids[4])
+            edit(mut out,mut c,table,x,bottom+7,z,ids[5])
+        }
+        snapshot(mut out,c,bottom,sections)
+        word(mut out,5u32*256u32)
+        // Same-mask changes, high all-counted inserts, empty-mask fused
+        // removals with divergent predecessors, repeated no-op, and
+        // section-all-air versus cave-air semantics.
+        for col in 0..256{
+            let x=col&15;let z=col>>4;let y=top-(col%4)
+            edit(mut out,mut c,table,x,y,z,ids[1])
+            edit(mut out,mut c,table,x,y,z,ids[2])
+            edit(mut out,mut c,table,x,y,z,ids[0])
+            edit(mut out,mut c,table,x,y,z,ids[6])
+            edit(mut out,mut c,table,x,y,z,ids[7])
+        }
+        snapshot(mut out,c,bottom,sections)
+        word(mut out,2048u32)
+        var rng=0x4d595df4u32
+        for i in 0..2048{
+            rng=u32.wrap(u64(rng)*1664525u64+1013904223u64)
+            let col=i32.wrap(rng&255u32)
+            rng=u32.wrap(u64(rng)*1664525u64+1013904223u64)
+            let y=if i%3==0{bottom+7}else if i%7==0{top}else{bottom+i32.wrap(rng%u32.wrap(h))}
+            rng=u32.wrap(u64(rng)*1664525u64+1013904223u64)
+            let st=ids[usize((rng>>16)%u32.wrap(ids.len()))]
+            edit(mut out,mut c,table,col&15,y,col>>4,st)
+        }
+        snapshot(mut out,c,bottom,sections)
+    }
+    write(out);flush()
+}
