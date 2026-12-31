@@ -55,6 +55,7 @@ public final class StockLayerPlacementTest {
             bench(f,Integer.parseInt(args[1]),Integer.parseInt(args[2]));
             return;
         }
+        boolean nativePlan=args.length==1&&args[0].equals("--native-plan");
         var out=new ByteArrayOutputStream();
         int edits=0;
         for(int[] profile:new int[][]{{0,128,1},{-64,384,1},{0,1056,1},{0,1056,0}}){
@@ -63,6 +64,7 @@ public final class StockLayerPlacementTest {
                 boolean soil=profile[2]!=0;
                 int nylium=kind==2?CRIMSON:WARPED;
                 var region=region(f,level,kind,soil);
+                if(nativePlan)region.withNativePlacementPlan();
                 var schedule=FeatureSchedule.stock(f,List.of(biome(kind)));
                 check(schedule.enabled(biome(kind),NAMES[kind]),"stock schedule missing "+NAMES[kind]);
                 var placed=new PlacedBlockFeature(NAMES[kind],f,new CarverProviders.Bounds(level.minY(),level.height(),63));
@@ -78,7 +80,7 @@ public final class StockLayerPlacementTest {
             }
         }
         byte[] bytes=out.toByteArray();
-        if(args.length==1){
+        if(args.length==1&&!nativePlan){
             byte[] reference=Files.readAllBytes(Path.of(args[0]));
             check(Arrays.equals(bytes,reference),"native differs at byte "+Arrays.mismatch(reference,bytes));
         }

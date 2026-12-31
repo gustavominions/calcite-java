@@ -128,6 +128,37 @@ final class CarverProviders {
         };
     }
 
+    // Native compile_place_ip's supported integer programs. A constant
+    // provider is not the same as a uniform provider with equal endpoints:
+    // the latter still consumes its RNG draw.
+    static int flatIntegerKind(Object raw) {
+        if(raw instanceof Number||raw instanceof Boolean)return 0;
+        var m=SurfaceAssets.map(raw);
+        return switch(type(m)){
+            case "constant" -> 0;
+            case "uniform" -> 1;
+            case "biased_to_bottom" -> 2;
+            case "very_biased_to_bottom" -> 3;
+            case "trapezoid" -> {
+                int lo=i(m.get("min")),hi=i(m.get("max")),plateau=i(m.get("plateau"));
+                yield plateau>=0&&plateau<=hi-lo?4:-1;
+            }
+            case "clamped" -> flatIntegerKind(m.get("source"))>=0?5:-1;
+            default -> -1;
+        };
+    }
+    // Native height opcode accepts anchor/constant, uniform, biased and
+    // trapezoid providers, but weighted height lists remain generic.
+    static boolean flatHeight(Object raw) {
+        var m=SurfaceAssets.map(raw);
+        if(anchorOrNull(m)!=null)return true;
+        return switch(type(m)){
+            case "constant","uniform","biased_to_bottom","very_biased_to_bottom" -> true;
+            case "trapezoid" -> !m.containsKey("plateau")||i(m.get("plateau"))>=0;
+            default -> false;
+        };
+    }
+
     static Height height(Object raw) { return height(raw,0); }
 
     private static Height height(Object raw,int depth) {

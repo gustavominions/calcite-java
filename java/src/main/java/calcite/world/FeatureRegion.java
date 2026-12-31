@@ -91,6 +91,11 @@ final class FeatureRegion {
         return oreScratch;
     }
     private int placementBudget=1<<20;
+    // Explicit detached comparison lane only. Default ordinary and retained
+    // generation still uses the established scalar placement owner.
+    private boolean nativePlacementPlan;
+    FeatureRegion withNativePlacementPlan(){nativePlacementPlan=true;return this;}
+    boolean nativePlacementPlan(){return nativePlacementPlan&&liveTree==null;}
     // A live tree borrows only a bounded, verified dry image; it journals
     // the actual TreeFeature setters and defers shape faces to the live owner.
     private StockLiveTreePlan.Capture liveTree;

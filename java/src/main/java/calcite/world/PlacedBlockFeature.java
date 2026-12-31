@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.world.FeatureRegion.Pos;
+import static calcite.world.StockPlacementPlan.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,12 +11,12 @@ import java.util.function.Supplier;
 
 /** Explicitly placed simple blocks through the actual depth-first placement modifier chain. */
 final class PlacedBlockFeature {
-    @FunctionalInterface private interface Yield { void visit(Pos p); }
-    @FunctionalInterface private interface Modifier { void apply(FeatureRegion w,WorldgenRandom r,Pos p,Yield next); }
+    @FunctionalInterface interface Yield { void visit(Pos p); }
+    @FunctionalInterface interface Modifier { void apply(FeatureRegion w,WorldgenRandom r,Pos p,Yield next); }
     @FunctionalInterface interface Builder { boolean place(FeatureRegion w,WorldgenRandom r,Pos p); }
     private static final int MAX_BRANCHES=1<<16;
-    private static final TerrainNoise INFO=TerrainNoise.simplex(TerrainNoise.RandomKind.LEGACY,2345,true);
     private final List<Modifier> steps;
+    private final StockPlacementPlan flat;
     private final Builder builder;
     private final FeaturePredicates predicates;
     private final FeatureProviders providers;
@@ -77,7 +78,10 @@ final class PlacedBlockFeature {
             if(modifiers.size()==64) throw new IllegalArgumentException("too many feature placement modifiers");
             modifiers.add(readModifier(d));
         }
-        steps=List.copyOf(modifiers);
+        flat=catalog==null?null:StockPlacementPlan.compile(modifiers,bounds);
+        // Preserve the original scalar callback dispatch for ordinary,
+        // retained, legacy, and selected/custom execution.
+        steps=modifiers.stream().map(StockPlacementPlan::scalar).toList();
         if(selected.isPresent()){
             // This explicit selected-pack extension admits only selected custom
             // configured types. Do not silently use stock facts for an overriding pack.
@@ -90,13 +94,18 @@ final class PlacedBlockFeature {
         catalogId=catalog==null?-1:catalog.appendPlaced();
     }
 
+    byte[] placementOpcodes(){return flat==null?new byte[0]:flat.opcodes();}
+    private boolean execute(FeatureRegion world,WorldgenRandom r,Pos at){
+        return flat!=null&&world.nativePlacementPlan()&&r.underlyingSource() instanceof WorldgenRandom.Xoroshiro&&world.facts()==facts
+                ?flat.place(world,r,at,builder):visit(world,r,at,0);
+    }
     boolean place(FeatureRegion world,WorldgenRandom r,Pos at) {
         if(customFeatures!=null&&!customFeatures.supportsDeclaredPlacement(world))return false;
-        return world.whilePlacing(null,null,()->visit(world,r,at,0));
+        return world.whilePlacing(null,null,()->execute(world,r,at));
     }
     boolean registered(FeatureRegion world,WorldgenRandom r,Pos at,FeatureSchedule schedule,String name) {
         if(customFeatures!=null&&!customFeatures.supportsDeclaredPlacement(world))return false;
-        return world.whilePlacing(schedule,name,()->visit(world,r,at,0));
+        return world.whilePlacing(schedule,name,()->execute(world,r,at));
     }
     private boolean visit(FeatureRegion world,WorldgenRandom r,Pos at,int index) {
         world.placementStep();
@@ -621,43 +630,49 @@ final class PlacedBlockFeature {
         var m=SurfaceAssets.map(raw);
         String type=ClimateRouter.qualified(SurfaceAssets.text(m.get("type")));
         return switch(type) {
-            case "minecraft:in_square" -> (w,r,p,y)->y.visit(p.move(r.nextInt(16),0,r.nextInt(16)));
+            case "minecraft:in_square" -> op(SQUARE,null,(w,r,p,y)->y.visit(p.move(r.nextInt(16),0,r.nextInt(16))));
             case "minecraft:count" -> {
                 var count=CarverProviders.integer(m.get("count"),0,4096).sample();
-                yield (w,r,p,y)->{ for(int i=0,n=count.draw(r);i<n;i++) y.visit(p); };
+                yield op(CarverProviders.flatIntegerKind(m.get("count"))>=0?COUNT:0,count,
+                        (w,r,p,y)->{ for(int i=0,n=count.draw(r);i<n;i++) y.visit(p); });
             }
             case "minecraft:height_range" -> {
                 var height=CarverProviders.height(m.get("height"));
-                yield (w,r,p,y)->y.visit(new Pos(p.x(),height.draw(r,bounds),p.z()));
+                yield op(CarverProviders.flatHeight(m.get("height"))?HEIGHT:0,height,
+                        (w,r,p,y)->y.visit(new Pos(p.x(),height.draw(r,bounds),p.z())));
             }
             case "minecraft:heightmap" -> {
                 var kind=FeaturePredicates.heightmap(m.get("heightmap"));
-                yield (w,r,p,y)->{
+                yield op(HEIGHTMAP,kind,(w,r,p,y)->{
                     int h=w.height(kind,p.x(),p.z());
                     if(h>w.level().minY()) y.visit(new Pos(p.x(),h,p.z()));
-                };
+                });
             }
             case "minecraft:block_predicate_filter" -> {
                 var condition=predicates.read(m.get("predicate"));
-                yield (w,r,p,y)->{ if(condition.at(w,p)) y.visit(p); };
+                yield op(flatPredicate(m.get("predicate"))?FILTER:0,condition,(w,r,p,y)->{ if(condition.at(w,p)) y.visit(p); });
             }
             case "minecraft:rarity_filter" -> {
                 int chance=SurfaceAssets.i(m.get("chance"));
                 if(chance<=0) throw new IllegalArgumentException("invalid feature rarity");
-                yield (w,r,p,y)->{ if(r.nextFloat()<1f/chance) y.visit(p); };
+                yield op(RARITY,1f/chance,(w,r,p,y)->{ if(r.nextFloat()<1f/chance) y.visit(p); });
             }
             case "minecraft:random_chance" -> {
                 float probability=(float)SurfaceAssets.number(m.get("chance"));
-                yield (w,r,p,y)->{ if(r.nextFloat()<probability) y.visit(p); };
+                yield op(CHANCE,probability,(w,r,p,y)->{ if(r.nextFloat()<probability) y.visit(p); });
             }
             case "minecraft:offset" -> {
-                var x=CarverProviders.integer(m.get("x"),-16,16).sample();
-                var y=CarverProviders.integer(m.get("y"),-16,16).sample();
-                var z=CarverProviders.integer(m.get("z"),-16,16).sample();
-                yield (w,r,p,next)->next.visit(p.move(x.draw(r),y.draw(r),z.draw(r)));
+                var xp=CarverProviders.integer(m.get("x"),-16,16);
+                var yp=CarverProviders.integer(m.get("y"),-16,16);
+                var zp=CarverProviders.integer(m.get("z"),-16,16);
+                var x=xp.sample();var y=yp.sample();var z=zp.sample();
+                int xk=CarverProviders.flatIntegerKind(m.get("x")),yk=CarverProviders.flatIntegerKind(m.get("y")),zk=CarverProviders.flatIntegerKind(m.get("z"));
+                Modifier scalar=(w,r,p,next)->next.visit(p.move(x.draw(r),y.draw(r),z.draw(r)));
+                if(xk==0&&yk==0&&zk==0)yield op(OFFSET_CONSTANT,new Deltas(xp.min(),yp.min(),zp.min()),scalar);
+                yield op(xk>=0&&yk>=0&&zk>=0?OFFSET_RANDOM:0,new Offset(x,y,z),scalar);
             }
             case "minecraft:randomly_selected" -> {
-                var options=ClimateRouter.list(m.get("placements")).stream().map(v->readModifier(v,depth+1)).toList();
+                var options=ClimateRouter.list(m.get("placements")).stream().map(v->scalar(readModifier(v,depth+1))).toList();
                 if(options.isEmpty()) throw new IllegalArgumentException("empty choice of modifiers");
                 yield (w,r,p,next)->options.get(r.nextInt(options.size())).apply(w,r,p,next);
             }
@@ -681,26 +696,27 @@ final class PlacedBlockFeature {
                 FeaturePredicates.Test allowed=m.containsKey("allowed_search_condition")?predicates.read(m.get("allowed_search_condition")):FeaturePredicates.TRUE;
                 int count=SurfaceAssets.i(m.get("max_steps"));
                 if(count<1||count>32) throw new IllegalArgumentException("feature scan step limit");
-                yield (w,r,p,next)->{
+                yield op(flatPredicate(m.get("target_condition"))&&flatPredicate(m.get("allowed_search_condition"))?SCAN:0,
+                        new Scan(direction,count,target,allowed),(w,r,p,next)->{
                     var match=FeaturePredicates.scan(w,p,direction,count,target,allowed);
                     if(match!=null)next.visit(match);
-                };
+                });
             }
             case "minecraft:noise_based_count" -> {
                 int ratio=SurfaceAssets.i(m.get("noise_to_count_ratio"));
                 double factor=SurfaceAssets.number(m.get("noise_factor")),offset=m.containsKey("noise_offset")?SurfaceAssets.number(m.get("noise_offset")):0d;
-                yield (w,r,p,next)->{
+                yield op(NOISE_COUNT,new NoiseCount(ratio,factor,offset),(w,r,p,next)->{
                     int count=(int)Math.ceil(((double)INFO.sample(p.x()/factor,p.z()/factor)+offset)*ratio);
                     for(int i=0;i<count;i++) next.visit(p);
-                };
+                });
             }
             case "minecraft:noise_threshold_count" -> {
                 int below=SurfaceAssets.i(m.get("below_noise")),above=SurfaceAssets.i(m.get("above_noise"));
                 double threshold=SurfaceAssets.number(m.get("noise_level"));
-                yield (w,r,p,next)->{
+                yield op(NOISE_THRESHOLD,new NoiseThreshold(threshold,below,above),(w,r,p,next)->{
                     int count=(double)INFO.sample(p.x()/200d,p.z()/200d)<threshold?below:above;
                     for(int i=0;i<count;i++) next.visit(p);
-                };
+                });
             }
             case "minecraft:count_on_every_layer" -> {
                 var provider=CarverProviders.integer(m.get("count"),0,256).sample();
@@ -739,17 +755,17 @@ final class PlacedBlockFeature {
                 var kind=FeaturePredicates.heightmap(m.get("heightmap"));
                 int min=m.containsKey("min_inclusive")?SurfaceAssets.i(m.get("min_inclusive")):Integer.MIN_VALUE;
                 int max=m.containsKey("max_inclusive")?SurfaceAssets.i(m.get("max_inclusive")):Integer.MAX_VALUE;
-                yield (w,r,p,y)->{
+                yield op(RELATIVE,new Relative(kind,min,max),(w,r,p,y)->{
                     long h=w.height(kind,p.x(),p.z());
                     if(p.y()>=h+min&&p.y()<=h+max) y.visit(p);
-                };
+                });
             }
             case "minecraft:surface_water_depth_filter" -> {
                 int max=SurfaceAssets.i(m.get("max_water_depth"));
-                yield (w,r,p,y)->{ if(w.height(WorldChunk.Heightmap.WORLD_SURFACE,p.x(),p.z())
-                        -w.height(WorldChunk.Heightmap.OCEAN_FLOOR,p.x(),p.z())<=max) y.visit(p); };
+                yield op(WATER,max,(w,r,p,y)->{ if(w.height(WorldChunk.Heightmap.WORLD_SURFACE,p.x(),p.z())
+                        -w.height(WorldChunk.Heightmap.OCEAN_FLOOR,p.x(),p.z())<=max) y.visit(p); });
             }
-            case "minecraft:biome" -> (w,r,p,y)->{ if(w.allowsBiome(p)) y.visit(p); };
+            case "minecraft:biome" -> op(BIOME,null,(w,r,p,y)->{ if(w.allowsBiome(p)) y.visit(p); });
             default -> throw new IllegalArgumentException("unknown feature placement modifier: "+type);
         };
     }

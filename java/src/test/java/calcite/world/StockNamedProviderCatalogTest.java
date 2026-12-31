@@ -98,8 +98,9 @@ public final class StockNamedProviderCatalogTest {
                 "element_type",new StringTag("minecraft:feature_pool_element"),"feature",new StringTag("minecraft:flower_plain"))));
         return new StructureStarts.Piece("minecraft:jigsaw",new StructureStarts.Box(8,40,8,8,40,8),-1,0,fields);
     }
-    private static byte[] physical(FeatureFacts facts,SurfaceAssets surface,String biome,Path folder,long seed,boolean verifyCatalog)throws Exception{
+    private static byte[] physical(FeatureFacts facts,SurfaceAssets surface,String biome,Path folder,long seed,boolean verifyCatalog,boolean nativePlan)throws Exception{
         var w=region(facts,surface,biome,LEVEL,39,seed);
+        if(nativePlan)w.withNativePlacementPlan();
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome",biome));
         var bounds=new CarverProviders.Bounds(0,96,0);
         var decorator=new StockDecorator(facts,source,new ClimateRouter("minecraft:overworld",seed),bounds);
@@ -200,8 +201,14 @@ public final class StockNamedProviderCatalogTest {
         if(verify)nativeCatalog(facts,surface);
         var root=Files.createTempDirectory("native-stock-provider-catalog");
         try{
-            physical(facts,surface,"minecraft:old_growth_pine_taiga",Files.createDirectory(root.resolve("pine")),5,verify);
-            physical(facts,surface,"minecraft:flower_forest",Files.createDirectory(root.resolve("flowers")),12,verify);
+            boolean compare=args.length==1&&args[0].equals("native-plan");
+            byte[] pine=physical(facts,surface,"minecraft:old_growth_pine_taiga",Files.createDirectory(root.resolve("pine")),5,verify||compare,false);
+            byte[] flowers=physical(facts,surface,"minecraft:flower_forest",Files.createDirectory(root.resolve("flowers")),12,verify||compare,false);
+            if(compare){
+                var p=physical(facts,surface,"minecraft:old_growth_pine_taiga",Files.createDirectory(root.resolve("pine-plan")),5,true,true);
+                var f2=physical(facts,surface,"minecraft:flower_forest",Files.createDirectory(root.resolve("flowers-plan")),12,true,true);
+                check(Arrays.equals(p,pine)&&Arrays.equals(f2,flowers),"explicit native placement lane differed in cold FULL bytes");
+            }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

@@ -1,0 +1,172 @@
+/// Native flat placement compiler and mixed execution on the full stock named root inventory.
+module test.stock_flat_placement_plan
+import json.tree.{Json,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import random.any.{AnyRandom}
+import random.worldgen.{WorldgenRandom}
+import random.xoroshiro.{XoroshiroRandom}
+import worldgen.biome_manager.{Zoom}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled}
+import worldgen.predicates.{Readers}
+
+
+fn terrain(f:Facts,rel:i32,x:i32,z:i32)->u32 {
+    if rel==0{return f.default_state(f.ids.bedrock)}
+    if rel<=15{return f.default_state(f.named_block(String("stone"))!)}
+    if rel==16{return f.default_state(f.named_block(String("grass_block"))!)}
+    if (rel==17 or rel==18) and (x+z)&3==0{return f.default_state(f.ids.water)}
+    if rel==30 and (x*3+z*5)&7==1{return f.default_state(f.named_block(String("stone"))!)}
+    return f.ids.air_state
+}
+fn blank(f:Facts)->Region {
+    var bodies=List<RegionChunk>()
+    var bios=List<Shared<List<i32>>>()
+    for _ in 0..9{
+        var marks=List<List<u16>>()
+        for _ in 0..4 {marks.push(List<u16>())}
+        var blocks=List<u16>()
+        for y in 0..64{for z in 0..16{for x in 0..16{blocks.push(u16.wrap(terrain(f,y,x,z)))}}}
+        let filled=Filled{min_y:-16,height:64,states:blocks,ocean_floor:[-16;256],world_surface:[-16;256],marked:marks}
+        bodies.push(RegionChunk.live(f,filled))
+        bios.push(Shared([0;256]))
+    }
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:-16,height:64,seed:1,chunks:bios}
+    return Region.around(0,0,bodies,zoom,1,0,AnyRandom.of(true,99))
+}
+fn ops(cat:Catalog,id:usize)->String {
+    if let flat=cat.placed[id].flat{return flat.value.ops.map(|op|"{op}").join(",")}
+    return String("-")
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data=Data.of_zip(zip.copy())
+    let reg=load_registries(vanilla_only(zip),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let facts=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+
+    var cat=Catalog.new()
+    let placed=[
+        "acacia","acacia_checked","amethyst_geode","bamboo","bamboo_in_structure",
+        "bamboo_light","bamboo_vegetation","basalt_blobs","basalt_pillar","birch_bees_0002",
+        "birch_bees_0002_leaf_litter","birch_bees_002","birch_checked","birch_leaf_litter","birch_tall",
+        "blackstone_blobs","blue_ice","brown_mushroom_dappled_forest","brown_mushroom_nether","brown_mushroom_normal",
+        "brown_mushroom_old_growth","brown_mushroom_swamp","brown_mushroom_taiga","cave_vines","cherry_bees_005",
+        "cherry_checked","chorus_plant","classic_vines_cave_feature","crimson_forest_vegetation","crimson_fungi",
+        "dark_forest_vegetation","dark_oak_checked","dark_oak_leaf_litter","delta","desert_well",
+        "disk_clay","disk_grass","disk_gravel","disk_sand","dripstone_cluster",
+        "end_gateway_return","end_island_decorated","end_platform","end_spike","fallen_birch_tree",
+        "fallen_jungle_tree","fallen_oak_tree","fallen_poplar_tree","fallen_spruce_tree","fallen_super_birch_tree",
+        "fancy_oak_bees","fancy_oak_bees_0002_leaf_litter","fancy_oak_bees_002","fancy_oak_checked","fancy_oak_leaf_litter",
+        "flower_cherry","flower_default","flower_flower_forest","flower_forest_flowers","flower_meadow",
+        "flower_pale_garden","flower_plain","flower_plains","flower_swamp","flower_warm",
+        "forest_flowers","forest_rock","fossil_lower","fossil_upper","freeze_top_layer",
+        "glow_lichen","glowstone","glowstone_extra","grass_bonemeal","ice_cave_ore_andesite_lower",
+        "ice_cave_ore_andesite_upper","ice_cave_ore_coal_lower","ice_cave_ore_coal_upper","ice_cave_ore_copper","ice_cave_ore_diamond",
+        "ice_cave_ore_diamond_buried","ice_cave_ore_diamond_large","ice_cave_ore_diamond_medium","ice_cave_ore_diorite_lower","ice_cave_ore_diorite_upper",
+        "ice_cave_ore_gold","ice_cave_ore_gold_lower","ice_cave_ore_gravel","ice_cave_ore_iron_middle","ice_cave_ore_iron_small",
+        "ice_cave_ore_iron_upper","ice_cave_ore_lapis","ice_cave_ore_lapis_buried","ice_cave_ore_redstone","ice_cave_ore_redstone_lower",
+        "ice_crevasse","ice_crystals","ice_patch","ice_spike","iceberg_blue",
+        "iceberg_packed","icicle_cluster","jungle_bush","jungle_tree","kelp_cold",
+        "kelp_warm","lake_lava_surface","lake_lava_underground","large_basalt_columns","large_dripstone",
+        "large_icicle","lush_caves_ceiling_vegetation","lush_caves_clay","lush_caves_vegetation","mangrove_checked",
+        "mega_jungle_tree_checked","mega_pine_checked","mega_spruce_checked","monster_room","monster_room_deep",
+        "mushroom_island_vegetation","nether_sprouts","oak","oak_bees_0002_leaf_litter","oak_bees_002",
+        "oak_checked","oak_leaf_litter","orange_poplar","orange_poplar_leaf_litter","ore_ancient_debris_large",
+        "ore_andesite_lower","ore_andesite_upper","ore_blackstone","ore_clay","ore_coal_lower",
+        "ore_coal_upper","ore_copper","ore_copper_large","ore_debris_small","ore_diamond",
+        "ore_diamond_buried","ore_diamond_large","ore_diamond_medium","ore_diorite_lower","ore_diorite_upper",
+        "ore_dirt","ore_emerald","ore_gold","ore_gold_deltas","ore_gold_extra",
+        "ore_gold_lower","ore_gold_nether","ore_granite_lower","ore_granite_upper","ore_gravel",
+        "ore_gravel_nether","ore_infested","ore_iron_middle","ore_iron_small","ore_iron_upper",
+        "ore_lapis","ore_lapis_buried","ore_magma","ore_quartz_deltas","ore_quartz_nether",
+        "ore_redstone","ore_redstone_lower","ore_soul_sand","ore_tuff","pale_garden_flowers",
+        "pale_garden_vegetation","pale_moss_patch","pale_oak_checked","pale_oak_creaking_checked","patch_berry_bush",
+        "patch_berry_common","patch_berry_rare","patch_bush","patch_cactus","patch_cactus_decorated",
+        "patch_cactus_desert","patch_crimson_roots","patch_dead_bush","patch_dead_bush_2","patch_dead_bush_badlands",
+        "patch_dry_grass_badlands","patch_dry_grass_desert","patch_fire","patch_firefly_bush_near_water","patch_firefly_bush_near_water_swamp",
+        "patch_firefly_bush_swamp","patch_grass_badlands","patch_grass_forest","patch_grass_jungle","patch_grass_meadow",
+        "patch_grass_normal","patch_grass_plain","patch_grass_savanna","patch_grass_taiga","patch_grass_taiga_2",
+        "patch_large_fern","patch_leaf_litter","patch_melon","patch_melon_sparse","patch_pumpkin",
+        "patch_red_shrub","patch_soul_fire","patch_sugar_cane","patch_sugar_cane_badlands","patch_sugar_cane_desert",
+        "patch_sugar_cane_swamp","patch_sunflower","patch_taiga_grass","patch_tall_grass","patch_tall_grass_2",
+        "patch_waterlily","pile_hay","pile_ice","pile_melon","pile_pumpkin",
+        "pile_snow","pine","pine_checked","pine_on_snow","pointed_dripstone",
+        "red_mushroom_nether","red_mushroom_normal","red_mushroom_old_growth","red_mushroom_swamp","red_mushroom_taiga",
+        "red_poplar","red_poplar_leaf_litter","rooted_azalea_tree","rooted_sulfur_spring","sculk_patch_ancient_city",
+        "sculk_patch_deep_dark","sculk_vein","sea_pickle","seagrass_cold","seagrass_deep",
+        "seagrass_deep_cold","seagrass_deep_warm","seagrass_normal","seagrass_river","seagrass_swamp",
+        "seagrass_warm","small_basalt_columns","snow_layers","spore_blossom","spring_closed",
+        "spring_closed_double","spring_delta","spring_lava","spring_lava_frozen","spring_open",
+        "spring_water","spruce","spruce_checked","spruce_on_snow","sulfur_pool",
+        "sulfur_spike","sulfur_spike_cluster","super_birch_bees","super_birch_bees_0002","tall_mangrove_checked",
+        "trees_badlands","trees_birch","trees_birch_and_oak_leaf_litter","trees_cherry","trees_dappled_forest",
+        "trees_flower_forest","trees_grove","trees_jungle","trees_mangrove","trees_meadow",
+        "trees_old_growth_pine_taiga","trees_old_growth_spruce_taiga","trees_plains","trees_savanna","trees_snowy",
+        "trees_sparse_jungle","trees_swamp","trees_taiga","trees_water","trees_windswept_forest",
+        "trees_windswept_hills","trees_windswept_savanna","twisting_vines","underwater_magma","vines",
+        "void_start_platform","warm_ocean_vegetation","warped_forest_vegetation","warped_fungi","weeping_vines",
+        "wildflowers_birch_forest","wildflowers_meadow","yellow_poplar","yellow_poplar_leaf_litter"
+    ]
+
+    for name in placed{
+        let id=cat.read_placed(data,facts,rd,Json.Str(String(name)))!
+        println("plan|{name}|{ops(cat,id)}")
+    }
+    let cases=[
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":64},{"type":"minecraft:in_square"},{"type":"minecraft:heightmap","heightmap":"WORLD_SURFACE_WG"},{"type":"minecraft:biome"},{"type":"minecraft:block_predicate_filter","predicate":{"type":"minecraft:matching_block_tag","tag":"minecraft:air"}},{"type":"minecraft:rarity_filter","chance":2},{"type":"minecraft:random_chance","chance":0.75},{"type":"minecraft:offset","x":0,"y":1,"z":0},{"type":"minecraft:surface_relative_threshold_filter","heightmap":"WORLD_SURFACE","min_inclusive":0,"max_inclusive":4},{"type":"minecraft:surface_water_depth_filter","max_water_depth":2}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":48},{"type":"minecraft:offset","x":{"type":"minecraft:uniform","min_inclusive":-7,"max_inclusive":7},"y":{"type":"minecraft:trapezoid","min":-2,"max":2,"plateau":0},"z":{"type":"minecraft:clamped","source":{"type":"minecraft:very_biased_to_bottom","min_inclusive":-6,"max_inclusive":8},"min_inclusive":-4,"max_inclusive":5}},{"type":"minecraft:height_range","height":{"type":"minecraft:uniform","min_inclusive":{"absolute":20},"max_inclusive":{"absolute":32}}},{"type":"minecraft:environment_scan","direction_of_search":"down","target_condition":{"type":"minecraft:solid"},"allowed_search_condition":{"type":"minecraft:true"},"max_steps":32},{"type":"minecraft:offset","x":0,"y":1,"z":0},{"type":"minecraft:block_predicate_filter","predicate":{"type":"minecraft:all_of","predicates":[{"type":"minecraft:inside_world_bounds"},{"type":"minecraft:not","predicate":{"type":"minecraft:matching_blocks","blocks":"minecraft:bedrock"}}]}}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:noise_based_count","noise_to_count_ratio":9,"noise_factor":80.0,"noise_offset":1.1},{"type":"minecraft:noise_threshold_count","noise_level":0.0,"below_noise":2,"above_noise":3},{"type":"minecraft:count","count":{"type":"minecraft:biased_to_bottom","min_inclusive":1,"max_inclusive":4}},{"type":"minecraft:offset","x":{"type":"minecraft:uniform","min_inclusive":-4,"max_inclusive":4},"y":0,"z":{"type":"minecraft:uniform","min_inclusive":-4,"max_inclusive":4}},{"type":"minecraft:height_range","height":{"absolute":21}},{"type":"minecraft:count","count":2}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":{"type":"minecraft:weighted_list","distribution":[{"data":4,"weight":3},{"data":9,"weight":2}]}},{"type":"minecraft:randomly_selected","placements":[{"type":"minecraft:count","count":3},{"type":"minecraft:offset","x":1,"y":2,"z":-1}]},{"type":"minecraft:height_range","height":{"type":"minecraft:weighted_list","distribution":[{"data":{"absolute":20},"weight":2},{"data":{"absolute":24},"weight":3}]}},{"type":"minecraft:cuboid","xz_size":2,"y_size":2},{"type":"minecraft:block_predicate_filter","predicate":{"type":"minecraft:would_survive","state":{"id":"minecraft:gold_block"}}},{"type":"minecraft:random_chance","chance":0.8}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":24},{"type":"minecraft:in_square"},{"type":"minecraft:height_range","height":{"type":"minecraft:biased_to_bottom","min_inclusive":{"absolute":3},"max_inclusive":{"absolute":30},"inner":3}},{"type":"minecraft:offset","x":{"type":"minecraft:constant","value":0},"y":1,"z":0},{"type":"minecraft:surface_relative_threshold_filter","heightmap":"OCEAN_FLOOR_WG","max_inclusive":64,"min_inclusive":-64}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":{"type":"minecraft:uniform","min_inclusive":32,"max_inclusive":32}},{"type":"minecraft:in_square"},{"type":"minecraft:height_range","height":{"type":"minecraft:very_biased_to_bottom","min_inclusive":{"absolute":2},"max_inclusive":{"absolute":31},"inner":2}},{"type":"minecraft:offset","x":{"type":"minecraft:uniform","min_inclusive":0,"max_inclusive":0},"y":0,"z":0},{"type":"minecraft:rarity_filter","chance":1}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":{"type":"minecraft:trapezoid","min":18,"max":32,"plateau":4}},{"type":"minecraft:in_square"},{"type":"minecraft:height_range","height":{"type":"minecraft:trapezoid","min_inclusive":{"absolute":4},"max_inclusive":{"absolute":28},"plateau":5}},{"type":"minecraft:block_predicate_filter","predicate":{"type":"minecraft:any_of","predicates":[{"type":"minecraft:matching_blocks","blocks":["minecraft:stone","minecraft:air"]},{"type":"minecraft:matching_fluids","fluids":"minecraft:water"}]}}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:fixed_placement","positions":[[4,20,4],[7,28,7],[11,25,12]]},{"type":"minecraft:count","count":4096},{"type":"minecraft:rarity_filter","chance":8192},{"type":"minecraft:offset","x":0,"y":0,"z":0}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":0},{"type":"minecraft:in_square"},{"type":"minecraft:random_chance","chance":1.0}]}"#,
+        #"{"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:gold_block","weight":3},{"data":"minecraft:diamond_block","weight":2}]}},"placement":[{"type":"minecraft:count","count":32},{"type":"minecraft:in_square"},{"type":"minecraft:heightmap","heightmap":"OCEAN_FLOOR"},{"type":"minecraft:environment_scan","direction_of_search":"up","target_condition":{"type":"minecraft:matching_block_tag","tag":"minecraft:air"},"allowed_search_condition":{"type":"minecraft:true"},"max_steps":16},{"type":"minecraft:noise_threshold_count","noise_level":1.0,"below_noise":2,"above_noise":1}]}"#
+    ]
+    var ids=List<usize>()
+    var labels=List<String>()
+    for i in 0usize..cases.len(){
+        ids.push(cat.read_placed(data,facts,rd,parse(String(cases[i]))!)!)
+        labels.push("case_{i}")
+    }
+    let dec=Decoration.of_steps([[ids.copy()]],[0],labels)
+    let temps=Temperatures.read(data,biomes,[])!
+    let env=Env{facts:facts.copy(),ctx:GenContext{min_y:-16,depth:64,sea:0},sky_light:false,gen_depth:64}
+    let g=Gen.new(env,cat.copy(),dec,temps)
+    for i in 0usize..cases.len(){
+        for seed in [17i64,9321i64,-711i64]{
+            var r=blank(facts)
+            if not r.c_fast9{panic("native flat region not enabled")}
+            var random=WorldgenRandom.new(XoroshiroRandom.new(seed))
+            let x=if i==1usize or i==2usize {8}else {0}
+            let z=x
+            let y=20
+            println("case|{i}|{seed}|{x}|{y}|{z}|{ops(cat,ids[i])}|{cases[i]}")
+            let accepted=place_placed(g,mut r,mut random,ids[i],x,y,z,true)!
+            println("result|{if accepted {1}else{0}}|{random.next_long()}")
+            for ry in 0..64{for rz in -16..32{for rx in -16..32{
+                let state=r.state(facts,rx,ry-16,rz)!
+                if state!=terrain(facts,ry,rx&15,rz&15){println("edit|{rx}|{ry-16}|{rz}|{state}")}
+            }}}
+            println("end")
+        }
+    }
+}
