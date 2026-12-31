@@ -7,8 +7,8 @@ import java.util.Set;
 /** Pinned state facts and tags used by live fluid simulation. */
 public final class StockFluidFacts {
     private final FeatureFacts facts;
-    private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts,beaconBases,beaconBeams;
-    private final boolean beaconFactsReady;
+    private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts,beaconBases,beaconBeams,conduitFrames;
+    private final boolean beaconFactsReady,conduitFactsReady;
     private final boolean[] swimmable = new boolean[8];
 
     private StockFluidFacts(FeatureFacts facts) {
@@ -35,13 +35,19 @@ public final class StockFluidFacts {
                 ?Set.copyOf(facts.resolve("block","#minecraft:beacon_base_blocks")):Set.of();
         beaconFactsReady=beaconTypes.equals(Set.of("minecraft:iron_block","minecraft:gold_block","minecraft:diamond_block",
                 "minecraft:emerald_block","minecraft:netherite_block"));
+        Set<String> conduitTypes=facts.hasTag("block","minecraft:conduit_effect_block")
+                ?Set.copyOf(facts.resolve("block","#minecraft:conduit_effect_block")):Set.of();
+        Set<String> conduitWater=facts.hasTag("fluid","minecraft:water")
+                ?Set.copyOf(facts.resolve("fluid","#minecraft:water")):Set.of();
+        conduitFactsReady=conduitTypes.equals(Set.of("minecraft:prismarine","minecraft:prismarine_bricks",
+                "minecraft:sea_lantern","minecraft:dark_prismarine"))&&conduitWater.equals(Set.of("minecraft:water"));
         Set<String> never=Set.of("minecraft:barrier","minecraft:carved_pumpkin","minecraft:jack_o_lantern","minecraft:melon","minecraft:pumpkin");
         int count=LightStates.vanilla26_4_1().stateCount();
         blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count]; connectionExceptions=new boolean[count]; walls=new boolean[count]; wallPosts=new boolean[count];
-        beaconBases=new boolean[count];beaconBeams=new boolean[count];
+        beaconBases=new boolean[count];beaconBeams=new boolean[count];conduitFrames=new boolean[count];
         for(int state=0;state<count;state++) {
             String name=FeatureFacts.block(state);
-            beaconBases[state]=beaconTypes.contains(name);
+            beaconBases[state]=beaconTypes.contains(name);conduitFrames[state]=conduitTypes.contains(name);
             // Native Facts.class_name, not its separate update-shape class:
             // the pinned stock registry has exactly these three authored families.
             beaconBeams[state]=name.equals("minecraft:beacon")||name.endsWith("_stained_glass")||name.endsWith("_stained_glass_pane");
@@ -68,6 +74,9 @@ public final class StockFluidFacts {
     public boolean stockBeaconFactsReady(){return beaconFactsReady;}
     public boolean stockBeaconBase(int state){return beaconBases[state];}
     public boolean stockBeaconBeam(int state){return beaconBeams[state];}
+    public boolean stockConduitFactsReady(){return conduitFactsReady;}
+    public boolean stockConduitFrame(int state){return conduitFrames[state];}
+    public boolean stockConduitWater(int state){return facts.fluid(state)==1;}
     public int fluid(int state) { return facts.fluid(state); }
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }

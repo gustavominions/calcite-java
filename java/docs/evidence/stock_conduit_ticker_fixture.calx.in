@@ -1,0 +1,164 @@
+/// Original conduit_tick, conduit_ambient, frame_count compiled verbatim.
+/// Only the BlockAccess/BlockLevel interface is restricted to methods
+/// actually used. Native Facts, ConduitState, BeaconPulse and LegacyRandom
+/// remain actual source owners. No full-frame hunt or player-effect call.
+module stock_conduit_ticker_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.block_level.{ConduitState,BeaconPulse}
+import world.blocks.{STATE_COUNT}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import worldgen.interval.{Thrown}
+import random.legacy.{LegacyRandom}
+import random.source.{RandomSource}
+import random.xoroshiro.{mix_stafford13}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+interface BlockAccess{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown
+}
+interface BlockLevel{
+    fn conduit(self,x:i32,y:i32,z:i32)->ConduitState
+    fn set_conduit(mut self,x:i32,y:i32,z:i32,c:ConduitState)
+    fn is_loaded(self,x:i32,y:i32,z:i32)->bool
+    fn time_now(self)->i64
+    fn beacon_pulse(mut self,p:own BeaconPulse)
+    fn play_sound_at(mut self,x:f64,y:f64,z:f64,sound:own String,volume:f32,pitch:f32)
+}
+// BEGIN ORIGINAL FUNCTIONS
+@NATIVE_CONDUIT_FUNCTIONS@
+// END ORIGINAL FUNCTIONS
+
+struct Fixture{
+    cells:Map<(i32,i32,i32),u32>
+    states:Map<(i32,i32,i32),ConduitState>
+    random:LegacyRandom
+    time:i64=0
+    seeds:i64=0
+    pulse:i32=-1
+    events:List<String>=List<String>()
+}
+impl BlockAccess for Fixture{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        return self.cells.get((x,y,z))??0u32
+    }
+}
+impl BlockLevel for Fixture{
+    fn conduit(self,x:i32,y:i32,z:i32)->ConduitState{return self.states.get((x,y,z))??ConduitState()}
+    fn set_conduit(mut self,x:i32,y:i32,z:i32,c:ConduitState){self.states.insert((x,y,z),c)}
+    fn is_loaded(self,x:i32,y:i32,z:i32)->bool{_=self.time;_=x+y+z;return true}
+    fn time_now(self)->i64{return self.time}
+    fn beacon_pulse(mut self,p:own BeaconPulse){
+        assert(p.conduit>=16 and p.conduit<42)
+        self.pulse=p.conduit
+        self.events.push("P:{p.conduit}")
+    }
+    fn play_sound_at(mut self,x:f64,y:f64,z:f64,sound:own String,volume:f32,pitch:f32){
+        assert(x.floor()+0.5==x and y.floor()+0.5==y and z.floor()+0.5==z and volume==1.0f32 and pitch==1.0f32)
+        self.seeds+=-7046029254386353131i64
+        self.events.push("S:{sound}:{mix_stafford13(self.seeds)}:4")
+    }
+}
+impl RandomSource for Fixture{
+    fn set_seed(mut self,seed:i64){self.random.set_seed(seed)}
+    fn next_int(mut self)->i32{return self.random.next_int()}
+    fn next_int_below(mut self,bound:i32)->i32{return self.random.next_int_below(bound)}
+    fn next_long(mut self)->i64{return self.random.next_long()}
+    fn next_boolean(mut self)->bool{return self.random.next_boolean()}
+    fn next_float(mut self)->f32{return self.random.next_float()}
+    fn next_double(mut self)->f64{return self.random.next_double()}
+    fn next_gaussian(mut self)->f64{return self.random.next_gaussian()}
+}
+fn named_state(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn prop(f:Facts,name:str,key:str,value:str)->u32{return f.with_name(named_state(f,name),String(key),String(value))!}
+fn offsets()->List<(i32,i32,i32)>{
+    var out=List<(i32,i32,i32)>()
+    for ox in -2..3{for oy in -2..3{for oz in -2..3{
+        let (ax,ay,az)=(ox.abs(),oy.abs(),oz.abs())
+        if (ax>1 or ay>1 or az>1) and ((ox==0 and (ay==2 or az==2)) or (oy==0 and (ax==2 or az==2)) or (oz==0 and (ax==2 or ay==2))){
+            out.push((ox,oy,oz))
+        }
+    }}}
+    assert(out.len()==42)
+    return out
+}
+fn arrange_frame(level:mut Fixture,f:Facts,x:i32,y:i32,z:i32,count:i32){
+    let materials:List<str>=["prismarine","prismarine_bricks","sea_lantern","dark_prismarine"]
+    let list=offsets()
+    for i in 0..42{let(ox,oy,oz)=list[usize.wrap(i)]
+        // The changed 16th cell in this source scene is a corner of
+        // the outer plane, not face-adjacent to the inner water.
+        let inside=if x==24 {i<15 or (count>=16 and i==17)}else{i<count}
+        level.cells.insert((x+ox,y+oy,z+oz),if inside{named_state(f,materials[usize.wrap(i%4)])}else{0u32})
+    }
+}
+fn plan(level:mut Fixture,f:Facts,id:i32,x:i32,y:i32,z:i32){
+    for ox in -1..2{for oy in -1..2{for oz in -1..2{
+        level.cells.insert((x+ox,y+oy,z+oz),named_state(f,"water"))
+    }}}
+    level.cells.insert((x,y,z),prop(f,"conduit","waterlogged","true"))
+    if id==0{
+        level.cells.insert((x+1,y,z),prop(f,"water","level","5"))
+        level.cells.insert((x,y,z+1),prop(f,"oak_fence","waterlogged","true"))
+    }
+    let count=if id==0{16}else if id==1{15}else if id==2{41}else if id==3{42}else{20}
+    arrange_frame(mut level,f,x,y,z,count)
+    if id==4{level.cells.insert((x+1,y+1,z+1),named_state(f,"stone"))}
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let frame_tag=f.tag(String("minecraft:conduit_effect_block"))
+    var bytes=List<u8>()
+    for state in 0..STATE_COUNT{
+        bytes.push(if f.fluid_in(state,"minecraft:water"){1u8}else{0u8})
+        bytes.push(if f.in_set(state,frame_tag){1u8}else{0u8})
+    }
+    println("facts|{bytes.len()}|{hex(sha256(bytes))}|{hex(bytes)}")
+    let poses:List<(i32,i32,i32)>=[(8,20,8),(24,20,8),(-16,20,-1),(8,20,-24),(-16,20,24)]
+    var level=Fixture{cells:Map<(i32,i32,i32),u32>(),states:Map<(i32,i32,i32),ConduitState>(),random:LegacyRandom.new(9123)}
+    for id in 0..5{let(x,y,z)=poses[usize.wrap(id)];plan(mut level,f,id,x,y,z)}
+    for time in [1i64,39i64,40i64,41i64,79i64,80i64,81i64,119i64,120i64,121i64,159i64,160i64,161i64,199i64,200i64,201i64,239i64,240i64,241i64,279i64,280i64,281i64]{
+        level.time=time
+        if time==41{arrange_frame(mut level,f,24,20,8,16)}
+        if time==121{arrange_frame(mut level,f,24,20,8,15)}
+        if time==161{arrange_frame(mut level,f,24,20,8,16)}
+        for id in 0..5{
+            let(x,y,z)=poses[usize.wrap(id)]
+            let count=frame_count(f,level,x,y,z)!
+            if count==42{println("fence|{time}|{id}|{count}|{level.random.raw_seed()}");continue}
+            level.pulse=-1
+            conduit_tick(f,mut level,x,y,z)!
+            // Source Network.conduit_pulse for absent roster, no saved
+            // Target and count <42 does neither effect nor target query;
+            // it invokes the native ambient continuation after that.
+            if level.pulse>=16{conduit_ambient(mut level,x,y,z)}
+            let c=level.conduit(x,y,z)
+            println("turn|{time}|{id}|{count}|{c.active}|{c.next_ambient}|{level.random.raw_seed()}|{level.events.join(",")}")
+            level.events.clear()
+        }
+    }
+    level.states=Map<(i32,i32,i32),ConduitState>()
+    for time in [282i64,319i64,320i64,321i64,359i64,360i64,361i64]{
+        level.time=time
+        for id in 0..5{
+            let(x,y,z)=poses[usize.wrap(id)]
+            let count=frame_count(f,level,x,y,z)!
+            if count==42{println("cold_fence|{time}|{id}|{count}|{level.random.raw_seed()}");continue}
+            level.pulse=-1
+            conduit_tick(f,mut level,x,y,z)!
+            if level.pulse>=16{conduit_ambient(mut level,x,y,z)}
+            let c=level.conduit(x,y,z)
+            println("cold|{time}|{id}|{count}|{c.active}|{c.next_ambient}|{level.random.raw_seed()}|{level.events.join(",")}")
+            level.events.clear()
+        }
+    }
+}
