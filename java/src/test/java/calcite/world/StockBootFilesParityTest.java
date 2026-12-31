@@ -1,6 +1,10 @@
 package calcite.world;
 
 import calcite.test.StandaloneSkip;
+import calcite.wire.PacketReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -41,11 +45,22 @@ public final class StockBootFilesParityTest {
             check(Arrays.equals(rebuilt.bootLocations(),places)&&Arrays.equals(Files.readAllBytes(locations),places),"changed places reused");
             // A held boot's disk data cannot silently follow a replaced file.
             Path archive=cache.resolve("vanilla-26.4.1-server.jar");
-            int offset;
-            try(var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(places))){
-                check(in.readBoolean()&&in.readInt()==names.size()&&in.readUTF().equals(names.getFirst()),"first disk place");
-                offset=in.readInt();
-            }
+            var in=new PacketReader(places);
+            check(in.bool(),"native disk places marker");
+            byte[] tableBytes=in.byteArray(16<<20),nameBytes=in.byteArray(16<<20);in.finish();
+            var table=ByteBuffer.wrap(tableBytes).order(ByteOrder.LITTLE_ENDIAN);
+            int nameLength=Short.toUnsignedInt(table.getShort()),method=Short.toUnsignedInt(table.getShort());
+            check(tableBytes.length==names.size()*12&&method==8
+                    &&new String(nameBytes,0,nameLength,StandardCharsets.UTF_8).equals(names.getFirst()),"first native disk place");
+            int offset=table.getInt();
+            // Same-size altered native compressed offset also falls back to
+            // the exact recomputed pinned local layout rather than gaining
+            // authority from the compact cache format.
+            byte[] badOffset=places.clone();int prefix=1,n=tableBytes.length;
+            do{prefix++;n>>>=7;}while(n!=0);
+            badOffset[prefix+4]^=1;Files.write(locations,badOffset);
+            rebuilt=VerifiedVanillaBundle.openForBoot(root.resolve("missing.jar"),cache);
+            check(Arrays.equals(rebuilt.bootLocations(),places)&&Arrays.equals(Files.readAllBytes(locations),places),"same-extent offset cache reused");
             var stamp=Files.getLastModifiedTime(archive);
             try(var channel=java.nio.channels.FileChannel.open(archive,StandardOpenOption.READ,StandardOpenOption.WRITE)){
                 var one=java.nio.ByteBuffer.allocate(1);check(channel.read(one,offset)==1,"member byte unavailable");

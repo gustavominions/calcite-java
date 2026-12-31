@@ -2,6 +2,10 @@ package calcite.world;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import calcite.wire.PacketReader;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -118,29 +122,45 @@ final class StockBootFiles {
         private final Path path;
         private final int length;
         private final BasicFileAttributes identity;
-        private java.util.Set<Long> spans;
+        private long[] spans;
         private DiskView(Path path,int length,BasicFileAttributes identity){this.path=path;this.length=length;this.identity=identity;}
         private static long span(int offset,int count){return (long)offset<<32|Integer.toUnsignedLong(count);}
         void bind(byte[] places)throws IOException{
             if(spans!=null)throw new IOException("vanilla disk places already bound");
-            var found=new java.util.HashSet<Long>();
-            try(var r=new java.io.DataInputStream(new java.io.ByteArrayInputStream(places))){
-                if(!r.readBoolean())throw new IOException("expected disk places");
-                int count=r.readInt();if(count<=0||count>65535)throw new IOException("invalid disk place count");
-                String before=null;
-                for(int i=0;i<count;i++){
-                    String name=r.readUTF();int offset=r.readInt(),packed=r.readInt(),size=r.readInt();long crc=r.readLong();
-                    if((before!=null&&before.compareTo(name)>=0)||offset<0||packed<0||size<0
-                            ||(long)offset+packed>length||crc<0||crc>0xffffffffL||!found.add(span(offset,packed)))
-                        throw new IOException("invalid pinned disk place");
-                    before=name;
-                }
-                if(r.read()!=-1)throw new IOException("trailing pinned disk places");
+            var reader=new PacketReader(places);
+            if(!reader.bool())throw new IOException("expected disk places");
+            var tableBytes=reader.byteArray(16<<20);var names=reader.byteArray(16<<20);reader.finish();
+            if(tableBytes.length%12!=0)throw new IOException("invalid disk places table");
+            int count=tableBytes.length/12;
+            if(count<=0||count>65535)throw new IOException("invalid disk place count");
+            var table=ByteBuffer.wrap(tableBytes).order(ByteOrder.LITTLE_ENDIAN);
+            var found=new long[count];int at=0,priorFrom=-1;
+            var decoder=StandardCharsets.UTF_8.newDecoder();var chars=CharBuffer.allocate(256);
+            for(int i=0;i<count;i++){
+                int nameLength=Short.toUnsignedInt(table.getShort()),method=Short.toUnsignedInt(table.getShort());
+                int offset=table.getInt(),packed=table.getInt();
+                int end=at+nameLength;
+                if(nameLength==0||end>names.length||method!=8||offset<0||packed<0||(long)offset+packed>length
+                        ||priorFrom>=0&&Arrays.compareUnsigned(names,priorFrom,at,names,at,end)>=0)
+                    throw new IOException("invalid pinned disk place");
+                // Preserve strict decoded-name validation without retaining
+                // one String or boxed span per table row.
+                if(chars.capacity()<nameLength)chars=CharBuffer.allocate(nameLength);
+                chars.clear();decoder.reset();
+                var input=ByteBuffer.wrap(names,at,nameLength);
+                var result=decoder.decode(input,chars,true);
+                if(!result.isUnderflow()||input.hasRemaining()||!decoder.flush(chars).isUnderflow())
+                    throw new IOException("invalid pinned disk name");
+                found[i]=span(offset,packed);priorFrom=at;at=end;
             }
-            spans=java.util.Set.copyOf(found);
+            if(at!=names.length)throw new IOException("trailing pinned disk names");
+            Arrays.sort(found);
+            for(int i=1;i<found.length;i++)if(found[i-1]==found[i])
+                throw new IOException("duplicate pinned disk place");
+            spans=found;
         }
         @Override public byte[] read(int offset,int count)throws IOException{
-            if(spans==null||!spans.contains(span(offset,count))||!same(identity,attributes(path)))
+            if(spans==null||Arrays.binarySearch(spans,span(offset,count))<0||!same(identity,attributes(path)))
                 throw new IOException("kept vanilla archive or disk place changed");
             byte[] bytes=new byte[count];var dst=ByteBuffer.wrap(bytes);
             try(var channel=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS)){

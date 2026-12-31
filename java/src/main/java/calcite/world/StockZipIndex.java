@@ -3,6 +3,11 @@ package calcite.world;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.List;
+import calcite.wire.PacketWriter;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -21,7 +26,7 @@ import java.util.zip.ZipInputStream;
  */
 final class StockZipIndex {
     private static final int LOCAL=0x04034b50, CENTRAL=0x02014b50, END=0x06054b50, DESCRIPTOR=0x08074b50;
-    private record Member(String name,int start,int compressed,int size,long crc,int flags,LocalDateTime time) {
+    private record Member(String name,int nameLength,int start,int compressed,int size,long crc,int flags,LocalDateTime time) {
         boolean descriptor(){return (flags&8)!=0;}
         ZipEntry entry() {
             ZipEntry result=new ZipEntry(name);
@@ -34,6 +39,11 @@ final class StockZipIndex {
     private final byte[] archive;
     private final Member[] order;
     private final Map<String,Member> named;
+    // Native Data owns one sorted file-name/places view per archive.
+    // Raw local-name spans avoid a second per-member UTF encoding.
+    private record Files(Member[] rows,List<String> names){}
+    private Files files;
+    private byte[] diskPlaces;
 
     // Caller authenticates these exact, exclusively owned bytes before indexing.
     StockZipIndex(byte[] archive)throws IOException {
@@ -77,7 +87,7 @@ final class StockZipIndex {
                 local=after;
             }
             if(priorTime==null||priorDos!=dos){priorTime=dosTime(dos);priorDos=dos;}
-            Member member=new Member(name,start,compressed,size,crc,flags,priorTime);
+            Member member=new Member(name,nameLength,start,compressed,size,crc,flags,priorTime);
             require(named.putIfAbsent(name,member)==null,"duplicate member");
             order[i]=member;at+=46+nameLength;
         }
@@ -87,21 +97,41 @@ final class StockZipIndex {
     @FunctionalInterface interface DiskRead {byte[] read(int offset,int count)throws IOException;}
     Cursor cursor(){return new Cursor(null);}
     Cursor cursor(DiskRead read){return new Cursor(read);}
-    java.util.List<String> fileNames(){return named.keySet().stream().filter(n->!n.endsWith("/")).sorted().toList();}
-    byte[] locations(boolean disk)throws IOException{
-        var out=new java.io.ByteArrayOutputStream();
-        try(var w=new java.io.DataOutputStream(out)){
-            // CAL-3146: a boot's in-memory file places are not serializable.
-            w.writeBoolean(disk);
-            if(disk){
-                var names=fileNames();w.writeInt(names.size());
-                for(var name:names){
-                    var e=named.get(name);w.writeUTF(name);w.writeInt(e.start);w.writeInt(e.compressed);
-                    w.writeInt(e.size);w.writeLong(e.crc);
-                }
-            }
+    private synchronized Files files(){
+        if(files==null){
+            var rows=Arrays.stream(order).filter(m->!m.name.endsWith("/")).toArray(Member[]::new);
+            // The native sorted name order is unsigned UTF-8 bytes, and
+            // these are the already verified matching local/central names.
+            Arrays.sort(rows,(a,b)->Arrays.compareUnsigned(archive,a.start-a.nameLength,a.start,
+                    archive,b.start-b.nameLength,b.start));
+            files=new Files(rows,Arrays.stream(rows).map(Member::name).toList());
         }
-        return out.toByteArray();
+        return files;
+    }
+    List<String> fileNames(){return files().names();}
+    synchronized byte[] locations(boolean disk)throws IOException{
+        // Native REST: disk-presence bool, then Data.write_places' two
+        // byte arrays. A memory-backed view has no serializable places.
+        if(!disk)return new byte[]{0};
+        if(diskPlaces==null){
+            var rows=files().rows();
+            int nameBytes=0;
+            for(var row:rows)nameBytes=Math.addExact(nameBytes,row.nameLength);
+            int tableBytes=Math.multiplyExact(rows.length,12);
+            if(nameBytes>16<<20||tableBytes>16<<20)throw new IOException("stock boot places exceed native bounds");
+            var table=ByteBuffer.allocate(tableBytes).order(ByteOrder.LITTLE_ENDIAN);
+            var names=new byte[nameBytes];int nameAt=0;
+            for(var row:rows){
+                table.putShort((short)row.nameLength).putShort((short)ZipEntry.DEFLATED)
+                        .putInt(row.start).putInt(row.compressed);
+                System.arraycopy(archive,row.start-row.nameLength,names,nameAt,row.nameLength);
+                nameAt+=row.nameLength;
+            }
+            diskPlaces=new PacketWriter(1+tableBytes+nameBytes+8).bool(true)
+                    .byteArray(table.array(),16<<20).byteArray(names,16<<20).toByteArray();
+        }
+        // Existing callers receive their own immutable-image copy.
+        return diskPlaces.clone();
     }
     byte[] read(String name,int limit)throws IOException {return read(name,limit,null);}
     byte[] read(String name,int limit,DiskRead disk)throws IOException {

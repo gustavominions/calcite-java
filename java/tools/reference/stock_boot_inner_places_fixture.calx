@@ -1,0 +1,63 @@
+// Native REST file-places subpart for the same explicitly pinned local
+// inner official server archive used by Java's existing stock boot owner.
+module test.stock_boot_inner_places_fixture
+import pack.data.{Data}
+import pack.stretch.{stretch_files}
+import protocol.wire.{Reader,Writer}
+import std.bytes.{hex,u32_le}
+import std.env.{args}
+import std.fs.{read,write,remove_dir_all,make_dir_all,temp_dir}
+import std.hash.{sha256}
+import std.path.{join}
+import std.zip.{Zip}
+import std.zlib.{crc32}
+import java.uuid.{Uuid}
+
+pub fn main(){
+    let argv=args()
+    assert(argv.len()==1,"expected known local official server JAR")
+    let outer_bytes=read(argv[0].copy())!
+    assert(outer_bytes.len()==64187408 and hex(sha256(outer_bytes))=="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96","actual pinned outer")
+    let outer=Zip.open(outer_bytes)!
+    let inner=outer.read_named(String("META-INF/versions/26.4.1/server-26.4.1.jar"))!
+    assert(hex(sha256(inner))=="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f","actual pinned inner")
+    let end=inner.len()-22
+    assert(u32_le(inner,end)==0x06054b50,"pinned inner EOCD")
+    let central=usize(u32_le(inner,end+16))
+    assert(central+usize(u32_le(inner,end+12))==end,"actual local member extent")
+    let files=stretch_files(inner[..central].copy()) ?? panic("actual native stretch local members")
+    let tmp=join(temp_dir()!,"native_inner_places_{Uuid.random().to_string()}")
+    make_dir_all(tmp.copy())!
+    let path=join(tmp.copy(),"server.jar")
+    write(path.copy(),inner.copy())!
+    let zip=Zip.open(inner)!
+    let data=Data.of_stretch(path.copy(),files)
+    var writer=Writer.new()
+    writer.bool(true)
+    data.write_places(mut writer)
+    let part=writer.into_bytes()
+    let cache=join(tmp.copy(),"places.bin")
+    write(cache.copy(),part.copy())!
+    var r=Reader.new(read(cache)!)
+    assert(r.bool()!,"native REST files on disk")
+    let warm=Data.read_places(path.copy(),mut r)!
+    assert(r.left()==0 and warm.len()==data.len(),"native complete warm places")
+    var header=Reader.new(part.copy())
+    assert(header.bool()!,"native REST file marker")
+    let table=header.byte_array(16777216)!
+    let names=header.byte_array(16777216)!
+    assert(header.left()==0 and table.len()==warm.len()*12,"native compact places rows")
+    var manifest=String()
+    var total:u64=0
+    for i in 0..warm.len(){
+        let name=warm.name(i)
+        assert(name==data.name(i),"native sorted physical name")
+        let expected=zip.read_named(name.copy())!
+        let actual=warm.read(i)!
+        assert(actual==expected,"actual native warm member differs: {name}")
+        total+=u64(actual.len())
+        manifest.push_str("{name}\t{actual.len()}\t{hex(sha256(actual))}\n")
+    }
+    println("{warm.len()}\t{table.len()}\t{names.len()}\t{part.len()}\t{hex(sha256(part))}\t{crc32(part)}\t{total}\t{hex(sha256(manifest.to_bytes()))}")
+    remove_dir_all(tmp)!
+}
