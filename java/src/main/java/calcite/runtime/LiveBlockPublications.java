@@ -242,6 +242,15 @@ public final class LiveBlockPublications {
         if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
         blockSound(dimension,pos,new PlaySoundPackets.Registered(id),volume,pitch,seed,except);
     }
+    /** Native hive_buzzes uses the bottom-center, not ordinary block center. */
+    void stockHiveBuzz(String dimension,calcite.game.BlockPos pos){
+        checkOwner();var at=new Vec3(pos.x()+.5,pos.y(),pos.z()+.5);
+        int id=ScalarItemStacks.builtin().stockSoundId("minecraft:block.beehive.work");
+        var packet=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.BLOCKS,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1F,1F,soundSeeds(dimension).getAsLong());
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,packet.encode(),at,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     /** Native positional registered sound in PLAYERS, rather than BLOCKS. */
     public void stockPlayerCategorySound(String dimension,calcite.game.BlockPos pos,String key,float volume,float pitch,long seed){
         checkOwner();int id=ScalarItemStacks.builtin().stockSoundId(key);

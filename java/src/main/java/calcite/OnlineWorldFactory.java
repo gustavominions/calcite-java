@@ -317,6 +317,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     if(fluidFacts.stockConduitFactsReady()&&levelRandom instanceof StockLevelRandom&&realm.type().equals(dimension)
                             &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
                         live.bindStockConduits(fluidFacts,publications,dimension);
+                    if(levelRandom instanceof StockLevelRandom&&realm.type().equals(dimension)
+                            &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+                        live.bindStockHiveTimers(publications,dimension);
                     live.bindStockTrialDispensing(liveLoot,()->owner.generationSeed(dimension).orElseThrow(
                             ()->new IllegalStateException("ordinary stock trial dimension seed missing")));
                 }

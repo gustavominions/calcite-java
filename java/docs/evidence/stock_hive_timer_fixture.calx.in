@@ -1,0 +1,118 @@
+/// Native below-release hive quick ticker, compiled from original source bodies.
+module stock_hive_timer_fixture
+import nbt.tag.{Tag}
+import world.pos.{BlockPos,ChunkPos}
+import random.legacy.{LegacyRandom}
+import random.source.{RandomSource}
+import random.xoroshiro.{mix_stafford13}
+
+interface BlockLevel {
+    fn bees_stay_in_hive(self,x:i32,y:i32,z:i32)->bool
+    fn play_sound_at(mut self,x:f64,y:f64,z:f64,sound:own String,volume:f32,pitch:f32)
+}
+struct Columns { block_entities:Map<i64,OpenHashMap<BlockPos,Tag>>=Map<i64,OpenHashMap<BlockPos,Tag>>() }
+struct Fixture {
+    columns:Columns=Columns()
+    quick_tickers:bool=true
+    random:LegacyRandom
+    sound_seed:i64=0
+    events:List<String>=List<String>()
+    marks:i32=0
+}
+impl BlockLevel for Fixture {
+    fn bees_stay_in_hive(self,x:i32,y:i32,z:i32)->bool { _=self.quick_tickers;_=x+y+z;panic("release/weather owner outside positive witness") }
+    fn play_sound_at(mut self,x:f64,y:f64,z:f64,sound:own String,volume:f32,pitch:f32){
+        assert(x.floor()+0.5==x and y.floor()==y and z.floor()+0.5==z and volume==1.0f32 and pitch==1.0f32)
+        self.sound_seed+=-7046029254386353131i64
+        self.events.push("{sound}:{mix_stafford13(self.sound_seed)}:{i32.saturate(x.floor())}:{i32.saturate(y)}:{i32.saturate(z.floor())}")
+    }
+}
+impl RandomSource for Fixture {
+    fn set_seed(mut self,seed:i64){self.random.set_seed(seed)}
+    fn next_int(mut self)->i32{return self.random.next_int()}
+    fn next_int_below(mut self,bound:i32)->i32{return self.random.next_int_below(bound)}
+    fn next_long(mut self)->i64{return self.random.next_long()}
+    fn next_boolean(mut self)->bool{return self.random.next_boolean()}
+    fn next_float(mut self)->f32{return self.random.next_float()}
+    fn next_double(mut self)->f64{return self.random.next_double()}
+    fn next_gaussian(mut self)->f64{return self.random.next_gaussian()}
+}
+impl Fixture {
+    fn mark_terrain_dirty(mut self,k:i64){_=k;self.marks+=1}
+    fn own_block_entity(self,k:i64,p:BlockPos){_=self.quick_tickers;_=k;_=p.x}
+    fn block_entity_list_len(self,x:i32,y:i32,z:i32,key:str)->usize{
+        assert(key=="bees")
+        let k=ChunkPos{x:x>>4,z:z>>4}.pack()
+        let pos=BlockPos{x:x,y:y,z:z}
+        let chunk=self.columns.block_entities.find(k) else return 0usize
+        let Tag.Compound(tags)=chunk.find(pos) else return 0usize
+        let Tag.List(bees)=tags.find("bees") else return 0usize
+        return bees.len()
+    }
+@NATIVE_HIVE_METHODS@
+}
+@NATIVE_HIVE_BUZZ@
+fn tick(level:mut Fixture,x:i32,y:i32,z:i32){
+@NATIVE_HIVE_TICKER_PREFIX@
+    panic("release owner outside fixture")
+}
+fn make_row(ticks:List<i32>)->Tag {
+    var bees=List<Tag>()
+    for t in ticks {
+        var entity=JavaHashMap<String,Tag>()
+        entity.insert("id",Tag.Str("minecraft:bee"))
+        var occ=JavaHashMap<String,Tag>()
+        occ.insert("entity_data",Tag.Compound(entity))
+        occ.insert("ticks_in_hive",Tag.Int(t))
+        occ.insert("min_ticks_in_hive",Tag.Int(600))
+        bees.push(Tag.Compound(occ))
+    }
+    var row=JavaHashMap<String,Tag>()
+    row.insert("bees",Tag.List(bees))
+    return Tag.Compound(row)
+}
+fn install(level:mut Fixture,p:BlockPos,ticks:List<i32>){
+    let k=ChunkPos{x:p.x>>4,z:p.z>>4}.pack()
+    if not level.columns.block_entities.contains(k){level.columns.block_entities.insert(k,OpenHashMap<BlockPos,Tag>())}
+    level.columns.block_entities[k].insert(p,make_row(ticks))
+}
+fn values(level:Fixture,p:BlockPos)->String {
+    let k=ChunkPos{x:p.x>>4,z:p.z>>4}.pack()
+    let Tag.Compound(tags)=level.columns.block_entities[k][p] else panic("row")
+    let Tag.List(bees)=tags["bees"] else panic("bees")
+    var out=List<String>()
+    for bee in bees {
+        let Tag.Compound(o)=bee else panic("occupant")
+        let Tag.Int(t)=o["ticks_in_hive"] else panic("ticks")
+        out.push("{t}")
+    }
+    return out.join(",")
+}
+fn main(){
+    let poses:List<BlockPos>=[BlockPos{x:8,y:20,z:8},BlockPos{x:9,y:22,z:8},BlockPos{x:-16,y:23,z:24},BlockPos{x:-15,y:26,z:24},BlockPos{x:24,y:25,z:8}]
+    var level=Fixture{random:LegacyRandom.new(9123)}
+    install(mut level,poses[0],[0,30,51]);install(mut level,poses[1],[600,599]);install(mut level,poses[2],[350,401,499]);install(mut level,poses[3],[]);install(mut level,poses[4],[100,300])
+    for time in 1..101 {
+        for id in [0,1,4,2,3] {
+            if id==1 and time>1{continue}
+            let p=poses[usize.wrap(id)]
+            level.events.clear()
+            tick(mut level,p.x,p.y,p.z)
+            let events=level.events.join(",")
+            println("turn|{time}|{id}|{values(level,p)}|{level.random.raw_seed()}|{level.marks}|{events}")
+        }
+    }
+    // Actual below-release quick path continues from physically saved rows.
+    let cold=level.random.raw_seed()
+    var resumed=Fixture{random:LegacyRandom.from_raw(cold),sound_seed:level.sound_seed}
+    install(mut resumed,poses[0],[100,130,151]);install(mut resumed,poses[2],[450,501,599]);install(mut resumed,poses[3],[]);install(mut resumed,poses[4],[200,400])
+    for time in 101..103 {
+        for id in [0,4,2,3] {
+            let p=poses[usize.wrap(id)]
+            resumed.events.clear()
+            tick(mut resumed,p.x,p.y,p.z)
+            let events=resumed.events.join(",")
+            println("cold|{time}|{id}|{values(resumed,p)}|{resumed.random.raw_seed()}|{resumed.marks}|{events}")
+        }
+    }
+}

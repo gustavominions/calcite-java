@@ -35,6 +35,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private LiveStockTrialSpawners trialSpawners;
     private LiveStockBeacons stockBeacons;
     private LiveStockConduits stockConduits;
+    private LiveStockHiveTimers stockHiveTimers;
     private LiveDaylightDetectors daylight;
     private final LiveCatalystCursors catalysts;
     private final LiveSavedVibrations vibrations;
@@ -224,6 +225,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(stockBeacons!=null||!facts.stockBeaconFactsReady())throw new IllegalStateException("stock beacon facts absent or already bound");
         stockBeacons=new LiveStockBeacons(world,level,facts,out,dimension);
     }
+    public void bindStockHiveTimers(LiveBlockPublications output,String dimension){
+        if(stockHiveTimers!=null||!(fluids.random() instanceof StockLevelRandom rng))throw new IllegalStateException("stock hive timer source");
+        stockHiveTimers=new LiveStockHiveTimers(world,level,rng,output,dimension);
+    }
     public void bindStockConduits(calcite.world.StockFluidFacts facts,LiveBlockPublications out,String dimension){
         if(stockConduits!=null||!facts.stockConduitFactsReady()||!(fluids.random() instanceof StockLevelRandom source))
             throw new IllegalStateException("stock conduit facts/source absent or already bound");
@@ -354,7 +359,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners,stockBeacons,stockConduits);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners,stockBeacons,stockConduits,stockHiveTimers);
         else {
             blocks.bells.tick(columns);blocks.crafters.tick(columns);
             if(daylight!=null)daylight.tick(columns,world.gameTime());

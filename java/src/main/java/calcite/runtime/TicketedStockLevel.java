@@ -572,6 +572,9 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Mutable, ticket-owned column. Call only on the world owner thread. */
     public Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos at)throws IOException{check();return chunks.editable(at);}
+    boolean deferStockHiveTurn(BlockPos pos,calcite.wire.NbtCodec.CompoundTag expected)throws IOException{
+        check();return players.isEmpty()&&chunks.deferStockHiveTurn(pos,expected);
+    }
     public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
         check();try{chunks.save(at,updated);}finally{locateEpoch++;locatedStarts.remove(at);}
     }
