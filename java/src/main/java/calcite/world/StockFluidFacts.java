@@ -7,7 +7,8 @@ import java.util.Set;
 /** Pinned state facts and tags used by live fluid simulation. */
 public final class StockFluidFacts {
     private final FeatureFacts facts;
-    private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts;
+    private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts,beaconBases,beaconBeams;
+    private final boolean beaconFactsReady;
     private final boolean[] swimmable = new boolean[8];
 
     private StockFluidFacts(FeatureFacts facts) {
@@ -30,11 +31,20 @@ public final class StockFluidFacts {
         Set<String> shulkers=facts.hasTag("block","minecraft:shulker_boxes")?Set.copyOf(facts.resolve("block","#minecraft:shulker_boxes")):Set.of();
         Set<String> wallTypes=facts.hasTag("block","minecraft:walls")?Set.copyOf(facts.resolve("block","#minecraft:walls")):Set.of();
         Set<String> postTypes=facts.hasTag("block","minecraft:wall_post_override")?Set.copyOf(facts.resolve("block","#minecraft:wall_post_override")):Set.of();
+        Set<String> beaconTypes=facts.hasTag("block","minecraft:beacon_base_blocks")
+                ?Set.copyOf(facts.resolve("block","#minecraft:beacon_base_blocks")):Set.of();
+        beaconFactsReady=beaconTypes.equals(Set.of("minecraft:iron_block","minecraft:gold_block","minecraft:diamond_block",
+                "minecraft:emerald_block","minecraft:netherite_block"));
         Set<String> never=Set.of("minecraft:barrier","minecraft:carved_pumpkin","minecraft:jack_o_lantern","minecraft:melon","minecraft:pumpkin");
         int count=LightStates.vanilla26_4_1().stateCount();
         blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count]; connectionExceptions=new boolean[count]; walls=new boolean[count]; wallPosts=new boolean[count];
+        beaconBases=new boolean[count];beaconBeams=new boolean[count];
         for(int state=0;state<count;state++) {
             String name=FeatureFacts.block(state);
+            beaconBases[state]=beaconTypes.contains(name);
+            // Native Facts.class_name, not its separate update-shape class:
+            // the pinned stock registry has exactly these three authored families.
+            beaconBeams[state]=name.equals("minecraft:beacon")||name.endsWith("_stained_glass")||name.endsWith("_stained_glass_pane");
             blockers[state]=blocked.contains(name);
             connectionExceptions[state]=never.contains(name)||shulkers.contains(name)||facts.shape(state).equals("LeavesBlock");
             walls[state]=wallTypes.contains(name);
@@ -55,6 +65,9 @@ public final class StockFluidFacts {
     /** Reuse the authenticated immutable stock facts; the tree plan cache
      * remains private to the current dimension owner. */
     public StockLiveTreePlan liveTreePlanner(){return new StockLiveTreePlan(facts);}
+    public boolean stockBeaconFactsReady(){return beaconFactsReady;}
+    public boolean stockBeaconBase(int state){return beaconBases[state];}
+    public boolean stockBeaconBeam(int state){return beaconBeams[state];}
     public int fluid(int state) { return facts.fluid(state); }
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }

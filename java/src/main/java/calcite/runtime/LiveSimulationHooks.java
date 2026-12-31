@@ -33,6 +33,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
     private LiveStockTrialSpawners trialSpawners;
+    private LiveStockBeacons stockBeacons;
     private LiveDaylightDetectors daylight;
     private final LiveCatalystCursors catalysts;
     private final LiveSavedVibrations vibrations;
@@ -89,6 +90,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if ((flags & 2) != 0) published.accept(edit);
         blocks.changed(edit, flags);
         if(trialSpawners!=null)trialSpawners.changed(edit,world.previousState());
+        if(stockBeacons!=null)stockBeacons.changed(edit,world.previousState());
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
         stockLevelSoundSeeds=Objects.requireNonNull(seeds);
@@ -216,6 +218,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         stations=new LiveStockStations(world,level,blocks,Objects.requireNonNull(recipes));
         blocks.bindStockHopperStations(recipes);
     }
+    public void bindStockBeacons(calcite.world.StockFluidFacts facts,LiveBlockPublications out,String dimension){
+        if(stockBeacons!=null||!facts.stockBeaconFactsReady())throw new IllegalStateException("stock beacon facts absent or already bound");
+        stockBeacons=new LiveStockBeacons(world,level,facts,out,dimension);
+    }
     /** Only the ordinary verified stock world factory selects this owner. */
     public void bindStockTrialSpawners(LiveBlockPublications out,String dimension,java.util.function.BooleanSupplier enabled){
         if(trialSpawners!=null)throw new IllegalStateException("trial spawners already bound");
@@ -329,7 +335,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells,blocks.crafters,trialSpawners,stockBeacons);
         else {
             blocks.bells.tick(columns);blocks.crafters.tick(columns);
             if(daylight!=null)daylight.tick(columns,world.gameTime());
@@ -351,5 +357,5 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);
     }
-    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);if(trialSpawners!=null)trialSpawners.unload(chunk);}
+    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);if(trialSpawners!=null)trialSpawners.unload(chunk);if(stockBeacons!=null)stockBeacons.unload(chunk);}
 }

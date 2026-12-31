@@ -1284,6 +1284,16 @@ public final class LivePlayWorld {
         level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));return true;
     }
 
+    /** The ordinary held beacon changes only its native saved Levels.
+     * No general field, menu or outward block-entity update is granted. */
+    boolean commitStockBeaconLevels(BlockPos pos,CompoundTag expected,int levels)throws IOException{
+        check();
+        if(levels<0||levels>4||level.hasRegisteredPlayers()||!stablePassiveSupport()||
+                !LiveStockBeacons.valid(pos,expected)||!LiveStockBeacons.beaconState(state(pos).orElse(-1))||
+                !uniqueBlockEntity(pos,expected))return false;
+        return blockEntityField(pos,"Levels",new IntTag(levels));
+    }
+
     /** Persist one exact named stock trial spawner turn in the held row and
      * state. The checked row never becomes a general block-entity write. */
     boolean commitStockTrialTurn(BlockPos pos,int before,CompoundTag row,LiveStockTrialSpawners.Turn turn,
