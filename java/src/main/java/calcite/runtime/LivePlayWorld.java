@@ -1314,6 +1314,13 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Even an accepted no-change growth (beetroot) requires a held, writable FULL cell. */
+    boolean stockPlantCell(BlockPos pos,int next)throws IOException{
+        check();flush();var held=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        return held.isPresent()&&!held.get().entityPositions().contains(position(pos))
+                &&LiveChunkEditor.canReplace(held.get(),position(pos),next);
+    }
+
     /** Exact ordinary soil transformer: a held expected state, durable
      * state first, loot/wear before outward flags11, then sound/event. */
     boolean replaceStockSoilTool(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{

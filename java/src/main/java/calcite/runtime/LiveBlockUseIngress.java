@@ -111,6 +111,31 @@ public final class LiveBlockUseIngress {
         }
         inventory.countUsed(held.item());stockRocketSwing.accept(Hand.MAIN);return true;
     }
+    private java.util.function.BiConsumer<Hand,Consumer<byte[]>> stockMealSwing;
+    private Consumer<calcite.game.Vec3> stockMealFinish;
+    void withStockBoneMeal(Consumer<calcite.game.Vec3> finish,
+            java.util.function.BiConsumer<Hand,Consumer<byte[]>> swing){
+        check();if(stockMealSwing!=null)throw new IllegalStateException("bone meal already bound");
+        stockMealFinish=Objects.requireNonNull(finish);stockMealSwing=Objects.requireNonNull(swing);
+    }
+    private boolean directBoneMeal(PlayerBlockUse.Interaction<Stack> click,PlayerBlockUse.Effects<Stack> effects){
+        var held=click.held();var hit=click.hit();var mode=click.player().mode();var current=motion.get();
+        boolean creative=mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE;
+        int slot=hit.hand()==Hand.MAIN?36+inventory.selected():45;
+        if(stockMealSwing==null||playerEntity<0||!current.profile().body().alive()||
+                mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&!creative||creative!=inventory.creativeItemUseAllowed()||
+                !StockBoneMeal.candidate(held)||!Objects.equals(inventory.inventory().menuSlot(slot),held))return false;
+        try{
+            if(!blocks.growStockPlant(hit.pos(),click.state(),minY,maxY,p->border.test(p)&&!protectedAt.test(p)&&visible(p)))return false;
+        }catch(IOException e){throw new UncheckedIOException(e);}
+        if(held.count()>1)stockMealFinish.accept(current.position());
+        if(!Objects.equals(inventory.inventory().menuSlot(slot),held))throw new IllegalStateException("bone meal changed during growth");
+        if(!creative)inventory.inventory().setMenuSlot(slot,held.count()==1?null:new Stack(held.item(),held.count()-1,held.patch()));
+        inventory.countUsed(held.item());
+        // send_level_events_with sends the requester inline; the cohort gets the same event once.
+        blocks.stockMealEvent(hit.pos(),playerEntity);output.accept(PlayDiggingBinding.levelEvent(1505,hit.pos(),15,false));
+        stockMealSwing.accept(hit.hand(),output);effects.quiet();return true;
+    }
     private Consumer<Hand> stockBucketSwing;
     void withStockBucket(java.util.random.RandomGenerator random,LiveBlockPublications publications,String dimension,
                          LiveBucketUse.FluidReceipt receipt,Consumer<Hand> swing){
@@ -416,6 +441,9 @@ public final class LiveBlockUseIngress {
             cauldronHands=playerEntity>=0&&StockCauldronUse.handles(world.state(hit.pos()).orElse(-1));
             if(cauldronHands||hit.hand()!=Hand.OFF||playerEntity<0)return;
             var actual=inventory.inventory().menuSlot(45);
+            if(stockMealSwing!=null&&StockBoneMeal.candidate(actual)&&StockBoneMeal.handles(world.state(hit.pos()).orElse(-1))){
+                stripOffhand=true;return;
+            }
             if(StockSoilTool.handles(world.state(hit.pos()).orElse(-1))&&StockSoilTool.candidate(actual)){
                 stripOffhand=true;return;
             }
@@ -551,6 +579,7 @@ public final class LiveBlockUseIngress {
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(StockBoneMeal.candidate(click.held())&&StockBoneMeal.handles(click.state()))return directBoneMeal(click,effects);
             if(click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:filled_map")&&
                     TicketedStockChunks.stockBannerDye(click.state())>=0)return mapOnBanner(click);
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:flint_and_steel")

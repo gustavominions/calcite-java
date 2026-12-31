@@ -961,6 +961,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         inventory.countUsed(held.item());
         return true;
     }
+    boolean growStockPlant(BlockPos clicked,int expected,int minY,int maxY,java.util.function.Predicate<BlockPos> allowed)throws IOException{
+        if(!(fluids.random() instanceof StockLevelRandom random))return false;
+        return StockBoneMeal.grow(new StockBoneMeal.Level(){
+            public int get(BlockPos p){return world.state(p).orElse(-1);}
+            public boolean height(BlockPos p){return p.y()>=minY&&p.y()<maxY;}
+            public int light(BlockPos p){return Math.max(world.light(p,false),world.hasSky()?world.light(p,true):0);}
+            public boolean writable(BlockPos p,int s)throws IOException{return height(p)&&allowed.test(p)&&world.stockPlantCell(p,s);}
+            public boolean put(BlockPos p,int s,int flags)throws IOException{return world.replace(p,s,flags).isPresent();}
+        },clicked,expected,random);
+    }
+    void stockMealEvent(BlockPos p,int except){fluids.eventFrom(p,1505,15,except);}
     private AxeStripEvent soilToolEvents=(p,b,a,source)->{};
     void soilToolEvents(AxeStripEvent output){soilToolEvents=Objects.requireNonNull(output);}
     /** Stock hoe/shovel authored soil transforms. No supplied component,

@@ -2428,6 +2428,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     },(shot,send)->peerState().ifPresent(state->{
                         pairStockRocketPackets(state,shot).forEach(send);peerStockRocket.accept(state,shot);
                     }),hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
+        if(punch!=null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()
+                &&realm.type().equals(dimension)&&realm.ceiling()==dimension.equals("minecraft:the_nether")
+                &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+            use.withStockBoneMeal(origin->hooks.postStockTimedUse(peerId(),origin,false,play.residentShift()),
+                    (hand,send)->punch.feed(hand,true,entry.motion().snapshot().profile().body().alive(),send));
         if(mapSoundSeeds!=null&&punch!=null&&consumePublications!=null&&
                 world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()){
             var bucketRandom=ticketWorld.commandLootRandom(dimension).orElse(null);
