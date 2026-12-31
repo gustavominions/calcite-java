@@ -23,6 +23,7 @@ final class PlacedBlockFeature {
     private final CarverProviders.Bounds bounds;
     private final Supplier<StockStructureTemplates> templates;
     private final CustomFeatureHook customFeatures;
+    private final StockFeatureCatalog catalog;
 
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds) { this(raw,facts,bounds,()->null,0); }
     PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,StockStructureTemplates templates) {
@@ -40,16 +41,31 @@ final class PlacedBlockFeature {
         return new PlacedBlockFeature(raw,facts,bounds,templates,0,java.util.Objects.requireNonNull(customFeatures));
     }
 
+    static PlacedBlockFeature withStockCatalog(Object raw,StockFeatureCatalog catalog,Supplier<StockStructureTemplates> templates){
+        return new PlacedBlockFeature(raw,catalog.facts(),catalog.bounds(),templates,0,null,catalog);
+    }
+
     private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
                                Supplier<StockStructureTemplates> templates,int nesting) {
-        this(raw,facts,bounds,templates,nesting,null);
+        this(raw,facts,bounds,templates,nesting,null,new StockFeatureCatalog(facts,bounds));
     }
 
     private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
                                Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures) {
-        if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
-        this.bounds=bounds; this.facts=facts; this.templates=templates;this.customFeatures=customFeatures;
-        predicates=new FeaturePredicates(facts,bounds,customFeatures); providers=new FeatureProviders(facts,predicates);
+        this(raw,facts,bounds,templates,nesting,customFeatures,null);
+    }
+
+    private PlacedBlockFeature(Object raw,FeatureFacts facts,CarverProviders.Bounds bounds,
+                               Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures,
+                               StockFeatureCatalog catalog) {
+        if(nesting>48)throw new IllegalArgumentException("placed feature nesting exceeded");
+        this.bounds=bounds;this.facts=facts;this.templates=templates;this.customFeatures=customFeatures;this.catalog=catalog;
+        if(catalog!=null){
+            if(customFeatures!=null||!catalog.matches(facts,bounds))throw new IllegalArgumentException("foreign stock feature catalog");
+            predicates=catalog.predicates();providers=catalog.providers();
+        }else{
+            predicates=new FeaturePredicates(facts,bounds,customFeatures);providers=new FeatureProviders(facts,predicates);
+        }
         var selected=raw instanceof String name&&customFeatures!=null
                 ?customFeatures.definition("placed_feature",name):java.util.Optional.<Map<?,?>>empty();
         var m=selected.isPresent()?selected.orElseThrow():SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
@@ -87,7 +103,7 @@ final class PlacedBlockFeature {
     }
 
     private PlacedBlockFeature nested(Object raw,int nesting) {
-        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1,customFeatures);
+        return new PlacedBlockFeature(raw,facts,bounds,templates,nesting+1,customFeatures,catalog);
     }
 
     private List<PlacedBlockFeature> nestedSet(Object raw,int nesting) {

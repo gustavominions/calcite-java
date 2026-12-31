@@ -31,10 +31,14 @@ final class StockStructurePlacement {
 
     StockStructurePlacement(StructureAssets assets,StructureStarts starts,StockStructureTemplates templates,
                             FeatureFacts facts,FeatureRegion region,ChunkPos pos,long seed) {
+        this(assets,starts,templates,facts,region,pos,seed,null);
+    }
+    StockStructurePlacement(StructureAssets assets,StructureStarts starts,StockStructureTemplates templates,
+                            FeatureFacts facts,FeatureRegion region,ChunkPos pos,long seed,StockFeatureCatalog catalog) {
         this.assets=assets; this.starts=starts; cx=pos.x(); cz=pos.z(); level=region.level(); this.seed=seed;
         this.region=region;this.facts=facts;
         references=new StructureReferences(assets,starts,cx,cz);
-        this.templates=new StructureTemplatePlacement(templates,facts,region,cx,cz);
+        this.templates=new StructureTemplatePlacement(templates,facts,region,cx,cz,catalog);
         scattered=new ScatteredStructurePlacement(region,facts,cx,cz);
         pyramids=new DesertPyramidPlacement(region,facts,cx,cz,seed);
         temples=new JungleTemplePlacement(region,facts,cx,cz);

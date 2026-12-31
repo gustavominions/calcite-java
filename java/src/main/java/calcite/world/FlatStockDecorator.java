@@ -13,6 +13,7 @@ final class FlatStockDecorator {
     private static final List<String> LAKES=List.of("minecraft:lake_lava_underground","minecraft:lake_lava_surface");
     private static final String FILL="calcite:flat_layer/";
     private final FeatureFacts facts;
+    private final StockFeatureCatalog catalog;
     private final StockStructureTemplates templates;
     private final CarverProviders.Bounds bounds;
     private final FeatureSchedule schedule;
@@ -28,6 +29,7 @@ final class FlatStockDecorator {
         // and depth are restricted independently by the physical level,
         // while its sea level and the actual region write bounds stay distinct.
         bounds=new CarverProviders.Bounds(Math.max(0,level.minY()),Math.min(384,level.height()),-63);
+        catalog=new StockFeatureCatalog(facts,bounds);
         fills=settings.fillLayers();
         var steps=new ArrayList<List<String>>();
         for(int i=0;i<=10;i++) steps.add(new ArrayList<>());
@@ -52,6 +54,8 @@ final class FlatStockDecorator {
     }
 
     /** Structure placement, when provided, runs at the start of each generation step. */
+    StockFeatureCatalog catalog(){return catalog;}
+
     void decorate(FeatureRegion region,int x,int z,long seed,String biome,IntConsumer structures) {
         var random=WorldgenRandom.xoroshiro(0L);
         var origin=new Pos(x<<4,region.level().minY(),z<<4);
@@ -72,7 +76,7 @@ final class FlatStockDecorator {
                         if(ChunkProperties.vanilla26_4_1().air(region.state(pos))) region.set(pos,fill.state(),2);
                     }
                 } else {
-                    var feature=placed.computeIfAbsent(next.key(),key->new PlacedBlockFeature(key,facts,bounds,templates));
+                    var feature=placed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withStockCatalog(key,catalog,()->templates));
                     feature.registered(region,random,origin,schedule,next.key());
                 }
             }

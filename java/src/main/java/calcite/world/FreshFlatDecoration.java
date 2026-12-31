@@ -96,7 +96,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             var local=FeatureDependencyPlan.window(pos,1).stream().map(chunks::get).toList();
             var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,
                     (x,y,z)->settings.biome(),surfaces,-63,384);
-            var placement=starts==null?null:new StockStructurePlacement(assets,starts,templates,facts,region,pos,seed);
+            var placement=starts==null?null:new StockStructurePlacement(assets,starts,templates,facts,region,pos,seed,decorator.catalog());
             decorator.decorate(region,pos.x(),pos.z(),seed,settings.biome(),step->{if(placement!=null)placement.step(step);});
             next++;
             return true;

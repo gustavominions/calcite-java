@@ -31,12 +31,42 @@ final class FeatureProviders {
     private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
     private final FeatureFacts facts;
     private final FeaturePredicates predicates;
-    FeatureProviders(FeatureFacts facts,FeaturePredicates predicates) { this.facts=facts; this.predicates=predicates; }
+    /** Native Providers.ids, scoped to the owning stock feature catalog.
+     * Save the decoded relative depth so a cached reference cannot bypass
+     * the same depth rejection that an uncached traversal would enforce. */
+    private record Named(Provider provider,int depth){}
+    private static final class ReadDepth {int max;}
+    private static void enter(int pass,ReadDepth depth){
+        if(pass>48)throw new IllegalArgumentException("state provider depth");
+        if(depth!=null)depth.max=Math.max(depth.max,pass);
+    }
+    private final Map<String,Named> named;
+    FeatureProviders(FeatureFacts facts,FeaturePredicates predicates){this(facts,predicates,false);}
+    FeatureProviders(FeatureFacts facts,FeaturePredicates predicates,boolean stockNamed){
+        this.facts=facts;this.predicates=predicates;named=stockNamed?new java.util.HashMap<>():null;
+    }
+    synchronized int namedCount(){return named==null?0:named.size();}
+    synchronized boolean hasNamed(String id){return named!=null&&named.containsKey(ClimateRouter.qualified(id));}
+    Provider read(Object raw){
+        if(named==null)return read(raw,0,null);
+        synchronized(this){return read(raw,0,null);}
+    }
 
-    Provider read(Object raw) { return read(raw,0); }
-    private Provider read(Object raw,int pass) {
-        if(pass>48) throw new IllegalArgumentException("state provider depth");
-        if(raw instanceof String named) return read(facts.definition("block_state_provider",named),pass+1);
+    private Provider read(Object raw,int pass,ReadDepth depth){
+        enter(pass,depth);
+        if(raw instanceof String value){
+            if(named==null)return read(facts.definition("block_state_provider",value),pass+1,depth);
+            String id=ClimateRouter.qualified(value);
+            var known=named.get(id);
+            if(known!=null){enter(pass+known.depth(),depth);return known.provider();}
+            var relative=new ReadDepth();
+            // Native inserts the holder only after successful construction;
+            // failures and recursion never expose an incomplete provider.
+            var provider=read(facts.definition("block_state_provider",id),pass+1,relative);
+            enter(relative.max,depth);
+            named.put(id,new Named(provider,relative.max-pass));
+            return provider;
+        }
         var m=SurfaceAssets.map(raw);
         if(m.containsKey("id")) {
             if(m.containsKey("type")) throw new IllegalArgumentException("ambiguous state provider");
@@ -46,7 +76,7 @@ final class FeatureProviders {
             case "minecraft:simple" -> fixed(m.get("state"));
             case "minecraft:weighted" -> weighted(m);
             case "minecraft:rotated" -> {
-                var child=read(m.get("state"),pass+1);
+                var child=read(m.get("state"),pass+1,depth);
                 int forced=m.containsKey("direction")?FeaturePredicates.direction(SurfaceAssets.text(m.get("direction"))):-1;
                 yield (w,r,p)->{
                     int d=forced<0?r.nextInt(6):forced;
@@ -57,7 +87,7 @@ final class FeatureProviders {
                 };
             }
             case "minecraft:randomized_int" -> {
-                var child=read(m.get("source"),pass+1);
+                var child=read(m.get("source"),pass+1,depth);
                 String name=SurfaceAssets.text(m.get("property"));
                 var values=CarverProviders.integer(m.get("values"),Integer.MIN_VALUE,Integer.MAX_VALUE);
                 yield (w,r,p)->{
@@ -75,14 +105,15 @@ final class FeatureProviders {
                 };
             }
             case "minecraft:rule_based" -> {
-                Provider fallback=m.containsKey("fallback")?read(m.get("fallback"),pass+1):null;
+                Provider fallback=m.containsKey("fallback")?read(m.get("fallback"),pass+1,depth):null;
                 var steps=new ArrayList<Rule>();
                 for(var each:ClimateRouter.list(m.get("rules"))) {
                     var row=SurfaceAssets.map(each);
-                    steps.add(new Rule(predicates.read(row.get("if_true")),read(row.get("then"),pass+1)));
+                    steps.add(new Rule(predicates.read(row.get("if_true")),read(row.get("then"),pass+1,depth)));
                 }
+                var plan=List.copyOf(steps);
                 yield (w,r,p)->{
-                    for(var rule:steps) if(rule.ifTrue.at(w,p)) {
+                    for(var rule:plan) if(rule.ifTrue.at(w,p)) {
                         int state=rule.then.get(w,r,p);
                         if(state>=0) return state;
                     }
@@ -90,7 +121,7 @@ final class FeatureProviders {
                 };
             }
             case "minecraft:copy_properties" -> {
-                var child=read(m.get("source"),pass+1);
+                var child=read(m.get("source"),pass+1,depth);
                 yield (w,r,p)->copySharedProperties(child.state(w,r,p),w.state(p));
             }
             case "minecraft:random_block" -> {
@@ -206,10 +237,10 @@ final class FeatureProviders {
             sum+=weight;
         }
         if(sum<=0||sum>Integer.MAX_VALUE) throw new IllegalArgumentException("invalid provider weight sum");
-        int total=(int)sum;
+        int total=(int)sum;var choices=List.copyOf(options);
         return (w,r,p)->{
             int choice=r.nextInt(total);
-            for(var option:options) if((choice-=option.weight)<0) return option.state;
+            for(var option:choices) if((choice-=option.weight)<0) return option.state;
             throw new IllegalStateException("weighted feature provider escaped its list");
         };
     }

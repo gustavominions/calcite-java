@@ -104,7 +104,7 @@ public final class PlacedFeatureOracle {
                 } else {
                     if(stock==null) stock=StockDecorator.withTemplateSource(facts,source,router,generation,templates);
                     try {
-                        var placement=withStructures?structuredTerrain.detachedPlacement(centerChunk,assets.templates(),facts,region):null;
+                        var placement=withStructures?structuredTerrain.detachedPlacement(centerChunk,assets.templates(),facts,region,stock.catalog()):null;
                         java.util.function.IntConsumer atStep=placement==null?step->{}:placement::step;
                         if(biomeView==null)stock.decorate(region,cx,cz,seed,atStep);
                         else stock.place(region,cx,cz,seed,biomeView.present(),atStep);

@@ -1,0 +1,93 @@
+/// Native stock Catalog and named-provider identity with actual authored features.
+module test.stock_named_provider_catalog
+import json.tree.{Json,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region}
+import worldgen.state_providers.{optional_state}
+import worldgen.survive.{Env}
+import worldgen.terrain.{Filled,air_filled}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data=Data.of_zip(zip.copy())
+    let reg=load_registries(vanilla_only(zip),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let facts=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let e=Env{facts:facts.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:false,gen_depth:32}
+
+    var catalog=Catalog.new()
+    let steps: List<(String,List<String>)>=[
+        (String("oak"),[String("soil_beneath_tree")]),
+        (String("birch"),[String("soil_beneath_tree")]),
+        (String("mega_pine"),[String("soil_beneath_tree"),String("podzol_beneath_tree")]),
+        (String("mega_spruce"),[String("soil_beneath_tree"),String("podzol_beneath_tree")]),
+        (String("cave_vine"),[String("cave_vines_body"),String("cave_vines_head")]),
+        (String("cave_vine_in_moss"),[String("cave_vines_body"),String("cave_vines_head")]),
+        (String("mangrove"),[String("soil_beneath_tree"),String("mangrove_propagule")]),
+        (String("tall_mangrove"),[String("soil_beneath_tree"),String("mangrove_propagule")]),
+        (String("flower_plain"),[String("flower_plain")]),
+        (String("flower_flower_forest"),[String("flower_flower_forest")]),
+        (String("flower_meadow"),[String("flower_meadow")])
+    ]
+    for (feature,refs) in steps {
+        _=catalog.read_feature(data,facts,rd,Json.Str("minecraft:{feature}"))!
+        println("feature|{feature}")
+        for name in refs {
+            let before=catalog.providers.table.len()
+            let one=catalog.providers.read(data,facts,rd,Json.Str(name.copy()))!
+            let two=catalog.providers.read(data,facts,rd,Json.Str("minecraft:{name}"))!
+            if one!=two or before!=catalog.providers.table.len(){panic("native name was not already interned by configured feature")}
+            println("ref|{name}|{one}")
+        }
+    }
+    let before=catalog.providers.table.len()
+    let first=catalog.providers.read(data,facts,rd,parse(String("\{\"id\":\"minecraft:stone\"\}"))!)!
+    let second=catalog.providers.read(data,facts,rd,parse(String("\{\"id\":\"minecraft:stone\"\}"))!)!
+    if first==second or catalog.providers.table.len()!=before+2{panic("native direct provider was interned")}
+    println("direct-distinct")
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:[]}
+    var fills=List<Filled>()
+    for _ in 0..9{fills.push(air_filled(0,32))}
+    var region=Region.new(facts,0,0,fills,zoom,0,0,AnyRandom.of(true,0))
+    let names=["air","dirt","grass_block","stone","bedrock","podzol","moss_block","water","oak_log","mud"]
+    for i in 0..64 {
+        let x=2+i%8
+            let z=2+i/8
+            let y=10
+        let block=facts.named_block(String(names[usize.wrap(i%10)]))!
+        _=region.set_block(facts,x,y,z,facts.default_state(block),2)
+    }
+    let order=["soil_beneath_tree","podzol_beneath_tree","cave_vines_body","cave_vines_head","mangrove_propagule","flower_plain","flower_flower_forest","flower_meadow"]
+    for name in order {
+        let id=catalog.providers.read(data,facts,rd,Json.Str(String(name)))!
+        var rand=LegacyRandom.new(4821)
+        println("provider|{name}|{id}")
+        for i in 0..64 {
+            let x=2+i%8
+            let z=2+i/8
+            let y=10
+            let state=optional_state(e,catalog.providers,region,mut rand,id,x,y,z)!
+            let out=if let v=state {i32.wrap(v)} else {-1}
+            println("{x}|{y}|{z}|{out}")
+        }
+        println("rng|{rand.next_long()}")
+    }
+}

@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 /** Detached unstructured decoration with stock global ranks, biome eligibility and feature seeds. */
 final class StockDecorator {
     private final FeatureFacts facts;
+    private final StockFeatureCatalog catalog;
     private final FeatureSchedule schedule;
     private final CarverProviders.Bounds bounds;
     private final Supplier<StockStructureTemplates> templates;
@@ -34,10 +35,12 @@ final class StockDecorator {
 
     private StockDecorator(FeatureFacts facts,ClimateBiomeSource source,ClimateRouter router,CarverProviders.Bounds bounds,
                            Supplier<StockStructureTemplates> templates) {
-        this.facts=facts; this.bounds=bounds; this.templates=templates;
+        this.facts=facts; this.bounds=bounds; this.templates=templates;catalog=new StockFeatureCatalog(facts,bounds);
         schedule=FeatureSchedule.stock(facts,source.possibleBiomes());
         this.biomes=source.resolver(router);
     }
+
+    StockFeatureCatalog catalog(){return catalog;}
 
     void decorate(FeatureRegion region,int cx,int cz,long seed) {
         decorate(region,cx,cz,seed,step->{});
@@ -86,8 +89,8 @@ final class StockDecorator {
             structures.accept(step);
             while(at<features.size()&&features.get(at).step()==step) {
                 var next=features.get(at++);
-                var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withTemplateSource(
-                        schedule.placement(key),facts,bounds,templates));
+                var placed=parsed.computeIfAbsent(next.key(),key->PlacedBlockFeature.withStockCatalog(
+                        schedule.placement(key),catalog,templates));
                 random.setFeatureSeed(decorationSeed,next.index(),next.step());
                 placed.registered(region,random,origin,schedule,next.key());
             }

@@ -271,15 +271,23 @@ public final class FreshWorldTerrain {
     }
 
     StockStructurePlacement placement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region) {
+        return placement(position,templates,facts,region,null);
+    }
+    StockStructurePlacement placement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,
+                                      FeatureRegion region,StockFeatureCatalog catalog) {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");
-        return new StockStructurePlacement(assets,starts,templates,facts,region,position,seed);
+        return new StockStructurePlacement(assets,starts,templates,facts,region,position,seed,catalog);
     }
 
     StockStructurePlacement detachedPlacement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region) {
+        return detachedPlacement(position,templates,facts,region,null);
+    }
+    StockStructurePlacement detachedPlacement(ChunkPos position,StockStructureTemplates templates,FeatureFacts facts,
+                                      FeatureRegion region,StockFeatureCatalog catalog) {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");
-        return new StockStructurePlacement(assets,starts.placementView(),templates,facts,region,position,seed);
+        return new StockStructurePlacement(assets,starts.placementView(),templates,facts,region,position,seed,catalog);
     }
 
     /** Native placing.calx skips every jigsaw piece outside the center's

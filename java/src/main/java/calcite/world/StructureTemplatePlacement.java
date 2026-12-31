@@ -19,6 +19,7 @@ final class StructureTemplatePlacement {
     private static final int BARRIER=SurfaceAssets.state("minecraft:barrier");
     private final StockStructureTemplates templates;
     private final FeatureFacts facts;
+    private final StockFeatureCatalog catalog;
     private final FeatureRegion region;
     private final int cx,cz;
     private final Map<String,PlacedBlockFeature> features=new HashMap<>();
@@ -27,8 +28,15 @@ final class StructureTemplatePlacement {
         BlockAt(FeatureRegion.Pos pos,int state){this(pos,state,null);}
     }
 
-    StructureTemplatePlacement(StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region,int cx,int cz) {
-        this.templates=templates; this.facts=facts; this.region=region; this.cx=cx; this.cz=cz;
+    StructureTemplatePlacement(StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region,int cx,int cz){
+        this(templates,facts,region,cx,cz,null);
+    }
+    StructureTemplatePlacement(StockStructureTemplates templates,FeatureFacts facts,FeatureRegion region,int cx,int cz,StockFeatureCatalog shared){
+        this.templates=templates;this.facts=facts;this.region=region;this.cx=cx;this.cz=cz;
+        var level=region.level();var bounds=new CarverProviders.Bounds(level.minY(),level.height(),region.seaLevel());
+        // Preserve the existing structure-feature bounds for regions whose
+        // physical dimension differs from the generation context.
+        catalog=shared!=null&&shared.matches(facts,bounds)?shared:new StockFeatureCatalog(facts,bounds);
     }
 
     void place(StructureStarts.Piece piece,WorldgenRandom random,FeatureRegion.Pos reference) {
@@ -219,11 +227,9 @@ final class StructureTemplatePlacement {
             case "minecraft:feature_pool_element" -> {
                 Tag feature=fields.get("feature");
                 Object definition=feature instanceof StringTag s?s.value():FeaturePoolData.decode(feature);
-                var level=region.level();
-                var bounds=new CarverProviders.Bounds(level.minY(),level.height(),region.seaLevel());
                 var placed=feature instanceof StringTag s
-                        ?features.computeIfAbsent(s.value(),key->new PlacedBlockFeature(key,facts,bounds,templates))
-                        :new PlacedBlockFeature(definition,facts,bounds,templates);
+                        ?features.computeIfAbsent(s.value(),key->PlacedBlockFeature.withStockCatalog(key,catalog,()->templates))
+                        :PlacedBlockFeature.withStockCatalog(definition,catalog,()->templates);
                 return placed.place(region,random,new FeatureRegion.Pos(x,y,z));
             }
             case "minecraft:list_pool_element" -> {
